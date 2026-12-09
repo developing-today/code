@@ -3,6 +3,7 @@
 //! classify/library-gate APIs, and `#17070` offline draft sync.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::{PoisonError, RwLock};
 
 use axum::extract::{Query, State};
@@ -28,86 +29,206 @@ use id_caps::world_caps::{
     PurityClass, is_sensor_cap,
 };
 use id_core::layout::{
-    self, CAP_LAYOUT_SELF, IntrospectionTier, LayoutNode, Rect, ResolvedSlot, tier_allowed,
+    self, CAP_LAYOUT_SELF, IntrospectionTier, LayoutNode, Rect, ResolvedSlot, SessionStatus,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::AppState;
 
+use super::NS_LAYOUT_CAPS;
 use super::apps_common::{html_nosniff, json_nosniff};
+use super::viewers_media::is_valid_wasm_app_slug;
 
 const MAX_API_LAYOUT_DEPTH: usize = 16;
 
-#[derive(Debug, Clone)]
-struct WorkspaceBgSession {
-    session_id: String,
-    app_id: String,
-    state: String,
-    ticks: u64,
-    last_activity_ms: u64,
-    unread_count: u64,
-    granted_cap_classes: Vec<String>,
-    escalated: bool,
+#[derive(Debug, Deserialize)]
+struct RawAppManifest {
+    app: Option<RawAppSection>,
+    platforms: Option<RawPlatformsSection>,
 }
 
-impl WorkspaceBgSession {
-    fn to_json(&self) -> Value {
-        json!({
-            "session_id": self.session_id,
-            "app_id": self.app_id,
-            "state": self.state,
-            "ticks": self.ticks,
-            "last_activity_ms": self.last_activity_ms,
-            "unread_count": self.unread_count,
-            "granted_cap_classes": self.granted_cap_classes,
-            "escalated": self.escalated,
-        })
+#[derive(Debug, Deserialize)]
+struct RawAppSection {
+    purity: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawPlatformsSection {
+    purity: Option<String>,
+    #[serde(default)]
+    permissions: Vec<String>,
+}
+
+/// Parsed capability metadata from a discovered `pkgs/id/apps/<app>/app.toml`.
+#[derive(Debug, Clone)]
+pub(crate) struct DiscoveredAppManifest {
+    /// Declared purity string (`"pure"` or `"impure"`), if present.
+    pub declared_purity: Option<String>,
+    /// Declared capability names from `[platforms].permissions`.
+    pub permissions: Vec<String>,
+}
+
+fn read_manifest_file(path: &std::path::Path) -> Option<DiscoveredAppManifest> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let parsed: RawAppManifest = toml::from_str(&text).ok()?;
+    let declared_purity = parsed
+        .platforms
+        .as_ref()
+        .and_then(|p| p.purity.clone())
+        .or_else(|| parsed.app.and_then(|a| a.purity));
+    let permissions = parsed.platforms.map(|p| p.permissions).unwrap_or_default();
+    Some(DiscoveredAppManifest {
+        declared_purity,
+        permissions,
+    })
+}
+
+/// Discover and parse `<app_id>/app.toml` on disk (confined to `ID_APPS_DIR` when set).
+pub(crate) fn discover_app_manifest(app_id: &str) -> Option<DiscoveredAppManifest> {
+    if !is_valid_wasm_app_slug(app_id) {
+        return None;
+    }
+    if let Some(dir) = std::env::var_os("ID_APPS_DIR").filter(|v| !v.is_empty()) {
+        let base = PathBuf::from(dir);
+        let base_real = std::fs::canonicalize(&base).ok()?;
+        let cand = base_real.join(app_id).join("app.toml");
+        if let Ok(cand_real) = std::fs::canonicalize(&cand)
+            && cand_real.starts_with(&base_real)
+            && cand_real.is_file()
+        {
+            return read_manifest_file(&cand_real);
+        }
+        return None;
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("pkgs").join("id").join("apps").join(app_id).join("app.toml"));
+        candidates.push(cwd.join("apps").join(app_id).join("app.toml"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(5) {
+            candidates.push(ancestor.join("apps").join(app_id).join("app.toml"));
+            candidates.push(
+                ancestor
+                    .join("pkgs")
+                    .join("id")
+                    .join("apps")
+                    .join(app_id)
+                    .join("app.toml"),
+            );
+        }
+    }
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    if let Some(pkgs_id_dir) = manifest_dir.parent().and_then(|p| p.parent()) {
+        candidates.push(pkgs_id_dir.join("apps").join(app_id).join("app.toml"));
+    }
+
+    for path in candidates {
+        if let Some(manifest) = read_manifest_file(&path) {
+            return Some(manifest);
+        }
+    }
+    None
+}
+
+fn profile_from_manifest(
+    manifest: Option<&DiscoveredAppManifest>,
+) -> (CapabilityProfile, Vec<String>) {
+    if let Some(m) = manifest {
+        let perm_set: BTreeSet<String> = m
+            .permissions
+            .iter()
+            .filter_map(|p| {
+                let base = p.split(':').next().unwrap_or(p).trim();
+                (!base.is_empty()).then(|| base.to_owned())
+            })
+            .collect();
+        let mut prof = CapabilityProfile::from_names(&PROVIDER_REGISTRY, &perm_set);
+        if m.declared_purity
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case("impure"))
+            && prof.is_pure()
+        {
+            prof.certified = false;
+        }
+        let sorted_caps: Vec<String> = perm_set.into_iter().collect();
+        (prof, sorted_caps)
+    } else {
+        // Fail closed as impure for any unknown/undiscovered app without an `app.toml`.
+        let unk: BTreeSet<String> = std::iter::once("<unknown>".to_owned()).collect();
+        (
+            CapabilityProfile::from_names(&PROVIDER_REGISTRY, &unk),
+            Vec::new(),
+        )
     }
 }
 
-/// Per-`AppState` mutable state for workspace background sessions, synced drafts,
-/// and cross-app stream D3 reply backlinks.
-#[derive(Debug)]
+/// Evaluate the real `id-caps` [`CapabilityProfile`] for `app_id` from its
+/// discovered `app.toml` manifest (failing closed as impure if missing).
+pub(crate) fn app_capability_profile(app_id: &str) -> CapabilityProfile {
+    let manifest = discover_app_manifest(app_id);
+    profile_from_manifest(manifest.as_ref()).0
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct LayoutCapsStateSnap {
+    #[serde(default)]
+    page_presets: BTreeMap<String, String>,
+    #[serde(default)]
+    synced_drafts: BTreeMap<String, String>,
+    #[serde(default)]
+    stream_replies: BTreeMap<String, Vec<Value>>,
+}
+
+/// Per-`AppState` mutable state for workspace presets, discovered app manifests,
+/// synced drafts, and cross-app stream D3 reply backlinks.
+#[derive(Debug, Default)]
 pub(crate) struct LayoutCapsState {
-    workspace_bg_sessions: RwLock<Vec<WorkspaceBgSession>>,
+    /// Active preset name per `page_id`, updated by `POST /api/layout/workspace`.
+    page_presets: RwLock<BTreeMap<String, String>>,
+    /// Cached parsed `app.toml` metadata keyed by `app_id` (ephemeral read-through disk cache).
+    manifest_cache: RwLock<BTreeMap<String, Option<DiscoveredAppManifest>>>,
     synced_drafts: RwLock<BTreeMap<String, String>>,
     stream_replies: RwLock<BTreeMap<String, Vec<Value>>>,
 }
 
-impl Default for LayoutCapsState {
-    fn default() -> Self {
-        let sessions = vec![
-            WorkspaceBgSession {
-                session_id: "sess-game-1".to_owned(),
-                app_id: "chess".to_owned(),
-                state: "background".to_owned(),
-                ticks: 1,
-                last_activity_ms: 1000,
-                unread_count: 1,
-                granted_cap_classes: vec!["cap.none".to_owned()],
-                escalated: false,
-            },
-            WorkspaceBgSession {
-                session_id: "sess-net-2".to_owned(),
-                app_id: "irc".to_owned(),
-                state: "background".to_owned(),
-                ticks: 1,
-                last_activity_ms: 1050,
-                unread_count: 2,
-                granted_cap_classes: vec!["chat.read".to_owned(), "chat.write".to_owned()],
-                escalated: true,
-            },
-        ];
-        Self {
-            workspace_bg_sessions: RwLock::new(sessions),
-            synced_drafts: RwLock::new(BTreeMap::new()),
-            stream_replies: RwLock::new(BTreeMap::new()),
-        }
-    }
-}
-
 impl LayoutCapsState {
+    /// Snapshot this state namespace as JSON bytes for ACID persistence (excluding disk `manifest_cache`).
+    pub(crate) fn snapshot_json_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
+        let page_presets = self
+            .page_presets
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let synced_drafts = self
+            .synced_drafts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let stream_replies = self
+            .stream_replies
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        serde_json::to_vec(&LayoutCapsStateSnap {
+            page_presets,
+            synced_drafts,
+            stream_replies,
+        })
+    }
+
+    /// Hydrate this state namespace from persisted JSON bytes.
+    pub(crate) fn from_persisted_bytes(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+        let snap: LayoutCapsStateSnap = serde_json::from_slice(bytes)?;
+        Ok(Self {
+            page_presets: RwLock::new(snap.page_presets),
+            manifest_cache: RwLock::new(BTreeMap::new()),
+            synced_drafts: RwLock::new(snap.synced_drafts),
+            stream_replies: RwLock::new(snap.stream_replies),
+        })
+    }
     /// Append a D3 cross-app reply backlink targeting `target_id` without mutating
     /// the original stream item's content digest.
     pub(crate) fn push_stream_reply(&self, target_id: &str, reply: Value) {
@@ -127,6 +248,24 @@ impl LayoutCapsState {
             .get(target_id)
             .cloned()
             .unwrap_or_default()
+    }
+
+    fn cached_app_profile(&self, app_id: &str) -> (CapabilityProfile, Vec<String>) {
+        if let Some(cached) = self
+            .manifest_cache
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(app_id)
+        {
+            return profile_from_manifest(cached.as_ref());
+        }
+        let discovered = discover_app_manifest(app_id);
+        let result = profile_from_manifest(discovered.as_ref());
+        self.manifest_cache
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(app_id.to_owned(), discovered);
+        result
     }
 }
 
@@ -351,69 +490,223 @@ async fn layout_responsive_page() -> Response {
 }
 
 async fn layout_workspace_page() -> Response {
-    let html = "<!doctype html>\n\
-<html lang=\"en\">\n\
-<head>\n\
-  <meta charset=\"utf-8\">\n\
-  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-  <title>Core Layout Workspace Session Pool</title>\n\
-  <style>\n\
-    .hidden { display: none; }\n\
-  </style>\n\
-</head>\n\
-<body>\n\
-  <header>\n\
-    <button id=\"preset-home\" type=\"button\">Home Preset</button>\n\
-    <button id=\"preset-single\" type=\"button\">Single Preset</button>\n\
-    <button id=\"tick-bg\" type=\"button\">Tick Background</button>\n\
-  </header>\n\
-  <main>\n\
-    <section id=\"pane-a\">\n\
-      <h2>Pane A</h2>\n\
-      <span id=\"pane-a-count\">0</span>\n\
-      <button id=\"pane-a-inc\" type=\"button\">Increment A</button>\n\
-    </section>\n\
-    <section id=\"pane-b\">\n\
-      <h2>Pane B</h2>\n\
-      <span id=\"pane-b-status\">foreground</span>\n\
-    </section>\n\
-  </main>\n\
-  <script>\n\
-    window.__layoutPool = {\n\
-      preset: 'id_default_home',\n\
-      paneA: { sessionId: 'sess-pane-a-001', restartCount: 0, counter: 0, background: false },\n\
-    };\n\
-    var countEl = document.getElementById('pane-a-count');\n\
-    var paneAEl = document.getElementById('pane-a');\n\
-    function render() {\n\
-      countEl.textContent = String(window.__layoutPool.paneA.counter);\n\
-      paneAEl.classList.toggle('hidden', window.__layoutPool.paneA.background);\n\
-    }\n\
-    document.getElementById('pane-a-inc').addEventListener('click', function () {\n\
-      window.__layoutPool.paneA.counter += 1;\n\
-      render();\n\
-    });\n\
-    document.getElementById('preset-single').addEventListener('click', function () {\n\
-      window.__layoutPool.preset = 'single';\n\
-      window.__layoutPool.paneA.background = true;\n\
-      render();\n\
-    });\n\
-    document.getElementById('preset-home').addEventListener('click', function () {\n\
-      window.__layoutPool.preset = 'id_default_home';\n\
-      window.__layoutPool.paneA.background = false;\n\
-      render();\n\
-    });\n\
-    document.getElementById('tick-bg').addEventListener('click', function () {\n\
-      if (window.__layoutPool.paneA.background) {\n\
-        window.__layoutPool.paneA.counter += 1;\n\
-        render();\n\
-      }\n\
-    });\n\
-    render();\n\
-  </script>\n\
-</body>\n\
-</html>\n"
-        .to_owned();
+    let html = r#"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Core Layout Workspace Session Pool</title>
+  <style>
+    .hidden { display: none; }
+    roc-wasm-app { display: block; max-width: 100%; overflow: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <button id="preset-home" type="button">Home Preset</button>
+    <button id="preset-single" type="button">Single Preset</button>
+    <button id="tick-bg" type="button">Tick Background</button>
+  </header>
+  <main>
+    <section id="pane-a">
+      <h2>Pane A</h2>
+      <span id="pane-a-count">0</span>
+      <button id="pane-a-inc" type="button">Increment A</button>
+      <roc-wasm-app id="pane-a-wasm" app="asteroids" slot="pane-a" page-id="workspace" session-id="sess-pane-a-001" mode="embed" caps="layout.self time.tick" src="/apps/asteroids-web.wasm"><noscript>Semantic fallback for Pane A (asteroids).</noscript></roc-wasm-app>
+    </section>
+    <section id="pane-b">
+      <h2>Pane B</h2>
+      <span id="pane-b-status">foreground</span>
+      <roc-wasm-app id="pane-b-wasm" app="default-view" slot="pane-b" page-id="workspace" session-id="sess-pane-b-001" mode="embed" caps="layout.self" src="/apps/default-view-web.wasm"><noscript>Semantic fallback for Pane B (default-view).</noscript></roc-wasm-app>
+    </section>
+  </main>
+  <script type="module">
+    import { defaultSessionPool, WasmSessionPool } from '/static/roc-web-wasm/embed.mjs';
+
+    const paneASid = 'sess-pane-a-001';
+    const paneBSid = 'sess-pane-b-001';
+    const paneAEl = document.getElementById('pane-a');
+    const paneAWasm = document.getElementById('pane-a-wasm');
+    const paneBWasm = document.getElementById('pane-b-wasm');
+    const countEl = document.getElementById('pane-a-count');
+    const paneBStatusEl = document.getElementById('pane-b-status');
+
+    let currentPreset = 'id_default_home';
+    let lastSolvedRects = [];
+    let paneAInputs = 0;
+    const freshMountCounts = new Map();
+    const pendingOps = new Set();
+
+    function trackOp(promise) {
+      pendingOps.add(promise);
+      promise.finally(() => pendingOps.delete(promise));
+      return promise;
+    }
+
+    function persistSession(sessionId, appId, slotId, status) {
+      return trackOp(
+        fetch('/api/sessions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            session_id: sessionId,
+            app_id: appId,
+            slot_id: slotId,
+            page_id: 'workspace',
+            mode: 'embed',
+            status,
+          }),
+        }).catch(() => {}),
+      );
+    }
+
+    function solvePreset(preset) {
+      return trackOp(
+        fetch('/api/layout/solve', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            preset,
+            width: window.innerWidth || 1280,
+            height: window.innerHeight || 800,
+          }),
+        })
+          .then((resp) => (resp.ok ? resp.json() : null))
+          .then((data) => {
+            if (data && Array.isArray(data.rects)) {
+              lastSolvedRects = data.rects;
+            }
+          })
+          .catch(() => {}),
+      );
+    }
+
+    function trackElement(el, sid) {
+      const alreadyReady = el.sessionState === 'ready' && defaultSessionPool.has(sid);
+      if (alreadyReady) {
+        freshMountCounts.set(sid, Math.max(freshMountCounts.get(sid) ?? 0, 1));
+      }
+      let resolveReady = null;
+      let rejectReady = null;
+      const promise = alreadyReady
+        ? Promise.resolve(el)
+        : new Promise((resolve, reject) => {
+            resolveReady = resolve;
+            rejectReady = reject;
+          });
+      el.addEventListener('roc-wasm-ready', (ev) => {
+        const reused = Boolean(ev.detail && ev.detail.reused);
+        if (!reused) {
+          freshMountCounts.set(sid, (freshMountCounts.get(sid) ?? 0) + 1);
+        } else if (!freshMountCounts.has(sid)) {
+          freshMountCounts.set(sid, 1);
+        }
+        if (resolveReady) {
+          const fn = resolveReady;
+          resolveReady = null;
+          fn(el);
+        }
+      });
+      el.addEventListener('roc-wasm-error', (ev) => {
+        if (rejectReady) {
+          const fn = rejectReady;
+          rejectReady = null;
+          fn(new Error(ev.detail?.error || `Failed to mount ${sid}`));
+        }
+      });
+      return promise;
+    }
+
+    function getDescriptor(sid) {
+      return defaultSessionPool.listSessions().find((s) => s.sessionId === sid) ?? null;
+    }
+
+    function renderCounters() {
+      const desc = getDescriptor(paneASid);
+      const ticks = desc?.tickCount ?? 0;
+      if (countEl) {
+        countEl.textContent = String(paneAInputs + ticks);
+      }
+      const isBg = desc?.status === 'background';
+      if (paneAEl) {
+        paneAEl.classList.toggle('hidden', isBg);
+      }
+      if (paneBStatusEl) {
+        paneBStatusEl.textContent = isBg ? 'foreground (pane-a background)' : 'foreground';
+      }
+    }
+
+    const readyPromise = Promise.all([
+      trackElement(paneAWasm, paneASid),
+      trackElement(paneBWasm, paneBSid),
+    ]).then(() => {
+      renderCounters();
+      persistSession(paneASid, 'asteroids', 'pane-a', 'foreground');
+      persistSession(paneBSid, 'default-view', 'pane-b', 'foreground');
+      solvePreset(currentPreset);
+      return true;
+    });
+
+    document.getElementById('pane-a-inc')?.addEventListener('click', () => {
+      paneAWasm.sendInput(' ', 1);
+      paneAInputs += 1;
+      renderCounters();
+    });
+
+    document.getElementById('preset-single')?.addEventListener('click', () => {
+      currentPreset = 'single';
+      paneAWasm.background();
+      renderCounters();
+      solvePreset('single');
+      persistSession(paneASid, 'asteroids', 'pane-a', 'background');
+    });
+
+    document.getElementById('tick-bg')?.addEventListener('click', () => {
+      defaultSessionPool.tickBackground(Date.now(), {
+        onlyBackground: true,
+        respectInterval: false,
+      });
+      renderCounters();
+    });
+
+    document.getElementById('preset-home')?.addEventListener('click', () => {
+      currentPreset = 'id_default_home';
+      paneAWasm.foreground();
+      renderCounters();
+      solvePreset('id_default_home');
+      persistSession(paneASid, 'asteroids', 'pane-a', 'foreground');
+    });
+
+    window.__idWorkspace = Object.freeze({
+      ready: readyPromise,
+      whenIdle: async () => {
+        await readyPromise;
+        await Promise.all([...pendingOps]);
+      },
+      isRealSessionPool: () => WasmSessionPool.isSessionPool(defaultSessionPool),
+      getPreset: () => currentPreset,
+      getSolvedSlots: () => lastSolvedRects,
+      getPaneState: (sid = paneASid) => {
+        const desc = getDescriptor(sid);
+        return {
+          inPool: defaultSessionPool.has(sid),
+          sessionId: desc?.sessionId ?? null,
+          appId: desc?.appId ?? null,
+          status: desc?.status ?? null,
+          background: desc?.status === 'background',
+          tickCount: desc?.tickCount ?? 0,
+          inputCount: sid === paneASid ? paneAInputs : 0,
+          restartCount: Math.max(0, (freshMountCounts.get(sid) ?? 0) - 1),
+          snapshot: defaultSessionPool.has(sid) ? defaultSessionPool.getSnapshot(sid) : null,
+          viewLen: defaultSessionPool.has(sid) ? defaultSessionPool.getView(sid).length : 0,
+        };
+      },
+    });
+  </script>
+</body>
+</html>
+"#
+    .to_owned();
     html_nosniff(StatusCode::OK, html)
 }
 
@@ -426,25 +719,29 @@ struct LayoutIntrospectReq {
     tier: u8,
     #[serde(default)]
     grants: Vec<String>,
+    requester: Option<String>,
     slot_id: Option<String>,
     own_rect: Option<Value>,
+}
+
+const fn session_status_label(status: SessionStatus) -> &'static str {
+    match status {
+        SessionStatus::Foreground => "foreground",
+        SessionStatus::Background => "background",
+        SessionStatus::Detached => "detached",
+        SessionStatus::Destroyed => "destroyed",
+    }
 }
 
 async fn api_layout_introspect(
     State(state): State<AppState>,
     Json(req): Json<LayoutIntrospectReq>,
 ) -> Response {
-    let tier = match req.tier {
-        0 => IntrospectionTier::SelfOnly,
-        1 => IntrospectionTier::Page,
-        2 => IntrospectionTier::Pages,
-        3 => IntrospectionTier::Background,
-        _ => {
-            return json_nosniff(
-                StatusCode::BAD_REQUEST,
-                json!({ "ok": false, "error": "invalid_tier" }),
-            );
-        }
+    let Some(tier) = IntrospectionTier::from_u8(req.tier) else {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "invalid_tier" }),
+        );
     };
 
     // Tier 0 is pure/messageless (`layout.self`) and always available even with empty grants.
@@ -454,13 +751,105 @@ async fn api_layout_introspect(
         effective_grants.push(g.as_str());
     }
 
-    let allowed = tier_allowed(tier, effective_grants.iter().copied());
+    let sessions = state.default_home.snapshot_sessions();
+    let req_id_opt = req
+        .requester
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let slot_match_id = req
+        .slot_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|sid| {
+            sessions
+                .iter()
+                .find(|s| s.slot_id.as_deref() == Some(sid))
+                .map(|s| s.session_id.as_str())
+        });
+    let first_fg_id = sessions
+        .iter()
+        .find(|s| s.status == SessionStatus::Foreground)
+        .map_or("", |s| s.session_id.as_str());
+
+    let requester_session_id = if let Some(explicit) = req_id_opt {
+        explicit
+    } else if let Some(matched) = slot_match_id {
+        matched
+    } else if tier == IntrospectionTier::SelfOnly && req.slot_id.is_some() {
+        ""
+    } else {
+        first_fg_id
+    };
+
+    let view = match layout::inspect_sessions(
+        tier,
+        effective_grants.iter().copied(),
+        requester_session_id,
+        &sessions,
+    ) {
+        Ok(v) => v,
+        Err(_err) => {
+            return match tier {
+                IntrospectionTier::Page => json_nosniff(
+                    StatusCode::FORBIDDEN,
+                    json!({
+                        "ok": false,
+                        "cap_denied": true,
+                        "required": "layout.inspect.page",
+                    }),
+                ),
+                IntrospectionTier::Pages => json_nosniff(
+                    StatusCode::FORBIDDEN,
+                    json!({
+                        "ok": false,
+                        "cap_denied": true,
+                        "required": "layout.inspect.pages",
+                    }),
+                ),
+                IntrospectionTier::Background => json_nosniff(
+                    StatusCode::FORBIDDEN,
+                    json!({
+                        "ok": false,
+                        "cap_denied": true,
+                        "required": "layout.inspect.background",
+                        "excluded_from_wildcard": true,
+                    }),
+                ),
+                IntrospectionTier::SelfOnly => json_nosniff(
+                    StatusCode::FORBIDDEN,
+                    json!({
+                        "ok": false,
+                        "cap_denied": true,
+                        "required": "layout.self",
+                    }),
+                ),
+            };
+        }
+    };
+
+    let lc = &state.default_home.routes_state().layout_caps;
     match tier {
         IntrospectionTier::SelfOnly => {
-            let slot_id = req.slot_id.unwrap_or_else(|| "slot-self".to_owned());
-            let own_rect = req
-                .own_rect
-                .unwrap_or_else(|| json!({ "x": 0, "y": 0, "w": 480, "h": 360 }));
+            let slot_id = req
+                .slot_id
+                .or_else(|| view.self_session.as_ref().and_then(|s| s.slot_id.clone()))
+                .unwrap_or_else(|| "slot-self".to_owned());
+            let own_rect = view.self_session.as_ref().map_or_else(
+                || {
+                    req.own_rect
+                        .unwrap_or_else(|| json!({ "x": 0, "y": 0, "w": 0, "h": 0 }))
+                },
+                |s| {
+                    json!({
+                        "x": s.rect.x,
+                        "y": s.rect.y,
+                        "w": s.rect.width,
+                        "h": s.rect.height,
+                    })
+                },
+            );
             json_nosniff(
                 StatusCode::OK,
                 json!({
@@ -472,70 +861,78 @@ async fn api_layout_introspect(
             )
         }
         IntrospectionTier::Page => {
-            if !allowed {
-                return json_nosniff(
-                    StatusCode::FORBIDDEN,
+            let slots: Vec<Value> = view
+                .slots
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| {
                     json!({
-                        "ok": false,
-                        "cap_denied": true,
-                        "required": "layout.inspect.page",
-                    }),
-                );
-            }
+                        "session_id": s.session_id,
+                        "slot_id": s.slot_id.unwrap_or_else(|| s.session_id.clone()),
+                        "app_id": s.app_id,
+                        "width": s.rect.width,
+                        "height": s.rect.height,
+                        "focused": s.focused,
+                    })
+                })
+                .collect();
             json_nosniff(
                 StatusCode::OK,
                 json!({
                     "ok": true,
                     "tier": 1,
-                    "slots": [
-                        { "slot_id": "slot-main", "app_id": "obsidian", "width": 960, "height": 900, "focused": true },
-                        { "slot_id": "slot-side", "app_id": "irc", "width": 480, "height": 900, "focused": false }
-                    ],
+                    "page_id": view.page_id,
+                    "slots": slots,
                 }),
             )
         }
         IntrospectionTier::Pages => {
-            if !allowed {
-                return json_nosniff(
-                    StatusCode::FORBIDDEN,
+            let presets = lc
+                .page_presets
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            let pages: Vec<Value> = view
+                .pages
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(page_id, list)| {
+                    let preset = presets
+                        .get(&page_id)
+                        .map_or("id_default_home", String::as_str);
                     json!({
-                        "ok": false,
-                        "cap_denied": true,
-                        "required": "layout.inspect.pages",
-                    }),
-                );
-            }
+                        "page_id": page_id,
+                        "preset": preset,
+                        "slot_count": list.len(),
+                    })
+                })
+                .collect();
             json_nosniff(
                 StatusCode::OK,
                 json!({
                     "ok": true,
                     "tier": 2,
-                    "pages": [
-                        { "page_id": "workspace", "preset": "id_default_home", "slot_count": 5 },
-                        { "page_id": "games", "preset": "quarters", "slot_count": 4 }
-                    ],
+                    "pages": pages,
                 }),
             )
         }
         IntrospectionTier::Background => {
-            if !allowed {
-                return json_nosniff(
-                    StatusCode::FORBIDDEN,
+            let bg_sessions: Vec<Value> = view
+                .background
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| {
+                    let (_, app_caps) = lc.cached_app_profile(&s.app_id);
                     json!({
-                        "ok": false,
-                        "cap_denied": true,
-                        "required": "layout.inspect.background",
-                        "excluded_from_wildcard": true,
-                    }),
-                );
-            }
-            let lc = &state.default_home.routes_state().layout_caps;
-            let bg_sessions: Vec<Value> = lc
-                .workspace_bg_sessions
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .iter()
-                .map(WorkspaceBgSession::to_json)
+                        "session_id": s.session_id,
+                        "app_id": s.app_id,
+                        "state": session_status_label(s.status),
+                        "ticks": s.tick_count.unwrap_or(0),
+                        "last_activity_ms": s.last_active_at.unwrap_or(0),
+                        "unread_count": 0u64,
+                        "granted_cap_classes": app_caps,
+                        "escalated": s.escalated.unwrap_or(false),
+                    })
+                })
                 .collect();
             json_nosniff(
                 StatusCode::OK,
@@ -578,6 +975,9 @@ struct LayoutWorkspaceReq {
     tree: Option<Value>,
     mode: Option<String>,
     viewport: Option<ViewportIn>,
+    host_app: Option<String>,
+    page_id: Option<String>,
+    child_apps: Option<Vec<String>>,
 }
 
 async fn api_layout_workspace(
@@ -604,30 +1004,104 @@ async fn api_layout_workspace(
         Some("integrate") => CompositionMode::Integrate,
         _ => CompositionMode::Embed,
     };
-    let parent_caps: BTreeSet<String> = ["layout.self", "embed.slot"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let child_caps: BTreeSet<String> = ["time.tick", "http.fetch"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let parent_prof = CapabilityProfile::from_names(&PROVIDER_REGISTRY, &parent_caps);
-    let child_prof = CapabilityProfile::from_names(&PROVIDER_REGISTRY, &child_caps);
-    let outcome = evaluate(comp_mode, &parent_prof, &child_prof, &PROVIDER_REGISTRY);
+    let host_app = req
+        .host_app
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("layout");
+    let page_id = req
+        .page_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("workspace");
 
     let lc = &state.default_home.routes_state().layout_caps;
-    let sessions: Vec<Value> = {
-        let mut guard = lc
-            .workspace_bg_sessions
+    {
+        lc.page_presets
             .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        for sess in guard.iter_mut() {
-            sess.ticks += 1;
-            sess.last_activity_ms += 50;
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(page_id.to_owned(), preset_name.clone());
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_LAYOUT_CAPS)
+        .await
+    {
+        return resp;
+    }
+
+    let live_sessions = match state.default_home.tick_active_sessions().await {
+        Ok(s) => s,
+        Err(err) => {
+            tracing::error!(error = %err, "failed to tick active host sessions");
+            return json_nosniff(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "ok": false, "error": "persistence_failed" }),
+            );
         }
-        guard.iter().map(WorkspaceBgSession::to_json).collect()
     };
+
+    // Determine hosted child apps strictly from explicit `child_apps`, solved tree slots,
+    // or active host sessions — NEVER hardcoded capability sets.
+    let mut hosted_apps: Vec<String> = Vec::new();
+    let mut seen_apps: BTreeSet<String> = BTreeSet::new();
+    if let Some(ref explicit_children) = req.child_apps
+        && !explicit_children.is_empty()
+    {
+        for app in explicit_children {
+            let trimmed = app.trim();
+            if !trimmed.is_empty() && seen_apps.insert(trimmed.to_owned()) {
+                hosted_apps.push(trimmed.to_owned());
+            }
+        }
+    } else {
+        for slot in &slots {
+            let app = slot.app_id.trim();
+            if !app.is_empty() && app != "app" && seen_apps.insert(app.to_owned()) {
+                hosted_apps.push(app.to_owned());
+            }
+        }
+        if hosted_apps.is_empty() {
+            for sess in &live_sessions {
+                if sess.status != SessionStatus::Destroyed
+                    && !sess.app_id.is_empty()
+                    && seen_apps.insert(sess.app_id.clone())
+                {
+                    hosted_apps.push(sess.app_id.clone());
+                }
+            }
+        }
+    }
+
+    let (parent_prof, _) = lc.cached_app_profile(host_app);
+    let mut effective_parent = parent_prof;
+    for child_app in &hosted_apps {
+        let (child_prof, _) = lc.cached_app_profile(child_app);
+        let outcome = evaluate(comp_mode, &effective_parent, &child_prof, &PROVIDER_REGISTRY);
+        effective_parent = outcome.parent_effective;
+    }
+
+    let sessions: Vec<Value> = live_sessions
+        .iter()
+        .filter(|s| s.status != SessionStatus::Destroyed)
+        .map(|s| {
+            let (_, app_caps) = lc.cached_app_profile(&s.app_id);
+            json!({
+                "session_id": s.session_id,
+                "app_id": s.app_id,
+                "state": session_status_label(s.status),
+                "ticks": s.tick_count,
+                "last_activity_ms": s.last_active_at,
+                "page_id": s.page_id,
+                "slot_id": s.slot_id,
+                "is_pure": s.is_pure,
+                "escalated": s.escalated,
+                "granted_cap_classes": app_caps,
+            })
+        })
+        .collect();
 
     json_nosniff(
         StatusCode::OK,
@@ -638,7 +1112,9 @@ async fn api_layout_workspace(
                 CompositionMode::Embed => "embed",
                 CompositionMode::Integrate => "integrate",
             },
-            "host_pure": outcome.parent_effective.is_pure(),
+            "host_app": host_app,
+            "hosted_apps": hosted_apps,
+            "host_pure": effective_parent.is_pure(),
             "rects": rects,
             "sessions": sessions,
         }),
@@ -1097,11 +1573,20 @@ async fn api_drafts_sync_post(
     State(state): State<AppState>,
     Json(req): Json<DraftSyncPostReq>,
 ) -> Response {
-    let lc = &state.default_home.routes_state().layout_caps;
-    lc.synced_drafts
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(req.doc_id.clone(), req.content.clone());
+    {
+        let lc = &state.default_home.routes_state().layout_caps;
+        lc.synced_drafts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(req.doc_id.clone(), req.content.clone());
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_LAYOUT_CAPS)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(
         StatusCode::OK,
         json!({
@@ -1116,7 +1601,7 @@ async fn api_drafts_sync_get(
     State(state): State<AppState>,
     Query(query): Query<DraftSyncQuery>,
 ) -> Response {
-    let doc_id = query.doc_id.unwrap_or_else(|| "note-17070".to_owned());
+    let doc_id = query.doc_id.unwrap_or_else(|| "untitled".to_owned());
     let lc = &state.default_home.routes_state().layout_caps;
     let content = lc
         .synced_drafts

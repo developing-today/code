@@ -317,11 +317,11 @@ fn commit_classifies_the_remainder_and_preserves_classified_embeds_and_vectors()
 
     // Label evidence classifies; shareable is capped at personal.
     let (_, r1) = read_record(&path, "chunk:1").expect("chunk 1 record");
-    assert_eq!(r1.sensitivity, Sensitivity::Personal);
+    assert_eq!(r1.sensitivity, Sensitivity::Internal);
     assert_eq!(r1.provenance.method, "remainder-sweep");
     assert_eq!(r1.provenance.actor, "atlas-classify/remainder-sweep");
     let (_, r3) = read_record(&path, "chunk:3").expect("chunk 3 record");
-    assert_eq!(r3.sensitivity, Sensitivity::Personal);
+    assert_eq!(r3.sensitivity, Sensitivity::Internal);
     assert!(
         r3.provenance
             .evidence_refs
@@ -335,7 +335,7 @@ fn commit_classifies_the_remainder_and_preserves_classified_embeds_and_vectors()
     // secret-bearing despite the personal session label, and no
     // secret text reaches the manifest.
     let (_, r2) = read_record(&path, "chunk:2").expect("chunk 2 record");
-    assert_eq!(r2.sensitivity, Sensitivity::SecretBearing);
+    assert_eq!(r2.sensitivity, Sensitivity::Sensitive);
     let manifest_json = serde_json::to_string(&manifest).expect("manifest json");
     assert!(
         !manifest_json.contains(FAKE_TOKEN),
@@ -344,7 +344,7 @@ fn commit_classifies_the_remainder_and_preserves_classified_embeds_and_vectors()
 
     // Reuse floor: chunk 4 shares content with decided chunk 7.
     let (_, r4) = read_record(&path, "chunk:4").expect("chunk 4 record");
-    assert_eq!(r4.sensitivity, Sensitivity::LocalOnly);
+    assert_eq!(r4.sensitivity, Sensitivity::Private);
     assert!(
         r4.provenance
             .evidence_refs
@@ -362,7 +362,7 @@ fn commit_classifies_the_remainder_and_preserves_classified_embeds_and_vectors()
     // Associations land in the evidence of chunk 12, whose own
     // legacy value floors the label: secret-bearing, decided.
     let (_, r12) = read_record(&path, "chunk:12").expect("chunk 12 record");
-    assert_eq!(r12.sensitivity, Sensitivity::SecretBearing);
+    assert_eq!(r12.sensitivity, Sensitivity::Sensitive);
     for want in ["session:sH", "issue:4242", "pr:77"] {
         assert!(
             r12.provenance.evidence_refs.iter().any(|e| e == want),
@@ -394,7 +394,7 @@ fn missing_and_contradictory_context_stay_secret_bearing_with_reasons() {
         assert_eq!(e.outcome, DecisionOutcome::Unresolved, "{embed_id}");
         assert_eq!(e.unresolved_reason.as_deref(), Some(reason), "{embed_id}");
         let (_, record) = read_record(&path, embed_id).expect("unresolved record written");
-        assert_eq!(record.sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(record.sensitivity, Sensitivity::Sensitive);
         assert_eq!(
             record.extras.get("unresolved_reason"),
             Some(&Json::from(reason)),
@@ -532,7 +532,7 @@ fn schema_review_never_lowers_without_a_reviewed_disposition() {
     assert_eq!(report.applied, 0);
     assert!(report.entries.iter().all(|e| e.result != "applied"));
     let (_, r7) = read_record(&path, "chunk:7").expect("chunk 7");
-    assert_eq!(r7.sensitivity, Sensitivity::LocalOnly);
+    assert_eq!(r7.sensitivity, Sensitivity::Private);
     assert_eq!(r7.schema_version, 1);
 
     // A disposition for chunk:7 only: its revalidation and its
@@ -547,13 +547,13 @@ fn schema_review_never_lowers_without_a_reviewed_disposition() {
     let report = apply_schema_review(&path, &review, &one, NOW).expect("apply one");
     assert_eq!(report.applied, 2, "{:?}", report.entries);
     let (_, r7) = read_record(&path, "chunk:7").expect("chunk 7 after");
-    assert_eq!(r7.sensitivity, Sensitivity::Personal);
+    assert_eq!(r7.sensitivity, Sensitivity::Internal);
     assert_eq!(r7.schema_version, 2);
     assert_eq!(r7.provenance.method, "schema-review");
     assert_eq!(r7.provenance.actor, "reviewer/drew");
     assert!(r7.provenance.previous_decision_id.is_some());
     let (_, r4) = read_record(&path, "chunk:4").expect("chunk 4 after");
-    assert_eq!(r4.sensitivity, Sensitivity::LocalOnly);
+    assert_eq!(r4.sensitivity, Sensitivity::Private);
     assert_eq!(r4.schema_version, 1);
 }
 
@@ -617,10 +617,10 @@ mod decide_properties {
         ];
         let floor = prop_oneof![
             Just(None),
-            Just(Some(Sensitivity::Shareable)),
-            Just(Some(Sensitivity::Personal)),
-            Just(Some(Sensitivity::LocalOnly)),
-            Just(Some(Sensitivity::SecretBearing)),
+            Just(Some(Sensitivity::Public)),
+            Just(Some(Sensitivity::Internal)),
+            Just(Some(Sensitivity::Private)),
+            Just(Some(Sensitivity::Sensitive)),
         ];
         (sens.clone(), sens, floor, any::<bool>(), any::<bool>()).prop_map(
             |(label, chunk, floor, detector, personal_life)| CandidateContext {
@@ -653,12 +653,12 @@ mod decide_properties {
             ctx in context_strategy(),
         ) {
             let decision = decide(&ctx);
-            prop_assert_ne!(decision.sensitivity, Sensitivity::Shareable);
+            prop_assert_ne!(decision.sensitivity, Sensitivity::Public);
             if let Some(floor) = ctx.reuse_floor {
                 prop_assert!(decision.sensitivity >= floor);
             }
             if !ctx.detector_hits.is_empty() {
-                prop_assert_eq!(decision.sensitivity, Sensitivity::SecretBearing);
+                prop_assert_eq!(decision.sensitivity, Sensitivity::Sensitive);
                 prop_assert_eq!(decision.outcome, DecisionOutcome::ConfirmedSecret);
             }
             if ctx.detector_hits.is_empty()
