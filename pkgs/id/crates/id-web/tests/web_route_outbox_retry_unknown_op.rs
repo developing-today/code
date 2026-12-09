@@ -98,7 +98,6 @@ fn web_route_retry_outbox_on_unknown_op_is_clean() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    let report = pipeline.retry_outbox(&op("web-unknown-op")).unwrap();
-    assert!(report.delivered.is_empty());
-    assert!(report.failed.is_empty());
+    let still_pending = pipeline.retry_outbox().unwrap();
+    assert!(still_pending.is_empty());
 }
