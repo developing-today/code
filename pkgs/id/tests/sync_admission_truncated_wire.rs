@@ -16,7 +16,7 @@ use id::admission_gate::{
 };
 use id::chain::{ChainExt, Event, sign};
 use id::event_store::EventStore;
-use id::sync_admission::{SYNC_DOMAIN, SyncAdmission, SyncAdmissionOutcome};
+use id::sync_admission::{SYNC_DOMAIN, SyncAdmission};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -106,7 +106,8 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn sync_admission_refuses_truncated_wire_envelopes() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let pipeline = AdmissionPipeline::new(
         gate_sync(),
         Arc::new(AllowReauth),
