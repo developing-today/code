@@ -153,8 +153,8 @@ fn file_outbox_journal_persists_pending_delivery_across_restart() {
         fail: false,
         delivered: delivered.clone(),
     }));
-    assert!(p2.retry_outbox().is_empty());
+    assert!(p2.retry_outbox().unwrap().is_empty());
     assert_eq!(delivered.load(Ordering::SeqCst), 1);
-    assert!(p2.retry_outbox().is_empty());
+    assert!(p2.retry_outbox().unwrap().is_empty());
     assert_eq!(delivered.load(Ordering::SeqCst), 1);
 }
