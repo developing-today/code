@@ -1,0 +1,512 @@
+import lib.RocJson
+
+# A two-player Reversi game on an 8x8 board.
+#
+# State is a 64-character board string (eight rows of eight, top row
+# first), whose turn it is, the count of moves played, and the winner.
+# Players send a cell as two digits, row then column ("23" is row 2,
+# column 3), click a cell on the rendered board, or send "reset". A move
+# must flip at least one line of the opponent's pieces; anything else is
+# ignored. A player with no legal move is passed over, and the game ends
+# when neither side can move, won by whoever holds more pieces.
+
+Model : {
+    board : Str,
+    turn : Str,
+    plays : U64,
+    winner : Str,
+}
+
+Game := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+}
+
+## The opening position: O on the main diagonal of the centre square and X
+## on the other, with X to move.
+start_board : Str
+start_board = "---------------------------OX------XO---------------------------"
+
+init : U64 -> Model
+init = |_seed| { board: start_board, turn: "X", plays: 0, winner: "" }
+
+update : Model, U64, Str -> Model
+update = |model, _pid, ev| {
+    trimmed = trim_ascii(ev)
+    if trimmed == "reset" or trimmed == "RESET" {
+        init(0)
+    } else {
+        index = move_of(trimmed)
+        if model.winner != "" or index > 63 {
+            model
+        } else {
+            cells = Str.to_utf8(model.board)
+            me = mark_of(model.turn)
+            flipped = flips(cells, index, me)
+            if List.len(flipped) == 0 {
+                model
+            } else {
+                placed = set_cells(cells, List.append(flipped, index), me)
+                opponent = other(me)
+                next_board = bytes_to_str(placed, start_board)
+                plays = model.plays + 1
+                if has_move(placed, opponent) {
+                    { board: next_board, turn: mark_name(opponent), plays: plays, winner: "" }
+                } else if has_move(placed, me) {
+                    # The opponent has no legal move, so they pass.
+                    { board: next_board, turn: mark_name(me), plays: plays, winner: "" }
+                } else {
+                    { board: next_board, turn: "-", plays: plays, winner: final_winner(placed) }
+                }
+            }
+        }
+    }
+}
+
+## The board as eight rows of eight cells, top row first, then the status
+## line. Row r of the view is board row r and column c is board column c,
+## so a pointer click at surface cell (c, r) names that cell.
+view : Model -> Str
+view = |model| {
+    cells = Str.to_utf8(model.board)
+    state = if model.winner == "draw" {
+        "draw"
+    } else if model.winner != "" {
+        "winner=${model.winner}"
+    } else {
+        "next=${model.turn}"
+    }
+    counts = "X=${count(cells, x_mark).to_str()} O=${count(cells, o_mark).to_str()}"
+    "${rows_text(cells)}plays=${model.plays.to_str()} ${counts} ${state}"
+}
+
+## This program wants nothing from the host.
+wants : Model -> Str
+wants = |_model| "{}"
+
+## This program renders the same layout at any viewport.
+layout : Model, U64, U64 -> Str
+layout = |model, _width, _height| view(model)
+
+result_outcome : Model -> Str
+result_outcome = |model| if model.winner != "" model.winner else "in_progress"
+
+result_summary : Model -> Str
+result_summary = |model| {
+    cells = Str.to_utf8(model.board)
+    score = "${count(cells, x_mark).to_str()}-${count(cells, o_mark).to_str()}"
+    if model.winner == "draw" {
+        "Draw at ${score} after ${model.plays.to_str()} moves"
+    } else if model.winner != "" {
+        "${model.winner} wins ${score} after ${model.plays.to_str()} moves"
+    } else {
+        "In progress (${model.plays.to_str()} moves, ${score})"
+    }
+}
+
+records : Model -> Str
+records = |model| encode_or_crash(
+    RocJson.Object([
+        { key: "board", value: RocJson.String(model.board) },
+        { key: "turn", value: RocJson.String(model.turn) },
+        { key: "plays", value: RocJson.Number(model.plays.to_str()) },
+        { key: "winner", value: RocJson.String(model.winner) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("reversi") },
+                { key: "result_kind", value: RocJson.String("match") },
+                { key: "players", value: RocJson.Array([RocJson.String("X"), RocJson.String("O")]) },
+                { key: "outcome", value: RocJson.String(result_outcome(model)) },
+                { key: "summary", value: RocJson.String(result_summary(model)) },
+            ]),
+        },
+    ]),
+)
+
+## A snapshot is the side to move ("X", "O", or "-" once the game is
+## over) followed by the 64-cell board. Moves played and the winner follow
+## from the board, so nothing else is stored.
+snapshot : Model -> Str
+snapshot = |model| "${model.turn}${model.board}"
+
+## A snapshot is only taken back if play could leave it: 64 known cells,
+## the four centre cells filled (a piece is never removed), and a side to
+## move that has a legal move, or "-" when neither side has one. Anything
+## else restores a new game.
+restore : Str -> Model
+restore = |text| {
+    bytes = Str.to_utf8(text)
+    cells = List.drop_first(bytes, 1)
+    turn_byte = match List.first(bytes) {
+        Ok(b) => b
+        Err(_) => empty_cell
+    }
+    known = List.len(cells) == 64 and List.all(cells, |c| c == empty_cell or c == x_mark or c == o_mark)
+    centre = List.all([27, 28, 35, 36], |i| cell_at(cells, i) != empty_cell)
+    consistent = if turn_byte == x_mark or turn_byte == o_mark {
+        has_move(cells, turn_byte)
+    } else if turn_byte == empty_cell {
+        !has_move(cells, x_mark) and !has_move(cells, o_mark)
+    } else {
+        Bool.False
+    }
+    if !known or !centre or !consistent {
+        init(0)
+    } else {
+        board = bytes_to_str(cells, start_board)
+        plays = count(cells, x_mark) + count(cells, o_mark) - 4
+        if turn_byte == empty_cell {
+            { board: board, turn: "-", plays: plays, winner: final_winner(cells) }
+        } else {
+            { board: board, turn: mark_name(turn_byte), plays: plays, winner: "" }
+        }
+    }
+}
+
+# --- helpers ---------------------------------------------------------------
+
+encode_or_crash = |value| match RocJson.encode(value) {
+    Ok(text) => text
+    Err(_) => crash "reversi attempted to encode an invalid or oversized JSON value"
+}
+
+bytes_to_str : List(U8), Str -> Str
+bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
+    Ok(text) => text
+    Err(_) => fallback
+}
+
+trim_ascii : Str -> Str
+trim_ascii = |text| {
+    bytes = Str.to_utf8(text)
+    trimmed = trim_end(trim_start(bytes))
+    bytes_to_str(trimmed, "")
+}
+
+trim_start : List(U8) -> List(U8)
+trim_start = |bytes| match List.first(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+trim_end : List(U8) -> List(U8)
+trim_end = |bytes| match List.last(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+empty_cell : U8
+empty_cell = 45 # '-'
+
+x_mark : U8
+x_mark = 88 # 'X'
+
+o_mark : U8
+o_mark = 79 # 'O'
+
+mark_of : Str -> U8
+mark_of = |turn| if turn == "O" o_mark else x_mark
+
+mark_name : U8 -> Str
+mark_name = |cell| if cell == o_mark "O" else "X"
+
+other : U8 -> U8
+other = |mark| if mark == x_mark o_mark else x_mark
+
+## A cell as two digits "rc" (row then column, each 0-7) as a board index;
+## 255 means "not a move".
+parse_cell : Str -> U64
+parse_cell = |ev| {
+    bytes = Str.to_utf8(ev)
+    if List.len(bytes) == 2 {
+        row = digit_at(bytes, 0)
+        col = digit_at(bytes, 1)
+        if row <= 7 and col <= 7 row * 8 + col else 255
+    } else {
+        255
+    }
+}
+
+digit_at : List(U8), U64 -> U64
+digit_at = |bytes, index|
+    match List.get(bytes, index) {
+        Ok(digit) => if digit >= 48 and digit <= 55 digit.to_u64() - 48 else 255
+        Err(_) => 255
+    }
+
+## The cell an input names: two digits "rc", or a pointer click on the
+## board. 255 means "not a move".
+move_of : Str -> U64
+move_of = |ev| {
+    cell = parse_cell(ev)
+    if cell <= 63 cell else click_cell(ev)
+}
+
+## A primary click on a board cell plays it. `view` draws board row r as
+## surface row r and board column c as surface column c, so a click at
+## (c, r) with c <= 7 and r <= 7 names cell r * 8 + c. Only the
+## click-classified primary `release` counts: the press before it, drags,
+## long presses, other buttons, and clicks off the board (the status line
+## included) are not moves.
+click_cell : Str -> U64
+click_cell = |ev| match RocJson.decode(ev) {
+    Ok(doc) => {
+        is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
+        is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+        x = u64_field(doc, "x")
+        y = u64_field(doc, "y")
+        if is_click and y <= 7 and x <= 7 y * 8 + x else 255
+    }
+    Err(_) => 255
+}
+
+field = |value, key|
+    match RocJson.get(value, key) {
+        Ok(found) => found
+        Err(_) => RocJson.Null
+    }
+
+string_field : RocJson, Str -> Str
+string_field = |value, key|
+    match RocJson.as_string(field(value, key)) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+
+bool_field : RocJson, Str -> Bool
+bool_field = |value, key|
+    match RocJson.as_bool(field(value, key)) {
+        Ok(b) => b
+        Err(_) => Bool.False
+    }
+
+## A non-negative integer field; 255 when absent or not a U64.
+u64_field : RocJson, Str -> U64
+u64_field = |value, key|
+    match RocJson.as_number(field(value, key)) {
+        Ok(text) =>
+            match U64.from_str(text) {
+                Ok(n) => n
+                Err(_) => 255
+            }
+
+        Err(_) => 255
+    }
+
+cell_at : List(U8), U64 -> U8
+cell_at = |cells, index|
+    match List.get(cells, index) {
+        Ok(byte) => byte
+        Err(_) => empty_cell
+    }
+
+count : List(U8), U8 -> U64
+count = |cells, mark| List.len(List.keep_if(cells, |c| c == mark))
+
+indices : List(U8) -> List(U64)
+indices = |cells| List.map_with_index(cells, |_cell, index| index)
+
+## The eight directions as (row step, column step), each offset by one so
+## they stay unsigned: 0 is -1, 1 is 0, and 2 is +1.
+directions : List({ dr : U64, dc : U64 })
+directions = [
+    { dr: 0, dc: 0 },
+    { dr: 0, dc: 1 },
+    { dr: 0, dc: 2 },
+    { dr: 1, dc: 0 },
+    { dr: 1, dc: 2 },
+    { dr: 2, dc: 0 },
+    { dr: 2, dc: 1 },
+    { dr: 2, dc: 2 },
+]
+
+## The opponent pieces `me` would flip in one direction from (row, col):
+## the unbroken run of opponent pieces that ends at one of `me`'s pieces.
+## A run that reaches an empty cell or the edge flips nothing.
+walk : List(U8), U64, U64, U64, U64, U8, List(U64) -> List(U64)
+walk = |cells, row, col, dr, dc, me, run| {
+    if row + dr == 0 or col + dc == 0 or row + dr > 8 or col + dc > 8 {
+        []
+    } else {
+        next_row = row + dr - 1
+        next_col = col + dc - 1
+        index = next_row * 8 + next_col
+        cell = cell_at(cells, index)
+        if cell == me {
+            run
+        } else if cell == empty_cell {
+            []
+        } else {
+            walk(cells, next_row, next_col, dr, dc, me, List.append(run, index))
+        }
+    }
+}
+
+## Every piece `me` would flip by playing `index`; empty when the cell is
+## taken or the move flips nothing, which makes it illegal.
+flips : List(U8), U64, U8 -> List(U64)
+flips = |cells, index, me|
+    if index > 63 or cell_at(cells, index) != empty_cell {
+        []
+    } else {
+        List.fold(
+            directions,
+            [],
+            |found, d| List.concat(found, walk(cells, index / 8, index % 8, d.dr, d.dc, me, [])),
+        )
+    }
+
+has_move : List(U8), U8 -> Bool
+has_move = |cells, me| !List.all(indices(cells), |index| List.len(flips(cells, index, me)) == 0)
+
+set_cells : List(U8), List(U64), U8 -> List(U8)
+set_cells = |cells, targets, mark|
+    List.fold(
+        targets,
+        cells,
+        |acc, index| match List.set(acc, index, mark) {
+            Ok(updated) => updated
+            Err(_) => acc
+        },
+    )
+
+final_winner : List(U8) -> Str
+final_winner = |cells| {
+    xs = count(cells, x_mark)
+    os = count(cells, o_mark)
+    if xs > os {
+        "X"
+    } else if os > xs {
+        "O"
+    } else {
+        "draw"
+    }
+}
+
+## Eight rows of eight cells, each ending in a newline.
+rows_text : List(U8) -> Str
+rows_text = |cells| {
+    bytes = List.fold(
+        List.map_with_index(cells, |cell, index| { cell: cell, index: index }),
+        [],
+        |acc, entry| {
+            with_cell = List.append(acc, entry.cell)
+            if entry.index % 8 == 7 List.append(with_cell, 10) else with_cell
+        },
+    )
+    bytes_to_str(bytes, "")
+}
+
+# --- expects ---------------------------------------------------------------
+
+play : List(Str) -> Model
+play = |moves| List.fold(moves, init(0), |m, mv| update(m, 1, mv))
+
+expect init(0).board == start_board and List.len(Str.to_utf8(start_board)) == 64
+expect view(init(0)) == "--------\n--------\n--------\n---OX---\n---XO---\n--------\n--------\n--------\nplays=0 X=2 O=2 next=X"
+
+# A move flips the line it closes, and the turn passes to the other side.
+expect play(["23"]).board == "-------------------X-------XX------XO---------------------------" and play(["23"]).turn == "O"
+expect play(["23", "22"]).board == "------------------OX-------OX------XO---------------------------" and play(["23", "22"]).turn == "X"
+
+# X opens with exactly four legal moves; a cell that flips nothing, a taken
+# cell, off-board cells and anything that is not a cell are ignored.
+expect List.all(["23", "32", "45", "54"], |mv| play([mv]).plays == 1)
+expect update(init(0), 1, "24") == init(0)
+expect update(init(0), 1, "00") == init(0)
+expect update(init(0), 1, "33") == init(0)
+expect update(init(0), 1, "38") == init(0)
+expect update(init(0), 1, "3") == init(0)
+expect update(init(0), 1, "x") == init(0)
+expect update(init(0), 1, "{not json") == init(0)
+
+# A player with no legal move is passed over: after X's 23 O plays 02 and
+# X has no reply, so O moves again.
+pass_game : List(Str)
+pass_game = ["23", "22", "54", "13", "03", "04", "11", "02"]
+
+expect play(List.drop_last(pass_game, 1)).turn == "O"
+expect {
+    passed = play(pass_game)
+    passed.turn == "O" and passed.plays == 8 and passed.board == "--OOO----X-O------XX-------XX------XX-------X-------------------"
+}
+expect play(List.append(pass_game, "20")).turn == "X"
+
+# When neither side can move the game ends; wiping the other side out ends
+# it early.
+wipeout : Model
+wipeout = play(["23", "22", "45", "35", "25", "13", "03", "24", "21"])
+
+expect wipeout.winner == "X" and wipeout.turn == "-" and wipeout.plays == 9
+expect wipeout.board == "---X-------X-----XXXXX-----XXX-----XXX--------------------------"
+expect update(wipeout, 1, "00") == wipeout
+
+opening : List(Str)
+opening = ["23", "22", "54", "13", "03", "04", "11", "02", "20", "00", "31", "21", "53", "41", "35", "24", "25", "14", "40", "46", "51", "61", "45", "55", "62", "26", "27", "12", "64", "42"]
+
+ending : List(Str)
+ending = ["47", "63", "56", "74", "15", "67", "36", "16", "65", "57", "66", "75", "30", "32", "77", "60", "06", "05", "10", "37", "52", "01", "72", "07", "71", "76", "73", "50", "17", "70"]
+
+full : Model
+full = play(List.concat(opening, ending))
+
+expect full.winner == "X" and full.plays == 60 and full.turn == "-"
+expect full.board == "XXXXXXXXXXXXXXXOXXOXOXOOXXXXXOXXXXOXOXXOXXXOOOXOXXOOOXXOXOOOOOOO"
+expect Str.contains(view(full), "\nplays=60 X=40 O=24 winner=X")
+expect update(full, 1, "reset") == init(0)
+expect update(full, 1, "  reset\n") == init(0)
+
+# Snapshots round-trip, and positions play could not leave restore a new
+# game.
+expect restore(snapshot(init(0))) == init(0)
+expect restore(snapshot(play(pass_game))) == play(pass_game)
+expect restore(snapshot(wipeout)) == wipeout
+expect restore(snapshot(full)) == full
+expect restore("<<<malformed-not-json-snapshot>>>") == init(0)
+expect restore(start_board) == init(0)
+expect restore("X----------------------------------------------------------------") == init(0)
+expect restore("X--OOO----X-O------XX-------XX------XX-------X-------------------") == init(0)
+expect restore("-${start_board}") == init(0)
+expect restore("?${start_board}") == init(0)
+
+expect Str.contains(records(full), "\"result_kind\":\"match\"")
+expect Str.contains(records(full), "\"outcome\":\"X\"")
+expect Str.contains(records(full), "\"summary\":\"X wins 40-24 after 60 moves\"")
+expect Str.contains(records(play(["23"])), "\"outcome\":\"in_progress\"")
+
+## Pointer clicks: a click release on a cell plays it; the press before it,
+## slow releases and clicks off the board leave the game alone.
+click_release = |x, y| "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":100,\"is_click\":true,\"pointer_id\":0,\"type\":\"pointer\",\"x\":${x},\"y\":${y}}"
+press_at = "{\"environment\":\"android\",\"event\":\"press\",\"pointer_id\":0,\"type\":\"pointer\",\"x\":3,\"y\":2}"
+slow_release = "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":300,\"is_click\":false,\"pointer_id\":0,\"type\":\"pointer\",\"x\":3,\"y\":2}"
+
+expect update(init(0), 1, click_release("3", "2")) == play(["23"])
+expect update(init(0), 1, press_at) == init(0)
+expect update(init(0), 1, slow_release) == init(0)
+expect update(init(0), 1, click_release("3", "8")) == init(0)
+expect update(init(0), 1, click_release("8", "3")) == init(0)
+
+# Resume from a mid-game checkpoint and finish with a mix of keyboard and
+# pointer moves: the result matches the game played straight through.
+expect {
+    checkpoint = play(opening)
+    restored = restore(snapshot(checkpoint))
+    finished = List.fold(
+        List.append(List.drop_last(ending, 1), click_release("0", "7")),
+        restored,
+        |m, mv| update(m, 1, mv),
+    )
+    restored == checkpoint and finished == full and records(finished) == records(full)
+}
