@@ -84,3 +84,21 @@ carried as the payload of a `signed_envelope::Envelope`.
   and the context, then returns the lease for `WireLease::anchor`.
 
 Next: slice 3, delegated renewal.
+
+## 2026-12-09T21:05:00Z Progress: slice 3, delegated renewal
+
+`crates/id-core/src/lease_delegation.rs` adds `RenewalDelegation`, the
+grantor's record of a renew-only capability:
+
+- `RenewalDelegation::grant` lets a relay renew a named set of the
+  holder's leases. Every named lease must be the holder's live lease, and
+  the delegation is itself a `Capability` lease held by the relay, under
+  that domain's policy ceiling.
+- `renew` / `renew_all` refuse any presenter but the relay, any lease the
+  delegation does not name, and everything once the capability lapses or
+  is cancelled. A delegated renewal is an ordinary renewal for the holder:
+  same policy cap, same epoch. The relay cannot cancel or widen anything.
+- `LeaseTable::live_lease` exposes a live lease's terms so the
+  delegation can check holder and domain.
+
+Next: slice 4, moving the existing leases onto the contract.

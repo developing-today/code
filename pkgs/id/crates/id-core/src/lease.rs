@@ -355,6 +355,14 @@ impl LeaseTable {
         }
     }
 
+    /// Lease `id` as granted, if it is live at `now_ms`.
+    pub fn live_lease(&self, id: LeaseId, now_ms: u64) -> Option<&WireLease> {
+        self.leases
+            .get(&id)
+            .filter(|granted| now_ms < granted.deadline_ms)
+            .map(|granted| &granted.lease)
+    }
+
     /// Whether lease `id` is live at `now_ms`.
     pub fn is_live(&self, id: LeaseId, now_ms: u64) -> bool {
         self.leases
