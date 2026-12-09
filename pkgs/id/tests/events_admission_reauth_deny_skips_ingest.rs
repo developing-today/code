@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -105,24 +111,30 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use id::admission::{HookId, OutboxEvent, OutboxHook};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct DenyReauth;
 impl Reauthorizer for DenyReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
     fn reauthorize(
         &self,
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized { problem: "denied".to_string() })
+        Err(AdmissionRejection::Unauthorized {
+            problem: "denied".to_string(),
+        })
     }
 }
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -145,6 +157,10 @@ fn events_admission_reauthorizer_denial_skips_ingest_and_outbox() {
 
     let ev = signed_event(51, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
-    assert!(admission.admit(&mut store, op("ev-rd-1"), &env, &ctx("alice", TENANT_A), 0).is_err());
+    assert!(
+        admission
+            .admit(&mut store, op("ev-rd-1"), &env, &ctx("alice", TENANT_A), 0)
+            .is_err()
+    );
     assert_eq!(o_cnt.load(Ordering::SeqCst), 0);
 }
