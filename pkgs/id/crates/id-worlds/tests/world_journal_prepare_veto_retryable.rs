@@ -94,11 +94,11 @@ struct ToggleVeto(HookId, Arc<AtomicBool>);
 impl PrepareHook for ToggleVeto {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "veto" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         if self.1.load(Ordering::SeqCst) {
-            Ok(PrepareDecision::Veto { reason: "paused".to_string() })
+            PrepareDecision::Veto { reason: "paused".to_string() }
         } else {
-            Ok(PrepareDecision::Accept { annotations: vec![] })
+            PrepareDecision::Proceed
         }
     }
 }
@@ -115,7 +115,7 @@ fn world_journal_prepare_veto_leaves_op_retryable() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_prepare_hook(Arc::new(ToggleVeto(HookId::new("v1").unwrap(), block.clone())));
+    pipeline.register_prepare(Arc::new(ToggleVeto(HookId::new("v1").unwrap(), block.clone())));
     let admission = WorldJournalAdmission::new(pipeline);
     let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(9)).unwrap());
 
