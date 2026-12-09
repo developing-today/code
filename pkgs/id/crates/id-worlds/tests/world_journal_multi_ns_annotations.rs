@@ -98,13 +98,10 @@ struct NsPrep {
     val: Vec<u8>,
 }
 impl PrepareHook for NsPrep {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId { &self.id }
     fn namespace(&self) -> &str { &self.ns }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new(&self.ns, "k", self.val.clone()).unwrap()],
-            follow_ups: Vec::new(),
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![Annotation::new(self.ns.clone(), "k", self.val.clone()).unwrap()])
     }
 }
 
