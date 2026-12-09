@@ -2784,10 +2784,60 @@ fn test_cli_parse_world_lock_and_tag() {
         Some(Command::World(cmd))
             if matches!(&*cmd, WorldCommand::Lock(args) if args.verb.as_deref() == Some("speak"))
     ));
-    // `set` needs a file, `clear` a verb, and a verb must be a known one.
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "lock",
+        &node,
+        "test",
+        "enter",
+        "--subject",
+        "ada",
+        "--scope",
+        "join",
+        "--scope",
+        "builder",
+        "--admin-token",
+        "t",
+    ]);
+    match cli.command {
+        Some(Command::World(cmd)) => match *cmd {
+            WorldCommand::Lock(args) => {
+                assert_eq!(args.action, "test");
+                assert_eq!(args.verb.as_deref(), Some("enter"));
+                assert_eq!(args.subject.as_deref(), Some("ada"));
+                assert_eq!(args.scopes, vec!["join", "builder"]);
+            }
+            other => panic!("unexpected: {other:?}"),
+        },
+        other => panic!("unexpected: {other:?}"),
+    }
+    // `set` needs a file, `clear` a verb, `test` a verb and a subject,
+    // and a verb must be a known one.
     for bad in [
         vec!["id", "world", "lock", &node, "set", "--admin-token", "t"],
         vec!["id", "world", "lock", &node, "clear", "--admin-token", "t"],
+        vec![
+            "id",
+            "world",
+            "lock",
+            &node,
+            "test",
+            "speak",
+            "--admin-token",
+            "t",
+        ],
+        vec![
+            "id",
+            "world",
+            "lock",
+            &node,
+            "test",
+            "--subject",
+            "ada",
+            "--admin-token",
+            "t",
+        ],
         vec![
             "id",
             "world",

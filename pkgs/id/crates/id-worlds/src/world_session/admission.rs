@@ -11,6 +11,7 @@
 //! | `set_world_lock` | `PUT /world/<w>/locks/<verb>` | the lock as compact JSON |
 //! | `clear_world_lock` | `DELETE /world/<w>/locks/<verb>` | empty |
 //! | `get_world_locks` | `GET /world/<w>/locks` | empty |
+//! | `test_world_lock` | `GET /world/<w>/locks/<verb>/test/<subject>` | the scope names as a compact JSON array, or empty |
 //! | `add_tag` | `PUT /world/<w>/tags/<subject>/<tag>` | empty |
 //! | `remove_tag` | `DELETE /world/<w>/tags/<subject>/<tag>` | empty |
 
@@ -22,7 +23,7 @@ use super::{
     send_json,
 };
 use crate::directory_auth::Signed;
-use crate::world::Authority;
+use crate::world::{Authority, WorldScopes};
 use crate::world_hub::{WorldHub, WorldLease};
 
 /// One admission lock as a `world_locks` reply lists it.
@@ -44,6 +45,13 @@ enum AdmissionReply {
         cleared: bool,
     },
     Locks(Vec<WorldLockEntry>),
+    Test {
+        verb: Verb,
+        subject: String,
+        locked: bool,
+        admitted: bool,
+        deciding: Option<LockExpr>,
+    },
     Tag {
         subject: String,
         tag: String,
@@ -82,6 +90,7 @@ const fn action_name(frame: &ClientFrame) -> &'static str {
         ClientFrame::SetWorldLock { .. } => "SetWorldLock",
         ClientFrame::ClearWorldLock { .. } => "ClearWorldLock",
         ClientFrame::GetWorldLocks { .. } => "GetWorldLocks",
+        ClientFrame::TestWorldLock { .. } => "TestWorldLock",
         ClientFrame::AddTag { .. } => "AddTag",
         _ => "RemoveTag",
     }
@@ -185,6 +194,50 @@ async fn run_admission_frame(
                 Err(error) => Err(error),
             }
         }
+        ClientFrame::TestWorldLock {
+            verb,
+            subject,
+            scopes,
+            admin_token,
+            signed,
+        } => {
+            let target = format!("/world/{name}/locks/{}/test/{subject}", verb.name());
+            let parsed = match scopes {
+                Some(names) => match WorldScopes::from_names(names.iter().map(String::as_str)) {
+                    Some(parsed) => Some(parsed),
+                    None => return Some(Err(anyhow::anyhow!("unknown scope in {names:?}"))),
+                },
+                None => None,
+            };
+            let body = match scopes {
+                Some(names) => match serde_json::to_string(names) {
+                    Ok(body) => body,
+                    Err(error) => return Some(Err(error.into())),
+                },
+                None => String::new(),
+            };
+            match admission_authority(
+                hub,
+                lease,
+                admin_token.as_deref(),
+                signed.as_ref(),
+                "GET",
+                &target,
+                &body,
+            ) {
+                Ok(authority) => world
+                    .test_world_lock(authority, *verb, subject.clone(), parsed)
+                    .await
+                    .map(|test| AdmissionReply::Test {
+                        verb: *verb,
+                        subject: subject.clone(),
+                        locked: test.locked,
+                        admitted: test.admitted,
+                        deciding: test.deciding,
+                    }),
+                Err(error) => Err(error),
+            }
+        }
         ClientFrame::AddTag {
             subject,
             tag,
@@ -259,6 +312,20 @@ pub(super) async fn admission_session<I: SessionIo>(
                     cleared,
                 },
                 AdmissionReply::Locks(locks) => ServerFrame::WorldLocks { world, locks },
+                AdmissionReply::Test {
+                    verb,
+                    subject,
+                    locked,
+                    admitted,
+                    deciding,
+                } => ServerFrame::WorldLockTest {
+                    world,
+                    verb,
+                    subject,
+                    locked,
+                    admitted,
+                    deciding,
+                },
                 AdmissionReply::Tag {
                     subject,
                     tag,
@@ -480,5 +547,98 @@ mod tests {
         });
         let error = run(&hub, &lease, set).await.err().unwrap();
         assert!(format!("{error:#}").contains("edit"), "{error:#}");
+    }
+
+    #[tokio::test]
+    async fn the_admin_dry_runs_a_lock_against_an_account() {
+        let (hub, _, moderator) = moderated_hub();
+        let lease = hub.lease(None, None).await.unwrap();
+        let test = |verb: &str, subject: &str, scopes: Option<Vec<&str>>| {
+            serde_json::json!({
+                "type": "test_world_lock",
+                "verb": verb,
+                "subject": subject,
+                "scopes": scopes,
+                "admin_token": "secret",
+            })
+        };
+        let outcome = |reply: AdmissionReply| match reply {
+            AdmissionReply::Test {
+                locked,
+                admitted,
+                deciding,
+                ..
+            } => (locked, admitted, deciding.is_some()),
+            _ => panic!("expected a lock-test reply"),
+        };
+
+        // A verb with no lock admits.
+        let reply = run(&hub, &lease, test("speak", &moderator, None))
+            .await
+            .unwrap();
+        assert_eq!(outcome(reply), (false, true, false));
+
+        let set = serde_json::json!({
+            "type": "set_world_lock",
+            "verb": "speak",
+            "lock": {"not": {"tag": "muted"}},
+            "admin_token": "secret",
+        });
+        run(&hub, &lease, set).await.unwrap();
+        let reply = run(&hub, &lease, test("speak", &moderator, None))
+            .await
+            .unwrap();
+        assert!(outcome(reply).1, "an untagged account speaks");
+
+        let mute = serde_json::json!({
+            "type": "add_tag",
+            "subject": moderator,
+            "tag": "muted",
+            "admin_token": "secret",
+        });
+        run(&hub, &lease, mute).await.unwrap();
+        let reply = run(&hub, &lease, test("speak", &moderator, None))
+            .await
+            .unwrap();
+        assert_eq!(outcome(reply), (true, false, true));
+
+        // A scope lock reads the scopes the frame stands in for.
+        let set = serde_json::json!({
+            "type": "set_world_lock",
+            "verb": "enter",
+            "lock": {"scope": "builder"},
+            "admin_token": "secret",
+        });
+        run(&hub, &lease, set).await.unwrap();
+        let reply = run(&hub, &lease, test("enter", &moderator, None))
+            .await
+            .unwrap();
+        assert!(!outcome(reply).1, "no scopes fail a scope atom");
+        let reply = run(
+            &hub,
+            &lease,
+            test("enter", &moderator, Some(vec!["builder"])),
+        )
+        .await
+        .unwrap();
+        assert!(outcome(reply).1, "the builder scope passes");
+
+        let error = run(
+            &hub,
+            &lease,
+            test("enter", &moderator, Some(vec!["wizard"])),
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(format!("{error:#}").contains("unknown scope"), "{error:#}");
+        let error = run(&hub, &lease, test("enter", "nobody", None))
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            format!("{error:#}").contains("unknown account"),
+            "{error:#}"
+        );
     }
 }

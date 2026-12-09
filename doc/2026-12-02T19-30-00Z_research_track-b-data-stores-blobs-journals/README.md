@@ -951,3 +951,18 @@ Each candidate issue below is verified to have **no existing open twin** in the 
     - **Dependencies:** `IDEA-0014`, `#10215` (NATS JetStream proves `MessageStreamPort` first)
     - **Acceptance Criteria:**
       - Contingent V4 adapter (`rdkafka v0.40+`) speaking standard Kafka protocol over static operator-managed partitioned topics (explicitly avoiding dynamic per-tenant topic creation that triggers Redpanda BSL 1.1 restrictions) and passing the shared `MessageStreamPort` conformance suite.
+
+## 2026-12-09T23-40-00Z Implementation: deduplication scopes first slice (#21506)
+
+The first slice of `IDEA-0560` adds `id_store::dedup_scope`. The
+physical deduplication key now depends on the scope content is stored
+in: `Local` (a single-user store, keyed by content), `Tenant` (one
+tenant in one jurisdiction of a shared bucket, a BLAKE3 keyed hash under
+a host-held secret for that pair) and opt-in `Public` (its own content
+namespace). `DedupIndex` answers "stored or deduplicated" only inside the
+scope asked about, so a shared bucket's answer never changes with what
+other tenants, jurisdictions or scopes hold, which closes the
+confirmation-of-a-file oracle. A shared bucket refuses `Local`, and a
+tenant pair with no secret is refused rather than downgraded. The keyed
+locator AEAD wiring into the bucket adapter and physical deletion over
+the reference index and generation authority remain open under #21506.

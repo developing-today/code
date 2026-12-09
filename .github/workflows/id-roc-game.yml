@@ -38,6 +38,7 @@ on:
       - "pkgs/id/apps/yacht/**"
       - "pkgs/id/apps/farkle/**"
       - "pkgs/id/apps/craps/**"
+      - "pkgs/id/apps/backgammon/**"
       - "pkgs/id/apps/paddle-ball/**"
       - "pkgs/id/apps/bricks/**"
       - "pkgs/id/apps/light-trails/**"
@@ -217,6 +218,9 @@ jobs:
       - name: Light Trails tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/light-trails/program/main.roc
 
+      - name: Backgammon tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/backgammon/program/main.roc
+
       - name: Build checkers to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/program/build.sh
 
@@ -252,6 +256,9 @@ jobs:
 
       - name: Build Light Trails to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/light-trails/program/build.sh
+
+      - name: Build Backgammon to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/backgammon/program/build.sh
 
       - name: Record the modules in the job summary
         run: |
