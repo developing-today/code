@@ -97,14 +97,17 @@ impl Reauthorizer for AllowReauth {
 #[test]
 fn world_journal_refuses_malformed_entry_payloads_before_append() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut journal = FileJournal::open(tmp.path().join("world.journal")).unwrap();
+    let jpath = tmp.path().join("world.journal");
+    let (mut journal, _) = FileJournal::open(&jpath, "world-bad-payload").unwrap();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
 
     let bad_payloads: [&[u8]; 4] = [b"", b"{", b"not-json", b"{"UnknownVariant":true}"];
     for (idx, raw) in bad_payloads.iter().enumerate() {
         let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, raw.to_vec());
-        let res = admission.admit_entry(op(&format!("wj-bad-payload-{idx}")), &env, &ctx("alice", TENANT_A), &mut journal);
+        let res = admission.admit_append(&mut journal, op(&format!("wj-bad-payload-{idx}")), &env, &ctx("alice", TENANT_A));
         assert!(res.is_err(), "malformed payload {idx} must be rejected");
     }
-    assert!(journal.read_all().unwrap().is_empty());
+    drop(journal);
+    let (_, entries) = FileJournal::open(&jpath, "world-bad-payload").unwrap();
+    assert!(entries.is_empty());
 }
