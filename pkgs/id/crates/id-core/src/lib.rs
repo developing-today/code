@@ -57,6 +57,7 @@ pub mod iroh_hash;
 pub mod json_unique;
 pub mod key_envelope;
 pub mod layout;
+pub mod lease;
 pub mod location_ref;
 pub mod login_binding;
 pub mod membership;
