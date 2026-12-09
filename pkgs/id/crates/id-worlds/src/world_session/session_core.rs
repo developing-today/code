@@ -763,6 +763,11 @@ pub(crate) async fn run_world_session<I: SessionIo>(
         | ClientFrame::SetCrossWorldWrite { .. }
         | ClientFrame::ForceCrossWorldWrite { .. }
         | ClientFrame::SetFileScope { .. }
+        | ClientFrame::SetWorldLock { .. }
+        | ClientFrame::ClearWorldLock { .. }
+        | ClientFrame::GetWorldLocks { .. }
+        | ClientFrame::AddTag { .. }
+        | ClientFrame::RemoveTag { .. }
         | ClientFrame::Chat { .. }
         | ClientFrame::Attenuate { .. }
         | ClientFrame::DelegateToFriend { .. }
