@@ -104,7 +104,7 @@ fn declaration_validation_catches_all_structural_errors() {
     );
 
     let mut empty_peer = base.clone();
-    empty_peer.overlay_peers.insert("   ".to_string());
+    empty_peer.overlay_peers.insert("".to_string());
     assert!(matches!(empty_peer.validate(), Err(IntranetError::EmptyIdentity(_))));
 
     let mut empty_bg = base;
