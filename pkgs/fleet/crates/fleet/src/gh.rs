@@ -909,10 +909,16 @@ impl RawMinter {
     }
 
     fn resolve_named(&self, name: &str) -> Result<String, String> {
-        Resolver::default_chain(&self.config)
-            .resolve(name)
-            .map(|v| v.expose().to_string())
-            .map_err(|e| format!("secret '{name}' unresolved: {e}"))
+        // The mint runs behind a client's deadline, so the broker
+        // leg gets the short cache budget, not the interactive
+        // 120s one (#20484).
+        Resolver::default_chain_with_broker_budget(
+            &self.config,
+            fleet_secrets::CACHE_BROKER_RETRY_BUDGET,
+        )
+        .resolve(name)
+        .map(|v| v.expose().to_string())
+        .map_err(|e| format!("secret '{name}' unresolved: {e}"))
     }
 
     /// Resolve and memoize an App ID. Configured Apps may use a public
@@ -1003,39 +1009,11 @@ impl gh_cache::Backend for RawMinter {
     /// fleet-paperwork #7930 break).
     fn list_installations(&self, app: &str) -> Result<Vec<(String, i64)>, String> {
         let (jwt, _) = self.sign_jwt(app)?;
-        let mut pairs: Vec<(String, i64)> = Vec::new();
-        let mut page = 1;
-        loop {
+        let deadline = std::time::Instant::now() + INSTALLATIONS_LIST_BUDGET;
+        collect_installation_pages(INSTALLATIONS_PAGE_CAP, deadline, |page| {
             let url = format!("{GITHUB_API}/app/installations?per_page=100&page={page}");
-            let (status, body) = api_call(&self.agent, "GET", &url, &jwt, None)?;
-            if status != 200 {
-                return Err(format!(
-                    "app installations list failed: HTTP {status} (page {page})"
-                ));
-            }
-            let entries: serde_json::Value =
-                serde_json::from_str(&body).map_err(|_| "installations: unparseable body")?;
-            let Some(list) = entries.as_array() else {
-                return Err("installations: body is not an array".to_string());
-            };
-            let count = list.len();
-            for entry in list {
-                let login = entry
-                    .pointer("/account/login")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                if !login.is_empty()
-                    && let Some(id) = entry.get("id").and_then(|v| v.as_i64())
-                {
-                    pairs.push((login.to_string(), id));
-                }
-            }
-            if count < 100 {
-                break;
-            }
-            page += 1;
-        }
-        Ok(pairs)
+            api_call(&self.agent, "GET", &url, &jwt, None)
+        })
     }
 
     /// Mint an installation token for one installation id. The TTL
@@ -1381,6 +1359,128 @@ fn parse_hosts_yml_token(hosts_yml: &str) -> Option<String> {
     None
 }
 
+/// Hard cap on installation pages read for one listing (#20484).
+/// At 100 per page this is 2000 installations, far past the App's
+/// real count; a listing that still wants more is broken, not big,
+/// and fails naming the cap rather than paging forever.
+const INSTALLATIONS_PAGE_CAP: u32 = 20;
+
+/// Wall-clock budget for one paginated installations listing
+/// (#20484). Each page is already bounded by the upstream timeout;
+/// this bounds the sum, so a slow API cannot stretch a listing
+/// past every caller's budget one page at a time.
+const INSTALLATIONS_LIST_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Ceiling on one `openssl dgst` signing child (#20484). Signing a
+/// JWT takes milliseconds; a child still running after this is
+/// wedged and is killed, so a stuck openssl can no longer hang
+/// every token mint behind it.
+const OPENSSL_SIGN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Page through `/app/installations` with `fetch(page)` returning
+/// `(status, body)`, collecting `(owner_login, id)` pairs. Stops at
+/// the first short page; fails, naming the bound, once `page_cap`
+/// pages were read without a short one or `deadline` passes before
+/// the next page is asked for.
+fn collect_installation_pages(
+    page_cap: u32,
+    deadline: std::time::Instant,
+    mut fetch: impl FnMut(u32) -> Result<(u16, String), String>,
+) -> Result<Vec<(String, i64)>, String> {
+    let mut pairs: Vec<(String, i64)> = Vec::new();
+    for page in 1..=page_cap {
+        if std::time::Instant::now() >= deadline {
+            return Err(format!(
+                "app installations list ran past its {}s budget before page {page}",
+                INSTALLATIONS_LIST_BUDGET.as_secs()
+            ));
+        }
+        let (status, body) = fetch(page)?;
+        if status != 200 {
+            return Err(format!(
+                "app installations list failed: HTTP {status} (page {page})"
+            ));
+        }
+        let entries: serde_json::Value =
+            serde_json::from_str(&body).map_err(|_| "installations: unparseable body")?;
+        let Some(list) = entries.as_array() else {
+            return Err("installations: body is not an array".to_string());
+        };
+        let count = list.len();
+        for entry in list {
+            let login = entry
+                .pointer("/account/login")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if !login.is_empty()
+                && let Some(id) = entry.get("id").and_then(|v| v.as_i64())
+            {
+                pairs.push((login.to_string(), id));
+            }
+        }
+        if count < 100 {
+            return Ok(pairs);
+        }
+    }
+    Err(format!(
+        "app installations list still full after the {page_cap}-page cap"
+    ))
+}
+
+/// Wait for `child` at most `timeout`, draining stdout and stderr
+/// on threads so a chatty child cannot fill a pipe and deadlock the
+/// wait; a child still running at the bound is killed and reaped.
+/// The same spawn/poll/kill shape as fleet-secrets'
+/// `run_command_bounded`, for a child whose stdin the caller has
+/// already fed and closed.
+fn wait_child_bounded(
+    mut child: std::process::Child,
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    let mut stdout_pipe = child.stdout.take();
+    let stdout_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stdout_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let mut stderr_pipe = child.stderr.take();
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("timed out after {}s", timeout.as_secs()));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("wait failed: {}", e.kind()));
+            }
+        }
+    };
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 /// One GitHub API call with a bearer token. Returns (status, body);
 /// transport failures are value-free errors.
 fn api_call(
@@ -1466,9 +1566,8 @@ fn openssl_rs256_sign(key_pem: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(data);
     }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("openssl sign: wait failed: {e}"))?;
+    let out = wait_child_bounded(child, OPENSSL_SIGN_TIMEOUT)
+        .map_err(|e| format!("openssl sign: {e}"))?;
     if !out.status.success() {
         return Err("openssl sign: signing failed (key shape?)".to_string());
     }
@@ -4312,5 +4411,109 @@ mod graphql_read_props {
             };
             prop_assert!(!is_read_call(&args), "ambiguous call classified as read: {args:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod mint_bounds {
+    use super::{collect_installation_pages, wait_child_bounded};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn page_of(n: usize, offset: usize) -> String {
+        let items: Vec<String> = (0..n)
+            .map(|i| {
+                format!(
+                    r#"{{"id":{},"account":{{"login":"o{}"}}}}"#,
+                    offset + i,
+                    offset + i
+                )
+            })
+            .collect();
+        format!("[{}]", items.join(","))
+    }
+
+    // Oracle: a short page ends the listing; pairs from every page
+    // read are kept in order.
+    #[test]
+    fn a_short_page_ends_the_listing() {
+        let far = Instant::now() + Duration::from_secs(60);
+        let pairs = collect_installation_pages(20, far, |page| {
+            Ok((
+                200,
+                if page == 1 {
+                    page_of(100, 0)
+                } else {
+                    page_of(3, 100)
+                },
+            ))
+        })
+        .unwrap();
+        assert_eq!(pairs.len(), 103);
+        assert_eq!(pairs[102], ("o102".to_string(), 102));
+    }
+
+    // Oracle: an API that always returns full pages stops at the cap
+    // and the error names the cap, instead of paging forever.
+    #[test]
+    fn an_endless_listing_stops_at_the_page_cap() {
+        let far = Instant::now() + Duration::from_secs(60);
+        let mut asked = 0;
+        let err = collect_installation_pages(3, far, |page| {
+            asked = page;
+            Ok((200, page_of(100, 0)))
+        })
+        .unwrap_err();
+        assert_eq!(asked, 3);
+        assert!(err.contains("3-page cap"), "{err}");
+    }
+
+    // Oracle: a deadline already past refuses before asking for a
+    // page, so a slow API cannot stretch the listing.
+    #[test]
+    fn a_spent_budget_asks_for_no_more_pages() {
+        let past = Instant::now();
+        let mut asked = false;
+        let err = collect_installation_pages(20, past, |_| {
+            asked = true;
+            Ok((200, page_of(1, 0)))
+        })
+        .unwrap_err();
+        assert!(!asked);
+        assert!(err.contains("budget"), "{err}");
+    }
+
+    // Oracle: a child that never exits is killed at the bound; the
+    // wait returns an error naming it well before the child's own
+    // 30s would have run out.
+    #[test]
+    fn a_never_exiting_child_is_killed_at_the_bound() {
+        let child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        let err = wait_child_bounded(child, Duration::from_millis(300)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(err.contains("timed out"), "{err}");
+    }
+
+    // Oracle: a child that finishes in time hands back its output.
+    #[test]
+    fn a_prompt_child_returns_its_output() {
+        let child = Command::new("sh")
+            .args(["-c", "printf signed; printf warn >&2"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = wait_child_bounded(child, Duration::from_secs(5)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"signed");
+        assert_eq!(out.stderr, b"warn");
     }
 }

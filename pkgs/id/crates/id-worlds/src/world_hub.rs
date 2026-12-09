@@ -277,15 +277,22 @@ struct HubInner {
     /// lock, never before it, so the two locks cannot deadlock.
     account_worlds: StdMutex<AccountWorldQuota>,
     /// Storage bytes charged to accounts for the per-account
-    /// storage quota (#1067, F12.10). Contract half only: the hub
-    /// owns this ledger and the explicit charge/release API below,
-    /// and a later write-path slice measures world bytes into it.
-    /// `0` max means unbounded, so an unconfigured hub behaves
-    /// exactly as before.
-    account_storage: StdMutex<AccountStorageQuota>,
+    /// storage quota (#1067, F12.10, #8546). Shared with leased
+    /// [`WorldService`] instances so apply-time update checks share the
+    /// hub's single ledger. `0` max means unbounded, so an unconfigured
+    /// hub behaves exactly as before.
+    account_storage: Arc<StdMutex<AccountStorageQuota>>,
     /// One sustained pressure controller for this host's shared capacity.
     overload: StdMutex<OverloadController>,
+    /// When a guest frame last fed the controller a sample (#20616):
+    /// see [`WorldHub::refresh_overload`].
+    overload_sampled_at: StdMutex<Option<std::time::Instant>>,
 }
+
+/// The shortest gap between two hotness samples taken for guest frames
+/// (#20616). The hotness window holds eight samples, so this keeps it
+/// spanning at least eight seconds however fast frames arrive.
+pub const OVERLOAD_GUEST_SAMPLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Registry of worlds. Cheap to clone.
 ///
@@ -547,10 +554,11 @@ impl WorldHub {
                 account_worlds: StdMutex::new(AccountWorldQuota::new(
                     limits.max_worlds_per_account,
                 )),
-                account_storage: StdMutex::new(AccountStorageQuota::new(
+                account_storage: Arc::new(StdMutex::new(AccountStorageQuota::new(
                     limits.max_storage_bytes_per_account,
-                )),
+                ))),
                 overload: StdMutex::new(OverloadController::default()),
+                overload_sampled_at: StdMutex::new(None),
             }),
         }
     }
@@ -687,6 +695,34 @@ impl WorldHub {
         host
     }
 
+    /// Feed the overload controller a fresh sample for a guest frame, at
+    /// most once per [`OVERLOAD_GUEST_SAMPLE_INTERVAL`] (#20616), and
+    /// return its decision. Every [`Self::capacity_metrics`] call retains
+    /// one hotness sample, so sampling on each frame let a single
+    /// participant's flood shrink the "sustained" window to a few dozen
+    /// milliseconds of its own traffic and push the whole host into
+    /// refusing new guest work.
+    pub fn refresh_overload(&self) -> OverloadReport {
+        let due = self
+            .inner
+            .overload_sampled_at
+            .lock()
+            .is_ok_and(|mut sampled_at| {
+                let now = std::time::Instant::now();
+                let due = sampled_at.is_none_or(|at| {
+                    now.saturating_duration_since(at) >= OVERLOAD_GUEST_SAMPLE_INTERVAL
+                });
+                if due {
+                    *sampled_at = Some(now);
+                }
+                due
+            });
+        if due {
+            let _ = self.capacity_metrics();
+        }
+        self.overload_report()
+    }
+
     /// Return the most recent host pressure decision. `capacity_metrics`
     /// refreshes it from the current shared metrics before this is read.
     #[must_use]
@@ -806,6 +842,9 @@ impl WorldHub {
                 service
                     .world()
                     .install_portal_delivery(self.portal_delivery());
+                if self.storage_limit_per_account() > 0 {
+                    service.install_storage_quota(self.storage_quota());
+                }
                 guard.armed = false;
                 Ok(WorldLease {
                     service: service.clone(),
@@ -1062,6 +1101,11 @@ impl WorldHub {
             .account_storage
             .lock()
             .map_or(0, |storage| storage.max_bytes())
+    }
+
+    /// The hub's shared per-account storage quota ledger (#1067, #8546).
+    pub(crate) fn storage_quota(&self) -> Arc<StdMutex<AccountStorageQuota>> {
+        Arc::clone(&self.inner.account_storage)
     }
 
     /// Worlds in storage plus any open ones, sorted by name. A
@@ -1367,6 +1411,24 @@ mod tests {
             .send_portal_message("world-b".to_owned(), "hello via hub".to_owned())
             .await
             .unwrap();
+    }
+
+    /// Oracle (#20616): guest frames feed the overload controller at
+    /// most one hotness sample per interval, so a burst of frames cannot
+    /// fill the window with its own few milliseconds of traffic.
+    #[tokio::test]
+    async fn guest_frames_sample_overload_at_most_once_per_interval() {
+        let opener = MemoryOpener::new(false);
+        let hub = new_hub(&opener, HubLimits::default());
+        hub.create("arena").await.unwrap();
+        let _lease = hub.lease(Some("arena"), None).await.unwrap();
+        for _ in 0..20 {
+            let _ = hub.refresh_overload();
+        }
+        assert_eq!(hub.overload_report().hotness_samples, 1);
+        // An explicit capacity read still samples every time.
+        let _ = hub.capacity_metrics();
+        assert_eq!(hub.overload_report().hotness_samples, 2);
     }
 
     /// Oracle (#5728): a pinned view resolves only its own world.
