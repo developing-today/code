@@ -711,3 +711,27 @@ Each candidate issue below is verified to have **no open duplicate** among the 1
 - **Willow Protocol, Meadowcap & Earthstar Lineage:** `https://willowprotocol.org/specs/data-model/index.html` (Final), `https://willowprotocol.org/specs/meadowcap/index.html` (Final 2025-11-21), `https://willowprotocol.org/specs/willow25/index.html` (Proposal), `https://willowprotocol.org/specs/confidential-sync/index.html` (Proposal), `https://willowprotocol.org/specs/drop-format/index.html`; Rust workspace `https://codeberg.org/worm-blossom/willow_rs` (`willow-data-model@0.8.0`, `meadowcap@0.6.0`, `willow25@0.7.12`); `https://github.com/n0-computer/iroh-willow`; `https://github.com/earthstar-project`.
 - **Spritely / OCapN / CapTP / Petnames:** `https://github.com/ocapn/ocapn` (`draft-specifications/CapTP Specification.md`, `Locators.md`, `Netlayers.md`, `Model.md`); `https://github.com/glowcap-org/glowcap` (`v0.1.9`); M. Stiegler (2005/2010), _"Introduction to Petname Systems"_ (cited in `research_identity_capabilities.md`); N. Hardy (1988), _"The Confused Deputy"_ (cited in `research-authority.md`); M. S. Miller (2006), _"Robust Composition: Towards a Unified Approach to Access Control and Concurrency Control"_ (cited in `research-authority.md`).
 - **Query Engines, IVM & Interop Standards:** M. Budiu, T. Chajed, F. McSherry, L. Ryzhyk, V. Tannen (VLDB 2023), _"DBSP: Automatic Incremental View Maintenance for Rich Query Languages"_ (`https://arxiv.org/abs/2203.16684`, `dbsp@0.394.0` / `https://github.com/feldera/feldera`); F. McSherry et al. (CIDR 2013), _"Differential Dataflow"_ (`differential-dataflow@0.26.1` / `https://github.com/TimelyDataflow/differential-dataflow`); `ascent@0.8.1` (`https://github.com/s-arash/ascent`); `cozo@0.7.6`; `https://github.com/Netflix/falcor` (`https://netflix.github.io/falcor/documentation/jsongraph.html`); ISO/IEC 9075-16:2023, _Information technology — Database languages SQL — Part 16: Property Graph Queries (SQL/PGQ)_ `[Bibliographic reference; full text not fetched on VM]`; IETF RFC 9449 (_OAuth 2.0 Demonstrating Proof of Possession (DPoP)_, Sept 2023, `https://www.rfc-editor.org/rfc/rfc9449.txt`); IETF RFC 9421 (_HTTP Message Signatures_, Feb 2024, `https://www.rfc-editor.org/rfc/rfc9421.txt`); W3C Recommendation _ActivityPub_ (`https://www.w3.org/TR/activitypub/`); Ink & Switch _Cambria_ (`https://www.inkandswitch.com/project/cambria/`, cited in `research-provenance.md`); J. M. Hellerstein & P. Alvaro (2019), _"Keeping CALM: When Distributed Consistency is Easy"_ (`https://arxiv.org/abs/1901.01930`, cited in `research-provenance.md`).
+
+## 2026-12-09T22-40-00Z Implementation: keyset cursor first slice (#21519)
+
+The first slice of #21519 lands the cursor half of `IDEA-0566` on the
+existing in-memory evaluator. `graph::query::run` now issues cursor
+format v3 (`Cursor::keyset`), which binds the query digest, the visible
+snapshot frontier (the snapshot anchor), the authority generation (the
+policy epoch), a BLAKE3 hash of the readable graph set (the cap scope
+hash), and the identity `(graph, record tag, record digest, index)` of
+every assertion the page's last row matched. A resumed page seeks just
+past that row, skipping earlier candidates by binary search without
+counting a step, so on a hot node every page costs its page size plus
+one look-ahead row, not the rows already returned.
+
+Deviations from §1.4: the cursor carries assertion identities, not term
+bytes, since the identity alone fixes a row's place in the stable order;
+and it is not AEAD-sealed. It names only assertions the caller can
+already read, and a forged identity can only move where a page starts
+inside the caller's own visible rows, so sealing is deferred to the
+GraphIndex-backed evaluator, where the anchor may not be scope-derived.
+Offset (v2) cursors are refused once they pass the query, frontier and
+generation checks, so stale v2 tokens still report expiry as before.
+Still open under #21519: the GraphIndex-backed join evaluator, the
+secondary covering indexes and the retraction table.
