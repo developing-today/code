@@ -146,6 +146,6 @@ fn durable_outbox_drains_after_web_route_restart() {
         n: n.clone(),
     }));
     let restarted = WebRouteAdmission::new(p2);
-    assert!(restarted.pipeline().retry_outbox().is_empty());
+    assert!(restarted.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!(n.load(Ordering::SeqCst), 1);
 }
