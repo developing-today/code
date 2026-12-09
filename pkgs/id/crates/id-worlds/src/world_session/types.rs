@@ -343,6 +343,24 @@ pub(crate) enum ClientFrame {
         admin_token: String,
         module_hash: String,
     },
+    /// Admin-only, one-shot, read-only update discovery for the active bundle.
+    /// Offered records are verified and filtered to newer releases of its line;
+    /// no payload fetch, policy change or install is performed.
+    DiscoverUpdates {
+        admin_token: Option<String>,
+        offered: Vec<crate::program_bundle::BundleRecord>,
+    },
+    /// Admin-only, one-shot signed program bundle update for the active bundle
+    /// (#8546). Auth precedes world lookup; never creates a world.
+    ApplyUpdate {
+        #[serde(default)]
+        admin_token: Option<String>,
+        bundle_hex: String,
+        #[serde(default)]
+        seed: Option<u64>,
+        #[serde(default)]
+        approved: bool,
+    },
     /// Admin: export the bounded ordered history, including host events.
     EventHistoryAdmin {
         admin_token: String,
@@ -637,6 +655,40 @@ pub(crate) enum ClientFrame {
     },
 }
 
+impl ClientFrame {
+    /// Whether this opening admin frame must verify admin credentials before
+    /// looking up any world and must never auto-create a world (#8546).
+    pub(crate) const fn is_prelookup_admin_no_create(&self) -> bool {
+        matches!(
+            self,
+            Self::EventHistoryAdmin { .. }
+                | Self::DiscoverUpdates { .. }
+                | Self::ApplyUpdate { .. }
+        )
+    }
+}
+
+/// The admin secret a first frame carries, if it is an administrative one.
+/// Most admin frames can create the world they name; history reads and update
+/// frames cannot.
+pub(crate) fn frame_admin_token(frame: &ClientFrame) -> Option<&str> {
+    match frame {
+        ClientFrame::Invite { admin_token, .. }
+        | ClientFrame::Compile { admin_token, .. }
+        | ClientFrame::CreateWorld { admin_token }
+        | ClientFrame::ListWorlds { admin_token }
+        | ClientFrame::EventHistoryAdmin { admin_token }
+        | ClientFrame::SetExecutionProfile { admin_token, .. }
+        | ClientFrame::SetPresentationPolicy { admin_token, .. } => Some(admin_token),
+        // A joined builder's install_begin omits the token (design #835
+        // phase 3); only a supplied one is an admin credential.
+        ClientFrame::InstallBegin { admin_token, .. }
+        | ClientFrame::DiscoverUpdates { admin_token, .. }
+        | ClientFrame::ApplyUpdate { admin_token, .. } => admin_token.as_deref(),
+        _ => None,
+    }
+}
+
 /// Signer metadata supplied with an uploaded module. Public keys and
 /// signatures are lower- or upper-case hexadecimal Ed25519 encodings. The
 /// signed message is `b"developing-today/id-world-module/v1\\0"` followed by
@@ -789,6 +841,23 @@ pub(crate) enum ServerFrame<'a> {
     },
     ModuleEnd {
         module_hash: String,
+    },
+    /// Verified availability and indexed verification failures; never an apply.
+    UpdatesDiscovered {
+        candidates: Vec<crate::program_bundle::ProgramIdentity>,
+        unverified: Vec<(usize, String)>,
+    },
+    /// A verified bundle update applied carrying running state (#8546).
+    UpdateApplied {
+        module_hash: String,
+        sequence: u64,
+        summary: crate::program_update::UpdateSummary,
+    },
+    /// `update_approval_required` (#8546): nothing changed; carries the fixed
+    /// summary (including breached terms and signed changelog or fallback) to
+    /// approve.
+    UpdateApprovalRequired {
+        summary: crate::program_update::UpdateSummary,
     },
     /// Starts an admin-only ordered event-history transfer.
     EventHistoryBegin {
@@ -1031,6 +1100,15 @@ pub struct WorldService {
     /// Bounded retained screens a reconnecting client may resume from, keyed
     /// by an opaque token bound to a participant, viewport and view revision.
     pub(crate) resume_baselines: Arc<Mutex<super::resume::BaselineCache>>,
+    /// Shared per-account F12.10 storage quota ledger (#1067, #8546), attached
+    /// via `WorldService::with_storage_quota` or inherited install-if-absent
+    /// from a [`crate::world_hub::WorldHub`].
+    pub(crate) storage_quota: Arc<
+        std::sync::Mutex<Option<Arc<std::sync::Mutex<crate::account_charge::AccountStorageQuota>>>>,
+    >,
+    /// Optional default billing account for direct `WorldService::update_bundle`
+    /// calls when no session caller account is supplied.
+    pub(crate) storage_account: Option<String>,
 }
 
 impl std::fmt::Debug for WorldService {
