@@ -66,3 +66,21 @@ the wire form, renewal, cancellation or how time is carried.
   its own; cancel is immediate and idempotent; an exclusive scope has one
   live writer and refuses older epochs; reaping never resets an epoch.
 - Those tests and clippy on `id-core` pass in a remote GitHub Actions run.
+
+## 2026-12-09T20:55:00Z Progress: slice 2, signed wire form
+
+`crates/id-core/src/lease_signed.rs` adds `SignedLease`: a `WireLease`
+carried as the payload of a `signed_envelope::Envelope`.
+
+- Signing domain `id/lease/v1`; the envelope context is the lease's
+  domain label (`capability`, `write_epoch`, ...), so a signature over
+  one kind of lease cannot be replayed as another kind or as any other
+  signed record.
+- The payload is the lease as canonical CBOR, with relative time only.
+  Decoding is strict: every field required, unknown fields and other
+  payload versions refused.
+- `SignedLease::verify(grantor_key, dispatch)` checks the signing domain,
+  the expected grantor key, the envelope signature and payload digest,
+  and the context, then returns the lease for `WireLease::anchor`.
+
+Next: slice 3, delegated renewal.
