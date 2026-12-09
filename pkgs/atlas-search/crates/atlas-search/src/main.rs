@@ -977,7 +977,7 @@ fn proto_search_request(args: &SearchArgs) -> SearchRequest {
                 .collect(),
         },
         ceiling: ProtoSensitivity::from_ceiling_name(&args.max_sensitivity)
-            .unwrap_or(ProtoSensitivity::Personal),
+            .unwrap_or(ProtoSensitivity::Internal),
         k: u(args.k),
         pool: u(args.pool),
         group_by_session: args.group_by_session,
@@ -1327,11 +1327,11 @@ fn serve_discovery_ceiling(clients: &[server::ClientConfig]) -> atlas_core::shar
         }
     }
     let mut ceiling =
-        atlas_core::shards::TierCeiling::from_sensitivity(atlas_core::Sensitivity::Shareable);
+        atlas_core::shards::TierCeiling::from_sensitivity(atlas_core::Sensitivity::Public);
     for c in clients {
         let cap = atlas_core::shards::TierCeiling::from_sensitivity(
             atlas_core::Sensitivity::from_name(c.ceiling_cap.name())
-                .unwrap_or(atlas_core::Sensitivity::Personal),
+                .unwrap_or(atlas_core::Sensitivity::Internal),
         );
         if height(cap.0) > height(ceiling.0) {
             ceiling = cap;
