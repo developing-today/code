@@ -35,8 +35,24 @@ fn chain_key(seed: u8) -> ChainSigningKey {
     ChainSigningKey::from_bytes(&[seed; 32])
 }
 
-fn make_event(k: &ChainSigningKey, seq: SeqNum, backlink: Option<Hash>, payload: &[u8]) -> Event {
-    sign(k, 1, seq, backlink, payload, None).unwrap()
+fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
+    let key = chain_key(seed);
+    let ext = ChainExt {
+        kind: "message".to_owned(),
+        group: None,
+        after: Vec::new(),
+        tag: None,
+        document: None,
+        removes: None,
+        note: None,
+        link: None,
+        checkpoint: None,
+        rotation: None,
+        chat: None,
+        anchor: None,
+        thread: None,
+    };
+    sign(&key, seq, backlink, None, ext).unwrap()
 }
 
 fn carrier(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
@@ -98,15 +114,15 @@ fn sync_admission_refuses_post_sign_payload_swap() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = SyncAdmission::new(pipeline, Arc::new(Mutex::new(RevocationRegistry::new())));
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
 
-    let ck = chain_key(63);
-    let ev1 = make_event(&ck, 0, None, b"sync-orig");
-    let ev2 = make_event(&ck, 0, None, b"sync-swap");
-    let mut env = carrier(SYNC_DOMAIN, "alice", &key(61), TENANT_A, ev1.encode_cbor().unwrap());
-    env.payload = ev2.encode_cbor().unwrap();
+    let ev1 = signed_event(63, 0, None);
+    let ev2 = signed_event(64, 0, None);
+    let mut env = carrier(SYNC_DOMAIN, "alice", &key(61), TENANT_A, ev1.bytes.clone());
+    env.payload = ev2.bytes.clone();
 
-    let res = admission.admit(op("sync-tamp-1"), &env, &ctx("alice", TENANT_A), &mut store, &ev2);
+    let res = admission.admit(&mut store, op("sync-tamp-1"), &env, &ctx("alice", TENANT_A), 0);
     assert!(res.is_err());
-    assert!(ledger.get(&op("sync-tamp-1")).unwrap().is_none());
+    assert!(ledger.entry(&op("sync-tamp-1")).is_none());
 }
