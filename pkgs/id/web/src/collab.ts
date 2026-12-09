@@ -287,6 +287,32 @@ export function initCollab(
   };
 
   // Listen for editor changes and send steps: [1, version, steps, clientID]
+  // Re-apply edits that were unconfirmed when an Init replaced the
+  // editor, so they are sent again at the new version. They carry over
+  // only when they rebuild exactly the document the user had: that is
+  // true when the Init document is the one those edits were made on
+  // (the usual save-while-typing race), and false when the Init brings
+  // other content - an offline draft, or a session that already holds
+  // the edits - in which case the server's document wins, as before.
+  const carryPendingSteps = (instance: EditorInstance, stepsJson: unknown[], previousDoc: unknown): void => {
+    const { view } = instance;
+    const tr = view.state.tr;
+    try {
+      for (const stepJson of stepsJson) {
+        const result = tr.maybeStep(Step.fromJSON(view.state.schema, stepJson));
+        if (result.failed) return;
+      }
+    } catch (err) {
+      console.warn("[collab] Unconfirmed edits do not apply to the new session; dropping them:", err);
+      return;
+    }
+    if (!tr.docChanged || JSON.stringify(tr.doc.toJSON()) !== JSON.stringify(previousDoc)) {
+      return;
+    }
+    console.log("[collab] Re-applying", stepsJson.length, "unconfirmed step(s) after Init");
+    view.dispatch(tr);
+  };
+
   const handleEditorChange = (): void => {
     if (!editorInstance) return;
     if (stepsInFlight) {
@@ -414,6 +440,14 @@ export function initCollab(
           // version mismatch errors.
           console.log("[collab] Reconnect: re-initializing editor, server version:", version);
           container.removeEventListener("editor:change", handleEditorChange);
+          // Capture the edits the server has not confirmed before the old
+          // editor goes away. A save (REST or auto-save) resets the live
+          // session to the saved bytes and broadcasts this Init (#17070);
+          // a step batch in flight at that moment is refused as a version
+          // mismatch, so re-initializing alone silently drops it.
+          const previousMode = editorInstance.mode;
+          const previousDoc = editorInstance.view.state.doc.toJSON();
+          const pending = getSendableSteps(editorInstance.view);
           // The view is about to be destroyed; the image browser overlay
           // would outlive it on document.body (#1381).
           closeImageBrowser();
@@ -424,6 +458,9 @@ export function initCollab(
           console.log("[collab] Reconnect: new clientID:", myClientID);
 
           container.addEventListener("editor:change", handleEditorChange);
+          if (pending && previousMode === mode) {
+            carryPendingSteps(editorInstance, pending.steps, previousDoc);
+          }
 
           // Re-notify that editor is ready (re-enables save button etc.)
           if (onEditorReady) {

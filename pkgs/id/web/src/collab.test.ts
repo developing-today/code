@@ -707,6 +707,76 @@ describe("in-flight step batches are not resent (#15146)", () => {
   });
 });
 
+describe("unconfirmed edits survive a save's Init", () => {
+  const MSG_STEPS = 1;
+
+  const frame = (socket: FakeWebSocket, index: number): unknown[] =>
+    unpackr.unpack(socket.sent[index] as Uint8Array) as unknown[];
+  const rawDoc = (text: string) => ({
+    type: "doc",
+    content: [text ? { type: "code_block", content: [{ type: "text", text }] } : { type: "code_block" }],
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWebSocket.instances = [];
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+  });
+
+  afterEach(() => {
+    while (liveConnections.length > 0) {
+      liveConnections.pop()?.disconnect();
+    }
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    document.body.innerHTML = "";
+  });
+
+  it("re-sends an in-flight edit when a save resets the session to the content it was made on", () => {
+    const { conn, socket } = openCollab();
+    socket.deliver([MSG_INIT, 0, rawDoc("AAA"), "raw"]);
+    const view = conn.editor!.view;
+    view.dispatch(view.state.tr.insertText("B", 4));
+    expect(socket.sent).toHaveLength(1);
+
+    // A save of the confirmed content resets the session (version 0)
+    // while "B" is in flight; the server will refuse that batch.
+    socket.deliver([MSG_INIT, 0, rawDoc("AAA"), "raw"]);
+
+    const editor = conn.editor!.view;
+    expect(editor.state.doc.textContent).toBe("AAAB");
+    expect(socket.sent).toHaveLength(2);
+    const resent = frame(socket, 1);
+    expect(resent[0]).toBe(MSG_STEPS);
+    expect(resent[1]).toBe(0);
+    expect(resent[2] as unknown[]).toHaveLength(1);
+  });
+
+  it("does not apply an edit twice when the Init already holds it", () => {
+    const { conn, socket } = openCollab();
+    socket.deliver([MSG_INIT, 0, rawDoc("AAA"), "raw"]);
+    const view = conn.editor!.view;
+    view.dispatch(view.state.tr.insertText("B", 4));
+
+    socket.deliver([MSG_INIT, 0, rawDoc("AAAB"), "raw"]);
+
+    expect(conn.editor!.view.state.doc.textContent).toBe("AAAB");
+    expect(socket.sent).toHaveLength(1);
+  });
+
+  it("lets the server's document win when the Init brings other content", () => {
+    const { conn, socket } = openCollab();
+    socket.deliver([MSG_INIT, 0, rawDoc("AAA"), "raw"]);
+    const view = conn.editor!.view;
+    view.dispatch(view.state.tr.insertText("B", 4));
+
+    socket.deliver([MSG_INIT, 0, rawDoc("offline draft"), "raw"]);
+
+    expect(conn.editor!.view.state.doc.textContent).toBe("offline draft");
+    expect(socket.sent).toHaveLength(1);
+  });
+});
+
 describe("UPDATE/CURSOR frame validation (#7873)", () => {
   const MSG_UPDATE = 2;
   const MSG_CURSOR = 4;
