@@ -1,6 +1,12 @@
 //! Bounded transitive closure over a graph snapshot (#21524).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::many_single_char_names,
+    clippy::match_wildcard_for_single_variants
+)]
 
 use std::collections::BTreeSet;
 
@@ -225,7 +231,7 @@ fn hidden_graphs_change_nothing_and_named_hidden_graphs_follow_the_profile() {
     );
     let low = Reads(BTreeSet::from([1]), DisclosureProfile::LowDisclosure);
     let empty = reach(&named, &snapshot, &low, &limits).unwrap();
-    assert!(empty.reached.is_empty());
+    assert_eq!(empty.reached, Vec::new());
     assert!(empty.closed);
     assert_eq!(empty.cost.scanned, 0);
     // A named graph that does not exist reads the same under LowDisclosure.
