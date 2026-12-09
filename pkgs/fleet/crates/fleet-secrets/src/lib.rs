@@ -586,6 +586,31 @@ impl Default for RetryPolicy {
     }
 }
 
+/// The broker retry budget for a caller that runs behind its own
+/// short deadline: the `fleet gh` token cache (#20484, #16826
+/// design section 5). Interactive callers keep
+/// [`BROKER_RETRY_BUDGET`].
+pub const CACHE_BROKER_RETRY_BUDGET: Duration = Duration::from_secs(5);
+
+/// The retry policy for the broker leg that owns the chain's retry
+/// budget, given that budget. The full [`BROKER_RETRY_BUDGET`]
+/// yields exactly [`RetryPolicy::default`]. A shorter budget also
+/// caps the per-attempt exchange timeout at the budget, so one
+/// silent attempt cannot outlast the whole budget; a zero budget
+/// keeps the single-attempt shape and its standard attempt ceiling.
+fn owning_broker_policy(budget: Duration) -> RetryPolicy {
+    let attempt_timeout = if budget.is_zero() {
+        BROKER_ATTEMPT_TIMEOUT
+    } else {
+        budget.min(BROKER_ATTEMPT_TIMEOUT)
+    };
+    RetryPolicy {
+        budget,
+        attempt_timeout,
+        ..RetryPolicy::default()
+    }
+}
+
 /// `delay` plus up to +50% jitter, derived from the wall clock —
 /// enough to decorrelate clients that hit the same restart
 /// window; this crate takes no RNG dependency for it.
@@ -722,6 +747,23 @@ impl Resolver {
     /// #14151) that vault, and on a 1Password-provisioned seat with
     /// no vault named, the discovered single vault (#17140).
     pub fn default_chain(config: &fleet_config::Config) -> Resolver {
+        Resolver::default_chain_with_broker_budget(config, BROKER_RETRY_BUDGET)
+    }
+
+    /// [`Resolver::default_chain`] with the owning broker leg's
+    /// retry budget set to `budget` instead of
+    /// [`BROKER_RETRY_BUDGET`] (#20484). A caller that sits behind
+    /// its own deadline -- the `fleet gh` token cache, whose mint
+    /// must answer inside a client's budget -- passes
+    /// [`CACHE_BROKER_RETRY_BUDGET`], so a broker that keeps
+    /// answering `Unavailable` hands over to the fallback legs in
+    /// seconds rather than after two minutes. Interactive callers
+    /// keep [`Resolver::default_chain`] and its full budget.
+    pub fn default_chain_with_broker_budget(
+        config: &fleet_config::Config,
+        budget: Duration,
+    ) -> Resolver {
+        let owning = owning_broker_policy(budget);
         let mut sources: Vec<Box<dyn SecretSource>> = Vec::new();
         // Exactly one broker leg owns the retry budget: the first
         // one. On the laptop that is the direct leg; the
@@ -731,9 +773,9 @@ impl Resolver {
         // delay the `bws` fallback by a second budget. On the
         // sandbox there is no direct leg, and the session-broker
         // leg owns the budget.
-        let mut broker_retry = RetryPolicy::default();
+        let mut broker_retry = owning;
         if let Some(direct) = DirectBrokerSource::from_config(config) {
-            sources.push(Box::new(direct));
+            sources.push(Box::new(direct.with_retry_policy(owning)));
             broker_retry = RetryPolicy::NONE;
         }
         // The Cloudflare door (#17181): local broker → Cloudflare
@@ -2390,6 +2432,36 @@ pub fn dual_put(
 
 #[cfg(test)]
 mod tests {
+
+    // Oracle (#20484): the full budget leaves the interactive
+    // policy exactly as before.
+    #[test]
+    fn the_full_broker_budget_is_the_default_policy() {
+        assert_eq!(
+            super::owning_broker_policy(BROKER_RETRY_BUDGET),
+            RetryPolicy::default()
+        );
+    }
+
+    // Oracle (#20484): the cache budget caps both the retry loop
+    // and a single attempt at 5s, and keeps the backoff shape.
+    #[test]
+    fn the_cache_broker_budget_caps_retries_and_each_attempt() {
+        let policy = super::owning_broker_policy(CACHE_BROKER_RETRY_BUDGET);
+        assert_eq!(policy.budget, Duration::from_secs(5));
+        assert_eq!(policy.attempt_timeout, Duration::from_secs(5));
+        assert_eq!(policy.initial_delay, BROKER_RETRY_INITIAL_DELAY);
+        assert_eq!(policy.max_delay, BROKER_RETRY_MAX_DELAY);
+    }
+
+    // Oracle (#20484): a zero budget is still one attempt with the
+    // standard ceiling, not a zero-length attempt.
+    #[test]
+    fn a_zero_broker_budget_keeps_the_attempt_ceiling() {
+        let policy = super::owning_broker_policy(Duration::ZERO);
+        assert_eq!(policy.budget, Duration::ZERO);
+        assert_eq!(policy.attempt_timeout, BROKER_ATTEMPT_TIMEOUT);
+    }
     use super::*;
 
     // ---- Scope (#10358 S1, design record §6) ----
