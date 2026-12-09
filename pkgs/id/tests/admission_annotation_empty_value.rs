@@ -128,8 +128,8 @@ fn empty_and_binary_annotation_values_roundtrip_intact() {
     match out {
         PipelineOutcome::Committed { annotations, .. } => {
             assert_eq!(annotations.len(), 2);
-            assert!(annotations[0].value.is_empty());
-            assert_eq!(annotations[1].value, vec![0x00, 0xff, 0x7f]);
+            assert!(annotations[0].value().is_empty());
+            assert_eq!(annotations[1].value(), [0x00, 0xff, 0x7f].as_slice());
         }
         PipelineOutcome::AlreadyCommitted { .. } => panic!("unexpected replay"),
     }
