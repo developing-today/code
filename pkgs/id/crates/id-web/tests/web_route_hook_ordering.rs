@@ -12,7 +12,7 @@ use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
     AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
+    OperationId, OutboxEvent, PrepareDecision, PrepareHook,
     PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
@@ -151,7 +151,7 @@ fn prepare_hooks_and_annotations_follow_deterministic_hook_id_order() {
     assert_eq!(*trace.lock().unwrap(), vec!["hook-a", "hook-m", "hook-z"]);
     match out {
         WebRouteAdmissionOutcome::Committed { annotations, .. } => {
-            let namespaces: Vec<&str> = annotations.iter().map(|a| a.namespace.as_str()).collect();
+            let namespaces: Vec<&str> = annotations.iter().map(|a| a.namespace()).collect();
             assert_eq!(namespaces, vec!["ns/a", "ns/m", "ns/z"]);
         }
         WebRouteAdmissionOutcome::AlreadyCommitted { .. } => panic!("unexpected replay"),
