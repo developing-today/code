@@ -25,20 +25,13 @@
 
 use std::path::Path;
 
-use redb::{
-    Database, ReadableDatabase as _, ReadableTable as _, ReadableTableMetadata as _,
-    TableDefinition,
-};
+use rusqlite::{Connection, OptionalExtension as _, params};
 
 use super::*;
 
 /// The store table holding accepted board records and their first
 /// receipts, by artifact hash.
 pub const BOARD_RECEIPTS_TABLE: &str = "board_receipts";
-
-/// Artifact hash to `(first_receipt_ms, canonical record JSON)`.
-const RECEIPTS: TableDefinition<'static, &str, (u64, &str)> =
-    TableDefinition::new(BOARD_RECEIPTS_TABLE);
 
 /// The outcome of one [`BoardReceiptStore::ingest`] call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,44 +69,44 @@ impl BoardIngestOutcome {
 }
 
 /// One durable local store of accepted [`SignedBoardObject`] records
-/// and their first local receipts, backed by a single redb file (the
-/// store engine the rest of ID uses; the shipped build carries no
-/// SQLite, see `vendor/README.md`).
+/// and their first local receipts, backed by a single SQLite file.
 pub struct BoardReceiptStore {
-    db: Database,
+    conn: Connection,
 }
 
 impl BoardReceiptStore {
     /// Open (creating if needed) the receipt store at `path` and
-    /// ensure its table exists.
+    /// ensure its schema exists.
     ///
     /// # Errors
     ///
     /// Returns an error if the database cannot be opened or the
-    /// table cannot be created.
+    /// schema cannot be created.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let db = Database::create(path).context("open board receipt store")?;
-        Self::with_database(db)
+        let conn = Connection::open(path).context("open board receipt store")?;
+        Self::with_connection(conn)
     }
 
     /// Open an in-memory receipt store (tests and ephemeral callers).
     ///
     /// # Errors
     ///
-    /// Returns an error if the table cannot be created.
+    /// Returns an error if the schema cannot be created.
     pub fn open_in_memory() -> Result<Self> {
-        let db = Database::builder()
-            .create_with_backend(redb::backends::InMemoryBackend::new())
-            .context("open in-memory board receipt store")?;
-        Self::with_database(db)
+        let conn = Connection::open_in_memory().context("open in-memory board receipt store")?;
+        Self::with_connection(conn)
     }
 
-    fn with_database(db: Database) -> Result<Self> {
-        let tx = db.begin_write().context("begin board receipt schema")?;
-        tx.open_table(RECEIPTS)
-            .context("create board receipt table")?;
-        tx.commit().context("commit board receipt schema")?;
-        Ok(Self { db })
+    fn with_connection(conn: Connection) -> Result<Self> {
+        conn.execute_batch(&format!(
+            "CREATE TABLE IF NOT EXISTS {BOARD_RECEIPTS_TABLE} (\
+                hash TEXT PRIMARY KEY, \
+                record_json TEXT NOT NULL, \
+                first_receipt_ms INTEGER NOT NULL\
+            );"
+        ))
+        .context("create board receipt store schema")?;
+        Ok(Self { conn })
     }
 
     /// Verify and durably store one signed board record with its
@@ -145,26 +138,27 @@ impl BoardReceiptStore {
         let hash = checked.hash()?;
         let record_json =
             serde_json::to_string(&checked.artifact).context("encode board record for store")?;
-        let tx = self.db.begin_write().context("begin board ingest")?;
-        let existing = {
-            let mut table = tx.open_table(RECEIPTS).context("open board receipts")?;
-            let existing = table
-                .get(hash.as_str())
-                .context("read board receipt")?
-                .map(|row| row.value().0);
-            if existing.is_none() {
-                table
-                    .insert(hash.as_str(), (now_ms, record_json.as_str()))
-                    .context("store board record and receipt")?;
-            }
-            existing
+        let receipt = i64::try_from(now_ms).context("receipt time does not fit the store")?;
+        let tx = self.conn.transaction().context("begin board ingest")?;
+        let inserted = tx
+            .execute(
+                &format!(
+                    "INSERT OR IGNORE INTO {BOARD_RECEIPTS_TABLE} \
+                     (hash, record_json, first_receipt_ms) VALUES (?1, ?2, ?3)"
+                ),
+                params![hash.as_str(), record_json, receipt],
+            )
+            .context("store board record and receipt")?;
+        let first_receipt_ms = if inserted == 1 {
+            now_ms
+        } else {
+            read_receipt(&tx, &hash)?.context("stored board record has no receipt row")?
         };
         tx.commit().context("commit board ingest")?;
-        Ok(match existing {
-            None => BoardIngestOutcome::Stored {
-                first_receipt_ms: now_ms,
-            },
-            Some(first_receipt_ms) => BoardIngestOutcome::Replayed { first_receipt_ms },
+        Ok(if inserted == 1 {
+            BoardIngestOutcome::Stored { first_receipt_ms }
+        } else {
+            BoardIngestOutcome::Replayed { first_receipt_ms }
         })
     }
 
@@ -173,14 +167,10 @@ impl BoardReceiptStore {
     ///
     /// # Errors
     ///
-    /// Returns an error if the read fails.
+    /// Returns an error if the read fails or a stored receipt is
+    /// corrupt.
     pub fn first_receipt(&self, hash: &ArtifactHash) -> Result<Option<u64>> {
-        let tx = self.db.begin_read().context("begin board receipt read")?;
-        let table = tx.open_table(RECEIPTS).context("open board receipts")?;
-        Ok(table
-            .get(hash.as_str())
-            .context("read board receipt")?
-            .map(|row| row.value().0))
+        read_receipt(&self.conn, hash)
     }
 
     /// One stored record and its first receipt, by hash.
@@ -190,13 +180,25 @@ impl BoardReceiptStore {
     /// Returns an error if the read fails or the stored record no
     /// longer verifies.
     pub fn get(&self, hash: &ArtifactHash) -> Result<Option<(SignedBoardObject, u64)>> {
-        let tx = self.db.begin_read().context("begin board record read")?;
-        let table = tx.open_table(RECEIPTS).context("open board receipts")?;
-        let Some(row) = table.get(hash.as_str()).context("read board record")? else {
-            return Ok(None);
-        };
-        let (receipt, record_json) = row.value();
-        Ok(Some((decode_record(record_json)?, receipt)))
+        let row: Option<(String, i64)> = self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT record_json, first_receipt_ms FROM {BOARD_RECEIPTS_TABLE} \
+                     WHERE hash = ?1"
+                ),
+                params![hash.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .context("read board record")?;
+        match row {
+            None => Ok(None),
+            Some((record_json, receipt)) => {
+                let object = decode_record(&record_json)?;
+                Ok(Some((object, decode_receipt(hash, receipt)?)))
+            }
+        }
     }
 
     /// True when the store holds a record for `hash`.
@@ -214,9 +216,14 @@ impl BoardReceiptStore {
     ///
     /// Returns an error if the read fails.
     pub fn len(&self) -> Result<usize> {
-        let tx = self.db.begin_read().context("begin board record count")?;
-        let table = tx.open_table(RECEIPTS).context("open board receipts")?;
-        let count = table.len().context("count board records")?;
+        let count: i64 = self
+            .conn
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {BOARD_RECEIPTS_TABLE}"),
+                [],
+                |row| row.get(0),
+            )
+            .context("count board records")?;
         usize::try_from(count).context("board record count does not fit")
     }
 
@@ -236,45 +243,67 @@ impl BoardReceiptStore {
     ///
     /// # Errors
     ///
-    /// Returns an error if the read fails or a stored hash is
-    /// malformed.
+    /// Returns an error if the read fails or a stored receipt is
+    /// corrupt.
     pub fn hashes_in_receipt_order(&self) -> Result<Vec<(ArtifactHash, u64)>> {
-        self.rows_in_receipt_order()?
-            .into_iter()
-            .map(|(receipt, hash, _)| Ok((ArtifactHash::new(hash)?, receipt)))
-            .collect()
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT hash, first_receipt_ms FROM {BOARD_RECEIPTS_TABLE} \
+                 ORDER BY first_receipt_ms ASC, hash ASC"
+            ))
+            .context("prepare board receipt order")?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .context("read board receipt order")?;
+        let mut ordered = Vec::new();
+        for row in rows {
+            let (hash, receipt) = row.context("read board receipt order row")?;
+            let hash = ArtifactHash::new(hash)?;
+            ordered.push((hash.clone(), decode_receipt(&hash, receipt)?));
+        }
+        Ok(ordered)
     }
 
     /// Every stored record with its first receipt, in
     /// [`BoardReceiptStore::hashes_in_receipt_order`] order — the
     /// sequence a caller feeds to [`BoardGraph`] or the #19603
-    /// projection. One read transaction serves the whole sequence.
+    /// projection.
     ///
     /// # Errors
     ///
     /// Returns an error if a read fails or a stored record no longer
     /// verifies.
     pub fn records_in_receipt_order(&self) -> Result<Vec<(SignedBoardObject, u64)>> {
-        self.rows_in_receipt_order()?
+        self.hashes_in_receipt_order()?
             .into_iter()
-            .map(|(receipt, _, record_json)| Ok((decode_record(&record_json)?, receipt)))
+            .map(|(hash, _)| {
+                self.get(&hash)?
+                    .context("board record vanished during ordered read")
+            })
             .collect()
     }
+}
 
-    /// Every row as `(first_receipt_ms, hash, record JSON)`, sorted by
-    /// receipt and then canonical ID.
-    fn rows_in_receipt_order(&self) -> Result<Vec<(u64, String, String)>> {
-        let tx = self.db.begin_read().context("begin board receipt order")?;
-        let table = tx.open_table(RECEIPTS).context("open board receipts")?;
-        let mut rows = Vec::new();
-        for entry in table.iter().context("read board receipt order")? {
-            let (hash, row) = entry.context("read board receipt order row")?;
-            let (receipt, record_json) = row.value();
-            rows.push((receipt, hash.value().to_owned(), record_json.to_owned()));
-        }
-        rows.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-        Ok(rows)
-    }
+/// Reads one receipt row through anything that can run a query (the
+/// store connection or an open ingest transaction).
+fn read_receipt(source: &Connection, hash: &ArtifactHash) -> Result<Option<u64>> {
+    let row: Option<i64> = source
+        .query_row(
+            &format!("SELECT first_receipt_ms FROM {BOARD_RECEIPTS_TABLE} WHERE hash = ?1"),
+            params![hash.as_str()],
+            |row| row.get(0),
+        )
+        .optional()
+        .context("read board receipt")?;
+    row.map(|receipt| decode_receipt(hash, receipt)).transpose()
+}
+
+fn decode_receipt(hash: &ArtifactHash, stored: i64) -> Result<u64> {
+    u64::try_from(stored)
+        .with_context(|| format!("the first receipt of {} is negative", hash.as_str()))
 }
 
 fn decode_record(record_json: &str) -> Result<SignedBoardObject> {
@@ -327,7 +356,7 @@ mod tests {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
         std::env::temp_dir().join(format!(
-            "id-board-receipts-{tag}-{}-{unique}.redb",
+            "id-board-receipts-{tag}-{}-{unique}.sqlite",
             std::process::id()
         ))
     }

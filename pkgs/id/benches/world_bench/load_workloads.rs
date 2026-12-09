@@ -89,6 +89,7 @@ pub fn bench_journal_append(dir: &PathBuf, entries: u64, reps: usize) -> Result<
                 scale: "S0".to_owned(),
                 surface: loadgen::Surface::InProcess,
                 actors: 1,
+                operator_allows_remote: false,
             },
         )
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -189,6 +190,7 @@ pub fn bench_compaction(dir: &PathBuf, entries: u64, reps: usize) -> Result<Vec<
                 scale: "S0".to_owned(),
                 surface: loadgen::Surface::InProcess,
                 actors: 1,
+                operator_allows_remote: false,
             },
         )
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -474,6 +476,7 @@ pub fn bench_guest_replay(events: u64, reps: usize) -> Result<Vec<f64>> {
                 scale: "S0".to_owned(),
                 surface: loadgen::Surface::InProcess,
                 actors: 1,
+                operator_allows_remote: false,
             },
         )
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -602,6 +605,7 @@ pub fn bench_fanout(clients: usize, rounds: u64, reps: usize) -> Result<Vec<f64>
                 scale: "S0".to_owned(),
                 surface: loadgen::Surface::InProcess,
                 actors: 1,
+                operator_allows_remote: false,
             },
         )
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -957,6 +961,7 @@ fn bench_hot_world_sustained_with_config(
             scale: "S0".to_owned(),
             surface: loadgen::Surface::InProcess,
             actors: 1,
+            operator_allows_remote: false,
         },
     )
     .map_err(|e| anyhow::anyhow!("{e}"))?;
