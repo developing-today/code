@@ -155,7 +155,7 @@ fn partial_outbox_failure_retries_only_failed_hook() {
     assert_eq!(ok3.load(Ordering::SeqCst), 1);
 
     fail2.store(false, Ordering::SeqCst);
-    assert!(pipeline.retry_outbox().is_empty());
+    assert!(pipeline.retry_outbox().unwrap().is_empty());
     assert_eq!(ok1.load(Ordering::SeqCst), 1);
     assert_eq!(ok2.load(Ordering::SeqCst), 1);
     assert_eq!(ok3.load(Ordering::SeqCst), 1);
