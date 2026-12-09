@@ -680,8 +680,27 @@ async fn read_answers(mut stream: SplitStream<Socket>, slot: usize, ledger: Arc<
 /// own session for the whole attack, each answered within the
 /// 5-second deadline. Returns the slowest answer.
 async fn run_canary(
+    socket: Socket,
+    capability: String,
+    until: Instant,
+) -> Result<Duration, String> {
+    run_canary_held(socket, capability, until).await.1
+}
+
+/// [`run_canary`], handing the socket back so the caller can keep the
+/// canary's session open, as a baseline that counts it needs.
+async fn run_canary_held(
     mut socket: Socket,
     capability: String,
+    until: Instant,
+) -> (Socket, Result<Duration, String>) {
+    let slowest = canary_rounds(&mut socket, &capability, until).await;
+    (socket, slowest)
+}
+
+async fn canary_rounds(
+    socket: &mut Socket,
+    capability: &str,
     until: Instant,
 ) -> Result<Duration, String> {
     let mut slowest = Duration::ZERO;
@@ -689,12 +708,12 @@ async fn run_canary(
     while Instant::now() < until {
         let start = Instant::now();
         socket
-            .send(Message::Text(info_frame(&capability).into()))
+            .send(Message::Text(info_frame(capability).into()))
             .await
             .map_err(|error| format!("canary send {sent}: {error}"))?;
         let answered = tokio::time::timeout(
             CANARY_DEADLINE,
-            await_frame(&mut socket, "canary module_info", |_, frame| {
+            await_frame(socket, "canary module_info", |_, frame| {
                 frame.get("type").and_then(serde_json::Value::as_str) == Some("module_info")
             }),
         )
@@ -1241,7 +1260,7 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
         // The attack phase: attempts start on schedule, each in its
         // own task, whatever the earlier ones are doing.
         let start = Instant::now();
-        let canary = tokio::spawn(run_canary(
+        let canary = tokio::spawn(run_canary_held(
             canary_socket,
             canary_capability,
             start + CHURN_ATTACK,
@@ -1296,7 +1315,11 @@ fn session_churn_leaves_maintained_sessions_and_the_canary_usable_and_returns_to
                 Err(_) => counts.unanswered += 1,
             }
         }
-        let canary = canary.await.unwrap();
+        // Held open until the block ends, like the co-tenant below:
+        // the baseline counts it, so dropping it here let the settled
+        // count land one under the baseline whenever the hub reaped it
+        // before recovery began.
+        let (_canary_socket, canary) = canary.await.unwrap();
         // Held open until the block ends: the baseline counts it.
         let (_cotenant_socket, under_attack) = cotenant.await.unwrap();
 
