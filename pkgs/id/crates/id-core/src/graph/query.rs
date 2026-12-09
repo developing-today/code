@@ -40,13 +40,20 @@
 //! all a page needs to know whether more rows follow, so a first page
 //! over a hot node costs about its page size, not the node's degree.
 //!
-//! A page that is not the last carries a [`Cursor`] bound to the
-//! snapshot frontier and the query (see [`super::cursor`]).
+//! A page that is not the last carries a keyset [`Cursor`] (format v3,
+//! #21519) bound to the snapshot frontier, the query, the authority
+//! generation, the capability scope (the readable graph set) and the
+//! assertions the page's last row matched (see [`super::cursor`]). A
+//! resumed page seeks just past that row: each pattern skips, without
+//! counting a step, the candidates that would only rebuild rows at or
+//! before it, so a later page over a hot node costs about its page size
+//! too, not the rows already returned. Format-v2 offset cursors are
+//! refused.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
-use super::cursor::{Cursor, CursorError, Frontier};
+use super::cursor::{AssertionRef, Cursor, CursorError, Frontier};
 use super::term::{Term, Triple};
 use crate::canonical_cbor::{Value, encode_canonical};
 use crate::signed_envelope::{EnvelopeId, LogicalGraphId};
@@ -59,6 +66,7 @@ pub const MAX_VARIABLE_BYTES: usize = 64;
 const FRONTIER_DOMAIN: &[u8] = b"id/graph-frontier/v1\0";
 const GRAPH_FRONTIER_DOMAIN: &[u8] = b"id/graph-logical-frontier/v1\0";
 const QUERY_DOMAIN: &[u8] = b"id/graph-query/v1\0";
+const SCOPE_DOMAIN: &[u8] = b"id/graph-query-cap-scope/v1\0";
 
 /// Operator-validated finite ceilings. Requests cannot raise them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,6 +228,28 @@ fn assertion_key(assertion: &StoredAssertion) -> AssertionKey {
     )
 }
 
+/// The cursor identity of the assertion with `key`.
+const fn assertion_ref(key: &AssertionKey) -> AssertionRef {
+    let (graph, _, (tag, digest, index)) = key;
+    AssertionRef {
+        graph: *graph,
+        tag: *tag,
+        digest: *digest,
+        index: *index,
+    }
+}
+
+/// The capability scope a keyset cursor binds: a hash of the readable
+/// graphs, ascending.
+fn scope_hash(readable: &[[u8; 32]]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(SCOPE_DOMAIN);
+    for graph in readable {
+        hasher.update(graph);
+    }
+    *hasher.finalize().as_bytes()
+}
+
 /// Positions in [`Snapshot::assertions`], per graph, ascending.
 type GraphLists = BTreeMap<[u8; 32], Vec<usize>>;
 
@@ -242,6 +272,8 @@ pub struct Snapshot {
     /// For subject, predicate and object: term bytes to the assertions
     /// holding that term there, by graph.
     by_term: [HashMap<Vec<u8>, GraphLists>; 3],
+    /// Each assertion's position, by its cursor identity.
+    by_id: HashMap<AssertionRef, usize>,
 }
 
 /// Fold an ascending sequence of `(graph_id, graph_digest)` pairs into
@@ -289,7 +321,10 @@ impl Snapshot {
         keyed.sort_by(|a, b| a.0.cmp(&b.0));
         let mut by_graph = GraphLists::new();
         let mut by_term: [HashMap<Vec<u8>, GraphLists>; 3] = Default::default();
-        for (at, ((graph, terms, _), _)) in keyed.iter().enumerate() {
+        let mut by_id = HashMap::with_capacity(keyed.len());
+        for (at, (key, _)) in keyed.iter().enumerate() {
+            by_id.insert(assertion_ref(key), at);
+            let (graph, terms, _) = key;
             by_graph.entry(*graph).or_default().push(at);
             for (index, term) in by_term.iter_mut().zip(terms) {
                 index
@@ -306,6 +341,7 @@ impl Snapshot {
             assertions: keyed,
             by_graph,
             by_term,
+            by_id,
         }
     }
 
@@ -618,8 +654,8 @@ fn matches(pattern: &TriplePattern, assertion: &StoredAssertion, bindings: &mut 
 /// Authority (#18874): `policy` is consulted fresh on every call,
 /// including cursor resumes — the policy passed at resume time is the
 /// authority of record for that page. A cursor supplies position only
-/// and no independent authority, and (cursor format v2) it binds the
-/// [`GraphReadPolicy::authority_generation`] it was issued under: if
+/// and no independent authority, and (cursor formats v2 and v3) it binds
+/// the [`GraphReadPolicy::authority_generation`] it was issued under: if
 /// the resume-time policy reports a different generation, the resume
 /// is refused as [`QueryError::CursorExpired`] instead of serving a
 /// page under stale authority.
@@ -674,36 +710,71 @@ pub fn run(
         .collect();
     let frontier = snapshot.frontier_for_graphs(&readable);
     let digest = query.digest();
-    let offset = match &query.cursor {
-        Some(cursor) => cursor.resume(frontier, digest, policy.authority_generation())?,
-        None => 0,
+    let generation = policy.authority_generation();
+    let scope = scope_hash(&readable);
+    // The positions of the assertions the previous page's last row
+    // matched, one per pattern. Every identity must name an assertion
+    // in a readable graph of this snapshot; with the frontier and scope
+    // already matched, only a forged cursor names anything else.
+    let after: Option<Vec<usize>> = match &query.cursor {
+        Some(cursor) => {
+            let last = cursor.resume_keyset(frontier, digest, generation, scope)?;
+            if last.len() != query.patterns.len() {
+                return Err(QueryError::CursorMismatch);
+            }
+            let positions = last
+                .iter()
+                .map(|id| {
+                    readable
+                        .binary_search(&id.graph)
+                        .ok()
+                        .and_then(|_| snapshot.by_id.get(id).copied())
+                })
+                .collect::<Option<Vec<usize>>>()
+                .ok_or(QueryError::CursorMismatch)?;
+            Some(positions)
+        }
+        None => None,
     };
 
     // Rows through the end of this page, plus one to tell whether more
     // follow: the last pattern stops extending once it has that many.
-    let wanted = offset.saturating_add(u64::from(limit));
+    let wanted = u64::from(limit);
     let last = query.patterns.len() - 1;
     let mut scanned = 0_u64;
-    let mut partial: Vec<(Vec<usize>, Bindings)> = vec![(Vec::new(), Bindings::new())];
+    // Each partial row carries whether its path so far equals the
+    // resume row's prefix ("tight"). Only a tight row can extend into
+    // rows at or before the resume row, so only it skips candidates:
+    // those below the resume row's assertion for this pattern, and at
+    // the last pattern that assertion too. Candidate lists ascend, so
+    // the skip is a binary search, and skipped candidates cost no step.
+    let mut partial: Vec<(Vec<usize>, Bindings, bool)> =
+        vec![(Vec::new(), Bindings::new(), after.is_some())];
     for (position, pattern) in query.patterns.iter().enumerate() {
         let mut next = Vec::new();
-        'rows: for (chosen, bindings) in &partial {
-            for &at in snapshot
-                .candidates(pattern, bindings, &readable, policy)
-                .into_iter()
-                .flatten()
-            {
-                scanned += 1;
-                if scanned > profile.max_steps {
-                    return Err(QueryError::BudgetExceeded { scanned });
-                }
-                let mut extended = bindings.clone();
-                if matches(pattern, &snapshot.assertions[at].1, &mut extended) {
-                    let mut path = chosen.clone();
-                    path.push(at);
-                    next.push((path, extended));
-                    if position == last && next.len() as u64 > wanted {
-                        break 'rows;
+        let bound = after.as_ref().map(|after| after[position]);
+        'rows: for (chosen, bindings, tight) in &partial {
+            for list in snapshot.candidates(pattern, bindings, &readable, policy) {
+                let from = match bound {
+                    Some(bound) if *tight && position == last => {
+                        list.partition_point(|at| *at <= bound)
+                    }
+                    Some(bound) if *tight => list.partition_point(|at| *at < bound),
+                    _ => 0,
+                };
+                for &at in &list[from..] {
+                    scanned += 1;
+                    if scanned > profile.max_steps {
+                        return Err(QueryError::BudgetExceeded { scanned });
+                    }
+                    let mut extended = bindings.clone();
+                    if matches(pattern, &snapshot.assertions[at].1, &mut extended) {
+                        let mut path = chosen.clone();
+                        path.push(at);
+                        next.push((path, extended, *tight && Some(at) == bound));
+                        if position == last && next.len() as u64 > wanted {
+                            break 'rows;
+                        }
                     }
                 }
             }
@@ -712,18 +783,17 @@ pub fn run(
     }
     // Candidates come in assertion-key order and each pass extends the
     // partial rows in order, so `partial` is already in the stable row
-    // order: lexicographic over the matched assertions' keys. When the
-    // last pass stopped early, `partial` holds exactly `wanted + 1`
-    // rows, so `end < total` below still says whether more follow.
+    // order: lexicographic over the matched assertions' keys, starting
+    // just after the resume row. When the last pass stopped early,
+    // `partial` holds exactly `limit + 1` rows, so `end < total` below
+    // still says whether more follow.
 
     let total = partial.len() as u64;
-    let start = offset.min(total);
-    let end = start.saturating_add(u64::from(limit)).min(total);
-    let rows: Vec<Row> = partial
+    let end = u64::from(limit).min(total);
+    let page = &partial[..usize::try_from(end).unwrap_or(partial.len())];
+    let rows: Vec<Row> = page
         .iter()
-        .skip(usize::try_from(start).unwrap_or(usize::MAX))
-        .take(usize::try_from(end - start).unwrap_or(0))
-        .map(|(path, bindings)| Row {
+        .map(|(path, bindings, _)| Row {
             values: query
                 .projection
                 .iter()
@@ -742,8 +812,13 @@ pub fn run(
                 .collect(),
         })
         .collect();
-    let next_cursor =
-        (end < total).then(|| Cursor::new(frontier, digest, policy.authority_generation(), end));
+    let next_cursor = page.last().filter(|_| end < total).map(|(path, _, _)| {
+        let last: Vec<AssertionRef> = path
+            .iter()
+            .map(|at| assertion_ref(&snapshot.assertions[*at].0))
+            .collect();
+        Cursor::keyset(frontier, digest, generation, scope, &last)
+    });
     Ok(QueryPage {
         complete: next_cursor.is_none(),
         cost: Cost {
