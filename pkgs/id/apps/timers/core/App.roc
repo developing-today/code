@@ -989,21 +989,14 @@ expect {
 }
 
 # Errors: bad words are refused at once, state problems when the time comes.
-expect {
-    m1 = run(init(0), ["start pomodoro 5m"])
-    m2 = run(init(0), ["start x 8d"])
-    m3 = run(init(0), ["start bad! 5m"])
-    m4 = run(init(0), ["start t 5m", "now ${U64.to_str(noon)}", "start t 2m", "now ${U64.to_str(noon + 1000)}"])
-    m5 = run(init(0), ["pause ghost", "now ${U64.to_str(noon)}"])
-    m6 = run(init(0), ["now ${U64.to_str(noon)}", "now 5"])
-    m1.last_msg == "ERROR: reserved_name"
-    and m2.last_msg == "ERROR: too_long"
-    and m3.last_msg == "ERROR: invalid_name"
-    and m4.last_msg == "ERROR: timer_exists t"
-    and m5.last_msg == "ERROR: unknown_timer ghost"
-    and m6.last_msg == "ERROR: clock_backwards"
-    and List.is_empty(m1.awaiting)
-}
+expect run(init(0), ["start pomodoro 5m"]).last_msg == "ERROR: reserved_name"
+expect run(init(0), ["start x 200h"]).last_msg == "ERROR: too_long"
+expect run(init(0), ["start x 8d"]).last_msg == "ERROR: invalid_duration"
+expect run(init(0), ["start bad! 5m"]).last_msg == "ERROR: invalid_name"
+expect List.is_empty(run(init(0), ["start bad! 5m"]).awaiting)
+expect run(init(0), ["start t 5m", "now ${U64.to_str(noon)}", "start t 2m", "now ${U64.to_str(noon + 1000)}"]).last_msg == "ERROR: timer_exists t"
+expect run(init(0), ["pause ghost", "now ${U64.to_str(noon)}"]).last_msg == "ERROR: unknown_timer ghost"
+expect run(init(0), ["now ${U64.to_str(noon)}", "now 5"]).last_msg == "ERROR: clock_backwards"
 
 # Pomodoro: work, short break, work, and a long break after the second work
 # phase with `every 2`, each phase starting where the last one ended.
