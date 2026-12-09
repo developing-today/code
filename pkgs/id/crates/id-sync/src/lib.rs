@@ -43,6 +43,7 @@ pub mod forwarding_sink;
 pub mod graph_frontier;
 pub(crate) mod hex;
 pub mod host;
+pub mod listing;
 pub mod log_sync;
 pub mod meta_client;
 pub mod protocol;
