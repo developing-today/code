@@ -108,6 +108,15 @@ worlds). A map from world to row makes both linear (13.6 ms and
 scan, at about 18 ns per entry rather than 44, because it no longer
 lowercases a copy of each field; only a text index would remove it.
 
+The served registry view (behind the registry endpoint and
+`id registry browse`) had its own quadratic term, fixed on 2026-12-09
+([results file](../../benches/results/2026-12-09T19-10Z-namespace-registry-view-cliff5.md)):
+it found each row's lookalikes by scanning every served row, so a
+browse of 3 × 10⁴ worlds took 3.1 s. Grouping worlds by normalized
+name, only for the names shown, makes it 174 ms there and 871 ms at
+10⁵, while a one-name search stays at its old cost (75 ms at
+3 × 10⁴).
+
 ## Blob GC safety under partition (cliff 4, measured 2026-12-06)
 
 The `blob_gc_partition` workload (#18847) runs the real
