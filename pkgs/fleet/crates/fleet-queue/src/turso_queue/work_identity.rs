@@ -155,6 +155,80 @@ pub fn work_identity(row: &Value) -> Option<WorkIdentity> {
     })
 }
 
+/// The base form of a dedupe key (#20632): a dispatch filing
+/// suffixes its key with `:dispatch:<token>` to file a distinct
+/// row for the same work, so the base key and any dispatch-suffixed
+/// variant of it name ONE (repo, issue, kind) work identity. Filing-
+/// time suppression must compare keys in this base form, or a live
+/// dispatch-suffixed task is invisible to a base-key filing (and a
+/// base-key holder is invisible to a dispatch-suffixed filing).
+pub fn dedupe_key_base(key: &str) -> &str {
+    match key.find(":dispatch:") {
+        Some(idx) => &key[..idx],
+        None => key,
+    }
+}
+
+/// The live task, in any queue, whose dedupe key is `base_key` or a
+/// dispatch-suffixed variant of it (#20632), oldest first. The
+/// holder's payload need not yield a work identity — a dispatch
+/// row's packet shape is the dispatcher's, not the repo-task
+/// family's — so this match is on the key alone. Quarantined
+/// (invalid) rows never absorb a filing, mirroring holds_identity.
+pub(crate) fn live_dedupe_key_holder(
+    t: &TursoBackend,
+    base_key: &str,
+) -> Result<Option<Value>, TErr> {
+    let rows = t.query_objs(
+        &format!(
+            "SELECT {TASK_COLS} FROM tasks \
+             WHERE status IN ('queued', 'claimed', 'parked', 'handed_off', 'blocked') \
+               AND (dedupe_key = ? \
+                    OR substr(dedupe_key, 1, length(?) + 10) = ? || ':dispatch:') \
+             ORDER BY id ASC"
+        ),
+        &[
+            Arg::Text(base_key.to_string()),
+            Arg::Text(base_key.to_string()),
+            Arg::Text(base_key.to_string()),
+        ],
+        &TASK_JSON_COLS,
+    )?;
+    Ok(rows.into_iter().find(|row| {
+        // Re-check the live/key conditions in Rust as well as in
+        // SQL: the SQL is the production filter, but the row is
+        // only a holder when it is genuinely live, unquarantined,
+        // and its key really is the base key or a dispatch variant
+        // of it.
+        let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
+        let key = row.get("dedupe_key").and_then(|v| v.as_str()).unwrap_or("");
+        claim_guard_reason(row).is_none()
+            && matches!(
+                status,
+                "queued" | "claimed" | "parked" | "handed_off" | "blocked"
+            )
+            && dedupe_key_base(key) == base_key
+            && !key.is_empty()
+    }))
+}
+
+/// The machine-readable collision a dedupe-key-variant hit reports
+/// (#20632): same shape family as dedupe_match_detail, with its own
+/// rule so a filer can tell a key-form match from an exact hit.
+pub fn dedupe_key_variant_detail(row: &Value) -> Value {
+    json!({
+        "rule": "dedupe_key_dispatch_variant",
+        "task_id": row.get("id").cloned().unwrap_or(Value::Null),
+        "status": row.get("status").cloned().unwrap_or(Value::Null),
+        "queue": row.get("queue").cloned().unwrap_or(Value::Null),
+        "dedupe_key": row.get("dedupe_key").cloned().unwrap_or(Value::Null),
+        "hint": "a live task already holds this work under a dispatch-suffixed \
+                 dedupe key (the base key and its :dispatch: variants are one \
+                 work identity, #20632); attach follow-ups to the existing \
+                 task instead of filing a duplicate",
+    })
+}
+
 /// The packet's `dedupe_override` reason, when it names one.
 pub fn dedupe_override(packet: &Value) -> Option<String> {
     let payload = packet.get("payload").unwrap_or(packet);
@@ -434,6 +508,24 @@ mod tests {
         let mut triage = valid.clone();
         triage["payload"]["kind"] = json!("triage");
         assert!(!holds_identity(&triage, &id));
+    }
+
+    #[test]
+    fn dedupe_key_base_strips_only_the_dispatch_suffix_20632() {
+        assert_eq!(
+            dedupe_key_base("repo-health:v1:fix:developing-today/code:issue:13879"),
+            "repo-health:v1:fix:developing-today/code:issue:13879"
+        );
+        assert_eq!(
+            dedupe_key_base(
+                "repo-health:v1:fix:developing-today/code:issue:13879:dispatch:13879c01"
+            ),
+            "repo-health:v1:fix:developing-today/code:issue:13879"
+        );
+        // A key that merely contains the word is untouched unless the
+        // colon-delimited segment is present.
+        assert_eq!(dedupe_key_base("k:dispatchx:1"), "k:dispatchx:1");
+        assert_eq!(dedupe_key_base(""), "");
     }
 
     #[test]
