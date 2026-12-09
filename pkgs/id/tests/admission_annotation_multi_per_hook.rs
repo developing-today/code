@@ -128,7 +128,7 @@ fn multiple_annotations_from_one_hook_preserve_emission_order() {
         .unwrap();
     match out {
         PipelineOutcome::Committed { annotations, .. } => {
-            let keys: Vec<&str> = annotations.iter().map(|a| a.key.as_str()).collect();
+            let keys: Vec<&str> = annotations.iter().map(|a| a.key()).collect();
             assert_eq!(keys, vec!["first", "second", "third"]);
         }
         PipelineOutcome::AlreadyCommitted { .. } => panic!("unexpected replay"),
