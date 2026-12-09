@@ -39,6 +39,7 @@ on:
       - "pkgs/id/apps/farkle/**"
       - "pkgs/id/apps/craps/**"
       - "pkgs/id/apps/paddle-ball/**"
+      - "pkgs/id/apps/bricks/**"
       - "pkgs/id/examples/roc-world/**"
       - "pkgs/id/examples/roc-web-wasm/**"
       - "pkgs/id/examples/roc-cap-demo/**"
@@ -209,6 +210,9 @@ jobs:
       - name: Paddle Ball tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/paddle-ball/program/main.roc
 
+      - name: Bricks tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/bricks/program/main.roc
+
       - name: Build checkers to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/program/build.sh
 
@@ -238,6 +242,9 @@ jobs:
 
       - name: Build Paddle Ball to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/paddle-ball/program/build.sh
+
+      - name: Build Bricks to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/bricks/program/build.sh
 
       - name: Record the modules in the job summary
         run: |
