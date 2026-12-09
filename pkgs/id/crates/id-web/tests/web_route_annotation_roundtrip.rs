@@ -55,7 +55,7 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
     let req = WebRouteRequest {
         method: method.to_string(),
         path: path.to_string(),
-        body: serde_json::json!({"ok": true}),
+        body_sha256: None,
     };
     serde_json::to_vec(&req).unwrap()
 }
@@ -102,20 +102,20 @@ impl PrepareHook for TagPrepare {
     fn namespace(&self) -> &str {
         "audit"
     }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("audit", "route-tag", b"v7".to_vec()).unwrap()],
-            follow_ups: Vec::new(),
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![
+            Annotation::new("audit", "route-tag", b"v7".to_vec()).unwrap(),
+        ])
     }
 }
 
 #[test]
 fn web_route_preserves_prepare_annotations_across_commit_and_replay() {
+    let ledger = Arc::new(MemoryOperationLedger::new());
     let mut pipeline = AdmissionPipeline::new(
         gate_alice(),
         AllowReauth::new(1),
-        Arc::new(MemoryOperationLedger::new()),
+        ledger.clone(),
         Arc::new(MemoryOutboxJournal::new()),
     );
     pipeline.register_prepare(Arc::new(TagPrepare {
@@ -136,10 +136,14 @@ fn web_route_preserves_prepare_annotations_across_commit_and_replay() {
         other => panic!("expected Committed, got {other:?}"),
     }
     match replayed {
-        WebRouteAdmissionOutcome::Replayed { annotations, .. } => {
-            assert_eq!(annotations.len(), 1);
-            assert_eq!(annotations[0].value(), b"v7");
+        WebRouteAdmissionOutcome::AlreadyCommitted { .. } => {
+            // The replay outcome carries no annotations; the preserved
+            // annotations live on the ledger entry for the operation.
+            let entry = ledger.entry(&op("web-ann-1")).expect("ledger entry");
+            assert_eq!(entry.annotations.len(), 1);
+            assert_eq!(entry.annotations[0].key(), "route-tag");
+            assert_eq!(entry.annotations[0].value(), b"v7");
         }
-        other => panic!("expected Replayed, got {other:?}"),
+        other => panic!("expected AlreadyCommitted, got {other:?}"),
     }
 }
