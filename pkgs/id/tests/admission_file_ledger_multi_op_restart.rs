@@ -109,7 +109,7 @@ fn file_operation_ledger_persists_twelve_ops_across_restart() {
     for (i, env) in envs.iter().enumerate() {
         let out = pipeline.run(op(&format!("fl-op-{i}")), env, &ctx("alice"), |_| Ok(())).unwrap();
         if i < 6 {
-            assert!(matches!(out, PipelineOutcome::Replayed { .. }));
+            assert!(matches!(out, PipelineOutcome::AlreadyCommitted { .. }));
         } else {
             assert!(matches!(out, PipelineOutcome::Committed { .. }));
         }
