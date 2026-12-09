@@ -143,7 +143,7 @@ fn durable_web_route_persists_replay_and_refuses_rebind_across_restart() {
     assert!(!commit_called, "replay across restart must not re-invoke commit");
     match replay {
         WebRouteAdmissionOutcome::AlreadyCommitted { receipt } => {
-            assert_eq!(receipt.envelope_id, first_receipt.envelope_id);
+            assert_eq!(receipt.envelope_id(), first_receipt.envelope_id());
         }
         WebRouteAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
     }
