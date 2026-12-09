@@ -64,8 +64,9 @@ console.log("p".repeat(5000));
 }
 
 // The final expression is projected too, and the token-cost note for the
-// PR: the bytes a caller's context receives for a ~1MB result, without
-// and with a 256KiB budget.
+// PR: the bytes a caller's context receives for a ~550KB result (under
+// the generated client's 1 MiB final-value limit, past which a final
+// crosses in inspected form), without and with a 256KiB budget.
 func TestResultBudgetSpillsALargeFinalExpression(t *testing.T) {
 	needRuntime(t)
 	module := codegen.Module(nil, "http://127.0.0.1:1", "")
@@ -74,7 +75,7 @@ func TestResultBudgetSpillsALargeFinalExpression(t *testing.T) {
 		svc := service(t, store(t))
 		svc.Limits.ResultBudget = budget
 		res, err := svc.RunWith(context.Background(), runner.Options{
-			Source:       `const rows = []; for (let i = 0; i < 20000; i++) rows.push({ id: i, name: "row-" + i, pad: "z".repeat(20) }); rows`,
+			Source:       `const rows = []; for (let i = 0; i < 10000; i++) rows.push({ id: i, name: "row-" + i, pad: "z".repeat(20) }); rows`,
 			ClientSource: module, Permissions: "all",
 		}, execsvc.Options{Output: execsvc.OutputStructured}, func(execsvc.Frame) error { return nil })
 		if err != nil || res == nil || res.Error != "" {
@@ -91,7 +92,7 @@ func TestResultBudgetSpillsALargeFinalExpression(t *testing.T) {
 	}
 
 	off := runFinal(0)
-	if rows, ok := off.Result.([]any); !ok || len(rows) != 20000 {
+	if rows, ok := off.Result.([]any); !ok || len(rows) != 10000 {
 		t.Fatalf("with the budget off the final value must come back whole, got %T", off.Result)
 	}
 	on := runFinal(256 * 1024)
