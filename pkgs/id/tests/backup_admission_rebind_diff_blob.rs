@@ -104,11 +104,31 @@ fn backup_admission_refuses_upload_operation_id_rebind_with_different_blob() {
     let e2 = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, b2);
 
     let first = admission
-        .admit_upload(&mut store, op("bk-reb-1"), &e1, &alice_pub, 1, &s1, &ctx("alice", TENANT_A), 1000)
+        .admit_upload(
+            &mut store,
+            op("bk-reb-1"),
+            &e1,
+            &alice_pub,
+            1,
+            &s1,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
         .unwrap();
     assert!(matches!(first, BackupAdmissionOutcome::Committed { .. }));
 
-    assert!(admission
-        .admit_upload(&mut store, op("bk-reb-1"), &e2, &alice_pub, 2, &s2, &ctx("alice", TENANT_A), 2000)
-        .is_err());
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-reb-1"),
+                &e2,
+                &alice_pub,
+                2,
+                &s2,
+                &ctx("alice", TENANT_A),
+                2000
+            )
+            .is_err()
+    );
 }

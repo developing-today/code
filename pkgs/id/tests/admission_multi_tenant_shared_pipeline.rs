@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -105,14 +105,26 @@ fn shared_pipeline_isolates_tenant_a_and_tenant_b_operations() {
     let ea = signed_env("alice", &key(11), TENANT_A, b"ta".to_vec());
     let eb = signed_env("alice", &key(11), "tenant-b", b"tb".to_vec());
 
-    assert!(pipeline.run(op("mt-bad1"), &ea, &ctx("alice", "tenant-b"), |_| Ok(())).is_err());
-    assert!(pipeline.run(op("mt-bad2"), &eb, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
+    assert!(
+        pipeline
+            .run(op("mt-bad1"), &ea, &ctx("alice", "tenant-b"), |_| Ok(()))
+            .is_err()
+    );
+    assert!(
+        pipeline
+            .run(op("mt-bad2"), &eb, &ctx("alice", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
     assert!(matches!(
-        pipeline.run(op("mt-ok1"), &ea, &ctx("alice", TENANT_A), |_| Ok(())).unwrap(),
+        pipeline
+            .run(op("mt-ok1"), &ea, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap(),
         PipelineOutcome::Committed { .. }
     ));
     assert!(matches!(
-        pipeline.run(op("mt-ok2"), &eb, &ctx("alice", "tenant-b"), |_| Ok(())).unwrap(),
+        pipeline
+            .run(op("mt-ok2"), &eb, &ctx("alice", "tenant-b"), |_| Ok(()))
+            .unwrap(),
         PipelineOutcome::Committed { .. }
     ));
 }

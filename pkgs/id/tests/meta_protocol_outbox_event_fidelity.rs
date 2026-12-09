@@ -1,10 +1,16 @@
 //! OutboxEvent metadata fidelity oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -65,14 +71,26 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct TagPrepare(HookId);
 impl PrepareHook for TagPrepare {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/tag" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/tag"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         PrepareDecision::Annotate(vec![
             Annotation::new("ns/tag", "k", b"val".to_vec()).unwrap(),
@@ -85,7 +103,9 @@ struct CaptureOutbox {
     captured: Arc<Mutex<Option<OutboxEvent>>>,
 }
 impl OutboxHook for CaptureOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, event: &OutboxEvent) -> Result<(), String> {
         *self.captured.lock().unwrap() = Some(event.clone());
         Ok(())
@@ -109,7 +129,11 @@ fn meta_outbox_event_carries_exact_operation_envelope_and_annotations() {
     let admission = MetaProtocolAdmission::new(pipeline);
 
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let op_id = OperationId::new("mp-ob-fid").unwrap();
     let MetaProtocolAdmissionOutcome::Committed { receipt, .. } = admission
         .admit_request(op_id.clone(), &env, &ctx(), |_| Ok(()))
@@ -117,7 +141,11 @@ fn meta_outbox_event_carries_exact_operation_envelope_and_annotations() {
     else {
         panic!("expected Committed");
     };
-    let ev = captured.lock().unwrap().clone().expect("outbox event delivered");
+    let ev = captured
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("outbox event delivered");
     assert_eq!(ev.operation_id, op_id);
     assert_eq!(ev.envelope_id, *receipt.envelope_id());
     assert_eq!(*ev.receipt.envelope_id(), *receipt.envelope_id());

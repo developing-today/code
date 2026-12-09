@@ -2,7 +2,7 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/crates/id-cli/src/cli/groups.rs`, `pkgs/id/crates/id-cli/src/cli/doc.rs`, `pkgs/id/crates/id-cli/src/cli/claim.rs`, `pkgs/id/crates/id-cli/src/cli/talk.rs`, `pkgs/id/crates/id-cli/src/cli/writer_sets.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/mod.rs — provenance only; this chapter is complete without following it.
 
-This chapter covers the event-backed identity surface of `id`: `group` with `delegate` and `revoke`; `doc`; `claim`; `talk`; `writer-sets`; and the identity commands `id`, `key`, `keyset` and `peers`. The concepts behind them are in [Identity, the directory and groups](../concepts/identity-directory.md) and [Events and the signed audit chain](../concepts/events.md). The event-backed claims here are a separate store from the file tags of [The tag family](cli-tags.md).
+This chapter covers the event-backed identity surface of `id`: `group` with `delegate` and `revoke`; `doc`; `claim`; `talk`; `writer-sets`; and the identity commands `id`, `key`, `keyset`, `setup` and `peers`. The concepts behind them are in [Identity, the directory and groups](../concepts/identity-directory.md) and [Events and the signed audit chain](../concepts/events.md). The event-backed claims here are a separate store from the file tags of [The tag family](cli-tags.md).
 
 Two global flags place the stores (see [The id command line](cli.md) and [Configuration and environment](configuration.md)):
 
@@ -1437,6 +1437,54 @@ $ id login serve --audience id-login --oidc-issuer https://accounts.google.com \
 
 Failures: with `--oidc-issuer`, a provider that cannot be discovered, a discovery document for another issuer, an endpoint that is neither https nor loopback http, or an unreadable or empty secret file stops the start, exit `1`.
 
+## `setup`
+
+Creates a native ID through the setup ceremony (#5884 §7, #20411). It generates a fresh Ed25519 key into its own key file (32 secret bytes, owner-only), records the custody variant you chose, shows the ten recovery codes once under the #5888 §7.1 disclosure, asks you to type one of them back, then signs and publishes the genesis record. The ID is not presented as created until that record is published.
+
+```
+id setup --variant <b|c|d-ready> [--key-file PATH] [--journal DIR] [--resume]
+id setup --abort [--key-file PATH] [--journal DIR]
+```
+
+| Flag         | Argument | Default          | Meaning                                                                                                  |
+| ------------ | -------- | ---------------- | -------------------------------------------------------------------------------------------------------- |
+| `--variant`  | variant  | none             | Custody variant to attest: `b`, `c` or `d-ready`. Needed unless aborting. `a` is refused.                |
+| `--key-file` | path     | `.id-native-key` | The native ID key file. Separate from the node keys `.iroh-key` and `.iroh-key-client`.                  |
+| `--journal`  | dir      | `.id-genesis`    | Directory the public genesis record is written to, as `<identity hex>.genesis`.                          |
+| `--resume`   | switch   | off              | Finish an incomplete setup with the key it already holds. New codes are shown.                           |
+| `--abort`    | switch   | off              | Delete the key file of an incomplete setup. Refused once the ID is published. Conflicts with `--resume`. |
+
+Variant `a`, service custody, starts only through a service's own enrolment, so a local setup refuses it at parse time.
+
+Example (codes elided: they are secret values, and only their shape is documented here):
+
+```
+$ id setup --variant c
+Keep these ten codes: they can get you back in if you lose access to your current key.
+...
+  Code 1 of 10   XXXX-XXXX-XXXX-XXXX-XXXX
+  ...
+  Code 10 of 10  XXXX-XXXX-XXXX-XXXX-XXXX
+
+Print or write these down. ...
+
+To check you can read them back, type Code 8 of 10: (typed code)
+Your ID is created: <64 hex characters>
+```
+
+The typed code may be in any case, with or without dashes and spaces. A wrong code may be retried three times.
+
+States and resumption:
+
+- No key file: setup generates a key, then runs the ceremony.
+- A key file whose ID has a published genesis: setup prints `This ID already exists` and changes nothing.
+- A key file with no published genesis is an incomplete setup. Plain `id setup` refuses to continue and names `--resume` and `--abort`. Setup never generates a second key over it.
+- If setup stops before publication (input ends, three wrong codes, a publication failure), the key file stays and nothing is published. Codes shown in that run are never used: `--resume` shows a new set.
+
+Limitations: the key file needs a Unix filesystem with owner-only permissions; on other platforms custody refuses. The journal is a local directory; publishing it to a replicated store is later work.
+
+Failures: a missing `--variant`, an incomplete setup without `--resume` or `--abort`, `--resume` or `--abort` with no key file, `--abort` after publication, a typed code that does not match after three tries, or a publication error fail the command, exit `1`.
+
 ## `peers`
 
 Discovers and lists known peers. It discovers other `id` servers via gossip-based networking, RPC queries to a running serve instance, or both, and supports depth-based recursive crawling to find peers-of-peers.
@@ -1487,3 +1535,26 @@ id petname list --file <PATH> --owner <ACCOUNT>
 | --------- | ----------------- | ------------ | ------------------------------------- |
 | `--file`  | path              | — (required) | The `petnames.jsonl` journal to read. |
 | `--owner` | 64 hex characters | — (required) | The owner whose petnames to list.     |
+
+## `moderation`
+
+Signs, inspects and resolves `id.label/1` moderation labels from local files (#21550). A label is a labeler's signed, advisory statement about one `id://` object, such as `spam` or `!hide`. Each user decides which labelers to follow and what each value means to them. These commands read and write only the files they are given: nothing is published, sent to peers, hidden or deleted.
+
+```
+id moderation sign --key <PATH> --target <URI> --value <VALUE> --out <PATH> [--hash <HEX>] [--retract] [--reason <CATEGORY>] [--created <SECS>] [--expires <SECS>]
+id moderation inspect <FILE>
+id moderation resolve --subscriptions <PATH> --target <URI> [--hash <HEX>] [--now <SECS>] <LABEL>...
+```
+
+`sign` signs with an existing raw 32-byte key file and refuses to replace an existing `--out` file. `--retract` writes a label that withdraws the labeler's earlier label with the same target and value. `inspect` verifies one envelope and prints its fields. `resolve` verifies each label file, reports any that do not verify, and prints the action the subscriptions give the target, with the labeler and value behind it. `--json` prints JSON instead of lines.
+
+The subscriptions file is JSON. Each action is one of `allow`, `warn`, `collapse`, `blur` or `hide`; the most severe one wins, the newest label per labeler and value counts, and a retraction wins a tie. `clock_skew_secs` (default 300) is how far into the future a label's creation time may be.
+
+```json
+{
+  "clock_skew_secs": 300,
+  "labelers": {
+    "<64 hex labeler key>": { "spam": "hide", "nsfw": "blur" }
+  }
+}
+```
