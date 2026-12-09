@@ -375,30 +375,30 @@ trim_end = |bytes| match List.last(bytes) {
     Err(_) => []
 }
 
-field = |value, key|
-    match RocJson.get(value, key) {
+field = |value, name|
+    match RocJson.get(value, name) {
         Ok(found) => found
         Err(_) => RocJson.Null
     }
 
 string_field : RocJson, Str -> Str
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
+string_field = |value, name|
+    match RocJson.as_string(field(value, name)) {
         Ok(text) => text
         Err(_) => ""
     }
 
 bool_field : RocJson, Str -> Bool
-bool_field = |value, key|
-    match RocJson.as_bool(field(value, key)) {
+bool_field = |value, name|
+    match RocJson.as_bool(field(value, name)) {
         Ok(b) => b
         Err(_) => Bool.False
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.
 u64_field : RocJson, Str -> U64
-u64_field = |value, key|
-    match RocJson.as_number(field(value, key)) {
+u64_field = |value, name|
+    match RocJson.as_number(field(value, name)) {
         Ok(text) =>
             match U64.from_str(text) {
                 Ok(n) => n
@@ -427,10 +427,10 @@ digit_at = |bytes, index|
 twenty_zeros : List(U8)
 twenty_zeros = Str.to_utf8("00000000000000000000")
 
-## The `width`-digit number at `start`; 0 when any of it is not a digit.
+## The `count`-digit number at `start`; 0 when any of it is not a digit.
 number_at : List(U8), U64, U64 -> U64
-number_at = |bytes, start, width| {
-    offsets = List.map_with_index(List.drop_last(twenty_zeros, 20 - width), |_z, i| i)
+number_at = |bytes, start, count| {
+    offsets = List.map_with_index(List.drop_last(twenty_zeros, 20 - count), |_z, i| i)
     digits = List.map(offsets, |i| digit_at(bytes, start + i))
     if List.all(digits, |d| d <= 9) {
         List.fold(digits, 0, |acc, d| acc * 10 + d)
@@ -439,11 +439,11 @@ number_at = |bytes, start, width| {
     }
 }
 
-## `n` in decimal, padded with zeros to `width` digits.
+## `n` in decimal, padded with zeros to `count` digits.
 pad : U64, U64 -> Str
-pad = |n, width| {
+pad = |n, count| {
     text = n.to_str()
-    short = width - List.len(Str.to_utf8(text))
+    short = count - List.len(Str.to_utf8(text))
     zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
     "${zeros}${text}"
 }
