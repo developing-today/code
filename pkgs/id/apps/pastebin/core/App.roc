@@ -613,7 +613,7 @@ snapshot = |model| encode_or_empty(
             value: RocJson.Array(List.map(model.drafts, |d| RocJson.Object([
                 { key: "pid", value: RocJson.Number(d.pid.to_str()) },
                 { key: "title", value: RocJson.String(d.title) },
-                { key: "lines", value: RocJson.Array(List.map(d.lines, RocJson.String)) },
+                { key: "lines", value: RocJson.Array(List.map(d.lines, |l| RocJson.String(l))) },
             ]))),
         },
     ]),
@@ -775,7 +775,7 @@ expect {
 ## A paste over the size limit is refused whole.
 expect {
     long_line = Str.from_utf8_lossy(List.repeat(120, 1000))
-    lines = List.concat(["paste big"], List.repeat(long_line, 40))
+    lines = List.concat(["paste big"], List.repeat(long_line, 33))
     m = run(lines)
     m.last_msg == "ERROR the paste is too long (400 lines or 32768 bytes); nothing saved" and m.drafts == [] and m.pastes == []
 }
