@@ -24,6 +24,10 @@
 // never edits quota config in place: its only writes are its own
 // outputs, proposal PRs (S6's mechanism), and the epic comment.
 //
+// A --route-config inside --repo-root is read as committed at
+// origin/<base>, the tree the proposal PRs branch from, never from the
+// checkout's working copy (src/route-config-source.ts, #13591).
+//
 // The store is read through SnapshotStore.readAll — read-only; this
 // script never writes to the store dir. --as-of defaults to the
 // store's last reading, never the wall clock, so a run over a fixed
@@ -38,14 +42,15 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SnapshotStore } from "../src/snapshots.ts";
-import { buildForecastAccuracyLedger } from "../src/quota-forecast-accuracy.ts";
 import { runAnomalyReplay } from "../src/quota-anomaly.ts";
+import type { QuotaForecastFile } from "../src/quota-forecast.ts";
+import { buildForecastAccuracyLedger } from "../src/quota-forecast-accuracy.ts";
 import { buildReweightProposals, renderEvidencePack, type RouteWeightTable } from "../src/quota-reweight.ts";
 import { nodeRunner, openProposalPr, type ProposalPrDisposition } from "../src/quota-reweight-pr.ts";
-import { buildWeeklyReview, renderWeeklyReview } from "../src/quota-weekly-review.ts";
-import type { QuotaForecastFile } from "../src/quota-forecast.ts";
 import type { ShadowPlacementRecord } from "../src/quota-shadow-placement.ts";
+import { buildWeeklyReview, renderWeeklyReview } from "../src/quota-weekly-review.ts";
+import { describeRouteConfigSource, readRouteConfig } from "../src/route-config-source.ts";
+import { SnapshotStore } from "../src/snapshots.ts";
 
 const EPIC_REPO = "developing-today/code";
 const EPIC_ISSUE = "12694";
@@ -316,8 +321,19 @@ async function main(): Promise<void> {
   let reweight: ReturnType<typeof buildReweightProposals> | null = null;
   const proposalPrs: { key: string; branch: string; url: string; disposition: ProposalPrDisposition }[] = [];
   if (values["--route-config"]) {
-    const configText = await readFile(values["--route-config"], "utf8");
-    const routes = extractRoutes(configText);
+    // Read as committed at origin/<base> when the file is in the repo:
+    // proposals branch from there, and the checkout may be mid-edit (#13591).
+    const routeConfig = await readRouteConfig({ file: values["--route-config"], repoRoot, base, runner: nodeRunner });
+    console.error(`quota-weekly-review: ${describeRouteConfigSource(routeConfig.source)}`);
+    let routes: RouteWeightTable[];
+    try {
+      routes = extractRoutes(routeConfig.text);
+    } catch (err) {
+      console.error(
+        `quota-weekly-review: could not parse the ${describeRouteConfigSource(routeConfig.source)}: ${(err as Error).message}`,
+      );
+      process.exit(1);
+    }
     const forecast = values["--forecast"]
       ? await readJson<QuotaForecastFile>(values["--forecast"], "forecast file")
       : null;
