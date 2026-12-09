@@ -275,7 +275,7 @@ handle_pass = |model, args| {
                 { ..model, last_msg: "ERROR: duplicate_card" }
             } else {
                 chosen = sort_cards(cards)
-                after = log({ ..model, passed: List.set(model.passed, seat, chosen) }, "${seat_name(seat)} passed 3 cards ${pass_word(model.hand_no)}")
+                after = log({ ..model, passed: put_at(model.passed, seat, chosen) }, "${seat_name(seat)} passed 3 cards ${pass_word(model.hand_no)}")
                 if List.all(after.passed, |p| List.len(p) == 3) {
                     exchange({ ..after, last_msg: "PASSED ${seat_name(seat)} ALL" })
                 } else {
@@ -358,7 +358,7 @@ handle_play = |model, text| {
                 } else {
                     played = {
                         ..model,
-                        hands: List.set(model.hands, seat, List.keep_if(hand_of(model, seat), |c| c != card)),
+                        hands: put_at(model.hands, seat, List.keep_if(hand_of(model, seat), |c| c != card)),
                         trick: List.append(model.trick, { seat: seat, card: card }),
                         broken: model.broken or suit(card) == 3,
                         turn: (seat + 1) % 4,
@@ -378,7 +378,7 @@ finish_trick = |model| {
     winner = best.seat
     shown = Str.join_with(List.map(model.trick, |p| "${seat_name(p.seat)} ${card_name(p.card)}"), ", ")
     tricks = model.tricks + 1
-    taken = List.set(model.taken, winner, at(model.taken, winner) + points)
+    taken = put_at(model.taken, winner, at(model.taken, winner) + points)
     after = log(
         { ..model, trick: [], last_trick: model.trick, last_winner: winner, tricks: tricks, taken: taken, turn: winner, last_msg: "TRICK ${U64.to_str(tricks)} ${seat_name(winner)} takes ${U64.to_str(points)}" },
         "trick ${U64.to_str(tricks)}: ${shown}; ${seat_name(winner)} takes ${U64.to_str(points)}",
@@ -705,6 +705,10 @@ hand_of = |model, seat| list_at(model.hands, seat)
 
 list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
+
+## The list with the item at `idx` replaced.
+put_at : List(a), U64, a -> List(a)
+put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -1066,8 +1070,8 @@ expect {
 expect {
     base = pass_all(init(7))
     hand = [parse_card("3H"), parse_card("5C")]
-    m = { ..base, hands: List.set(base.hands, 0, hand), tricks: 3, trick: [], turn: 0, viewer: "n" }
-    only_hearts = { ..m, hands: List.set(base.hands, 0, [parse_card("3H")]) }
+    m = { ..base, hands: put_at(base.hands, 0, hand), tricks: 3, trick: [], turn: 0, viewer: "n" }
+    only_hearts = { ..m, hands: put_at(base.hands, 0, [parse_card("3H")]) }
     illegal(m, 0, parse_card("3H")) == "hearts_not_broken"
     and illegal({ ..m, broken: Bool.True }, 0, parse_card("3H")) == ""
     and illegal(only_hearts, 0, parse_card("3H")) == ""
@@ -1092,7 +1096,7 @@ expect {
 expect {
     m = autoplay(pass_all(init(11)), 6)
     back = restore(snapshot(m))
-    bad = snapshot({ ..m, hands: List.set(m.hands, 0, List.append(hand_of(m, 0), List.first(hand_of(m, 1)) ?? 0)) })
+    bad = snapshot({ ..m, hands: put_at(m.hands, 0, List.append(hand_of(m, 0), List.first(hand_of(m, 1)) ?? 0)) })
     snapshot(back) == snapshot(m)
     and snapshot(restore(bad)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
