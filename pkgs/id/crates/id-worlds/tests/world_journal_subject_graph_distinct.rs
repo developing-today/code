@@ -8,8 +8,8 @@ use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
-use id_core::id_shape::HashProfile;
-use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::{Body, Envelope, LogicalGraphId, PayloadId, SUITE_ED25519};
 use id_store::admission::{
     AdmissionPipeline, FileOperationLedger, FileOutboxJournal, HookId, MemoryOperationLedger,
     MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision,
@@ -101,8 +101,12 @@ fn world_journal_optional_subject_and_graph_produce_distinct_envelope_ids() {
         let body = Body {
             domain: WORLD_JOURNAL_DOMAIN.to_string(),
             context: TENANT_A.to_string(),
-            subject: subj.map(str::to_string),
-            graph: gr.map(str::to_string),
+            subject: subj.map(|s| ContentId::of_bytes(RAW, s.as_bytes()).unwrap()),
+            graph: gr.map(|s| {
+                let mut bytes = [0u8; 32];
+                bytes[..s.len()].copy_from_slice(s.as_bytes());
+                LogicalGraphId::new(bytes)
+            }),
             predecessor: None,
             signer_id: "alice".to_string(),
             key: key(11).verifying_key().to_bytes(),
@@ -115,7 +119,7 @@ fn world_journal_optional_subject_and_graph_produce_distinct_envelope_ids() {
 
     let e0 = mk(None, None);
     let e1 = mk(Some("world-subj"), Some("world-graph"));
-    assert_ne!(e0.envelope_id().unwrap(), e1.envelope_id().unwrap());
+    assert_ne!(e0.id(RAW).unwrap(), e1.id(RAW).unwrap());
 
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
     assert!(matches!(
