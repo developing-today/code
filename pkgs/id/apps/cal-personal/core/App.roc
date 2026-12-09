@@ -1,12 +1,15 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocCap
 
 ## cal-personal: a personal calendar with RFC 5545 iCalendar import and export.
 ##
-## Starter Conformance Library slice 2, first app (#21552). Pure and
-## deterministic: the app never reads a clock, and the same commands give the
-## same calendar on every platform.
+## Starter Conformance Library slice 2, first app (#21552). The calendar is
+## deterministic: the same commands give the same calendar on every platform.
+## Only alarms touch the outside world: they ask the host for `time.now` and
+## then for one `schedule.at` fire per event, and a platform without those
+## capabilities still stores and exports them.
 ##
 ## - Events with a start, a duration, a title and an optional recurrence.
 ## - RFC 5545 `.ics` import and export: `VEVENT` with `UID`, `DTSTART`
@@ -14,6 +17,10 @@ import lib.RocJson
 ##   `RRULE` (`FREQ` daily to yearly, `INTERVAL`, `COUNT`, `UNTIL`, weekly
 ##   `BYDAY`) and `EXDATE`. Lines are unfolded on import and folded at 75
 ##   octets on export; text escapes round-trip.
+## - Alarms: `alarm <uid> <minutes>` sets one reminder that many minutes
+##   before each instance, carried as a `VALARM` with a relative `TRIGGER`.
+##   Each alarmed event keeps its next fire within the host's 30 day horizon
+##   scheduled, and a fire schedules the instance after it.
 ## - Recurrence expansion: months without the start's day and February 29 in
 ##   common years are skipped and not counted, as RFC 5545 section 3.3.10
 ##   says, and `DTSTART` is always the first instance.
@@ -22,8 +29,8 @@ import lib.RocJson
 ## This slice stores every time in UTC at minute resolution. A floating time
 ## is read as UTC. An event whose times name a `TZID` other than UTC, or whose
 ## `RRULE` uses a part this slice does not expand, is skipped on import and
-## counted with its reason, never guessed. The pinned tzdb dependency,
-## `schedule.at` alarms and the shared calendar are later slices of #21552.
+## counted with its reason, never guessed. The pinned tzdb dependency is a
+## later slice of #21552.
 
 Event : {
     uid : Str,
@@ -37,7 +44,13 @@ Event : {
     until : U64,
     byday : List(U64),
     exdates : List(U64),
+    has_alarm : Bool,
+    lead : U64,
 }
+
+## One alarm the host holds: schedule `sid`, asked for by request `req`, fires
+## at `at` (Unix ms) for the instance of `uid` that starts at minute `start`.
+Alarm : { sid : Str, req : Str, uid : Str, at : U64, start : U64 }
 
 Occurrence : {
     start : U64,
@@ -57,6 +70,13 @@ Model : {
     exported : Bool,
     steps : U64,
     last_msg : Str,
+    cap : RocCap,
+    has_now : Bool,
+    now_ms : U64,
+    next_sid : U64,
+    scheduled : List(Alarm),
+    fired : U64,
+    refused : U64,
 }
 
 Draft : {
@@ -72,6 +92,9 @@ Draft : {
     rrule : Str,
     exdates : List(U64),
     problem : Str,
+    in_alarm : Bool,
+    has_alarm : Bool,
+    lead : U64,
 }
 
 Rule : {
@@ -133,10 +156,29 @@ init = |_seed| {
     exported: Bool.False,
     steps: 0,
     last_msg: "READY cal-personal month=2026-12 events=0",
+    cap: RocCap.empty,
+    has_now: Bool.False,
+    now_ms: 0,
+    next_sid: 1,
+    scheduled: [],
+    fired: 0,
+    refused: 0,
 }
 
+## The outstanding `time.now`, `schedule.at` and `schedule.cancel` requests.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |model| {
+    requests = RocCap.requests(model.cap)
+    if List.is_empty(requests) {
+        "{}"
+    } else {
+        encode_json_safe(RocJson.Object([
+            { key: "v", value: RocJson.Number("1") },
+            { key: "subscribe", value: RocJson.Array([]) },
+            { key: "requests", value: RocJson.Array(requests) },
+        ]))
+    }
+}
 
 # --- Command dispatch ------------------------------------------------------
 
@@ -144,11 +186,13 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     raw_bytes = Str.to_utf8(raw_ev)
     head = first_word_upper(raw_bytes)
-    if head == "IMPORT" {
+    if byte_at(trim_bytes(raw_bytes), 0) == 123 {
+        handle_host_event(model, raw_ev)
+    } else if head == "IMPORT" {
         body = after_first_word(raw_bytes)
-        done(import_ics(model, body))
+        want_now(done(import_ics(model, body)))
     } else if head == "ICS" {
-        done(handle_ics_line(model, bytes_to_str(ics_payload(raw_bytes))))
+        want_now(done(handle_ics_line(model, bytes_to_str(ics_payload(raw_bytes)))))
     } else {
         cmd = Line.parse_line(bytes_to_str(raw_bytes))
         next = match cmd.command {
@@ -158,6 +202,7 @@ update = |model, _pid, raw_ev| {
             "repeat" => handle_repeat(model, cmd.args)
             "skip" => handle_skip(model, cmd.args)
             "remove" => handle_remove(model, cmd.args)
+            "alarm" => handle_alarm(model, cmd.args)
             "month" => handle_month(model, cmd.args)
             "next" => show_month(model, model.month + 1)
             "prev" => show_month(model, if model.month > 0 { model.month - 1 } else { 0 })
@@ -178,6 +223,8 @@ update = |model, _pid, raw_ev| {
             next
         } else if cmd.command == "export" {
             { ..next, steps: next.steps + 1 }
+        } else if List.any(["add", "allday", "repeat", "skip", "remove", "alarm"], |c| c == cmd.command) {
+            want_now(done(next))
         } else {
             done(next)
         }
@@ -185,7 +232,7 @@ update = |model, _pid, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit"
+help_text = "COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit"
 
 ## Count a step and drop the export listing from the next view.
 done : Model -> Model
@@ -241,6 +288,8 @@ add_event = |model, start, duration, all_day, title| {
         until: 0,
         byday: [],
         exdates: [],
+        has_alarm: Bool.False,
+        lead: 0,
     }
     {
         ..model,
@@ -377,6 +426,168 @@ handle_agenda = |model, args| {
 has_event : Model, Str -> Bool
 has_event = |model, uid| uid != "" and List.any(model.events, |e| e.uid == uid)
 
+# --- Alarms ----------------------------------------------------------------
+
+## At most this many events carry an alarm, which keeps the scheduled fires
+## and the cancels in flight under the host's 64 pending schedules.
+max_alarms : U64
+max_alarms = 32
+
+## The longest lead an alarm takes: four weeks, inside the host's 30 day
+## scheduling horizon.
+max_lead : U64
+max_lead = 40320
+
+## How far ahead a fire is scheduled: the host's 30 day horizon.
+horizon_minutes : U64
+horizon_minutes = 30 * minutes_per_day
+
+## The Unix epoch, 1970-01-01T00:00Z, as a calendar minute.
+epoch_minute : U64
+epoch_minute = 719468 * minutes_per_day
+
+## `alarm <uid> <minutes>` reminds that many minutes before every instance;
+## `alarm <uid> off` drops the reminder.
+handle_alarm : Model, List(Str) -> Model
+handle_alarm = |model, args| {
+    uid = arg(args, 0)
+    value = arg(args, 1)
+    lead = parse_u64_or(value, max_lead + 1)
+    if !has_event(model, uid) {
+        { ..model, last_msg: "ERROR: unknown_event ${uid}" }
+    } else if value == "off" {
+        events = List.map(model.events, |e| if e.uid == uid { { ..e, has_alarm: Bool.False, lead: 0 } } else { e })
+        { ..model, events: events, last_msg: "ALARM_OFF ${uid}" }
+    } else if lead > max_lead {
+        { ..model, last_msg: "ERROR: invalid_minutes" }
+    } else if alarm_count(model.events, uid) >= max_alarms {
+        { ..model, last_msg: "ERROR: too_many_alarms" }
+    } else {
+        events = List.map(model.events, |e| if e.uid == uid { { ..e, has_alarm: Bool.True, lead: lead } } else { e })
+        { ..model, events: events, last_msg: "ALARM ${uid} ${U64.to_str(lead)}m before" }
+    }
+}
+
+## Alarmed events other than `uid`.
+alarm_count : List(Event), Str -> U64
+alarm_count = |events, uid| List.len(List.keep_if(events, |e| e.has_alarm and e.uid != uid))
+
+## Ask the host for the time when alarms may need scheduling or cancelling.
+## One `time.now` at a time: its answer reschedules everything.
+want_now : Model -> Model
+want_now = |model| {
+    needed = List.any(model.events, |e| e.has_alarm) or !List.is_empty(model.scheduled)
+    waiting = List.any(RocCap.requests(model.cap), |doc| RocCap.string_field(doc, "cap") == "time.now")
+    if !needed or waiting {
+        model
+    } else {
+        issued = RocCap.issue(model.cap, "time.now")
+        { ..model, cap: RocCap.attach(issued.session, issued.id, RocCap.now_request(issued.id)) }
+    }
+}
+
+## A host event: a capability result or a schedule fire.
+handle_host_event : Model, Str -> Model
+handle_host_event = |model, raw| match RocJson.decode(raw) {
+    Err(_) => model
+    Ok(event) => {
+        cap = json_str_or(event, "cap", "")
+        if cap == "result" {
+            id = json_str_or(event, "id", "")
+            answered = RocCap.answered(model.cap, id)
+            ok = json_bool_or(event, "ok", Bool.False)
+            after = { ..model, cap: RocCap.done(model.cap, id) }
+            if answered == "time.now" {
+                now = match RocJson.get(event, "value") {
+                    Ok(value) => json_u64_or(value, "now", 0)
+                    Err(_) => 0
+                }
+                if ok and now > 0 {
+                    reschedule({ ..after, has_now: Bool.True, now_ms: max_u64(now, model.now_ms) })
+                } else {
+                    after
+                }
+            } else if answered == "schedule.at" {
+                if ok {
+                    after
+                } else {
+                    { ..after, scheduled: List.keep_if(after.scheduled, |a| a.req != id), refused: after.refused + 1 }
+                }
+            } else if answered == "schedule.cancel" {
+                after
+            } else {
+                model
+            }
+        } else if cap == "schedule" and json_str_or(event, "event", "") == "fired" {
+            sid = json_str_or(event, "id", "")
+            match List.find_first(model.scheduled, |a| a.sid == sid) {
+                Err(_) => model
+                Ok(alarm) => {
+                    rest = List.keep_if(model.scheduled, |a| a.sid != sid)
+                    fired = {
+                        ..model,
+                        scheduled: rest,
+                        has_now: Bool.True,
+                        now_ms: max_u64(model.now_ms, alarm.at),
+                        fired: model.fired + 1,
+                        last_msg: alarm_message(model, alarm),
+                    }
+                    done(reschedule(fired))
+                }
+            }
+        } else {
+            model
+        }
+    }
+}
+
+alarm_message : Model, Alarm -> Str
+alarm_message = |model, alarm| {
+    summary = match List.find_first(model.events, |e| e.uid == alarm.uid) {
+        Ok(e) => e.summary
+        Err(_) => ""
+    }
+    when = "${fmt_date(alarm.start / minutes_per_day)} ${fmt_hhmm(alarm.start % minutes_per_day)}"
+    Line.format_line("ALARM ${alarm.uid} ${summary} at ${when}")
+}
+
+## The next fire of one alarmed event after `now_ms`, within the horizon.
+next_fire : Event, U64 -> List({ uid : Str, at : U64, start : U64 })
+next_fire = |e, now_ms| {
+    from = now_ms / 60000 + 1 + epoch_minute + e.lead
+    match List.first(occurrences(e, from, from + horizon_minutes)) {
+        Ok(start) => [{ uid: e.uid, at: (start - e.lead - epoch_minute) * 60000, start: start }]
+        Err(_) => []
+    }
+}
+
+## Bring the host's schedules in line with the next fire of every alarmed
+## event: cancel the ones no longer wanted, ask for the new ones, and leave
+## the ones already right alone.
+reschedule : Model -> Model
+reschedule = |model| {
+    alarmed = List.take_first(List.keep_if(model.events, |e| e.has_alarm), max_alarms)
+    desired = List.fold(alarmed, [], |acc, e| List.concat(acc, next_fire(e, model.now_ms)))
+    same = |a, d| a.uid == d.uid and a.at == d.at
+    keep = List.keep_if(model.scheduled, |a| List.any(desired, |d| same(a, d)))
+    stale = List.keep_if(model.scheduled, |a| !List.any(desired, |d| same(a, d)))
+    fresh = List.keep_if(desired, |d| !List.any(model.scheduled, |a| same(a, d)))
+    cancelled = List.fold(stale, model.cap, |session, a| {
+        issued = RocCap.issue(session, "schedule.cancel")
+        RocCap.attach(issued.session, issued.id, RocCap.schedule_cancel_request(issued.id, a.sid))
+    })
+    List.fold(fresh, { ..model, cap: cancelled, scheduled: keep }, |acc, d| {
+        sid = "alarm-${U64.to_str(acc.next_sid)}"
+        issued = RocCap.issue(acc.cap, "schedule.at")
+        {
+            ..acc,
+            cap: RocCap.attach(issued.session, issued.id, RocCap.schedule_at_request(issued.id, sid, d.at)),
+            next_sid: acc.next_sid + 1,
+            scheduled: List.append(acc.scheduled, { sid: sid, req: issued.id, uid: d.uid, at: d.at, start: d.start }),
+        }
+    })
+}
+
 # --- Line-mode import ------------------------------------------------------
 
 ## `ics <line>` collects one content line at a time, so a line-mode shell can
@@ -420,6 +631,9 @@ empty_draft = {
     rrule: "",
     exdates: [],
     problem: "",
+    in_alarm: Bool.False,
+    has_alarm: Bool.False,
+    lead: 0,
 }
 
 ## Split on LF and drop a trailing CR from each physical line.
@@ -479,18 +693,22 @@ collect_drafts = |lines, idx, in_event, depth, draft, acc| {
             if !in_event and component == "VEVENT" {
                 collect_drafts(lines, next_idx, Bool.True, 0, empty_draft, acc)
             } else if in_event {
-                collect_drafts(lines, next_idx, Bool.True, depth + 1, draft, acc)
+                opened = if depth == 0 { { ..draft, in_alarm: component == "VALARM" and !draft.has_alarm } } else { draft }
+                collect_drafts(lines, next_idx, Bool.True, depth + 1, opened, acc)
             } else {
                 collect_drafts(lines, next_idx, Bool.False, 0, draft, acc)
             }
         } else if prop.name == "END" and in_event {
             if depth > 0 {
-                collect_drafts(lines, next_idx, Bool.True, depth - 1, draft, acc)
+                closed = if depth == 1 { { ..draft, in_alarm: Bool.False } } else { draft }
+                collect_drafts(lines, next_idx, Bool.True, depth - 1, closed, acc)
             } else {
                 collect_drafts(lines, next_idx, Bool.False, 0, empty_draft, List.append(acc, draft))
             }
         } else if in_event and depth == 0 {
             collect_drafts(lines, next_idx, Bool.True, 0, apply_property(draft, prop), acc)
+        } else if in_event and depth == 1 and draft.in_alarm {
+            collect_drafts(lines, next_idx, Bool.True, 1, apply_alarm_property(draft, prop), acc)
         } else {
             collect_drafts(lines, next_idx, in_event, depth, draft, acc)
         }
@@ -592,6 +810,28 @@ apply_property = |draft, prop| {
             })
         }
         _ => draft
+    }
+}
+
+## The first `VALARM` whose `TRIGGER` is a duration at or before the start
+## (`-PT15M`, `PT0S`) becomes the event's alarm. A trigger after the start,
+## at an absolute time, relative to the end or longer than four weeks leaves
+## the event without one; the event itself still imports.
+apply_alarm_property : Draft, Property -> Draft
+apply_alarm_property = |draft, prop| {
+    if prop.name != "TRIGGER" or draft.has_alarm {
+        draft
+    } else if upper_str(param_value(prop, "VALUE")) == "DATE-TIME" or upper_str(param_value(prop, "RELATED")) == "END" {
+        draft
+    } else {
+        bytes = Str.to_utf8(prop.value)
+        before = byte_at(bytes, 0) == 45
+        parsed = parse_duration(if before { List.drop_first(bytes, 1) } else { bytes })
+        if parsed.ok and parsed.value <= max_lead and (before or parsed.value == 0) {
+            { ..draft, has_alarm: Bool.True, lead: parsed.value }
+        } else {
+            draft
+        }
     }
 }
 
@@ -753,6 +993,8 @@ admit_draft = |tally, draft| {
             until: until,
             byday: rule.byday,
             exdates: draft.exdates,
+            has_alarm: draft.has_alarm,
+            lead: draft.lead,
         }
         next_id = if draft.uid == "" { fresh.next + 1 } else { model.next_id }
         if List.any(model.events, |e| e.uid == uid) {
@@ -895,8 +1137,20 @@ event_lines = |e| {
             ["BEGIN:VEVENT", "UID:${escape_text(e.uid)}", "DTSTAMP:${fmt_ics_stamp(e.start)}", start_line, duration_line],
             List.concat(rule_lines, exdate_lines),
         ),
-        ["SUMMARY:${escape_text(e.summary)}", "END:VEVENT"],
+        List.concat(["SUMMARY:${escape_text(e.summary)}"], List.append(alarm_lines(e), "END:VEVENT")),
     )
+}
+
+## A `DISPLAY` alarm with its lead as a relative `TRIGGER`.
+alarm_lines : Event -> List(Str)
+alarm_lines = |e| {
+    if !e.has_alarm {
+        []
+    } else {
+        trigger = if e.lead == 0 { "TRIGGER:PT0M" } else { "TRIGGER:-PT${U64.to_str(e.lead)}M" }
+        description = if e.summary == "" { "Reminder" } else { escape_text(e.summary) }
+        ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:${description}", trigger, "END:VALARM"]
+    }
 }
 
 rrule_value : Event -> Str
@@ -933,6 +1187,8 @@ rule_text = |rule| rrule_value({
     until: rule.until,
     byday: rule.byday,
     exdates: [],
+    has_alarm: Bool.False,
+    lead: 0,
 })
 
 code_of : U64 -> Str
@@ -1175,7 +1431,7 @@ layout = |model, width, height| {
             ]),
             Ui.status_bar_text(
                 "cal-personal",
-                "events=${U64.to_str(List.len(model.events))} month_occurrences=${U64.to_str(List.len(in_month))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
+                "events=${U64.to_str(List.len(model.events))} month_occurrences=${U64.to_str(List.len(in_month))} alarms=${U64.to_str(List.len(model.scheduled))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
             ),
         ]),
     ])
@@ -1259,6 +1515,9 @@ records = |model| {
         { key: "events", value: RocJson.Number(U64.to_str(List.len(model.events))) },
         { key: "month_occurrences", value: RocJson.Number(U64.to_str(List.len(occs))) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+        { key: "alarms_scheduled", value: RocJson.Number(U64.to_str(List.len(model.scheduled))) },
+        { key: "alarms_fired", value: RocJson.Number(U64.to_str(model.fired)) },
+        { key: "alarms_refused", value: RocJson.Number(U64.to_str(model.refused)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "ics", value: RocJson.String(export_ics(model.events)) },
     ]))
@@ -1277,7 +1536,38 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "exported", value: RocJson.Bool(model.exported) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
+    { key: "counter", value: RocJson.Number(U64.to_str(RocCap.counter(model.cap))) },
+    { key: "requests", value: RocJson.Array(RocCap.requests(model.cap)) },
+    { key: "has_now", value: RocJson.Bool(model.has_now) },
+    { key: "now_ms", value: RocJson.Number(U64.to_str(model.now_ms)) },
+    { key: "next_sid", value: RocJson.Number(U64.to_str(model.next_sid)) },
+    { key: "scheduled", value: RocJson.Array(List.map(model.scheduled, alarm_json)) },
+    { key: "fired", value: RocJson.Number(U64.to_str(model.fired)) },
+    { key: "refused", value: RocJson.Number(U64.to_str(model.refused)) },
 ]))
+
+alarm_json : Alarm -> RocJson
+alarm_json = |a| RocJson.Object([
+    { key: "sid", value: RocJson.String(a.sid) },
+    { key: "req", value: RocJson.String(a.req) },
+    { key: "uid", value: RocJson.String(a.uid) },
+    { key: "at", value: RocJson.Number(U64.to_str(a.at)) },
+    { key: "start", value: RocJson.Number(U64.to_str(a.start)) },
+])
+
+## A scheduled alarm from a snapshot, kept only when its ids are ones the
+## app could have made.
+alarm_from_json : RocJson -> List(Alarm)
+alarm_from_json = |doc| {
+    sid = json_str_or(doc, "sid", "")
+    req = json_str_or(doc, "req", "")
+    uid = Line.format_line(json_str_or(doc, "uid", ""))
+    if Str.starts_with(sid, "alarm-") and Str.count_utf8_bytes(sid) <= 26 and Str.starts_with(req, "r") and uid != "" {
+        [{ sid: sid, req: req, uid: uid, at: json_u64_or(doc, "at", 0), start: json_u64_or(doc, "start", 0) }]
+    } else {
+        []
+    }
+}
 
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
@@ -1300,6 +1590,20 @@ restore = |raw| match RocJson.decode(raw) {
             }
             month = json_u64_or(obj, "month", default_month)
             days = json_u64_or(obj, "agenda_days", 7)
+            requests = match RocJson.get(obj, "requests") {
+                Ok(v) => match RocJson.as_array(v) {
+                    Ok(items) => items
+                    Err(_) => []
+                }
+                Err(_) => []
+            }
+            scheduled = match RocJson.get(obj, "scheduled") {
+                Ok(v) => match RocJson.as_array(v) {
+                    Ok(items) => List.take_first(List.fold(items, [], |acc, item| List.concat(acc, alarm_from_json(item))), max_alarms * 2)
+                    Err(_) => []
+                }
+                Err(_) => []
+            }
             {
                 events: imported.events,
                 next_id: max_u64(json_u64_or(obj, "next_id", 1), imported.next_id),
@@ -1310,6 +1614,13 @@ restore = |raw| match RocJson.decode(raw) {
                 exported: json_bool_or(obj, "exported", Bool.False),
                 steps: json_u64_or(obj, "steps", 0),
                 last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY cal-personal")),
+                cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), requests),
+                has_now: json_bool_or(obj, "has_now", Bool.False),
+                now_ms: json_u64_or(obj, "now_ms", 0),
+                next_sid: max_u64(json_u64_or(obj, "next_sid", 1), 1),
+                scheduled: scheduled,
+                fired: json_u64_or(obj, "fired", 0),
+                refused: json_u64_or(obj, "refused", 0),
             }
         }
 }
@@ -1550,10 +1861,24 @@ json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
+        Ok(s) => parse_wide_or(s, fallback)
         Err(_) => fallback
     }
     Err(_) => fallback
+}
+
+## Like `parse_u64_or`, for stored numbers such as Unix milliseconds: up to
+## 18 digits, which stays below U64 overflow.
+parse_wide_or : Str, U64 -> U64
+parse_wide_or = |text, fallback| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    if len == 0 or len > 18 {
+        fallback
+    } else {
+        parsed = digits(bytes, 0, len)
+        if parsed.ok { parsed.value } else { fallback }
+    }
 }
 
 # --- Tests -----------------------------------------------------------------
@@ -1693,6 +2018,7 @@ expect {
 expect !parse_duration(Str.to_utf8("PT99999999999999999999M")).ok
 expect !parse_duration(Str.to_utf8("P99999999W99999999D")).ok
 expect parse_u64_or("99999999999999999999", 7) == 7
+expect parse_wide_or("1796774400000", 7) == 1796774400000 and parse_wide_or("9999999999999999999", 7) == 7
 expect !digits(Str.to_utf8("123456789012345678901234"), 0, 24).ok
 
 # A window far past DTSTART is reached without walking every period.
@@ -1733,7 +2059,7 @@ expect {
     and Str.contains(r, "\"month_occurrences\":6")
     and Str.contains(s, "BEGIN:VEVENT")
     and !Line.has_escape(s)
-    and wants(imported_sample) == "{}"
+    and wants(update(init(0), 1, "add 2026-12-24 18:00 90 Dinner")) == "{}"
 }
 
 # Snapshot and restore round-trip; a malformed snapshot restores a fresh calendar.
@@ -1745,4 +2071,105 @@ expect {
     and records(back) == records(m1)
     and view(back) == view(m1)
     and snapshot(restore("not json")) == snapshot(init(0))
+}
+
+# Alarms: a VALARM's relative TRIGGER becomes the event's alarm, and the
+# export carries it back out unchanged.
+expect List.map(imported_sample.events, |e| e.has_alarm) == [Bool.True, Bool.False]
+expect List.map(imported_sample.events, |e| e.lead) == [5, 0]
+expect {
+    m1 = update(init(0), 1, "add 2026-12-10 09:00 30 Dentist")
+    m2 = update(m1, 1, "alarm ev1 15")
+    text = export_ics(m2.events)
+    again = update(init(0), 1, "import ${text}")
+    m2.last_msg == "ALARM ev1 15m before"
+    and Str.contains(text, "SUMMARY:Dentist\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Dentist\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\n")
+    and export_ics(again.events) == text
+    and List.map(again.events, |e| e.lead) == [15]
+}
+
+# Triggers after the start, at a set time or relative to the end are left
+# out, and the event still imports; the first usable VALARM wins.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nDTSTART:20261201T090000Z\nBEGIN:VALARM\nTRIGGER:PT10M\nEND:VALARM\nBEGIN:VALARM\nTRIGGER;RELATED=END:-PT5M\nEND:VALARM\nBEGIN:VALARM\nTRIGGER;VALUE=DATE-TIME:20261201T080000Z\nEND:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nUID:b\nDTSTART:20261201T090000Z\nBEGIN:VALARM\nTRIGGER:-P1D\nEND:VALARM\nBEGIN:VALARM\nTRIGGER:-PT5M\nEND:VALARM\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    m.last_msg == "IMPORTED added=2 replaced=0 skipped=0"
+    and List.map(m.events, |e| e.has_alarm) == [Bool.False, Bool.True]
+    and List.map(m.events, |e| e.lead) == [0, 1440]
+}
+
+# Alarm commands check their event and lead.
+expect {
+    m1 = update(init(0), 1, "add 2026-12-10 09:00 30 Dentist")
+    update(m1, 1, "alarm ev9 15").last_msg == "ERROR: unknown_event ev9"
+    and update(m1, 1, "alarm ev1 soon").last_msg == "ERROR: invalid_minutes"
+    and update(m1, 1, "alarm ev1 40321").last_msg == "ERROR: invalid_minutes"
+    and update(update(m1, 1, "alarm ev1 0"), 1, "alarm ev1 off").last_msg == "ALARM_OFF ev1"
+}
+
+unix_ms : U64, U64, U64, U64 -> U64
+unix_ms = |day, hour, minute, second| ((day * minutes_per_day + hour * 60 + minute - epoch_minute) * 60 + second) * 1000
+
+now_result : Str, U64 -> Str
+now_result = |id, ms| "{\"cap\":\"result\",\"id\":\"${id}\",\"ok\":true,\"value\":{\"now\":${U64.to_str(ms)}}}"
+
+# Scheduling: an alarm asks for the time, the time schedules the next fire,
+# a fire shows the alarm and schedules the next instance.
+expect {
+    m1 = update(update(init(0), 1, "add 2026-12-10 09:00 30 Standup"), 1, "repeat ev1 daily count 3")
+    m2 = update(m1, 1, "alarm ev1 15")
+    asked = wants(m2)
+    m3 = update(m2, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 12, 0, 30)))
+    first = unix_ms(day_number(2026, 12, 10), 8, 45, 0)
+    second = unix_ms(day_number(2026, 12, 10) + 1, 8, 45, 0)
+    m4 = update(m3, 0, "{\"cap\":\"result\",\"id\":\"r1\",\"ok\":true,\"value\":{\"id\":\"alarm-1\",\"fires_at\":${U64.to_str(first)}}}")
+    m5 = update(m4, 0, "{\"cap\":\"schedule\",\"event\":\"fired\",\"id\":\"alarm-1\"}")
+    asked == "{\"v\":1,\"subscribe\":[],\"requests\":[{\"id\":\"r0\",\"cap\":\"time.now\"}]}"
+    and wants(m3) == "{\"v\":1,\"subscribe\":[],\"requests\":[{\"id\":\"r1\",\"cap\":\"schedule.at\",\"args\":{\"id\":\"alarm-1\",\"at\":${U64.to_str(first)}}}]}"
+    and wants(m4) == "{}"
+    and m5.last_msg == "ALARM ev1 Standup at 2026-12-10 09:00"
+    and m5.fired == 1
+    and List.map(m5.scheduled, |a| a.at) == [second]
+    and List.map(m5.scheduled, |a| a.sid) == ["alarm-2"]
+}
+
+# A fire already past is not scheduled again, and the last instance leaves
+# nothing to schedule.
+expect {
+    m1 = update(update(init(0), 1, "add 2026-12-10 09:00 30 Once"), 1, "alarm ev1 15")
+    m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 10), 8, 50, 0)))
+    m2.has_now and List.is_empty(m2.scheduled) and wants(m2) == "{}"
+}
+
+# Turning an alarm off asks for the time again and then cancels its fire; a
+# refused schedule.at is dropped and counted.
+expect {
+    m1 = update(update(init(0), 1, "add 2026-12-10 09:00 30 Dentist"), 1, "alarm ev1 15")
+    m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 0, 0, 0)))
+    m3 = update(m2, 1, "alarm ev1 off")
+    m4 = update(m3, 0, now_result("r2", unix_ms(day_number(2026, 12, 9), 0, 1, 0)))
+    refused = update(m2, 0, "{\"cap\":\"result\",\"id\":\"r1\",\"ok\":false,\"error\":\"bad_args\"}")
+    Str.contains(wants(m3), "\"cap\":\"time.now\"")
+    and Str.contains(wants(m4), "{\"id\":\"r3\",\"cap\":\"schedule.cancel\",\"args\":{\"id\":\"alarm-1\"}}")
+    and List.is_empty(m4.scheduled)
+    and List.is_empty(refused.scheduled)
+    and refused.refused == 1
+}
+
+# A fire for a schedule the app does not hold, or a stray result, is ignored.
+expect {
+    m1 = update(update(init(0), 1, "add 2026-12-10 09:00 30 Dentist"), 1, "alarm ev1 15")
+    snapshot(update(m1, 0, "{\"cap\":\"schedule\",\"event\":\"fired\",\"id\":\"alarm-9\"}")) == snapshot(m1)
+    and snapshot(update(m1, 0, now_result("r7", 5))) == snapshot(m1)
+    and snapshot(update(m1, 0, "{not json")) == snapshot(m1)
+}
+
+# Snapshot and restore keep the pending requests and the scheduled alarms.
+expect {
+    m1 = update(update(init(0), 1, "add 2026-12-10 09:00 30 Dentist"), 1, "alarm ev1 15")
+    m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 0, 0, 0)))
+    back = restore(snapshot(m2))
+    snapshot(back) == snapshot(m2)
+    and wants(back) == wants(m2)
+    and List.map(back.scheduled, |a| a.sid) == ["alarm-1"]
 }
