@@ -79,6 +79,9 @@ pub const MAX_LICENCE_BYTES: usize = 4096;
 /// Longest discovery description, in bytes.
 pub const MAX_DESCRIPTION_BYTES: usize = 4096;
 
+/// Longest signed author changelog, in bytes (#8546, design v2 §6).
+pub const MAX_CHANGELOG_BYTES: usize = 4096;
+
 /// Most categories one manifest may assert.
 pub const MAX_CATEGORIES: usize = 8;
 
@@ -165,6 +168,11 @@ pub struct BundleManifest {
     /// manifest, so a registry may index it but never alter it (v2 §1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Author speech: optional signed changelog for this release (#8546,
+    /// design v2 §6). Covered by the bundle signature over raw manifest
+    /// bytes so any alteration breaks verification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changelog: Option<String>,
     /// Discovery metadata: the author's categories, signed with the
     /// manifest. An operator's own tags are a separate overlay (v3 G2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -625,7 +633,23 @@ pub fn export(
     spec: ProgramSpec<'_>,
     author: &SigningKey,
 ) -> Result<ProgramBundle, BundleError> {
-    seal(payload, spec, Vec::new(), author, None)
+    seal(payload, spec, Vec::new(), None, author, None)
+}
+
+/// Export an original program (empty lineage) with an optional signed author
+/// changelog (#8546, design v2 §6).
+///
+/// # Errors
+///
+/// The spec, changelog or payload fails the same checks
+/// [`ProgramBundle::decode`] applies; nothing is signed in that case.
+pub fn export_with_changelog(
+    payload: Vec<u8>,
+    spec: ProgramSpec<'_>,
+    changelog: Option<&str>,
+    author: &SigningKey,
+) -> Result<ProgramBundle, BundleError> {
+    seal(payload, spec, Vec::new(), changelog, author, None)
 }
 
 /// Export a bundle with a capability release declaration derived from its
@@ -636,7 +660,7 @@ pub fn export_with_capability_release(
     inputs: CapabilityReleaseInputs,
     author: &SigningKey,
 ) -> Result<ProgramBundle, BundleError> {
-    seal(payload, spec, Vec::new(), author, Some(inputs))
+    seal(payload, spec, Vec::new(), None, author, Some(inputs))
 }
 
 /// Fork `parent` as a new program signed by `author` (D3).
@@ -660,7 +684,26 @@ pub fn fork(
 ) -> Result<ProgramBundle, BundleError> {
     let mut lineage = parent.manifest.lineage.clone();
     lineage.push(parent.identity());
-    seal(payload, spec, lineage, author, None)
+    seal(payload, spec, lineage, None, author, None)
+}
+
+/// Fork `parent` as a new program signed by `author` with an optional signed
+/// author changelog (#8546, design v2 §6).
+///
+/// # Errors
+///
+/// The lineage would exceed [`MAX_LINEAGE_DEPTH`], or the spec, changelog or
+/// payload fails the checks [`ProgramBundle::decode`] applies.
+pub fn fork_with_changelog(
+    parent: &ProgramBundle,
+    payload: Vec<u8>,
+    spec: ProgramSpec<'_>,
+    changelog: Option<&str>,
+    author: &SigningKey,
+) -> Result<ProgramBundle, BundleError> {
+    let mut lineage = parent.manifest.lineage.clone();
+    lineage.push(parent.identity());
+    seal(payload, spec, lineage, changelog, author, None)
 }
 
 /// Fork a bundle while deriving a fresh, signed capability declaration for
@@ -674,13 +717,14 @@ pub fn fork_with_capability_release(
 ) -> Result<ProgramBundle, BundleError> {
     let mut lineage = parent.manifest.lineage.clone();
     lineage.push(parent.identity());
-    seal(payload, spec, lineage, author, Some(inputs))
+    seal(payload, spec, lineage, None, author, Some(inputs))
 }
 
 fn seal(
     payload: Vec<u8>,
     spec: ProgramSpec<'_>,
     lineage: Vec<ProgramIdentity>,
+    changelog: Option<&str>,
     author: &SigningKey,
     release_inputs: Option<CapabilityReleaseInputs>,
 ) -> Result<ProgramBundle, BundleError> {
@@ -699,6 +743,7 @@ fn seal(
         lineage,
         licence: spec.licence.map(str::to_owned),
         description: spec.description.map(str::to_owned),
+        changelog: changelog.map(str::to_owned),
         categories: spec.categories.iter().map(|c| (*c).to_owned()).collect(),
         http_fetch_sources: spec.http_fetch_sources.to_vec(),
         level: spec.level.cloned(),
@@ -970,6 +1015,17 @@ fn check_discovery(manifest: &BundleManifest) -> Result<(), String> {
             "description is {} bytes; the limit is {MAX_DESCRIPTION_BYTES}",
             description.len()
         ));
+    }
+    if let Some(changelog) = &manifest.changelog {
+        if changelog.trim().is_empty() {
+            return Err("changelog must not be empty when present".to_owned());
+        }
+        if changelog.len() > MAX_CHANGELOG_BYTES {
+            return Err(format!(
+                "changelog is {} bytes; the limit is {MAX_CHANGELOG_BYTES}",
+                changelog.len()
+            ));
+        }
     }
     if manifest.categories.len() > MAX_CATEGORIES {
         return Err(format!(
@@ -1760,5 +1816,139 @@ mod tests {
         let parent = original();
         let error = fork(&parent, PAYLOAD.to_vec(), spec("chess", 3), &alice()).unwrap_err();
         assert_eq!(error.check(), "lineage", "{error}");
+    }
+
+    #[test]
+    fn signed_changelog_round_trips_and_refuses_tampering_and_bounds() {
+        let notes = "Fix off-by-one in endgame scoring.\n- Preserves saved board state.";
+        let with_notes =
+            export_with_changelog(PAYLOAD.to_vec(), spec("chess", 2), Some(notes), &alice())
+                .unwrap();
+        let decoded = ProgramBundle::decode(&with_notes.to_bytes()).unwrap();
+        assert_eq!(decoded.manifest().changelog.as_deref(), Some(notes));
+        assert_eq!(
+            with_notes.record().verify().unwrap().changelog.as_deref(),
+            Some(notes)
+        );
+
+        let forked = fork_with_changelog(
+            &with_notes,
+            b"bob's fork payload".to_vec(),
+            spec("chess-fork", 1),
+            Some("Fork release notes"),
+            &bob(),
+        )
+        .unwrap();
+        let decoded_fork = ProgramBundle::decode(&forked.to_bytes()).unwrap();
+        assert_eq!(
+            decoded_fork.manifest().changelog.as_deref(),
+            Some("Fork release notes")
+        );
+        assert_eq!(decoded_fork.manifest().lineage, vec![with_notes.identity()]);
+
+        // Backward compatibility: omitting changelog produces identical raw
+        // manifest bytes without a `"changelog"` key, and a legacy signed
+        // manifest omitting `"changelog"` verifies cleanly with `None`.
+        let without_notes = export(PAYLOAD.to_vec(), spec("chess", 1), &alice()).unwrap();
+        let without_notes_opt =
+            export_with_changelog(PAYLOAD.to_vec(), spec("chess", 1), None, &alice()).unwrap();
+        assert_eq!(without_notes.to_bytes(), without_notes_opt.to_bytes());
+        assert!(
+            !without_notes.record().manifest.contains("\"changelog\""),
+            "absent changelog is omitted from signed manifest JSON"
+        );
+        assert_eq!(without_notes.record().verify().unwrap().changelog, None);
+
+        // Tamper 1: mutate signed changelog text.
+        let bytes = with_notes.to_bytes();
+        let (range, _) = layout(&bytes);
+        let mut manifest: BundleManifest = serde_json::from_slice(&bytes[range]).unwrap();
+        manifest.changelog = Some("Tampered release notes".to_owned());
+        let mutated_manifest = serde_json::to_vec(&manifest).unwrap();
+        assert_eq!(
+            ProgramBundle::decode(&with_manifest(&bytes, &mutated_manifest))
+                .unwrap_err()
+                .check(),
+            "bundle_signature"
+        );
+        let mutated_record = BundleRecord {
+            manifest: String::from_utf8(mutated_manifest).unwrap(),
+            ..with_notes.record()
+        };
+        assert_eq!(
+            mutated_record.verify().unwrap_err().check(),
+            "bundle_signature"
+        );
+
+        // Tamper 2: strip signed changelog.
+        manifest.changelog = None;
+        let stripped_manifest = serde_json::to_vec(&manifest).unwrap();
+        assert_eq!(
+            ProgramBundle::decode(&with_manifest(&bytes, &stripped_manifest))
+                .unwrap_err()
+                .check(),
+            "bundle_signature"
+        );
+        let stripped_record = BundleRecord {
+            manifest: String::from_utf8(stripped_manifest).unwrap(),
+            ..with_notes.record()
+        };
+        assert_eq!(
+            stripped_record.verify().unwrap_err().check(),
+            "bundle_signature"
+        );
+
+        // Tamper 3: inject changelog into a bundle signed without one.
+        let legacy_bytes = without_notes.to_bytes();
+        let (legacy_range, _) = layout(&legacy_bytes);
+        let mut legacy_manifest: BundleManifest =
+            serde_json::from_slice(&legacy_bytes[legacy_range]).unwrap();
+        legacy_manifest.changelog = Some("Injected by registry".to_owned());
+        let injected_manifest = serde_json::to_vec(&legacy_manifest).unwrap();
+        assert_eq!(
+            ProgramBundle::decode(&with_manifest(&legacy_bytes, &injected_manifest))
+                .unwrap_err()
+                .check(),
+            "bundle_signature"
+        );
+        let injected_record = BundleRecord {
+            manifest: String::from_utf8(injected_manifest).unwrap(),
+            ..without_notes.record()
+        };
+        assert_eq!(
+            injected_record.verify().unwrap_err().check(),
+            "bundle_signature"
+        );
+
+        // Bounds: empty, whitespace-only, and over MAX_CHANGELOG_BYTES fail.
+        assert_eq!(
+            export_with_changelog(PAYLOAD.to_vec(), spec("chess", 2), Some(""), &alice())
+                .unwrap_err()
+                .check(),
+            "manifest"
+        );
+        assert_eq!(
+            export_with_changelog(
+                PAYLOAD.to_vec(),
+                spec("chess", 2),
+                Some("  \n\t  "),
+                &alice()
+            )
+            .unwrap_err()
+            .check(),
+            "manifest"
+        );
+        let oversized = "x".repeat(MAX_CHANGELOG_BYTES + 1);
+        assert_eq!(
+            export_with_changelog(
+                PAYLOAD.to_vec(),
+                spec("chess", 2),
+                Some(&oversized),
+                &alice()
+            )
+            .unwrap_err()
+            .check(),
+            "manifest"
+        );
     }
 }
