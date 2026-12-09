@@ -110,19 +110,28 @@ impl RegistryList {
     }
 
     /// The included entry for `world_id`, if any.
+    ///
+    /// A binary search over the world-key order the list keeps (and
+    /// [`SignedRegistryList::verify`] checks), so a lookup costs
+    /// `O(log n)` rather than a scan. On a list that breaks that order
+    /// the lookup may miss; such a list does not verify.
     #[must_use]
     pub fn entry(&self, world_id: &[u8; 32]) -> Option<&RegistryEntry> {
         self.entries
-            .iter()
-            .find(|entry| entry.announcement.announcement.world_id == *world_id)
+            .binary_search_by(|entry| entry.announcement.announcement.world_id.cmp(world_id))
+            .ok()
+            .map(|at| &self.entries[at])
     }
 
     /// The tombstone for `world_id`, if this registry delisted it.
+    ///
+    /// A binary search over the world-key order, as [`RegistryList::entry`].
     #[must_use]
     pub fn tombstone(&self, world_id: &[u8; 32]) -> Option<&Tombstone> {
         self.tombstones
-            .iter()
-            .find(|tombstone| tombstone.world_id == *world_id)
+            .binary_search_by(|tombstone| tombstone.world_id.cmp(world_id))
+            .ok()
+            .map(|at| &self.tombstones[at])
     }
 
     /// The entries whose announcements are still live at `now`.

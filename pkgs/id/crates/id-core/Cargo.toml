@@ -26,6 +26,12 @@ argon2 = "0.6"
 chacha20poly1305 = "0.11"
 # Signed transport advertisements (transport_advertisement.rs, #8214).
 ed25519-dalek = { version = "3", features = ["rand_core"] }
+# Multi-scalar batch Ed25519 verification for id.journal/v1 cold replay (IDEA-0558).
+# Already locked in pkgs/id/Cargo.lock via ed25519-dalek 3.0.0; 0 new external crates.
+curve25519-dalek = { version = "5", default-features = false, features = [
+  "alloc",
+  "precomputed-tables",
+] }
 # Concurrent per-holder fetch driving for the #2261 PoC.
 futures-util = "0.3"
 # OPAQUE (RFC 9807) password login over a client-held ID key
@@ -44,6 +50,9 @@ sha2_010 = { package = "sha2", version = "0.10" }
 ring = "0.17"
 rand = "0.10"
 sha2 = "0.11"
+# HKDF-SHA256 recovery-key derivation (recovery_codes.rs, #5888 §3.2,
+# #20411). Same RustCrypto generation as sha2 0.11; already in the lock.
+hkdf = "0.13"
 zeroize = "1"
 # Content address of a boundary declaration (boundary.rs, #7782).
 blake3 = "1"
@@ -81,7 +90,7 @@ unicode-width = "0.2"
 
 [dev-dependencies]
 # Chunk-number ranges for the #2261 live-holder PoC test (swarm_live.rs).
-bao-tree = "0.16"
+bao-tree = "0.17"
 # Decodes the QR images rendered by the extracted module's round-trip tests.
 rqrr = { version = "0.11.0", default-features = false }
 # Crate-split fallout (#3447): the presentation ANSI-diff tests and the
