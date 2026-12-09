@@ -85,7 +85,7 @@ roll : Model -> Model
 roll = |model| {
     count = if model.left == 0 6 else model.left
     result = List.fold(
-        List.drop_last([1, 2, 3, 4, 5, 6], 6 - count),
+        List.drop_last(six_slots, 6 - count),
         { rng: model.rng, dice: [] },
         |acc, _i| {
             next = xorshift(acc.rng)
@@ -349,6 +349,14 @@ xorshift = |state| {
     U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
+## One entry per die rolled; only the count matters.
+six_slots : List(U64)
+six_slots = [1, 2, 3, 4, 5, 6]
+
+## The fourth, fifth and sixth die of a kind, each doubling the set.
+extra_dice : List(U64)
+extra_dice = [4, 5, 6]
+
 other : Str -> Str
 other = |turn| if turn == "X" "O" else "X"
 
@@ -392,7 +400,7 @@ scores_anything = |dice| {
 set_score : U64, U64 -> U64
 set_score = |face, n| {
     base = if face == 1 1000 else face * 100
-    List.fold(List.drop_last([4, 5, 6], 6 - n), base, |acc, _extra| acc * 2)
+    List.fold(List.drop_last(extra_dice, 6 - n), base, |acc, _extra| acc * 2)
 }
 
 ## The points for setting aside exactly `dice`; 0 when any of them does not
@@ -449,10 +457,11 @@ click_action = |doc| {
     is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
     x = u64_field(doc, "x")
     y = u64_field(doc, "y")
+    die = x / 4 + 1
     if !is_click {
         ""
     } else if y == 0 and x <= 23 {
-        "k${(x / 4 + 1).to_str()}"
+        "k${die.to_str()}"
     } else if y == 1 and x <= 5 {
         "roll"
     } else if y == 1 and x >= 7 and x <= 12 {
