@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {webcrypto} from 'node:crypto';
 const els={};
-const context=vm.createContext({console,URL,crypto:webcrypto,structuredClone,window:{},document:{querySelector:s=>els[s]??=( {innerHTML:'',textContent:'',open:false,showModal(){this.open=true},close(){this.open=false}}),addEventListener:()=>{},querySelectorAll:()=>[]},localStorage:{getItem:()=>null,setItem:()=>{}},fetch:async()=>({ok:true,json:async()=>({user:{id:'x',email:'test@example.test'},stores:[],invitations:[],settings:{}})})});
+const dialogError={hidden:true,textContent:'',focused:false,focus(){this.focused=true}};
+const element=()=>({innerHTML:'',textContent:'',open:false,showModal(){this.open=true},close(){this.open=false},querySelector:s=>s==='#dialog-error'?dialogError:null});
+class FormData{*[Symbol.iterator](){}}
+const context=vm.createContext({console,URL,FormData,crypto:webcrypto,structuredClone,window:{},document:{querySelector:s=>els[s]??=element(),addEventListener:()=>{},querySelectorAll:()=>[]},localStorage:{getItem:()=>null,setItem:()=>{}},fetch:async()=>({ok:true,json:async()=>({user:{id:'x',email:'test@example.test'},stores:[],invitations:[],settings:{}})})});
 vm.runInContext(fs.readFileSync('public/seed.js','utf8'),context);
 let src=fs.readFileSync('public/app.js','utf8');
 assert(context.window.SEED.items.length>=3);
@@ -22,7 +25,13 @@ for (const title of ['First dialog','Second dialog']) {
 }
 vm.runInContext('restore()',context);
 assert.match(els['#dialogform'].innerHTML,/<h2 id="dialog-title">Restore a tracker backup<\/h2>/);
-console.log('Passed: the shared dialog label reference resolves to its current visible heading.');
+context.validationMessage='Name is required.';
+vm.runInContext("dlg('Validate','',()=>{throw Error(validationMessage)})",context);
+els['#dialogform'].onsubmit({preventDefault(){}});
+assert.equal(dialogError.textContent,'Name is required.');
+assert.equal(dialogError.hidden,false);
+assert.equal(dialogError.focused,true);
+console.log('Passed: dialog errors are announced and focused inline beside the form.');
 const evalJSON=s=>JSON.parse(vm.runInContext('JSON.stringify('+s+')',context));
 assert.equal(evalJSON("key('https://www.amazon.com/gp/product/b01ckmp24e/ref=test?tag=foo')"),'asin:B01CKMP24E');
 assert.equal(evalJSON("tidy('日本語\u200d\u0001 Привет')"),'日本語 Привет');
