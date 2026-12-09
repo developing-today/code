@@ -39,10 +39,10 @@ serve recipes are `just serve-lib` (which runs
 The two Nix packages in `pkgs/id/flake.nix` install the same single `id`
 binary under two feature sets:
 
-| Nix package                    | Features                                                                                                                                              | Web UI | World SSH serving |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ----------------- |
-| `id-web` (the default package) | `web`, `sandbox` (alias `sandbox-exec`), `ssh`, `world` (alias `world-state`)                                                                            | yes    | yes               |
-| `id-lib`                       | `sandbox` (alias `sandbox-exec`), `world` (alias `world-state`; built with default features off)                                                        | no     | no                |
+| Nix package                    | Features                                                                                         | Web UI | World SSH serving |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ | ------ | ----------------- |
+| `id-web` (the default package) | `web`, `sandbox` (alias `sandbox-exec`), `ssh`, `world` (alias `world-state`)                    | yes    | yes               |
+| `id-lib`                       | `sandbox` (alias `sandbox-exec`), `world` (alias `world-state`; built with default features off) | no     | no                |
 
 Build them with `just build-nix` (the web variant) and
 `just build-nix-lib` (which runs `nix build .#id-lib`).
@@ -85,12 +85,12 @@ removes both capabilities and leaves `web` off. The concrete losses in a
 `--no-default-features` build are:
 
 - `id match-audit` remains visible but fails with `this build has no
-  sandbox-exec support`.
+sandbox-exec support`.
 - Every other `id world …` command still parses and still prints its full
   `--help` tree, but fails with `this build has no world-state support`.
 - A build with `world-state` but without `sandbox-exec` keeps journal
   inspection/backup, state rendering and receipt surfaces. Execution commands such as `world
-  template-create`, `program`, `dev`, `measure`, `replay` and `verify`
+template-create`, `program`, `dev`, `measure`, `replay` and `verify`
   remain visible and return an explicit execution-unavailable error.
 - `id serve --web` fails at startup with an error stating the binary was
   built without the `web` feature.

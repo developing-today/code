@@ -19,9 +19,10 @@
 use std::sync::Mutex;
 
 use id_currency_registry::{
-    AccountKind, Allocator, CURRENCY_RANGE_START, CurrencyStatus, InMemoryStore, IssuerGrant,
-    IssuerRole, LedgerKind, MIGRATION_0001_UP, MIGRATION_0002_UP, PostgresStore, RegisterAccount,
-    RegisterCurrency, Registry, RegistryError, Store, StoreError, SupplyPolicy,
+    AccountKind, Allocator, CURRENCY_RANGE_START, CurrencyRecord, CurrencyStatus, InMemoryStore,
+    IssuerGrant, IssuerRole, LedgerKind, MIGRATION_0001_UP, MIGRATION_0002_UP, PostgresStore,
+    RegisterAccount, RegisterCurrency, Registry, RegistryError, Store, StoreError, SupplyPolicy,
+    store::Allocation,
 };
 use postgres::{Client, Config, NoTls};
 
@@ -251,6 +252,79 @@ fn refusals_match_the_in_memory_store_and_write_nothing() {
         Err(StoreError::UnknownLedger(CURRENCY_RANGE_START + 99))
     );
     assert_eq!(count(&config, "currency_issuer"), 3);
+}
+
+/// The duplicate-ledger refusal has the same typed verdict in both
+/// stores, and Postgres writes no currency row on refusal.
+#[test]
+#[ignore = "needs a Postgres server: run scripts/test-postgres-store.sh"]
+fn duplicate_currency_ledger_refusal_matches_the_in_memory_store() {
+    let config = fresh_database("pg_store_duplicate_currency_ledger");
+    let mut pg = open(&config);
+    let mut memory = InMemoryStore::new();
+    let ledger_id = CURRENCY_RANGE_START;
+    let allocation = Allocation {
+        ledger_id,
+        kind: LedgerKind::Currency,
+        owner_ref: "currency-a".to_owned(),
+    };
+    pg.insert_allocation(allocation.clone()).unwrap();
+    memory.insert_allocation(allocation).unwrap();
+
+    let currency = |currency_id: &str, issuer_id: &str, symbol: &str| CurrencyRecord {
+        ledger_id,
+        currency_id: currency_id.to_owned(),
+        name: format!("{symbol} token"),
+        symbol: symbol.to_owned(),
+        scale: 2,
+        issuer_id: issuer_id.to_owned(),
+        supply_policy: SupplyPolicy {
+            mintable: true,
+            cap: None,
+            policy_uri: None,
+        },
+        status: CurrencyStatus::Active,
+        graph_object_id: Some(format!("graph-{currency_id}")),
+    };
+    let first = currency("currency-a", "issuer-a", "AAA");
+    assert_eq!(
+        pg.insert_currency(first.clone()),
+        memory.insert_currency(first)
+    );
+    let second = currency("currency-b", "issuer-b", "BBB");
+    let pg_result = pg.insert_currency(second.clone());
+    let memory_result = memory.insert_currency(second);
+    assert_eq!(pg_result, memory_result);
+    assert_eq!(
+        pg_result,
+        Err(StoreError::DuplicateCurrencyLedger(ledger_id))
+    );
+
+    // The schema remains the independent oracle: bypassing PostgresStore's
+    // preflight still hits currency.ledger_id's primary-key constraint.
+    let sql_ledger_id = i64::from(ledger_id);
+    let sql_error = connect(&config)
+        .execute(
+            "INSERT INTO currency (ledger_id, currency_id, name, symbol, scale, issuer_id) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+            &[
+                &sql_ledger_id,
+                &"currency-sql",
+                &"SQL token",
+                &"SQL",
+                &2_i16,
+                &"issuer-sql",
+            ],
+        )
+        .unwrap_err();
+    assert_eq!(sql_error.code().map(|code| code.code()), Some("23505"));
+    assert_eq!(count(&config, "currency"), 1);
+    assert_eq!(
+        pg.currency_by_ledger(ledger_id)
+            .map(|row| row.currency_id.as_str()),
+        Some("currency-a")
+    );
+    assert!(pg.currency_by_id("currency-b").is_none());
 }
 
 /// The store's allocations and the SQL `allocate_ledger` function
