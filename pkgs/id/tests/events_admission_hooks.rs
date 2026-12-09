@@ -226,7 +226,7 @@ fn prepare_hooks_execute_in_deterministic_id_order_and_outbox_retries_cleanly() 
 
     // Clearing the transient failure and retrying drains the pending outbox.
     fail_outbox.store(false, Ordering::SeqCst);
-    let remaining = adm.pipeline().retry_outbox();
+    let remaining = adm.pipeline().retry_outbox().unwrap();
     assert!(remaining.is_empty());
     assert_eq!(deliveries.load(Ordering::SeqCst), 1);
 }
