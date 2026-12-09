@@ -55,7 +55,7 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
     let req = WebRouteRequest {
         method: method.to_string(),
         path: path.to_string(),
-        body: serde_json::json!({"ok": true}),
+        body_sha256: None,
     };
     serde_json::to_vec(&req).unwrap()
 }
@@ -121,7 +121,7 @@ fn web_route_durable_multi_op_survives_restart_with_mixed_replay_and_new() {
             .admit_route(op(&format!("dur-op-{i}")), env, &ctx("alice", TENANT_A), |_| Ok(i))
             .unwrap();
         if i < 4 {
-            assert!(matches!(out, WebRouteAdmissionOutcome::Replayed { .. }));
+            assert!(matches!(out, WebRouteAdmissionOutcome::AlreadyCommitted { .. }));
         } else {
             assert!(matches!(out, WebRouteAdmissionOutcome::Committed { .. }));
         }
