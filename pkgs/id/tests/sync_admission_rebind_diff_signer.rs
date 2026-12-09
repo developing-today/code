@@ -106,7 +106,8 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn sync_admission_reusing_operation_id_with_different_signer_refused() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", SigningKey::from_bytes(&[11u8; 32]).verifying_key().to_bytes());
     dir.register("bob", SigningKey::from_bytes(&[22u8; 32]).verifying_key().to_bytes());
