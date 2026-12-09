@@ -27,10 +27,22 @@
 //! size and mode records the end-to-end, search and arbitrate
 //! percentiles and the oracle count.
 //!
+//! Browse and attributed search: after the lookups, each size also
+//! times a browse (`search` with an empty query, which returns every
+//! live world once) and an attributed search
+//! (`registry_query::attributed_search` for one sampled name, which
+//! states every layer's standing on the row). Oracles: the browse
+//! returns exactly N distinct worlds in name order, and every
+//! attributed row is the sampled world at seq 3 with all three layers
+//! listing it. One `profile namespace_browse` line per size records
+//! both.
+//!
 //! Sizes: `ID_BENCH_NS_ENTRIES` (comma-separated namespace sizes,
-//! default `1000,10000,100000`) and `ID_BENCH_NS_QUERIES` (lookups
-//! per size and mode, default 200). `--quick` runs 300 entries and
-//! 30 lookups.
+//! default `1000,10000,100000`), `ID_BENCH_NS_QUERIES` (lookups per
+//! size and mode, default 200), `ID_BENCH_NS_BROWSES` (browses per
+//! size, default 5) and `ID_BENCH_NS_ATTRIBUTED` (attributed searches
+//! per size, default 20). `--quick` runs 300 entries, 30 lookups, 2
+//! browses and 5 attributed searches.
 
 use super::*;
 
@@ -38,6 +50,7 @@ use ed25519_dalek::SigningKey;
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::discovery_resolver::{Layer, Offer, arbitrate, registry_offer, search};
 use id_sync::registry::{Registry, SignedRegistryList};
+use id_sync::registry_query::{Standing, attributed_search};
 
 /// The fixture's logical clock, in Unix seconds.
 const NS_NOW: u64 = 1_763_500_000;
@@ -229,6 +242,76 @@ pub fn bench_namespace_resolution(quick: bool) -> Result<()> {
                 oracle_ok
             );
         }
+        bench_browse(&lists, entries, quick)?;
     }
+    Ok(())
+}
+
+/// Times a browse and an attributed search over the fixture, with
+/// their oracles, and prints one `profile namespace_browse` line.
+fn bench_browse(lists: &[SignedRegistryList], entries: u64, quick: bool) -> Result<()> {
+    let (browses, attributed) = if quick {
+        (2, 5)
+    } else {
+        (
+            mw_env("ID_BENCH_NS_BROWSES", 5).max(1) as u64,
+            mw_env("ID_BENCH_NS_ATTRIBUTED", 20).max(1) as u64,
+        )
+    };
+    let mut browse_times = Vec::with_capacity(browses as usize);
+    let mut oracle_ok = 0u64;
+    for _ in 0..browses {
+        let start = Instant::now();
+        let found = search(lists, "", NS_NOW);
+        browse_times.push(start.elapsed());
+        let ordered = found.windows(2).all(|pair| {
+            pair[0].announcement.announcement.name < pair[1].announcement.announcement.name
+        });
+        if found.len() as u64 == entries
+            && ordered
+            && found
+                .iter()
+                .all(|entry| entry.announcement.announcement.seq == 3)
+        {
+            oracle_ok += 1;
+        }
+    }
+    let mut attributed_times = Vec::with_capacity(attributed as usize);
+    for query in 0..attributed {
+        let index = (query * entries / attributed).min(entries - 1);
+        let name = ns_name(index);
+        let start = Instant::now();
+        let rows = attributed_search(lists, &name, None, NS_NOW);
+        attributed_times.push(start.elapsed());
+        let row_ok = rows.len() == 1
+            && rows[0].shown.announcement.announcement.name == name
+            && rows[0].shown.announcement.announcement.seq == 3
+            && rows[0].attribution.len() == NS_LAYERS
+            && rows[0]
+                .attribution
+                .iter()
+                .all(|(_, standing)| matches!(standing, Standing::Listed { .. }));
+        if row_ok {
+            oracle_ok += 1;
+        }
+    }
+    let wanted = browses + attributed;
+    println!(
+        "profile namespace_browse entries={} layers={} browses={} browse_p50_ms={:.3} browse_max_ms={:.3} attributed={} attributed_p50_ms={:.3} attributed_p99_ms={:.3} oracle_ok={} requested={}",
+        entries,
+        NS_LAYERS,
+        browses,
+        percentile(&browse_times, 0.50),
+        percentile(&browse_times, 1.0),
+        attributed,
+        percentile(&attributed_times, 0.50),
+        percentile(&attributed_times, 0.99),
+        oracle_ok,
+        wanted,
+    );
+    ensure!(
+        oracle_ok == wanted,
+        "namespace_resolution: {oracle_ok} of {wanted} browse and attributed checks held at {entries} entries"
+    );
     Ok(())
 }
