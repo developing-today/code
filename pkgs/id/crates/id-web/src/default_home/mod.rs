@@ -2660,6 +2660,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ws_stream_closes_on_a_message_over_the_cap_and_stores_nothing() {
+        use futures_util::{SinkExt as _, StreamExt as _};
+        use tokio_tungstenite::tungstenite::Message as ClientMsg;
+
+        type Client = tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >;
+        async fn next(
+            ws: &mut Client,
+        ) -> Result<
+            Option<Result<ClientMsg, tokio_tungstenite::tungstenite::Error>>,
+            tokio::time::error::Elapsed,
+        > {
+            tokio::time::timeout(std::time::Duration::from_secs(10), ws.next()).await
+        }
+
+        let (state, _dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+        let count = |router: Router| async move {
+            let (s, _, b) = send_req(
+                &router,
+                Request::builder()
+                    .uri("/api/stream")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let stream_json: Value = serde_json::from_slice(&b).unwrap();
+            stream_json["entries"].as_array().unwrap().len()
+        };
+        let before = count(router.clone()).await;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let served = router.clone();
+        tokio::spawn(async move {
+            axum::serve(listener, served).await.unwrap();
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/stream"))
+            .await
+            .unwrap();
+        let snapshot = next(&mut ws).await.unwrap().unwrap().unwrap();
+        let snapshot: Value = serde_json::from_str(snapshot.to_text().unwrap()).unwrap();
+        assert_eq!(snapshot["type"], "snapshot");
+
+        // A valid entry padded one byte past the cap: the socket refuses
+        // the whole message before any of it is parsed or stored.
+        let padding = crate::routes::MAX_JSON_WS_MESSAGE_BYTES
+            - r#"{"kind":"chat","author":"big","body":""}"#.len()
+            + 1;
+        let oversized = format!(
+            r#"{{"kind":"chat","author":"big","body":"{}"}}"#,
+            "x".repeat(padding)
+        );
+        assert_eq!(
+            oversized.len(),
+            crate::routes::MAX_JSON_WS_MESSAGE_BYTES + 1
+        );
+        // The server may close mid-send, so a failed send is fine too.
+        let _ = ws.send(ClientMsg::Text(oversized.into())).await;
+        loop {
+            match next(&mut ws)
+                .await
+                .expect("oversized message did not close /ws/stream")
+            {
+                None | Some(Err(_) | Ok(ClientMsg::Close(_))) => break,
+                Some(Ok(ClientMsg::Text(text))) => {
+                    let frame: Value = serde_json::from_str(text.as_str()).unwrap();
+                    assert_ne!(frame["type"], "entry", "oversized post was stored: {frame}");
+                }
+                Some(Ok(_)) => {}
+            }
+        }
+        assert_eq!(count(router.clone()).await, before);
+
+        // A fresh socket still takes an ordinary post.
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/stream"))
+            .await
+            .unwrap();
+        let _snapshot = next(&mut ws).await.unwrap().unwrap().unwrap();
+        ws.send(ClientMsg::Text(
+            r#"{"kind":"chat","author":"small","body":"fits"}"#.into(),
+        ))
+        .await
+        .unwrap();
+        let entry = next(&mut ws).await.unwrap().unwrap().unwrap();
+        let entry: Value = serde_json::from_str(entry.to_text().unwrap()).unwrap();
+        assert_eq!(entry["type"], "entry");
+        assert_eq!(entry["entry"]["body"], "fits");
+        assert_eq!(count(router).await, before + 1);
+    }
+
+    #[tokio::test]
     async fn concurrent_stream_and_scope_writes_stay_consistent_across_restart() {
         use futures::future::join_all;
         use futures_lite::StreamExt as _;
