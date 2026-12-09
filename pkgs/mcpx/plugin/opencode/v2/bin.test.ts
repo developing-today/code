@@ -104,14 +104,18 @@ describe("plugin.bin (MCPX_PLUGIN_BIN)", () => {
   // the larger budget; the rest stay tight so a real regression in
   // spawn cost still trips quickly.
   const COLD_START_TIMEOUT_MS = 90_000;
-  test("cli runs the configured executable: alpha answers when MCPX_PLUGIN_BIN names alpha", async () => {
-    const content = await discoverWithEnv({
-      MCPX_PLUGIN_BACKEND: "cli",
-      MCPX_PLUGIN_BIN: alpha,
-    });
-    expect(content).toContain("stub-alpha answering:");
-    expect(content).not.toContain("stub-beta");
-  }, COLD_START_TIMEOUT_MS);
+  test(
+    "cli runs the configured executable: alpha answers when MCPX_PLUGIN_BIN names alpha",
+    async () => {
+      const content = await discoverWithEnv({
+        MCPX_PLUGIN_BACKEND: "cli",
+        MCPX_PLUGIN_BIN: alpha,
+      });
+      expect(content).toContain("stub-alpha answering:");
+      expect(content).not.toContain("stub-beta");
+    },
+    COLD_START_TIMEOUT_MS,
+  );
 
   test("pointing the same setting at beta makes beta answer instead — the setting alone decides", async () => {
     const content = await discoverWithEnv({
