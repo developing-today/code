@@ -11,7 +11,7 @@
 //!   always wiped when the session ends.
 //!
 //! The operator's storage plane chooses the backing store for each
-//! need (local redb or iroh, IndexedDB, SQLite, D1, R2 and so on), so
+//! need (local redb or iroh, `IndexedDB`, SQLite, D1, R2 and so on), so
 //! the same app runs on a laptop, in a browser or on a hosted hub
 //! without code changes. That only holds if the declaration names no
 //! location, so a need that carries a path or a backend name is
@@ -81,31 +81,31 @@ pub enum NeedKind {
 
 impl NeedKind {
     /// Every kind, in declaration order.
-    pub const ALL: [NeedKind; 4] = [
-        NeedKind::DurableJournal,
-        NeedKind::BlobQuota,
-        NeedKind::KvScoped,
-        NeedKind::EphemeralSessionScratch,
+    pub const ALL: [Self; 4] = [
+        Self::DurableJournal,
+        Self::BlobQuota,
+        Self::KvScoped,
+        Self::EphemeralSessionScratch,
     ];
 
     /// The kind's name as `app.toml` spells it.
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
-            NeedKind::DurableJournal => "durable_journal",
-            NeedKind::BlobQuota => "blob_quota",
-            NeedKind::KvScoped => "kv_scoped",
-            NeedKind::EphemeralSessionScratch => "ephemeral_session_scratch",
+            Self::DurableJournal => "durable_journal",
+            Self::BlobQuota => "blob_quota",
+            Self::KvScoped => "kv_scoped",
+            Self::EphemeralSessionScratch => "ephemeral_session_scratch",
         }
     }
 
     /// Parses a kind name.
-    pub fn parse(name: &str) -> Option<NeedKind> {
-        NeedKind::ALL.into_iter().find(|kind| kind.as_str() == name)
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
     }
 
     /// Whether data in a need of this kind outlives the session.
-    pub fn is_durable(self) -> bool {
-        !matches!(self, NeedKind::EphemeralSessionScratch)
+    pub const fn is_durable(self) -> bool {
+        !matches!(self, Self::EphemeralSessionScratch)
     }
 }
 
@@ -227,7 +227,7 @@ pub enum NeedSpec {
 
 impl NeedSpec {
     /// The kind of this need.
-    pub fn kind(&self) -> NeedKind {
+    pub const fn kind(&self) -> NeedKind {
         match self {
             NeedSpec::DurableJournal { .. } => NeedKind::DurableJournal,
             NeedSpec::BlobQuota { .. } => NeedKind::BlobQuota,
@@ -870,8 +870,10 @@ required = false
         for bad in ["0", "-5", "\"64k\"", "1.5"] {
             assert!(
                 matches!(
-                    need(&format!("kind = \"kv_scoped\"\nscope = \"user\"\nmax_bytes = {bad}\n"))
-                        .unwrap_err(),
+                    need(&format!(
+                        "kind = \"kv_scoped\"\nscope = \"user\"\nmax_bytes = {bad}\n"
+                    ))
+                    .unwrap_err(),
                     StorageNeedsError::InvalidValue {
                         field: "max_bytes",
                         ..
