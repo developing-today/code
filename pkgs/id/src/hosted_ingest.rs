@@ -1118,23 +1118,32 @@ mod tests {
         }
     }
 
-    /// A signed two-source export over `source_chain`, carrying `rows`
-    /// at state head 11.
-    fn make_state_export(rows: Vec<StateKvEntry>) -> HostedExport {
+    /// The hosted service and binding the state exports are built for.
+    fn state_binding() -> (HostedBindingService, crate::hosted_binding::BindingRecord) {
+        let mut service = HostedBindingService::with_seed("hosted.example", [9u8; 32]);
+        service.signup_account(SUB, None, "free").unwrap();
+        let binding = service
+            .complete_browser_ceremony(SUB, &dalek_key(SEED), None)
+            .unwrap();
+        (service, binding)
+    }
+
+    /// A signed two-source export over `source_chain` for `binding`,
+    /// carrying `rows` at state head 11.
+    fn make_state_export_for(
+        service: &HostedBindingService,
+        binding: &crate::hosted_binding::BindingRecord,
+        rows: Vec<StateKvEntry>,
+    ) -> HostedExport {
         use crate::hosted_export::{
             EventLogResidency, ExportEventWatermark, ExportWatermarks,
             build_two_source_export_with_state,
         };
         let (events, content) = source_chain();
         let base = make_export(&events, Some(&content));
-        let mut service = HostedBindingService::with_seed("hosted.example", [9u8; 32]);
-        service.signup_account(SUB, None, "free").unwrap();
-        let binding = service
-            .complete_browser_ceremony(SUB, &dalek_key(SEED), None)
-            .unwrap();
         build_two_source_export_with_state(
-            &service,
-            &binding,
+            service,
+            binding,
             Vec::new(),
             base.objects,
             base.blobs,
@@ -1151,6 +1160,12 @@ mod tests {
             Some(rows),
         )
         .unwrap()
+    }
+
+    /// [`make_state_export_for`] over a fresh binding.
+    fn make_state_export(rows: Vec<StateKvEntry>) -> HostedExport {
+        let (service, binding) = state_binding();
+        make_state_export_for(&service, &binding, rows)
     }
 
     #[tokio::test]
@@ -1187,8 +1202,12 @@ mod tests {
 
     #[tokio::test]
     async fn different_state_into_a_non_empty_target_is_refused_unchanged() {
-        let first = make_state_export(vec![kv("a", "1")]);
-        let second = make_state_export(vec![kv("a", "2"), kv("b", "3")]);
+        // Same binding, different rows: the second export is not a
+        // re-import of the first.
+        let (service, binding) = state_binding();
+        let first = make_state_export_for(&service, &binding, vec![kv("a", "1")]);
+        let second = make_state_export_for(&service, &binding, vec![kv("a", "2"), kv("b", "3")]);
+        assert_eq!(first.manifest.binding_id, second.manifest.binding_id);
         let (_dir, mut target) = open_store();
         let blobs = blob_store();
         let mut sink = MemoryStateSink::default();
