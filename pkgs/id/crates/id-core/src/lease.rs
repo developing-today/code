@@ -5,7 +5,7 @@
 //! already (the migration operator lease, world write leases, admission
 //! leases, namespace registrations), each with its own rules. This module
 //! is the shared contract they can move onto, adapted from Jini's
-//! distributed leasing (LE.2) and NFSv4's fencing:
+//! distributed leasing (LE.2) and `NFSv4` fencing:
 //!
 //! - **Single-round negotiation.** The holder asks for a duration and the
 //!   grantor answers with `min(desired, policy ceiling)` in the same reply.
@@ -97,7 +97,7 @@ impl WireLease {
     /// arrived, and `margin_ms` covers the time the reply spent in flight
     /// (an RTT estimate), so the holder always believes the lease ends no
     /// later than the grantor does.
-    pub fn anchor(self, received_at_ms: u64, margin_ms: u64) -> HeldLease {
+    pub const fn anchor(self, received_at_ms: u64, margin_ms: u64) -> HeldLease {
         let deadline_ms =
             received_at_ms.saturating_add(self.granted_ttl_ms.saturating_sub(margin_ms));
         HeldLease {
