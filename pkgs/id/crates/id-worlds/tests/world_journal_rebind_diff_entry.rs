@@ -53,9 +53,10 @@ fn op(id: &str) -> OperationId {
 }
 
 fn sample_entry(seq: u64) -> JournalEntry {
-    JournalEntry::Put {
-        key: format!("world/entity/{seq}"),
-        value: format!("state-{seq}").into_bytes(),
+    JournalEntry::Revoked {
+        participant_id: seq,
+        by: None,
+        revoked_at: None,
     }
 }
 
@@ -97,16 +98,19 @@ impl Reauthorizer for AllowReauth {
 #[test]
 fn world_journal_refuses_rebind_with_different_entry() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut journal = FileJournal::open(tmp.path().join("world.journal")).unwrap();
+    let jpath = tmp.path().join("world.journal");
+    let (mut journal, initial) = FileJournal::open(&jpath, "world-rebind").unwrap();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
 
     let e1 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(1)));
     let e2 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(2)));
 
-    let first = admission.admit_entry(op("wj-rebind-1"), &e1, &ctx("alice", TENANT_A), &mut journal).unwrap();
+    let first = admission.admit_append(&mut journal, op("wj-rebind-1"), &e1, &ctx("alice", TENANT_A)).unwrap();
     assert!(matches!(first, WorldJournalAdmissionOutcome::Committed { .. }));
 
-    let second = admission.admit_entry(op("wj-rebind-1"), &e2, &ctx("alice", TENANT_A), &mut journal);
+    let second = admission.admit_append(&mut journal, op("wj-rebind-1"), &e2, &ctx("alice", TENANT_A));
     assert!(second.is_err());
-    assert_eq!(journal.read_all().unwrap().len(), 1);
+    drop(journal);
+    let (_, entries) = FileJournal::open(&jpath, "world-rebind").unwrap();
+    assert_eq!(entries.len(), initial.len() + 1);
 }
