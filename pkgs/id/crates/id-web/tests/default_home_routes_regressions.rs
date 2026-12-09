@@ -1607,6 +1607,8 @@ async fn starting_a_collection_never_replaces_one() {
 #[tokio::test]
 async fn composed_view_draws_embeds_in_live_and_hides_what_the_viewer_cannot_read() {
     let (router, _dir) = make_router().await;
+    // The public note and its private embed are fixtures, not seeds (#20452).
+    provision_core_graph_fixture(&router).await;
     let unavailable = json!({ "ok": false, "status": "unavailable" });
 
     // A live embed follows its target; a snapshot embed keeps the pin.
