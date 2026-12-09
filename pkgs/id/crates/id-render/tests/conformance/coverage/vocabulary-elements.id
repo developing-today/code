@@ -21,6 +21,13 @@
     <tabs title="Tabs"><tab title="One"></tab></tabs>
     <settings title="Settings"><preference kind="toggle" label="Enabled" bind="enabled"></preference></settings>
     <note>Note</note>
+    <code>id --version</code>
+    <pre>line 1</pre>
+    <divider></divider>
+    <panel title="Panel"><text>Pane body</text></panel>
+    <split dir="h"><panel title="Left"></panel><panel title="Right"></panel></split>
+    <status-bar title="Status">Ready</status-bar>
+    <embed-slot kind="wasm" app="chess" slot="main" mode="embed" fallback="Chess"></embed-slot>
     <conditional target="web"><text>Target-specific note</text></conditional>
     <raw kind="html"><span>Raw region</span></raw>
   </page>

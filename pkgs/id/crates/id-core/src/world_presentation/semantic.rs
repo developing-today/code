@@ -19,8 +19,12 @@ pub const MAX_SEMANTIC_NODES: usize = 4096;
 /// Maximum top-level actions permitted in a `semantic/1` document.
 pub const MAX_SEMANTIC_ACTIONS: usize = 64;
 
-/// Allowed element tag names (`#5849` vocabulary + 4 additive layout/embed
-/// elements: `panel`, `split`, `status-bar`, `embed-slot`).
+/// Allowed portable `semantic/1` element tag names (39 portable kinds).
+///
+/// Reconciles the 32 `#5849` portable elements with the 7 runtime `semantic/1`
+/// elements (`code`, `pre`, `divider`, `panel`, `split`, `status-bar`,
+/// `embed-slot`), matching `id-render::vocabulary::REGISTRY` minus compile-time
+/// directives.
 pub const ALLOWED_SEMANTIC_KINDS: &[&str] = &[
     "document",
     "page",
@@ -51,11 +55,12 @@ pub const ALLOWED_SEMANTIC_KINDS: &[&str] = &[
     "sidebar",
     "tabs",
     "tab",
+    "settings",
+    "preference",
     "note",
     "code",
     "pre",
     "divider",
-    "preference",
     "panel",
     "split",
     "status-bar",
@@ -228,7 +233,6 @@ fn validate_node(node: &SemanticNode, depth: usize, count: &mut usize) -> Result
                 !has_forbidden_control(text),
                 "semantic text fragment contains control character"
             );
-            Ok(())
         }
         SemanticNode::Element(el) => {
             ensure!(
@@ -246,8 +250,7 @@ fn validate_node(node: &SemanticNode, depth: usize, count: &mut usize) -> Result
                 let lower = k.to_ascii_lowercase();
                 ensure!(
                     !FORBIDDEN_ATTRS.contains(&lower.as_str()),
-                    "forbidden presentation attribute {:?}",
-                    k
+                    "forbidden presentation attribute {k:?}"
                 );
                 ensure!(
                     !has_forbidden_control(k),
@@ -258,9 +261,7 @@ fn validate_node(node: &SemanticNode, depth: usize, count: &mut usize) -> Result
                 {
                     ensure!(
                         is_safe_semantic_url(url),
-                        "unsafe URL in semantic attribute {:?}: {:?}",
-                        k,
-                        url
+                        "unsafe URL in semantic attribute {k:?}: {url:?}"
                     );
                 }
                 if let Some(s) = v.as_str() {
@@ -273,9 +274,9 @@ fn validate_node(node: &SemanticNode, depth: usize, count: &mut usize) -> Result
             for child in &el.children {
                 validate_node(child, depth + 1, count)?;
             }
-            Ok(())
         }
     }
+    Ok(())
 }
 
 fn strip_controls(s: &str) -> String {
@@ -336,7 +337,9 @@ fn project_node(
                 let mut label = String::new();
                 collect_inline_text(node, &mut label);
                 if label.is_empty() {
-                    label = attr_str(el, "label").unwrap_or("button").to_owned();
+                    attr_str(el, "label")
+                        .unwrap_or("button")
+                        .clone_into(&mut label);
                 }
                 lines.push(format!("{pad}[Button: {}]", strip_controls(&label)));
             }
@@ -480,5 +483,105 @@ mod tests {
             "actions": []
         }"#;
         assert!(parse_surface(proto_rel).is_err());
+    }
+
+    #[test]
+    fn allowed_semantic_kinds_has_39_unique_entries_and_accepts_settings() {
+        use std::collections::BTreeSet;
+
+        assert_eq!(ALLOWED_SEMANTIC_KINDS.len(), 39);
+        let unique: BTreeSet<&str> = ALLOWED_SEMANTIC_KINDS.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            ALLOWED_SEMANTIC_KINDS.len(),
+            "ALLOWED_SEMANTIC_KINDS must not contain duplicates"
+        );
+        assert!(unique.contains("settings"));
+
+        let settings_json = r#"{
+            "kind": "semantic",
+            "version": 1,
+            "title": "App Settings",
+            "root": {
+                "kind": "settings",
+                "attrs": {"title": "Preferences"},
+                "children": [
+                    {
+                        "kind": "preference",
+                        "attrs": {
+                            "kind": "toggle",
+                            "label": "Compact Mode",
+                            "bind": "ui.compact",
+                            "value": true
+                        }
+                    }
+                ]
+            },
+            "actions": []
+        }"#;
+        let parsed = parse_surface(settings_json).unwrap().unwrap();
+        let WorldSurface::Semantic(surface) = parsed else {
+            panic!("expected WorldSurface::Semantic");
+        };
+        surface.validate().unwrap();
+        let text = surface.text_projection();
+        assert!(text.contains("App Settings"));
+        assert!(text.contains("Preferences"));
+        assert!(!text.contains('\x1b'));
+    }
+
+    #[test]
+    fn allowed_semantic_kinds_matches_id_render_vocabulary_registry() {
+        use std::collections::BTreeSet;
+        use std::path::Path;
+
+        let vocab_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../id-render/src/vocabulary.rs");
+        let source = std::fs::read_to_string(&vocab_path).unwrap_or_else(|err| {
+            panic!(
+                "failed to read id-render vocabulary at {}: {err}",
+                vocab_path.display()
+            )
+        });
+
+        let start = source
+            .find("pub const REGISTRY: &[ElementSpec] = &[")
+            .expect("REGISTRY declaration missing in vocabulary.rs");
+        let rest = &source[start..];
+        let end = rest
+            .find("\n];")
+            .expect("REGISTRY closing delimiter missing in vocabulary.rs");
+        let body = &rest[..end];
+
+        let mut registry_names = Vec::new();
+        for raw_line in body.lines() {
+            let line = raw_line.split("//").next().unwrap_or("").trim();
+            if let Some(after) = line.strip_prefix("name: \"")
+                && let Some((name, _)) = after.split_once('"')
+            {
+                registry_names.push(name.to_owned());
+            }
+        }
+        assert_eq!(
+            registry_names.len(),
+            41,
+            "expected 41 total REGISTRY entries (39 portable + conditional + raw)"
+        );
+
+        let non_portable: BTreeSet<&str> = ["conditional", "raw"].into_iter().collect();
+        let registry_portable: BTreeSet<String> = registry_names
+            .iter()
+            .filter(|n| !non_portable.contains(n.as_str()))
+            .cloned()
+            .collect();
+        let semantic_set: BTreeSet<String> = ALLOWED_SEMANTIC_KINDS
+            .iter()
+            .map(|&s| s.to_owned())
+            .collect();
+
+        assert_eq!(
+            semantic_set, registry_portable,
+            "ALLOWED_SEMANTIC_KINDS must exactly equal id-render vocabulary::REGISTRY portable kinds"
+        );
     }
 }

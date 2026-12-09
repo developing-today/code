@@ -1,9 +1,13 @@
 //! The semantic markup vocabulary v1, as data.
 //!
 //! Every entry is transcribed from decision record #5849
-//! (`doc/2026-11-08_decision_id5849_semantic_markup_vocabulary_v1.md`):
-//! the element registry of §4 (thirty-two elements in four groups, plus
-//! the `raw` escape region of §3.1), the binding slots of §8, and the
+//! (`doc/2026-11-08_decision_id5849_semantic_markup_vocabulary_v1.md`)
+//! and reconciled with the runtime `semantic/1` portable vocabulary
+//! (`IDEA-0577`): thirty-nine portable elements (thirty-two `#5849` §4
+//! elements plus the seven runtime elements `code`, `pre`, `divider`,
+//! `panel`, `split`, `status-bar`, `embed-slot`) alongside two
+//! compile-time-only non-portable directives (`conditional` of #5854 §5
+//! and `raw` of #5849 §3.1), the binding slots of §8, and the
 //! field/preference constraint sets of §4.3.1/§4.4.1.
 //!
 //! Per #5855 invariant 6 ("tables are data"), a vocabulary change is a
@@ -34,8 +38,15 @@ pub struct ElementSpec {
     pub enums: &'static [(&'static str, &'static [&'static str])],
 }
 
-/// The full v1 registry: #5849 §4.1–§4.4 plus `raw` (§3.1), and the
-/// `conditional` block of #5854 §5 (see [`CONDITIONAL`]).
+/// Compile-time-only registry directives that are excluded from the
+/// 39-element portable runtime `semantic/1` vocabulary (`IDEA-0577`).
+pub const NON_PORTABLE_KINDS: &[&str] = &["conditional", "raw"];
+
+/// The full v1 semantic markup element registry (41 entries total).
+///
+/// Combines the 39 portable elements (`#5849` §4.1–§4.4 plus the 7 reconciled
+/// `semantic/1` runtime kinds) with the 2 compile-time-only directives
+/// (`conditional` of `#5854` §5, see [`CONDITIONAL`], and `raw` of `#5849` §3.1).
 pub const REGISTRY: &[ElementSpec] = &[
     // §4.1 Document and structure.
     ElementSpec {
@@ -325,6 +336,70 @@ pub const REGISTRY: &[ElementSpec] = &[
         optional: &[],
         enums: &[],
     },
+    // Reconciled semantic/1 portable elements (7 runtime kinds aligned with
+    // id-core::world_presentation::ALLOWED_SEMANTIC_KINDS, IDEA-0577).
+    ElementSpec {
+        name: "code",
+        purpose: "Inline monospace code fragment",
+        role: "code",
+        required: &[],
+        optional: &["bind"],
+        enums: &[],
+    },
+    ElementSpec {
+        name: "pre",
+        purpose: "Preformatted monospace text block",
+        role: "code",
+        required: &[],
+        optional: &["lang"],
+        enums: &[],
+    },
+    ElementSpec {
+        name: "divider",
+        purpose: "Thematic separator between sections",
+        role: "separator",
+        required: &[],
+        optional: &[],
+        enums: &[],
+    },
+    ElementSpec {
+        name: "panel",
+        purpose: "Titled layout container pane",
+        role: "region with label",
+        required: &[],
+        optional: &["title"],
+        enums: &[],
+    },
+    ElementSpec {
+        name: "split",
+        purpose: "Multi-pane spatial split layout",
+        role: "region",
+        required: &[],
+        optional: &["dir", "direction", "weights"],
+        enums: &[
+            ("dir", &["h", "v", "horizontal", "vertical"]),
+            ("direction", &["h", "v", "horizontal", "vertical"]),
+        ],
+    },
+    ElementSpec {
+        name: "status-bar",
+        purpose: "Persistent session or mode status bar",
+        role: "status",
+        required: &[],
+        optional: &["title"],
+        enums: &[],
+    },
+    ElementSpec {
+        name: "embed-slot",
+        purpose: "Isolated or integrated child app container slot",
+        role: "region",
+        required: &["kind", "app"],
+        optional: &["slot", "mode", "src", "caps", "fallback"],
+        enums: &[
+            ("kind", &["wasm", "app"]),
+            ("mode", &["embed", "integrate"]),
+        ],
+    },
     // #5854 §5 conditional block (issue #7920 slice 3): the one
     // vocabulary addition after v1. It is not a rendered element —
     // composition resolves it per target before the cascade runs —
@@ -352,6 +427,14 @@ pub const REGISTRY: &[ElementSpec] = &[
 #[must_use]
 pub fn lookup(name: &str) -> Option<&'static ElementSpec> {
     REGISTRY.iter().find(|spec| spec.name == name)
+}
+
+/// Returns `true` iff `name` is one of the 39 portable runtime element kinds
+/// in [`REGISTRY`] (i.e. present in [`REGISTRY`] and excluded from
+/// [`NON_PORTABLE_KINDS`]).
+#[must_use]
+pub fn is_portable_kind(name: &str) -> bool {
+    lookup(name).is_some() && !NON_PORTABLE_KINDS.contains(&name)
 }
 
 /// Attributes every element accepts in addition to its own registry

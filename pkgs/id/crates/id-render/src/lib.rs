@@ -88,6 +88,12 @@
 //!   the coverage/conflict report, including the essential-
 //!   content rule for conditional blocks; see the module
 //!   documentation.
+//! * **Component translatability catalogue** ([`translatability`]):
+//!   pure-data 39 × 7 matrix (`IDEA-0532`) recording the fidelity
+//!   grade and named degradation contract of every portable
+//!   `semantic/1` element kind across all 7 canonical target
+//!   platform families, with structural bijection auditing against
+//!   [`vocabulary::REGISTRY`].
 //!
 pub mod assertion_vocabulary;
 pub mod compose;
@@ -99,6 +105,7 @@ pub mod lower_semantic;
 pub mod native_table;
 mod parse;
 pub mod tooling;
+pub mod translatability;
 mod validate;
 pub mod vocabulary;
 pub mod web_table;

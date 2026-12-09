@@ -152,6 +152,51 @@ pub const ELEMENT_ROWS: &[ElementRow] = &[
         tag: "section",
         role_attr: None,
     },
+    ElementRow {
+        kind: "preference",
+        tag: "div",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "note",
+        tag: "aside",
+        role_attr: Some("note"),
+    },
+    ElementRow {
+        kind: "code",
+        tag: "code",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "pre",
+        tag: "pre",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "divider",
+        tag: "hr",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "panel",
+        tag: "section",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "split",
+        tag: "div",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "status-bar",
+        tag: "footer",
+        role_attr: Some("status"),
+    },
+    ElementRow {
+        kind: "embed-slot",
+        tag: "section",
+        role_attr: Some("region"),
+    },
 ];
 
 /// The DOM tag for a variant-driven kind (#5851 §2): `heading`
