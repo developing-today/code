@@ -14,7 +14,11 @@ use id_sync::wire_frame::carrier::{self, CarrierClass};
 use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES};
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
 }
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -231,9 +235,11 @@ fn carrier_frame() -> FrameV1 {
 /// The envelope's golden bytes: Ed25519 is deterministic, so fixed keys
 /// and fields pin one exact byte string. A change here is a format
 /// change and needs the major bump of #5809 D1.
-const GOLDEN_ENVELOPE_BLAKE3: &str = "";
+const GOLDEN_ENVELOPE_BLAKE3: &str =
+    "16976a3a5b1a4ed46ea0468c4513c98674241ddf9556ed42033629dc9821c932";
 /// The golden frame carrying that envelope and its signed reply route.
-const GOLDEN_FRAME_BLAKE3: &str = "";
+const GOLDEN_FRAME_BLAKE3: &str =
+    "f789cb236ec26a736a07cd9378416e1f46c0aef8d6126d01d1359ef81603e1ee";
 
 #[test]
 fn golden_envelope_and_frame_are_pinned() {

@@ -309,8 +309,9 @@ pub mod carrier {
         }
         Ok(match class {
             CarrierClass::Stream => {
-                let length =
-                    u32::try_from(frame.len()).map_err(|_| FrameError::Oversized(frame.len()))?;
+                let length = u32::try_from(frame.len())
+                    .ok()
+                    .ok_or(FrameError::Oversized(frame.len()))?;
                 let mut out = Vec::with_capacity(frame.len() + 4);
                 out.extend_from_slice(&length.to_be_bytes());
                 out.extend_from_slice(frame);
@@ -334,7 +335,7 @@ pub mod carrier {
                 let mut length = [0_u8; 4];
                 length.copy_from_slice(prefix);
                 let length = usize::try_from(u32::from_be_bytes(length))
-                    .map_err(|_| FrameError::Malformed("length prefix".to_owned()))?;
+                    .map_err(|err| FrameError::Malformed(format!("length prefix: {err}")))?;
                 if length > MAX_FRAME_BYTES {
                     return Err(FrameError::Oversized(length));
                 }

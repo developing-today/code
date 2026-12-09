@@ -203,6 +203,7 @@ pub struct CapabilityChainV1 {
 }
 
 #[derive(Serialize)]
+#[allow(clippy::struct_field_names)] // the names say which grant each field is
 struct RootGrant<'a> {
     root_issuer: &'a [u8; 32],
     root_scope: &'a [String],
@@ -280,7 +281,7 @@ impl CapabilityChainV1 {
             ));
         }
         let index = u32::try_from(self.links.len())
-            .map_err(|_| EnvelopeError::Chain("chain too long".to_owned()))?;
+            .map_err(|err| EnvelopeError::Chain(format!("chain too long: {err}")))?;
         let message = delegation_digest(
             &self.root_cap_id()?,
             index,
@@ -343,7 +344,9 @@ impl CapabilityChainV1 {
             if effective_expiry(link.expires_at_ms) > expiry {
                 return Err(fail("expiry outlives its parent"));
             }
-            let index_u32 = u32::try_from(index).map_err(|_| fail("chain too long"))?;
+            let index_u32 = u32::try_from(index)
+                .ok()
+                .ok_or_else(|| fail("chain too long"))?;
             let message = delegation_digest(
                 &root_cap,
                 index_u32,
@@ -353,9 +356,11 @@ impl CapabilityChainV1 {
                 link.expires_at_ms,
             )?;
             let key = VerifyingKey::from_bytes(&link.delegator)
-                .map_err(|_| fail("delegator is not an Ed25519 key"))?;
+                .ok()
+                .ok_or_else(|| fail("delegator is not an Ed25519 key"))?;
             key.verify_strict(&message, &Signature::from_bytes(&link.signature.0))
-                .map_err(|_| fail("bad signature"))?;
+                .ok()
+                .ok_or_else(|| fail("bad signature"))?;
             holder = link.delegate;
             scope = &link.scope;
             expiry = effective_expiry(link.expires_at_ms);
@@ -611,13 +616,15 @@ impl CanonicalEnvelopeV1 {
         if fields.env_version != ENV_VERSION {
             return Err(EnvelopeError::UnsupportedVersion(fields.env_version));
         }
-        let key =
-            VerifyingKey::from_bytes(&fields.issuer).map_err(|_| EnvelopeError::BadSignature)?;
+        let key = VerifyingKey::from_bytes(&fields.issuer)
+            .ok()
+            .ok_or(EnvelopeError::BadSignature)?;
         key.verify_strict(
             &fields.signing_digest()?,
             &Signature::from_bytes(&self.signature.0),
         )
-        .map_err(|_| EnvelopeError::BadSignature)?;
+        .ok()
+        .ok_or(EnvelopeError::BadSignature)?;
         fields.capability_proof.verify()?;
         if fields.capability_proof.holder() != fields.issuer {
             return Err(EnvelopeError::Chain(
