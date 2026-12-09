@@ -272,7 +272,7 @@ handle_fire = |model, args| {
             Ok(cell) => {
                 shooter = seat_at(model, model.turn)
                 target = seat_at(model, 1 - model.turn)
-                if has(shooter.shots, cell) {
+                if holds(shooter.shots, cell) {
                     { ..model, last_msg: "ERROR: already_fired ${fmt_coord(cell)}" }
                 } else {
                     fired = { ..shooter, shots: List.append(shooter.shots, cell) }
@@ -330,7 +330,7 @@ ship_cells = |start, size, horizontal| {
 }
 
 overlaps : Seat, Str, List(U64) -> Bool
-overlaps = |seat, code, cells| List.any(seat.ships, |ship| ship.code != code and List.any(ship.cells, |c| has(cells, c)))
+overlaps = |seat, code, cells| List.any(seat.ships, |ship| ship.code != code and List.any(ship.cells, |c| holds(cells, c)))
 
 ## Place or replace a ship, keeping the fleet in its fixed order.
 put_ship : Seat, Ship -> Seat
@@ -342,10 +342,10 @@ put_ship = |seat, ship| {
 }
 
 ship_at : Seat, U64 -> Try(Ship, [NotFound])
-ship_at = |seat, cell| List.find_first(seat.ships, |ship| has(ship.cells, cell))
+ship_at = |seat, cell| List.find_first(seat.ships, |ship| holds(ship.cells, cell))
 
 ship_sunk : Ship, List(U64) -> Bool
-ship_sunk = |ship, shots| List.all(ship.cells, |c| has(shots, c))
+ship_sunk = |ship, shots| List.all(ship.cells, |c| holds(shots, c))
 
 fleet_sunk : Seat, List(U64) -> Bool
 fleet_sunk = |seat, shots| !(List.is_empty(seat.ships)) and List.all(seat.ships, |ship| ship_sunk(ship, shots))
@@ -418,7 +418,7 @@ own_row : Seat, List(U64), U64 -> Str
 own_row = |seat, incoming, row| {
     cells = List.map(seq(side), |col| {
         cell = row * side + col
-        shot = has(incoming, cell)
+        shot = holds(incoming, cell)
         match ship_at(seat, cell) {
             Ok(ship) => if shot { "*" } else { ship.code }
             Err(_) => if shot { "o" } else { "." }
@@ -433,7 +433,7 @@ target_row : Seat, List(U64), Bool, U64 -> Str
 target_row = |target, shots, show_all, row| {
     cells = List.map(seq(side), |col| {
         cell = row * side + col
-        shot = has(shots, cell)
+        shot = holds(shots, cell)
         match ship_at(target, cell) {
             Ok(ship) =>
                 if shot and ship_sunk(ship, shots) {
@@ -544,7 +544,7 @@ records = |model| encode_json_safe(RocJson.Object([
     { key: "winner", value: RocJson.String(model.winner) },
     { key: "commits", value: RocJson.Array(List.map(model.seats, |s| RocJson.String(s.commit))) },
     { key: "shots", value: RocJson.Array(List.map(model.seats, |s| RocJson.Number(U64.to_str(List.len(s.shots))))) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, RocJson.String)) },
+    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -568,7 +568,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "revealed", value: RocJson.Bool(model.revealed) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, RocJson.String)) },
+    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
     {
         key: "seats",
         value: RocJson.Array(List.map(model.seats, |s| RocJson.Object([
@@ -794,8 +794,8 @@ xorshift = |s| {
 
 # --- Small list helpers ----------------------------------------------------
 
-has : List(U64), U64 -> Bool
-has = |list, value| List.any(list, |x| x == value)
+holds : List(U64), U64 -> Bool
+holds = |list, value| List.any(list, |x| x == value)
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
