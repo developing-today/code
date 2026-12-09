@@ -128,13 +128,13 @@ fn three_outbox_hooks_recover_in_phases_without_duplicate_delivery() {
 
     // Phase 1: b recovers, c still failing.
     fail_b.store(false, Ordering::SeqCst);
-    let rem1 = p.retry_outbox();
+    let rem1 = p.retry_outbox().unwrap();
     assert_eq!(rem1.len(), 1);
     assert_eq!(rem1[0].as_str(), "c");
     assert_eq!(*log.lock().unwrap(), ["a", "b"]);
 
     // Phase 2: c recovers; queue drains completely.
     fail_c.store(false, Ordering::SeqCst);
-    assert!(p.retry_outbox().is_empty());
+    assert!(p.retry_outbox().unwrap().is_empty());
     assert_eq!(*log.lock().unwrap(), ["a", "b", "c"]);
 }
