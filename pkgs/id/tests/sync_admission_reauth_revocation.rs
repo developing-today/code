@@ -112,13 +112,14 @@ impl Reauthorizer for DenyReauth {
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized("revoked".to_string()))
+        Err(AdmissionRejection::Unauthorized { problem: "revoked".to_string() })
     }
 }
 
 #[test]
 fn sync_admission_reauth_revocation_blocks_ingest() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let pipeline = AdmissionPipeline::new(
         gate_sync(),
         Arc::new(DenyReauth),
