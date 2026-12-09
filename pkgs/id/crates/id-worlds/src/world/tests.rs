@@ -8311,7 +8311,7 @@ mod tests {
     /// child then read as revoked by inheritance, and its own `Revoked`
     /// entry kept only the time, so the next checkpoint wrote `by: None`.
     #[test]
-    fn checkpoint_keeps_a_direct_revoker_under_a_revoked_ancestor_21336() {
+    fn test_checkpoint_keeps_a_direct_revoker_under_a_revoked_ancestor_21336() {
         fn revocations(entries: &[JournalEntry]) -> Vec<(u64, Option<u64>)> {
             entries
                 .iter()
