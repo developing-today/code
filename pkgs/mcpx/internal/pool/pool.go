@@ -2149,10 +2149,30 @@ func (p *Pool) Restart(ctx context.Context, lazy bool) RestartResult {
 				// the supervisor and surfaces the real failure. A
 				// live supervisor's refusal stays a failure: spawning
 				// another supervisor would be wrong.
+				//
+				// That non-refusal error is often the restarted child
+				// failing at once, on a transport this lane has just
+				// closed; the close is a detach the supervisor clears
+				// asynchronously, so the spawn dial's plain attach can
+				// race it and be refused "already attached", which
+				// would replace the child's stderr in the report
+				// (#18294). Retry that refusal within the same bounded
+				// budget as the restart dial above.
 				p.mu.Lock()
 				p.starting++
 				p.mu.Unlock()
 				in, err = p.startLaneMode(ctx, false, rs, dialSpawn)
+				deadline := time.Now().Add(2 * time.Second)
+				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) && ctx.Err() == nil {
+					select {
+					case <-ctx.Done():
+					case <-time.After(50 * time.Millisecond):
+					}
+					if ctx.Err() != nil {
+						break
+					}
+					in, err = p.startLaneMode(ctx, false, rs, dialSpawn)
+				}
 				p.mu.Lock()
 				p.starting--
 				p.mu.Unlock()
