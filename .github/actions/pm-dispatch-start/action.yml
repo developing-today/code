@@ -178,6 +178,26 @@ runs:
           sleep "$delay"
           attempt=$(( attempt + 1 ))
         done
+        # A 409 that names a task is a lost claim race (#10737): a fleet
+        # worker claimed the task between the enqueue and this launch's
+        # claim, so the work is already running under that worker and
+        # the service has cleaned up this launch's own session. That is
+        # the dispatched work being picked up, not a failure (#6992):
+        # report the task with no session and let the caller go on.
+        if [ "$http_code" = "409" ]; then
+          lost_task_id="$(printf '%s' "$body" | jq -r '.task_id // empty' 2>/dev/null || true)"
+          if [[ "$lost_task_id" =~ ^[0-9]+$ ]]; then
+            echo "::notice::pm-dispatch-start: task $lost_task_id was claimed by another worker before this launch could claim it; it runs there, and no session was started here" >&2
+            echo "$body"
+            {
+              echo "task_id=$lost_task_id"
+              echo "session_id="
+              echo "issue_number="
+              echo "issue_url="
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+        fi
         if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
           echo "::error::pm-dispatch-start: pm-dispatch POST /v1/sessions failed (HTTP $http_code):" >&2
           echo "$body" >&2
