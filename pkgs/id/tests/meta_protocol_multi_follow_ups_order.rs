@@ -80,7 +80,7 @@ impl PrepareHook for MultiFollowUp {
         for (op, env) in &self.items {
             input.follow_ups.request(op.clone(), env.clone());
         }
-        PrepareDecision::Continue
+        PrepareDecision::Proceed
     }
 }
 
