@@ -22,7 +22,9 @@ use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
 use ed25519_dalek::SigningKey;
 use id::serve_proxy::{ErrorReason, Frame, FrameType, MAX_DATA_PAYLOAD};
-use id::serve_proxy_broker::{ResumeOutcome, handle_authenticated_resume};
+use id::serve_proxy_broker::{
+    ResumeOutcome, SERVE_PROXY_ALPN, ServeProxyProtocol, handle_authenticated_resume,
+};
 use id::serve_proxy_leg::{
     ByteStreamLeg, PairedLegSide, ServeProxyTransport, WebSocketLeg, establish_websocket_leg_over,
     flush_live_leg, receive_typed_frame, route_paired_frame,
@@ -31,6 +33,9 @@ use id::serve_proxy_mux::StreamIdMap;
 use id::serve_proxy_route::LiveLeg;
 use id::serve_proxy_scheduler::StreamPriority;
 use id::serve_proxy_session::{ResumeAck, ResumeRequest, SessionRegistry, SessionToken};
+use iroh::endpoint::{RelayMode, presets};
+use iroh::protocol::Router;
+use iroh::{Endpoint, SecretKey};
 use tokio::net::{TcpListener, TcpStream};
 
 /// Client-leg stream; the broker maps it to `SERVER_STREAM`.
@@ -518,4 +523,158 @@ async fn serve_proxy_e2e_live_resume_validates_identity_then_replays_exact_tail(
             (5, 2, b"bulk-2".as_slice()),
         ]
     );
+}
+
+/// The registered `id serve` protocol handler gets its identity from Iroh's
+/// authenticated connection, then sends the ACK and exact remaining stream
+/// tail on the real loopback listener.
+#[tokio::test]
+async fn serve_proxy_e2e_id_serve_acceptor_resumes_authenticated_leg() {
+    let owner = SigningKey::from_bytes(&[0x31; 32]);
+    let intruder = SigningKey::from_bytes(&[0x72; 32]);
+    let token = SessionToken::from_bytes([0xa5; 32]);
+    let protocol = ServeProxyProtocol::new();
+    let now = protocol.now();
+    {
+        let sessions = protocol.sessions();
+        let mut sessions = sessions.lock().await;
+        sessions.issue(owner.verifying_key(), token).unwrap();
+        assert!(sessions.open_stream(&token, 3, StreamPriority::Interactive));
+        assert!(sessions.open_stream(&token, 5, StreamPriority::Bulk));
+        let replay = sessions.replay_mut(&token).unwrap();
+        replay
+            .record_sent(Frame::data(3, 1, b"already delivered".to_vec()).unwrap())
+            .unwrap();
+        replay
+            .record_sent(Frame::data(3, 2, b"interactive replay 1".to_vec()).unwrap())
+            .unwrap();
+        replay
+            .record_sent(Frame::data(3, 3, b"interactive replay 2".to_vec()).unwrap())
+            .unwrap();
+        replay
+            .record_sent(Frame::data(5, 1, b"bulk replay 1".to_vec()).unwrap())
+            .unwrap();
+        replay
+            .record_sent(Frame::data(5, 2, b"bulk replay 2".to_vec()).unwrap())
+            .unwrap();
+        assert!(sessions.mark_dead(&token, now));
+    }
+
+    let server = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&[0x81; 32]))
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let router = Router::builder(server.clone())
+        .accept(SERVE_PROXY_ALPN, protocol)
+        .spawn();
+    let client = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&owner.to_bytes()))
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let intruder_client = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&intruder.to_bytes()))
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+
+    // The request signature and authenticated Iroh peer identity must both
+    // match the identity bound to the token. Each refusal leaves the original
+    // replay tail available to the final valid RESUME.
+    let vector = vec![(3, 1), (5, 0)];
+    let wrong_identity = ResumeRequest::sign(token, vector.clone(), &intruder)
+        .unwrap()
+        .to_frame()
+        .unwrap();
+    let response = serve_proxy_resume_over_iroh(&intruder_client, &server, wrong_identity, 1).await;
+    assert_resume_refused(&response[0]);
+
+    let mut bad_signature = ResumeRequest::sign(token, vector.clone(), &owner)
+        .unwrap()
+        .encode();
+    *bad_signature.last_mut().unwrap() ^= 1;
+    let bad_signature = Frame::new(FrameType::Resume, 0, 0, bad_signature).unwrap();
+    let response = serve_proxy_resume_over_iroh(&client, &server, bad_signature, 1).await;
+    assert_resume_refused(&response[0]);
+
+    let unknown_token = SessionToken::from_bytes([0x6b; 32]);
+    let unknown_token = ResumeRequest::sign(unknown_token, vector.clone(), &owner)
+        .unwrap()
+        .to_frame()
+        .unwrap();
+    let response = serve_proxy_resume_over_iroh(&client, &server, unknown_token, 1).await;
+    assert_resume_refused(&response[0]);
+
+    let ahead = ResumeRequest::sign(token, vec![(3, 99), (5, 0)], &owner)
+        .unwrap()
+        .to_frame()
+        .unwrap();
+    let response = serve_proxy_resume_over_iroh(&client, &server, ahead, 1).await;
+    assert_resume_refused(&response[0]);
+
+    let valid = ResumeRequest::sign(token, vector, &owner)
+        .unwrap()
+        .to_frame()
+        .unwrap();
+    let response = serve_proxy_resume_over_iroh(&client, &server, valid, 5).await;
+
+    let ack = &response[0];
+    assert_eq!(ack.ty, FrameType::ResumeAck);
+    assert_eq!(
+        ResumeAck::from_frame(ack).unwrap().replay_through(),
+        &[(3, 3), (5, 2)]
+    );
+    let replayed = response[1..]
+        .iter()
+        .map(|frame| {
+            (
+                frame.ty,
+                frame.stream_id,
+                frame.seq,
+                frame.payload.as_slice(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        replayed,
+        vec![
+            (FrameType::Data, 3, 2, b"interactive replay 1".as_slice()),
+            (FrameType::Data, 3, 3, b"interactive replay 2".as_slice()),
+            (FrameType::Data, 5, 1, b"bulk replay 1".as_slice()),
+            (FrameType::Data, 5, 2, b"bulk replay 2".as_slice()),
+        ]
+    );
+
+    intruder_client.close().await;
+    client.close().await;
+    router.shutdown().await.unwrap();
+}
+
+async fn serve_proxy_resume_over_iroh(
+    client: &Endpoint,
+    server: &Endpoint,
+    request: Frame,
+    response_count: usize,
+) -> Vec<Frame> {
+    let connection = client
+        .connect(server.addr(), SERVE_PROXY_ALPN)
+        .await
+        .unwrap();
+    let (send, recv) = connection.open_bi().await.unwrap();
+    let mut leg = ByteStreamLeg::new(tokio::io::join(recv, send));
+    leg.send_typed_frame(&request).await.unwrap();
+    let mut response = Vec::with_capacity(response_count);
+    for _ in 0..response_count {
+        let frame = tokio::time::timeout(Duration::from_secs(15), leg.recv_typed_frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        response.push(frame);
+    }
+    response
 }
