@@ -1588,7 +1588,10 @@ async fn ws_stream_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_stream_ws(socket, Arc::clone(&state.default_home)))
+    // #21546: a post is one JSON entry, the same body `/api/stream` takes.
+    ws.max_message_size(crate::routes::MAX_JSON_WS_MESSAGE_BYTES)
+        .max_frame_size(crate::routes::MAX_JSON_WS_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_stream_ws(socket, Arc::clone(&state.default_home)))
 }
 
 async fn handle_stream_ws(mut socket: WebSocket, home: Arc<DefaultHomeState>) {
@@ -1637,7 +1640,9 @@ async fn handle_stream_ws(mut socket: WebSocket, home: Arc<DefaultHomeState>) {
                             }
                         }
                     }
-                    Some(Ok(Message::Close(_))) | None => break,
+                    // A read error (a message over the cap, a broken frame)
+                    // ends the socket rather than reading on past it.
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                     _ => {}
                 }
             }
