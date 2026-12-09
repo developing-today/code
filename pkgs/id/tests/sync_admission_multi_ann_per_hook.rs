@@ -188,7 +188,7 @@ fn multiple_annotations_per_hook_preserve_deterministic_order() {
         ).unwrap();
     match res {
         SyncAdmissionOutcome::Committed { annotations, .. } => {
-            let keys: Vec<&str> = annotations.iter().map(|a| a.key.as_str()).collect();
+            let keys: Vec<&str> = annotations.iter().map(|a| a.key()).collect();
             assert_eq!(keys, vec!["a1", "a2", "b1", "b2"]);
         }
         SyncAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected fresh commit"),
