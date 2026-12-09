@@ -55,7 +55,7 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
     let req = WebRouteRequest {
         method: method.to_string(),
         path: path.to_string(),
-        body: serde_json::json!({"ok": true}),
+        body_sha256: None,
     };
     serde_json::to_vec(&req).unwrap()
 }
@@ -103,7 +103,7 @@ fn web_route_admits_predecessor_linked_envelopes_with_distinct_ids() {
 
     let p1 = route_payload("POST", "/v1/step/1");
     let e1 = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, p1);
-    let id1 = e1.envelope_id().unwrap();
+    let id1 = e1.id(RAW).unwrap();
 
     let p2 = route_payload("POST", "/v1/step/2");
     let b2 = Body {
@@ -119,7 +119,7 @@ fn web_route_admits_predecessor_linked_envelopes_with_distinct_ids() {
         payload_length: p2.len() as u64,
     };
     let e2 = Envelope::sign(b2, p2, &key(11)).unwrap();
-    let id2 = e2.envelope_id().unwrap();
+    let id2 = e2.id(RAW).unwrap();
     assert_ne!(id1, id2);
 
     let o1 = admission.admit_route(op("chain-1"), &e1, &ctx("alice", TENANT_A), |r| Ok(r.path.clone())).unwrap();
@@ -128,5 +128,5 @@ fn web_route_admits_predecessor_linked_envelopes_with_distinct_ids() {
 
     assert!(matches!(o1, WebRouteAdmissionOutcome::Committed { .. }));
     assert!(matches!(o2, WebRouteAdmissionOutcome::Committed { .. }));
-    assert!(matches!(r2, WebRouteAdmissionOutcome::Replayed { .. }));
+    assert!(matches!(r2, WebRouteAdmissionOutcome::AlreadyCommitted { .. }));
 }
