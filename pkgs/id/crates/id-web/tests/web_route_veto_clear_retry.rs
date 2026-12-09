@@ -12,7 +12,8 @@ use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
     AdmissionPipeline, FileOperationLedger, FileOutboxJournal, HookId, MemoryOperationLedger,
-    MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision,
+    MemoryOutboxJournal, OpState, OperationId, OperationLedger, OutboxEvent, OutboxHook,
+    PrepareDecision,
     PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
@@ -132,7 +133,8 @@ fn web_route_prepare_veto_blocks_then_commits_when_cleared() {
         .admit_route(op("op-vc"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
-    assert!(ledger.entry(&op("op-vc")).is_none());
+    let entry = ledger.entry(&op("op-vc")).expect("vetoed op records a ledger entry");
+    assert!(matches!(entry.state, OpState::Rejected));
 
     veto.store(false, Ordering::SeqCst);
     let ok = admission
