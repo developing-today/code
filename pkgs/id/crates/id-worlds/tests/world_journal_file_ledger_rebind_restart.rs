@@ -53,9 +53,10 @@ fn op(id: &str) -> OperationId {
 }
 
 fn sample_entry(seq: u64) -> JournalEntry {
-    JournalEntry::Put {
-        key: format!("world/entity/{seq}"),
-        value: format!("state-{seq}").into_bytes(),
+    JournalEntry::Revoked {
+        participant_id: seq,
+        by: None,
+        revoked_at: None,
     }
 }
 
