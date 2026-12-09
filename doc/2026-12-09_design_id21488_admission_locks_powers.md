@@ -290,7 +290,7 @@ both; slice 4 needs 3.
   is a parcel whose extent is one room id, so slice 3 needs no separate room
   type.
 
-## 2026-12-09T23:30Z Progress: slice 3a (world domain)
+## 2026-12-09T21:15Z Progress: slice 3a (world domain)
 
 Slice 3 is split. Slice 3a wires the `world` domain into `id-worlds`:
 
