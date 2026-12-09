@@ -2,12 +2,12 @@
   "dependencies": {
     "@knikolov/opencode-plugin-simple-memory": "^2.0.0",
     "@opencode-ai/plugin": "1.19.6",
-    "@opencode/plugin": "2.4.3",
-    "opencode-mem": "2.44.0",
+    "@opencode/plugin": "2.4.5",
+    "opencode-mem": "3.0.3",
     "true-mem": "^1.4.1"
   },
   "overrides": {
-    "cross-spawn@7.0.6": "7.1.0",
+    "cross-spawn@7.0.6": "7.1.1",
     "glob@^13.0.0": "14.0.6",
     "glob@^10.3.7": "14.0.6",
     "minimatch": "^11.0.1",
