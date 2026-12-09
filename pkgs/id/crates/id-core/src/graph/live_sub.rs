@@ -1,4 +1,4 @@
-//! GraphSub v1 core: live graph query subscriptions with causal
+//! `GraphSub` v1 core: live graph query subscriptions with causal
 //! watermarks, attributed-support deltas, digest-chained resume
 //! cursors and credit-based backpressure (first slice of #21460).
 //!
@@ -314,7 +314,7 @@ struct View {
 }
 
 impl View {
-    fn watermark(&self, store_epoch: u64) -> CausalWatermark {
+    const fn watermark(&self, store_epoch: u64) -> CausalWatermark {
         CausalWatermark {
             store_epoch,
             log_seq: self.head_seq,
@@ -415,7 +415,7 @@ struct Subscriber {
     resumed: Option<u64>,
 }
 
-/// The host side of GraphSub v1: views per [`VisKey`] and their
+/// The host side of `GraphSub` v1: views per [`VisKey`] and their
 /// subscribers.
 #[derive(Debug)]
 pub struct LiveSubHost {
@@ -467,10 +467,11 @@ impl LiveSubHost {
         }
         let store_epoch = self.config.store_epoch;
         let view = self.views.entry(request.vis_key).or_default();
-        let mut replay = None;
-        if let Some(cursor) = request.resume {
-            replay = resume_from(view, store_epoch, &cursor)?;
-        }
+        let replay = request
+            .resume
+            .map(|cursor| resume_from(view, store_epoch, &cursor))
+            .transpose()?
+            .flatten();
         let (phase, ring, resumed) = match replay {
             Some(batches) if batches.len() <= self.config.ring_cap => (
                 Phase::Live,
@@ -893,7 +894,7 @@ mod tests {
         let mut host = LiveSubHost::new(config());
         let id = host.register(reg(KEY_A, 10)).unwrap();
         let (rows, watermark, _) = snapshot(&mut host, id);
-        assert!(rows.is_empty());
+        assert_eq!(rows, Vec::new());
         let mut tracker = CursorTracker::new(watermark);
 
         host.commit(KEY_A, vec![assert_row("k", "v", 1)]).unwrap();
@@ -977,7 +978,7 @@ mod tests {
         assert_eq!(host.head(&KEY_B).log_seq, 0);
         // A later subscriber on B never sees A's rows.
         let late = host.register(reg(KEY_B, 10)).unwrap();
-        assert!(snapshot(&mut host, late).0.is_empty());
+        assert_eq!(snapshot(&mut host, late).0, Vec::new());
     }
 
     #[test]
@@ -1239,7 +1240,7 @@ mod tests {
         };
         let bytes = postcard::to_allocvec(&batch).unwrap();
         assert_ne!(batch.digest().unwrap(), *blake3::hash(&bytes).as_bytes());
-        assert_eq!(batch.digest().unwrap(), batch.clone().digest().unwrap());
+        assert_eq!(batch.digest().unwrap(), batch.digest().unwrap());
         let decoded: DeltaBatch = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(decoded, batch);
     }
