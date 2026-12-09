@@ -54,7 +54,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -122,7 +128,13 @@ fn durable_sync_admission_replays_and_refuses_rebind_across_restart() {
             Arc::new(Mutex::new(RevocationRegistry::new())),
         );
         let out = admission
-            .admit(&mut store, op("op-sync-dur"), &env1, &ctx("alice", TENANT_A), 0)
+            .admit(
+                &mut store,
+                op("op-sync-dur"),
+                &env1,
+                &ctx("alice", TENANT_A),
+                0,
+            )
             .unwrap();
         match out {
             SyncAdmissionOutcome::Committed { receipt, .. } => *receipt.envelope_id(),
@@ -137,15 +149,29 @@ fn durable_sync_admission_replays_and_refuses_rebind_across_restart() {
         Arc::new(Mutex::new(RevocationRegistry::new())),
     );
     let replay = restarted
-        .admit(&mut store, op("op-sync-dur"), &env1, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-sync-dur"),
+            &env1,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap();
     match replay {
-        SyncAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id(), &id1),
+        SyncAdmissionOutcome::AlreadyCommitted { receipt } => {
+            assert_eq!(receipt.envelope_id(), &id1)
+        }
         SyncAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
     }
 
     let err = restarted
-        .admit(&mut store, op("op-sync-dur"), &env2, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-sync-dur"),
+            &env2,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "replay");
 }

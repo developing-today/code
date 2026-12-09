@@ -9,7 +9,9 @@ use id_core::graph::feed_cursor::{FeedCursorError, FeedLedger, FrontierPin};
 fn ttl_boundary_and_prune_below_report_expired() {
     let key = [0x88; 32];
     let mut ledger = FeedLedger::new("srv".to_owned(), "t1".to_owned(), [6; 32], 1, 0);
-    ledger.append("a".to_owned(), 1, 1, "o1".to_owned()).unwrap();
+    ledger
+        .append("a".to_owned(), 1, 1, "o1".to_owned())
+        .unwrap();
     let cutoff = vec![FrontierPin {
         authority: "a".to_owned(),
         epoch: 1,
@@ -25,8 +27,12 @@ fn ttl_boundary_and_prune_below_report_expired() {
     );
 
     // Append seq 2 and 3, then prune below 2 -> cursor at seq 1 is Expired.
-    ledger.append("a".to_owned(), 1, 2, "o2".to_owned()).unwrap();
-    ledger.append("a".to_owned(), 1, 3, "o3".to_owned()).unwrap();
+    ledger
+        .append("a".to_owned(), 1, 2, "o2".to_owned())
+        .unwrap();
+    ledger
+        .append("a".to_owned(), 1, 3, "o3".to_owned())
+        .unwrap();
     ledger.prune_below(2);
     assert_eq!(ledger.entries().len(), 2);
     assert_eq!(
