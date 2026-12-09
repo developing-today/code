@@ -84,7 +84,7 @@ impl PrepareHook for MixedPrioPrepare {
     fn priority(&self) -> i32 { self.prio }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.log.lock().unwrap().push(self.id.as_str().to_string());
-        PrepareDecision::Continue
+        PrepareDecision::Proceed
     }
 }
 
