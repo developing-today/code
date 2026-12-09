@@ -31,6 +31,7 @@ els['#dialogform'].onsubmit({preventDefault(){}});
 assert.equal(dialogError.textContent,'Name is required.');
 assert.equal(dialogError.hidden,false);
 assert.equal(dialogError.focused,true);
+for (const file of ['app.js','decision.js','evidence.js']) assert.doesNotMatch(fs.readFileSync('public/'+file,'utf8'),/alert\(/);
 console.log('Passed: dialog errors are announced and focused inline beside the form.');
 const evalJSON=s=>JSON.parse(vm.runInContext('JSON.stringify('+s+')',context));
 assert.equal(evalJSON("key('https://www.amazon.com/gp/product/b01ckmp24e/ref=test?tag=foo')"),'asin:B01CKMP24E');
