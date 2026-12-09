@@ -121,8 +121,8 @@ fn web_route_file_outbox_selective_recovery_across_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.add_outbox_hook(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f.clone(), c1.clone())));
-        p.add_outbox_hook(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f.clone(), c2.clone())));
+        p.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f.clone(), c1.clone())));
+        p.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f.clone(), c2.clone())));
         let adm = WebRouteAdmission::new(p);
         let _ = adm.admit_route(op("web-fosr-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
         assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)), (1, 0));
@@ -135,9 +135,9 @@ fn web_route_file_outbox_selective_recovery_across_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.add_outbox_hook(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f, c1.clone())));
-    p2.add_outbox_hook(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f, c2.clone())));
-    let report = p2.retry_outbox(&op("web-fosr-1")).unwrap();
-    assert_eq!(report.delivered.len(), 1);
+    p2.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f, c1.clone())));
+    p2.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f, c2.clone())));
+    let remaining = p2.retry_outbox().unwrap();
+    assert!(remaining.is_empty(), "all pending outbox deliveries drained on retry");
     assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)), (1, 1));
 }
