@@ -25,7 +25,6 @@
       url = "github:nix-community/bun2nix";
       inputs = {
         flake-parts.follows = "flake-parts";
-        import-tree.follows = "import-tree";
         nixpkgs.follows = "nixpkgs";
         systems.follows = "systems";
       };
@@ -76,7 +75,6 @@
           buildWasmHost
           testSslCertFile
           ;
-        inherit (nixCommon) nativeBuildInputs;
 
         # Check derivations use focused tool closures instead of the full
         # development shell (which includes Playwright browsers, deployment
