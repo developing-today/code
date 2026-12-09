@@ -177,7 +177,7 @@ libc = "0.2"
 # DTT's AutoDiscoveryGossip trait unimplemented for our Gossip type.
 # 0.3.6 is the last release on iroh-gossip 0.101. Unpin once iroh-docs
 # moves past 0.101.
-distributed-topic-tracker = "=0.3.6"
+distributed-topic-tracker = "=0.3.8"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 futures-lite = "2"
 futures-util = { version = "0.3", features = ["sink"] }
@@ -297,7 +297,7 @@ rcgen = "0.14"
 # The CLI integration tests drive an SSH client against the world SSH
 # server; the server side (and its russh) lives in id-worlds since
 # step 5c, so the facade keeps russh for its tests only.
-russh = "=0.65.4"
+russh = "=0.66.1"
 proptest = "1.12"
 # Interop vectors for the canonical CBOR of event headers. Dev only.
 dcbor = "=0.25.2"
