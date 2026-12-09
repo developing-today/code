@@ -62,3 +62,4 @@ pub mod world_limits;
 pub mod world_manifest;
 pub mod world_powers;
 pub mod world_scopes;
+pub mod ws_connect;

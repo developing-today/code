@@ -38,6 +38,8 @@ The first provider family (#1062) has one design record per provider, all dated 
 
 Its successor for programs that call APIs is `http.request` (v2, #21545), designed in `2026-12-09T21-30-00Z_feature_http_request_v2`. It adds a method, a short list of safe request headers, a bounded body and filtered response headers. Credentials are bound to allowlist entries by the operator and resolved on the host, so they never reach the program. The request contract lives in `id-caps/src/http_request.rs`; the executor is a later slice.
 
+Outbound sockets follow the same allowlist. `ws.connect` and `net.connect` (#21547) are designed in `2026-12-09T22-10-00Z_feature_ws_connect`. A WebSocket URL is matched as its HTTP twin, and a raw socket needs an entry that names its port. The request contracts live in `id-caps/src/ws_connect.rs`.
+
 Host-side instantiations of the #5686 model are decided in `2026-11-16T09-03-20Z_decision_id5902_terminal_website_host_providers.md` (2026-11-16): terminal and website host providers (#5902). Embedded instantiation is decided in `2026-11-08T09-10-00Z_design_embedded_providers_decision.md` (2026-11-08): engine and smartphone instantiation of the provider model. Offline behaviour is decided in `2026-11-08_decision_id5904_offline_degraded_providers.md` (2026-11-08): offline and degraded operation for capability providers (#5904).
 
 The remaining provider families in the design:
