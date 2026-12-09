@@ -278,6 +278,7 @@ fn to_operation(envelope: &Value) -> OpCommand {
         },
         arguments: str_of(envelope, "args").to_string(),
         delivery_id: str_of(envelope, "deliveryId").to_string(),
+        arguments: Default::default(),
     }
 }
 

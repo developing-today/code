@@ -508,3 +508,26 @@ The implementation slice that follows this decision owns
 `work/operations.rs` only: it adds `arguments` to the DSP-01
 `Command`, builds the envelope above, presents `priority` to
 `OperationLedger`, and keeps both DSP-01 tests passing unchanged.
+
+## 2026-12-09T21-52-29Z Implementation: the priority move, and two deviations
+
+`work/operations/webhook.rs` implements the mapping above.
+`WebhookLedgers::accept` routes `/fleet priority <value>` onto
+`OperationLedger` and every other verb onto the DSP-01 key-only
+ledger. The `pmo_rel_webhook_*` tests cover the mapping, replay,
+the edited-value conflict, per-commenter scope and refusals.
+
+Two points differ from the decision text:
+
+- **Authorization runs first.** The DSP-01 policy is evaluated
+  before routing or building the envelope, not after an
+  `AUTH_DENIED`. The refusal detail is then the error itself
+  (`WebhookAcceptError::Authorization`), its wire code is still
+  `AUTH_DENIED`, and an unauthorized actor learns neither the route
+  nor the ledger state. The scoped ledger's own capability check
+  still runs on the projected principal.
+- **Files touched.** The slice lives in a new sibling module
+  (`operations/webhook.rs`, declared from `operations.rs`), and the
+  conformance test's `OpCommand` literal gains `arguments`. Both
+  DSP-01 tests pass unchanged apart from the new field in their
+  helper.
