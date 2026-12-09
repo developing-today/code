@@ -161,7 +161,7 @@ fn world_journal_prepare_hooks_run_in_lexicographic_order() {
     assert_eq!(*trace.lock().unwrap(), vec!["h-a", "h-b", "h-c"]);
     match out {
         WorldJournalAdmissionOutcome::Committed { annotations, .. } => {
-            let nss: Vec<&str> = annotations.iter().map(|a| a.namespace.as_str()).collect();
+            let nss: Vec<&str> = annotations.iter().map(|a| a.namespace()).collect();
             assert_eq!(nss, vec!["ns/a", "ns/b", "ns/c"]);
         }
         WorldJournalAdmissionOutcome::AlreadyCommitted { .. } => panic!("unexpected replay"),
