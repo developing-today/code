@@ -3423,7 +3423,18 @@
         "pkgs/id/crates/id-core/tests/succeeds_dag.rs",
         "pkgs/id/crates/id-core/tests/swarm_bench.rs",
         "pkgs/id/crates/id-core/tests/swarm_live.rs",
-        "pkgs/id/crates/id-core/tests/typed_value.rs"
+        "pkgs/id/crates/id-core/tests/typed_value.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_abort_after_publish_refused.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_abort_destroys_key_before_publish.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_begin_already_created.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_custody_create_and_destroy_errors.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_debug_redacts_shown_codes.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_happy_path_creates_identity.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_incomplete_abort_clears_custody.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_incomplete_resume_same_key.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_publish_failure_retries_signed.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_stage_order_enforcement.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_transcription_wrong_and_bad_code.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
       "venue": {
@@ -3572,6 +3583,7 @@
         "pkgs/id/crates/id-store/tests/location_privacy.rs",
         "pkgs/id/crates/id-store/tests/name_candidates.rs",
         "pkgs/id/crates/id-store/tests/namespace_registry_model.rs",
+        "pkgs/id/crates/id-store/tests/native_setup_consumer.rs",
         "pkgs/id/crates/id-store/tests/numeric_registry.rs",
         "pkgs/id/crates/id-store/tests/sidecar_migration.rs",
         "pkgs/id/crates/id-store/tests/sidecar_snapshot.rs",
