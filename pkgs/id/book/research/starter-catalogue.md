@@ -18,7 +18,7 @@ witness row it affects in its PR description.
 ## In tree
 
 Every row in this table was verified against `pkgs/id/apps/` on
-2026-12-03; connect-four, reversi and mancala were added with their apps on 2026-12-09.
+2026-12-03; connect-four, reversi, mancala and go were added with their apps on 2026-12-09.
 
 | App            | Witness property                                                                                                              |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -29,6 +29,7 @@ Every row in this table was verified against `pkgs/id/apps/` on
 | connect-four   | Turn-taking over shared state with a gravity rule every peer applies                                                          |
 | reversi        | Turn-taking over shared state where a move flips lines and a blocked player is passed over                                    |
 | mancala        | Turn-taking over shared state where one move sows the whole board and can keep the turn                                       |
+| go             | Turn-taking over shared state where captures flood-fill groups and legality depends on the previous board                     |
 | asteroids      | Real-time input at rendering rate                                                                                             |
 | space-invaders | Real-time input at rendering rate                                                                                             |
 | pacifism       | Real-time input at rendering rate                                                                                             |
