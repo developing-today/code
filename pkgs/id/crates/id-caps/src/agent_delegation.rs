@@ -319,6 +319,10 @@ pub struct JoinGrant {
     pub expires_at: u64,
     /// §7 capability proof reference of the delegation used.
     pub proof_ref: String,
+    /// Fixed world-chat default posture, attached locally by [`verify_join`].
+    /// This is not configurable policy or a signed delegation claim, and
+    /// carrying it does not enforce it in the world runtime.
+    pub abuse_terms: crate::abuse_terms::AbuseTerms,
 }
 
 /// One §7 audit event for a join attempt, granted or refused. Refusals
@@ -462,6 +466,7 @@ pub fn verify_join(
         scopes: delegation.scopes,
         expires_at: delegation.expires_at,
         proof_ref: delegation.proof_ref(),
+        abuse_terms: crate::abuse_terms::AbuseTerms::default(),
     })
 }
 
@@ -623,6 +628,46 @@ mod tests {
         assert_eq!(grant.scopes, WorldScopes::JOIN.union(WorldScopes::CHAT));
         assert_eq!(grant.expires_at, NOW + DEFAULT_LIFETIME_SECS);
         assert_eq!(grant.proof_ref, token.proof_ref());
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config::with_cases(32))]
+
+        /// Oracle #18853: every successful join path carries the fixed,
+        /// valid world-chat default, independent of lifetime and scopes.
+        #[test]
+        fn successful_join_paths_carry_default_abuse_terms(
+            lifetime in MIN_LIFETIME_SECS..=MAX_LIFETIME_SECS,
+            elapsed in 0..MIN_LIFETIME_SECS,
+            with_chat in proptest::bool::ANY,
+        ) {
+            let (owner, _agent, binding) = fixture();
+            let scopes = if with_chat {
+                WorldScopes::JOIN.union(WorldScopes::CHAT)
+            } else {
+                WorldScopes::JOIN
+            };
+            let token = Delegation::issue(&owner, &binding, scopes, NOW, lifetime)
+                .expect("valid attenuated delegation");
+            let now = NOW + elapsed;
+            let direct = verify_join(&binding, Some(&token), "atlas", now)
+                .expect("valid direct join");
+            let (audited, event) = verify_join_audited(&binding, Some(&token), "atlas", now);
+            let audited = audited.expect("valid audited join");
+            let edge = EdgeScopes::parse("world:atlas role:archivist").expect("scope shape");
+            let hosted = authorize_edge(&edge, Some(&binding), Some(&token), now)
+                .expect("valid hosted-edge join");
+
+            for grant in [&direct, &audited, &hosted] {
+                proptest::prop_assert_eq!(grant.abuse_terms, crate::abuse_terms::AbuseTerms::default());
+                proptest::prop_assert!(grant.abuse_terms.validate().is_ok());
+                proptest::prop_assert_eq!(grant.scopes, scopes);
+                proptest::prop_assert_eq!(grant.expires_at, NOW + lifetime);
+            }
+            proptest::prop_assert_eq!(&direct, &audited);
+            proptest::prop_assert_eq!(&audited, &hosted);
+            proptest::prop_assert_eq!(event.outcome, "granted");
+        }
     }
 
     /// Oracle §5.2 + §4.5.1: a widened token fails verification even

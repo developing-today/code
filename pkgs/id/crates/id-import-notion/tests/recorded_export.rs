@@ -421,6 +421,88 @@ fn export_and_api_convert_the_same_corpus_to_the_same_content() {
     assert_eq!(older.acquisition, Acquisition::default());
 }
 
+/// Oracle: the original fenced payload's exact UTF-8 bytes at acquisition
+/// and conversion, plus the explicit list hierarchy around a nested fence.
+fn assert_fenced_payload(payload: &str, prefix: &str) {
+    let nested = !prefix.is_empty();
+    let body = payload
+        .lines()
+        .map(|line| format!("{prefix}{line}\n"))
+        .collect::<String>();
+    let parent = if nested { "- Parent\n" } else { "" };
+    let markdown =
+        format!("# Alpha\n\n{parent}{prefix}```makefile\n{body}{prefix}```\n- After\n\t- Child\n");
+    let archive = ExportArchive::from_files(BTreeMap::from([(
+        format!("Alpha {ALPHA_HEX}.md"),
+        markdown.into_bytes(),
+    )]))
+    .unwrap();
+    let mut manifest = manifest_for(vec![page(ALPHA, "Alpha", None)], &["export"]);
+    manifest.assign_page_identities(&mut mint).unwrap();
+    record_export_matches(&mut manifest, &archive);
+    let mut api = ExportApi::new(&archive, &manifest).unwrap();
+    let root = api.block_children(ALPHA, None).unwrap();
+    let code = if nested {
+        assert_eq!(root["results"][0]["type"], "bulleted_list_item");
+        let children = api
+            .block_children(root["results"][0]["id"].as_str().unwrap(), None)
+            .unwrap();
+        children["results"][0].clone()
+    } else {
+        root["results"][0].clone()
+    };
+    assert_eq!(code["type"], "code");
+    assert_eq!(
+        code["code"]["rich_text"][0]["plain_text"]
+            .as_str()
+            .unwrap()
+            .as_bytes(),
+        payload.as_bytes()
+    );
+    let converted = convert_page(
+        &mut api,
+        &mut ExportFileFetcher::new(&archive),
+        &mut manifest,
+        ALPHA,
+    )
+    .unwrap();
+    let code = if nested {
+        &converted.content.blocks[0].children[0]
+    } else {
+        &converted.content.blocks[0]
+    };
+    assert_eq!(code.block_type, "code");
+    let text = code
+        .rich_text
+        .iter()
+        .map(|span| span.text.as_str())
+        .collect::<String>();
+    assert_eq!(text.as_bytes(), payload.as_bytes());
+    let after = &converted.content.blocks[1];
+    assert_eq!(after.block_type, "bulleted_list_item");
+    assert_eq!(after.children.len(), 1);
+    assert_eq!(after.children[0].block_type, "bulleted_list_item");
+}
+
+#[test]
+fn fenced_code_preserves_literal_tabs() {
+    for prefix in ["", "    ", "\t", " \t"] {
+        assert_fenced_payload("all:\n\techo hello\n\tprintf 'left\tright'\n\t\t", prefix);
+    }
+}
+
+proptest::proptest! {
+    // Oracle: arbitrary tab positions must not change any payload byte.
+    #[test]
+    fn fenced_code_preserves_generated_tabs(
+        lines in proptest::collection::vec("[a-z \\t]{0,40}", 1..8),
+        nesting in 0usize..4,
+    ) {
+        let payload = format!("\t{}\t", lines.join("\n"));
+        assert_fenced_payload(&payload, ["", "    ", "\t", " \t"][nesting]);
+    }
+}
+
 #[test]
 fn every_uncertain_export_match_is_named_in_the_ledger() {
     const GAMMA: &str = "33333333-3333-3333-3333-333333333333";
@@ -545,4 +627,129 @@ fn csv_rows_without_page_files_become_entries_and_paths_cannot_escape() {
         b"# Outside\n".to_vec(),
     )]));
     assert!(escaped.is_err());
+}
+
+#[test]
+fn uuid_free_match_rejects_inventory_shorter_than_export_ancestry() {
+    const ROOT_REPORT: &str = "88888888-8888-8888-8888-888888888888";
+    const PROJECTS: &str = "12121212-1212-1212-1212-121212121212";
+    const NESTED_REPORT: &str = "34343434-3434-3434-3434-343434343434";
+
+    // Root-vs-nested (issue recipe): the only "Report" in inventory is a
+    // root page, but the export file lives under Projects/. Its empty
+    // inventory chain must not satisfy the export ancestry.
+    let manifest = manifest_for(vec![page(ROOT_REPORT, "Report", None)], &["api", "export"]);
+    let archive = ExportArchive::from_files(BTreeMap::from([(
+        "Projects/Report.md".to_owned(),
+        b"# Report\n\nNested export body\n".to_vec(),
+    )]))
+    .unwrap();
+    let ledger = match_export(&archive, &manifest.inventory);
+    let matched = ledger.get("Projects/Report.md").unwrap();
+    assert_eq!(matched.confidence, MatchConfidence::Unmatched);
+    assert_eq!(matched.inventory_id, None);
+
+    // The unmatched body is not attributed to the root page either.
+    let mut manifest = manifest;
+    record_export_matches(&mut manifest, &archive);
+    let api = ExportApi::new(&archive, &manifest).unwrap();
+    assert!(api.visible_share_ids().is_empty());
+
+    // Nonempty shorter chain: inventory Report is under Projects
+    // (chain ["Projects"]), the export spells Outer/Projects/Report.md
+    // (ancestry length 2). The shared nearest ancestor must not be
+    // enough.
+    let manifest = manifest_for(
+        vec![
+            page(PROJECTS, "Projects", None),
+            page(NESTED_REPORT, "Report", Some(PROJECTS)),
+        ],
+        &["api", "export"],
+    );
+    let archive = ExportArchive::from_files(BTreeMap::from([(
+        "Outer/Projects/Report.md".to_owned(),
+        b"# Report\n\nDeeper export body\n".to_vec(),
+    )]))
+    .unwrap();
+    let ledger = match_export(&archive, &manifest.inventory);
+    let matched = ledger.get("Outer/Projects/Report.md").unwrap();
+    assert_eq!(matched.confidence, MatchConfidence::Unmatched);
+    assert_eq!(matched.inventory_id, None);
+
+    // Partial exports still work in the other direction: the export may
+    // omit outer inventory ancestors. Inventory Report is under
+    // Projects (chain length 1); a root-level Report.md (ancestry
+    // length 0) and Projects/Report.md (length 1) both match it.
+    for path in ["Report.md", "Projects/Report.md"] {
+        let archive = ExportArchive::from_files(BTreeMap::from([(
+            path.to_owned(),
+            b"# Report\n\nBody\n".to_vec(),
+        )]))
+        .unwrap();
+        let ledger = match_export(&archive, &manifest.inventory);
+        let matched = ledger.get(path).unwrap();
+        assert_eq!(
+            matched.confidence,
+            MatchConfidence::TitlePathUnique,
+            "{path}"
+        );
+        assert_eq!(
+            matched.inventory_id.as_deref(),
+            Some(NESTED_REPORT),
+            "{path}"
+        );
+    }
+}
+
+proptest::proptest! {
+    // Oracle: a UUID-free selected inventory candidate has at least the
+    // export ancestry length and matches every exported nearest-first
+    // ancestor. With a single candidate whose nearest ancestors agree,
+    // the match therefore succeeds exactly when the inventory chain is
+    // at least as long as the export ancestry.
+    #[test]
+    fn uuid_free_match_requires_full_export_ancestry(
+        inventory_depth in 0usize..4,
+        export_depth in 0usize..4,
+    ) {
+        let ancestor_id = |i: usize| format!("{:08}-0000-0000-0000-000000000000", i + 1);
+        let report_id = "99999999-9999-9999-9999-999999999999";
+        // Ancestor titles, nearest-first: A0 is Report's parent, A1 its
+        // grandparent, and so on.
+        let mut pages = Vec::new();
+        for i in (0..inventory_depth).rev() {
+            let parent = if i + 1 < inventory_depth {
+                Some(ancestor_id(i + 1))
+            } else {
+                None
+            };
+            pages.push(page(&ancestor_id(i), &format!("A{i}"), parent.as_deref()));
+        }
+        let report_parent = (inventory_depth > 0).then(|| ancestor_id(0));
+        pages.push(page(report_id, "Report", report_parent.as_deref()));
+        let manifest = manifest_for(pages, &["api", "export"]);
+
+        // Export folders, outer-first on disk = reverse nearest-first.
+        let mut folders: Vec<String> = (0..export_depth).map(|i| format!("A{i}")).collect();
+        folders.reverse();
+        let mut path = folders.join("/");
+        if !path.is_empty() {
+            path.push('/');
+        }
+        path.push_str("Report.md");
+        let archive = ExportArchive::from_files(BTreeMap::from([(
+            path.clone(),
+            b"# Report\n\nBody\n".to_vec(),
+        )]))
+        .unwrap();
+        let ledger = match_export(&archive, &manifest.inventory);
+        let matched = ledger.get(&path).unwrap();
+        if inventory_depth >= export_depth {
+            assert_eq!(matched.confidence, MatchConfidence::TitlePathUnique);
+            assert_eq!(matched.inventory_id.as_deref(), Some(report_id));
+        } else {
+            assert_eq!(matched.confidence, MatchConfidence::Unmatched);
+            assert_eq!(matched.inventory_id, None);
+        }
+    }
 }

@@ -30,6 +30,9 @@
 /// (developing-today/code#9513).
 pub mod idempotency;
 
+/// Pure canonical item resolution and safe routing decisions (DSP-04).
+pub mod resolution;
+
 use std::collections::BTreeMap;
 
 /// An actor identity as proven by the verified provider context.
