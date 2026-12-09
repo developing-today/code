@@ -118,31 +118,31 @@ fn file_outbox_partial_delivery_persists_across_restart() {
     let fail_f = Arc::new(AtomicBool::new(true));
     let c1 = Arc::new(AtomicUsize::new(0));
     let c2 = Arc::new(AtomicUsize::new(0));
-    let env = carrier("alice", 11, TENANT_A, b"part-restart".to_vec());
+    let env = signed_env("alice", &key(11), TENANT_A, b"part-restart".to_vec());
 
     {
         let mut p = AdmissionPipeline::new(
-            gate(),
-            Arc::new(AllowReauth),
+            gate_alice(),
+            FlexReauth::new(1),
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.add_outbox_hook(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f.clone(), c1.clone())));
-        p.add_outbox_hook(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f.clone(), c2.clone())));
-        let _ = p.admit(op("st-fop-1"), &env, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
+        p.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f.clone(), c1.clone())));
+        p.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f.clone(), c2.clone())));
+        let _ = p.run(op("st-fop-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
         assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)), (1, 0));
     }
 
     fail_f.store(false, Ordering::SeqCst);
     let mut p2 = AdmissionPipeline::new(
-        gate(),
-        Arc::new(AllowReauth),
+        gate_alice(),
+        FlexReauth::new(1),
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.add_outbox_hook(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f, c1.clone())));
-    p2.add_outbox_hook(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f, c2.clone())));
-    let report = p2.retry_outbox(&op("st-fop-1")).unwrap();
-    assert_eq!(report.delivered.len(), 1);
+    p2.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f, c1.clone())));
+    p2.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f, c2.clone())));
+    let remaining = p2.retry_outbox().unwrap();
+    assert!(remaining.is_empty());
     assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)), (1, 1));
 }
