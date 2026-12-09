@@ -211,9 +211,11 @@ pub use id_events::admission as events_admission;
 pub use id_events::attestation;
 pub mod backup;
 pub mod bench_ack_mode;
+pub mod bench_only_filter;
 pub mod blob_gate;
 #[cfg(feature = "world-state")]
 pub mod boards;
+pub mod composition;
 pub use id_core::connectivity;
 pub use id_store::admission;
 pub use id_store::chain;
@@ -300,10 +302,16 @@ pub use id_store::store;
 pub use id_store::turso;
 #[cfg(feature = "sandbox-exec")]
 pub use id_worlds::guest_burn;
+#[cfg(feature = "world-state")]
+pub use id_worlds::program_bundle;
+#[cfg(feature = "world-state")]
+pub use id_worlds::release_preflight;
 #[cfg(feature = "sandbox-exec")]
 pub use id_worlds::sandbox;
 #[cfg(feature = "world-state")]
 pub use id_worlds::shell_contract;
+#[cfg(feature = "world-state")]
+pub use id_worlds::shell_listing;
 #[cfg(feature = "sandbox-exec")]
 pub use id_worlds::world_dev;
 pub mod store_traits;
@@ -382,8 +390,8 @@ pub use id_cli::commands::{
     ServeOptions, cmd_find, cmd_find_matches, cmd_get_local, cmd_get_multi, cmd_get_one,
     cmd_get_one_remote, cmd_gethash, cmd_id, cmd_list, cmd_list_remote, cmd_migrate_tags, cmd_peek,
     cmd_peers, cmd_put_hash, cmd_put_local_file, cmd_put_local_stdin, cmd_put_multi, cmd_put_one,
-    cmd_put_one_remote, cmd_search, cmd_send, cmd_serve, cmd_show, cmd_tag,
-    create_local_client_endpoint, create_serve_lock, get_serve_info, is_process_alive,
+    cmd_put_one_remote, cmd_search, cmd_send, cmd_serve, cmd_serve_with_protocol, cmd_show,
+    cmd_tag, create_local_client_endpoint, create_serve_lock, get_serve_info, is_process_alive,
     remove_serve_lock,
 };
 pub use id_cli::helpers::{
