@@ -1,0 +1,984 @@
+import lib.Ui
+import lib.Line
+import lib.RocJson
+
+## liars-dice: Liar's Dice for 2 to 6 seats with per-viewer views and
+## committed dice.
+##
+## Hidden-information game suite (#21455). Pure and deterministic: the app
+## never reads a clock or a random source. A seat's dice come from the
+## SHA-256 of the world seed, the round, the seat and a salt the seat
+## chooses, so nobody can pick their own dice and the same commands give the
+## same game on every platform.
+##
+## - Every seat starts with five dice. `seats <n>` picks 2 to 6 seats before
+##   the first roll.
+## - Each round, every seat still in the game runs `roll <salt>`. That rolls
+##   its dice and commits to them as the SHA-256 of `salt|round|dice`, which
+##   goes into the journal. Bidding starts once every seat has committed.
+## - On your turn, `bid <quantity> <face>` claims there are at least that
+##   many dice showing that face among all the dice in play. A bid must
+##   raise the last one: more dice, or the same number of a higher face.
+## - Instead of bidding you can `liar` (or `call`). Every seat's dice and salt
+##   are then revealed and checked against its commitment. If the bid holds,
+##   the caller loses a die; if not, the bidder does. The loser opens the
+##   next round. A seat with no dice is out, and the last seat with dice wins.
+## - Every view is a projection for one viewer (`as p1`, `as spectator`). A
+##   seat sees only its own dice; other seats show a count until the reveal.
+##   Records carry commitments, counts and the journal, never unrevealed dice.
+
+Seat : {
+    name : Str,
+    count : U64,
+    dice : List(U64),
+    salt : Str,
+    commit : Str,
+}
+
+Bid : { seat : U64, qty : U64, face : U64 }
+
+Model : {
+    seats : List(Seat),
+    viewer : Str,
+    phase : Str,
+    round : U64,
+    turn : U64,
+    bid : Bid,
+    has_bid : Bool,
+    winner : Str,
+    seed : U64,
+    journal : List(Str),
+    steps : U64,
+    last_msg : Str,
+}
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+start_dice : U64
+start_dice = 5
+
+max_seats : U64
+max_seats = 6
+
+no_bid : Bid
+no_bid = { seat: 0, qty: 0, face: 0 }
+
+seat_name : U64 -> Str
+seat_name = |i| "p${U64.to_str(i + 1)}"
+
+fresh_seat : U64 -> Seat
+fresh_seat = |i| { name: seat_name(i), count: start_dice, dice: [], salt: "", commit: "" }
+
+new_game : U64, U64 -> Model
+new_game = |seed, n| {
+    seats: List.map(seq(n), fresh_seat),
+    viewer: "p1",
+    phase: "roll",
+    round: 1,
+    turn: 0,
+    bid: no_bid,
+    has_bid: Bool.False,
+    winner: "",
+    seed: seed,
+    journal: [],
+    steps: 0,
+    last_msg: "READY liars-dice viewer=p1 round=1 roll to start",
+}
+
+init : U64 -> Model
+init = |seed| new_game(seed, 2)
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+help_text : Str
+help_text = "COMMANDS: as p1..p6|spectator | seats <2-6> | roll <salt> | bid <quantity> <face> | liar | reset | quit. Salts are 8 to 64 of a-z 0-9 - _"
+
+# --- Command dispatch ------------------------------------------------------
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw_ev| {
+    cmd = Line.parse_line(raw_ev)
+    next = match cmd.command {
+        "" => model
+        "as" => handle_as(model, arg(cmd.args, 0))
+        "seats" => handle_seats(model, arg(cmd.args, 0))
+        "roll" => handle_roll(model, arg(cmd.args, 0))
+        "bid" => handle_bid(model, arg(cmd.args, 0), arg(cmd.args, 1))
+        "liar" => handle_call(model)
+        "call" => handle_call(model)
+        "reset" => {
+            fresh = new_game(model.seed, List.len(model.seats))
+            { ..fresh, viewer: model.viewer, last_msg: "RESET liars-dice" }
+        }
+        "help" => { ..model, last_msg: help_text }
+        "quit" => { ..model, last_msg: "BYE liars-dice" }
+        _ => fail(model, "unknown_command ${cmd.command}")
+    }
+    if cmd.command == "" {
+        next
+    } else {
+        { ..next, steps: next.steps + 1 }
+    }
+}
+
+fail : Model, Str -> Model
+fail = |model, reason| { ..model, last_msg: "ERROR: ${reason}" }
+
+handle_as : Model, Str -> Model
+handle_as = |model, who| {
+    if who == "spectator" or List.any(model.seats, |s| s.name == who) {
+        { ..model, viewer: who, last_msg: "VIEWER ${who}" }
+    } else {
+        fail(model, "invalid_viewer")
+    }
+}
+
+handle_seats : Model, Str -> Model
+handle_seats = |model, text| {
+    n = parse_u64_or(text, 0)
+    if model.round != 1 or model.phase != "roll" or List.any(model.seats, |s| s.commit != "") {
+        fail(model, "seats_fixed_once_rolling_starts")
+    } else if n < 2 or n > max_seats {
+        fail(model, "seats_must_be_2_to_6")
+    } else {
+        fresh = new_game(model.seed, n)
+        viewer = if List.any(fresh.seats, |s| s.name == model.viewer) or model.viewer == "spectator" { model.viewer } else { "p1" }
+        { ..fresh, viewer: viewer, steps: model.steps, last_msg: "SEATS ${U64.to_str(n)}" }
+    }
+}
+
+handle_roll : Model, Str -> Model
+handle_roll = |model, salt| {
+    if model.phase != "roll" {
+        fail(model, "not_rolling")
+    } else {
+        match find_seat(model, model.viewer) {
+            Err(_) => fail(model, "spectator_cannot_act")
+            Ok(found) => {
+                seat = found.seat
+                if seat.count == 0 {
+                    fail(model, "out_of_the_game")
+                } else if seat.commit != "" {
+                    fail(model, "already_rolled")
+                } else if !valid_salt(salt) {
+                    fail(model, "invalid_salt")
+                } else {
+                    dice = roll_dice(model.seed, model.round, seat.name, salt, seat.count)
+                    commit = commitment(salt, model.round, dice)
+                    rolled = put_seat(model, found.index, { ..seat, dice: dice, salt: salt, commit: commit })
+                    logged = { ..rolled, journal: List.append(rolled.journal, "${seat.name} committed ${commit}") }
+                    if List.all(logged.seats, |s| s.count == 0 or s.commit != "") {
+                        opener = seat_at(logged, logged.turn).name
+                        {
+                            ..logged,
+                            phase: "bid",
+                            journal: List.append(logged.journal, "round ${U64.to_str(model.round)}: ${U64.to_str(dice_in_play(logged))} dice in play, ${opener} bids first"),
+                            last_msg: "ROLLED ${seat.name} commit=${short_commit(commit)} BID ${opener} opens",
+                        }
+                    } else {
+                        { ..logged, last_msg: "ROLLED ${seat.name} commit=${short_commit(commit)}" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+handle_bid : Model, Str, Str -> Model
+handle_bid = |model, qty_text, face_text| {
+    qty = parse_u64_or(qty_text, 0)
+    face = parse_u64_or(face_text, 0)
+    bidder = seat_at(model, model.turn)
+    if model.phase != "bid" {
+        fail(model, "not_bidding")
+    } else if model.viewer != bidder.name {
+        fail(model, "not_your_turn ${bidder.name} to act")
+    } else if face < 1 or face > 6 {
+        fail(model, "face_must_be_1_to_6")
+    } else if qty < 1 or qty > dice_in_play(model) {
+        fail(model, "quantity_must_be_1_to_${U64.to_str(dice_in_play(model))}")
+    } else if model.has_bid and !(raises(model.bid, qty, face)) {
+        fail(model, "bid_must_raise ${fmt_bid(model.bid)}")
+    } else {
+        placed = { seat: model.turn, qty: qty, face: face }
+        next_turn = next_alive(model, model.turn)
+        {
+            ..model,
+            bid: placed,
+            has_bid: Bool.True,
+            turn: next_turn,
+            journal: List.append(model.journal, "${bidder.name} bids ${fmt_bid(placed)}"),
+            last_msg: "BID ${bidder.name} ${fmt_bid(placed)} NEXT ${seat_at(model, next_turn).name}",
+        }
+    }
+}
+
+raises : Bid, U64, U64 -> Bool
+raises = |current, qty, face| qty > current.qty or (qty == current.qty and face > current.face)
+
+handle_call : Model -> Model
+handle_call = |model| {
+    caller = seat_at(model, model.turn)
+    if model.phase != "bid" {
+        fail(model, "not_bidding")
+    } else if model.viewer != caller.name {
+        fail(model, "not_your_turn ${caller.name} to act")
+    } else if !model.has_bid {
+        fail(model, "no_bid_to_call")
+    } else {
+        bid = model.bid
+        bidder = seat_at(model, bid.seat)
+        actual = face_count(model, bid.face)
+        holds_up = actual >= bid.qty
+        loser_index = if holds_up { model.turn } else { bid.seat }
+        reveals = List.keep_if(List.map(model.seats, |s| reveal_line(model, s)), |line| line != "")
+        verdict = if holds_up { "the bid holds" } else { "the bid fails" }
+        loser_name = seat_at(model, loser_index).name
+        outcome = "${caller.name} called ${bidder.name}'s ${fmt_bid(bid)}: ${U64.to_str(actual)} showing ${face_word(bid.face)}, ${verdict}, ${loser_name} loses a die"
+        lost = lose_die(model, loser_index)
+        logged = { ..lost, journal: List.concat(lost.journal, List.append(reveals, outcome)) }
+        alive = List.keep_if(logged.seats, |s| s.count > 0)
+        if List.len(alive) == 1 {
+            champion = List.first(alive) ?? fresh_seat(0)
+            {
+                ..logged,
+                phase: "over",
+                winner: champion.name,
+                journal: List.append(logged.journal, "${champion.name} wins"),
+                last_msg: "CALLED ${U64.to_str(actual)} showing, ${loser_name} loses a die. WIN ${champion.name}",
+            }
+        } else {
+            opener = if seat_at(logged, loser_index).count > 0 { loser_index } else { next_alive(logged, loser_index) }
+            cleared = List.map(logged.seats, |s| { ..s, dice: [], salt: "", commit: "" })
+            {
+                ..logged,
+                seats: cleared,
+                phase: "roll",
+                round: model.round + 1,
+                turn: opener,
+                bid: no_bid,
+                has_bid: Bool.False,
+                last_msg: "CALLED ${U64.to_str(actual)} showing, ${loser_name} loses a die. ROUND ${U64.to_str(model.round + 1)} roll",
+            }
+        }
+    }
+}
+
+## One seat's reveal: its dice and salt, and whether they still match both
+## its commitment and the dice its salt rolls.
+reveal_line : Model, Seat -> Str
+reveal_line = |model, seat| {
+    if seat.count == 0 {
+        ""
+    } else {
+        rerolled = roll_dice(model.seed, model.round, seat.name, seat.salt, seat.count)
+        ok = commitment(seat.salt, model.round, seat.dice) == seat.commit and rerolled == seat.dice
+        mark = if ok { "ok" } else { "mismatch" }
+        "${seat.name} reveals ${dice_text(seat.dice)} salt=${seat.salt} ${mark}"
+    }
+}
+
+lose_die : Model, U64 -> Model
+lose_die = |model, index| {
+    seat = seat_at(model, index)
+    left = if seat.count > 0 { seat.count - 1 } else { 0 }
+    out_note = if left == 0 { ["${seat.name} is out"] } else { [] }
+    updated = put_seat(model, index, { ..seat, count: left })
+    { ..updated, journal: List.concat(updated.journal, out_note) }
+}
+
+# --- Dice ------------------------------------------------------------------
+
+## The dice a seat rolls: bytes of SHA-256(`seed|round|seat|salt`), each byte
+## below 252 giving one die (byte % 6 + 1) so every face is equally likely.
+## Should a hash run short, the next block hashes the previous digest.
+roll_dice : U64, U64, Str, Str, U64 -> List(U64)
+roll_dice = |seed, round, name, salt, count| {
+    source = Str.to_utf8("${U64.to_str(seed)}|${U64.to_str(round)}|${name}|${salt}")
+    dice_from(sha256_bytes(source), count, [], 0)
+}
+
+dice_from : List(U8), U64, List(U64), U64 -> List(U64)
+dice_from = |bytes, count, acc, idx| {
+    if List.len(acc) >= count {
+        acc
+    } else if idx >= List.len(bytes) {
+        dice_from(sha256_bytes(bytes), count, acc, 0)
+    } else {
+        b = (List.get(bytes, idx) ?? 255).to_u64()
+        if b < 252 {
+            dice_from(bytes, count, List.append(acc, b % 6 + 1), idx + 1)
+        } else {
+            dice_from(bytes, count, acc, idx + 1)
+        }
+    }
+}
+
+commitment : Str, U64, List(U64) -> Str
+commitment = |salt, round, dice| sha256_hex(Str.to_utf8("${salt}|${U64.to_str(round)}|${dice_text(dice)}"))
+
+dice_text : List(U64) -> Str
+dice_text = |dice| Str.join_with(List.map(dice, |d| U64.to_str(d)), ",")
+
+face_count : Model, U64 -> U64
+face_count = |model, face| List.fold(model.seats, 0, |acc, s| acc + List.count_if(s.dice, |d| d == face))
+
+dice_in_play : Model -> U64
+dice_in_play = |model| List.fold(model.seats, 0, |acc, s| acc + s.count)
+
+valid_salt : Str -> Bool
+valid_salt = |text| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    len >= 8 and len <= 64 and List.all(bytes, |b| (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 95)
+}
+
+fmt_bid : Bid -> Str
+fmt_bid = |bid| "${U64.to_str(bid.qty)}x${U64.to_str(bid.face)}"
+
+face_word : U64 -> Str
+face_word = |face| match face {
+    1 => "ones"
+    2 => "twos"
+    3 => "threes"
+    4 => "fours"
+    5 => "fives"
+    _ => "sixes"
+}
+
+# --- Seats -----------------------------------------------------------------
+
+find_seat : Model, Str -> Try({ index : U64, seat : Seat }, [NotFound])
+find_seat = |model, name| {
+    indexed = List.map_with_index(model.seats, |s, i| { index: i, seat: s })
+    List.find_first(indexed, |e| e.seat.name == name)
+}
+
+seat_at : Model, U64 -> Seat
+seat_at = |model, idx| List.get(model.seats, idx) ?? fresh_seat(0)
+
+put_seat : Model, U64, Seat -> Model
+put_seat = |model, index, seat| { ..model, seats: List.map_with_index(model.seats, |s, i| if i == index { seat } else { s }) }
+
+## The next seat after `from`, going round the table, that still has dice.
+next_alive : Model, U64 -> U64
+next_alive = |model, from| next_alive_loop(model, from, 1)
+
+next_alive_loop : Model, U64, U64 -> U64
+next_alive_loop = |model, from, step| {
+    n = List.len(model.seats)
+    if n == 0 or step > n {
+        from
+    } else {
+        candidate = (from + step) % n
+        if seat_at(model, candidate).count > 0 { candidate } else { next_alive_loop(model, from, step + 1) }
+    }
+}
+
+# --- Projection ------------------------------------------------------------
+
+## The lines one viewer may see: its own dice, and only counts and
+## commitments for every other seat.
+projection : Model, Str -> List(Str)
+projection = |model, viewer| List.map(model.seats, |s| {
+    rolled = if s.commit == "" { "not rolled" } else { "committed ${short_commit(s.commit)}" }
+    if s.count == 0 {
+        "${s.name}: out"
+    } else if s.name == viewer and s.commit != "" {
+        "${s.name}: ${U64.to_str(s.count)} dice [${dice_text(s.dice)}] ${rolled}"
+    } else {
+        "${s.name}: ${U64.to_str(s.count)} dice ${rolled}"
+    }
+})
+
+status_line : Model -> Str
+status_line = |model| {
+    turn = seat_at(model, model.turn).name
+    bid = if model.has_bid { fmt_bid(model.bid) } else { "none" }
+    state = match model.phase {
+        "roll" => "waiting=${waiting(model)}"
+        "bid" => "turn=${turn} bid=${bid}"
+        _ => "winner=${model.winner}"
+    }
+    "LIARS-DICE viewer=${model.viewer} round=${U64.to_str(model.round)} phase=${model.phase} ${state} dice=${U64.to_str(dice_in_play(model))}"
+}
+
+waiting : Model -> Str
+waiting = |model| {
+    names = List.map(List.keep_if(model.seats, |s| s.count > 0 and s.commit == ""), |s| s.name)
+    if List.is_empty(names) { "none" } else { Str.join_with(names, ",") }
+}
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+layout : Model, U64, U64 -> Str
+layout = |model, width, height| {
+    w = if width == 0 { 80 } else { width }
+    h = if height == 0 { 24 } else { height }
+    n = List.len(model.journal)
+    journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), |e| Ui.item_text(e))
+    seats = List.map(projection(model, model.viewer), |l| Ui.item_text(l))
+    root = Ui.document([
+        Ui.page("Liar's Dice", [
+            Ui.heading(1, "Liar's Dice as seen by ${model.viewer}"),
+            Ui.alert("info", model.last_msg),
+            Ui.panel("Table", [Ui.list("unordered", seats)]),
+            Ui.panel("Journal", [Ui.list("ordered", journal)]),
+            Ui.status_bar_text("liars-dice", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
+        ]),
+    ])
+    Ui.render_json(Ui.doc("Liar's Dice", root, [
+        Ui.action("roll", "roll my-secret-salt", "Roll and commit"),
+        Ui.action("bid", "bid 2 3", "Bid"),
+        Ui.action("liar", "liar", "Call liar"),
+        Ui.action("reset", "reset", "New game"),
+    ]))
+}
+
+stdio_view : Model -> Str
+stdio_view = |model| {
+    body = List.map(projection(model, model.viewer), |l| "  ${l}")
+    n = List.len(model.journal)
+    recent = List.map(List.drop_first(model.journal, if n > 4 { n - 4 } else { 0 }), |e| "  | ${e}")
+    Line.format_lines(List.append(List.concat(List.prepend(body, status_line(model)), recent), model.last_msg))
+}
+
+# --- Records, snapshot, restore --------------------------------------------
+
+## Records carry counts, commitments and the journal. Dice reach them only
+## through the journal, after a call reveals them.
+records : Model -> Str
+records = |model| encode_json_safe(RocJson.Object([
+    { key: "app_id", value: RocJson.String("liars-dice") },
+    { key: "viewer", value: RocJson.String(model.viewer) },
+    { key: "round", value: RocJson.Number(U64.to_str(model.round)) },
+    { key: "phase", value: RocJson.String(model.phase) },
+    { key: "bid", value: RocJson.String(if model.has_bid { fmt_bid(model.bid) } else { "" }) },
+    { key: "winner", value: RocJson.String(model.winner) },
+    { key: "counts", value: RocJson.Array(List.map(model.seats, |s| RocJson.Number(U64.to_str(s.count)))) },
+    { key: "commits", value: RocJson.Array(List.map(model.seats, |s| RocJson.String(s.commit))) },
+    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    {
+        key: "app_result",
+        value: RocJson.Object([
+            { key: "app_id", value: RocJson.String("liars-dice") },
+            { key: "result_kind", value: RocJson.String("match") },
+            { key: "players", value: RocJson.Array(List.map(model.seats, |s| RocJson.String(s.name))) },
+            { key: "outcome", value: RocJson.String(if model.winner == "" { "in_progress" } else { model.winner }) },
+        ]),
+    },
+]))
+
+snapshot : Model -> Str
+snapshot = |model| encode_json_safe(RocJson.Object([
+    { key: "v", value: RocJson.String("LDICE1") },
+    { key: "viewer", value: RocJson.String(model.viewer) },
+    { key: "phase", value: RocJson.String(model.phase) },
+    { key: "round", value: RocJson.Number(U64.to_str(model.round)) },
+    { key: "turn", value: RocJson.Number(U64.to_str(model.turn)) },
+    { key: "has_bid", value: RocJson.Bool(model.has_bid) },
+    { key: "bid_seat", value: RocJson.Number(U64.to_str(model.bid.seat)) },
+    { key: "bid_qty", value: RocJson.Number(U64.to_str(model.bid.qty)) },
+    { key: "bid_face", value: RocJson.Number(U64.to_str(model.bid.face)) },
+    { key: "winner", value: RocJson.String(model.winner) },
+    { key: "seed", value: RocJson.Number(U64.to_str(model.seed)) },
+    { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
+    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    {
+        key: "seats",
+        value: RocJson.Array(List.map(model.seats, |s| RocJson.Object([
+            { key: "name", value: RocJson.String(s.name) },
+            { key: "count", value: RocJson.Number(U64.to_str(s.count)) },
+            { key: "dice", value: RocJson.String(dice_text(s.dice)) },
+            { key: "salt", value: RocJson.String(s.salt) },
+            { key: "commit", value: RocJson.String(s.commit) },
+        ]))),
+    },
+]))
+
+## A snapshot is taken back only if its table is one play could reach:
+## seats p1 to pN (2 to 6), at most five dice each, rolled dice that match the
+## seat's count, a known phase, and a turn and bid seat on the table.
+restore : Str -> Model
+restore = |raw| match RocJson.decode(raw) {
+    Err(_) => init(0)
+    Ok(obj) =>
+        if json_str_or(obj, "v", "") != "LDICE1" {
+            init(0)
+        } else {
+            seats = List.map(json_array_or(obj, "seats"), restore_seat)
+            n = List.len(seats)
+            names_ok = List.all(List.map_with_index(seats, |s, i| s.name == seat_name(i)), |ok| ok)
+            seats_ok = List.all(seats, |s| s.count <= start_dice and (List.is_empty(s.dice) or List.len(s.dice) == s.count) and List.all(s.dice, |d| d >= 1 and d <= 6))
+            phase = json_str_or(obj, "phase", "roll")
+            turn = json_u64_or(obj, "turn", 0)
+            bid = { seat: json_u64_or(obj, "bid_seat", 0), qty: json_u64_or(obj, "bid_qty", 0), face: json_u64_or(obj, "bid_face", 0) }
+            seed = json_u64_or(obj, "seed", 0)
+            viewer = json_str_or(obj, "viewer", "p1")
+            if n < 2 or n > max_seats or !names_ok or !seats_ok or !(List.any(["roll", "bid", "over"], |p| p == phase)) or turn >= n or bid.seat >= n or bid.face > 6 {
+                init(seed)
+            } else {
+                {
+                    seats: seats,
+                    viewer: if viewer == "spectator" or List.any(seats, |s| s.name == viewer) { viewer } else { "p1" },
+                    phase: phase,
+                    round: json_u64_or(obj, "round", 1),
+                    turn: turn,
+                    bid: bid,
+                    has_bid: json_bool_or(obj, "has_bid", Bool.False),
+                    winner: json_str_or(obj, "winner", ""),
+                    seed: seed,
+                    journal: List.map(json_array_or(obj, "journal"), |v| Line.format_line(json_as_str(v))),
+                    steps: json_u64_or(obj, "steps", 0),
+                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY liars-dice")),
+                }
+            }
+        }
+}
+
+restore_seat : RocJson -> Seat
+restore_seat = |item| {
+    dice_str = json_str_or(item, "dice", "")
+    {
+        name: json_str_or(item, "name", ""),
+        count: json_u64_or(item, "count", 99),
+        dice: parse_dice(dice_str),
+        salt: json_str_or(item, "salt", ""),
+        commit: json_str_or(item, "commit", ""),
+    }
+}
+
+## `3,1,6` back to dice; any value that is not a single digit becomes 0,
+## which `restore` rejects.
+parse_dice : Str -> List(U64)
+parse_dice = |text| {
+    bytes = Str.to_utf8(text)
+    List.keep_if(List.map(bytes, |b| if b >= 48 and b <= 57 { (b - 48).to_u64() } else if b == 44 { 99 } else { 0 }), |d| d != 99)
+}
+
+json_as_str : RocJson -> Str
+json_as_str = |v| match RocJson.as_string(v) {
+    Ok(s) => s
+    Err(_) => ""
+}
+
+# --- SHA-256 ---------------------------------------------------------------
+
+mask32 : U64
+mask32 = 4294967295
+
+sha_k : List(U64)
+sha_k = [
+    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298,
+]
+
+sha_h0 : List(U64)
+sha_h0 = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
+
+rotr : U64, U8 -> U64
+rotr = |x, n| U64.bitwise_and(U64.bitwise_or(U64.shr_zf_wrap(x, n), U64.shl_wrap(x, 32 - n)), mask32)
+
+add32 : U64, U64 -> U64
+add32 = |a, b| U64.bitwise_and(a + b, mask32)
+
+xor3 : U64, U64, U64 -> U64
+xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
+
+## The message padded to a whole number of 64-byte blocks.
+sha_pad : List(U8) -> List(U8)
+sha_pad = |bytes| {
+    len = List.len(bytes)
+    r = (len + 1) % 64
+    zeros = if r <= 56 { 56 - r } else { 120 - r }
+    bits = len * 8
+    length_bytes = List.map([56, 48, 40, 32, 24, 16, 8, 0], |s| U64.bitwise_and(U64.shr_zf_wrap(bits, s), 255).to_u8_wrap())
+    List.concat(List.concat(List.append(bytes, 128), List.repeat(0, zeros)), length_bytes)
+}
+
+word_at : List(U8), U64 -> U64
+word_at = |bytes, i| {
+    b = |k| (List.get(bytes, i * 4 + k) ?? 0).to_u64()
+    b(0) * 16777216 + b(1) * 65536 + b(2) * 256 + b(3)
+}
+
+sha_schedule : List(U64) -> List(U64)
+sha_schedule = |w| {
+    n = List.len(w)
+    if n >= 64 {
+        w
+    } else {
+        g = |k| List.get(w, n - k) ?? 0
+        w15 = g(15)
+        w2 = g(2)
+        s0 = xor3(rotr(w15, 7), rotr(w15, 18), U64.shr_zf_wrap(w15, 3))
+        s1 = xor3(rotr(w2, 17), rotr(w2, 19), U64.shr_zf_wrap(w2, 10))
+        sha_schedule(List.append(w, add32(add32(g(16), s0), add32(g(7), s1))))
+    }
+}
+
+ShaState : { a : U64, b : U64, c : U64, d : U64, e : U64, f : U64, g : U64, h : U64 }
+
+sha_round : ShaState, List(U64), U64 -> ShaState
+sha_round = |st, w, i| {
+    if i >= 64 {
+        st
+    } else {
+        big_s1 = xor3(rotr(st.e, 6), rotr(st.e, 11), rotr(st.e, 25))
+        ch = U64.bitwise_xor(U64.bitwise_and(st.e, st.f), U64.bitwise_and(U64.bitwise_xor(st.e, mask32), st.g))
+        t1 = add32(add32(add32(st.h, big_s1), add32(ch, List.get(sha_k, i) ?? 0)), List.get(w, i) ?? 0)
+        big_s0 = xor3(rotr(st.a, 2), rotr(st.a, 13), rotr(st.a, 22))
+        maj = xor3(U64.bitwise_and(st.a, st.b), U64.bitwise_and(st.a, st.c), U64.bitwise_and(st.b, st.c))
+        t2 = add32(big_s0, maj)
+        next = { a: add32(t1, t2), b: st.a, c: st.b, d: st.c, e: add32(st.d, t1), f: st.e, g: st.f, h: st.g }
+        sha_round(next, w, i + 1)
+    }
+}
+
+sha_block : List(U64), List(U8) -> List(U64)
+sha_block = |hs, block| {
+    w = sha_schedule(List.map(seq(16), |i| word_at(block, i)))
+    hv = |k| List.get(hs, k) ?? 0
+    start = { a: hv(0), b: hv(1), c: hv(2), d: hv(3), e: hv(4), f: hv(5), g: hv(6), h: hv(7) }
+    out = sha_round(start, w, 0)
+    [
+        add32(hv(0), out.a),
+        add32(hv(1), out.b),
+        add32(hv(2), out.c),
+        add32(hv(3), out.d),
+        add32(hv(4), out.e),
+        add32(hv(5), out.f),
+        add32(hv(6), out.g),
+        add32(hv(7), out.h),
+    ]
+}
+
+sha_blocks : List(U64), List(U8), U64 -> List(U64)
+sha_blocks = |hs, padded, offset| {
+    if offset >= List.len(padded) {
+        hs
+    } else {
+        sha_blocks(sha_block(hs, List.sublist(padded, { start: offset, len: 64 })), padded, offset + 64)
+    }
+}
+
+hex_digits : List(U8)
+hex_digits = Str.to_utf8("0123456789abcdef")
+
+word_hex : U64 -> List(U8)
+word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digits, U64.bitwise_and(U64.shr_zf_wrap(word, s), 15)) ?? 48)
+
+sha256_hex : List(U8) -> Str
+sha256_hex = |bytes| {
+    hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
+    bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
+}
+
+## The 32 digest bytes of SHA-256.
+sha256_bytes : List(U8) -> List(U8)
+sha256_bytes = |bytes| {
+    hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
+    List.fold(hs, [], |acc, w| List.concat(acc, List.map([24, 16, 8, 0], |s| U64.bitwise_and(U64.shr_zf_wrap(w, s), 255).to_u8_wrap())))
+}
+
+# --- Small helpers ---------------------------------------------------------
+
+## The numbers 0 to n - 1.
+seq : U64 -> List(U64)
+seq = |n| seq_into([], n)
+
+seq_into : List(U64), U64 -> List(U64)
+seq_into = |acc, n| {
+    i = List.len(acc)
+    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
+}
+
+seq_into : List(U64), U64 -> List(U64)
+seq_into = |acc, n| {
+    i = List.len(acc)
+    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
+}
+
+short_commit : Str -> Str
+short_commit = |commit| bytes_to_str(List.take_first(Str.to_utf8(commit), 16))
+
+arg : List(Str), U64 -> Str
+arg = |args, idx| List.get(args, idx) ?? ""
+
+digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
+digits = |bytes, start, count| {
+    if count > 19 or start + count > List.len(bytes) {
+        { ok: Bool.False, value: 0 }
+    } else {
+        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
+            if acc.ok and b >= 48 and b <= 57 {
+                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
+            } else {
+                { ok: Bool.False, value: 0 }
+            }
+        })
+    }
+}
+
+parse_u64_or : Str, U64 -> U64
+parse_u64_or = |text, fallback| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    if len == 0 or len > 19 {
+        fallback
+    } else {
+        parsed = digits(bytes, 0, len)
+        if parsed.ok { parsed.value } else { fallback }
+    }
+}
+
+bytes_to_str : List(U8) -> Str
+bytes_to_str = |bytes| match Str.from_utf8(bytes) {
+    Ok(s) => s
+    Err(_) => ""
+}
+
+encode_json_safe : RocJson -> Str
+encode_json_safe = |val| match RocJson.encode(val) {
+    Ok(s) => s
+    Err(_) => "{}"
+}
+
+json_str_or : RocJson, Str, Str -> Str
+json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(s) => s
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_bool_or : RocJson, Str, Bool -> Bool
+json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_bool(v) {
+        Ok(b) => b
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_u64_or : RocJson, Str, U64 -> U64
+json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(s) => parse_u64_or(s, fallback)
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_array_or : RocJson, Str -> List(RocJson)
+json_array_or = |obj, key| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_array(v) {
+        Ok(items) => items
+        Err(_) => []
+    }
+    Err(_) => []
+}
+
+# --- Tests -----------------------------------------------------------------
+
+run : Model, List(Str) -> Model
+run = |model, lines| List.fold(lines, model, |acc, line| update(acc, 1, line))
+
+rolled : Model
+rolled = run(init(0), ["as p1", "roll salt-one-11", "as p2", "roll salt-two-22"])
+
+line_at : List(Str), U64 -> Str
+line_at = |lines, idx| List.get(lines, idx) ?? ""
+
+## The face of p1's first die, and how many dice on the table show it.
+first_face : U64
+first_face = List.first(seat_at(rolled, 0).dice) ?? 1
+
+first_count : U64
+first_count = face_count(rolled, first_face)
+
+## Plays whole rounds until one seat is left: every seat rolls, the seat on
+## turn bids one more six than the table holds (or exactly as many when all
+## dice show six), and the next seat calls.
+play_out : Model, U64 -> Model
+play_out = |model, fuel| {
+    if fuel == 0 or model.phase == "over" {
+        model
+    } else if model.phase == "roll" {
+        r = U64.to_str(model.round)
+        lines = List.fold(model.seats, [], |acc, s| if s.count > 0 and s.commit == "" { List.concat(acc, ["as ${s.name}", "roll salt-round-${r}"]) } else { acc })
+        play_out(run(model, lines), fuel - 1)
+    } else {
+        bidder = seat_at(model, model.turn)
+        caller = seat_at(model, next_alive(model, model.turn))
+        sixes = face_count(model, 6)
+        qty = if sixes < dice_in_play(model) { sixes + 1 } else { sixes }
+        play_out(run(model, ["as ${bidder.name}", "bid ${U64.to_str(qty)} 6", "as ${caller.name}", "liar"]), fuel - 1)
+    }
+}
+
+# SHA-256 matches the FIPS 180-2 vectors.
+expect sha256_hex(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+expect sha256_hex([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+expect List.len(sha256_bytes(Str.to_utf8("abc"))) == 32 and List.first(sha256_bytes(Str.to_utf8("abc"))) == Ok(186)
+
+# Rolling needs a valid salt, a seat, and happens once per round.
+expect run(init(0), ["roll short"]).last_msg == "ERROR: invalid_salt"
+expect run(init(0), ["roll has space"]).last_msg == "ERROR: invalid_salt"
+expect run(init(0), ["as spectator", "roll salt-one-11"]).last_msg == "ERROR: spectator_cannot_act"
+expect run(init(0), ["roll salt-one-11", "roll salt-one-12"]).last_msg == "ERROR: already_rolled"
+expect run(init(0), ["bid 1 1"]).last_msg == "ERROR: not_bidding"
+expect run(init(0), ["as p9"]).last_msg == "ERROR: invalid_viewer"
+
+# Each seat rolls five fair dice that follow from the seed and its salt, and
+# commits to them; bidding opens once every seat has committed.
+expect {
+    p1 = seat_at(rolled, 0)
+    p2 = seat_at(rolled, 1)
+    rolled.phase == "bid"
+    and rolled.turn == 0
+    and List.len(p1.dice) == 5
+    and List.all(List.concat(p1.dice, p2.dice), |d| d >= 1 and d <= 6)
+    and p1.dice == roll_dice(0, 1, "p1", "salt-one-11", 5)
+    and p1.commit == sha256_hex(Str.to_utf8("salt-one-11|1|${dice_text(p1.dice)}"))
+    and p2.commit == commitment("salt-two-22", 1, p2.dice)
+    and Str.ends_with(rolled.last_msg, " BID p1 opens")
+    and List.any(rolled.journal, |e| e == "p1 committed ${p1.commit}")
+}
+expect roll_dice(7, 1, "p1", "salt-one-11", 5) != roll_dice(0, 1, "p1", "salt-one-11", 5) or roll_dice(7, 2, "p1", "salt-one-11", 5) != roll_dice(0, 1, "p1", "salt-one-11", 5)
+expect List.len(roll_dice(0, 1, "p1", "salt-one-11", 40)) == 40
+
+# A seat sees its own dice and only counts for the others.
+expect {
+    own = "[${dice_text(seat_at(rolled, 0).dice)}]"
+    other = "[${dice_text(seat_at(rolled, 1).dice)}]"
+    Str.contains(line_at(projection(rolled, "p1"), 0), own)
+    and !(Str.contains(line_at(projection(rolled, "p1"), 1), "["))
+    and Str.contains(line_at(projection(rolled, "p2"), 1), other)
+    and List.all(projection(rolled, "spectator"), |l| !(Str.contains(l, "[")))
+    and line_at(projection(rolled, "spectator"), 0) == "p1: 5 dice committed ${short_commit(seat_at(rolled, 0).commit)}"
+}
+
+# Bids must come from the seat on turn and raise the last bid.
+expect run(rolled, ["as p2", "bid 1 1"]).last_msg == "ERROR: not_your_turn p1 to act"
+expect run(rolled, ["as p1", "bid 1 7"]).last_msg == "ERROR: face_must_be_1_to_6"
+expect run(rolled, ["as p1", "bid 11 2"]).last_msg == "ERROR: quantity_must_be_1_to_10"
+expect run(rolled, ["as p1", "liar"]).last_msg == "ERROR: no_bid_to_call"
+expect run(rolled, ["as p1", "bid 2 3", "as p2", "bid 2 3"]).last_msg == "ERROR: bid_must_raise 2x3"
+expect run(rolled, ["as p1", "bid 2 3", "as p2", "bid 1 6"]).last_msg == "ERROR: bid_must_raise 2x3"
+expect {
+    m = run(rolled, ["as p1", "bid 2 3", "as p2", "bid 2 4", "as p1", "bid 3 1"])
+    m.last_msg == "BID p1 3x1 NEXT p2" and m.bid.qty == 3 and m.turn == 1
+}
+
+# A bid that holds costs the caller a die, and the caller opens the next round.
+expect {
+    m = run(rolled, ["as p1", "bid ${U64.to_str(first_count)} ${U64.to_str(first_face)}", "as p2", "liar"])
+    m.phase == "roll"
+    and m.round == 2
+    and m.turn == 1
+    and seat_at(m, 0).count == 5
+    and seat_at(m, 1).count == 4
+    and List.all(m.seats, |s| List.is_empty(s.dice) and s.commit == "")
+    and List.any(m.journal, |e| e == "p1 reveals ${dice_text(seat_at(rolled, 0).dice)} salt=salt-one-11 ok")
+    and List.any(m.journal, |e| e == "p2 reveals ${dice_text(seat_at(rolled, 1).dice)} salt=salt-two-22 ok")
+}
+
+# A bid that fails costs the bidder a die.
+expect {
+    m = run(rolled, ["as p1", "bid ${U64.to_str(first_count + 1)} ${U64.to_str(first_face)}", "as p2", "call"])
+    first_count == 10 or (seat_at(m, 0).count == 4 and seat_at(m, 1).count == 5 and m.turn == 0)
+}
+
+# Dice changed after the commit show as a mismatch at the reveal.
+expect {
+    p2 = seat_at(rolled, 1)
+    swapped = List.map(p2.dice, |d| if d == 6 { 1 } else { d + 1 })
+    tampered = put_seat(rolled, 1, { ..p2, dice: swapped })
+    m = run(tampered, ["as p1", "bid 1 1", "as p2", "liar"])
+    List.any(m.journal, |e| Str.starts_with(e, "p2 reveals") and Str.ends_with(e, " mismatch"))
+}
+
+# A full game ends with one seat holding dice.
+expect {
+    m = play_out(rolled, 60)
+    alive = List.keep_if(m.seats, |s| s.count > 0)
+    m.phase == "over"
+    and List.len(alive) == 1
+    and m.winner != ""
+    and List.any(m.journal, |e| e == "${m.winner} wins")
+    and List.any(m.journal, |e| Str.ends_with(e, " is out"))
+    and run(m, ["bid 1 1"]).last_msg == "ERROR: not_bidding"
+}
+
+# Three seats: the table grows, and out seats are skipped.
+expect {
+    m = play_out(run(init(3), ["seats 3"]), 120)
+    List.len(m.seats) == 3 and m.phase == "over" and List.count_if(m.seats, |s| s.count > 0) == 1
+}
+expect run(init(0), ["seats 7"]).last_msg == "ERROR: seats_must_be_2_to_6"
+expect run(rolled, ["seats 3"]).last_msg == "ERROR: seats_fixed_once_rolling_starts"
+expect run(init(0), ["seats 4", "as p4"]).last_msg == "VIEWER p4"
+
+# Records carry commitments and counts, never unrevealed dice.
+expect {
+    rec = records(rolled)
+    !(Str.contains(rec, dice_text(seat_at(rolled, 0).dice))) and Str.contains(rec, seat_at(rolled, 0).commit) and !(Str.contains(rec, "salt-one-11"))
+}
+
+# A snapshot restores the same game, and junk restores a fresh one.
+expect {
+    m = run(rolled, ["as p1", "bid 2 3"])
+    back = restore(snapshot(m))
+    back == m and stdio_view(back) == stdio_view(m)
+}
+expect restore("not json") == init(0)
+expect restore("{\"v\":\"LDICE1\",\"seats\":[{\"name\":\"p1\",\"count\":9}]}") == init(0)
+
+# Text from a snapshot never carries terminal escapes into views.
+expect {
+    raw = snapshot({ ..rolled, last_msg: "hi \u(001b)[31mthere", journal: ["x \u(001b)[2J"] })
+    !(Line.has_escape(stdio_view(restore(raw))))
+}
+
+# Reset keeps the seat count and the viewer.
+expect {
+    m = run(rolled, ["as p2", "reset"])
+    m.phase == "roll" and m.viewer == "p2" and List.len(m.seats) == 2 and m.last_msg == "RESET liars-dice"
+}
