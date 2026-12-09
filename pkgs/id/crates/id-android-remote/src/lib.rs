@@ -3,6 +3,9 @@
 //! The bridge speaks the existing `/id-world/1` shell session protocol and
 //! stays a client: it never starts a world host or listener.
 
+/// Native Android input conversion and bounded session queue.
+pub mod android_input;
+
 use std::{net::SocketAddr, time::Duration};
 
 use anyhow::{Context, Result, bail};
@@ -137,6 +140,57 @@ pub struct RemoteView {
     pub data: String,
     /// Optional versioned screen or presentation surface from the host.
     pub surface: Option<Value>,
+}
+
+/// A host refusal of one input, not a failure of the session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteInputRefusal {
+    /// The refused event, as named by the shared shell contract.
+    pub event: String,
+    /// The host's named refusal reason.
+    pub reason: String,
+}
+
+impl std::fmt::Display for RemoteInputRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} refused: {}", self.event, self.reason)
+    }
+}
+
+/// A contract-validated update the Android shell can display.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteSessionUpdate {
+    /// A new host view.
+    View(RemoteView),
+    /// One input was refused; the session remains usable.
+    InputRefused(RemoteInputRefusal),
+}
+
+/// Parse a server frame into a displayable session update.
+///
+/// # Errors
+///
+/// Returns the same contract and session errors as [`parse_view_frame`].
+pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>> {
+    let contract = ShellContract::embedded().map_err(anyhow::Error::msg)?;
+    let kind = contract
+        .check_server_frame(frame)
+        .map_err(anyhow::Error::msg)?;
+    if kind == "input_refused" {
+        return Ok(Some(RemoteSessionUpdate::InputRefused(
+            RemoteInputRefusal {
+                event: frame["event"]
+                    .as_str()
+                    .context("host refusal has no event")?
+                    .to_owned(),
+                reason: frame["reason"]
+                    .as_str()
+                    .context("host refusal has no reason")?
+                    .to_owned(),
+            },
+        )));
+    }
+    Ok(parse_view_frame(frame)?.map(RemoteSessionUpdate::View))
 }
 
 /// The value a recorded join frame carries in place of the real join
@@ -295,17 +349,32 @@ impl RemoteWorldSession {
         Ok(refusals)
     }
 
-    /// Wait for the host's next view frame and decode it.
-    pub async fn next_view(&mut self) -> Result<RemoteView> {
+    /// Wait for the host's next view or explicit input refusal.
+    ///
+    /// Refusals are nonfatal and leave the session available for later
+    /// updates. Unknown and malformed frames retain contract validation.
+    pub async fn next_update(&mut self) -> Result<RemoteSessionUpdate> {
         loop {
             let frame = self
                 .client
                 .recv_json()
                 .await
                 .context("receive world-session frame")?
-                .context("world host closed before sending a view")?;
+                .context("world host closed before sending an update")?;
             self.record("server", &frame);
-            if let Some(view) = parse_view_frame(&frame)? {
+            if let Some(update) = parse_session_update(&frame)? {
+                return Ok(update);
+            }
+        }
+    }
+
+    /// Wait for the host's next view frame and decode it.
+    ///
+    /// Host input refusals are ignored for compatibility with existing
+    /// view-only callers; Android shells should use [`Self::next_update`].
+    pub async fn next_view(&mut self) -> Result<RemoteView> {
+        loop {
+            if let RemoteSessionUpdate::View(view) = self.next_update().await? {
                 return Ok(view);
             }
         }
@@ -472,6 +541,44 @@ mod tests {
         ActiveModule, RemoteView, TAP_CLICK_THRESHOLD_MS, check_client_frame, parse_endpoint_addr,
         parse_view_frame, tap_pointer_frames,
     };
+
+    #[test]
+    fn host_input_refusal_is_a_nonfatal_update_before_the_next_view() {
+        // Oracle: shell-contract.v1.json input_refused + Android design
+        // §4/§10.5: a refusal names the event/reason, never disappears.
+        let refused = json!({
+            "type": "input_refused", "event": "secondary_press",
+            "environment": "android", "reason": "no_secondary_button",
+        });
+        let view = json!({
+            "type": "view", "sequence": 7, "view_revision": 1,
+            "data": "still connected",
+        });
+        let updates = [&refused, &view]
+            .map(|frame| super::parse_session_update(frame).expect("contract-valid update"));
+        assert_eq!(
+            updates[0],
+            Some(super::RemoteSessionUpdate::InputRefused(
+                super::RemoteInputRefusal {
+                    event: "secondary_press".to_owned(),
+                    reason: "no_secondary_button".to_owned(),
+                }
+            ))
+        );
+        assert!(
+            matches!(&updates[1], Some(super::RemoteSessionUpdate::View(view))
+            if view.data == "still connected")
+        );
+        // View-only callers retain their old behavior; malformed and
+        // unknown server frames remain contract errors.
+        assert_eq!(parse_view_frame(&refused).unwrap(), None);
+        let malformed = json!({
+            "type": "input_refused", "event": "secondary_press",
+            "reason": "not_a_contract_reason",
+        });
+        assert!(super::parse_session_update(&malformed).is_err());
+        assert!(super::parse_session_update(&json!({"type": "future_frame"})).is_err());
+    }
 
     #[test]
     fn active_module_names_the_release_only_for_a_signed_bundle() {
