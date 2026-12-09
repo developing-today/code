@@ -100,28 +100,28 @@ use id::admission::FileOperationLedger;
 fn file_operation_ledger_preserves_multi_tenant_commits_across_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let ldir = tmp.path().join("ledger");
-    let ea = carrier("alice", 11, TENANT_A, b"ta".to_vec());
-    let eb = carrier("alice", 11, "tenant-b", b"tb".to_vec());
+    let ea = signed_env("alice", &key(11), TENANT_A, b"ta".to_vec());
+    let eb = signed_env("alice", &key(11), "tenant-b", b"tb".to_vec());
 
     {
         let p = AdmissionPipeline::new(
-            gate(),
-            Arc::new(AllowReauth),
+            gate_alice(),
+            FlexReauth::new(1),
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(MemoryOutboxJournal::new()),
         );
-        let _ = p.admit(op("st-mt-a"), &ea, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
-        let _ = p.admit(op("st-mt-b"), &eb, &ctx("alice", "tenant-b"), |_| Ok::<_, String>(())).unwrap();
+        let _ = p.run(op("st-mt-a"), &ea, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+        let _ = p.run(op("st-mt-b"), &eb, &ctx("alice", "tenant-b"), |_| Ok(())).unwrap();
     }
 
     let p2 = AdmissionPipeline::new(
-        gate(),
-        Arc::new(AllowReauth),
+        gate_alice(),
+        FlexReauth::new(1),
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    let ra = p2.admit(op("st-mt-a"), &ea, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
-    let rb = p2.admit(op("st-mt-b"), &eb, &ctx("alice", "tenant-b"), |_| Ok::<_, String>(())).unwrap();
-    assert!(!ra.is_fresh_commit());
-    assert!(!rb.is_fresh_commit());
+    let ra = p2.run(op("st-mt-a"), &ea, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let rb = p2.run(op("st-mt-b"), &eb, &ctx("alice", "tenant-b"), |_| Ok(())).unwrap();
+    assert!(matches!(ra, PipelineOutcome::AlreadyCommitted { .. }));
+    assert!(matches!(rb, PipelineOutcome::AlreadyCommitted { .. }));
 }
