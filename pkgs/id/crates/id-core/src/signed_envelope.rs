@@ -621,19 +621,55 @@ impl Envelope {
         )?))
     }
 
+    /// Verifies the envelope suite, payload length, and payload content digest
+    /// without running Ed25519 signature verification.
+    ///
+    /// Used by batch verifiers ([`crate::graph::journal_batch`]) so metadata
+    /// and payload framing checks are never duplicated.
+    ///
+    /// # Errors
+    ///
+    /// [`EnvelopeError`] on unsupported suite, payload length mismatch, or
+    /// payload digest mismatch.
+    pub fn verify_metadata_and_payload(
+        &self,
+        dispatch: &ProfileDispatch,
+    ) -> Result<(), EnvelopeError> {
+        check_suite(&self.body)?;
+        check_payload(&self.body, &self.payload, dispatch)
+    }
+
+    /// Returns the exact domain-separated canonical signature preimage bytes
+    /// verified against [`Body::key`].
+    ///
+    /// # Errors
+    ///
+    /// [`EnvelopeError`] if canonical CBOR encoding of the body fails.
+    pub fn signature_preimage_bytes(&self) -> Result<Vec<u8>, EnvelopeError> {
+        signature_preimage(&self.body)
+    }
+
     /// Verifies the payload against the body's payload ID and length,
-    /// and the signature against the body's key.
+    /// rejects non-canonical, weak (small-order), or non-torsion-free Ed25519
+    /// public keys, and strictly verifies the signature against the body's key.
     ///
     /// # Errors
     ///
     /// [`EnvelopeError`], classed by [`EnvelopeError::class`].
     pub fn verify(&self, dispatch: &ProfileDispatch) -> Result<(), EnvelopeError> {
-        check_suite(&self.body)?;
-        check_payload(&self.body, &self.payload, dispatch)?;
+        self.verify_metadata_and_payload(dispatch)?;
         let key =
             VerifyingKey::from_bytes(&self.body.key).map_err(|_error| EnvelopeError::BadKey)?;
+        let a_point = key.to_edwards();
+        if a_point.compress().to_bytes() != self.body.key
+            || key.is_weak()
+            || a_point.is_small_order()
+            || !a_point.is_torsion_free()
+        {
+            return Err(EnvelopeError::BadKey);
+        }
         key.verify_strict(
-            &signature_preimage(&self.body)?,
+            &self.signature_preimage_bytes()?,
             &Signature::from_bytes(&self.signature),
         )
         .map_err(|_error| EnvelopeError::BadSignature)
