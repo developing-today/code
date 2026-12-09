@@ -328,21 +328,35 @@ fn live_forecast_snapshot_is_searchable_replayable_and_retry_safe() {
     conn.execute_batch("DROP TRIGGER fail_chunk")
         .expect("remove failure trigger");
 
-    let first = run_once_with_staging(&state_dir, &request("live-run-1", &items), &items, &conn, UNIT)
-        .expect("successful live cycle");
+    let first = run_once_with_staging(
+        &state_dir,
+        &request("live-run-1", &items),
+        &items,
+        &conn,
+        UNIT,
+    )
+    .expect("successful live cycle");
     assert_eq!(first.report.as_ref().unwrap().items_accepted, 17);
     let after_first = load_state(&state_dir).unwrap();
     let staged_after_first = staged_counts(&conn);
     assert_eq!(staged_after_first.0, 17);
     assert!(staged_after_first.1 >= 17);
 
-    let replay = run_once_with_staging(&state_dir, &request("live-run-2", &items), &items, &conn, UNIT)
-        .expect("idempotent live replay");
+    let replay = run_once_with_staging(
+        &state_dir,
+        &request("live-run-2", &items),
+        &items,
+        &conn,
+        UNIT,
+    )
+    .expect("idempotent live replay");
     assert_eq!(replay.report.as_ref().unwrap().items_accepted, 0);
     assert!(
-        replay.records.iter().filter(|record| {
-            record.reason_code.as_deref() == Some("duplicate-content")
-        }).count()
+        replay
+            .records
+            .iter()
+            .filter(|record| { record.reason_code.as_deref() == Some("duplicate-content") })
+            .count()
             == 17,
         "every live contract replays as duplicate-content"
     );
