@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run the --check fixture tests (stubbed bws/sops, no credentials)
         run: bash lib/bws-to-sops-check.test.sh
       - name: Run the drift-issue finder tests (stubbed gh, no credentials)
@@ -61,7 +61,7 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run the names-only freshness check
         id: check
         env:

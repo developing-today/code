@@ -106,14 +106,24 @@ Implements the fleet architecture spec v0.3
   (`convert --from jwk --to pem|der`) rewrites it as SubjectPublicKeyInfo;
   `verify --in <key.jwk> --algorithm <id> --key <key.pk8>` proves the
   JWK matches the canonical DER key material.
+- `fleet cert publish plan|verify` — read-only publication planning and mirror
+  verification. `publish apply --bundle <dir> --staging-dir <dir>` writes only
+  public artifacts to an explicit local staging mirror.
+  `publish status --bundle <dir> --staging-dir <dir> [--json]` checks that mirror
+  against the source bundle's SHA-256 manifest and size index, without writes
+  (including when staging is absent). Status exits 0 when in sync, 1 for drift
+  or operational failure, and 2 for usage errors. Both flags are required exactly
+  once; positionals, live targets and output-file flags are refused before I/O.
+  JSON uses the existing verification report (`bundle`, `published_dir`, `valid`,
+  `checks`); it is a local observation, not a publication receipt.
 - Text and `--json` output; fleet exit-code contract (0/2/1).
 
 Not yet built (tracked as child issues under #9157): `revoke`/`crl`,
 `dns`, `key` escrow/restore and private export,
 profile validate/scaffold, algorithm benchmark/doctor,
 `batch`, bundle pack/unpack/diff/migrate,
-publish apply/status (production-gated; slice 1 ships plan +
-verify read-only).
+live publication/status (production-gated; local plan, apply, status and
+verify are built).
 
 ## Design decisions worth knowing
 

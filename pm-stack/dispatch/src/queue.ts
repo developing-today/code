@@ -16,7 +16,7 @@
 //   noteTask   -> POST /checkpoint {task_id, worker, stage, progress}
 //                 (progress merge — the broker-era task note; there is
 //                 no last_error column write anymore)
-//   cancelTask -> POST /cancel     {task_id, worker, reason}
+//   cancelTask -> POST /cancel     {task_id, worker, reason, resolution, substatus}
 //   assignLane -> POST /lane       {task_id, worker}
 import type { Packet } from "./packet.ts";
 import { REPO_QUEUES } from "./config.ts";
@@ -387,7 +387,16 @@ export class QueueClient {
   }
 
   async cancelTask(id: number, reason: string, worker = "dispatch"): Promise<void> {
-    await this.call("/cancel", { task_id: id, worker, reason });
+    // A failed dispatch closes its generated tracking issue as not planned,
+    // so the queue attempt is rejected as an agent decision too. The broker
+    // requires a structured terminal resolution for every cancellation.
+    await this.call("/cancel", {
+      task_id: id,
+      worker,
+      reason,
+      resolution: "wontfix",
+      substatus: "decided_by_agent",
+    });
   }
 
   /** Record the execution-lane assignment for a claimed task (the
