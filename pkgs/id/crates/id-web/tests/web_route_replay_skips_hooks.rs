@@ -94,9 +94,9 @@ struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "cnt" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
-        Ok(PrepareDecision::Accept { annotations: Vec::new(), follow_ups: Vec::new() })
+        PrepareDecision::Proceed
     }
 }
 
