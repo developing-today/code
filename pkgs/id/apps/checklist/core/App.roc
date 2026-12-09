@@ -786,12 +786,13 @@ digits = |bytes, start, count| {
     }
 }
 
+## Up to 19 digits, so ranks near 2^40 survive a snapshot.
 parse_u64_or : Str, U64 -> U64
 parse_u64_or = |text, fallback| {
     bytes = Str.to_utf8(text)
     len = List.len(bytes)
     parsed = digits(bytes, 0, len)
-    if len == 0 or len > 12 or !parsed.ok { fallback } else { parsed.value }
+    if len == 0 or len > 19 or !parsed.ok { fallback } else { parsed.value }
 }
 
 max_u64 : U64, U64 -> U64
