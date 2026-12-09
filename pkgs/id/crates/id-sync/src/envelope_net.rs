@@ -629,6 +629,44 @@ mod tests {
         }
     }
 
+    #[derive(Debug)]
+    struct TraceEnvelopeBoundary(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+    impl EnvelopeBoundaryGate for TraceEnvelopeBoundary {
+        fn check_envelope(&self, _: &str, _: Option<&str>) -> FrameworkOutcome {
+            self.0.lock().unwrap().push("boundary");
+            FrameworkOutcome::Allow
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    struct TraceHost(Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+    impl SessionHost for TraceHost {
+        async fn receive_envelope(
+            &self,
+            _envelope: Envelope,
+        ) -> anyhow::Result<Availability<Option<EnvelopeReceived>>> {
+            self.0.lock().unwrap().push("host");
+            Ok(Availability::Available(Some(EnvelopeReceived::Applied)))
+        }
+
+        async fn receive_artifact(
+            &self,
+            _artifact: crate::artifact::SignedArtifact,
+        ) -> anyhow::Result<Availability<Option<crate::artifact::Stored>>> {
+            panic!("artifact receive is outside this envelope test")
+        }
+
+        async fn read_artifacts(
+            &self,
+            _account: String,
+            _after: u64,
+        ) -> anyhow::Result<Availability<Vec<crate::artifact::SignedArtifact>>> {
+            panic!("artifact reads are outside this envelope test")
+        }
+    }
+
     #[derive(Clone, Debug)]
     struct CountingHost(Arc<AtomicUsize>);
 
@@ -689,5 +727,32 @@ mod tests {
 
         assert!(matches!(reply, Reply::Refused { .. }));
         assert_eq!(checks.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn signed_envelope_admission_checks_signature_and_boundary_before_host_commit() {
+        // Oracle: invalid signatures never reach policy or the host; a valid
+        // carrier runs the shared boundary check before the commit callback.
+        let trace = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let host = TraceHost(Arc::clone(&trace));
+        let mut invalid = test_envelope();
+        invalid.signature = "invalid-signature".to_owned();
+        let invalid_reply = receive_with_boundary_gate(
+            &host,
+            Some(&TraceEnvelopeBoundary(Arc::clone(&trace))),
+            &serde_json::to_vec(&invalid).unwrap(),
+        )
+        .await;
+        assert!(matches!(invalid_reply, Reply::Refused { .. }));
+        assert!(trace.lock().unwrap().is_empty());
+
+        let valid_reply = receive_with_boundary_gate(
+            &host,
+            Some(&TraceEnvelopeBoundary(Arc::clone(&trace))),
+            &serde_json::to_vec(&test_envelope()).unwrap(),
+        )
+        .await;
+        assert!(matches!(valid_reply, Reply::Applied));
+        assert_eq!(trace.lock().unwrap().as_slice(), &["boundary", "host"]);
     }
 }

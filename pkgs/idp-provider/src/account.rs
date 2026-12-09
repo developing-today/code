@@ -1,7 +1,8 @@
-//! The pending-claim approval surface (#13972 §4, #16655):
-//! `GET /account/pending`, `POST /account/pending/approve`,
-//! `POST /account/pending/reject` — and, below, the passkey
-//! binding + attachment surface (#17188, slice 2 of #13973)
+//! The account session surface: linked-door status and retained
+//! identity history (`GET /account/links`, #13415), pending-claim
+//! approval (`GET /account/pending`, `POST /account/pending/approve`,
+//! `POST /account/pending/reject`, #13972 §4/#16655), and, below, the
+//! passkey binding + attachment surface (#17188, slice 2 of #13973)
 //! under `/account/passkeys`, on the same session discipline.
 //!
 //! Every act here requires an account session (see `session.rs`):
@@ -144,6 +145,64 @@ pub async fn pending_list(State(st): State<crate::AppState>, headers: HeaderMap)
             "subject": r.subject,
             "claimed_via": r.claimed_via,
             "claimed_at": r.claimed_at,
+        })).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+/// `GET /account/links` (#13415): the session's account lists every
+/// identity row it has ever had — active doors, pending claims, and
+/// the retained unlinked history — with each row's status and link
+/// timestamps. Same discipline as `/account/pending`: a missing
+/// session is a 401 denial (audited), and the read is rate-limited
+/// per account before any store work.
+pub async fn links_list(State(st): State<crate::AppState>, headers: HeaderMap) -> Response {
+    let flow = match flow_or_503(&st) {
+        Ok(f) => f,
+        Err(resp) => return resp,
+    };
+    let session = match require_session(flow, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = rate_limit(flow, &session) {
+        return resp;
+    }
+    let links = match flow.identities.links_for_account(&session.account_id) {
+        Ok(rows) => rows,
+        Err(_) => {
+            return err_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "identity store unavailable",
+            );
+        }
+    };
+    if flow
+        .audit
+        .record(
+            "account",
+            "allowed",
+            "links_listed",
+            "",
+            &session.identity_key,
+        )
+        .is_err()
+    {
+        return err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "audit write failed",
+        );
+    }
+    Json(serde_json::json!({
+        "account_id": session.account_id,
+        "links": links.iter().map(|r| serde_json::json!({
+            "provider": r.provider,
+            "subject": r.subject,
+            "status": r.status,
+            "linked_at": r.linked_at,
+            "unlinked_at": r.unlinked_at,
         })).collect::<Vec<_>>(),
     }))
     .into_response()
