@@ -190,5 +190,5 @@ fn middle_outbox_hook_failure_leaves_only_middle_pending() {
         SyncAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected fresh commit"),
     }
     assert_eq!(*delivered.lock().unwrap(), vec!["h1", "h3"]);
-    assert!(store.has(&event.id));
+    assert!(store.event_applied(&event.id).unwrap());
 }
