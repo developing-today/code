@@ -93,11 +93,10 @@ impl PrepareHook for NsPrepare {
     fn namespace(&self) -> &str {
         &self.ns
     }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new(&self.ns, &self.key, self.val.clone()).unwrap()],
-            follow_ups: Vec::new(),
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![
+            Annotation::new(&self.ns, &self.key, self.val.clone()).unwrap(),
+        ])
     }
 }
 
@@ -125,7 +124,7 @@ fn multi_namespace_annotations_persist_in_ledger_and_replay() {
 
     let env = signed_env("alice", &key(31), b"multi-ns".to_vec());
     let _ = pipeline.run(op("store-mns-1"), &env, &ctx("alice"), |_| Ok(())).unwrap();
-    let rec = ledger.get(&op("store-mns-1")).unwrap().unwrap();
+    let rec = ledger.entry(&op("store-mns-1")).expect("ledger entry");
     assert_eq!(rec.annotations.len(), 2);
     assert_eq!(rec.annotations[0].namespace(), "auth");
     assert_eq!(rec.annotations[1].namespace(), "quota");
