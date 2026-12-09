@@ -92,11 +92,12 @@ export function detectNoSubscription(quota, banner) {
 export const NO_SUBSCRIPTION_DETAIL =
   "no active Muse Code subscription on this team: subscription-quota is empty and the billing banner offers a subscription";
 
-/** Parse a subscription-quota payload into export windows. Invalid shared
- * fields fail closed; a malformed reset drops only its own window so one
- * provider window cannot poison a healthy sibling (#2490). A not-yet-started
- * window (used = 0) whose reset is null or omitted remains valid with
- * resetAt: null (#1301). */
+/** Parse a subscription-quota payload into export windows. Every per-window
+ * field is validated inside that window's builder, so one malformed used,
+ * limit, reset, or duration value costs only the window it names and never a
+ * healthy sibling (#2490) — the export fails closed only when no window
+ * survives. A not-yet-started window (used = 0) whose reset is null or
+ * omitted remains valid with resetAt: null (#1301). */
 export function parseSubscriptionQuota(payload) {
   const q = payload?.subscription_quota;
   if (!q || typeof q !== "object") {
@@ -119,12 +120,6 @@ export function parseSubscriptionQuota(payload) {
   const weeklyUsed = num(q.weekly_weighted_used);
   const weeklyLimit = num(q.weekly_weighted_limit);
   const durationSecs = num(q.window_duration_secs);
-  const fields = { windowUsed, windowLimit, weeklyUsed, weeklyLimit };
-  for (const [k, v] of Object.entries(fields)) {
-    if (!Number.isFinite(v) || v < 0) {
-      throw new ExportError("unparseable", 6, `subscription-quota: field ${k} not a finite number`);
-    }
-  }
   const epochSecondsField = (v, label) => {
     if (!Number.isFinite(v) || v < 0) {
       throw new ExportError("unparseable", 6, `subscription-quota: field ${label} not a finite number`);
@@ -160,13 +155,29 @@ export function parseSubscriptionQuota(payload) {
     }
     return epochSecondsField(num(raw), label);
   };
-  if (windowLimit === 0 || weeklyLimit === 0) {
-    throw new ExportError("unparseable", 6, "subscription-quota: zero limit");
-  }
-  if (!Number.isFinite(durationSecs) || durationSecs <= 0) {
-    throw new ExportError("unparseable", 6, "subscription-quota: field window_duration_secs not a finite positive number");
-  }
-  const shortName = durationSecs === 18_000 ? "5h" : durationSecs === 3_600 ? "1h" : `window-${durationSecs}s`;
+  // Everything a window needs to be a measurement is validated (and
+  // thrown) inside its own builder, so a malformed field costs that
+  // window alone and never a healthy sibling (#2490). Only when no
+  // window survives does the export fail closed.
+  const buildWindow = ({ name, used, limit, rawReset, usedLabel, limitLabel, resetLabel }) => {
+    for (const [value, label] of [
+      [used, usedLabel],
+      [limit, limitLabel],
+    ]) {
+      if (!Number.isFinite(value) || value < 0) {
+        throw new ExportError("unparseable", 6, `subscription-quota: field ${label} not a finite number`);
+      }
+    }
+    if (limit === 0) {
+      throw new ExportError(
+        "unparseable",
+        6,
+        name === "weekly" ? "subscription-quota: zero weekly limit" : "subscription-quota: zero limit",
+      );
+    }
+    const reset = resetField(rawReset, used, resetLabel);
+    return { name, usedPct: round2((used / limit) * 100), resetAt: reset === null ? null : iso(reset) };
+  };
   const iso = (epochSecs) => new Date(epochSecs * 1000).toISOString();
   // as_of is console metadata, not a measurement: an absent or
   // empty value means "the console didn't say when" and stays null,
@@ -177,22 +188,51 @@ export function parseSubscriptionQuota(payload) {
   if (!(asOfRaw === null || asOfRaw === undefined || (typeof asOfRaw === "string" && asOfRaw.trim() === ""))) {
     consoleAsOf = iso(epochSecondsField(num(asOfRaw), "as_of"));
   }
-  // A malformed reset invalidates only its own window. Keep the healthy
-  // sibling window (and the rest of the export) instead of failing the
-  // entire pool; if neither window can be trusted, preserve the existing
-  // fail-closed behavior.
+  const durationValid = Number.isFinite(durationSecs) && durationSecs > 0;
+  const shortName = !durationValid
+    ? null
+    : durationSecs === 18_000
+      ? "5h"
+      : durationSecs === 3_600
+        ? "1h"
+        : `window-${durationSecs}s`;
   const windows = [];
   const windowErrors = [];
-  for (const [name, used, limit, rawReset, label] of [
-    [shortName, windowUsed, windowLimit, q.window_resets_at, "windowReset"],
-    ["weekly", weeklyUsed, weeklyLimit, q.weekly_resets_at, "weeklyReset"],
-  ]) {
+  if (!durationValid) {
+    windowErrors.push(
+      new ExportError("unparseable", 6, "subscription-quota: field window_duration_secs not a finite positive number"),
+    );
+  } else {
     try {
-      const reset = resetField(rawReset, used, label);
-      windows.push({ name, usedPct: round2((used / limit) * 100), resetAt: reset === null ? null : iso(reset) });
+      windows.push(
+        buildWindow({
+          name: shortName,
+          used: windowUsed,
+          limit: windowLimit,
+          rawReset: q.window_resets_at,
+          usedLabel: "windowUsed",
+          limitLabel: "windowLimit",
+          resetLabel: "windowReset",
+        }),
+      );
     } catch (error) {
       windowErrors.push(error);
     }
+  }
+  try {
+    windows.push(
+      buildWindow({
+        name: "weekly",
+        used: weeklyUsed,
+        limit: weeklyLimit,
+        rawReset: q.weekly_resets_at,
+        usedLabel: "weeklyUsed",
+        limitLabel: "weeklyLimit",
+        resetLabel: "weeklyReset",
+      }),
+    );
+  } catch (error) {
+    windowErrors.push(error);
   }
   if (windows.length === 0) throw windowErrors[0];
   return {

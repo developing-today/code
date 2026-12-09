@@ -158,7 +158,7 @@ pub fn split_by_boundaries(source: &str, segments: &[ClassificationSegment]) -> 
             BoundaryChunk {
                 start,
                 end,
-                sensitivity: Sensitivity::SecretBearing,
+                sensitivity: Sensitivity::Sensitive,
                 uncertain: true,
             }
         } else if covering.len() == 1 && covering[0].certain {
@@ -175,7 +175,7 @@ pub fn split_by_boundaries(source: &str, segments: &[ClassificationSegment]) -> 
             BoundaryChunk {
                 start,
                 end,
-                sensitivity: Sensitivity::SecretBearing,
+                sensitivity: Sensitivity::Sensitive,
                 uncertain: true,
             }
         };
@@ -245,16 +245,16 @@ mod tests {
         let deploy = "Deploy: roll out the new queue worker tonight.\n";
         let source = format!("{trip}{deploy}");
         let segments = [
-            ClassificationSegment::certain(0, trip.len(), Sensitivity::Personal),
-            ClassificationSegment::certain(trip.len(), source.len(), Sensitivity::Shareable),
+            ClassificationSegment::certain(0, trip.len(), Sensitivity::Internal),
+            ClassificationSegment::certain(trip.len(), source.len(), Sensitivity::Public),
         ];
         let chunks = split_by_boundaries(&source, &segments);
         assert_eq!(chunks.len(), 2, "one chunk per turn: {chunks:?}");
         assert_eq!(chunks[0].text(&source), trip);
-        assert_eq!(chunks[0].sensitivity, Sensitivity::Personal);
+        assert_eq!(chunks[0].sensitivity, Sensitivity::Internal);
         assert!(!chunks[0].uncertain);
         assert_eq!(chunks[1].text(&source), deploy);
-        assert_eq!(chunks[1].sensitivity, Sensitivity::Shareable);
+        assert_eq!(chunks[1].sensitivity, Sensitivity::Public);
         assert!(!chunks[1].uncertain);
         // No chunk carries text from the other turn.
         assert!(!chunks[0].text(&source).contains("Deploy"));
@@ -273,16 +273,16 @@ mod tests {
         let secret_start = before.len();
         let secret_end = secret_start + secret.len();
         let segments = [
-            ClassificationSegment::certain(0, secret_start, Sensitivity::Shareable),
-            ClassificationSegment::certain(secret_start, secret_end, Sensitivity::SecretBearing),
-            ClassificationSegment::certain(secret_end, source.len(), Sensitivity::Shareable),
+            ClassificationSegment::certain(0, secret_start, Sensitivity::Public),
+            ClassificationSegment::certain(secret_start, secret_end, Sensitivity::Sensitive),
+            ClassificationSegment::certain(secret_end, source.len(), Sensitivity::Public),
         ];
         let chunks = split_by_boundaries(&source, &segments);
         assert_eq!(chunks.len(), 3, "before/secret/after: {chunks:?}");
         assert_eq!(chunks[1].text(&source), secret);
-        assert_eq!(chunks[1].sensitivity, Sensitivity::SecretBearing);
-        assert_eq!(chunks[0].sensitivity, Sensitivity::Shareable);
-        assert_eq!(chunks[2].sensitivity, Sensitivity::Shareable);
+        assert_eq!(chunks[1].sensitivity, Sensitivity::Sensitive);
+        assert_eq!(chunks[0].sensitivity, Sensitivity::Public);
+        assert_eq!(chunks[2].sensitivity, Sensitivity::Public);
         // Overlap must not copy the secret into a neighbour.
         assert!(!chunks[0].text(&source).contains("AKIAIOSFODNN7EXAMPLE"));
         assert!(!chunks[2].text(&source).contains("AKIAIOSFODNN7EXAMPLE"));
@@ -299,8 +299,8 @@ mod tests {
         // records, each its own chunk at its exact offsets.
         let code = "fn alpha() {}\nfn beta() {}\n";
         let segments = [
-            ClassificationSegment::certain(0, 14, Sensitivity::Shareable),
-            ClassificationSegment::certain(14, code.len(), Sensitivity::Personal),
+            ClassificationSegment::certain(0, 14, Sensitivity::Public),
+            ClassificationSegment::certain(14, code.len(), Sensitivity::Internal),
         ];
         let chunks = split_by_boundaries(code, &segments);
         assert_eq!(
@@ -309,13 +309,13 @@ mod tests {
                 BoundaryChunk {
                     start: 0,
                     end: 14,
-                    sensitivity: Sensitivity::Shareable,
+                    sensitivity: Sensitivity::Public,
                     uncertain: false,
                 },
                 BoundaryChunk {
                     start: 14,
                     end: code.len(),
-                    sensitivity: Sensitivity::Personal,
+                    sensitivity: Sensitivity::Internal,
                     uncertain: false,
                 },
             ]
@@ -324,47 +324,47 @@ mod tests {
         let logs = "2026-11-22T09:00:00Z INFO started\n2026-11-22T09:01:00Z ERROR boom\n";
         let first_len = "2026-11-22T09:00:00Z INFO started\n".len();
         let segments = [
-            ClassificationSegment::certain(0, first_len, Sensitivity::Shareable),
-            ClassificationSegment::certain(first_len, logs.len(), Sensitivity::LocalOnly),
+            ClassificationSegment::certain(0, first_len, Sensitivity::Public),
+            ClassificationSegment::certain(first_len, logs.len(), Sensitivity::Private),
         ];
         let chunks = split_by_boundaries(logs, &segments);
         assert_eq!(chunks.len(), 2);
         assert_eq!(chunks[0].text(logs), "2026-11-22T09:00:00Z INFO started\n");
         assert_eq!(chunks[1].text(logs), "2026-11-22T09:01:00Z ERROR boom\n");
-        assert_eq!(chunks[1].sensitivity, Sensitivity::LocalOnly);
+        assert_eq!(chunks[1].sensitivity, Sensitivity::Private);
     }
 
     #[test]
     fn uncertain_boundary_raises_only_the_affected_chunk() {
         let source = "aaaaBBBBcccc";
         let segments = [
-            ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-            ClassificationSegment::uncertain(4, 8, Sensitivity::Personal),
-            ClassificationSegment::certain(8, 12, Sensitivity::Shareable),
+            ClassificationSegment::certain(0, 4, Sensitivity::Public),
+            ClassificationSegment::uncertain(4, 8, Sensitivity::Internal),
+            ClassificationSegment::certain(8, 12, Sensitivity::Public),
         ];
         let chunks = split_by_boundaries(source, &segments);
         assert_eq!(chunks.len(), 3);
-        assert_eq!(chunks[0].sensitivity, Sensitivity::Shareable);
+        assert_eq!(chunks[0].sensitivity, Sensitivity::Public);
         assert!(!chunks[0].uncertain);
         // Uncertain material stays secret-bearing and is not joined
         // to a less restricted segment.
-        assert_eq!(chunks[1].sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(chunks[1].sensitivity, Sensitivity::Sensitive);
         assert!(chunks[1].uncertain);
-        assert_eq!(chunks[2].sensitivity, Sensitivity::Shareable);
+        assert_eq!(chunks[2].sensitivity, Sensitivity::Public);
 
         // Revising the uncertain segment changes only its chunk: the
         // neighbours keep their exact byte ranges and text, so their
         // classifications and vectors stay valid (design §3).
         let revised = [
-            ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-            ClassificationSegment::certain(4, 8, Sensitivity::LocalOnly),
-            ClassificationSegment::certain(8, 12, Sensitivity::Shareable),
+            ClassificationSegment::certain(0, 4, Sensitivity::Public),
+            ClassificationSegment::certain(4, 8, Sensitivity::Private),
+            ClassificationSegment::certain(8, 12, Sensitivity::Public),
         ];
         let after = split_by_boundaries(source, &revised);
         assert_eq!(after.len(), chunks.len());
         assert_eq!(after[0], chunks[0]);
         assert_eq!(after[2], chunks[2]);
-        assert_eq!(after[1].sensitivity, Sensitivity::LocalOnly);
+        assert_eq!(after[1].sensitivity, Sensitivity::Private);
         assert!(!after[1].uncertain);
     }
 
@@ -374,21 +374,21 @@ mod tests {
         // never public or ordinary-internal by default.
         let source = "aaaa----bbbb";
         let segments = [
-            ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-            ClassificationSegment::certain(8, 12, Sensitivity::Shareable),
+            ClassificationSegment::certain(0, 4, Sensitivity::Public),
+            ClassificationSegment::certain(8, 12, Sensitivity::Public),
         ];
         let chunks = split_by_boundaries(source, &segments);
         assert_eq!(chunks.len(), 3);
         assert_eq!(chunks[1].text(source), "----");
-        assert_eq!(chunks[1].sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(chunks[1].sensitivity, Sensitivity::Sensitive);
         assert!(chunks[1].uncertain);
 
         // Two declarations claiming the same bytes contradict each
         // other: the overlap is secret-bearing, the rest is not.
         let source = "abcdefgh";
         let segments = [
-            ClassificationSegment::certain(0, 6, Sensitivity::Shareable),
-            ClassificationSegment::certain(4, 8, Sensitivity::Personal),
+            ClassificationSegment::certain(0, 6, Sensitivity::Public),
+            ClassificationSegment::certain(4, 8, Sensitivity::Internal),
         ];
         let chunks = split_by_boundaries(source, &segments);
         assert_eq!(
@@ -397,9 +397,9 @@ mod tests {
                 .map(|c| (c.start, c.end, c.sensitivity, c.uncertain))
                 .collect::<Vec<_>>(),
             vec![
-                (0, 4, Sensitivity::Shareable, false),
-                (4, 6, Sensitivity::SecretBearing, true),
-                (6, 8, Sensitivity::Personal, false),
+                (0, 4, Sensitivity::Public, false),
+                (4, 6, Sensitivity::Sensitive, true),
+                (6, 8, Sensitivity::Internal, false),
             ]
         );
     }
@@ -409,14 +409,14 @@ mod tests {
         let source = "unclassified material";
         let chunks = split_by_boundaries(source, &[]);
         assert_eq!(chunks.len(), 1);
-        assert_eq!(chunks[0].sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(chunks[0].sensitivity, Sensitivity::Sensitive);
         assert!(chunks[0].uncertain);
 
         assert!(split_by_boundaries("", &[]).is_empty());
         assert!(
             split_by_boundaries(
                 "",
-                &[ClassificationSegment::certain(0, 0, Sensitivity::Shareable)]
+                &[ClassificationSegment::certain(0, 0, Sensitivity::Public)]
             )
             .is_empty()
         );
@@ -428,7 +428,7 @@ mod tests {
         // split point, so the segment expands to whole characters
         // and is treated as uncertain rather than panicking.
         let source = "aéb";
-        let segments = [ClassificationSegment::certain(2, 3, Sensitivity::Personal)];
+        let segments = [ClassificationSegment::certain(2, 3, Sensitivity::Internal)];
         let chunks = split_by_boundaries(source, &segments);
         assert_eq!(
             chunks.iter().map(|c| c.text(source)).collect::<String>(),
@@ -438,7 +438,7 @@ mod tests {
             .iter()
             .find(|c| c.text(source).contains('é'))
             .expect("the multi-byte char survives in one chunk");
-        assert_eq!(secret.sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(secret.sensitivity, Sensitivity::Sensitive);
         assert!(secret.uncertain);
     }
 
@@ -449,25 +449,25 @@ mod tests {
         // the maximum across a split is the most restrictive chunk.
         let source = "aaaaBBBB";
         let segments = [
-            ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-            ClassificationSegment::certain(4, 8, Sensitivity::SecretBearing),
+            ClassificationSegment::certain(0, 4, Sensitivity::Public),
+            ClassificationSegment::certain(4, 8, Sensitivity::Sensitive),
         ];
         let chunks = split_by_boundaries(source, &segments);
         let records = records_for(&chunks);
         assert_eq!(records.len(), 2);
         let effective = EffectiveClassification::compose(records.iter());
-        assert_eq!(effective.sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(effective.sensitivity, Sensitivity::Sensitive);
         assert!(!effective.is_excluded());
-        assert_eq!(records[0].sensitivity, Sensitivity::Shareable);
-        assert_eq!(records[1].sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(records[0].sensitivity, Sensitivity::Public);
+        assert_eq!(records[1].sensitivity, Sensitivity::Sensitive);
     }
 
     fn sensitivity_strategy() -> impl Strategy<Value = Sensitivity> {
         prop_oneof![
-            Just(Sensitivity::Shareable),
-            Just(Sensitivity::Personal),
-            Just(Sensitivity::LocalOnly),
-            Just(Sensitivity::SecretBearing),
+            Just(Sensitivity::Public),
+            Just(Sensitivity::Internal),
+            Just(Sensitivity::Private),
+            Just(Sensitivity::Sensitive),
         ]
     }
 
@@ -588,7 +588,7 @@ mod tests {
             let chunks = split_by_boundaries(&source, &segments);
             for chunk in &chunks {
                 if chunk.uncertain {
-                    prop_assert_eq!(chunk.sensitivity, Sensitivity::SecretBearing);
+                    prop_assert_eq!(chunk.sensitivity, Sensitivity::Sensitive);
                 }
             }
         }
