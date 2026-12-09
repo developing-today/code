@@ -108,12 +108,24 @@ fn web_route_reusing_operation_id_under_second_signer_refused() {
     );
     let admission = WebRouteAdmission::new(pipeline);
     let payload = route_payload("POST", "/shared");
-    let ea = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, payload.clone());
+    let ea = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        payload.clone(),
+    );
     let eb = carrier(WEB_ROUTE_DOMAIN, "bob", &key(22), TENANT_A, payload);
 
     assert!(matches!(
-        admission.admit_route(op("web-rs-1"), &ea, &ctx("alice", TENANT_A), |_| Ok(())).unwrap(),
+        admission
+            .admit_route(op("web-rs-1"), &ea, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap(),
         WebRouteAdmissionOutcome::Committed { .. }
     ));
-    assert!(admission.admit_route(op("web-rs-1"), &eb, &ctx("bob", TENANT_A), |_| Ok(())).is_err());
+    assert!(
+        admission
+            .admit_route(op("web-rs-1"), &eb, &ctx("bob", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
 }

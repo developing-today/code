@@ -11,9 +11,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -142,7 +142,13 @@ fn policy_epoch_progresses_and_revocation_blocks_file_journal() {
     let out1 = admission
         .admit_append(&mut journal, op("op-ep-1"), &env1, &ctx("alice", TENANT_A))
         .unwrap();
-    assert!(matches!(out1, WorldJournalAdmissionOutcome::Committed { policy_epoch: 20, .. }));
+    assert!(matches!(
+        out1,
+        WorldJournalAdmissionOutcome::Committed {
+            policy_epoch: 20,
+            ..
+        }
+    ));
 
     reauth.revoked.store(true, Ordering::SeqCst);
     let err = admission
@@ -155,7 +161,13 @@ fn policy_epoch_progresses_and_revocation_blocks_file_journal() {
     let out2 = admission
         .admit_append(&mut journal, op("op-ep-2"), &env2, &ctx("alice", TENANT_A))
         .unwrap();
-    assert!(matches!(out2, WorldJournalAdmissionOutcome::Committed { policy_epoch: 21, .. }));
+    assert!(matches!(
+        out2,
+        WorldJournalAdmissionOutcome::Committed {
+            policy_epoch: 21,
+            ..
+        }
+    ));
 
     drop(journal);
     let (_reopened, entries) = FileJournal::open(&jpath, "world-ep").unwrap();

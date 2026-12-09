@@ -29,7 +29,10 @@ fn body_value_roundtrip_and_signature_preimage_are_deterministic() {
     let val = body.to_value().unwrap();
     let decoded = Body::from_value(&val).unwrap();
     assert_eq!(decoded, body);
-    assert_eq!(decoded.canonical_bytes().unwrap(), body.canonical_bytes().unwrap());
+    assert_eq!(
+        decoded.canonical_bytes().unwrap(),
+        body.canonical_bytes().unwrap()
+    );
 
     let p1 = signature_preimage(&body).unwrap();
     let p2 = signature_preimage(&decoded).unwrap();
