@@ -110,21 +110,20 @@ struct TagPrep(HookId);
 impl PrepareHook for TagPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "sync" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("sync", "peer", b"p1".to_vec()).unwrap()],
-            follow_ups: Vec::new(),
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![Annotation::new("sync", "peer", b"p1".to_vec()).unwrap()])
     }
 }
 
 #[test]
 fn sync_admission_preserves_prepare_annotations_on_commit_and_replay() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
+    let ledger = Arc::new(MemoryOperationLedger::new());
     let mut pipeline = AdmissionPipeline::new(
         gate_sync(),
         Arc::new(AllowReauth),
-        Arc::new(MemoryOperationLedger::new()),
+        ledger.clone(),
         Arc::new(MemoryOutboxJournal::new()),
     );
     pipeline.register_prepare(Arc::new(TagPrep(HookId::new("sytp").unwrap())));
@@ -137,7 +136,12 @@ fn sync_admission_preserves_prepare_annotations_on_commit_and_replay() {
         other => panic!("expected Committed, got {other:?}"),
     }
     match admission.admit(&mut store, op("sy-ann-1"), &env, &ctx("alice", TENANT_A), 0).unwrap() {
-        SyncAdmissionOutcome::AlreadyCommitted { annotations, .. } => assert_eq!(annotations[0].value(), b"p1"),
+        SyncAdmissionOutcome::AlreadyCommitted { .. } => {
+            // AlreadyCommitted carries only the receipt; the annotations are
+            // resolved by ledger readback (production contract).
+            let entry = ledger.entry(&op("sy-ann-1")).unwrap();
+            assert_eq!(entry.annotations[0].value(), b"p1");
+        }
         other => panic!("expected AlreadyCommitted, got {other:?}"),
     }
 }
