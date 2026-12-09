@@ -14,9 +14,10 @@
 /// dispatches them. This is the single source of truth for the `--only`
 /// selector: the bench iterates these names and validation checks
 /// against them.
-pub const BENCHMARKS: [&str; 21] = [
+pub const BENCHMARKS: [&str; 23] = [
     "journal_append_fsync",
     "namespace_resolution",
+    "graph_query_fanout",
     "blob_gc_partition",
     "checkpoint_compaction",
     "guest_replay",
@@ -33,6 +34,7 @@ pub const BENCHMARKS: [&str; 21] = [
     "fuel_spin_persistent",
     "stress_gen",
     "stress_selfcheck",
+    "ticker_selfcheck",
     "stress_mem",
     "stress_join",
     "frame_cost",
@@ -61,6 +63,8 @@ pub fn only_rejection(only: Option<&str>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used)]
+
     use super::{BENCHMARKS, UNKNOWN_ONLY_EXIT_CODE, only_rejection};
 
     #[test]
