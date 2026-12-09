@@ -728,12 +728,6 @@ seq_into = |acc, n| {
     if i >= n { acc } else { seq_into(List.append(acc, i), n) }
 }
 
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
 short_commit : Str -> Str
 short_commit = |commit| bytes_to_str(List.take_first(Str.to_utf8(commit), 16))
 
