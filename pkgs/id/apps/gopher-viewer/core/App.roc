@@ -269,8 +269,14 @@ cmd_follow = |model, rest| {
 }
 
 cmd_search : Model, Str -> Model
-cmd_search = |model, raw_query|
-    open_search(model, raw_query, List.append(model.history, model.current_selector))
+cmd_search = |model, raw_query| {
+    result = open_search(model, raw_query, model.history)
+    if model.current_selector != "" and result.current_selector != model.current_selector {
+        { ..result, history: List.append(model.history, model.current_selector) }
+    } else {
+        result
+    }
+}
 
 open_search : Model, Str, List(Str) -> Model
 open_search = |model, raw_query, history| {
@@ -988,4 +994,20 @@ expect {
     and rejected.last_msg == "ERR empty_search_query"
     and rejected.current_selector == doc.current_selector
     and rejected.history == doc.history
+}
+
+expect {
+    first = update(init(0), 1, "search alpha one")
+    repeated = update(first, 1, "search    alpha one   ")
+    distinct = update(repeated, 1, "search beta two")
+    resumed = restore(snapshot(distinct))
+    back_alpha = update(resumed, 1, "back")
+    back_root = update(back_alpha, 1, "back")
+    repeated.current_selector == first.current_selector
+    and repeated.raw_payload == first.raw_payload
+    and repeated.history == ["/"]
+    and resumed.history == ["/", "/search?alpha one"]
+    and back_alpha.current_selector == "/search?alpha one"
+    and back_alpha.raw_payload == first.raw_payload
+    and back_root.current_selector == "/" and List.is_empty(back_root.history)
 }
