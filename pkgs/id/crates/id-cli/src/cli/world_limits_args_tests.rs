@@ -4,9 +4,8 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use clap::Parser;
 
-use super::{Cli, Command, ServeArgs};
+use super::{Command, ServeArgs};
 use id_caps::world_limits::RuntimeLimits;
 
 const KIB: u64 = 1024;
@@ -15,7 +14,7 @@ const MIB: u64 = 1024 * KIB;
 fn parse(extra: &[&str]) -> Result<RuntimeLimits> {
     let mut argv = vec!["id", "serve", "--world", "--world-admin-token", "t"];
     argv.extend_from_slice(extra);
-    let cli = Cli::try_parse_from(argv).unwrap();
+    let cli = super::try_parse_on_big_stack(argv).unwrap();
     let Some(Command::Serve(args)) = cli.command else {
         panic!("expected serve");
     };
