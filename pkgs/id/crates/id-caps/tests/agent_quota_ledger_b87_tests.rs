@@ -88,3 +88,41 @@ fn store_prevents_double_checkout_and_restores_on_close() {
         3
     );
 }
+
+fn quota_class(frames: u64, tool_calls: u64, every_secs: Option<u64>) -> QuotaClass {
+    QuotaClass {
+        budget: Quota {
+            frames,
+            tool_calls,
+            program_invocations: 5,
+        },
+        replenishment: every_secs.map(|s| Replenishment {
+            every_secs: s,
+            amount: Quota {
+                frames: 1,
+                tool_calls: 1,
+                program_invocations: 1,
+            },
+        }),
+    }
+}
+
+#[test]
+fn ledger_replenishes_after_period_and_ignores_backwards_clock() {
+    let mut ledger = AgentQuotaLedger::open(
+        [2u8; 32],
+        "world-a",
+        "participant",
+        quota_class(1, 1, Some(30)),
+        1_000,
+    );
+    let one = Quota {
+        frames: 1,
+        tool_calls: 0,
+        program_invocations: 0,
+    };
+    ledger.charge(1_000, one).unwrap();
+    assert!(!ledger.can_admit(950, one));
+    assert!(ledger.can_admit(1_030, one));
+    assert_eq!(ledger.spend_at(1_030), Quota::zero());
+}
