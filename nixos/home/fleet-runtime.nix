@@ -49,6 +49,18 @@ in
       ConditionPathExists=!/home/user/d1-move/HOLD-BROKER
     '';
 
+    # The existing Codex template and wrapper remain locally managed. Give
+    # only its instances the Codex placement identity, without enabling lanes.
+    home.file.".config/systemd/user/codex-fleet-lane@.service.d/placement.conf".text = ''
+      [Service]
+      ${builtins.concatStringsSep "\n" (
+        builtins.map (name: "Environment=${name}=${queuePlacementEnvironment.${name}}") (
+          builtins.attrNames queuePlacementEnvironment
+        )
+      )}
+      Environment=FLEET_PLACEMENT_OPTION=aster-codex
+    '';
+
     systemd.user.services = {
       queue-broker = {
         Unit = {
