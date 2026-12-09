@@ -121,7 +121,7 @@ fn world_journal_durable_outbox_recovers_after_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.add_outbox_hook(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+        p.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
         let adm = WorldJournalAdmission::new(p);
         let out = adm.admit_append(&mut journal, op("wj-dob-1"), &env, &ctx("alice", TENANT_A)).unwrap();
         assert!(matches!(out, WorldJournalAdmissionOutcome::Committed { .. }));
@@ -135,8 +135,8 @@ fn world_journal_durable_outbox_recovers_after_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.add_outbox_hook(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
-    let report = p2.retry_outbox(&op("wj-dob-1")).unwrap();
-    assert_eq!(report.delivered.len(), 1);
+    p2.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+    let remaining = p2.retry_outbox().unwrap();
+    assert!(remaining.is_empty());
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 }
