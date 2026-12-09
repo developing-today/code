@@ -187,6 +187,61 @@ fn excluded_profile_rejects_before_reading_content() {
     assert!(only_raw.resolve_token("raw-blake3-256").is_ok());
 }
 
+/// #21557 decision: the default policy and the default dispatch admit
+/// every compiled profile, Atlas included. Admitting a profile is not
+/// trusting its producer: an ID is only ever verified by recomputing
+/// its own profile's digest, so an Atlas producer whose chunk text
+/// differs from the compiled contract fails closed with
+/// `DigestMismatch`. Narrowing the default would refuse more, never
+/// accept less. Callers that want Atlas excluded construct
+/// `ParsePolicy::only(HashProfile::RawBlake3_256)`.
+#[test]
+fn default_policy_and_dispatch_admit_every_compiled_profile() {
+    assert_eq!(ParsePolicy::default(), ParsePolicy::ALL);
+    let dispatch = ProfileDispatch::default();
+    assert_eq!(dispatch.policy(), ParsePolicy::ALL);
+    for profile in HashProfile::ALL {
+        assert!(ParsePolicy::default().admits(profile), "{profile}");
+        assert_eq!(dispatch.resolve(profile).unwrap().profile(), profile);
+    }
+    assert_eq!(
+        HashProfile::ALL,
+        [
+            HashProfile::RawBlake3_256,
+            HashProfile::AtlasChunkSha256Utf8
+        ]
+    );
+}
+
+/// #21557: a producer that normalizes chunk text differently from the
+/// compiled contract (line endings, a trailing newline, Unicode
+/// normalization form) yields an ID the default dispatch refuses for
+/// the exact chunk bytes; it never makes the wrong bytes verify.
+#[test]
+fn diverging_atlas_producer_fails_closed_under_default_dispatch() {
+    let dispatch = ProfileDispatch::default();
+    let exact = "caf\u{e9}\r\nline two".as_bytes();
+    for producer_text in [
+        "caf\u{e9}\nline two",
+        "caf\u{e9}\r\nline two\n",
+        "cafe\u{301}\r\nline two",
+    ] {
+        let producer_id =
+            ContentId::of_bytes(HashProfile::AtlasChunkSha256Utf8, producer_text.as_bytes())
+                .unwrap();
+        assert_eq!(
+            rejection(dispatch.verify_bytes(&producer_id, exact)),
+            IdShapeError::DigestMismatch,
+            "{producer_text:?}"
+        );
+        assert!(
+            dispatch
+                .verify_bytes(&producer_id, producer_text.as_bytes())
+                .is_ok()
+        );
+    }
+}
+
 #[test]
 fn no_translation_between_profiles() {
     // The same content under two profiles gives two IDs; neither
