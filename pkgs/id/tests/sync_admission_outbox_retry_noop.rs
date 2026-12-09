@@ -118,7 +118,8 @@ impl OutboxHook for CntOut {
 
 #[test]
 fn sync_admission_retry_outbox_after_clean_delivery_is_noop() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let cnt = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
         gate_sync(),
@@ -126,7 +127,7 @@ fn sync_admission_retry_outbox_after_clean_delivery_is_noop() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_outbox_hook(Arc::new(CntOut(HookId::new("o1").unwrap(), cnt.clone())));
+    pipeline.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), cnt.clone())));
     let admission = SyncAdmission::new(pipeline, Arc::new(Mutex::new(RevocationRegistry::new())));
 
     let ev = signed_event(63, 0, None);
@@ -134,7 +135,7 @@ fn sync_admission_retry_outbox_after_clean_delivery_is_noop() {
     let _ = admission.admit(&mut store, op("sy-rn-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 
-    let report = admission.pipeline().retry_outbox(&op("sy-rn-1")).unwrap();
-    assert!(report.delivered.is_empty());
+    let remaining = admission.pipeline().retry_outbox().unwrap();
+    assert!(remaining.is_empty());
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 }
