@@ -100,7 +100,13 @@ fn web_route_refuses_truncated_wire_bytes_before_handler() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/wire"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/wire"),
+    );
     let wire = env.canonical_bytes().unwrap();
     let runs = Arc::new(AtomicUsize::new(0));
 
@@ -110,10 +116,15 @@ fn web_route_refuses_truncated_wire_bytes_before_handler() {
             .ok()
             .and_then(|e| {
                 admission
-                    .admit_route(op(&format!("web-trunc-{cut}")), &e, &ctx("alice", TENANT_A), move |_| {
-                        runs_c.fetch_add(1, Ordering::SeqCst);
-                        Ok(())
-                    })
+                    .admit_route(
+                        op(&format!("web-trunc-{cut}")),
+                        &e,
+                        &ctx("alice", TENANT_A),
+                        move |_| {
+                            runs_c.fetch_add(1, Ordering::SeqCst);
+                            Ok(())
+                        },
+                    )
                     .ok()
             })
             .is_some();

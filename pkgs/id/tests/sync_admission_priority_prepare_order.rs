@@ -1,7 +1,13 @@
 //! Deterministic PrepareHook priority ordering oracle for SyncAdmission
 //! (P-ING-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -139,11 +145,20 @@ struct PrioPrepare {
 }
 
 impl PrepareHook for PrioPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { self.ns }
-    fn priority(&self) -> i32 { self.prio }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        self.ns
+    }
+    fn priority(&self) -> i32 {
+        self.prio
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        self.trace.lock().unwrap().push(self.id.as_str().to_string());
+        self.trace
+            .lock()
+            .unwrap()
+            .push(self.id.as_str().to_string());
         PrepareDecision::Proceed
     }
 }
@@ -188,7 +203,8 @@ fn prepare_hooks_run_in_strict_ascending_priority_order() {
             &env,
             &context("alice", TENANT_A),
             1000,
-        ).unwrap();
+        )
+        .unwrap();
     assert!(matches!(res, SyncAdmissionOutcome::Committed { .. }));
     assert_eq!(*trace.lock().unwrap(), vec!["early", "mid", "late"]);
     assert!(store.event_applied(&event.id).unwrap());

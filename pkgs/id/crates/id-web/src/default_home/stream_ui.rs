@@ -641,8 +641,8 @@ window.__idWasmHost = Object.freeze({
         }))
         .unwrap_or_else(|_err| r#"{"nextId":2,"sessions":[]}"#.to_owned());
         let safe_pool_json = escape_json_for_script(&pool_json);
-        let doc_json = serde_json::to_string(&safe_doc_id)
-            .unwrap_or_else(|_err| "\"untitled\"".to_owned());
+        let doc_json =
+            serde_json::to_string(&safe_doc_id).unwrap_or_else(|_err| "\"untitled\"".to_owned());
         let safe_doc_json = escape_json_for_script(&doc_json);
         let mut script = String::with_capacity(
             SCRIPT_PREFIX.len()
@@ -673,7 +673,9 @@ window.__idWasmHost = Object.freeze({
     let ssr_recent = collect_recent_items(state);
     let mut recent_list_html = String::new();
     if ssr_recent.is_empty() {
-        recent_list_html.push_str("          <li class=\"empty-state\">No recent sessions or documents.</li>\n");
+        recent_list_html.push_str(
+            "          <li class=\"empty-state\">No recent sessions or documents.</li>\n",
+        );
     } else {
         for item in &ssr_recent {
             let title = item.get("title").and_then(Value::as_str).unwrap_or("");
@@ -692,7 +694,8 @@ window.__idWasmHost = Object.freeze({
     let ssr_public_recs = select_capped_recommendations(&all_edges, None, None, false, now_ms);
     let mut recs_list_html = String::new();
     if ssr_public_recs.is_empty() {
-        recs_list_html.push_str("          <li class=\"empty-state\">No recommendations yet.</li>\n");
+        recs_list_html
+            .push_str("          <li class=\"empty-state\">No recommendations yet.</li>\n");
     } else {
         for edge in &ssr_public_recs {
             let _ = writeln!(
@@ -708,11 +711,16 @@ window.__idWasmHost = Object.freeze({
     let ssr_activity = collect_activity_items(state);
     let mut activity_list_html = String::new();
     if ssr_activity.is_empty() {
-        activity_list_html.push_str("          <li class=\"empty-state\">No recent activity.</li>\n");
+        activity_list_html
+            .push_str("          <li class=\"empty-state\">No recent activity.</li>\n");
     } else {
         for act in &ssr_activity {
             let summary = act.get("summary").and_then(Value::as_str).unwrap_or("");
-            let _ = writeln!(activity_list_html, "          <li>{}</li>", html_escape(summary));
+            let _ = writeln!(
+                activity_list_html,
+                "          <li>{}</li>",
+                html_escape(summary)
+            );
         }
     }
 
@@ -2202,13 +2210,7 @@ async fn api_home_sidebar(
         .filter(|s| !s.is_empty());
     let opt_out = query.opt_out.unwrap_or(false);
     let now_ms = query.now_ms.unwrap_or_else(now_epoch_ms);
-    let full = build_recommendations_payload(
-        &state.default_home,
-        viewer,
-        subject,
-        opt_out,
-        now_ms,
-    );
+    let full = build_recommendations_payload(&state.default_home, viewer, subject, opt_out, now_ms);
     let sidebar = full.get("sidebar").cloned().unwrap_or_else(|| json!({}));
     (
         StatusCode::OK,

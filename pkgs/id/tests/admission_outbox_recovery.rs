@@ -3,8 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -120,7 +120,9 @@ fn partial_outbox_failure_retries_only_failed_hook_across_restart() {
 
         let env = carrier(b"payload-1");
         let out = p1
-            .run(OperationId::new("op-ob-1").unwrap(), &env, &ctx(), |_| Ok(()))
+            .run(OperationId::new("op-ob-1").unwrap(), &env, &ctx(), |_| {
+                Ok(())
+            })
             .unwrap();
         let PipelineOutcome::Committed { pending_outbox, .. } = out else {
             panic!("expected Committed");
@@ -152,7 +154,11 @@ fn partial_outbox_failure_retries_only_failed_hook_across_restart() {
     }));
 
     assert!(p2.retry_outbox().unwrap().is_empty());
-    assert_eq!(count_a.load(Ordering::SeqCst), 1, "hook-a must not redeliver");
+    assert_eq!(
+        count_a.load(Ordering::SeqCst),
+        1,
+        "hook-a must not redeliver"
+    );
     assert_eq!(count_b.load(Ordering::SeqCst), 1, "hook-b delivered once");
 
     // Second retry is a clean no-op.
