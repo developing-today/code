@@ -372,9 +372,9 @@ has_move : List(U8), U8 -> Bool
 has_move = |cells, me| !List.all(indices(cells), |index| List.len(flips(cells, index, me)) == 0)
 
 set_cells : List(U8), List(U64), U8 -> List(U8)
-set_cells = |cells, targets, mark|
+set_cells = |cells, spots, mark|
     List.fold(
-        targets,
+        spots,
         cells,
         |acc, index| match List.set(acc, index, mark) {
             Ok(updated) => updated
