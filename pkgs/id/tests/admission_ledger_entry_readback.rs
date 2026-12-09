@@ -113,7 +113,7 @@ fn ledger_entry_readback_matches_committed_receipt() {
     };
 
     let entry = ledger.entry(&op_id).expect("entry must exist after commit");
-    assert_eq!(entry.receipt.envelope_id, committed_receipt.envelope_id);
+    assert_eq!(entry.receipt.envelope_id(), committed_receipt.envelope_id());
     assert_eq!(entry.receipt.signer_id(), "alice");
     assert_eq!(entry.receipt.tenant_scope(), TENANT_A);
 }
