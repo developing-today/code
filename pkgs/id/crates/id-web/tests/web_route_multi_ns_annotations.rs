@@ -11,9 +11,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, FileOperationLedger, FileOutboxJournal, HookId, MemoryOperationLedger,
-    MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision,
-    PrepareHook, PrepareInput, Reauthorizer,
+    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -96,10 +95,8 @@ struct NsPrep(HookId, &'static str, &'static str, &'static str);
 impl PrepareHook for NsPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { self.1 }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new(self.1, self.2, self.3).unwrap()],
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![Annotation::new(self.1, self.2, self.3.as_bytes().to_vec()).unwrap()])
     }
 }
 
@@ -111,17 +108,17 @@ fn web_route_multi_namespace_prepare_annotations_preserved() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_prepare_hook(Arc::new(NsPrep(HookId::new("h1").unwrap(), "audit", "trace", "t-1")));
-    pipeline.add_prepare_hook(Arc::new(NsPrep(HookId::new("h2").unwrap(), "risk", "tier", "low")));
+    pipeline.register_prepare(Arc::new(NsPrep(HookId::new("h1").unwrap(), "audit", "trace", "t-1")));
+    pipeline.register_prepare(Arc::new(NsPrep(HookId::new("h2").unwrap(), "risk", "tier", "low")));
     let admission = WebRouteAdmission::new(pipeline);
     let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/mns"));
 
     let out = admission.admit_route(op("web-mns-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
     match out {
-        WebRouteAdmissionOutcome::Committed { record, .. } => {
-            assert_eq!(record.annotations.len(), 2);
-            assert!(record.annotations.iter().any(|a| a.namespace == "audit" && a.key == "trace"));
-            assert!(record.annotations.iter().any(|a| a.namespace == "risk" && a.key == "tier"));
+        WebRouteAdmissionOutcome::Committed { annotations, .. } => {
+            assert_eq!(annotations.len(), 2);
+            assert!(annotations.iter().any(|a| a.namespace() == "audit" && a.key() == "trace"));
+            assert!(annotations.iter().any(|a| a.namespace() == "risk" && a.key() == "tier"));
         }
         other => panic!("expected Committed, got {other:?}"),
     }
