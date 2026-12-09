@@ -229,10 +229,10 @@ impl NeedSpec {
     /// The kind of this need.
     pub const fn kind(&self) -> NeedKind {
         match self {
-            NeedSpec::DurableJournal { .. } => NeedKind::DurableJournal,
-            NeedSpec::BlobQuota { .. } => NeedKind::BlobQuota,
-            NeedSpec::KvScoped { .. } => NeedKind::KvScoped,
-            NeedSpec::EphemeralSessionScratch { .. } => NeedKind::EphemeralSessionScratch,
+            Self::DurableJournal { .. } => NeedKind::DurableJournal,
+            Self::BlobQuota { .. } => NeedKind::BlobQuota,
+            Self::KvScoped { .. } => NeedKind::KvScoped,
+            Self::EphemeralSessionScratch { .. } => NeedKind::EphemeralSessionScratch,
         }
     }
 }
@@ -438,7 +438,7 @@ fn validate_name(name: &str) -> Result<(), StorageNeedsError> {
 /// Fields every kind accepts.
 const COMMON_FIELDS: &[&str] = &["kind", "required"];
 
-fn kind_fields(kind: NeedKind) -> &'static [&'static str] {
+const fn kind_fields(kind: NeedKind) -> &'static [&'static str] {
     match kind {
         NeedKind::DurableJournal => &[
             "scope",
@@ -604,9 +604,10 @@ impl Fields<'_> {
     fn size(&self, field: &'static str) -> Result<u64, StorageNeedsError> {
         match self.entry.get(field) {
             None => Err(self.missing(field)),
-            Some(toml::Value::Integer(value)) if *value > 0 => {
-                u64::try_from(*value).map_err(|_| self.invalid(field, "a positive integer"))
-            }
+            Some(toml::Value::Integer(value)) => u64::try_from(*value)
+                .ok()
+                .filter(|size| *size > 0)
+                .ok_or_else(|| self.invalid(field, "a positive integer")),
             Some(_) => Err(self.invalid(field, "a positive integer")),
         }
     }
