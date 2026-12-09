@@ -6,15 +6,15 @@ moment it ends, so the host wakes the app to ring it.
 
 ## Commands
 
-| Command | Effect |
-| --- | --- |
-| `start <name> <duration>` | Count down `25m`, `90s`, `1h30m` or a bare number of minutes, up to 7 days. |
-| `pause <name>` / `resume <name>` | Hold a timer with what is left, then carry on from the new time. |
-| `cancel <name>` | Drop a timer and its fire. |
-| `clear` | Drop the timers that have rung. |
+| Command                            | Effect                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `start <name> <duration>`          | Count down `25m`, `90s`, `1h30m` or a bare number of minutes, up to 7 days.                             |
+| `pause <name>` / `resume <name>`   | Hold a timer with what is left, then carry on from the new time.                                        |
+| `cancel <name>`                    | Drop a timer and its fire.                                                                              |
+| `clear`                            | Drop the timers that have rung.                                                                         |
 | `pomodoro [work short long every]` | Work and break phases in minutes, 25, 5 and 15 with a long break after every 4th work phase by default. |
-| `skip` | End the current Pomodoro phase now without ringing. |
-| `now <unix ms>` | Set the clock by hand on a host without `time.now`. |
+| `skip`                             | End the current Pomodoro phase now without ringing.                                                     |
+| `now <unix ms>`                    | Set the clock by hand on a host without `time.now`.                                                     |
 
 ## How time works
 
