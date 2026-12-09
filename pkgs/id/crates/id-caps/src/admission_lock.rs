@@ -128,7 +128,9 @@ pub struct LockRef {
     pub verb: Verb,
 }
 
-/// A lock expression. Serialized as single-key tables, which is also the
+/// A lock expression.
+///
+/// Serialized as single-key tables, which is also the
 /// authoring form: `{ role = "moderator" }`, `{ all-of = [ ... ] }`,
 /// `{ not = { tag = "muted" } }`, `{ lock = { domain = "room:stage", verb = "speak" } }`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,7 +319,7 @@ pub fn decode_key_hex(s: &str) -> Option<[u8; 32]> {
         return None;
     }
     let mut out = [0u8; 32];
-    for (i, pair) in bytes.chunks_exact(2).enumerate() {
+    for (i, pair) in bytes.as_chunks::<2>().0.iter().enumerate() {
         let hi = hex_val(pair[0])?;
         let lo = hex_val(pair[1])?;
         out[i] = (hi << 4) | lo;
@@ -404,9 +406,11 @@ impl LockResolver for NoLocks {
     }
 }
 
-/// Check that saving `lock` as `at` would create no indirect cycle and no
-/// chain longer than [`MAX_INDIRECT_HOPS`], reading the other domains'
-/// current locks from `resolver`. A reference to a missing lock is allowed
+/// Check that saving `lock` as `at` keeps indirect references acyclic.
+///
+/// The check also refuses a chain longer than [`MAX_INDIRECT_HOPS`],
+/// reading the other domains' current locks from `resolver`. A reference
+/// to a missing lock is allowed
 /// (it evaluates to false until that lock exists).
 ///
 /// # Errors
@@ -561,8 +565,9 @@ struct RawLockDoc {
     lock: BTreeMap<String, LockExpr>,
 }
 
-/// Parse an authoring document of `[lock.<verb>]` tables and validate each
-/// lock on its own ([`validate_lock`]). Indirect references are checked
+/// Parse an authoring document of `[lock.<verb>]` tables.
+///
+/// Each lock is validated on its own ([`validate_lock`]). Indirect references are checked
 /// separately, against the world's other locks, by [`validate_references`].
 ///
 /// ```toml
