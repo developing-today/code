@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/config"
+	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 	"github.com/developing-today/code/pkgs/mcpx/internal/pool"
 	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
@@ -382,6 +383,54 @@ func TestCrashRespawnNotRefusedByCooldown(t *testing.T) {
 	}
 	if st := p.Status(); st.Live != 1 {
 		t.Fatalf("want the respawned instance live, got %d", st.Live)
+	}
+}
+
+func TestAcquireRetriesTransientAlreadyAttachedSupervisor(t *testing.T) {
+	bin := testsupport.FakeMCPBinary(t)
+	stateDir := t.TempDir()
+	held, err := mcpclient.NewSupervised(mcpclient.SupervisedOptions{
+		Name:       "fake",
+		Instance:   "session:same",
+		StateDir:   stateDir,
+		Command:    bin,
+		InheritEnv: true,
+	})
+	if err != nil {
+		t.Fatalf("start the initially attached supervisor: %v", err)
+	}
+	supervised := true
+	p := pool.New(resolved(t, bin, &config.Extras{
+		Sharing:    config.SharingShared,
+		Scope:      config.ScopeSession,
+		Max:        2,
+		Supervised: &supervised,
+	}))
+	p.StateDir = stateDir
+	defer func() {
+		p.Close()
+		_ = held.Close()
+		if pid := held.PID(); pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) && syscall.Kill(pid, 0) == nil {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}()
+
+	// Oracle: acquisition succeeds after the predecessor releases its attach slot,
+	// rather than recording a transient refusal as a pool-wide start failure.
+	// A predecessor can still hold the supervisor's single attach slot
+	// briefly after the pool has retired its instance. Releasing it while
+	// this acquire retries must let the same scope start without earning a
+	// pool-wide restart cooldown.
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		_ = held.Close()
+	}()
+	if _, err := p.Call(context.Background(), config.ResolvedScope{Key: "session:same"}, "echo", map[string]any{"message": "ready"}); err != nil {
+		t.Fatalf("acquire after the predecessor detaches: %v", err)
 	}
 }
 

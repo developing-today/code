@@ -23,13 +23,7 @@
     }
   },
   "category_contract": {
-    "openchamber_current_builtin_ids": [
-      "trivial",
-      "research",
-      "implement",
-      "review",
-      "hard"
-    ],
+    "openchamber_current_builtin_ids": ["trivial", "research", "implement", "review", "hard"],
     "docs_ops_status": "proposed and absent from current BUILTIN_CATEGORIES",
     "description_limit": {
       "path": "developing-today-forks/openchamber:packages/web/server/lib/routing/model-routes.js",
@@ -98,7 +92,9 @@
       ],
       "owned_paths": ["packages/web/server/lib/routing/auto-smoke.test.js (new)"],
       "test": "bun run --cwd packages/web vitest run server/lib/routing/auto-smoke.test.js",
-      "depends_on": [{"slice": "D2-S3", "kind": "hard", "reason": "The smoke oracle reads the persisted decision line."}],
+      "depends_on": [
+        { "slice": "D2-S3", "kind": "hard", "reason": "The smoke oracle reads the persisted decision line." }
+      ],
       "status": "blocked",
       "issue_task": null,
       "reason": "The current test runner is Vitest, not node --test; the logging contract must land first."
@@ -123,7 +119,13 @@
         "packages/web/server/lib/routing/store.test.js (extend)"
       ],
       "test": "bun run --cwd packages/web vitest run server/lib/routing/runtime.test.js server/lib/routing/store.test.js",
-      "depends_on": [{"external_contract": "D6 AD7 decision_record schema", "kind": "hard", "reason": "The JSONL line is an importable representation of the D6 decision record."}],
+      "depends_on": [
+        {
+          "external_contract": "D6 AD7 decision_record schema",
+          "kind": "hard",
+          "reason": "The JSONL line is an importable representation of the D6 decision record."
+        }
+      ],
       "status": "deferred-contract",
       "issue_task": null,
       "reason": "No decision-record schema reconciliation exists yet; record the shared contract before routing logging work to an issue."
@@ -150,7 +152,13 @@
         "packages/web/server/lib/routing/runtime.test.js (extend)"
       ],
       "test": "bun run --cwd packages/web vitest run server/lib/routing/runtime.test.js",
-      "depends_on": [{"slice": "D2-S3", "kind": "hard", "reason": "Attempt index and answering source must fit the persisted decision contract."}],
+      "depends_on": [
+        {
+          "slice": "D2-S3",
+          "kind": "hard",
+          "reason": "Attempt index and answering source must fit the persisted decision contract."
+        }
+      ],
       "status": "blocked",
       "issue_task": null,
       "reason": "The current source has only config-time fallback selection; call-time retries need the shared decision-line contract first."
@@ -205,7 +213,9 @@
       "current_sources": ["packages/web/server/lib/routing/runtime.ts", "packages/web/server/lib/routing/store.ts"],
       "owned_paths": ["packages/web/server/lib/routing/auto-decisions.test.js (new)"],
       "test": "bun run --cwd packages/web vitest run server/lib/routing/auto-decisions.test.js",
-      "depends_on": [{"slice": "D2-S3", "kind": "hard", "reason": "The invariant oracle applies to persisted decision lines."}],
+      "depends_on": [
+        { "slice": "D2-S3", "kind": "hard", "reason": "The invariant oracle applies to persisted decision lines." }
+      ],
       "status": "blocked",
       "issue_task": null,
       "reason": "The log file and line schema do not exist until D2-S3 is reconciled with D6."
@@ -228,7 +238,13 @@
         "bin/fixtures/routing-categories/ (new)"
       ],
       "test": "node --test bin/check-routing-categories.test.mjs",
-      "depends_on": [{"slice": "D2-S5", "kind": "hard", "reason": "The checked category set must include the two built-ins at their source IDs."}],
+      "depends_on": [
+        {
+          "slice": "D2-S5",
+          "kind": "hard",
+          "reason": "The checked category set must include the two built-ins at their source IDs."
+        }
+      ],
       "status": "blocked",
       "issue_task": null,
       "reason": "The map is useful once the OpenChamber category set lands; no guard issue is filed against a partial category inventory."
@@ -248,7 +264,13 @@
       ],
       "owned_paths": ["packages/ui/src/stores/useConfigStore.ts", "packages/ui/src/stores/useConfigStore.test.ts"],
       "test": "bun run --cwd packages/ui vitest run src/stores/useConfigStore.test.ts",
-      "depends_on": [{"slice": "D2-S1", "kind": "hard", "reason": "Only enable Auto by default after the live route and fallback readiness are verified."}],
+      "depends_on": [
+        {
+          "slice": "D2-S1",
+          "kind": "hard",
+          "reason": "Only enable Auto by default after the live route and fallback readiness are verified."
+        }
+      ],
       "status": "hands-gated",
       "issue_task": null,
       "reason": "A live readiness result is required before changing the default for new sessions."
@@ -261,10 +283,19 @@
       "tier": "recommended",
       "kind": "docs",
       "statements": ["B2.2", "B2.3"],
-      "current_sources": ["developing-today/code:.opencode/instructions/subagents.md", "developing-today/code:AGENTS.md"],
+      "current_sources": [
+        "developing-today/code:.opencode/instructions/subagents.md",
+        "developing-today/code:AGENTS.md"
+      ],
       "owned_paths": [".opencode/instructions/subagents.md", "AGENTS.md (index line only, subject to byte budget)"],
       "test": "python3 -I scripts/research_workflow.py check; verify AGENTS.md remains within 8000 bytes",
-      "depends_on": [{"slice": "D2-S8", "kind": "soft", "reason": "Guidance must match the actual Auto default and readiness behavior."}],
+      "depends_on": [
+        {
+          "slice": "D2-S8",
+          "kind": "soft",
+          "reason": "Guidance must match the actual Auto default and readiness behavior."
+        }
+      ],
       "status": "deferred-guidance",
       "issue_task": null,
       "reason": "Do not publish usage instructions for Auto as the default before the live readiness gate and default behavior land."
@@ -295,12 +326,26 @@
       "tier": "crucial",
       "kind": "implement",
       "statements": ["B2.1", "B2.3", "AD10"],
-      "current_sources": ["developing-today/code: existing Fleet/MCpX operator tooling conventions; no D2 pool-switch adapter currently exists"],
-      "owned_paths": ["bin/routing-pool-switch.mjs (new)", "bin/routing-pool-switch.test.mjs (new)", "tool exposure location to be selected and recorded"],
+      "current_sources": [
+        "developing-today/code: existing Fleet/MCpX operator tooling conventions; no D2 pool-switch adapter currently exists"
+      ],
+      "owned_paths": [
+        "bin/routing-pool-switch.mjs (new)",
+        "bin/routing-pool-switch.test.mjs (new)",
+        "tool exposure location to be selected and recorded"
+      ],
       "test": "node --test bin/routing-pool-switch.test.mjs",
       "depends_on": [
-        {"slice": "D2-S3", "kind": "hard", "reason": "Self-switch decisions must use the stable decision-log contract."},
-        {"slice": "D2-S10", "kind": "hard", "reason": "The allow-list must reflect the verified switch surface and model catalog."}
+        {
+          "slice": "D2-S3",
+          "kind": "hard",
+          "reason": "Self-switch decisions must use the stable decision-log contract."
+        },
+        {
+          "slice": "D2-S10",
+          "kind": "hard",
+          "reason": "The allow-list must reflect the verified switch surface and model catalog."
+        }
       ],
       "status": "blocked",
       "issue_task": null,
@@ -314,13 +359,15 @@
       "tier": "recommended",
       "kind": "trial",
       "statements": ["B1.1", "B1.4"],
-      "current_sources": ["OpenChamber machine config ~/.config/openchamber/routing.json; OpenCode route_usage records; D2-S7 guard"],
+      "current_sources": [
+        "OpenChamber machine config ~/.config/openchamber/routing.json; OpenCode route_usage records; D2-S7 guard"
+      ],
       "test": "Hands-only trial record: 14 days, at least 30 routed sends per category, or extend; compare success and pool attempts to the baseline.",
       "depends_on": [
-        {"slice": "D2-S1", "kind": "hard", "reason": "Live Auto behavior must be established before a trial."},
-        {"slice": "D2-S4", "kind": "hard", "reason": "The classifier failure behavior must be stable."},
-        {"slice": "D2-S5", "kind": "hard", "reason": "docs/ops categories must exist."},
-        {"slice": "D2-S7", "kind": "hard", "reason": "The machine mapping must pass the category/pool guard."}
+        { "slice": "D2-S1", "kind": "hard", "reason": "Live Auto behavior must be established before a trial." },
+        { "slice": "D2-S4", "kind": "hard", "reason": "The classifier failure behavior must be stable." },
+        { "slice": "D2-S5", "kind": "hard", "reason": "docs/ops categories must exist." },
+        { "slice": "D2-S7", "kind": "hard", "reason": "The machine mapping must pass the category/pool guard." }
       ],
       "status": "hands-trial-deferred",
       "issue_task": null,
@@ -334,9 +381,14 @@
       "tier": "recommended",
       "kind": "docs",
       "statements": ["B1.2", "S0"],
-      "current_sources": ["packages/web/server/lib/routing/DOCUMENTATION.md", "packages/web/server/lib/routing/classifier.ts:FALLBACK_ORDER"],
+      "current_sources": [
+        "packages/web/server/lib/routing/DOCUMENTATION.md",
+        "packages/web/server/lib/routing/classifier.ts:FALLBACK_ORDER"
+      ],
       "test": "Text check that the documented order matches classifier.ts and has no stale 'never a fallback' assertion.",
-      "depends_on": [{"slice": "D2-S4", "kind": "hard", "reason": "Documentation must describe the implemented call-time chain."}],
+      "depends_on": [
+        { "slice": "D2-S4", "kind": "hard", "reason": "Documentation must describe the implemented call-time chain." }
+      ],
       "status": "blocked",
       "issue_task": null,
       "reason": "Current docs path exists; update only after D2-S4 establishes the final chain."
@@ -355,7 +407,13 @@
         "developing-today-forks/opencode@187ca48:packages/core/test/session-governance.test.ts"
       ],
       "test": "cd packages/core && bun run test test/session-governance.test.ts",
-      "depends_on": [{"slice": "D2-S11", "kind": "hard", "reason": "The single allow-list should be supplied by pool_switch before the top-level guard is added."}],
+      "depends_on": [
+        {
+          "slice": "D2-S11",
+          "kind": "hard",
+          "reason": "The single allow-list should be supplied by pool_switch before the top-level guard is added."
+        }
+      ],
       "status": "blocked",
       "issue_task": null,
       "reason": "The current source leaves top-level self-switch unchecked; guard work depends on the D2-S11 allow-list/tool contract."
@@ -370,7 +428,13 @@
       "statements": ["B2.1", "S9"],
       "current_sources": ["opencode.db route_attempt cache-token fields and D2-S3 decision lines"],
       "test": "Reproducible SQL/query report with sample counts, window, medians, p90, and proposed switch thresholds.",
-      "depends_on": [{"slice": "D2-S3", "kind": "hard", "reason": "The decision log links model switches to outcomes; the query is not yet populated for OpenChamber Auto."}],
+      "depends_on": [
+        {
+          "slice": "D2-S3",
+          "kind": "hard",
+          "reason": "The decision log links model switches to outcomes; the query is not yet populated for OpenChamber Auto."
+        }
+      ],
       "status": "research-deferred",
       "issue_task": null,
       "reason": "No D2-S3 decision rows exist to classify switches."
@@ -386,8 +450,8 @@
       "owned_paths": ["bin/routing-pool-switch.mjs (new)", "bin/routing-pool-switch.test.mjs (new)"],
       "test": "node --test bin/routing-pool-switch.test.mjs",
       "depends_on": [
-        {"slice": "D2-S14", "kind": "hard", "reason": "Top-level self-switch must be governed."},
-        {"slice": "D2-S15", "kind": "hard", "reason": "Cache recovery thresholds must be measured first."}
+        { "slice": "D2-S14", "kind": "hard", "reason": "Top-level self-switch must be governed." },
+        { "slice": "D2-S15", "kind": "hard", "reason": "Cache recovery thresholds must be measured first." }
       ],
       "status": "contingent",
       "issue_task": null,
@@ -404,8 +468,12 @@
       "current_sources": ["D2-S3 decision records and the future D5 decision-pool probability vector"],
       "test": "Comparison report with same prompts, sample size, agreement rate, and cost per decision.",
       "depends_on": [
-        {"slice": "D2-S3", "kind": "hard", "reason": "D2 decision labels are needed for comparison."},
-        {"external_contract": "D5 decision-pool probabilities", "kind": "hard", "reason": "The lean requires the D5 probability vector."}
+        { "slice": "D2-S3", "kind": "hard", "reason": "D2 decision labels are needed for comparison." },
+        {
+          "external_contract": "D5 decision-pool probabilities",
+          "kind": "hard",
+          "reason": "The lean requires the D5 probability vector."
+        }
       ],
       "status": "contingent",
       "issue_task": null,
@@ -419,11 +487,14 @@
       "tier": "contingent",
       "kind": "implement",
       "statements": ["S9", "B1.3"],
-      "owned_paths": ["Calibration module location not yet selected", "Per-category confidence guard test (new after path/interface decision)"],
+      "owned_paths": [
+        "Calibration module location not yet selected",
+        "Per-category confidence guard test (new after path/interface decision)"
+      ],
       "test": "A guard fails when a category kept-rate falls below its pre-registered floor.",
       "depends_on": [
-        {"slice": "D2-S3", "kind": "hard", "reason": "Requires decision records."},
-        {"slice": "D2-S12", "kind": "hard", "reason": "Requires a completed category trial and kept-rate curves."}
+        { "slice": "D2-S3", "kind": "hard", "reason": "Requires decision records." },
+        { "slice": "D2-S12", "kind": "hard", "reason": "Requires a completed category trial and kept-rate curves." }
       ],
       "status": "contingent",
       "issue_task": null,
