@@ -12,7 +12,7 @@ use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
     AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
+    OpState, OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
     PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
@@ -114,7 +114,7 @@ impl OutboxHook for CountingOutbox {
 }
 
 #[test]
-fn commit_callback_error_leaves_ledger_clean_and_allows_retry() {
+fn commit_callback_error_leaves_resumable_entry_and_allows_retry() {
     let alice = key(11);
     let ledger = Arc::new(MemoryOperationLedger::new());
     let outbox_calls = Arc::new(AtomicUsize::new(0));
@@ -145,7 +145,11 @@ fn commit_callback_error_leaves_ledger_clean_and_allows_retry() {
         })
         .unwrap_err();
     assert_eq!(err.stage(), "commit");
-    assert!(ledger.entry(&op_id).is_none());
+    // Production contract: a commit failure leaves the ledger entry in
+    // OpState::Admitted — the outcome is unknown and the operation is
+    // resumable — rather than removing the entry.
+    let entry = ledger.entry(&op_id).expect("resumable ledger entry");
+    assert_eq!(entry.state, OpState::Admitted);
     assert_eq!(outbox_calls.load(Ordering::SeqCst), 0);
 
     let ok = admission
