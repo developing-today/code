@@ -334,6 +334,7 @@ type Defaults struct {
 		Remember       string   `json:"remember"`
 		Annotate       bool     `json:"annotate"`
 		Tools          bool     `json:"tools"`
+		PinnedEndpoint bool     `json:"pinnedEndpoint"`
 		// Headless and DaemonTools are "auto" rather than a boolean: the
 		// plugin decides them at boot from where it is running and what it
 		// found, and a fixed true or false here would be right in only one
@@ -937,6 +938,7 @@ var (
 	PluginToolTiming     = builtin.Plugin.ToolTiming
 	PluginInstructions   = builtin.Plugin.Instructions
 	PluginTools          = builtin.Plugin.Tools
+	PluginPinnedEndpoint = builtin.Plugin.PinnedEndpoint
 	PluginRemember       = builtin.Plugin.Remember
 	PluginAnnotate       = builtin.Plugin.Annotate
 	PluginDaemonTools    = builtin.Plugin.DaemonTools

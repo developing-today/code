@@ -31,12 +31,21 @@ pub(super) async fn api_notion_page_post(
         owner_user_default,
         raw: raw.clone(),
     };
-    let kn = &state.default_home.routes_state().knowledge;
-    kn.notion
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .pages
-        .insert(id, page);
+    {
+        let kn = &state.default_home.routes_state().knowledge;
+        kn.notion
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pages
+            .insert(id, page);
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_KNOWLEDGE)
+        .await
+    {
+        return resp;
+    }
 
     json_nosniff(StatusCode::OK, json!({ "ok": true, "page": raw }))
 }
@@ -97,12 +106,21 @@ pub(super) async fn api_notion_db(
 ) -> Response {
     let rows = req.rows.unwrap_or_default();
     let count = rows.len();
-    let kn = &state.default_home.routes_state().knowledge;
-    kn.notion
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .databases
-        .insert(req.id.clone(), NotionDb { rows });
+    {
+        let kn = &state.default_home.routes_state().knowledge;
+        kn.notion
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .databases
+            .insert(req.id.clone(), NotionDb { rows });
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_KNOWLEDGE)
+        .await
+    {
+        return resp;
+    }
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "id": req.id, "count": count }),
@@ -210,40 +228,50 @@ pub(super) async fn api_notion_import(
         }
     }
 
-    let kn = &state.default_home.routes_state().knowledge;
-    let mut notion = kn.notion.write().unwrap_or_else(PoisonError::into_inner);
-    let mut created = 0usize;
-    let mut updated = 0usize;
+    let (created, updated, total_items) = {
+        let kn = &state.default_home.routes_state().knowledge;
+        let mut notion = kn.notion.write().unwrap_or_else(PoisonError::into_inner);
+        let mut created = 0usize;
+        let mut updated = 0usize;
 
-    for page in req.pages.unwrap_or_default() {
-        let ext_id = page
-            .get("external_id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        if ext_id.is_empty() {
-            continue;
-        }
-        let digest = sha256_hex(canonical_json(&page).as_bytes());
-        match notion.imported_by_external_id.get(&ext_id) {
-            Some((existing_digest, _)) if *existing_digest == digest => {}
-            Some(_) => {
-                notion
-                    .imported_by_external_id
-                    .insert(ext_id, (digest, page.clone()));
-                updated += 1;
+        for page in req.pages.unwrap_or_default() {
+            let ext_id = page
+                .get("external_id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            if ext_id.is_empty() {
+                continue;
             }
-            None => {
-                notion
-                    .imported_by_external_id
-                    .insert(ext_id, (digest, page.clone()));
-                notion.items.push(page);
-                created += 1;
+            let digest = sha256_hex(canonical_json(&page).as_bytes());
+            match notion.imported_by_external_id.get(&ext_id) {
+                Some((existing_digest, _)) if *existing_digest == digest => {}
+                Some(_) => {
+                    notion
+                        .imported_by_external_id
+                        .insert(ext_id, (digest, page.clone()));
+                    updated += 1;
+                }
+                None => {
+                    notion
+                        .imported_by_external_id
+                        .insert(ext_id, (digest, page.clone()));
+                    notion.items.push(page);
+                    created += 1;
+                }
             }
         }
+
+        (created, updated, notion.items.len())
+    };
+    if (created > 0 || updated > 0)
+        && let Err(resp) = state
+            .default_home
+            .persist_route_namespace(NS_KNOWLEDGE)
+            .await
+    {
+        return resp;
     }
-
-    let total_items = notion.items.len();
     json_nosniff(
         StatusCode::OK,
         json!({
