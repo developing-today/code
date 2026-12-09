@@ -44,6 +44,7 @@ mod hash_profile;
 mod term;
 
 #[path = "../src/graph/cursor.rs"]
+#[allow(dead_code)]
 mod cursor;
 
 #[path = "../src/graph/query.rs"]

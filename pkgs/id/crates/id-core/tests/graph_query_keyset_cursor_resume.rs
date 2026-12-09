@@ -26,7 +26,7 @@ impl GraphReadPolicy for Reads {
     }
 }
 
-fn graph(n: u8) -> LogicalGraphId {
+const fn graph(n: u8) -> LogicalGraphId {
     LogicalGraphId::new([n; 32])
 }
 

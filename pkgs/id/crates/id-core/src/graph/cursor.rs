@@ -46,10 +46,12 @@ pub const KEYSET_CURSOR_VERSION: u64 = 3;
 /// Most row identities one keyset cursor may carry (one per pattern).
 pub const MAX_KEYSET_ENTRIES: usize = 8;
 
-/// The identity of one assertion in a keyset cursor: its logical graph
-/// and its assertion id (record content-id profile tag and digest, and
-/// its position in that record). Term bytes are not carried: the
-/// identity alone fixes the assertion's place in the stable order.
+/// The identity of one assertion in a keyset cursor.
+///
+/// It is the assertion's logical graph and its assertion id (record
+/// content-id profile tag and digest, and its position in that record).
+/// Term bytes are not carried: the identity alone fixes the assertion's
+/// place in the stable order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AssertionRef {
     /// The logical graph.
