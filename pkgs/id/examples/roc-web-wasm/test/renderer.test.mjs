@@ -1456,6 +1456,90 @@ test("id-render #5849 semantics: split, status-bar, master-detail, attrs.kind va
   }
 });
 
+test("semantic/2: parseView accepts version 2 and the six new kinds render natively with their values", () => {
+  const raw = JSON.stringify({
+    kind: "semantic",
+    version: 2,
+    title: "Ops",
+    root: {
+      kind: "page",
+      children: [
+        { kind: "meter", attrs: { label: "Disk", value: 3, max: 10, unit: "GB" } },
+        { kind: "meter", attrs: { label: "Broken", value: "x", max: 10 } },
+        { kind: "badge", attrs: { tone: "success" }, text: "Healthy" },
+        { kind: "badge", attrs: { tone: "purple" }, text: "Odd" },
+        { kind: "toast", attrs: { tone: "error" }, text: "Sync failed" },
+        { kind: "toast", attrs: { tone: "info" }, text: "Saved" },
+        { kind: "sparkline", attrs: { title: "Latency", points: "1,5,3,9" } },
+        { kind: "sparkline", attrs: { title: "Empty", points: "1,,2" } },
+        {
+          kind: "tree",
+          attrs: { title: "Files" },
+          children: [
+            {
+              kind: "tree-item",
+              attrs: { label: "src", expanded: false },
+              children: [{ kind: "tree-item", attrs: { label: "main.rs" } }],
+            },
+            { kind: "tree-item", attrs: { label: "README.md" } },
+          ],
+        },
+      ],
+    },
+    actions: [],
+  });
+  const parsed = parseView(raw);
+  assert.equal(parsed.kind, "semantic");
+  assert.equal(parsed.version, 2);
+  assert.equal(parseView(raw.replace('"version":2', '"version":3')).kind, "text");
+
+  const { container } = makeContainer();
+  renderSemantic(container, parsed);
+
+  const meters = container.querySelectorAll("meter");
+  assert.equal(meters.length, 1);
+  assert.equal(meters[0].getAttribute("value"), "3");
+  assert.equal(meters[0].getAttribute("max"), "10");
+  assert.equal(meters[0].getAttribute("aria-label"), "Disk");
+  const meterWraps = container.querySelectorAll(".sem-meter");
+  assert.equal(meterWraps[0].textContent, "Disk3/10 GB (30%)");
+  assert.equal(meterWraps[1].textContent, "Broken: unknown");
+
+  const badges = container.querySelectorAll(".sem-badge");
+  assert.equal(badges[0].dataset.tone, "success");
+  assert.equal(badges[0].tagName, "SPAN");
+  assert.equal(badges[1].dataset.tone, "info");
+
+  const toasts = container.querySelectorAll(".sem-toast");
+  assert.equal(toasts[0].getAttribute("role"), "alert");
+  assert.equal(toasts[1].getAttribute("role"), "status");
+  assert.equal(toasts[1].getAttribute("aria-live"), "polite");
+  assert.equal(toasts[1].textContent, "Saved");
+
+  const sparks = container.querySelectorAll(".sem-sparkline");
+  const glyphs = sparks[0].querySelector(".sem-sparkline-glyphs");
+  assert.equal(glyphs.textContent, "\u2581\u2585\u2583\u2588");
+  assert.equal(glyphs.getAttribute("aria-label"), "Latency: min 1, max 9, last 9");
+  assert.deepEqual(
+    sparks[0].querySelectorAll("td").map((td) => td.textContent),
+    ["1", "5", "3", "9"],
+  );
+  assert.equal(sparks[1].textContent, "Empty: no data");
+
+  const tree = container.querySelector(".sem-tree");
+  assert.equal(tree.getAttribute("role"), "tree");
+  assert.equal(tree.getAttribute("aria-label"), "Files");
+  const items = container.querySelectorAll(".sem-tree-item");
+  assert.equal(items.length, 3);
+  assert.equal(items[0].getAttribute("aria-expanded"), "false");
+  const details = items[0].querySelector("details");
+  assert.ok(details);
+  assert.equal(details.hasAttribute("open"), false);
+  assert.equal(items[0].querySelector("summary").textContent, "src");
+  assert.equal(items[1].textContent, "main.rs");
+  assert.equal(items[2].textContent, "README.md");
+});
+
 test("renderScreen: invalid and no-op style spans do not mask overlapping subsequent valid spans", () => {
   const { container } = makeContainer();
   renderScreen(container, {
