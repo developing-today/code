@@ -109,5 +109,5 @@ fn web_route_handler_error_leaves_operation_retryable() {
     let second = admission
         .admit_route(op("web-err-1"), &env, &ctx("alice", TENANT_A), |_| Ok(200u32))
         .unwrap();
-    assert!(matches!(second, WebRouteAdmissionOutcome::Committed { value: 200, .. }));
+    assert!(matches!(second, WebRouteAdmissionOutcome::Committed { result: 200, .. }));
 }
