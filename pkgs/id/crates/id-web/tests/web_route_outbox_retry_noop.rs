@@ -92,7 +92,9 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
 
 struct OkOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for OkOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -110,9 +112,17 @@ fn web_route_retry_outbox_after_clean_delivery_is_noop() {
     );
     pipeline.register_outbox(Arc::new(OkOut(HookId::new("w-ok").unwrap(), c.clone())));
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/ok"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/ok"),
+    );
 
-    let _ = admission.admit_route(op("w-obn-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let _ = admission
+        .admit_route(op("w-obn-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
     for _ in 0..3 {
         assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     }

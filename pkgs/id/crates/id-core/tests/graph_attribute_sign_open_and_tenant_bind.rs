@@ -76,7 +76,10 @@ fn sign_and_open_verify_domain_tenant_context_and_self_reference() {
         payload_length: payload.len() as u64,
     };
     let mismatch_env = Envelope::sign(mismatch_body, payload, &key).unwrap();
-    assert_eq!(open(mismatch_env, &dispatch), Err(AttributeError::TenantMismatch));
+    assert_eq!(
+        open(mismatch_env, &dispatch),
+        Err(AttributeError::TenantMismatch)
+    );
 
     // SelfReference check rejects definition naming its own envelope ID
     let mut self_ref = def;

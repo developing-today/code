@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -99,12 +99,21 @@ fn world_journal_three_tenant_matrix_enforced() {
     let tenants = ["tenant-a", "tenant-b", "tenant-c"];
 
     for (i, t_env) in tenants.iter().enumerate() {
-        let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), t_env, serde_json::to_vec(&sample_entry(10 + i as u64)).unwrap());
+        let env = carrier(
+            WORLD_JOURNAL_DOMAIN,
+            "alice",
+            &key(11),
+            t_env,
+            serde_json::to_vec(&sample_entry(10 + i as u64)).unwrap(),
+        );
         for (j, t_ctx) in tenants.iter().enumerate() {
             let oid = op(&format!("wj-t3-{i}-{j}"));
             let res = admission.admit_append(&mut journal, oid, &env, &ctx("alice", t_ctx));
             if i == j {
-                assert!(matches!(res.unwrap(), WorldJournalAdmissionOutcome::Committed { .. }));
+                assert!(matches!(
+                    res.unwrap(),
+                    WorldJournalAdmissionOutcome::Committed { .. }
+                ));
             } else {
                 assert!(res.is_err());
             }

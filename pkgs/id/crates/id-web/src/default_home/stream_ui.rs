@@ -641,8 +641,8 @@ window.__idWasmHost = Object.freeze({
         }))
         .unwrap_or_else(|_err| r#"{"nextId":2,"sessions":[]}"#.to_owned());
         let safe_pool_json = escape_json_for_script(&pool_json);
-        let doc_json = serde_json::to_string(&safe_doc_id)
-            .unwrap_or_else(|_err| "\"untitled\"".to_owned());
+        let doc_json =
+            serde_json::to_string(&safe_doc_id).unwrap_or_else(|_err| "\"untitled\"".to_owned());
         let safe_doc_json = escape_json_for_script(&doc_json);
         let mut script = String::with_capacity(
             SCRIPT_PREFIX.len()
@@ -673,7 +673,9 @@ window.__idWasmHost = Object.freeze({
     let ssr_recent = collect_recent_items(state);
     let mut recent_list_html = String::new();
     if ssr_recent.is_empty() {
-        recent_list_html.push_str("          <li class=\"empty-state\">No recent sessions or documents.</li>\n");
+        recent_list_html.push_str(
+            "          <li class=\"empty-state\">No recent sessions or documents.</li>\n",
+        );
     } else {
         for item in &ssr_recent {
             let title = item.get("title").and_then(Value::as_str).unwrap_or("");
@@ -692,7 +694,8 @@ window.__idWasmHost = Object.freeze({
     let ssr_public_recs = select_capped_recommendations(&all_edges, None, None, false, now_ms);
     let mut recs_list_html = String::new();
     if ssr_public_recs.is_empty() {
-        recs_list_html.push_str("          <li class=\"empty-state\">No recommendations yet.</li>\n");
+        recs_list_html
+            .push_str("          <li class=\"empty-state\">No recommendations yet.</li>\n");
     } else {
         for edge in &ssr_public_recs {
             let _ = writeln!(
@@ -708,11 +711,16 @@ window.__idWasmHost = Object.freeze({
     let ssr_activity = collect_activity_items(state);
     let mut activity_list_html = String::new();
     if ssr_activity.is_empty() {
-        activity_list_html.push_str("          <li class=\"empty-state\">No recent activity.</li>\n");
+        activity_list_html
+            .push_str("          <li class=\"empty-state\">No recent activity.</li>\n");
     } else {
         for act in &ssr_activity {
             let summary = act.get("summary").and_then(Value::as_str).unwrap_or("");
-            let _ = writeln!(activity_list_html, "          <li>{}</li>", html_escape(summary));
+            let _ = writeln!(
+                activity_list_html,
+                "          <li>{}</li>",
+                html_escape(summary)
+            );
         }
     }
 
@@ -1588,7 +1596,44 @@ async fn ws_stream_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_stream_ws(socket, Arc::clone(&state.default_home)))
+    // #21546: a post is one JSON entry, the same body `/api/stream` takes.
+    ws.max_message_size(crate::routes::MAX_JSON_WS_MESSAGE_BYTES)
+        .max_frame_size(crate::routes::MAX_JSON_WS_MESSAGE_BYTES)
+        .on_upgrade(move |socket| handle_stream_ws(socket, Arc::clone(&state.default_home)))
+}
+
+/// What `/ws/stream` sends for one read of the entry broadcast, or `None`
+/// when the broadcast is gone and the socket should end (#21546).
+///
+/// A client that fell more than the broadcast's capacity behind used to
+/// miss entries without a word. It now gets a `lagged` frame with the
+/// count it missed, then a fresh `snapshot` that replaces what it holds,
+/// the same frame a new socket opens with.
+fn stream_broadcast_frames(
+    read: Result<StreamEntry, tokio::sync::broadcast::error::RecvError>,
+    home: &DefaultHomeState,
+) -> Option<Vec<String>> {
+    use tokio::sync::broadcast::error::RecvError;
+    let frames = match read {
+        Ok(entry) => vec![json!({ "type": "entry", "entry": entry })],
+        Err(RecvError::Lagged(skipped)) => {
+            tracing::warn!(
+                skipped,
+                "default home WS stream lagged; resending the snapshot"
+            );
+            vec![
+                json!({ "type": "lagged", "skipped": skipped }),
+                json!({ "type": "snapshot", "entries": home.snapshot_stream() }),
+            ]
+        }
+        Err(RecvError::Closed) => return None,
+    };
+    Some(
+        frames
+            .iter()
+            .filter_map(|frame| serde_json::to_string(frame).ok())
+            .collect(),
+    )
 }
 
 async fn handle_stream_ws(mut socket: WebSocket, home: Arc<DefaultHomeState>) {
@@ -1637,15 +1682,24 @@ async fn handle_stream_ws(mut socket: WebSocket, home: Arc<DefaultHomeState>) {
                             }
                         }
                     }
-                    Some(Ok(Message::Close(_))) | None => break,
+                    // A read error (a message over the cap, a broken frame)
+                    // ends the socket rather than reading on past it.
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                     _ => {}
                 }
             }
             broadcast_msg = rx.recv() => {
-                if let Ok(entry) = broadcast_msg
-                    && let Ok(payload) = serde_json::to_string(&json!({ "type": "entry", "entry": entry }))
-                    && socket.send(Message::Text(payload.into())).await.is_err()
-                {
+                let Some(frames) = stream_broadcast_frames(broadcast_msg, &home) else {
+                    break;
+                };
+                let mut gone = false;
+                for payload in frames {
+                    if socket.send(Message::Text(payload.into())).await.is_err() {
+                        gone = true;
+                        break;
+                    }
+                }
+                if gone {
                     break;
                 }
             }
@@ -2156,13 +2210,7 @@ async fn api_home_sidebar(
         .filter(|s| !s.is_empty());
     let opt_out = query.opt_out.unwrap_or(false);
     let now_ms = query.now_ms.unwrap_or_else(now_epoch_ms);
-    let full = build_recommendations_payload(
-        &state.default_home,
-        viewer,
-        subject,
-        opt_out,
-        now_ms,
-    );
+    let full = build_recommendations_payload(&state.default_home, viewer, subject, opt_out, now_ms);
     let sidebar = full.get("sidebar").cloned().unwrap_or_else(|| json!({}));
     (
         StatusCode::OK,
@@ -2193,8 +2241,68 @@ pub(super) fn router() -> Router<AppState> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
-    use super::{DefaultHomeState, render_default_home_html};
+    use super::{DefaultHomeState, render_default_home_html, stream_broadcast_frames};
+    use serde_json::Value;
+    use tokio::sync::broadcast::error::RecvError;
+
+    fn parsed(frames: &[String]) -> Vec<Value> {
+        frames
+            .iter()
+            .map(|frame| serde_json::from_str(frame).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_broadcast_entry_is_one_entry_frame() {
+        let home = DefaultHomeState::new();
+        let entry = home.snapshot_stream()[0].clone();
+        let frames = parsed(&stream_broadcast_frames(Ok(entry.clone()), &home).unwrap());
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["type"], "entry");
+        assert_eq!(frames[0]["entry"]["id"], entry.id.as_str());
+    }
+
+    #[test]
+    fn a_lagged_client_is_told_and_given_a_fresh_snapshot() {
+        let home = DefaultHomeState::new();
+        let frames = parsed(&stream_broadcast_frames(Err(RecvError::Lagged(7)), &home).unwrap());
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0]["type"], "lagged");
+        assert_eq!(frames[0]["skipped"], 7);
+        assert_eq!(frames[1]["type"], "snapshot");
+        assert_eq!(
+            frames[1]["entries"].as_array().unwrap().len(),
+            home.snapshot_stream().len()
+        );
+    }
+
+    #[test]
+    fn a_closed_broadcast_ends_the_socket() {
+        let home = DefaultHomeState::new();
+        assert!(stream_broadcast_frames(Err(RecvError::Closed), &home).is_none());
+    }
+
+    #[test]
+    fn a_receiver_that_falls_behind_reads_lagged_then_resyncs() {
+        // The real channel, not a hand-made error: overrun the capacity
+        // before the receiver reads, as a slow socket would.
+        let home = DefaultHomeState::new();
+        let entry = home.snapshot_stream()[0].clone();
+        let (tx, mut rx) = tokio::sync::broadcast::channel(2);
+        for _ in 0..5 {
+            tx.send(entry.clone()).unwrap();
+        }
+        let read = rx.try_recv().map_err(|err| match err {
+            tokio::sync::broadcast::error::TryRecvError::Lagged(n) => RecvError::Lagged(n),
+            other => panic!("expected a lag, got {other:?}"),
+        });
+        let frames = parsed(&stream_broadcast_frames(read, &home).unwrap());
+        assert_eq!(frames[0]["type"], "lagged");
+        assert_eq!(frames[0]["skipped"], 3);
+        assert_eq!(frames[1]["type"], "snapshot");
+    }
 
     #[test]
     fn draft_editor_has_a_label_and_live_status() {

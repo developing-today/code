@@ -102,17 +102,38 @@ fn web_route_with_body_sha256_commits_and_replays_cleanly() {
     let req = WebRouteRequest {
         method: "PUT".to_string(),
         path: "/v1/blob".to_string(),
-        body_sha256: Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string()),
+        body_sha256: Some(
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string(),
+        ),
     };
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&req).unwrap());
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&req).unwrap(),
+    );
 
     let first = admission
-        .admit_route(op("web-sha-1"), &env, &ctx("alice", TENANT_A), |r| Ok(r.body_sha256.clone()))
+        .admit_route(op("web-sha-1"), &env, &ctx("alice", TENANT_A), |r| {
+            Ok(r.body_sha256.clone())
+        })
         .unwrap();
     let replay = admission
-        .admit_route(op("web-sha-1"), &env, &ctx("alice", TENANT_A), |_| Ok(None::<String>))
+        .admit_route(op("web-sha-1"), &env, &ctx("alice", TENANT_A), |_| {
+            Ok(None::<String>)
+        })
         .unwrap();
 
-    assert!(matches!(first, WebRouteAdmissionOutcome::Committed { result: Some(_), .. }));
-    assert!(matches!(replay, WebRouteAdmissionOutcome::AlreadyCommitted { .. }));
+    assert!(matches!(
+        first,
+        WebRouteAdmissionOutcome::Committed {
+            result: Some(_),
+            ..
+        }
+    ));
+    assert!(matches!(
+        replay,
+        WebRouteAdmissionOutcome::AlreadyCommitted { .. }
+    ));
 }
