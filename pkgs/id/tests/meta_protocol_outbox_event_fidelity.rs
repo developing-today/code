@@ -119,8 +119,8 @@ fn meta_outbox_event_carries_exact_operation_envelope_and_annotations() {
     };
     let ev = captured.lock().unwrap().clone().expect("outbox event delivered");
     assert_eq!(ev.operation_id, op_id);
-    assert_eq!(ev.envelope_id, receipt.envelope_id);
-    assert_eq!(ev.receipt.envelope_id, receipt.envelope_id);
+    assert_eq!(ev.envelope_id, *receipt.envelope_id());
+    assert_eq!(*ev.receipt.envelope_id(), *receipt.envelope_id());
     assert!(ev.event_id.ends_with(":cap-ob"));
     assert_eq!(ev.annotations.len(), 1);
     assert_eq!(ev.annotations[0].key(), "k");
