@@ -25,7 +25,6 @@
       url = "github:nix-community/bun2nix";
       inputs = {
         flake-parts.follows = "flake-parts";
-        import-tree.follows = "import-tree";
         nixpkgs.follows = "nixpkgs";
         systems.follows = "systems";
       };
@@ -249,6 +248,48 @@
             cp "$TEST_BIN" $out/bin/cli_integration_test
             cp -r examples $out/share/id-test/examples
             cp -r apps $out/share/id-test/apps
+          '';
+        };
+
+        # Test-only signed example, built but never started in the Nix sandbox.
+        # Explicit installation is required: Cargo examples are not normal bins.
+        signedWorldFixture = pkgs.stdenv.mkDerivation {
+          name = "id-signed-world-e2e-fixture";
+          src = ./.;
+          inherit buildInputs cargoDeps bunDeps;
+          nativeBuildInputs = [
+            rustToolchain
+            pkgs.pkg-config
+            pkgs.cmake
+            pkgs.bun
+            bun2nixPkg.hook
+            pkgs.rustPlatform.cargoSetupHook
+          ];
+          inherit (opensslEnv)
+            OPENSSL_DIR
+            OPENSSL_LIB_DIR
+            OPENSSL_INCLUDE_DIR
+            PKG_CONFIG_PATH
+            ;
+          bunRoot = "web";
+          bunInstallFlags = [ "--linker=hoisted" ];
+          dontUseBunBuild = true;
+          dontUseBunCheck = true;
+          dontUseBunInstall = true;
+          dontUseCmakeConfigure = true;
+          buildPhase = ''
+            runHook preBuild
+            export HOME=$(mktemp -d)
+            export CARGO_HOME=$HOME/.cargo
+            export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            (cd web && bun run build)
+            cargo build --locked -p id-web --example signed_world_e2e --profile ci-check
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            install -Dm755 target/ci-check/examples/signed_world_e2e $out/bin/signed_world_e2e
+            runHook postInstall
           '';
         };
 
@@ -1021,6 +1062,9 @@
 
                   # Build the binary with web feature
                   cargo build --features web
+                  # Pure test-only fixture CLI contract, independent of browser availability.
+                  rustc --edition 2024 --test crates/id-web/examples/support/signed_world_args.rs -o "$TMPDIR/signed-world-args-tests"
+                  "$TMPDIR/signed-world-args-tests"
                   cargo build --locked -p id-web --example signed_world_e2e
                   export ID_SIGNED_WORLD_E2E_BIN="$(realpath "''${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/signed_world_e2e")"
                   test -x "$ID_SIGNED_WORLD_E2E_BIN"
@@ -1224,16 +1268,21 @@
                   # that suite independently, and a failing unrelated test must
                   # not prevent this deployment scenario from executing.
                   import ./nix/tests/world-host-test.nix {
-                    idPackage = self.packages.${system}.id-web.overrideAttrs (_: { doCheck = false; });
+                    idPackage = self.packages.${system}.id-web.overrideAttrs (_: {
+                      doCheck = false;
+                    });
                   }
                 );
                 nixos-e2e = pkgs.testers.runNixOSTest (
                   import ./nix/tests/e2e-test.nix { idPackage = self.packages.${system}.id-web; }
                 );
+                signed-world-services-contract =
+                  assert (import ./nix/tests/signed-world-services-contract.nix).success;
+                  pkgs.runCommand "id-signed-world-services-contract" { } "touch $out";
                 nixos-playwright-e2e = pkgs.testers.runNixOSTest (
                   import ./nix/tests/playwright-e2e-test.nix {
                     idPackage = self.packages.${system}.id-web;
-                    inherit e2eTestRunner;
+                    inherit e2eTestRunner signedWorldFixture;
                     playwrightBrowsers = pkgs.playwright-driver.browsers;
                   }
                 );
@@ -1284,6 +1333,9 @@
         # Packages: nix build
         # =======================================================================
         packages = nativeShellPackages // {
+          # Disposable test fixture only; not part of the production CLI.
+          signed-world-e2e-fixture = signedWorldFixture;
+
           # Web-enabled package (primary product)
           id-web =
             if craneLib != null && !checkRuntimePackages then
