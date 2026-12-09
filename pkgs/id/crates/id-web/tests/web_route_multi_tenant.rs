@@ -135,7 +135,7 @@ fn multi_tenant_and_multi_signer_isolation_holds() {
         .admit_route(op("op-cross-p"), &env_a, &ctx("bob", TENANT_A), |_| Ok(()))
         .unwrap_err();
     assert_eq!(cross_principal.stage(), "gate");
-    assert_eq!(cross_principal.class(), "unauthorized");
+    assert_eq!(cross_principal.class(), "signer_binding");
 
     let ok_a = admission
         .admit_route(op("op-a"), &env_a, &ctx("alice", TENANT_A), |_| Ok("a"))
