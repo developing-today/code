@@ -157,12 +157,15 @@ The census shows `demo` asleep; `run` brings the host up and starts it; `pin` ke
 ```
 id nav <OP> <TARGET> [--graph <FILE>] [--edge <KIND>]... [--direction <DIR>]
        [--cursor <CURSOR>] [--page-size <N>] [--to <NODE>] [--max-depth <N>] [--json]
+       [--board-store <PATH> --board <HASH> [--hide <HASH>]... [--mute <KEY>]...]
 ```
 
 `nav` is the CLI surface of the native graph navigation API (#7612; API v1 as landed in #15469). It walks one of two graphs:
 
 - **A graph snapshot**, given with `--graph`: a JSON file of `nodes`, `edges`, and the viewer's `hidden` ids.
 - **This node's note graph**, when `--graph` is absent: the event store named by the global `--event-store` (or the default store) projected by `LocalEvents::note_navigation` (#7612 slice 3). It holds the notes this node's key may read under the #5678 read order (a note's recorded policy, else public; a group grant admits roster members), each note's versions and authors, and the `references` edges asserted by current head revisions, each link pinned to a version when it pins one. A node or edge is ordered by the first receipt time of the event that made it; events stored before receipt times were recorded sort after every timestamped one, by event ID. Note node IDs are the note's stable ID in hex; versions are `version:<revision hex>` and authors `actor:<key hex>`. A note the node may not read leaves no node, edge or link behind.
+
+With `--board-store`, one board joins the note graph (#19603). The path is a durable board receipt store (`BoardReceiptStore`, #19709): `id nav` rebuilds the verified board graph from it, composes the view of `--board` with your personal layer (`--hide` objects, `--mute` authors), and adds only what that view shows: the board, its visible posts (`post`) and replies (`reply`), their authors, `contains` edges along complete visible parent chains, and `shared-as` and exact-version `anchored-to` links only to notes already in the note graph. Board node IDs are the record's content hash; nodes are ordered by first durable receipt. A reply whose parent is hidden stays visible but gains no containment edge. A stored record whose references the store never received stays out and is logged. The store must already exist, and `--board-store` cannot be combined with `--graph`. `id mcp serve --nav` takes the same `--board-store`, `--board`, `--hide` and `--mute` flags, so the `id_nav` agent tool walks the same graph.
 
 The arguments map one-to-one onto the wire request (`id_core::graph::navigation_wire::WireRequest`), and the CLI runs the same executor as the script/API and agent surfaces, so answers match them item for item; only the printing differs. The agent surface is the read-only `id_nav` tool of `id mcp serve --nav` (see [MCP](mcp.md)): its arguments are the wire request (`op` takes the wire names `threads-for-object` and `history-for-object` for `threads` and `history`), and its result text is the JSON `id nav --json` prints over the same store.
 
@@ -178,16 +181,20 @@ The five operations:
 
 Flags:
 
-| Flag          | Argument | Default          | Meaning                                                                                     |
-| ------------- | -------- | ---------------- | ------------------------------------------------------------------------------------------- |
-| `--graph`     | `FILE`   | the event store  | The graph snapshot JSON file. Without it, the note graph of this node's event store.        |
-| `--edge`      | `KIND`   | all kinds        | Follow only this edge kind, by record name such as `references` or `shared-as`. Repeatable. |
-| `--direction` | `DIR`    | `both`           | `out`, `in`, or `both`.                                                                     |
-| `--cursor`    | `CURSOR` | none             | Resume after this cursor, from the `next:` line of an earlier page.                         |
-| `--page-size` | `N`      | executor default | Items per page.                                                                             |
-| `--to`        | `NODE`   | none             | For `path`: the node the path should reach.                                                 |
-| `--max-depth` | `N`      | none             | For `path`: the deepest walk to try.                                                        |
-| `--json`      | none     | off              | Print the answer as JSON, exactly as the API returns it.                                    |
+| Flag            | Argument | Default          | Meaning                                                                                     |
+| --------------- | -------- | ---------------- | ------------------------------------------------------------------------------------------- |
+| `--graph`       | `FILE`   | the event store  | The graph snapshot JSON file. Without it, the note graph of this node's event store.        |
+| `--edge`        | `KIND`   | all kinds        | Follow only this edge kind, by record name such as `references` or `shared-as`. Repeatable. |
+| `--direction`   | `DIR`    | `both`           | `out`, `in`, or `both`.                                                                     |
+| `--cursor`      | `CURSOR` | none             | Resume after this cursor, from the `next:` line of an earlier page.                         |
+| `--page-size`   | `N`      | executor default | Items per page.                                                                             |
+| `--to`          | `NODE`   | none             | For `path`: the node the path should reach.                                                 |
+| `--max-depth`   | `N`      | none             | For `path`: the deepest walk to try.                                                        |
+| `--json`        | none     | off              | Print the answer as JSON, exactly as the API returns it.                                    |
+| `--board-store` | `PATH`   | none             | A durable board receipt store; the view of `--board` joins the note graph. Needs `--board`. |
+| `--board`       | `HASH`   | none             | The board root hash whose view `--board-store` adds.                                        |
+| `--hide`        | `HASH`   | none             | Hide this board object from your view of `--board`. Repeatable.                             |
+| `--mute`        | `KEY`    | none             | Mute this author (public key hex) on `--board`. Repeatable.                                 |
 
 Paging is explicit: a page ends with a `next:` cursor line to pass back with `--cursor`, and a bound that cut a result is named in the output, never silent.
 
