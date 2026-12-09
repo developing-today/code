@@ -155,7 +155,7 @@ fn failed_outbox_reports_pending_and_recovers_on_retry() {
     assert_eq!(delivered.load(Ordering::SeqCst), 0);
 
     fail.store(false, Ordering::SeqCst);
-    let still_pending = admission.pipeline().retry_outbox();
+    let still_pending = admission.pipeline().retry_outbox().unwrap();
     assert!(still_pending.is_empty());
     assert_eq!(delivered.load(Ordering::SeqCst), 1);
 }
