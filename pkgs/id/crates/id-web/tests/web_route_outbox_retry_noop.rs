@@ -114,7 +114,7 @@ fn web_route_retry_outbox_after_clean_delivery_is_noop() {
 
     let _ = admission.admit_route(op("w-obn-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
     for _ in 0..3 {
-        assert!(admission.pipeline().retry_outbox(&op("w-obn-1")).unwrap().is_empty());
+        assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     }
     assert_eq!(c.load(Ordering::SeqCst), 1);
 }
