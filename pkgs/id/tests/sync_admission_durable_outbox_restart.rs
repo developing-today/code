@@ -131,14 +131,15 @@ fn sync_admission_durable_outbox_recovers_after_restart() {
     let env = carrier_domain(SYNC_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
 
     {
-        let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+        let storage = MemStorage::default();
+        let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
         let mut p = AdmissionPipeline::new(
             gate_sync(),
             Arc::new(AllowReauth),
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.add_outbox_hook(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+        p.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
         let adm = SyncAdmission::new(p, Arc::new(Mutex::new(RevocationRegistry::new())));
         let _ = adm.admit(&mut store, op("sy-dob-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
         assert_eq!(cnt.load(Ordering::SeqCst), 0);
@@ -151,8 +152,10 @@ fn sync_admission_durable_outbox_recovers_after_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.add_outbox_hook(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail, cnt.clone())));
-    let report = p2.retry_outbox(&op("sy-dob-1")).unwrap();
-    assert_eq!(report.delivered.len(), 1);
+    p2.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail, cnt.clone())));
+    // retry_outbox() returns the hooks still pending after the pass; a
+    // successful redelivery leaves none pending.
+    let remaining = p2.retry_outbox().unwrap();
+    assert!(remaining.is_empty());
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 }
