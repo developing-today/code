@@ -1535,3 +1535,26 @@ id petname list --file <PATH> --owner <ACCOUNT>
 | --------- | ----------------- | ------------ | ------------------------------------- |
 | `--file`  | path              | — (required) | The `petnames.jsonl` journal to read. |
 | `--owner` | 64 hex characters | — (required) | The owner whose petnames to list.     |
+
+## `moderation`
+
+Signs, inspects and resolves `id.label/1` moderation labels from local files (#21550). A label is a labeler's signed, advisory statement about one `id://` object, such as `spam` or `!hide`. Each user decides which labelers to follow and what each value means to them. These commands read and write only the files they are given: nothing is published, sent to peers, hidden or deleted.
+
+```
+id moderation sign --key <PATH> --target <URI> --value <VALUE> --out <PATH> [--hash <HEX>] [--retract] [--reason <CATEGORY>] [--created <SECS>] [--expires <SECS>]
+id moderation inspect <FILE>
+id moderation resolve --subscriptions <PATH> --target <URI> [--hash <HEX>] [--now <SECS>] <LABEL>...
+```
+
+`sign` signs with an existing raw 32-byte key file and refuses to replace an existing `--out` file. `--retract` writes a label that withdraws the labeler's earlier label with the same target and value. `inspect` verifies one envelope and prints its fields. `resolve` verifies each label file, reports any that do not verify, and prints the action the subscriptions give the target, with the labeler and value behind it. `--json` prints JSON instead of lines.
+
+The subscriptions file is JSON. Each action is one of `allow`, `warn`, `collapse`, `blur` or `hide`; the most severe one wins, the newest label per labeler and value counts, and a retraction wins a tie. `clock_skew_secs` (default 300) is how far into the future a label's creation time may be.
+
+```json
+{
+  "clock_skew_secs": 300,
+  "labelers": {
+    "<64 hex labeler key>": { "spam": "hide", "nsfw": "blur" }
+  }
+}
+```
