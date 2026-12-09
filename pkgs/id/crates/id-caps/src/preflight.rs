@@ -29,10 +29,15 @@
 
 use std::collections::BTreeSet;
 
+use crate::cap_agreement::{
+    PreflightRefusal, SessionAgreementError, SessionCapabilityAgreement, remediate_shortfall,
+    specialization_refusals,
+};
 use crate::cap_expr::{
     CapRequirementsDoc, EvalContext, EvalOutcome, collect_referenced_caps, evaluate_requirements,
 };
 use crate::platform_declaration::PlatformDeclaration;
+use crate::specialization::SpecializationPreflight;
 use crate::used_caps::UsedCaps;
 
 /// The declared side: what the app's manifest states it requires.
@@ -301,6 +306,83 @@ impl ExprPreflightReport {
             && self.scanned_exceeds_declared.is_empty()
             && self.scanned_not_granted.is_empty()
     }
+
+    /// Convert this pre-flight report into a BLAKE3-hashed
+    /// [`SessionCapabilityAgreement`] or fail closed with a structured
+    /// [`PreflightRefusal`] (`IDEA-0583`).
+    ///
+    /// Refuses whenever `!self.passes()` (including uncertified scans,
+    /// undeclared/ungranted scanned capabilities, or an unsatisfied expression)
+    /// OR when an optional [`SpecializationPreflight`] does not pass (blocking
+    /// `rules-divergent` interstitial or missing active specialization caps).
+    pub fn into_session_agreement(
+        self,
+        world_id: impl Into<String>,
+        release_digest: impl Into<String>,
+        client_platform: impl Into<String>,
+        specializations: Option<&SpecializationPreflight>,
+        server_bundle_hash: Option<[u8; 32]>,
+        agreed_at_seq: u64,
+    ) -> Result<SessionCapabilityAgreement, Box<PreflightRefusal>> {
+        let world_id = world_id.into();
+        let release_digest = release_digest.into();
+        let client_platform = client_platform.into();
+
+        let unsupported_specializations = specializations
+            .map(specialization_refusals)
+            .unwrap_or_default();
+        let spec_blocks = specializations.is_some_and(|sp| !sp.passes())
+            || !unsupported_specializations.is_empty();
+
+        if !self.passes() || spec_blocks {
+            let (shortfall, remediations) = match self.outcome {
+                EvalOutcome::Unsatisfied { shortfall } => {
+                    let hints = remediate_shortfall(&shortfall);
+                    (Some(shortfall), hints)
+                }
+                EvalOutcome::Satisfied { .. } => (None, Vec::new()),
+            };
+            return Err(Box::new(PreflightRefusal {
+                world_id,
+                release_digest,
+                client_platform,
+                shortfall,
+                remediations,
+                unsupported_specializations,
+                scanned_uncertified: self.scanned_uncertified,
+                scanned_exceeds_declared: self.scanned_exceeds_declared,
+                scanned_not_granted: self.scanned_not_granted,
+            }));
+        }
+
+        let active_specializations = specializations
+            .map(|sp| sp.active_here.iter().map(|a| a.id.clone()).collect())
+            .unwrap_or_default();
+
+        SessionCapabilityAgreement::from_outcome(
+            world_id.clone(),
+            release_digest.clone(),
+            client_platform.clone(),
+            &self.outcome,
+            active_specializations,
+            server_bundle_hash,
+            agreed_at_seq,
+        )
+        .map_err(|err| match err {
+            SessionAgreementError::Unsatisfied(refusal) => refusal,
+            SessionAgreementError::EmptyField { .. } => Box::new(PreflightRefusal {
+                world_id,
+                release_digest,
+                client_platform,
+                shortfall: None,
+                remediations: Vec::new(),
+                unsupported_specializations,
+                scanned_uncertified: self.scanned_uncertified,
+                scanned_exceeds_declared: self.scanned_exceeds_declared,
+                scanned_not_granted: self.scanned_not_granted,
+            }),
+        })
+    }
 }
 
 /// Run expression-aware pre-flight comparing a [`CapRequirementsDoc`], a
@@ -341,6 +423,30 @@ pub fn preflight_with_expr(
         scanned_exceeds_declared,
         scanned_not_granted,
     }
+}
+
+/// End-to-end deterministic pre-flight negotiation producing either a
+/// BLAKE3-hashed [`SessionCapabilityAgreement`] or a structured
+/// [`PreflightRefusal`] (`IDEA-0583`).
+pub fn negotiate_preflight(
+    world_id: impl Into<String>,
+    client_platform: impl Into<String>,
+    doc: &CapRequirementsDoc,
+    scanned: &ScannedSide,
+    specializations: Option<&SpecializationPreflight>,
+    ctx: &EvalContext<'_>,
+    server_bundle_hash: Option<[u8; 32]>,
+    agreed_at_seq: u64,
+) -> Result<SessionCapabilityAgreement, Box<PreflightRefusal>> {
+    let report = preflight_with_expr(doc, scanned, ctx);
+    report.into_session_agreement(
+        world_id,
+        ctx.release_digest,
+        client_platform,
+        specializations,
+        server_bundle_hash,
+        agreed_at_seq,
+    )
 }
 
 #[cfg(test)]
