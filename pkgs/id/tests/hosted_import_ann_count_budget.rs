@@ -1,17 +1,22 @@
 //! Per-hook annotation count budget oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK,
-    MAX_ANNOTATIONS_PER_HOOK, MemoryOperationLedger, MemoryOutboxJournal, OpState, OperationId,
-    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK, MAX_ANNOTATIONS_PER_HOOK,
+    MemoryOperationLedger, MemoryOutboxJournal, OpState, OperationId, OperationLedger, OutboxEvent,
+    OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -131,8 +136,16 @@ fn gate_with_budget(max_bytes: u64) -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct CountAnnPrepare {
@@ -142,8 +155,12 @@ struct CountAnnPrepare {
 }
 
 impl PrepareHook for CountAnnPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { self.ns }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        self.ns
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         let anns = (0..self.count)
             .map(|i| Annotation::new(self.ns, format!("k{i}"), vec![1u8]).unwrap())
@@ -155,7 +172,11 @@ impl PrepareHook for CountAnnPrepare {
 #[test]
 fn hosted_annotation_count_over_budget_rejected_and_exact_limit_admitted() {
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-ann-cnt")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-ann-cnt")).unwrap(),
+    );
 
     let ledger_over = Arc::new(MemoryOperationLedger::new());
     let mut over_pipeline = AdmissionPipeline::new(
@@ -203,7 +224,13 @@ fn hosted_annotation_count_over_budget_rejected_and_exact_limit_admitted() {
     }));
     let exact = HostedImportAdmission::new(exact_pipeline);
     let HostedImportAdmissionOutcome::Committed { annotations, .. } = exact
-        .admit_import(OperationId::new("hi-ann-cnt-ok").unwrap(), &env, false, &ctx(), |_e, _v| Ok(()))
+        .admit_import(
+            OperationId::new("hi-ann-cnt-ok").unwrap(),
+            &env,
+            false,
+            &ctx(),
+            |_e, _v| Ok(()),
+        )
         .unwrap()
     else {
         panic!("expected Committed");

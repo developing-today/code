@@ -52,6 +52,10 @@ fn clock_skew_and_expiry_boundaries_control_degraded_flag() {
         sequence: 3,
     }
     .sign(&key);
-    assert!(!select_freshest(&[exact.clone()], &subject, now - 1).unwrap().degraded);
+    assert!(
+        !select_freshest(&[exact.clone()], &subject, now - 1)
+            .unwrap()
+            .degraded
+    );
     assert!(select_freshest(&[exact], &subject, now).unwrap().degraded);
 }
