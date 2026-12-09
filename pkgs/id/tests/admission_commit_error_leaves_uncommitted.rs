@@ -107,18 +107,18 @@ impl OutboxHook for CntOut {
 fn commit_closure_err_leaves_op_uncommitted_and_skips_outbox() {
     let o_cnt = Arc::new(AtomicUsize::new(0));
     let mut p = AdmissionPipeline::new(
-        gate(),
-        Arc::new(AllowReauth),
+        gate_alice(),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    p.add_outbox_hook(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
+    p.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
 
-    let env = carrier("alice", 11, TENANT_A, b"cerr".to_vec());
-    assert!(p.admit(op("st-ce-1"), &env, &ctx("alice", TENANT_A), |_| Err::<(), _>("disk full".to_string())).is_err());
+    let env = signed_env("alice", &key(11), TENANT_A, b"cerr".to_vec());
+    assert!(p.run(op("st-ce-1"), &env, &ctx("alice", TENANT_A), |_| Err("disk full".to_string())).is_err());
     assert_eq!(o_cnt.load(Ordering::SeqCst), 0);
 
-    let ok = p.admit(op("st-ce-1"), &env, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
-    assert!(ok.is_fresh_commit());
+    let ok = p.run(op("st-ce-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    assert!(matches!(ok, PipelineOutcome::Committed { .. }));
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 }
