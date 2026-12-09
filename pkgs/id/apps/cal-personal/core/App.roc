@@ -148,7 +148,7 @@ update = |model, _pid, raw_ev| {
         body = after_first_word(raw_bytes)
         done(import_ics(model, body))
     } else if head == "ICS" {
-        done(handle_ics_line(model, bytes_to_str(trim_bytes(after_first_word(raw_bytes)))))
+        done(handle_ics_line(model, bytes_to_str(ics_payload(raw_bytes))))
     } else {
         cmd = Line.parse_line(bytes_to_str(raw_bytes))
         next = match cmd.command {
@@ -227,7 +227,8 @@ handle_allday = |model, args| {
 
 add_event : Model, U64, U64, Bool, Str -> Model
 add_event = |model, start, duration, all_day, title| {
-    uid = "ev${U64.to_str(model.next_id)}"
+    fresh = fresh_uid(model.events, model.next_id)
+    uid = fresh.uid
     event = {
         uid: uid,
         summary: title,
@@ -244,7 +245,7 @@ add_event = |model, start, duration, all_day, title| {
     {
         ..model,
         events: List.append(model.events, event),
-        next_id: model.next_id + 1,
+        next_id: fresh.next + 1,
         last_msg: "ADDED ${uid} ${describe_start(event)} ${title}",
     }
 }
@@ -261,6 +262,8 @@ handle_repeat = |model, args| {
         opts = repeat_options(List.drop_first(args, 2), { ok: Bool.True, problem: "", freq: freq, interval: 1, count: 0, until: 0, byday: [] })
         if !opts.ok {
             { ..model, last_msg: "ERROR: ${opts.problem}" }
+        } else if opts.count > 0 and opts.until > 0 {
+            { ..model, last_msg: "ERROR: count_and_until" }
         } else if opts.freq != "WEEKLY" and !List.is_empty(opts.byday) {
             { ..model, last_msg: "ERROR: on_needs_weekly" }
         } else {
@@ -381,7 +384,7 @@ has_event = |model, uid| uid != "" and List.any(model.events, |e| e.uid == uid)
 handle_ics_line : Model, Str -> Model
 handle_ics_line = |model, line| {
     pending = List.append(model.pending, line)
-    if upper_str(line) == "END:VCALENDAR" {
+    if upper_str(bytes_to_str(trim_bytes(Str.to_utf8(line)))) == "END:VCALENDAR" {
         imported = import_ics({ ..model, pending: [] }, Str.to_utf8(Str.join_with(pending, "\n")))
         imported
     } else {
@@ -547,7 +550,7 @@ param_value = |prop, key| match List.find_first(prop.params, |p| p.key == key) {
 apply_property : Draft, Property -> Draft
 apply_property = |draft, prop| {
     match prop.name {
-        "UID" => { ..draft, uid: Line.format_line(prop.value) }
+        "UID" => { ..draft, uid: Line.format_line(unescape_text(prop.value)) }
         "SUMMARY" => { ..draft, summary: Line.format_line(unescape_text(prop.value)) }
         "DTSTART" => {
             stamp = parse_stamp(prop)
@@ -574,6 +577,9 @@ apply_property = |draft, prop| {
             }
         }
         "RRULE" => { ..draft, rrule: prop.value }
+        # An override instance shares its master's UID, so admitting it
+        # would replace the whole series. It is skipped and counted instead.
+        "RECURRENCE-ID" => note_problem(draft, "recurrence_id")
         "EXDATE" => {
             values = split_bytes(Str.to_utf8(prop.value), 44)
             List.fold(values, draft, |d, value| {
@@ -649,7 +655,11 @@ duration_loop = |bytes, idx, len, number, total, in_time, any| {
     } else {
         b = byte_at(bytes, idx)
         if b >= 48 and b <= 57 {
-            duration_loop(bytes, idx + 1, len, number * 10 + (b - 48).to_u64(), total, in_time, any)
+            if number > max_duration_number {
+                { ok: Bool.False, value: 0 }
+            } else {
+                duration_loop(bytes, idx + 1, len, number * 10 + (b - 48).to_u64(), total, in_time, any)
+            }
         } else if b == 84 and !in_time {
             duration_loop(bytes, idx + 1, len, 0, total, Bool.True, any)
         } else {
@@ -666,13 +676,28 @@ duration_loop = |bytes, idx, len, number, total, in_time, any| {
             } else {
                 99999
             }
-            if unit == 99999 {
+            if unit == 99999 or total > max_duration_minutes {
                 { ok: Bool.False, value: 0 }
             } else {
                 duration_loop(bytes, idx + 1, len, 0, total + number * unit, in_time, Bool.True)
             }
         }
     }
+}
+
+## Digit runs and running totals in a `DURATION` stay far below U64 overflow:
+## a component is at most ten digits and the total at most about 190,000 years.
+max_duration_number : U64
+max_duration_number = 999999999
+
+max_duration_minutes : U64
+max_duration_minutes = 100000000000
+
+## The first `ev<n>` UID at or after `n` that no event already uses.
+fresh_uid : List(Event), U64 -> { uid : Str, next : U64 }
+fresh_uid = |events, n| {
+    uid = "ev${U64.to_str(n)}"
+    if List.any(events, |e| e.uid == uid) { fresh_uid(events, n + 1) } else { { uid: uid, next: n } }
 }
 
 ## Turn one parsed `VEVENT` into an event, or count why it was skipped.
@@ -707,7 +732,8 @@ admit_draft = |tally, draft| {
         } else {
             0
         }
-        uid = if draft.uid == "" { "ev${U64.to_str(model.next_id)}" } else { draft.uid }
+        fresh = fresh_uid(model.events, model.next_id)
+        uid = if draft.uid == "" { fresh.uid } else { draft.uid }
         until = if rule.until == 0 {
             0
         } else if rule.until % minutes_per_day == 0 and draft.all_day {
@@ -728,7 +754,7 @@ admit_draft = |tally, draft| {
             byday: rule.byday,
             exdates: draft.exdates,
         }
-        next_id = if draft.uid == "" { model.next_id + 1 } else { model.next_id }
+        next_id = if draft.uid == "" { fresh.next + 1 } else { model.next_id }
         if List.any(model.events, |e| e.uid == uid) {
             events = List.map(model.events, |e| if e.uid == uid { event } else { e })
             { ..tally, model: { ..model, events: events, next_id: next_id }, replaced: tally.replaced + 1 }
@@ -954,15 +980,40 @@ char_boundary = |bytes, idx, floor| {
 ## Instance starts of one event in `[from, to)`, in order. COUNT counts every
 ## instance from `DTSTART`, including ones an `EXDATE` later removes.
 occurrences : Event, U64, U64 -> List(U64)
-occurrences = |e, from, to| expand_loop(e, from, to, 0, 0, [])
+occurrences = |e, from, to| {
+    k0 = first_period(e, from)
+    expand_loop(e, from, to, k0, k0 + 50000, 0, [])
+}
 
-expand_loop : Event, U64, U64, U64, U64, List(U64) -> List(U64)
-expand_loop = |e, from, to, k, emitted, acc| {
-    if k > 50000 or (e.freq == "" and k > 0) {
+## A period index at or before the first one that can reach `from`, so a
+## window years after `DTSTART` does not walk every period before it. A COUNT
+## rule must count from `DTSTART`, so it always starts at zero. Months are
+## taken as 31 days and years as 366, which only ever undershoots.
+first_period : Event, U64 -> U64
+first_period = |e, from| {
+    if e.count > 0 or e.freq == "" or from <= e.start {
+        0
+    } else {
+        gap = from / minutes_per_day - e.start / minutes_per_day
+        span = match e.freq {
+            "DAILY" => e.interval
+            "WEEKLY" => 7 * e.interval
+            "MONTHLY" => 31 * e.interval
+            "YEARLY" => 366 * e.interval
+            _ => 0
+        }
+        periods = if span == 0 { 0 } else { gap / span }
+        if periods > 0 { periods - 1 } else { 0 }
+    }
+}
+
+expand_loop : Event, U64, U64, U64, U64, U64, List(U64) -> List(U64)
+expand_loop = |e, from, to, k, last, emitted, acc| {
+    if k > last or (e.freq == "" and k > 0) {
         acc
     } else {
         step = consume(period_candidates(e, k), e, from, to, emitted, acc)
-        if step.stop { step.acc } else { expand_loop(e, from, to, k + 1, step.emitted, step.acc) }
+        if step.stop { step.acc } else { expand_loop(e, from, to, k + 1, last, step.emitted, step.acc) }
     }
 }
 
@@ -1186,12 +1237,15 @@ stdio_view = |model| {
     occs = month_occurrences(model.events, model.month)
     header = "CAL month=${fmt_month(model.month)} events=${U64.to_str(List.len(model.events))} occurrences=${U64.to_str(List.len(occs))}"
     agenda = List.map(List.take_first(occs, 40), |o| "  ${agenda_line(o)}")
-    export_lines = if model.exported {
-        List.keep_if(Str.split_on(export_ics(model.events), "\r\n"), |line| line != "")
+    lines = Line.format_lines(List.concat(List.prepend(agenda, header), [model.last_msg]))
+    if model.exported {
+        # Folded export lines keep their trailing spaces: a fold can split
+        # right after one, and trimming it would change the unfolded value.
+        export_lines = List.keep_if(Str.split_on(export_ics(model.events), "\r\n"), |line| line != "")
+        Str.concat(lines, Str.concat("\n", Str.join_with(List.map(export_lines, Line.sanitize), "\n")))
     } else {
-        []
+        lines
     }
-    Line.format_lines(List.concat(List.concat(List.prepend(agenda, header), [model.last_msg]), export_lines))
 }
 
 # --- Records, snapshot, restore --------------------------------------------
@@ -1294,7 +1348,7 @@ fmt_month = |month| "${pad4(month / 12)}-${pad2(month % 12 + 1)}"
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
-    if start + count > List.len(bytes) {
+    if count > 18 or start + count > List.len(bytes) {
         { ok: Bool.False, value: 0 }
     } else {
         List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
@@ -1350,8 +1404,12 @@ parse_u64_or : Str, U64 -> U64
 parse_u64_or = |text, fallback| {
     bytes = Str.to_utf8(text)
     len = List.len(bytes)
-    parsed = digits(bytes, 0, len)
-    if len == 0 or len > 12 or !parsed.ok { fallback } else { parsed.value }
+    if len == 0 or len > 12 {
+        fallback
+    } else {
+        parsed = digits(bytes, 0, len)
+        if parsed.ok { parsed.value } else { fallback }
+    }
 }
 
 insert_sorted_unique : List(U64), U64 -> List(U64)
@@ -1378,6 +1436,22 @@ first_word_upper = |bytes| {
     trimmed = trim_bytes(bytes)
     end = find_blank(trimmed, 0, List.len(trimmed))
     bytes_to_str(upper_bytes(List.sublist(trimmed, { start: 0, len: end })))
+}
+
+## The text after the `ICS` word and its one delimiter, with only a trailing
+## line break removed, so a folded continuation keeps its leading space.
+ics_payload : List(U8) -> List(U8)
+ics_payload = |bytes| {
+    len = List.len(bytes)
+    start = trim_start(bytes, 0, len)
+    word_end = find_blank(bytes, start, len)
+    end = trim_newlines(bytes, len, word_end)
+    if word_end >= end { [] } else { List.sublist(bytes, { start: word_end + 1, len: end - word_end - 1 }) }
+}
+
+trim_newlines : List(U8), U64, U64 -> U64
+trim_newlines = |bytes, end, floor| {
+    if end > floor and (byte_at(bytes, end - 1) == 10 or byte_at(bytes, end - 1) == 13) { trim_newlines(bytes, end - 1, floor) } else { end }
 }
 
 ## Everything after the first word, with its line breaks kept.
@@ -1589,6 +1663,52 @@ expect {
     m.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
     and List.is_empty(m.pending)
     and List.map(m.events, |e| e.duration) == [60]
+}
+
+# Line mode keeps a folded continuation's leading space, reads an escaped
+# UID, and skips a RECURRENCE-ID override instead of replacing its master.
+expect {
+    lines = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:a\\,b", "DTSTART:20261215T120000Z", "SUMMARY:Lunch with", "  team", "END:VEVENT", "BEGIN:VEVENT", "UID:a\\,b", "RECURRENCE-ID:20261215T120000Z", "DTSTART:20261215T140000Z", "SUMMARY:Moved", "END:VEVENT", "END:VCALENDAR"]
+    m = List.fold(lines, init(0), |acc, line| update(acc, 1, "ics ${line}"))
+    m.last_msg == "IMPORTED added=1 replaced=0 skipped=1 reasons=recurrence_id"
+    and List.map(m.events, |e| e.uid) == ["a,b"]
+    and List.map(m.events, |e| e.summary) == ["Lunch with team"]
+}
+
+# A generated UID never takes one an imported event already uses.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:ev1\nDTSTART:20261201T090000Z\nEND:VEVENT\nBEGIN:VEVENT\nDTSTART:20261202T090000Z\nEND:VEVENT\nEND:VCALENDAR"
+    m1 = update(init(0), 1, "import ${ics}")
+    m2 = update(m1, 1, "add 2026-12-03 10:00 30 Next")
+    List.map(m2.events, |e| e.uid) == ["ev1", "ev2", "ev3"]
+}
+
+# COUNT and UNTIL together are refused on the command as on import.
+expect {
+    m1 = update(init(0), 1, "add 2026-12-07 09:30 15 Standup")
+    update(m1, 1, "repeat ev1 daily count 3 until 2026-12-31").last_msg == "ERROR: count_and_until"
+}
+
+# Oversized numbers are refused rather than overflowing.
+expect !parse_duration(Str.to_utf8("PT99999999999999999999M")).ok
+expect !parse_duration(Str.to_utf8("P99999999W99999999D")).ok
+expect parse_u64_or("99999999999999999999", 7) == 7
+expect !digits(Str.to_utf8("123456789012345678901234"), 0, 24).ok
+
+# A window far past DTSTART is reached without walking every period.
+expect {
+    m1 = update(init(0), 1, "add 2026-12-07 09:30 15 Standup")
+    m2 = update(m1, 1, "repeat ev1 daily")
+    m3 = update(update(init(0), 1, "add 2026-12-07 09:30 15 Review"), 1, "repeat ev1 weekly every 2")
+    day_starts(m2, "ev1", day_number(2400, 1, 1), day_number(2400, 1, 4)) == ["2400-01-01", "2400-01-02", "2400-01-03"]
+    and day_starts(m3, "ev1", day_number(2400, 1, 1), day_number(2400, 2, 1)) == ["2400-01-03", "2400-01-17", "2400-01-31"]
+}
+
+# The export in the stdio view keeps a folded line's trailing space.
+expect {
+    title = Str.concat(Str.join_with(List.repeat("a", 66), ""), " bbbbbbbbbbbbbbbbbbbb")
+    m = update(update(init(0), 1, "add 2026-12-02 10:00 30 ${title}"), 1, "export")
+    Str.contains(stdio_view(m), "SUMMARY:${Str.join_with(List.repeat("a", 66), "")} \n")
 }
 
 # Navigation, agenda and errors.
