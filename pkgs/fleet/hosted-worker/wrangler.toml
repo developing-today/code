@@ -109,9 +109,19 @@ id = "88d6c91485c9492bb51b04ba914fc76b"
 # DECISION_EVENTS_WEBHOOK_SECRET Worker secret. See the [vars]
 # comment for the full contract.
 
-# No cron triggers: the scheduled ingestion sweep (the Worker
-# half of dual ingestion, #12590; design §7.3) is retired
-# (C2-S4, #17079; design D8 — it ran inert for its whole life:
+# Cron triggers: exactly one — the hosted feed builder
+# (#20764), every 5 minutes (the fleet-feed collector's own
+# cadence). The scheduled handler (src/worker.ts) regenerates
+# the feed's consumer projection from the decisions door's D1
+# store into FEED_KV (src/feed-builder.ts), so the projection
+# stays fresh with the laptop aggregator down.
+#
+# This is NOT the retired scheduled ingestion sweep (the
+# Worker half of dual ingestion, #12590; design §7.3; retired
+# C2-S4, #17079, design D8 — it ran inert for its whole life:
 # INGESTION_REPOS was never populated in production). The
 # sweeper survives as the on-demand POST /v1/ingestion/sweep
-# door, and backfill covers whole-scope passes.
+# door, and backfill covers whole-scope passes; it stays off
+# the timer.
+[triggers]
+crons = ["*/5 * * * *"]

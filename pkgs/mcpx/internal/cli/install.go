@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,25 +21,126 @@ var openCodeServerConfig = map[string]any{
 	"codemode": false,
 }
 
-// CmdInstall adds mcpx as a local MCP server to the current OpenCode project.
+// CmdInstall adds mcpx as a local MCP server to the current project for one
+// named harness: OpenCode (opencode.jsonc/opencode.json) or Claude Code
+// (.mcp.json). Exactly one harness argument is accepted.
 func (a *App) CmdInstall(_ context.Context, args []string) error {
-	if len(args) != 1 || args[0] != "opencode" {
-		return errors.New("usage: mcpx install opencode (run from the OpenCode project root)")
+	if len(args) != 1 {
+		return errors.New("usage: mcpx install opencode|claude (run from the project root)")
 	}
-	path, err := openCodeProjectConfigPath()
+	switch args[0] {
+	case "opencode":
+		path, err := openCodeProjectConfigPath()
+		if err != nil {
+			return err
+		}
+		changed, err := installOpenCodeConfig(path)
+		if err != nil {
+			return err
+		}
+		if changed {
+			fmt.Printf("added mcpx to %s; OpenCode will start it as a local MCP server\n", path)
+		} else {
+			fmt.Printf("mcpx is already configured in %s\n", path)
+		}
+		return nil
+	case "claude":
+		path := claudeCodeProjectConfigPath()
+		changed, err := installClaudeConfig(path)
+		if err != nil {
+			return err
+		}
+		if changed {
+			fmt.Printf("added mcpx to %s; Claude Code will start it as a local MCP server\n", path)
+		} else {
+			fmt.Printf("mcpx is already configured in %s\n", path)
+		}
+		return nil
+	default:
+		return errors.New("usage: mcpx install opencode|claude (run from the project root)")
+	}
+}
+
+const claudeCodeServerName = "mcpx"
+
+// claudeCodeServerConfig is the project .mcp.json entry from
+// pkgs/mcpx/docs/adapters/claude-code.md: a local stdio server Claude Code
+// starts as `mcpx serve --transport stdio`.
+var claudeCodeServerConfig = map[string]any{
+	"type":    "stdio",
+	"command": "mcpx",
+	"args":    []any{"serve", "--transport", "stdio"},
+}
+
+func claudeCodeProjectConfigPath() string {
+	return ".mcp.json"
+}
+
+// installClaudeConfig is deliberately limited to one declared server entry.
+// .mcp.json is strict JSON (not JSONC): the file is parsed with encoding/json
+// only, and a changed file is rewritten in one explicit canonical form —
+// two-space indent, encoding/json key order, trailing newline — so the
+// formatting behaviour is testable. An identical existing entry is a no-op
+// and leaves the file byte-for-byte unchanged, whatever its formatting; a
+// different existing entry is refused and never overwritten.
+func installClaudeConfig(path string) (bool, error) {
+	original, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("read Claude Code config %s: %w", path, err)
+	}
+	exists := !errors.Is(err, os.ErrNotExist)
+	if !exists {
+		original = []byte("{}")
+	}
+	var top map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(original))
+	decoder.UseNumber()
+	if err := decoder.Decode(&top); err != nil {
+		return false, fmt.Errorf("parse Claude Code config %s: %w", path, err)
+	}
+	if top == nil {
+		return false, fmt.Errorf("parse Claude Code config %s: top-level value must be an object", path)
+	}
+	if decoder.More() {
+		return false, fmt.Errorf("parse Claude Code config %s: unexpected content after the top-level object", path)
+	}
+	servers, ok := top["mcpServers"].(map[string]any)
+	if top["mcpServers"] != nil && !ok {
+		return false, fmt.Errorf("parse Claude Code config %s: mcpServers must be an object", path)
+	}
+	if existing, ok := servers[claudeCodeServerName]; ok {
+		if sameClaudeServer(existing) {
+			return false, nil
+		}
+		return false, fmt.Errorf("install into Claude Code config %s: it already has mcpServers.%s, which differs from mcpx install and was left unchanged", path, claudeCodeServerName)
+	}
+	if servers == nil {
+		servers = map[string]any{}
+		top["mcpServers"] = servers
+	}
+	servers[claudeCodeServerName] = claudeCodeServerConfig
+	rewritten, err := json.MarshalIndent(top, "", "  ")
 	if err != nil {
-		return err
+		return false, fmt.Errorf("prepare Claude Code config %s: %w", path, err)
 	}
-	changed, err := installOpenCodeConfig(path)
-	if err != nil {
-		return err
+	rewritten = append(rewritten, '\n')
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
 	}
-	if changed {
-		fmt.Printf("added mcpx to %s; OpenCode will start it as a local MCP server\n", path)
-	} else {
-		fmt.Printf("mcpx is already configured in %s\n", path)
+	if err := atomicWriteConfig(path, rewritten, mode); err != nil {
+		return false, fmt.Errorf("write Claude Code config %s: %w", path, err)
 	}
-	return nil
+	return true, nil
+}
+
+func sameClaudeServer(got any) bool {
+	wantBytes, _ := json.Marshal(claudeCodeServerConfig)
+	var want any
+	if err := json.Unmarshal(wantBytes, &want); err != nil {
+		return false
+	}
+	return reflect.DeepEqual(got, want)
 }
 
 func openCodeProjectConfigPath() (string, error) {
