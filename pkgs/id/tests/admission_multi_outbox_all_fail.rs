@@ -145,6 +145,6 @@ fn all_three_failed_outbox_hooks_drain_in_single_retry_pass() {
     assert_eq!(n.load(Ordering::SeqCst), 0);
 
     fail.store(false, Ordering::SeqCst);
-    assert!(pipeline.retry_outbox().is_empty());
+    assert!(pipeline.retry_outbox().unwrap().is_empty());
     assert_eq!(n.load(Ordering::SeqCst), 3);
 }
