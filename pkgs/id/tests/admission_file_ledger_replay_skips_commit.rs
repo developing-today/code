@@ -103,7 +103,7 @@ fn file_operation_ledger_cross_restart_replay_never_reinvokes_commit() {
     {
         let p = AdmissionPipeline::new(
             gate_alice(),
-            AllowReauth::new(1),
+            FlexReauth::new(1),
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(MemoryOutboxJournal::new()),
         );
@@ -117,7 +117,7 @@ fn file_operation_ledger_cross_restart_replay_never_reinvokes_commit() {
     let cc = commits.clone();
     let p = AdmissionPipeline::new(
         gate_alice(),
-        AllowReauth::new(1),
+        FlexReauth::new(1),
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(MemoryOutboxJournal::new()),
     );
