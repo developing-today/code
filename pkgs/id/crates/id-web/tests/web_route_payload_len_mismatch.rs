@@ -111,9 +111,13 @@ fn web_route_refuses_payload_length_mismatch_before_handler() {
         key: key(11).verifying_key().to_bytes(),
         suite: SUITE_ED25519.to_string(),
         payload_id: PayloadId::of(RAW, &payload).unwrap(),
-        payload_length: (payload.len() + 9) as u64,
+        payload_length: payload.len() as u64,
     };
-    let env = Envelope::sign(body, payload, &key(11)).unwrap();
+    let mut env = Envelope::sign(body, payload, &key(11)).unwrap();
+    // Envelope::sign validates the declared length, so the mismatch the
+    // carrier gate must refuse is introduced after signing (the sibling
+    // id-events payload-len oracle uses the same construction).
+    env.body.payload_length += 9;
     let runs = Arc::new(AtomicUsize::new(0));
     let runs_c = runs.clone();
 
