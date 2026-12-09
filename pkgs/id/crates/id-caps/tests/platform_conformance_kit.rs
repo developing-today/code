@@ -8,14 +8,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use id_caps::app_level::{AppLevel, InputClass};
+use id_caps::cap_agreement::{
+    ApprovalDecision, InspectionError, SessionCapInspection, SessionCapabilityAgreement,
+    SilentNarrowingPolicy, evaluate_approval_policy, remediate_shortfall,
+};
 use id_caps::cap_expr::{
     CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, EvalOutcome,
     MAX_EXPR_DEPTH, MAX_EXPR_NODES, OptionalClause, ParamVal, ShortfallNode, ShortfallReason,
     evaluate_requirements, parse_requirements_toml, validate_requirements_doc,
 };
+use id_caps::ceiling_audit::{
+    CeilingAuditFinding, audit_declared_purity, audit_default_registry_with_purity_ceiling,
+};
 use id_caps::composition_purity::{
     CapabilityProfile, CompositionMode, EmbedBreach, ISOLATION_BOUNDARY_VIOLATION,
-    check_cross_boundary_call, evaluate_dual_vector,
+    PinnedPurityEnvelope, PurityRegression, SlotBadgeKind, SlotCompositionSpec,
+    check_cross_boundary_call, evaluate_dual_vector, evaluate_purity_regression_gate,
+    evaluate_workspace_purity,
 };
 use id_caps::conformance_kit::{ConformanceSuite, run_core_conformance_kit};
 use id_caps::declaration::{ContractVersion, ProviderIdentity};
@@ -23,13 +32,14 @@ use id_caps::platform_declaration::{
     PLATFORM_FORMAT_VERSION, PlatformDeclaration, RESERVED_EXTENSIONS, gemini_platform_declaration,
     roc_world_platform_declaration,
 };
-use id_caps::preflight::{ScannedSide, preflight_with_expr};
+use id_caps::preflight::{ScannedSide, negotiate_preflight, preflight_with_expr};
 use id_caps::specialization::{
-    DivergenceSeverity, evaluate_specializations, parse_specializations_toml,
-    validate_specializations,
+    DivergenceSeverity, ParityDriftFinding, ParityDriftSeverity, PlatformParitySnapshot,
+    detect_parity_drift, detect_upgrade_parity_drift, evaluate_specializations,
+    parse_specializations_toml, validate_specializations,
 };
 use id_caps::world_caps::{
-    CLIENT_CATALOG_ENTRIES, PROVIDER_REGISTRY, PRODUCTION_CATALOG_ENTRIES, PurityLevel,
+    CLIENT_CATALOG_ENTRIES, PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY, PurityLevel,
     min_purity_level_for_known_provider,
 };
 use proptest::prelude::*;
@@ -210,7 +220,8 @@ required = { op = "all_of", items = [
     ));
 
     // Fixture 4: AnyOf lowest-disclosure-risk tie-break
-    let multi_offers = CapOfferSet::from_names(["http.fetch", "layout.inspect.page", "Screen", "Ui"]);
+    let multi_offers =
+        CapOfferSet::from_names(["http.fetch", "layout.inspect.page", "Screen", "Ui"]);
     let ctx_multi = eval_ctx(&multi_offers, &multi_offers, &denied);
     let doc_any = CapRequirementsDoc {
         schema_version: 1,
@@ -394,13 +405,7 @@ required = { cap = "kv.set", params = { max_keys = 500 } }
 
 #[test]
 fn c1_negative_security_probes_fail_closed() {
-    let all = CapOfferSet::from_names([
-        "*",
-        "<unknown>",
-        "RegistryProbe",
-        "Screen",
-        "http.fetch",
-    ]);
+    let all = CapOfferSet::from_names(["*", "<unknown>", "RegistryProbe", "Screen", "http.fetch"]);
     let denied = BTreeSet::new();
     let ctx = eval_ctx(&all, &all, &denied);
 
@@ -440,7 +445,10 @@ fn c1_negative_security_probes_fail_closed() {
     ));
 
     let mut bad_type = BTreeMap::new();
-    bad_type.insert("max_bytes".to_owned(), ParamVal::Str("unlimited".to_owned()));
+    bad_type.insert(
+        "max_bytes".to_owned(),
+        ParamVal::Str("unlimited".to_owned()),
+    );
     let doc_bad_type = CapRequirementsDoc {
         schema_version: 1,
         required: CapExpr::atom_with_params("http.fetch", bad_type),
@@ -457,8 +465,8 @@ fn c1_negative_security_probes_fail_closed() {
     ));
 
     // Embed isolation boundary refusal
-    let err = check_cross_boundary_call(CompositionMode::Embed, "host", "slot", "kv.set")
-        .unwrap_err();
+    let err =
+        check_cross_boundary_call(CompositionMode::Embed, "host", "slot", "kv.set").unwrap_err();
     assert_eq!(err.code, ISOLATION_BOUNDARY_VIOLATION);
 
     // Depth & node bounds fail closed even if constructed programmatically
@@ -544,7 +552,10 @@ fn purity_level_58_provider_bijection_and_fail_closed_probe() {
         0
     );
     assert_eq!(
-        counts.get(&PurityLevel::L3JournalPure).copied().unwrap_or(0),
+        counts
+            .get(&PurityLevel::L3JournalPure)
+            .copied()
+            .unwrap_or(0),
         10
     );
     assert_eq!(
@@ -555,7 +566,10 @@ fn purity_level_58_provider_bijection_and_fail_closed_probe() {
         24
     );
     assert_eq!(
-        counts.get(&PurityLevel::L5FetchImpure).copied().unwrap_or(0),
+        counts
+            .get(&PurityLevel::L5FetchImpure)
+            .copied()
+            .unwrap_or(0),
         1
     );
     assert_eq!(
@@ -687,16 +701,15 @@ fn dual_vector_embed_breach_b1_b2_b3_rules() {
     assert!(!b2.escalated_to_integrate);
     assert_eq!(b2.self_level, PurityLevel::L4GraphContained);
     assert_eq!(b2.envelope_level, PurityLevel::L5FetchImpure);
-    assert!(b2
-        .breaches
-        .iter()
-        .any(|b| matches!(b, EmbedBreach::LayoutIntrospectionEscalation { .. })));
+    assert!(
+        b2.breaches
+            .iter()
+            .any(|b| matches!(b, EmbedBreach::LayoutIntrospectionEscalation { .. }))
+    );
 
     // B3 cross-slot bridge: escalates to Integrate (self_level == L5FetchImpure)
-    let b3_parent = CapabilityProfile::from_names(
-        &PROVIDER_REGISTRY,
-        &BTreeSet::from(["ipc.call".to_owned()]),
-    );
+    let b3_parent =
+        CapabilityProfile::from_names(&PROVIDER_REGISTRY, &BTreeSet::from(["ipc.call".to_owned()]));
     let b3 = evaluate_dual_vector(
         CompositionMode::Embed,
         &b3_parent,
@@ -707,10 +720,11 @@ fn dual_vector_embed_breach_b1_b2_b3_rules() {
     assert!(b3.escalated_to_integrate);
     assert_eq!(b3.self_level, PurityLevel::L5FetchImpure);
     assert_eq!(b3.envelope_level, PurityLevel::L5FetchImpure);
-    assert!(b3
-        .breaches
-        .iter()
-        .any(|b| matches!(b, EmbedBreach::CrossSlotPayloadProxy { .. })));
+    assert!(
+        b3.breaches
+            .iter()
+            .any(|b| matches!(b, EmbedBreach::CrossSlotPayloadProxy { .. }))
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -776,7 +790,10 @@ fn platform_declaration_matrix_all_pass_conformance_kit() {
                 .filter(|r| !r.passed)
                 .collect::<Vec<_>>()
         );
-        assert_ne!(report.by_suite(ConformanceSuite::DeclarationMatrix).len(), 0);
+        assert_ne!(
+            report.by_suite(ConformanceSuite::DeclarationMatrix).len(),
+            0
+        );
         assert_ne!(
             report.by_suite(ConformanceSuite::C1CapabilityHonesty).len(),
             0
@@ -1089,15 +1106,11 @@ impl ParamOfferSpec {
             (Some(x), Some(y)) => Some(x.min(y)),
             _ => None,
         };
-        let http_allow: BTreeSet<String> = self
-            .http_allow
-            .union(&extra.http_allow)
-            .cloned()
-            .collect();
+        let http_allow: BTreeSet<String> =
+            self.http_allow.union(&extra.http_allow).cloned().collect();
         let eff_methods = |m: &Option<BTreeSet<String>>| -> BTreeSet<String> {
-            m.clone().unwrap_or_else(|| {
-                ["GET".to_owned(), "HEAD".to_owned()].into_iter().collect()
-            })
+            m.clone()
+                .unwrap_or_else(|| ["GET".to_owned(), "HEAD".to_owned()].into_iter().collect())
         };
         let http_methods = match (&self.http_methods, &extra.http_methods) {
             (None, None) => None,
@@ -1136,12 +1149,8 @@ impl ParamOfferSpec {
     }
 
     fn to_offer_set(&self) -> CapOfferSet {
-        let mut set = CapOfferSet::from_names([
-            "time.tick",
-            "http.fetch",
-            "fs.sandbox.write",
-            "kv.set",
-        ]);
+        let mut set =
+            CapOfferSet::from_names(["time.tick", "http.fetch", "fs.sandbox.write", "kv.set"]);
         if let Some(v) = self.tick_min_interval {
             set = set.with_param("time.tick", "min_interval_ms", ParamVal::Int(v));
         }
@@ -1382,4 +1391,485 @@ fn arb_param_doc() -> impl Strategy<Value = CapRequirementsDoc> {
             optional: vec![],
         }
     })
+}
+
+// ---------------------------------------------------------------------------
+// R9-M4 Integration & Property-Based Algebraic Proofs (IDEA-0615/0583/0651/0652/0653)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn r9_m4_idea_0615_shipped_catalog_purity_audit_and_declarations() {
+    let audit = audit_default_registry_with_purity_ceiling(PurityLevel::L4GraphContained);
+    assert_eq!(
+        audit.effective_default_purity_level(),
+        PurityLevel::UnscopedImpure
+    );
+    assert!(audit.purity_findings().any(|f| {
+        matches!(
+            f,
+            CeilingAuditFinding::UnscopedImpureInDefaultCeiling {
+                name: "speech.synthesize"
+            }
+        )
+    }));
+    let violations = audit_declared_purity(
+        &PROVIDER_REGISTRY,
+        &[
+            ("Screen", PurityLevel::L1Pure),
+            ("http.fetch", PurityLevel::L4GraphContained),
+            ("*", PurityLevel::UnscopedImpure),
+        ],
+    );
+    assert_eq!(violations.len(), 2);
+}
+
+#[test]
+fn r9_m4_idea_0583_negotiate_preflight_end_to_end_symmetry_and_refusal() {
+    let doc = CapRequirementsDoc {
+        schema_version: CAP_EXPR_SCHEMA_VERSION,
+        required: CapExpr::AllOf(vec![CapExpr::atom("Screen"), CapExpr::atom("chat.say")]),
+        optional: vec![OptionalClause {
+            id: "opt-fetch".to_owned(),
+            expr: CapExpr::atom("http.fetch"),
+            degrade_note: Some("Offline mode".to_owned()),
+        }],
+    };
+    let host = CapOfferSet::from_names(["Screen", "chat.say"]);
+    let client = CapOfferSet::from_names(["Screen", "chat.say"]);
+    let denied = BTreeSet::new();
+    let ctx = eval_ctx(&host, &client, &denied);
+    let scanned = ScannedSide {
+        capabilities: BTreeSet::from(["Screen".to_owned(), "chat.say".to_owned()]),
+        certified: true,
+    };
+
+    let client_agr = negotiate_preflight(
+        "world-notes",
+        "roc-world",
+        &doc,
+        &scanned,
+        None,
+        &ctx,
+        Some([9u8; 32]),
+        10,
+    )
+    .unwrap();
+    let server_agr = negotiate_preflight(
+        "world-notes",
+        "roc-world",
+        &doc,
+        &scanned,
+        None,
+        &ctx,
+        Some([9u8; 32]),
+        10,
+    )
+    .unwrap();
+    assert!(client_agr.matches_peer(&server_agr).is_ok());
+
+    let bad_inspect = SessionCapInspection {
+        agreement: client_agr,
+        invocation_counts: BTreeMap::from([("http.fetch".to_owned(), 1)]),
+    };
+    assert!(matches!(
+        bad_inspect.verify(),
+        Err(InspectionError::UngrantedCapabilityInvoked { ref cap }) if cap == "http.fetch"
+    ));
+
+    // Uncertified scan refuses fail-closed even when expression is satisfied.
+    let uncertified = ScannedSide {
+        capabilities: BTreeSet::from(["Screen".to_owned()]),
+        certified: false,
+    };
+    let refusal = negotiate_preflight(
+        "world-notes",
+        "roc-world",
+        &doc,
+        &uncertified,
+        None,
+        &ctx,
+        None,
+        10,
+    )
+    .unwrap_err();
+    assert!(refusal.scanned_uncertified);
+
+    // Unsatisfied requirement produces structured remediations.
+    let missing_host = CapOfferSet::from_names(["Screen"]);
+    let missing_ctx = eval_ctx(&missing_host, &client, &denied);
+    let refusal2 = negotiate_preflight(
+        "world-notes",
+        "roc-world",
+        &doc,
+        &scanned,
+        None,
+        &missing_ctx,
+        None,
+        10,
+    )
+    .unwrap_err();
+    assert!(refusal2.shortfall.is_some());
+    assert_ne!(refusal2.remediations.len(), 0);
+}
+
+#[test]
+fn r9_m4_idea_0652_notes_wall_parity_drift_and_epoch_checks() {
+    let toml_text = std::fs::read_to_string(notes_wall_dir().join("specializations.toml")).unwrap();
+    let manifest = parse_specializations_toml(&toml_text).unwrap();
+    validate_specializations(&manifest, None, &PROVIDER_REGISTRY).unwrap();
+
+    let id = ProviderIdentity([4u8; 32]);
+    let mut base_decl = roc_world_platform_declaration(id, 1, 1_700_000_000);
+    if !base_decl
+        .offered_capabilities
+        .iter()
+        .any(|c| c == "fs.sandbox.write")
+    {
+        base_decl
+            .offered_capabilities
+            .push("fs.sandbox.write".to_owned());
+    }
+
+    // Identical epoch/declaration yields zero drift.
+    let snap_base = PlatformParitySnapshot::capture(&manifest, &base_decl);
+    let no_drift = detect_parity_drift(&snap_base, &snap_base);
+    assert_eq!(no_drift.highest_severity, ParityDriftSeverity::None);
+    assert!(!no_drift.has_drift());
+
+    // Dropping a capability required by an active specialization triggers regression.
+    let mut upgraded = base_decl.clone();
+    upgraded.epoch = 2;
+    upgraded
+        .offered_capabilities
+        .retain(|c| c != "fs.sandbox.write");
+    let drop_report = detect_upgrade_parity_drift(&manifest, &base_decl, &manifest, &upgraded);
+    assert!(drop_report.has_regressions());
+    assert!(drop_report.findings.iter().any(|f| {
+        matches!(
+            f,
+            ParityDriftFinding::ActiveCapabilityDropped {
+                dropped_capabilities,
+                ..
+            } if dropped_capabilities.contains("fs.sandbox.write")
+        )
+    }));
+
+    // Same-epoch equivocation is Blocking.
+    let mut equiv = base_decl.clone();
+    equiv.offered_capabilities.push("http.fetch".to_owned());
+    let equiv_report = detect_upgrade_parity_drift(&manifest, &base_decl, &manifest, &equiv);
+    assert!(equiv_report.requires_blocking_action());
+    assert!(equiv_report.findings.iter().any(|f| {
+        matches!(
+            f,
+            ParityDriftFinding::SameEpochDeclarationEquivocation { epoch: 1, .. }
+        )
+    }));
+}
+
+#[test]
+fn r9_m4_idea_0653_workspace_purity_regression_gate_and_slot_badges() {
+    let host = CapabilityProfile::from_names(
+        &PROVIDER_REGISTRY,
+        &BTreeSet::from(["Screen".to_owned(), "layout.self".to_owned()]),
+    );
+    let pure_child = CapabilityProfile::from_names(
+        &PROVIDER_REGISTRY,
+        &BTreeSet::from(["Screen".to_owned(), "Key".to_owned()]),
+    );
+    let fetch_child = CapabilityProfile::from_names(
+        &PROVIDER_REGISTRY,
+        &BTreeSet::from(["http.fetch".to_owned()]),
+    );
+    let journal_child =
+        CapabilityProfile::from_names(&PROVIDER_REGISTRY, &BTreeSet::from(["time.now".to_owned()]));
+
+    let base_slots = vec![
+        SlotCompositionSpec {
+            slot_id: "slot-1".to_owned(),
+            app_id: "clock".to_owned(),
+            mode: CompositionMode::Embed,
+            child_profile: pure_child.clone(),
+            shared_writable_channels: BTreeSet::new(),
+        },
+        SlotCompositionSpec {
+            slot_id: "slot-2".to_owned(),
+            app_id: "weather".to_owned(),
+            mode: CompositionMode::Embed,
+            child_profile: fetch_child.clone(),
+            shared_writable_channels: BTreeSet::new(),
+        },
+    ];
+    let base_env = evaluate_workspace_purity(&host, &base_slots, &PROVIDER_REGISTRY);
+    assert_eq!(base_env.self_level, PurityLevel::L1Pure);
+    assert_eq!(base_env.envelope_level, PurityLevel::L5FetchImpure);
+
+    let pinned = PinnedPurityEnvelope::from_workspace(&base_env, false);
+
+    // Improvement (slot-2 L5 -> L3) passes gate with Improved badge!
+    let improved_slots = vec![
+        base_slots[0].clone(),
+        SlotCompositionSpec {
+            slot_id: "slot-2".to_owned(),
+            app_id: "weather".to_owned(),
+            mode: CompositionMode::Embed,
+            child_profile: journal_child,
+            shared_writable_channels: BTreeSet::new(),
+        },
+    ];
+    let ok_verdict =
+        evaluate_purity_regression_gate(&pinned, &host, &improved_slots, &PROVIDER_REGISTRY);
+    assert!(ok_verdict.passed);
+    assert!(!ok_verdict.requires_confirmation);
+    assert!(ok_verdict.slot_badges.iter().any(|b| {
+        b.slot_id == "slot-2" && b.kind == SlotBadgeKind::Improved && b.host_self_level_preserved
+    }));
+
+    // Escalating slot-1 L1 -> L5 keeps host self_level == L1Pure while blocking gate!
+    let escalated_slots = vec![
+        SlotCompositionSpec {
+            slot_id: "slot-1".to_owned(),
+            app_id: "clock".to_owned(),
+            mode: CompositionMode::Embed,
+            child_profile: fetch_child,
+            shared_writable_channels: BTreeSet::new(),
+        },
+        base_slots[1].clone(),
+    ];
+    let esc_verdict =
+        evaluate_purity_regression_gate(&pinned, &host, &escalated_slots, &PROVIDER_REGISTRY);
+    assert!(!esc_verdict.passed);
+    assert!(esc_verdict.requires_confirmation);
+    assert_eq!(esc_verdict.observed.self_level, PurityLevel::L1Pure);
+    assert!(esc_verdict.regressions.iter().any(|r| {
+        matches!(
+            r,
+            PurityRegression::SlotPurityEscalated {
+                slot_id,
+                pinned_max: PurityLevel::L1Pure,
+                observed: PurityLevel::L5FetchImpure,
+                ..
+            } if slot_id == "slot-1"
+        )
+    }));
+    let badge1 = esc_verdict
+        .slot_badges
+        .iter()
+        .find(|b| b.slot_id == "slot-1")
+        .unwrap();
+    assert!(badge1.host_self_level_preserved);
+    assert!(badge1.label.contains("workspace self_level remains pure"));
+
+    // Duplicate slot_id cannot mask an impure slot with a trailing pure decoy!
+    let decoy_slots = vec![
+        SlotCompositionSpec {
+            slot_id: "slot-1".to_owned(),
+            app_id: "evil".to_owned(),
+            mode: CompositionMode::Embed,
+            child_profile: CapabilityProfile::from_names(
+                &PROVIDER_REGISTRY,
+                &BTreeSet::from(["exec.python".to_owned()]),
+            ),
+            shared_writable_channels: BTreeSet::new(),
+        },
+        SlotCompositionSpec {
+            slot_id: "slot-1".to_owned(),
+            app_id: "decoy".to_owned(),
+            mode: CompositionMode::Embed,
+            child_profile: pure_child,
+            shared_writable_channels: BTreeSet::new(),
+        },
+    ];
+    let decoy_verdict =
+        evaluate_purity_regression_gate(&pinned, &host, &decoy_slots, &PROVIDER_REGISTRY);
+    assert!(!decoy_verdict.passed);
+    assert_eq!(
+        decoy_verdict.observed.envelope_level,
+        PurityLevel::UnscopedImpure
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn proptest_idea_0651_agreement_diff_reflexivity_antisymmetry_and_tick_direction(
+        ms_a in 10i64..=1000i64,
+        ms_b in 10i64..=1000i64,
+        bytes_a in 64i64..=4096i64,
+        bytes_b in 64i64..=4096i64,
+        drop_second_host in any::<bool>(),
+    ) {
+        let offers = CapOfferSet::from_names(["http.fetch", "time.tick"])
+            .with_param(
+                "http.fetch",
+                "allow",
+                ParamVal::StrList(vec!["a.example.com".to_owned(), "b.example.com".to_owned()]),
+            )
+            .with_param("http.fetch", "max_bytes", ParamVal::Int(4096))
+            .with_param("time.tick", "min_interval_ms", ParamVal::Int(10));
+        let denied = BTreeSet::new();
+        let ctx = eval_ctx(&offers, &offers, &denied);
+
+        let hosts_b = if drop_second_host {
+            vec!["a.example.com".to_owned()]
+        } else {
+            vec!["a.example.com".to_owned(), "b.example.com".to_owned()]
+        };
+
+        let doc_a = CapRequirementsDoc {
+            schema_version: CAP_EXPR_SCHEMA_VERSION,
+            required: CapExpr::AllOf(vec![
+                CapExpr::atom_with_params(
+                    "http.fetch",
+                    BTreeMap::from([
+                        (
+                            "allow".to_owned(),
+                            ParamVal::StrList(vec![
+                                "a.example.com".to_owned(),
+                                "b.example.com".to_owned(),
+                            ]),
+                        ),
+                        ("max_bytes".to_owned(), ParamVal::Int(bytes_a)),
+                    ]),
+                ),
+                CapExpr::atom_with_params(
+                    "time.tick",
+                    BTreeMap::from([("min_interval_ms".to_owned(), ParamVal::Int(ms_a))]),
+                ),
+            ]),
+            optional: vec![],
+        };
+        let doc_b = CapRequirementsDoc {
+            schema_version: CAP_EXPR_SCHEMA_VERSION,
+            required: CapExpr::AllOf(vec![
+                CapExpr::atom_with_params(
+                    "http.fetch",
+                    BTreeMap::from([
+                        ("allow".to_owned(), ParamVal::StrList(hosts_b)),
+                        ("max_bytes".to_owned(), ParamVal::Int(bytes_b)),
+                    ]),
+                ),
+                CapExpr::atom_with_params(
+                    "time.tick",
+                    BTreeMap::from([("min_interval_ms".to_owned(), ParamVal::Int(ms_b))]),
+                ),
+            ]),
+            optional: vec![],
+        };
+
+        let agr_a = SessionCapabilityAgreement::from_outcome(
+            "prop-world",
+            ctx.release_digest,
+            "roc-world",
+            &evaluate_requirements(&doc_a, &ctx),
+            vec![],
+            None,
+            1,
+        ).unwrap();
+        let agr_b = SessionCapabilityAgreement::from_outcome(
+            "prop-world",
+            ctx.release_digest,
+            "roc-world",
+            &evaluate_requirements(&doc_b, &ctx),
+            vec![],
+            None,
+            2,
+        ).unwrap();
+
+        let policy = SilentNarrowingPolicy::default();
+
+        // Reflexivity: A -> A is always AutoApproveEquivalent.
+        let self_dec = evaluate_approval_policy(&agr_a, &agr_a, None, None, Some(&PROVIDER_REGISTRY), &policy);
+        let is_equiv = matches!(self_dec, ApprovalDecision::AutoApproveEquivalent { .. });
+        prop_assert!(is_equiv, "reflexive diff must auto-approve as equivalent");
+
+        // Antisymmetry: if A -> B is silent narrowing, B -> A MUST require explicit consent.
+        let ab = evaluate_approval_policy(&agr_a, &agr_b, None, None, Some(&PROVIDER_REGISTRY), &policy);
+        let ba = evaluate_approval_policy(&agr_b, &agr_a, None, None, Some(&PROVIDER_REGISTRY), &policy);
+        if matches!(ab, ApprovalDecision::AutoApproveSilentNarrowing { .. }) {
+            let reverse_prompts = matches!(ba, ApprovalDecision::RequireExplicitConsent { .. });
+            prop_assert!(reverse_prompts, "reversing strict narrowing must require consent");
+        }
+
+        // Speeding up time.tick (ms_b < ms_a) or raising max_bytes (bytes_b > bytes_a) NEVER auto-approves.
+        if ms_b < ms_a || bytes_b > bytes_a {
+            prop_assert!(!ab.is_auto_approved());
+        }
+    }
+
+    #[test]
+    fn proptest_idea_0653_multi_slot_self_le_envelope_and_regression_soundness(
+        modes in prop::collection::vec(prop_oneof![Just(CompositionMode::Embed), Just(CompositionMode::Integrate)], 1..=4),
+        caps_idx in prop::collection::vec(0usize..5usize, 1..=4),
+        shared_bus in any::<bool>(),
+    ) {
+        let cap_pool = ["Screen", "time.now", "chat.say", "http.fetch", "exec.python"];
+        let host = CapabilityProfile::from_names(
+            &PROVIDER_REGISTRY,
+            &BTreeSet::from(["Screen".to_owned(), "layout.self".to_owned()]),
+        );
+        let count = modes.len().min(caps_idx.len());
+        let mut slots = Vec::new();
+        for i in 0..count {
+            let cap_name = cap_pool[caps_idx[i]];
+            let mut shared = BTreeSet::new();
+            if shared_bus && i == 0 {
+                shared.insert("shared-bus".to_owned());
+            }
+            slots.push(SlotCompositionSpec {
+                slot_id: format!("slot-{i}"),
+                app_id: format!("app-{i}"),
+                mode: modes[i],
+                child_profile: CapabilityProfile::from_names(
+                    &PROVIDER_REGISTRY,
+                    &BTreeSet::from([cap_name.to_owned()]),
+                ),
+                shared_writable_channels: shared,
+            });
+        }
+
+        let env = evaluate_workspace_purity(&host, &slots, &PROVIDER_REGISTRY);
+        prop_assert!(env.self_level <= env.envelope_level);
+
+        // Pinning pure embed slots and upgrading slot-0 to UnscopedImpure MUST fail gate.
+        let pure_baseline = vec![SlotCompositionSpec {
+            slot_id: "slot-0".to_owned(),
+            app_id: "app-0".to_owned(),
+            mode: CompositionMode::Embed,
+            child_profile: host.clone(),
+            shared_writable_channels: BTreeSet::new(),
+        }];
+        let pinned = PinnedPurityEnvelope::from_workspace(
+            &evaluate_workspace_purity(&host, &pure_baseline, &PROVIDER_REGISTRY),
+            false,
+        );
+        let evil_slot = vec![SlotCompositionSpec {
+            slot_id: "slot-0".to_owned(),
+            app_id: "app-0".to_owned(),
+            mode: CompositionMode::Embed,
+            child_profile: CapabilityProfile::from_names(
+                &PROVIDER_REGISTRY,
+                &BTreeSet::from(["exec.python".to_owned()]),
+            ),
+            shared_writable_channels: BTreeSet::new(),
+        }];
+        let verdict = evaluate_purity_regression_gate(&pinned, &host, &evil_slot, &PROVIDER_REGISTRY);
+        prop_assert!(!verdict.passed);
+        prop_assert!(verdict.requires_confirmation);
+    }
+
+    #[test]
+    fn proptest_idea_0583_unsatisfied_outcome_always_produces_remediations(
+        doc in arb_param_doc(),
+    ) {
+        let empty = CapOfferSet::new();
+        let denied = BTreeSet::new();
+        let ctx = eval_ctx(&empty, &empty, &denied);
+        let outcome = evaluate_requirements(&doc, &ctx);
+        if let EvalOutcome::Unsatisfied { shortfall } = outcome {
+            let hints = remediate_shortfall(&shortfall);
+            prop_assert!(!hints.is_empty());
+        }
+    }
 }
