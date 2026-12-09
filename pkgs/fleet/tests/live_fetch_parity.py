@@ -4,6 +4,7 @@
 Argument contract (#3352): strict argparse, no abbreviation; all arguments and
 pure value constraints are checked before filesystem access or subprocesses.
 """
+
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -48,12 +49,19 @@ def parse(argv):
 
 def command(argv, directory, label, timeout):
     record = {"argv": argv, "started": stamp(), "status": None}
-    with (directory / (label + ".stdout")).open("wb") as out, \
-            (directory / (label + ".stderr")).open("wb") as err:
+    with (
+        (directory / (label + ".stdout")).open("wb") as out,
+        (directory / (label + ".stderr")).open("wb") as err,
+    ):
         try:
             record["status"] = subprocess.run(
-                argv, stdout=out, stderr=err, timeout=timeout, check=False,
-                stdin=subprocess.DEVNULL).returncode
+                argv,
+                stdout=out,
+                stderr=err,
+                timeout=timeout,
+                check=False,
+                stdin=subprocess.DEVNULL,
+            ).returncode
         except (subprocess.TimeoutExpired, OSError) as exc:
             record["error"] = str(exc)
     record["finished"] = stamp()
@@ -67,9 +75,11 @@ def evaluate(case, record, out, seed, a):
     if record["status"] is None:
         return "unverified"
     if case == "overshoot":
-        refusal = (f"local {out} is {len(seed)} bytes but remote {a.remote_file} "
-                   f"is only {a.fixture_size}; refusing to append — remove or "
-                   "rename the local file and retry")
+        refusal = (
+            f"local {out} is {len(seed)} bytes but remote {a.remote_file} "
+            f"is only {a.fixture_size}; refusing to append — remove or "
+            "rename the local file and retry"
+        )
         stderr = Path(record["stderr"]).read_text(errors="replace")
         if record["status"] == 0:
             return "failed"
@@ -80,11 +90,16 @@ def evaluate(case, record, out, seed, a):
         return "unverified"
     if not out.is_file() or out.stat().st_size != a.fixture_size:
         return "failed"
-    receipt = (rf"fetched {a.fixture_size} bytes from {re.escape(a.remote_file)} -> "
-               rf"{re.escape(str(out))} in [1-9][0-9]* round trip\(s\)"
-               + (rf" \(resumed from offset {len(seed)}\)" if seed else "") + r"\n?")
-    streams_ok = (Path(record["stdout"]).read_bytes() == b"" and
-                  re.fullmatch(receipt, Path(record["stderr"]).read_text()) is not None)
+    receipt = (
+        rf"fetched {a.fixture_size} bytes from {re.escape(a.remote_file)} -> "
+        rf"{re.escape(str(out))} in [1-9][0-9]* round trip\(s\)"
+        + (rf" \(resumed from offset {len(seed)}\)" if seed else "")
+        + r"\n?"
+    )
+    streams_ok = (
+        Path(record["stdout"]).read_bytes() == b""
+        and re.fullmatch(receipt, Path(record["stderr"]).read_text()) is not None
+    )
     return "passed" if streams_ok and digest(out) == a.expected_sha256 else "failed"
 
 
@@ -95,27 +110,43 @@ def run(a, runner=command):
     legacy = Path(a.legacy)
     frozen = Path(__file__).resolve().parents[1] / "laptop-agent-legacy.py"
     if digest(legacy) != digest(frozen):
-        raise ValueError("--legacy must match the checkout's frozen laptop-agent-legacy.py")
+        raise ValueError(
+            "--legacy must match the checkout's frozen laptop-agent-legacy.py"
+        )
     fleet = Path(a.fleet)
     if not fleet.is_file():
         raise ValueError("--fleet must name an existing candidate binary")
     directory.mkdir(mode=0o700)  # exclusive: even an empty existing dir is refused
-    report = {"scope": "fetch-only; no retirement claim", "started": stamp(),
-              "fixture": {"path": a.remote_file, "size": a.fixture_size,
-                          "sha256": a.expected_sha256, "chunk": a.chunk},
-              "fleet_sha256": digest(fleet), "legacy_sha256": digest(legacy),
-              "commands": [], "cases": [], "outcome": "unverified"}
+    report = {
+        "scope": "fetch-only; no retirement claim",
+        "started": stamp(),
+        "fixture": {
+            "path": a.remote_file,
+            "size": a.fixture_size,
+            "sha256": a.expected_sha256,
+            "chunk": a.chunk,
+        },
+        "fleet_sha256": digest(fleet),
+        "legacy_sha256": digest(legacy),
+        "commands": [],
+        "cases": [],
+        "outcome": "unverified",
+    }
     try:
-        for label, args in (("version", [a.fleet, "--version"]),
-                            ("capabilities", [a.fleet, "capabilities"])):
+        for label, args in (
+            ("version", [a.fleet, "--version"]),
+            ("capabilities", [a.fleet, "capabilities"]),
+        ):
             record = runner(args, directory, label, a.timeout)
             report["commands"].append(record)
             if record["status"] == 0:
                 report[label] = Path(record["stdout"]).read_text(errors="replace")
         seed = None
         for case in ("fresh", "resume", "complete", "overshoot"):
-            for name, prefix in (("legacy", [sys.executable, "-I", a.legacy]),
-                                 ("candidate", [a.fleet, "laptop-agent"])):
+            for name, prefix in (
+                ("legacy", [sys.executable, "-I", a.legacy]),
+                ("candidate", [a.fleet, "laptop-agent"]),
+            ):
                 label = name + "-" + case
                 out = directory / (label + ".bin")
                 initial = b""
@@ -123,20 +154,36 @@ def run(a, runner=command):
                     if seed is None:
                         report["cases"].append({"case": label, "outcome": "unverified"})
                         continue
-                    initial = {"resume": seed[:len(seed) // 2],
-                               "complete": seed, "overshoot": seed + b"!"}[case]
+                    initial = {
+                        "resume": seed[: len(seed) // 2],
+                        "complete": seed,
+                        "overshoot": seed + b"!",
+                    }[case]
                     out.write_bytes(initial)
-                record = runner(prefix + ["fetch", "--chunk", str(a.chunk),
-                                          a.remote_file, str(out)], directory, label, a.timeout)
+                record = runner(
+                    prefix
+                    + ["fetch", "--chunk", str(a.chunk), a.remote_file, str(out)],
+                    directory,
+                    label,
+                    a.timeout,
+                )
                 report["commands"].append(record)
                 result = evaluate(case, record, out, initial, a)
-                report["cases"].append({"case": label, "outcome": result,
-                                        "sha256": digest(out) if out.is_file() else None})
+                report["cases"].append(
+                    {
+                        "case": label,
+                        "outcome": result,
+                        "sha256": digest(out) if out.is_file() else None,
+                    }
+                )
                 if case == "fresh" and name == "legacy" and result == "passed":
                     seed = out.read_bytes()
         outcomes = [item["outcome"] for item in report["cases"]]
         metadata_ok = all(c["status"] == 0 for c in report["commands"][:2])
-        unchanged = digest(fleet) == report["fleet_sha256"] and digest(legacy) == report["legacy_sha256"]
+        unchanged = (
+            digest(fleet) == report["fleet_sha256"]
+            and digest(legacy) == report["legacy_sha256"]
+        )
         if outcomes == ["passed"] * 8 and metadata_ok and unchanged:
             report["outcome"] = "passed"
         elif "failed" in outcomes:
@@ -156,7 +203,14 @@ def main(argv=None):
     except (OSError, ValueError) as exc:
         print(f"unverified: {exc}", file=sys.stderr)
         return 2
-    print(json.dumps({"outcome": report["outcome"], "report": str(Path(a.output_dir) / "report.json")}))
+    print(
+        json.dumps(
+            {
+                "outcome": report["outcome"],
+                "report": str(Path(a.output_dir) / "report.json"),
+            }
+        )
+    )
     return {"passed": 0, "failed": 1, "unverified": 2}[report["outcome"]]
 
 

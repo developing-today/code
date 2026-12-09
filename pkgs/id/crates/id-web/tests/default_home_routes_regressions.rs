@@ -837,6 +837,14 @@ async fn iteration3_security_crypto_regressions_h1_to_m3() {
     assert_eq!(game_rec["acceptedBy"], "bob");
 
     // M1: D5 edge endpoints omitted from req.nodes are still ACL-filtered
+    for obj in [
+        json!({ "id": "pub-focus", "title": "Root Note", "body": "Public focus", "owner": "alice", "object_policy": "public" }),
+        json!({ "id": "pub-post", "title": "Public Post", "body": "Public source", "owner": "alice", "object_policy": "public" }),
+        json!({ "id": "priv-doc", "title": "Secret", "body": "Private body", "owner": "bob", "object_policy": "private", "managers": ["bob"] }),
+    ] {
+        let (s, _, _) = post_json(&router, "/api/core-graph/object", obj).await;
+        assert_eq!(s, StatusCode::OK);
+    }
     let (s, j, _) = post_json(
         &router,
         "/api/d5/graph/query",
@@ -902,6 +910,7 @@ async fn iteration3_security_crypto_regressions_h1_to_m3() {
         json!({
             "id": "col-m3-comma",
             "owner": "bob",
+            "actor": "bob",
             "managers": ["bob"],
             "members": ["m3-a", "m3-b,c", "m3-a,b", "m3-c"]
         }),
@@ -1347,6 +1356,7 @@ async fn d5_labels_drop_line_separators_and_bidi_controls() {
 #[tokio::test]
 async fn d5_frame_is_built_over_the_core_graph_and_respects_read_authority() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
 
     // An outsider sees the public note but not the private object it embeds.
     let (s, j, _) = post_json(
@@ -1487,6 +1497,31 @@ async fn graph_app_page_serves_the_shared_renderer_under_a_strict_csp() {
 }
 
 #[tokio::test]
+async fn home_apps_bar_launches_the_core_graph_beside_its_sibling_apps() {
+    let (router, _dir) = make_router().await;
+
+    for home in ["/", "/?mode=zero-js"] {
+        let (s, _, body) = get_req(&router, home).await;
+        assert_eq!(s, StatusCode::OK, "{home}");
+        let html = String::from_utf8(body).unwrap();
+        let start = html.find(r#"<nav id="apps-launcher""#).expect(home);
+        let nav = &html[start..start + html[start..].find("</nav>").unwrap()];
+        let hrefs: Vec<&str> = nav
+            .split(r#"href=""#)
+            .skip(1)
+            .map(|rest| &rest[..rest.find('"').unwrap()])
+            .collect();
+        assert_eq!(hrefs.first(), Some(&"/apps/graph"), "{nav}");
+        assert!(hrefs.len() >= 4, "{nav}");
+        // Every app the bar offers opens.
+        for href in hrefs {
+            let (s, _, _) = get_req(&router, href).await;
+            assert_eq!(s, StatusCode::OK, "{href}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn graph_app_page_carries_the_organising_panel_without_a_form() {
     let (router, _dir) = make_router().await;
     let (s, _, body) = get_req(&router, "/apps/graph?viewer=ana").await;
@@ -1505,6 +1540,10 @@ async fn graph_app_page_carries_the_organising_panel_without_a_form() {
         "organise-status",
         "changes-more",
         "changes",
+        "composed",
+        "export",
+        "import",
+        "bundle",
     ] {
         assert!(html.contains(&format!("id=\"{id}\"")), "no #{id}");
     }
@@ -1525,6 +1564,7 @@ async fn graph_app_page_carries_the_organising_panel_without_a_form() {
 #[tokio::test]
 async fn starting_a_collection_never_replaces_one() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
     let start = |id: &str| {
         json!({
             "id": id,
@@ -1565,8 +1605,326 @@ async fn starting_a_collection_never_replaces_one() {
 }
 
 #[tokio::test]
+async fn composed_view_draws_embeds_in_live_and_hides_what_the_viewer_cannot_read() {
+    let (router, _dir) = make_router().await;
+    let unavailable = json!({ "ok": false, "status": "unavailable" });
+
+    // A live embed follows its target; a snapshot embed keeps the pin.
+    for body in [
+        json!({ "id": "ana-src", "title": "Source", "body": "first words",
+                "owner": "ana", "object_policy": "public", "actor": "ana" }),
+        json!({ "id": "ana-host", "title": "Host", "body": "host words",
+                "owner": "ana", "object_policy": "public", "actor": "ana",
+                "inner_embeds": [
+                    { "link_id": "e-live", "target_id": "ana-src", "kind": "live" },
+                    { "link_id": "e-snap", "target_id": "ana-src", "kind": "snapshot" }
+                ] }),
+    ] {
+        let (s, _, _) = post_json(&router, "/api/core-graph/object", body).await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/edit",
+        json!({ "id": "ana-src", "body": "second words", "actor": "ana" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, j) = get_req(
+        &router,
+        "/api/core-graph/compose?id=ana-host&viewer=outsider",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let j: Value = serde_json::from_slice(&j).unwrap();
+    assert_eq!(j["kind"], "object");
+    assert_eq!(j["body"], "host words");
+    assert_eq!(j["embeds"][0]["kind"], "live");
+    assert_eq!(j["embeds"][0]["body"], "second words");
+    assert_eq!(j["embeds"][1]["kind"], "snapshot");
+    assert_eq!(j["embeds"][1]["body"], "first words");
+
+    // An embed the viewer may not read is a bare slot: nothing of its
+    // title, body or area reaches them, though they can read the host.
+    let (s, _, raw) = get_req(
+        &router,
+        "/api/core-graph/compose?id=public-note-1&viewer=outsider",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let text = String::from_utf8(raw.clone()).unwrap();
+    // (The host's own body names its target, as its author wrote it.)
+    for secret in ["Private Security Incident", "Rotate keys", "security-ops"] {
+        assert!(!text.contains(secret), "leaked {secret}");
+    }
+    let j: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(
+        j["embeds"],
+        json!([{ "link_id": "d2-embed-1", "status": "unavailable" }])
+    );
+
+    // Someone who may read the target sees it, and its own inner embed is
+    // still judged by their rights alone, one level deep.
+    let (_, _, raw) = get_req(
+        &router,
+        "/api/core-graph/compose?id=public-note-1&viewer=authorized-member",
+    )
+    .await;
+    let j: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(j["embeds"][0]["status"], "shown");
+    assert_eq!(j["embeds"][0]["body"], "Rotate keys.");
+    assert!(!String::from_utf8(raw).unwrap().contains("INNER-SECRET"));
+    let (_, _, raw) = get_req(
+        &router,
+        "/api/core-graph/compose?id=priv-outer-with-inner&viewer=bob",
+    )
+    .await;
+    let text = String::from_utf8(raw).unwrap();
+    assert!(text.contains("Outer granted content"));
+    assert!(!text.contains("INNER-SECRET"));
+
+    // An unreadable object answers exactly as a missing one.
+    for path in [
+        "/api/core-graph/compose?id=priv-doc&viewer=outsider",
+        "/api/core-graph/compose?id=no-such-thing&viewer=outsider",
+    ] {
+        let (s, _, j) = get_req(&router, path).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(serde_json::from_slice::<Value>(&j).unwrap(), unavailable);
+    }
+
+    // A collection lists only the members the viewer may read.
+    let (s, _, raw) = get_req(
+        &router,
+        "/api/core-graph/compose?id=col-mixed&viewer=outsider",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let j: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(j["kind"], "collection");
+    assert_eq!(
+        j["members"],
+        json!([{ "id": "pub-item", "title": "Public Item", "body": "Visible member" }])
+    );
+}
+
+/// #14037's acceptance case: a note, its replies from other apps (a chat
+/// message and a forum post), and a composed page embedding the thread, all
+/// in one graph, discovered, composed live and carried by a D4 bundle.
+#[tokio::test]
+async fn zettelkasten_reply_thread_works_end_to_end_in_the_core_app() {
+    let (from, _from_dir) = make_router().await;
+    let (into, _into_dir) = make_router().await;
+    let object = |id: &str, title: &str, body: &str, owner: &str, area: &str, policy: &str| {
+        json!({ "id": id, "title": title, "body": body, "owner": owner, "area": area,
+                "object_policy": policy, "actor": owner })
+    };
+    for body in [
+        object(
+            "zk-note",
+            "Slip 21a",
+            "Links beat folders.",
+            "ana",
+            "area:notes",
+            "public",
+        ),
+        object(
+            "zk-chat",
+            "Chat message",
+            "Agreed, mostly.",
+            "bob",
+            "area:chat",
+            "public",
+        ),
+        object(
+            "zk-forum",
+            "Forum post",
+            "Folders still help.",
+            "carol",
+            "area:forum",
+            "public",
+        ),
+        object(
+            "zk-dm",
+            "Private aside",
+            "PRIVATE-ASIDE-BODY",
+            "bob",
+            "area:chat",
+            "private",
+        ),
+    ] {
+        let (s, j, _) = post_json(&from, "/api/core-graph/object", body).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+    }
+    for (id, source, actor) in [
+        ("zk-r1", "zk-chat", "bob"),
+        ("zk-r2", "zk-forum", "carol"),
+        ("zk-r3", "zk-dm", "bob"),
+    ] {
+        let (s, j, _) = post_json(
+            &from,
+            "/api/core-graph/link",
+            json!({ "id": id, "verb": "reply", "source": source, "target": "zk-note", "actor": actor }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+    }
+    let (s, j, _) = post_json(
+        &from,
+        "/api/core-graph/collection",
+        json!({ "id": "zk-thread", "owner": "ana", "actor": "ana", "create_only": true,
+                "members": ["zk-note", "zk-chat", "zk-forum", "zk-dm"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, j, _) = post_json(
+        &from,
+        "/api/core-graph/object",
+        json!({ "id": "zk-page", "title": "On folders", "body": "The thread so far:",
+                "owner": "ana", "object_policy": "public", "actor": "ana",
+                "inner_embeds": [
+                    { "link_id": "zk-e-thread", "target_id": "zk-thread", "kind": "live" },
+                    { "link_id": "zk-e-note", "target_id": "zk-note", "kind": "live" }
+                ] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let get = |router: &Router, path: String| {
+        let router = router.clone();
+        async move {
+            let (s, _, raw) = get_req(&router, &path).await;
+            (s, serde_json::from_slice::<Value>(&raw).unwrap())
+        }
+    };
+    let member_ids = |embed: &Value| -> Vec<String> {
+        embed["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // Discovery: the note's replies from both apps, and the page that
+    // embeds it; not the private aside.
+    let (s, j) = get(
+        &from,
+        "/api/core-graph/backlinks?id=zk-note&viewer=outsider".into(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let mut seen: Vec<(String, String)> = j["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            (
+                l["verb"].as_str().unwrap().into(),
+                l["source"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            ("embed".to_owned(), "zk-page".to_owned()),
+            ("reply".to_owned(), "zk-chat".to_owned()),
+            ("reply".to_owned(), "zk-forum".to_owned()),
+        ]
+    );
+
+    // The composed page draws the thread in, live, by each viewer's rights.
+    let (s, j) = get(
+        &from,
+        "/api/core-graph/compose?id=zk-page&viewer=outsider".into(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["embeds"][0]["collection"], true);
+    assert_eq!(
+        member_ids(&j["embeds"][0]),
+        ["zk-note", "zk-chat", "zk-forum"]
+    );
+    assert_eq!(j["embeds"][1]["body"], "Links beat folders.");
+    assert!(!j.to_string().contains("PRIVATE-ASIDE-BODY"));
+    let (_, j) = get(
+        &from,
+        "/api/core-graph/compose?id=zk-page&viewer=bob".into(),
+    )
+    .await;
+    assert_eq!(
+        member_ids(&j["embeds"][0]),
+        ["zk-note", "zk-chat", "zk-forum", "zk-dm"]
+    );
+    let (s, _, _) = post_json(
+        &from,
+        "/api/core-graph/edit",
+        json!({ "id": "zk-forum", "body": "Folders help, links win.", "actor": "carol" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, j) = get(
+        &from,
+        "/api/core-graph/compose?id=zk-page&viewer=outsider".into(),
+    )
+    .await;
+    assert_eq!(
+        j["embeds"][0]["members"][2]["body"],
+        "Folders help, links win."
+    );
+
+    // Carried to another graph, the page still composes the thread for its
+    // importer, and nothing the exporter could not read went with it.
+    let (s, export, _) = post_json(
+        &from,
+        "/api/d5/export",
+        json!({ "focus": "zk-page", "viewer": "outsider" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{export}");
+    assert!(!export.to_string().contains("zk-dm"));
+    let (s, j, _) = post_json(
+        &into,
+        "/api/d5/import",
+        json!({ "bundle_b64": export["bundle_b64"], "actor": "dana" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, j) = get(
+        &into,
+        "/api/core-graph/compose?id=zk-page&viewer=dana".into(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    // A bundle carries its entries in id order, so find each embed by its link.
+    let embed = |link: &str| {
+        j["embeds"]
+            .as_array()
+            .and_then(|all| all.iter().find(|e| e["link_id"] == link))
+            .cloned()
+            .unwrap_or_else(|| panic!("{link} not carried: {j}"))
+    };
+    let thread = embed("zk-e-thread");
+    assert_eq!(thread["collection"], true, "{j}");
+    let carried = member_ids(&thread);
+    for id in ["zk-note", "zk-chat", "zk-forum"] {
+        assert!(carried.contains(&id.to_owned()), "{id} not carried: {j}");
+    }
+    assert_eq!(embed("zk-e-note")["body"], "Links beat folders.");
+    let (s, _) = get(
+        &into,
+        "/api/core-graph/compose?id=zk-page&viewer=outsider".into(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn core_graph_collections_are_organised_only_by_their_owner_or_managers() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
     let forbidden = json!({ "ok": false, "error": "write_forbidden" });
 
     // Someone who is not bob's collection's owner or manager cannot add to it,
@@ -1629,6 +1987,7 @@ async fn core_graph_collections_are_organised_only_by_their_owner_or_managers() 
 #[tokio::test]
 async fn d5_frame_shows_collections_as_nests_without_leaking_members() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
 
     let frame_ids = |j: &Value| -> Vec<String> {
         j["frame"]["nodes"]
@@ -1722,6 +2081,16 @@ async fn core_graph_changes_show_what_changed_to_what_the_viewer_may_read() {
     assert_eq!(start["changes"], json!([]));
     assert_eq!(start["next"], 0);
 
+    // Provision Bob's collection via the public REST API and record the cursor.
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/collection",
+        json!({ "id": "col-mixed", "owner": "bob", "actor": "bob", "managers": ["bob"], "members": [] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let base = changes("bob", 0, 50).await["next"].as_u64().unwrap();
+
     // Bob makes a public note, a private note, edits the public one, adds
     // the private one to his collection, and links the public one.
     for (id, policy) in [("ch-pub", "public"), ("ch-priv", "private")] {
@@ -1759,7 +2128,7 @@ async fn core_graph_changes_show_what_changed_to_what_the_viewer_may_read() {
 
     // The outsider sees the public note's changes and the collection's new
     // member, but not the private note, its link, or which member was added.
-    let j = changes("outsider", 0, 50).await;
+    let j = changes("outsider", base, 50).await;
     assert_eq!(
         seen(&j),
         [
@@ -1769,27 +2138,28 @@ async fn core_graph_changes_show_what_changed_to_what_the_viewer_may_read() {
         ]
     );
     assert!(!j.to_string().contains("ch-priv"), "{j}");
-    assert_eq!(j["next"], 5);
+    assert_eq!(j["next"], base + 5);
     assert_eq!(j["truncated"], false);
 
     // Bob sees everything, once (adding a member twice is one change).
-    let j = changes("bob", 0, 50).await;
+    let j = changes("bob", base, 50).await;
     assert_eq!(seen(&j).len(), 5, "{j}");
     assert!(seen(&j).contains(&("ch-l".to_owned(), "linked".to_owned())));
 
     // Paging: the cursor picks up after the last change returned.
-    let first = changes("bob", 0, 2).await;
+    let first = changes("bob", base, 2).await;
     assert_eq!(seen(&first).len(), 2);
-    assert_eq!(first["next"], 2);
-    let rest = changes("bob", 2, 50).await;
+    assert_eq!(first["next"], base + 2);
+    let rest = changes("bob", base + 2, 50).await;
     assert_eq!(seen(&rest).len(), 3);
-    assert_eq!(rest["next"], 5);
-    assert_eq!(changes("bob", 5, 50).await["changes"], json!([]));
+    assert_eq!(rest["next"], base + 5);
+    assert_eq!(changes("bob", base + 5, 50).await["changes"], json!([]));
 }
 
 #[tokio::test]
 async fn core_graph_typed_links_show_in_frames_backlinks_and_bundles() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
     let backlinks = |viewer: &str| {
         let uri = format!("/api/core-graph/backlinks?id=pub-item&viewer={viewer}");
         let router = router.clone();
@@ -1908,6 +2278,7 @@ async fn core_graph_typed_links_show_in_frames_backlinks_and_bundles() {
     .await;
     assert_eq!(s, StatusCode::OK, "{export}");
     let (into, _into_dir) = make_router().await;
+    provision_core_graph_fixture(&into).await;
     let (s, j, _) = post_json(
         &into,
         "/api/d5/import",
@@ -1933,6 +2304,8 @@ async fn core_graph_typed_links_show_in_frames_backlinks_and_bundles() {
 async fn d5_import_takes_a_bundle_in_as_the_importers_private_copy() {
     let (from, _from_dir) = make_router().await;
     let (into, _into_dir) = make_router().await;
+    provision_core_graph_fixture(&from).await;
+    provision_core_graph_fixture(&into).await;
 
     let strings = |v: &Value| -> Vec<String> {
         let mut out: Vec<String> = v
@@ -2073,6 +2446,7 @@ async fn d5_import_takes_a_bundle_in_as_the_importers_private_copy() {
 #[tokio::test]
 async fn d5_export_carries_only_what_the_viewer_sees_as_a_d4_bundle() {
     let (router, _dir) = make_router().await;
+    provision_core_graph_fixture(&router).await;
 
     let ids = |j: &Value| -> Vec<String> {
         j["object_ids"]
