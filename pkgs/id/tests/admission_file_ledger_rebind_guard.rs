@@ -100,24 +100,24 @@ use id::admission::FileOperationLedger;
 fn file_operation_ledger_refuses_rebind_across_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let ldir = tmp.path().join("ledger");
-    let e1 = carrier("alice", 11, TENANT_A, b"first".to_vec());
-    let e2 = carrier("alice", 11, TENANT_A, b"second".to_vec());
+    let e1 = signed_env("alice", &key(11), TENANT_A, b"first".to_vec());
+    let e2 = signed_env("alice", &key(11), TENANT_A, b"second".to_vec());
 
     {
         let p = AdmissionPipeline::new(
-            gate(),
-            Arc::new(AllowReauth),
+            gate_alice(),
+            FlexReauth::new(1),
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(MemoryOutboxJournal::new()),
         );
-        let _ = p.admit(op("st-flr-1"), &e1, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
+        let _ = p.run(op("st-flr-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
     }
 
     let p2 = AdmissionPipeline::new(
-        gate(),
-        Arc::new(AllowReauth),
+        gate_alice(),
+        FlexReauth::new(1),
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    assert!(p2.admit(op("st-flr-1"), &e2, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).is_err());
+    assert!(p2.run(op("st-flr-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
 }
