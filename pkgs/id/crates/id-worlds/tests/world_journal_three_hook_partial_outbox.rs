@@ -120,9 +120,9 @@ fn world_journal_three_hook_partial_outbox_retries_only_middle_hook() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_outbox_hook(Arc::new(CondOut(HookId::new("o1").unwrap(), f1, c1.clone())));
-    pipeline.add_outbox_hook(Arc::new(CondOut(HookId::new("o2").unwrap(), f2.clone(), c2.clone())));
-    pipeline.add_outbox_hook(Arc::new(CondOut(HookId::new("o3").unwrap(), f3, c3.clone())));
+    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), f1, c1.clone())));
+    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), f2.clone(), c2.clone())));
+    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o3").unwrap(), f3, c3.clone())));
     let admission = WorldJournalAdmission::new(pipeline);
     let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(3)).unwrap());
 
@@ -130,7 +130,7 @@ fn world_journal_three_hook_partial_outbox_retries_only_middle_hook() {
     assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 0, 1));
 
     f2.store(false, Ordering::SeqCst);
-    let report = admission.pipeline().retry_outbox(&op("wj-p3-1")).unwrap();
-    assert_eq!(report.delivered.len(), 1);
+    let remaining = admission.pipeline().retry_outbox().unwrap();
+    assert!(remaining.is_empty());
     assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 1, 1));
 }
