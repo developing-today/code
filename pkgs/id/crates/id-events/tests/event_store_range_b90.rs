@@ -1,0 +1,66 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use id_events::event_store::range::{
+    DEFAULT_FRAME_BUDGET, DEFAULT_K, DEFAULT_SESSION_BUDGET, DEFAULT_T, ENTRY_CHARGE, FRAME_CAP,
+    Params, Party, all_skip, check_bounds, decode_frame, frame_entry_count, frames, simulate,
+};
+
+#[test]
+fn range_params_constants_and_budget_validation() {
+    assert_eq!(DEFAULT_K, 16);
+    assert_eq!(DEFAULT_T, 16);
+    assert!(DEFAULT_FRAME_BUDGET <= FRAME_CAP);
+    assert!(DEFAULT_SESSION_BUDGET >= DEFAULT_FRAME_BUDGET);
+    assert!(ENTRY_CHARGE > 0);
+
+    let params = Params::new(DEFAULT_K, DEFAULT_T)
+        .unwrap()
+        .with_frame_budget(DEFAULT_FRAME_BUDGET)
+        .unwrap()
+        .with_session_budget(DEFAULT_SESSION_BUDGET)
+        .unwrap();
+    assert_eq!(params.k(), DEFAULT_K);
+    assert_eq!(params.t(), DEFAULT_T);
+    assert_eq!(params.frame_budget(), DEFAULT_FRAME_BUDGET);
+    assert_eq!(params.session_budget(), DEFAULT_SESSION_BUDGET);
+
+    assert!(Params::new(0, DEFAULT_T).is_err());
+    assert!(Params::new(1, DEFAULT_T).is_err());
+}
+
+#[test]
+fn simulate_reconciles_disjoint_and_overlapping_parties() {
+    let p_a = Party::new(vec![
+        ([1u8; 40], [1u8; 32]),
+        ([2u8; 40], [2u8; 32]),
+    ])
+    .unwrap();
+    let p_b = Party::new(vec![
+        ([2u8; 40], [2u8; 32]),
+        ([3u8; 40], [3u8; 32]),
+    ])
+    .unwrap();
+    assert_eq!(p_a.len(), 2);
+    assert!(!p_a.is_empty());
+
+    let params = Params::new(DEFAULT_K, DEFAULT_T).unwrap();
+    let sim = simulate(&p_a, params, &p_b, params, 16).unwrap();
+    assert!(sim.flights >= 1);
+    assert_eq!(sim.learned_a, vec![[3u8; 32]]);
+    assert_eq!(sim.learned_b, vec![[1u8; 32]]);
+}
+
+#[test]
+fn frames_and_decode_frame_roundtrip_and_check_bounds() {
+    let party = Party::new(vec![([7u8; 40], [7u8; 32])]).unwrap();
+    let msg = vec![party.full_range()];
+    check_bounds(&msg).unwrap();
+    assert!(!all_skip(&msg));
+
+    let encoded = frames(&msg, DEFAULT_FRAME_BUDGET).unwrap();
+    assert_eq!(encoded.len(), 1);
+    assert_eq!(frame_entry_count(&encoded[0]).unwrap(), 1);
+    let (done, decoded) = decode_frame(&encoded[0]).unwrap();
+    assert!(done);
+    assert_eq!(decoded.len(), 1);
+}
