@@ -119,10 +119,7 @@ const TEST_MANIFEST = JSON.stringify({
 });
 export const TEST_RELEASE_IDENTITY = createHash("sha256").update(TEST_MANIFEST).digest("hex");
 const TEST_PUBLISHER_KEY = createPrivateKey({
-  key: Buffer.concat([
-    Buffer.from("302e020100300506032b657004220420", "hex"),
-    Buffer.from(TEST_PUBLISHER_SEED, "hex"),
-  ]),
+  key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(TEST_PUBLISHER_SEED, "hex")]),
   format: "der",
   type: "pkcs8",
 });
