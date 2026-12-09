@@ -150,6 +150,6 @@ fn partial_outbox_failure_after_journal_append_retries_only_failed_hook() {
     assert_eq!((n1.load(Ordering::SeqCst), n2.load(Ordering::SeqCst), n3.load(Ordering::SeqCst)), (1, 0, 1));
 
     fail2.store(false, Ordering::SeqCst);
-    assert!(admission.pipeline().retry_outbox().is_empty());
+    assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!((n1.load(Ordering::SeqCst), n2.load(Ordering::SeqCst), n3.load(Ordering::SeqCst)), (1, 1, 1));
 }
