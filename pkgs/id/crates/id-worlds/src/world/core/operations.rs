@@ -2135,6 +2135,11 @@ impl WorldCore {
             oldest_retained_sequence,
             events: events.into_iter().collect(),
             participants,
+            // A replica refuses every local mutation, so its current
+            // sequence is the verified cursor it serves from (#20628).
+            replica: self.replica_mode.then_some(ReplicaFreshness {
+                verified_through_sequence: self.sequence,
+            }),
         }
     }
 }

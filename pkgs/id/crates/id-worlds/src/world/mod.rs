@@ -123,8 +123,8 @@ pub use overload::{
 };
 pub(crate) use provider_broker::{BeginRequest, ProviderBroker};
 pub use replica::{
-    ReplicaCursor, ReplicaRestore, parse_replica_journal, restore_replica_entries,
-    restore_replica_entries_with_runtime, restore_replica_journal,
+    ReplicaCursor, ReplicaFreshness, ReplicaRestore, parse_replica_journal,
+    restore_replica_entries, restore_replica_entries_with_runtime, restore_replica_journal,
     restore_replica_journal_with_runtime, serve_replica,
 };
 pub use replication::{
@@ -2138,6 +2138,10 @@ pub struct WorldSnapshot {
     pub events: Vec<WorldEvent>,
     /// Public participant list.
     pub participants: Vec<Participant>,
+    /// Present only when a read-only replica served this snapshot: the
+    /// replica's staleness contract (#20628). Omitted for a writer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replica: Option<ReplicaFreshness>,
 }
 
 /// One actor-consistent snapshot for an admin-authorized fixture export.

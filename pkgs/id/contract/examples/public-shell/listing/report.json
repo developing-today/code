@@ -138,10 +138,10 @@
   "contract": {
     "digest": {
       "algorithm": "blake3",
-      "value": "5c0a74dc397745e874745f6fe64bec3f5618b683c4121d4b3e4ceb2f82d864c9"
+      "value": "fa3bba4bc572d86ffb2dc9a9bbb4c1adfe29d12deb36451b783b23b117ed4a07"
     },
     "name": "id-shell",
-    "revision": 23,
+    "revision": 24,
     "version": 1
   },
   "kit": {
@@ -155,7 +155,7 @@
   "manifest": {
     "digest": {
       "algorithm": "blake3",
-      "value": "1f1f5b9358cbbeb9c1e001e64c1fa5430261db0a8ce511066caa42aa22e4013d"
+      "value": "fb83dbc3963e4b889a04e1e566e97c1629dea138f42a50afe01e845f45ebf6de"
     },
     "path": "suite.json"
   },
