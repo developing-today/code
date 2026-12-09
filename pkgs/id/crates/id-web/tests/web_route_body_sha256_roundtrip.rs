@@ -110,7 +110,7 @@ fn web_route_with_body_sha256_commits_and_replays_cleanly() {
         .admit_route(op("web-sha-1"), &env, &ctx("alice", TENANT_A), |r| Ok(r.body_sha256.clone()))
         .unwrap();
     let replay = admission
-        .admit_route(op("web-sha-1"), &env, &ctx("alice", TENANT_A), |_| Ok(None))
+        .admit_route(op("web-sha-1"), &env, &ctx("alice", TENANT_A), |_| Ok(None::<String>))
         .unwrap();
 
     assert!(matches!(first, WebRouteAdmissionOutcome::Committed { result: Some(_), .. }));
