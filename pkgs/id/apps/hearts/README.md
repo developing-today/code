@@ -30,13 +30,13 @@ Every view is a projection for one viewer, picked with `as n`, `as e`, `as s`, `
 
 ## Commands
 
-| Command                       | Effect                                                           |
-| ----------------------------- | ---------------------------------------------------------------- |
-| `as n\|e\|s\|w\|spectator`    | Choose the viewer                                                |
-| `pass <card> <card> <card>`   | Pass three cards during the passing phase                        |
-| `play <card>`                 | Play a card on your turn                                         |
-| `new <seed> [target]`         | Start a new match; the target is 1 to 1000 points, 100 by default |
-| `help`, `quit`                | Show the commands, or end the session                            |
+| Command                     | Effect                                                            |
+| --------------------------- | ----------------------------------------------------------------- |
+| `as n\|e\|s\|w\|spectator`  | Choose the viewer                                                 |
+| `pass <card> <card> <card>` | Pass three cards during the passing phase                         |
+| `play <card>`               | Play a card on your turn                                          |
+| `new <seed> [target]`       | Start a new match; the target is 1 to 1000 points, 100 by default |
+| `help`, `quit`              | Show the commands, or end the session                             |
 
 Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`.
 
