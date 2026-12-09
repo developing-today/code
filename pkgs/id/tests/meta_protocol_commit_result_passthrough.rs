@@ -1,11 +1,17 @@
 //! Typed commit result passthrough oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -62,22 +68,39 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 #[test]
 fn meta_commit_closure_return_value_passes_through_outcome() {
     let admission = MetaProtocolAdmission::new(AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     ));
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let MetaProtocolAdmissionOutcome::Committed { result, .. } = admission
         .admit_request(OperationId::new("mp-res-1").unwrap(), &env, &ctx(), |_| {
             Ok::<_, String>((42usize, "meta-ok"))
         })
         .unwrap()
-    else { panic!("expected Committed"); };
+    else {
+        panic!("expected Committed");
+    };
     assert_eq!(result, (42, "meta-ok"));
 }

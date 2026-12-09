@@ -1,11 +1,17 @@
 //! Commit-retry prepare-cursor resume oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -68,14 +74,26 @@ fn default_policy_gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct CountPrepare(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CountPrepare {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/cp" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/cp"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Annotate(vec![Annotation::new("ns/cp", "ok", b"1".to_vec()).unwrap()])
@@ -84,8 +102,14 @@ impl PrepareHook for CountPrepare {
 
 struct CountReauth(Arc<AtomicUsize>);
 impl Reauthorizer for CountReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> {
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
@@ -93,7 +117,9 @@ impl Reauthorizer for CountReauth {
 
 struct CountOutbox(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CountOutbox {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -111,22 +137,38 @@ fn meta_retry_after_commit_failure_resumes_past_prepare_and_reauthorizes() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(CountPrepare(HookId::new("cp1").unwrap(), prep_runs.clone())));
-    pipeline.register_outbox(Arc::new(CountOutbox(HookId::new("ob1").unwrap(), ob_runs.clone())));
+    pipeline.register_prepare(Arc::new(CountPrepare(
+        HookId::new("cp1").unwrap(),
+        prep_runs.clone(),
+    )));
+    pipeline.register_outbox(Arc::new(CountOutbox(
+        HookId::new("ob1").unwrap(),
+        ob_runs.clone(),
+    )));
     let admission = MetaProtocolAdmission::new(pipeline);
 
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let op_id = OperationId::new("mp-rc-1").unwrap();
 
-    let err = admission.admit_request(op_id.clone(), &env, &ctx(), |_| Err::<(), _>("boom".to_string())).unwrap_err();
+    let err = admission
+        .admit_request(op_id.clone(), &env, &ctx(), |_| {
+            Err::<(), _>("boom".to_string())
+        })
+        .unwrap_err();
     assert_eq!(err.stage(), "commit");
     assert_eq!(prep_runs.load(Ordering::SeqCst), 1);
     assert_eq!(reauth_runs.load(Ordering::SeqCst), 1);
     assert_eq!(ob_runs.load(Ordering::SeqCst), 0);
 
     assert!(matches!(
-        admission.admit_request(op_id, &env, &ctx(), |_| Ok(())).unwrap(),
+        admission
+            .admit_request(op_id, &env, &ctx(), |_| Ok(()))
+            .unwrap(),
         MetaProtocolAdmissionOutcome::Committed { .. }
     ));
     assert_eq!(prep_runs.load(Ordering::SeqCst), 1);

@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -118,6 +124,16 @@ fn events_admission_wrong_domain_refused() {
     let admission = EventsAdmission::new(pipeline);
 
     let ev = signed_event(54, 0, None);
-    let bad = carrier_domain("id.wrong.domain.v1", "alice", 11, TENANT_A, ev.bytes.clone());
-    assert!(admission.admit(&mut store, op("ev-wd-1"), &bad, &ctx("alice", TENANT_A), 0).is_err());
+    let bad = carrier_domain(
+        "id.wrong.domain.v1",
+        "alice",
+        11,
+        TENANT_A,
+        ev.bytes.clone(),
+    );
+    assert!(
+        admission
+            .admit(&mut store, op("ev-wd-1"), &bad, &ctx("alice", TENANT_A), 0)
+            .is_err()
+    );
 }
