@@ -106,7 +106,8 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn sync_admission_empty_signer_directory_denies_all() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let gate = AdmissionGate::new(
         GatePolicy::admitting([SYNC_DOMAIN.to_string()]),
         StaticSignerDirectory::new(),
