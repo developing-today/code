@@ -98,7 +98,7 @@ impl Reauthorizer for FlexReauth {
 fn shared_pipeline_isolates_tenant_a_and_tenant_b_operations() {
     let pipeline = AdmissionPipeline::new(
         gate_alice(),
-        AllowReauth::new(1),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
