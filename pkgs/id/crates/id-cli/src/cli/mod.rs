@@ -34,6 +34,7 @@
 //!   world        Mint invites for, and join, multiplayer worlds hosted over Iroh
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
 //!   registry     Browse, search and show worlds in registry lists
+//!   shell-listing Publish, inspect and attest signed shell listings
 //!   petname      List the petnames one owner gave, read-only, from a petnames journal
 //!   login        Login bindings, challenge proofs and key unlock
 //!   match-audit Export and verify signed match-audit v0 logs
@@ -126,6 +127,7 @@ pub mod mcp;
 pub mod nav;
 pub mod petname;
 pub mod registry;
+pub mod shell_listing;
 pub mod tag;
 pub mod talk;
 pub mod walk;
@@ -144,6 +146,7 @@ pub use mcp::McpCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
+pub use shell_listing::{ShellListingArgs, ShellListingCommand};
 pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
@@ -1523,6 +1526,10 @@ pub enum Command {
     /// Browse, search and show one world over local copies of registry
     /// lists, with every list's standing on every row.
     Registry(RegistryArgs),
+    /// Publish and inspect signed shell listings: discovery records that
+    /// cite a shell's conformance evidence. A listing grants nothing and
+    /// is never run.
+    ShellListing(ShellListingArgs),
     /// Talk to an authorizer's login routes over HTTP: read the ID key
     /// bound to a login account.
     Login {
@@ -2172,6 +2179,52 @@ pub enum RecoveryCommand {
         #[arg(long)]
         client: bool,
     },
+}
+
+/// Stack size for test-only parses of [`Cli`]: building this CLI's clap
+/// tree recurses deeper than the 2 MiB a Rust test thread gets by default,
+/// and the overflow aborts the whole test binary (#20675). The binary
+/// itself parses on the main thread, which is large enough.
+#[cfg(test)]
+pub(crate) const TEST_PARSE_STACK_BYTES: usize = 32 * 1024 * 1024;
+
+/// Run `f` on a thread with [`TEST_PARSE_STACK_BYTES`] of stack, passing a
+/// panic (and so an assertion failure) back to the caller unchanged.
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+pub(crate) fn on_big_stack<R, F>(f: F) -> R
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    std::thread::Builder::new()
+        .stack_size(TEST_PARSE_STACK_BYTES)
+        .spawn(f)
+        .expect("spawn big-stack test thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Test-only [`Cli::parse_from`] on a big stack (see [`on_big_stack`]).
+#[cfg(test)]
+pub(crate) fn parse_on_big_stack<I, T>(args: I) -> Cli
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    on_big_stack(move || Cli::parse_from(args))
+}
+
+/// Test-only [`Cli::try_parse_from`] on a big stack (see [`on_big_stack`]).
+#[cfg(test)]
+pub(crate) fn try_parse_on_big_stack<I, T>(args: I) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    on_big_stack(move || Cli::try_parse_from(args))
 }
 
 #[cfg(test)]

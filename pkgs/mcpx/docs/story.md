@@ -2,7 +2,7 @@
 
 > OpenCode integration update: the V1 mcpx plugin and deployed mirror were
 > retired by PR #19876. The supported native integration is the OpenCode V2
-> profile adapter; see [the V2 guide](docs/opencode-plugin-v2.md).
+> profile adapter; see [the V2 guide](opencode-plugin-v2.md).
 
 > A user types a prompt. An agent that has never heard of mcpx works out what
 > it is, writes one script, and hands back two screenshots. This is that walk,
@@ -1465,7 +1465,7 @@ unless named in `plumbing.launcherPlaceholderRepeat`.
 
 This section records the historical V1 session-injection mechanism. OpenCode
 V2 now supplies the session id through its session hook and environment API;
-the active adapter is documented in [opencode-plugin-v2.md](docs/opencode-plugin-v2.md).
+the active adapter is documented in [opencode-plugin-v2.md](opencode-plugin-v2.md).
 
 ```
 id:           the-harness-knows-what-the-agent-does-not
@@ -1482,7 +1482,7 @@ apart, and nothing in a shell command carries that: the agent does not know
 its own session id, and asking it to pass one would spend tokens on plumbing
 and be forgotten half the time.
 
-The retired V1 adapter supplied this through `plugin/opencode/mcpx-session.ts`.
+The retired V1 adapter supplied this through [retired V1 session adapter](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts).
 The current V2 adapter supplies session identity with the OpenCode session
 hook and environment API; see `docs/opencode-plugin-v2.md`.
 
@@ -3172,8 +3172,8 @@ shape of the fleet package's DOC-01 (#10728):
 - [`docs/remote.md`](./remote.md) — reaching a daemon on another machine:
   `ssh://` endpoints, `ssh -L` socket forwarding, `ssh -R` for a daemon
   behind NAT, and MCP over ssh.
-- [`docs/opencode-plugin-v2.md`](./docs/opencode-plugin-v2.md) — the current
-  OpenCode V2 adapter, and [`docs/opencode-plugin.md`](./docs/opencode-plugin.md)
+- [`opencode-plugin-v2.md`](./opencode-plugin-v2.md) — the current
+  OpenCode V2 adapter, and [`opencode-plugin.md`](./opencode-plugin.md)
   — the retired V1 design history.
 - [`scripts/stress.sh`](../scripts/stress.sh) — concurrency and leak checks
   against real servers. [`scripts/bench.sh`](../scripts/bench.sh) — latency
