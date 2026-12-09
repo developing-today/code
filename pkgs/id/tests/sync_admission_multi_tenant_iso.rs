@@ -106,7 +106,8 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn sync_admission_enforces_cross_tenant_isolation() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let pipeline = AdmissionPipeline::new(
         gate_sync(),
         Arc::new(AllowReauth),
