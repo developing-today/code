@@ -125,7 +125,7 @@ fn durable_sync_admission_replays_and_refuses_rebind_across_restart() {
             .admit(&mut store, op("op-sync-dur"), &env1, &ctx("alice", TENANT_A), 0)
             .unwrap();
         match out {
-            SyncAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id(),
+            SyncAdmissionOutcome::Committed { receipt, .. } => *receipt.envelope_id(),
             SyncAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit"),
         }
     };
@@ -140,7 +140,7 @@ fn durable_sync_admission_replays_and_refuses_rebind_across_restart() {
         .admit(&mut store, op("op-sync-dur"), &env1, &ctx("alice", TENANT_A), 0)
         .unwrap();
     match replay {
-        SyncAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id(), id1),
+        SyncAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id(), &id1),
         SyncAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
     }
 
