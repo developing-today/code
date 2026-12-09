@@ -191,11 +191,11 @@ fn retry_after_transient_reauth_denial_skips_completed_prepare() {
     match res {
         SyncAdmissionOutcome::Committed { annotations, .. } => {
             assert_eq!(annotations.len(), 1);
-            assert_eq!(annotations[0].key, "ok");
+            assert_eq!(annotations[0].key(), "ok");
         }
         SyncAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit on retry"),
     }
     assert_eq!(prep_calls.load(Ordering::SeqCst), 1);
     assert_eq!(reauth.calls.load(Ordering::SeqCst), 2);
-    assert!(store.has(&event.id));
+    assert!(store.event_applied(&event.id).unwrap());
 }
