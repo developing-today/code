@@ -78,7 +78,7 @@ update = |model, _pid, ev| {
     } else {
         action = action_of(trimmed)
         if (action == "pass" or action == "dont") and model.bet == "" and model.bank >= stake {
-            { model & bet: action, note: "" }
+            { ..model, bet: action, note: "" }
         } else if action == "roll" and model.bet != "" {
             roll(model)
         } else {
@@ -115,17 +115,17 @@ roll = |model| {
         } else {
             ""
         }
-    rolled = { model & rng: second, die_a: a, die_b: b }
+    rolled = { ..model, rng: second, die_a: a, die_b: b }
     if outcome == "w" {
-        { rolled & bank: model.bank + stake, wins: capped(model.wins + 1), bet: "", point: 0, note: "w" }
+        { ..rolled, bank: model.bank + stake, wins: capped(model.wins + 1), bet: "", point: 0, note: "w" }
     } else if outcome == "l" {
-        { rolled & bank: model.bank - stake, losses: capped(model.losses + 1), bet: "", point: 0, note: "l" }
+        { ..rolled, bank: model.bank - stake, losses: capped(model.losses + 1), bet: "", point: 0, note: "l" }
     } else if outcome == "s" {
-        { rolled & bet: "", point: 0, note: "s" }
+        { ..rolled, bet: "", point: 0, note: "s" }
     } else if model.point == 0 {
-        { rolled & point: total, note: "" }
+        { ..rolled, point: total, note: "" }
     } else {
-        { rolled & note: "" }
+        { ..rolled, note: "" }
     }
 }
 

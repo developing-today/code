@@ -112,13 +112,13 @@ key = |model, k|
     if k == "tick" {
         tick(model)
     } else if k == "w" {
-        { model & left_top: raise(model.left_top) }
+        { ..model, left_top: raise(model.left_top) }
     } else if k == "s" {
-        { model & left_top: lower(model.left_top) }
+        { ..model, left_top: lower(model.left_top) }
     } else if k == "i" {
-        { model & right_top: raise(model.right_top) }
+        { ..model, right_top: raise(model.right_top) }
     } else if k == "k" {
-        { model & right_top: lower(model.right_top) }
+        { ..model, right_top: lower(model.right_top) }
     } else {
         model
     }
@@ -144,9 +144,9 @@ click = |model, doc| {
         raised = if row < 2 { 0 } else { row - 2 }
         top = if raised > lowest_top { lowest_top } else { raised }
         if cx < centre_x {
-            { model & left_top: top }
+            { ..model, left_top: top }
         } else {
-            { model & right_top: top }
+            { ..model, right_top: top }
         }
     }
 }
@@ -161,24 +161,24 @@ tick = |model| {
     ticks = if model.ticks >= tick_cap tick_cap else model.ticks + 1
     down = if model.downward { model.y != height - 1 } else { model.y == 0 }
     ny = if down { model.y + 1 } else { model.y - 1 }
-    moved = { model & ticks: ticks, downward: down }
+    moved = { ..model, ticks: ticks, downward: down }
     if model.rightward {
         nx = model.x + 1
         if nx == right_column and covers(model.right_top, ny) {
-            bounce({ moved & y: ny, rightward: Bool.False }, ny - model.right_top)
+            bounce({ ..moved, y: ny, rightward: Bool.False }, ny - model.right_top)
         } else if nx >= width - 1 {
-            score({ moved & x: nx, y: ny }, "left")
+            score({ ..moved, x: nx, y: ny }, "left")
         } else {
-            { moved & x: nx, y: ny }
+            { ..moved, x: nx, y: ny }
         }
     } else {
         nx = model.x - 1
         if nx == left_column and covers(model.left_top, ny) {
-            bounce({ moved & y: ny, rightward: Bool.True }, ny - model.left_top)
+            bounce({ ..moved, y: ny, rightward: Bool.True }, ny - model.left_top)
         } else if nx == 0 {
-            score({ moved & x: nx, y: ny }, "right")
+            score({ ..moved, x: nx, y: ny }, "right")
         } else {
-            { moved & x: nx, y: ny }
+            { ..moved, x: nx, y: ny }
         }
     }
 }
@@ -188,12 +188,12 @@ tick = |model| {
 bounce : Model, U64 -> Model
 bounce = |model, offset|
     if offset == 0 {
-        { model & downward: Bool.False }
+        { ..model, downward: Bool.False }
     } else if offset == paddle_len - 1 {
-        { model & downward: Bool.True }
+        { ..model, downward: Bool.True }
     } else {
         next = xorshift(model.rng)
-        { model & rng: next, downward: next % 2 == 1 }
+        { ..model, rng: next, downward: next % 2 == 1 }
     }
 
 ## Score for `side`; unless that wins the game, serve again from the centre
@@ -201,15 +201,15 @@ bounce = |model, offset|
 score : Model, Str -> Model
 score = |model, side| {
     scored = if side == "left" {
-        { model & left_score: model.left_score + 1 }
+        { ..model, left_score: model.left_score + 1 }
     } else {
-        { model & right_score: model.right_score + 1 }
+        { ..model, right_score: model.right_score + 1 }
     }
     if over(scored) {
         scored
     } else {
         next = xorshift(model.rng)
-        { scored & rng: next, x: centre_x, y: centre_y, rightward: side == "right", downward: next % 2 == 1 }
+        { ..scored, rng: next, x: centre_x, y: centre_y, rightward: side == "right", downward: next % 2 == 1 }
     }
 }
 

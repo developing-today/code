@@ -82,7 +82,7 @@ init = |seed| {
 serve : Model -> Model
 serve = |model| {
     next = xorshift(model.rng)
-    { model & rng: next, x: model.paddle + 3, y: paddle_row - 1, downward: Bool.False, rightward: next % 2 == 1 }
+    { ..model, rng: next, x: model.paddle + 3, y: paddle_row - 1, downward: Bool.False, rightward: next % 2 == 1 }
 }
 
 bricks_left : Model -> U64
@@ -115,10 +115,10 @@ update = |model, _pid, ev| {
                     tick(model)
                 } else if trimmed == "a" {
                     left = if model.paddle < 2 { 0 } else { model.paddle - 2 }
-                    { model & paddle: left }
+                    { ..model, paddle: left }
                 } else if trimmed == "d" {
                     right = if model.paddle + 2 > paddle_max { paddle_max } else { model.paddle + 2 }
-                    { model & paddle: right }
+                    { ..model, paddle: right }
                 } else {
                     model
                 }
@@ -137,7 +137,7 @@ pointer = |model, doc| {
         column = u64_field(doc, "x")
         left = if column < 3 { 0 } else { column - 3 }
         clamped = if left > paddle_max { paddle_max } else { left }
-        { model & paddle: clamped }
+        { ..model, paddle: clamped }
     } else {
         model
     }
@@ -173,26 +173,26 @@ tick = |model| {
     nx = if right { model.x + 1 } else { model.x - 1 }
     down = if model.downward { Bool.True } else { model.y == 0 }
     ny = if down { model.y + 1 } else { model.y - 1 }
-    moved = { model & ticks: ticks, rightward: right, downward: down }
+    moved = { ..model, ticks: ticks, rightward: right, downward: down }
     if standing(model, nx, ny) {
         broken = match brick_at(nx, ny) {
             Ok(i) => List.map_with_index(model.bricks, |b, j| if j == i { Bool.False } else { b })
             Err(_) => model.bricks
         }
-        { moved & x: nx, bricks: broken, score: model.score + 10, downward: !down }
+        { ..moved, x: nx, bricks: broken, score: model.score + 10, downward: !down }
     } else if ny == paddle_row and nx >= model.paddle and nx < model.paddle + paddle_width {
         offset = nx - model.paddle
         heading = if offset <= 1 { Bool.False } else if offset >= 4 { Bool.True } else { right }
-        { moved & x: nx, downward: Bool.False, rightward: heading }
+        { ..moved, x: nx, downward: Bool.False, rightward: heading }
     } else if ny > paddle_row {
-        lost = { moved & lives: model.lives - 1 }
+        lost = { ..moved, lives: model.lives - 1 }
         if lost.lives == 0 {
-            { lost & x: nx, y: ny }
+            { ..lost, x: nx, y: ny }
         } else {
             serve(lost)
         }
     } else {
-        { moved & x: nx, y: ny }
+        { ..moved, x: nx, y: ny }
     }
 }
 
