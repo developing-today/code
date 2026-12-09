@@ -110,21 +110,22 @@ struct ErrPrep(HookId);
 impl PrepareHook for ErrPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "err" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Err("sync prep failed".to_string())
+    fn prepare(&self, _input: &PrepareInput) -> PrepareDecision {
+        PrepareDecision::Veto { reason: "sync prep failed".to_string() }
     }
 }
 
 #[test]
 fn sync_admission_prepare_err_aborts_before_ingest() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let mut pipeline = AdmissionPipeline::new(
         gate_sync(),
         Arc::new(AllowReauth),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_prepare_hook(Arc::new(ErrPrep(HookId::new("sp1").unwrap())));
+    pipeline.register_prepare(Arc::new(ErrPrep(HookId::new("sp1").unwrap())));
     let admission = SyncAdmission::new(pipeline, Arc::new(Mutex::new(RevocationRegistry::new())));
 
     let ev = signed_event(42, 0, None);
