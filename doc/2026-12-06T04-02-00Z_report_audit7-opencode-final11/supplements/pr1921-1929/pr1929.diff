@@ -1,0 +1,350 @@
+diff --git a/packages/core/src/model-route-log.ts b/packages/core/src/model-route-log.ts
+index bc86cfc056e57..ac04569170bb7 100644
+--- a/packages/core/src/model-route-log.ts
++++ b/packages/core/src/model-route-log.ts
+@@ -793,6 +793,30 @@ export const turnAttempts = (db: Database.Interface["db"], since: number, sessio
+     .limit(ROW_LIMIT)
+     .all()
+ 
++/** One session's own attempts, newest first, with the serving leaf and failover of each step (#1891).
++ * This is the per-session readout behind "which leaf served my last step": route_attempt already
++ * records provider/model/variant per attempt plus `failed_over_to`; nothing else surfaces it back
++ * to the session itself. Session-local by construction — it only ever returns the named session's rows. */
++export const sessionAttempts = (db: Database.Interface["db"], sessionID: string, limit = 50) =>
++  db
++    .select({
++      routeID: RouteAttemptTable.route_id,
++      providerID: RouteAttemptTable.provider_id,
++      modelID: RouteAttemptTable.model_id,
++      variant: RouteAttemptTable.variant,
++      assistantMessageID: RouteAttemptTable.assistant_message_id,
++      outcome: RouteAttemptTable.outcome,
++      failedOverTo: RouteAttemptTable.failed_over_to,
++      hedged: RouteAttemptTable.hedged,
++      timeStarted: RouteAttemptTable.time_started,
++      timeEnded: RouteAttemptTable.time_ended,
++    })
++    .from(RouteAttemptTable)
++    .where(eq(RouteAttemptTable.session_id, sessionID))
++    .orderBy(desc(RouteAttemptTable.time_started))
++    .limit(limit)
++    .all()
++
+ /** Selections in the window, newest first: who was eligible, the weights and exclusions behind each, and who was chosen. */
+ export const decisionRows = (db: Database.Interface["db"], since: number, routeID?: string) =>
+   db
+diff --git a/packages/core/src/model-usage.ts b/packages/core/src/model-usage.ts
+index 11996595b34d2..dbd8dba7e8e84 100644
+--- a/packages/core/src/model-usage.ts
++++ b/packages/core/src/model-usage.ts
+@@ -416,3 +416,96 @@ export const windowReport = (plan: ModelPlan.Plan, window: ModelPlan.QuotaWindow
+     resetRule: window.resetRule ?? null,
+   }
+ }
++
++/** One attempt row as the serving readout needs it: the leaf that was tried, its outcome, and where
++ * it failed over to. Mirrors the columns `ModelRouteLog.sessionAttempts` selects. */
++export interface ServingAttemptRow {
++  readonly routeID: string
++  readonly providerID: string
++  readonly modelID: string
++  readonly variant: string | null
++  readonly assistantMessageID: string | null
++  readonly outcome: string
++  readonly failedOverTo: string | null
++  readonly hedged: boolean | null
++  readonly timeStarted: number
++  readonly timeEnded: number
++}
++
++/** One step's serving leaf, as a session reads it back (#1891). */
++export interface ServingStep {
++  readonly leaf: string
++  readonly providerID: string
++  readonly modelID: string
++  readonly variant: string | null
++  readonly routeID: string
++  readonly outcome: string
++  readonly failedOverTo: string | null
++  readonly assistantMessageID: string | null
++  readonly timeStarted: number
++  readonly timeEnded: number
++}
++
++/** Per-step serving leaves from newest-first attempt rows, newest step first. The declared route ref
++ * on the session is deliberately not an input: this readout is only what actually served. */
++export const servingSteps = (rows: readonly ServingAttemptRow[]): ServingStep[] =>
++  rows.map((row) => ({
++    leaf: `${row.providerID}/${row.modelID}`,
++    providerID: row.providerID,
++    modelID: row.modelID,
++    variant: row.variant,
++    routeID: row.routeID,
++    outcome: row.outcome,
++    failedOverTo: row.failedOverTo,
++    assistantMessageID: row.assistantMessageID,
++    timeStarted: row.timeStarted,
++    timeEnded: row.timeEnded,
++  }))
++
++export interface LastServing {
++  /** The leaf that served the session's last step (the latest successful attempt of the last turn,
++   * or the latest attempt when none of that turn's attempts succeeded). */
++  readonly leaf: string
++  readonly providerID: string
++  readonly modelID: string
++  readonly variant: string | null
++  readonly routeID: string
++  readonly outcome: string
++  /** The first leaf tried for that turn, when it differs from the leaf that served it. */
++  readonly attemptedLeaf: string
++  /** True when the last turn was tried on one leaf and served by another, or any of its attempts
++   * recorded a `failed_over_to` destination. */
++  readonly failedOver: boolean
++  readonly failedOverTo: string | null
++  readonly timeStarted: number
++}
++
++/** The serving leaf of the last step, from newest-first attempt rows (#1891). A turn is the group of
++ * attempts sharing the newest attempt's assistant message id (attempts without one form a group of
++ * one). Failover is attempted leaf -> served leaf within that group, never inferred across turns. */
++export const lastServing = (rows: readonly ServingAttemptRow[]): LastServing | null => {
++  const newest = rows[0]
++  if (newest === undefined) return null
++  const group =
++    newest.assistantMessageID === null
++      ? [newest]
++      : rows.filter((row) => row.assistantMessageID === newest.assistantMessageID)
++  const chronological = [...group].sort((a, b) => a.timeStarted - b.timeStarted)
++  const attempted = chronological[0]!
++  const served = [...chronological].reverse().find((row) => row.outcome === "success") ?? chronological[chronological.length - 1]!
++  const attemptedLeaf = `${attempted.providerID}/${attempted.modelID}`
++  const leaf = `${served.providerID}/${served.modelID}`
++  const failedOverTo = chronological.find((row) => row.failedOverTo !== null)?.failedOverTo ?? null
++  return {
++    leaf,
++    providerID: served.providerID,
++    modelID: served.modelID,
++    variant: served.variant,
++    routeID: served.routeID,
++    outcome: served.outcome,
++    attemptedLeaf,
++    failedOver: attemptedLeaf !== leaf || failedOverTo !== null,
++    failedOverTo,
++    timeStarted: served.timeStarted,
++  }
++}
+diff --git a/packages/core/src/tool/plugin/route-usage.ts b/packages/core/src/tool/plugin/route-usage.ts
+index 70289570a433b..5c70e0fa7b799 100644
+--- a/packages/core/src/tool/plugin/route-usage.ts
++++ b/packages/core/src/tool/plugin/route-usage.ts
+@@ -13,7 +13,7 @@ export const name = "route_usage"
+ 
+ export const description = `Read what routed work has used: totals per provider and model, per session (requests, tokens, cost, the pools and models it used), per day (with cache-read tokens, cache hit ratio and USD saved by cache hits), per continued turn (the chunks of one response joined back together), and each plan's quota windows with the share used in its last window.
+ 
+-Use it for questions like "which sessions used the most", "did any pool use this provider", "how much of my Claude window is gone", or "what did this week cost". It also reports per-model burn rates: the typical percent of a quota window one session costs, derived from the listed sessions' window shares. Set \`hours\` for the window (default 168; up to a year). Set \`provider\` or \`model\` to narrow the totals, \`route\` to one pool, or \`session\` to one session. Every target lists each pool it belongs to: used, offered but never chosen, or configured but never reached. The history is kept indefinitely, so a longer window is always available.`
++Use it for questions like "which sessions used the most", "did any pool use this provider", "how much of my Claude window is gone", or "what did this week cost". When the session input names one session it also reports that session's per-step serving readout: which provider/model leaf actually served each step and whether the last step failed over from another leaf — use it to answer "which model served my last step" (the session's declared route ref is not what served it). It also reports per-model burn rates: the typical percent of a quota window one session costs, derived from the listed sessions' window shares. Set \`hours\` for the window (default 168; up to a year). Set \`provider\` or \`model\` to narrow the totals, \`route\` to one pool, or \`session\` to one session. Every target lists each pool it belongs to: used, offered but never chosen, or configured but never reached. The history is kept indefinitely, so a longer window is always available.`
+ 
+ export const Input = Schema.Struct({
+   hours: Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 24 * 366 })).pipe(Schema.optional),
+@@ -30,6 +30,8 @@ export const Output = Schema.Struct({
+   sessions: Schema.Array(Schema.Unknown),
+   days: Schema.Array(Schema.Unknown),
+   turns: Schema.Array(Schema.Unknown),
++  serving: Schema.Array(Schema.Unknown),
++  lastServing: Schema.Unknown.pipe(Schema.optional),
+   plans: Schema.Array(Schema.Unknown),
+   burnRates: Schema.Array(Schema.Unknown),
+   noDatabase: Schema.Boolean,
+@@ -116,6 +118,8 @@ export const collect = (input: Input, source: Source = NO_SOURCE, options: Optio
+           if (target) targetsByID.set(`${row.providerID}/${row.modelID}`, { ...target, sessions: row.sessions })
+         }
+         const targets = [...targetsByID.values()]
++        const servingRows =
++          input.session === undefined ? [] : yield* ModelRouteLog.sessionAttempts(db, input.session, 50)
+         const days = yield* ModelRouteLog.dailyUsage(db, since)
+         const turns = yield* ModelRouteLog.turnAttempts(db, since, input.session)
+         const offers = (yield* ModelRouteLog.offerUsage(db, since, input.route)) as ModelUsage.OfferRow[]
+@@ -129,7 +133,7 @@ export const collect = (input: Input, source: Source = NO_SOURCE, options: Optio
+             totals: ModelUsage.sum(rows.filter((row) => row.providerID === plan.providerID)),
+           })
+         }
+-        return { sessions, sessionTargets, targets, days, turns, offers, windowTotals, windowSessionTargets }
++        return { sessions, sessionTargets, targets, days, turns, offers, windowTotals, windowSessionTargets, servingRows }
+       }).pipe(Effect.orDie),
+     )
+     const history = Option.getOrUndefined(read)
+@@ -208,6 +212,7 @@ export const collect = (input: Input, source: Source = NO_SOURCE, options: Optio
+         ? { ...report, used: null, percent: null, remaining: null }
+         : report
+     })
++    const serving = ModelUsage.servingSteps(history?.servingRows ?? []).slice(0, 20)
+     return {
+       hours,
+       since: new Date(since).toISOString(),
+@@ -217,6 +222,8 @@ export const collect = (input: Input, source: Source = NO_SOURCE, options: Optio
+       sessions,
+       days,
+       turns,
++      serving,
++      lastServing: ModelUsage.lastServing(history?.servingRows ?? []),
+       plans: planReports,
+       burnRates,
+     }
+@@ -256,6 +263,17 @@ const describe = (report: Effect.Success<ReturnType<typeof collect>>) => {
+       `session ${session.sessionID} last ${new Date(session.last).toISOString().slice(0, 16)}: ${session.requests} requests, ${ModelUsage.metered(session)} metered tokens, ${money(session.costUsd)}, ${cache(session)}; pools ${session.pools.join(", ") || "none"}; models ${session.targets.map((item) => `${item.target} x${item.requests}`).join(", ") || "none"}${shares.length > 0 ? `; used ${shares.join(", ")}` : ""}`,
+     )
+   }
++  if (report.lastServing) {
++    const last = report.lastServing
++    lines.push(
++      `serving last step: ${last.leaf}${last.variant ? `#${last.variant}` : ""} via route ${last.routeID} (outcome ${last.outcome})${last.failedOver ? `; attempted ${last.attemptedLeaf} -> failed over${last.failedOverTo ? ` to ${last.failedOverTo}` : ""}, served by ${last.leaf}` : "; no failover"}`,
++    )
++    for (const step of report.serving.slice(0, 10)) {
++      lines.push(
++        `serving step ${new Date(step.timeStarted).toISOString()}: ${step.leaf}${step.variant ? `#${step.variant}` : ""} via route ${step.routeID}, outcome ${step.outcome}${step.failedOverTo ? `, failed over to ${step.failedOverTo}` : ""}`,
++      )
++    }
++  }
+   for (const day of report.days.slice(-14)) {
+     lines.push(
+       `${day.day}: ${day.requests} requests, ${day.metered} metered tokens, ${money(day.costUsd)}, cache read ${day.cacheRead} tokens, saved ${money(day.cacheSavedUsd)}`,
+@@ -297,6 +315,8 @@ export const add = (editor: ToolEditor, source: () => Source = () => NO_SOURCE,
+             sessions: report.sessions,
+             days: report.days,
+             turns: report.turns,
++            serving: report.serving,
++            lastServing: report.lastServing ?? undefined,
+             plans: report.plans,
+             burnRates: report.burnRates,
+             noDatabase: report.noDatabase,
+diff --git a/packages/core/test/model-usage.test.ts b/packages/core/test/model-usage.test.ts
+index 37bb1aabe13d3..096cef3d9f5b2 100644
+--- a/packages/core/test/model-usage.test.ts
++++ b/packages/core/test/model-usage.test.ts
+@@ -415,3 +415,62 @@ describe("ModelUsage", () => {
+     ).toBeNull()
+   })
+ })
++
++describe("ModelUsage serving readout (#1891)", () => {
++  const servingRow = (overrides: Partial<ModelUsage.ServingAttemptRow>): ModelUsage.ServingAttemptRow => ({
++    routeID: "workhorse",
++    providerID: "openai",
++    modelID: "gpt-6-luna",
++    variant: "xhigh",
++    assistantMessageID: "msg_1",
++    outcome: "success",
++    failedOverTo: null,
++    hedged: null,
++    timeStarted: 2_000,
++    timeEnded: 2_500,
++    ...overrides,
++  })
++
++  test("lastServing names the leaf that served, not the leaf first attempted, after a failover", () => {
++    // Newest-first, as sessionAttempts returns: the serving success is newest, the 429 failure older.
++    const rows = [
++      servingRow({ providerID: "vibe-direct", modelID: "mistral-small-latest", variant: "high", timeStarted: 3_000, timeEnded: 3_500 }),
++      servingRow({ outcome: "failure", failedOverTo: "vibe-direct/mistral-small-latest", timeStarted: 2_000, timeEnded: 2_400 }),
++    ]
++    expect(ModelUsage.lastServing(rows)).toMatchObject({
++      leaf: "vibe-direct/mistral-small-latest",
++      attemptedLeaf: "openai/gpt-6-luna",
++      failedOver: true,
++      failedOverTo: "vibe-direct/mistral-small-latest",
++      outcome: "success",
++    })
++    expect(ModelUsage.servingSteps(rows).map((step) => step.leaf)).toEqual([
++      "vibe-direct/mistral-small-latest",
++      "openai/gpt-6-luna",
++    ])
++  })
++
++  test("lastServing reports no failover for a single-leaf turn and null for no attempts", () => {
++    expect(ModelUsage.lastServing([servingRow({})])).toMatchObject({
++      leaf: "openai/gpt-6-luna",
++      attemptedLeaf: "openai/gpt-6-luna",
++      failedOver: false,
++      failedOverTo: null,
++    })
++    expect(ModelUsage.lastServing([])).toBeNull()
++    expect(ModelUsage.servingSteps([])).toEqual([])
++  })
++
++  test("lastServing only groups the newest turn, never an older turn's failover", () => {
++    const rows = [
++      servingRow({ assistantMessageID: "msg_2", timeStarted: 5_000, timeEnded: 5_500 }),
++      servingRow({ outcome: "failure", failedOverTo: "vibe-direct/mistral-small-latest", timeStarted: 2_000, timeEnded: 2_400 }),
++      servingRow({ providerID: "vibe-direct", modelID: "mistral-small-latest", timeStarted: 3_000, timeEnded: 3_500 }),
++    ]
++    expect(ModelUsage.lastServing(rows)).toMatchObject({
++      leaf: "openai/gpt-6-luna",
++      attemptedLeaf: "openai/gpt-6-luna",
++      failedOver: false,
++    })
++  })
++})
+diff --git a/packages/core/test/route-usage-tool.test.ts b/packages/core/test/route-usage-tool.test.ts
+index 6dcf19827d45e..c1379de0da4b5 100644
+--- a/packages/core/test/route-usage-tool.test.ts
++++ b/packages/core/test/route-usage-tool.test.ts
+@@ -146,6 +146,58 @@ describe("route_usage burn rates", () => {
+     ),
+   )
+ 
++  it.live("a session readout names the leaf that served the last step, with its failover (#1891)", () =>
++    withTempDir((tmp) =>
++      Effect.gen(function* () {
++        const now = Date.now()
++        const attempt = (overrides: Record<string, unknown>) => ({
++          time_started: now - 60_000,
++          time_ended: now - 59_000,
++          route_id: "workhorse",
++          provider_id: "openai",
++          model_id: "gpt-6-luna",
++          variant: "xhigh",
++          outcome: "success" as const,
++          output_started: true,
++          session_id: "ses_serving_leaf",
++          assistant_message_id: "msg_last",
++          ...overrides,
++        })
++        ModelRouteLog.record({
++          kind: "attempt",
++          row: attempt({ outcome: "failure", failed_over_to: "vibe-direct/mistral-small-latest", time_started: now - 60_000, time_ended: now - 59_500 }),
++        })
++        ModelRouteLog.record({
++          kind: "attempt",
++          row: attempt({ provider_id: "vibe-direct", model_id: "mistral-small-latest", variant: "high", time_started: now - 59_000, time_ended: now - 58_000 }),
++        })
++        yield* Effect.sleep("100 millis")
++
++        const report = yield* RouteUsageTool.collect({ hours: 24, session: "ses_serving_leaf" }, undefined, {
++          dataDir: tmp.path,
++          now: () => now,
++        })
++        expect(report.lastServing).toMatchObject({
++          leaf: "vibe-direct/mistral-small-latest",
++          attemptedLeaf: "openai/gpt-6-luna",
++          failedOver: true,
++          failedOverTo: "vibe-direct/mistral-small-latest",
++        })
++        expect(report.serving.map((step) => step.leaf)).toEqual([
++          "vibe-direct/mistral-small-latest",
++          "openai/gpt-6-luna",
++        ])
++        // Another session's attempts never leak into this session's readout.
++        const other = yield* RouteUsageTool.collect({ hours: 24, session: "ses_nobody" }, undefined, {
++          dataDir: tmp.path,
++          now: () => now,
++        })
++        expect(other.lastServing).toBeNull()
++        expect(other.serving).toEqual([])
++      }),
++    ),
++  )
++
+   it.live("two windows of one provider with different limits get separate burn buckets (#1033)", () =>
+     withTempDir((tmp) =>
+       Effect.gen(function* () {
