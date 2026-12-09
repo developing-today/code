@@ -8370,13 +8370,10 @@ mod tests {
             .unwrap()
             .core;
         assert_eq!(
-            restored.capabilities.get(&direct.id).unwrap().revoked_by,
+            restored.capabilities[&direct.id].revoked_by,
             Some(moderator.id)
         );
-        assert_eq!(
-            restored.capabilities.get(&cascaded.id).unwrap().revoked_by,
-            None
-        );
+        assert_eq!(restored.capabilities[&cascaded.id].revoked_by, None);
         restored.active_module_hash = Some("module".to_owned());
         let again = restored.checkpoint_entries("{}".to_owned()).unwrap();
         assert_eq!(revocations(&again), expected);
