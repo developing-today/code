@@ -29,6 +29,7 @@
 //!   id         Print node ID
 //!   key        Export or import a local identity key
 //!   keyset     Show or change this identity's keyset (admin key and devices)
+//!   setup      Create a native ID: key, recovery codes, published genesis
 //!   peers      Discover and list known peers
 //!   tag        Manage metadata tags (set, del, list, search) (aliases: label, link)
 //!   world        Mint invites for, and join, multiplayer worlds hosted over Iroh
@@ -127,6 +128,7 @@ pub mod mcp;
 pub mod nav;
 pub mod petname;
 pub mod registry;
+pub mod setup;
 pub mod shell_listing;
 pub mod tag;
 pub mod talk;
@@ -146,6 +148,7 @@ pub use mcp::McpCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
+pub use setup::SetupArgs;
 pub use shell_listing::{ShellListingArgs, ShellListingCommand};
 pub use tag::TagCommand;
 pub use talk::TalkCommand;
@@ -1796,6 +1799,20 @@ pub enum Command {
         #[command(subcommand)]
         command: KeysetCommand,
     },
+    /// Create a native ID through the setup ceremony (#20411): generate
+    /// its key into a key file, show ten recovery codes once, check one
+    /// is typed back, then sign and publish the genesis record. An
+    /// incomplete setup is finished with `--resume` or deleted with
+    /// `--abort`; setup never generates over an existing key file.
+    ///
+    /// # Examples
+    ///
+    /// ```bash
+    /// id setup --variant c
+    /// id setup --variant c --resume
+    /// id setup --abort
+    /// ```
+    Setup(SetupArgs),
     /// Discover and list known peers.
     ///
     /// Discovers other `id` servers via gossip-based networking, RPC
