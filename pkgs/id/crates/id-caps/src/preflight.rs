@@ -29,7 +29,15 @@
 
 use std::collections::BTreeSet;
 
+use crate::cap_agreement::{
+    PreflightRefusal, SessionAgreementError, SessionCapabilityAgreement, remediate_shortfall,
+    specialization_refusals,
+};
+use crate::cap_expr::{
+    CapRequirementsDoc, EvalContext, EvalOutcome, collect_referenced_caps, evaluate_requirements,
+};
 use crate::platform_declaration::PlatformDeclaration;
+use crate::specialization::SpecializationPreflight;
 use crate::used_caps::UsedCaps;
 
 /// The declared side: what the app's manifest states it requires.
@@ -266,6 +274,179 @@ pub fn preflight(
     disagreements.sort();
     disagreements.dedup();
     PreflightReport { disagreements }
+}
+
+/// Pre-flight verdict combining a [`CapRequirementsDoc`] expression evaluation
+/// with a static [`ScannedSide`] capability scan (`IDEA-0446` / `IDEA-0534`).
+///
+/// Passes only when:
+/// 1. `scanned.certified` is true (fail-closed on dynamic/unknown capability use),
+/// 2. the required capability expression is [`EvalOutcome::Satisfied`], and
+/// 3. every scanned capability is both declared in the document and present in
+///    the granted capability set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExprPreflightReport {
+    /// Result of evaluating the capability-requirements document.
+    pub outcome: EvalOutcome,
+    /// True when `scanned.certified` was false (always blocking).
+    pub scanned_uncertified: bool,
+    /// Scanned capabilities not referenced anywhere in the declared document.
+    pub scanned_exceeds_declared: BTreeSet<String>,
+    /// Scanned capabilities absent from the granted set (populated when satisfied).
+    pub scanned_not_granted: BTreeSet<String>,
+}
+
+impl ExprPreflightReport {
+    /// True iff the scan is certified, the required expression is satisfied,
+    /// and no scanned capability exceeds the declared or granted sets.
+    #[must_use]
+    pub fn passes(&self) -> bool {
+        !self.scanned_uncertified
+            && self.outcome.is_satisfied()
+            && self.scanned_exceeds_declared.is_empty()
+            && self.scanned_not_granted.is_empty()
+    }
+
+    /// Convert this pre-flight report into a BLAKE3-hashed
+    /// [`SessionCapabilityAgreement`] or fail closed with a structured
+    /// [`PreflightRefusal`] (`IDEA-0583`).
+    ///
+    /// Refuses whenever `!self.passes()` (including uncertified scans,
+    /// undeclared/ungranted scanned capabilities, or an unsatisfied expression)
+    /// OR when an optional [`SpecializationPreflight`] does not pass (blocking
+    /// `rules-divergent` interstitial or missing active specialization caps).
+    pub fn into_session_agreement(
+        self,
+        world_id: impl Into<String>,
+        release_digest: impl Into<String>,
+        client_platform: impl Into<String>,
+        specializations: Option<&SpecializationPreflight>,
+        server_bundle_hash: Option<[u8; 32]>,
+        agreed_at_seq: u64,
+    ) -> Result<SessionCapabilityAgreement, Box<PreflightRefusal>> {
+        let world_id = world_id.into();
+        let release_digest = release_digest.into();
+        let client_platform = client_platform.into();
+
+        let unsupported_specializations = specializations
+            .map(specialization_refusals)
+            .unwrap_or_default();
+        let spec_blocks = specializations.is_some_and(|sp| !sp.passes())
+            || !unsupported_specializations.is_empty();
+
+        if !self.passes() || spec_blocks {
+            let (shortfall, remediations) = match self.outcome {
+                EvalOutcome::Unsatisfied { shortfall } => {
+                    let hints = remediate_shortfall(&shortfall);
+                    (Some(shortfall), hints)
+                }
+                EvalOutcome::Satisfied { .. } => (None, Vec::new()),
+            };
+            return Err(Box::new(PreflightRefusal {
+                world_id,
+                release_digest,
+                client_platform,
+                shortfall,
+                remediations,
+                unsupported_specializations,
+                scanned_uncertified: self.scanned_uncertified,
+                scanned_exceeds_declared: self.scanned_exceeds_declared,
+                scanned_not_granted: self.scanned_not_granted,
+            }));
+        }
+
+        let active_specializations = specializations
+            .map(|sp| sp.active_here.iter().map(|a| a.id.clone()).collect())
+            .unwrap_or_default();
+
+        SessionCapabilityAgreement::from_outcome(
+            world_id.clone(),
+            release_digest.clone(),
+            client_platform.clone(),
+            &self.outcome,
+            active_specializations,
+            server_bundle_hash,
+            agreed_at_seq,
+        )
+        .map_err(|err| match err {
+            SessionAgreementError::Unsatisfied(refusal) => refusal,
+            SessionAgreementError::EmptyField { .. } => Box::new(PreflightRefusal {
+                world_id,
+                release_digest,
+                client_platform,
+                shortfall: None,
+                remediations: Vec::new(),
+                unsupported_specializations,
+                scanned_uncertified: self.scanned_uncertified,
+                scanned_exceeds_declared: self.scanned_exceeds_declared,
+                scanned_not_granted: self.scanned_not_granted,
+            }),
+        })
+    }
+}
+
+/// Run expression-aware pre-flight comparing a [`CapRequirementsDoc`], a
+/// [`ScannedSide`] scan, and an [`EvalContext`] (host ceiling, client offers,
+/// and user policy).
+#[must_use]
+pub fn preflight_with_expr(
+    doc: &CapRequirementsDoc,
+    scanned: &ScannedSide,
+    ctx: &EvalContext<'_>,
+) -> ExprPreflightReport {
+    let outcome = evaluate_requirements(doc, ctx);
+    let mut declared_caps = collect_referenced_caps(&doc.required);
+    for opt in &doc.optional {
+        declared_caps.extend(collect_referenced_caps(&opt.expr));
+    }
+
+    let scanned_exceeds_declared: BTreeSet<String> = scanned
+        .capabilities
+        .iter()
+        .filter(|cap| !declared_caps.contains(*cap))
+        .cloned()
+        .collect();
+
+    let scanned_not_granted: BTreeSet<String> = match &outcome {
+        EvalOutcome::Satisfied { granted, .. } => scanned
+            .capabilities
+            .iter()
+            .filter(|cap| !granted.contains_key(*cap))
+            .cloned()
+            .collect(),
+        EvalOutcome::Unsatisfied { .. } => BTreeSet::new(),
+    };
+
+    ExprPreflightReport {
+        outcome,
+        scanned_uncertified: !scanned.certified,
+        scanned_exceeds_declared,
+        scanned_not_granted,
+    }
+}
+
+/// End-to-end deterministic pre-flight negotiation producing either a
+/// BLAKE3-hashed [`SessionCapabilityAgreement`] or a structured
+/// [`PreflightRefusal`] (`IDEA-0583`).
+pub fn negotiate_preflight(
+    world_id: impl Into<String>,
+    client_platform: impl Into<String>,
+    doc: &CapRequirementsDoc,
+    scanned: &ScannedSide,
+    specializations: Option<&SpecializationPreflight>,
+    ctx: &EvalContext<'_>,
+    server_bundle_hash: Option<[u8; 32]>,
+    agreed_at_seq: u64,
+) -> Result<SessionCapabilityAgreement, Box<PreflightRefusal>> {
+    let report = preflight_with_expr(doc, scanned, ctx);
+    report.into_session_agreement(
+        world_id,
+        ctx.release_digest,
+        client_platform,
+        specializations,
+        server_bundle_hash,
+        agreed_at_seq,
+    )
 }
 
 #[cfg(test)]
