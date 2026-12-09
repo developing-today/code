@@ -12,7 +12,7 @@ use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
     AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
+    OperationId, OperationLedger, OpState, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
     PrepareInput, Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
@@ -153,7 +153,8 @@ fn prepare_veto_prevents_file_journal_append() {
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     assert_eq!(reauth.calls.load(Ordering::SeqCst), 0);
-    assert!(ledger.entry(&op("op-veto")).is_none());
+    let veto_entry = ledger.entry(&op("op-veto")).expect("vetoed op records a ledger entry");
+    assert_eq!(veto_entry.state, OpState::Rejected);
 
     drop(journal);
     let (_reopened, entries) = FileJournal::open(&jpath, "world-veto").unwrap();
