@@ -98,7 +98,7 @@ impl Reauthorizer for FlexReauth {
 fn commit_closure_error_leaves_operation_retryable() {
     let pipeline = AdmissionPipeline::new(
         gate_alice(),
-        AllowReauth::new(1),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
