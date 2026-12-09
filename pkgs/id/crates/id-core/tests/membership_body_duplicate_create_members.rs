@@ -11,7 +11,10 @@ use p2panda_core::Hash;
 fn duplicate_individual_and_group_members_rejected_on_encode() {
     let dup_ind = GroupAction::Create {
         initial_members: vec![
-            (GroupMember::Individual(AuthId::Key([1; 32])), Access::read()),
+            (
+                GroupMember::Individual(AuthId::Key([1; 32])),
+                Access::read(),
+            ),
             (
                 GroupMember::Individual(AuthId::Key([1; 32])),
                 Access::manage(),
@@ -59,8 +62,14 @@ fn duplicate_members_rejected_on_decode_while_distinct_succeeds() {
 
     let distinct = GroupAction::Create {
         initial_members: vec![
-            (GroupMember::Individual(AuthId::Key([10; 32])), Access::read()),
-            (GroupMember::Individual(AuthId::Key([11; 32])), Access::read()),
+            (
+                GroupMember::Individual(AuthId::Key([10; 32])),
+                Access::read(),
+            ),
+            (
+                GroupMember::Individual(AuthId::Key([11; 32])),
+                Access::read(),
+            ),
             (
                 GroupMember::Group(AuthId::Group(Hash::digest(b"distinct-g"))),
                 Access::read(),

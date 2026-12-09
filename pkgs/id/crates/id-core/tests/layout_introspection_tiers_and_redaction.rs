@@ -6,12 +6,7 @@ use id_core::layout::{
     SessionStatus, inspect_sessions, max_granted_tier, tier_allowed,
 };
 
-fn session(
-    id: &str,
-    page: &str,
-    status: SessionStatus,
-    escalated: bool,
-) -> SessionDescriptor {
+fn session(id: &str, page: &str, status: SessionStatus, escalated: bool) -> SessionDescriptor {
     SessionDescriptor {
         session_id: id.to_owned(),
         app_id: format!("app-{id}"),
@@ -30,16 +25,34 @@ fn session(
 
 #[test]
 fn max_granted_tier_enforces_subsumption_wildcard_cap_and_control_char_rejection() {
-    assert_eq!(IntrospectionTier::from_u8(0), Some(IntrospectionTier::SelfOnly));
-    assert_eq!(IntrospectionTier::from_u8(3), Some(IntrospectionTier::Background));
+    assert_eq!(
+        IntrospectionTier::from_u8(0),
+        Some(IntrospectionTier::SelfOnly)
+    );
+    assert_eq!(
+        IntrospectionTier::from_u8(3),
+        Some(IntrospectionTier::Background)
+    );
     assert_eq!(IntrospectionTier::from_u8(4), None);
     assert_eq!(IntrospectionTier::Background.as_u8(), 3);
-    assert_eq!(IntrospectionTier::Background.required_cap(), CAP_LAYOUT_INSPECT_BACKGROUND);
+    assert_eq!(
+        IntrospectionTier::Background.required_cap(),
+        CAP_LAYOUT_INSPECT_BACKGROUND
+    );
 
     assert_eq!(max_granted_tier(std::iter::empty::<&str>()), None);
-    assert_eq!(max_granted_tier([CAP_LAYOUT_SELF]), Some(IntrospectionTier::SelfOnly));
-    assert_eq!(max_granted_tier([CAP_LAYOUT_INSPECT_PAGE]), Some(IntrospectionTier::Page));
-    assert_eq!(max_granted_tier([CAP_LAYOUT_INSPECT_PAGES]), Some(IntrospectionTier::Pages));
+    assert_eq!(
+        max_granted_tier([CAP_LAYOUT_SELF]),
+        Some(IntrospectionTier::SelfOnly)
+    );
+    assert_eq!(
+        max_granted_tier([CAP_LAYOUT_INSPECT_PAGE]),
+        Some(IntrospectionTier::Page)
+    );
+    assert_eq!(
+        max_granted_tier([CAP_LAYOUT_INSPECT_PAGES]),
+        Some(IntrospectionTier::Pages)
+    );
     // Wildcard "*" caps at Pages and NEVER grants Background.
     assert_eq!(max_granted_tier(["*"]), Some(IntrospectionTier::Pages));
     assert!(!tier_allowed(IntrospectionTier::Background, ["*"]));
@@ -64,7 +77,12 @@ fn inspect_sessions_gates_access_and_redacts_tier3_fields() {
     ];
 
     assert_eq!(
-        inspect_sessions(IntrospectionTier::Page, [CAP_LAYOUT_SELF], "s-self", &sessions),
+        inspect_sessions(
+            IntrospectionTier::Page,
+            [CAP_LAYOUT_SELF],
+            "s-self",
+            &sessions
+        ),
         Err(LayoutError::IntrospectionDenied {
             tier: IntrospectionTier::Page,
             required_cap: CAP_LAYOUT_INSPECT_PAGE,

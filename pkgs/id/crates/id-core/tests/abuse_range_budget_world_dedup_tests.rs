@@ -23,14 +23,22 @@ fn range_budget_deduplicates_worlds_and_refuses_atomically() {
 
     // Passing "w1" twice charges "w1" once (150 <= 200), not twice (300 > 200).
     let dup_worlds = vec!["w1".to_string(), "w1".to_string()];
-    assert!(eval.check_range_budget(peer, &dup_worlds, 150, 1_000).is_ok());
+    assert!(
+        eval.check_range_budget(peer, &dup_worlds, 150, 1_000)
+            .is_ok()
+    );
 
     // Charging ["w1", "w2"] for 100 fails on "w1" (150 + 100 > 200) and must NOT charge "w2".
     let both = vec!["w1".to_string(), "w2".to_string()];
     assert_eq!(
-        eval.check_range_budget(peer, &both, 100, 1_000).unwrap_err().reason,
+        eval.check_range_budget(peer, &both, 100, 1_000)
+            .unwrap_err()
+            .reason,
         RefusalReason::BudgetExhausted
     );
     // "w2" still has its full 200-byte allowance.
-    assert!(eval.check_range_budget(peer, &["w2".to_string()], 200, 1_000).is_ok());
+    assert!(
+        eval.check_range_budget(peer, &["w2".to_string()], 200, 1_000)
+            .is_ok()
+    );
 }
