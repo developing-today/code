@@ -28,15 +28,16 @@ export function adaptQueueSnapshotForLifecycle(
       parked: task.status === "parked" ? { reason: "broker_task_parked" } : undefined,
       blocked: task.status === "blocked",
     },
-    claim: task.status === "claimed"
-      ? {
-          state: "claimed",
-          worker: task.worker ?? undefined,
-          lane: task.lane ?? undefined,
-          fresh: Number.isFinite(leaseMs) && leaseMs > observedMs,
-          session_binding: "unknown",
-        }
-      : { state: "unclaimed", session_binding: "unknown" },
+    claim:
+      task.status === "claimed"
+        ? {
+            state: "claimed",
+            worker: task.worker ?? undefined,
+            lane: task.lane ?? undefined,
+            fresh: Number.isFinite(leaseMs) && leaseMs > observedMs,
+            session_binding: "unknown",
+          }
+        : { state: "unclaimed", session_binding: "unknown" },
   };
 }
 
@@ -49,4 +50,3 @@ function fetchedAtIso(fetchedAt: number): string | null {
     return null;
   }
 }
-
