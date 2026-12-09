@@ -31,6 +31,7 @@ pub mod creation_cap;
 pub mod declaration;
 pub mod governance;
 pub mod http_fetch_url;
+pub mod http_request;
 pub mod library_attach;
 pub mod library_gate;
 pub mod library_manifest;
