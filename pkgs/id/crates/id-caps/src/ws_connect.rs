@@ -276,6 +276,9 @@ pub fn validate_net_connect(args: &serde_json::Value) -> Result<NetConnect, CapE
         .strip_prefix('[')
         .and_then(|host| host.strip_suffix(']'))
         .unwrap_or(&args.host);
+    if bare.is_empty() || (bare.contains(':') && bare.parse::<std::net::Ipv6Addr>().is_err()) {
+        return Err(CapError::bad_args_with("host_invalid"));
+    }
     let spelled = if bare.contains(':') {
         format!("[{bare}]:{port}")
     } else {
@@ -373,7 +376,7 @@ mod tests {
             "https://example.com/",
             "ws://user:pw@example.com/",
             "wss://example.com/#frag",
-            "ws:///nohost",
+            "ws://",
         ] {
             assert_eq!(
                 ws_refusal(&json!({"url": url})),
@@ -449,7 +452,15 @@ mod tests {
             refusal(json!({"host": "example.com", "port": 22, "protocol": "udp"})),
             CapError::bad_args_with("protocol_not_allowed")
         );
-        for host in ["", "a b", "http://x", "user@x", "*.example"] {
+        for host in [
+            "",
+            "a b",
+            "http://x",
+            "user@x",
+            "*.example",
+            "example.com:80",
+            "[]",
+        ] {
             assert_eq!(
                 refusal(json!({"host": host, "port": 22})),
                 CapError::bad_args_with("host_invalid"),
