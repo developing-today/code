@@ -434,10 +434,10 @@ score_of = |k, dice| {
     counts = List.map([1, 2, 3, 4, 5, 6], |face| face_count(dice, face))
     most = List.fold(counts, 0, |acc, c| if c > acc c else acc)
     sum = List.fold(dice, 0, |acc, d| acc + d)
-    has = |face| face_count(dice, face) > 0
+    shows = |face| face_count(dice, face) > 0
     pair_and_three = List.all(counts, |c| c == 0 or c == 2 or c == 3) and !List.all(counts, |c| c != 2) and !List.all(counts, |c| c != 3)
-    small = (has(1) and has(2) and has(3) and has(4)) or (has(2) and has(3) and has(4) and has(5)) or (has(3) and has(4) and has(5) and has(6))
-    large = (has(1) and has(2) and has(3) and has(4) and has(5)) or (has(2) and has(3) and has(4) and has(5) and has(6))
+    small = (shows(1) and shows(2) and shows(3) and shows(4)) or (shows(2) and shows(3) and shows(4) and shows(5)) or (shows(3) and shows(4) and shows(5) and shows(6))
+    large = (shows(1) and shows(2) and shows(3) and shows(4) and shows(5)) or (shows(2) and shows(3) and shows(4) and shows(5) and shows(6))
     if k <= 5 {
         face_count(dice, k + 1) * (k + 1)
     } else if k == 6 {

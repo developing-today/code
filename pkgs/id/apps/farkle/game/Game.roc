@@ -93,9 +93,9 @@ roll = |model| {
         },
     )
     if scores_anything(result.dice) {
-        { model & rng: result.rng, dice: result.dice, left: count, phase: "keep", farkled: "" }
+        { ..model, rng: result.rng, dice: result.dice, left: count, phase: "keep", farkled: "" }
     } else {
-        { model & rng: result.rng, dice: [], left: 6, turn_points: 0, turn: other(model.turn), phase: "roll", farkled: model.turn }
+        { ..model, rng: result.rng, dice: [], left: 6, turn_points: 0, turn: other(model.turn), phase: "roll", farkled: model.turn }
     }
 }
 
@@ -125,7 +125,7 @@ keep = |model, action| {
                 |entry| List.all(positions, |p| p != entry.position),
             )
             remaining = List.map(rest, |entry| entry.die)
-            { model & dice: remaining, left: List.len(remaining), turn_points: model.turn_points + points, phase: "decide" }
+            { ..model, dice: remaining, left: List.len(remaining), turn_points: model.turn_points + points, phase: "decide" }
         }
     }
 }
@@ -137,9 +137,9 @@ bank = |model| {
     o_score = if model.turn == "O" model.o_score + model.turn_points else model.o_score
     banked = if model.turn == "X" x_score else o_score
     if banked >= target {
-        { model & dice: [], left: 6, turn_points: 0, x_score: x_score, o_score: o_score, phase: "over", winner: model.turn, farkled: "" }
+        { ..model, dice: [], left: 6, turn_points: 0, x_score: x_score, o_score: o_score, phase: "over", winner: model.turn, farkled: "" }
     } else {
-        { model & dice: [], left: 6, turn_points: 0, x_score: x_score, o_score: o_score, turn: other(model.turn), phase: "roll", farkled: "" }
+        { ..model, dice: [], left: 6, turn_points: 0, x_score: x_score, o_score: o_score, turn: other(model.turn), phase: "roll", farkled: "" }
     }
 }
 
