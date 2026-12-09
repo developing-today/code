@@ -596,24 +596,13 @@ pub fn stage_sweep_item(
         // tier. Without records, promotion fails closed to
         // `secret-bearing` and the item is invisible below the
         // full-trust ceiling (#21438).
-        let chunk_sensitivity = sweep_tier_sensitivity(sensitivity);
-        let mut chunk_start = 0usize;
-        let classification: Vec<serde_json::Value> = chunks
-            .iter()
-            .enumerate()
-            .map(|(idx, chunk)| {
-                let start = chunk_start;
-                chunk_start += chunk.len();
-                sweep_classification_record_json(
-                    source_ref,
-                    idx,
-                    start,
-                    chunk_start,
-                    chunk_sensitivity,
-                    now,
-                )
-            })
-            .collect();
+        let classification = caller_tier_classification(
+            source_ref,
+            &chunks,
+            sensitivity,
+            now,
+            SWEEP_CLASSIFICATION_METHOD,
+        );
         let legacy_metadata = serde_json::json!({
             "source_class": source_class,
             "source_ref": source_ref,
@@ -723,9 +712,9 @@ pub const CLASSIFICATION_METHOD: &str = "boundary-split";
 /// assigned to the whole item.
 pub const SWEEP_CLASSIFICATION_METHOD: &str = "sweep-caller-tier";
 
-/// The chunk sensitivity for a sweep item staged at `tier`, in the
-/// same vocabulary promotion writes for classified chunks.
-fn sweep_tier_sensitivity(tier: Tier) -> Sensitivity {
+/// The chunk sensitivity for an item staged at `tier`, in the same
+/// vocabulary promotion writes for classified chunks.
+fn tier_chunk_sensitivity(tier: Tier) -> Sensitivity {
     match tier {
         Tier::Public => Sensitivity::Public,
         Tier::Internal => Sensitivity::Internal,
@@ -733,27 +722,31 @@ fn sweep_tier_sensitivity(tier: Tier) -> Sensitivity {
     }
 }
 
-/// One [`stage_sweep_item`] chunk's classification record: the same
-/// #12408 record shape as [`classification_record_json`], with the
-/// sweep method in its provenance.
-fn sweep_classification_record_json(
+/// Classification records for a producer whose tier is an explicit
+/// decision for the whole item (#21438): one certain #12408 record
+/// per chunk at that tier, ranges covering `chunks` end to end, with
+/// `method` in the provenance. `chunks` must partition the item text
+/// in order, as [`chunk_artifact_text`] does.
+pub(crate) fn caller_tier_classification(
     source: &str,
-    idx: usize,
-    start: usize,
-    end: usize,
-    sensitivity: Sensitivity,
+    chunks: &[String],
+    tier: Tier,
     now: &str,
-) -> serde_json::Value {
-    record_json_with_method(
-        source,
-        idx,
-        start,
-        end,
-        sensitivity,
-        false,
-        now,
-        SWEEP_CLASSIFICATION_METHOD,
-    )
+    method: &str,
+) -> Vec<serde_json::Value> {
+    let sensitivity = tier_chunk_sensitivity(tier);
+    let mut start = 0usize;
+    chunks
+        .iter()
+        .enumerate()
+        .map(|(idx, chunk)| {
+            let end = start + chunk.len();
+            let record =
+                record_json_with_method(source, idx, start, end, sensitivity, false, now, method);
+            start = end;
+            record
+        })
+        .collect()
 }
 
 /// Build the #12408 classification record for one staged chunk, as
@@ -2832,9 +2825,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let conn = provisioned_conn(&dir);
+        // Over the whole-file ceiling, with a top-level `section_N:`
+        // line every ~1 KiB, so the item stages as many chunks.
         let mut text = String::new();
-        for i in 0..(WHOLE_FILE_MAX_BYTES / 16 + 64) {
-            text.push_str(&format!("fn item_{i}() {{}}\n"));
+        let mut i = 0;
+        while text.len() <= WHOLE_FILE_MAX_BYTES + 4096 {
+            text.push_str(&format!("section_{i}:\n"));
+            for _ in 0..16 {
+                text.push_str(&format!("  {}\n", "x".repeat(60)));
+            }
+            i += 1;
         }
         for (tier, expected) in [
             (Tier::Internal, Sensitivity::Internal),
