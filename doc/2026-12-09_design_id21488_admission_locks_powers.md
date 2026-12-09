@@ -312,3 +312,19 @@ Slice 3 is split. Slice 3a wires the `world` domain into `id-worlds`:
 
 Slice 3b adds parcel and room domains once #6015's parcel records exist,
 plus refused-admission audit traces for `SEE_LOCKS` holders.
+
+## 2026-12-09T22:40Z Progress: slice 4a (wire and CLI)
+
+PR #21646 adds the wire and command-line surface for world locks and tags.
+
+- Five opening admin frames: `set_world_lock`, `clear_world_lock`, `get_world_locks`, `add_tag` and `remove_tag`. Each takes the admin token, or a signed request that the actor judges by world powers. The signed targets are `PUT`/`DELETE /world/<w>/locks/<verb>` (the PUT body is the lock as compact JSON), `GET /world/<w>/locks`, and `PUT`/`DELETE /world/<w>/tags/<subject>/<tag>`.
+- Four replies: `world_lock`, `world_lock_cleared`, `world_locks` and `tag`.
+- Shell contract revision 24.
+- `id world lock <node> set|show|clear` and `id world tag <node> add|remove`.
+
+Still open:
+
+- `lock test` (dry-run a lock against an account).
+- Petname resolution for tag subjects.
+- The web surface.
+- Slice 3b: the parcel and room domains (waits on #6015) and refused-admission audit traces.
