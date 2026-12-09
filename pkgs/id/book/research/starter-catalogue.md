@@ -18,7 +18,7 @@ witness row it affects in its PR description.
 ## In tree
 
 Every row in this table was verified against `pkgs/id/apps/` on
-2026-12-03; connect-four, reversi, mancala, go, yacht, farkle, craps, paddle-ball and bricks were added with their apps on 2026-12-09.
+2026-12-03; connect-four, reversi, mancala, go, yacht, farkle, craps, paddle-ball, bricks and light-trails were added with their apps on 2026-12-09.
 
 | App            | Witness property                                                                                                              |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -35,6 +35,7 @@ Every row in this table was verified against `pkgs/id/apps/` on
 | craps          | Seeded randomness across a multi-roll round: a point carried from roll to roll until it settles                               |
 | paddle-ball    | Real-time play on the host tick clock: two paddles and a ball, bounces drawn from the seeded generator                        |
 | bricks         | Pointer precision on the host tick clock: the paddle follows the pointer column for column                                    |
+| light-trails   | Two- to four-player real-time lockstep: every rider moves on the same tick on every peer                                      |
 | asteroids      | Real-time input at rendering rate                                                                                             |
 | space-invaders | Real-time input at rendering rate                                                                                             |
 | pacifism       | Real-time input at rendering rate                                                                                             |
