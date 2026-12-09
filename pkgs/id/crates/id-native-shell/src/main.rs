@@ -38,6 +38,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
@@ -63,10 +64,11 @@ use id_native_shell::render::{
     CELL_HEIGHT_PX, CELL_WIDTH_PX, PresentedForm, PresentedView, ShellRenderPlugin,
 };
 use id_native_shell::scene::SceneRenderPlugin;
+use id_native_shell::tag_suggestions::run_interactive as run_tag_suggestions;
 use id_native_shell::widget::WidgetRenderPlugin;
 use id_native_shell::{
     CONTRACT_NAME, CONTRACT_VERSION, LocalBounds, ProviderAdapter, SessionView,
-    run_session_with_providers,
+    run_session_with_providers_and_module_identity,
 };
 use iroh::endpoint::{RelayMode, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
@@ -83,6 +85,7 @@ struct SessionArgs {
     world: Option<String>,
     addrs: Vec<SocketAddr>,
     no_relay: bool,
+    suggest_tags: Option<PathBuf>,
 }
 
 /// Parse the session arguments; `--help` and unknown flags are errors
@@ -90,7 +93,8 @@ struct SessionArgs {
 /// opening a disconnected window.
 fn parse_args() -> Result<SessionArgs> {
     const USAGE: &str = "usage: id-native-shell [--node <node-id> --capability <cap>] \
-                         [--world <name>] [--addr <ip:port>]... [--no-relay]";
+                         [--world <name>] [--addr <ip:port>]... [--no-relay] \
+                         or: id-native-shell --suggest-tags <one-file>";
     let mut args = SessionArgs::default();
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -110,11 +114,23 @@ fn parse_args() -> Result<SessionArgs> {
                 );
             }
             "--no-relay" => args.no_relay = true,
+            "--suggest-tags" => {
+                args.suggest_tags = Some(PathBuf::from(value("--suggest-tags")?));
+            }
             other => bail!("unknown argument `{other}`\n{USAGE}"),
         }
     }
     if args.node.is_some() != args.capability.is_some() {
         bail!("--node and --capability must be given together\n{USAGE}");
+    }
+    if args.suggest_tags.is_some()
+        && (args.node.is_some()
+            || args.capability.is_some()
+            || args.world.is_some()
+            || !args.addrs.is_empty()
+            || args.no_relay)
+    {
+        bail!("--suggest-tags is a separate interactive mode\n{USAGE}");
     }
     Ok(args)
 }
@@ -575,6 +591,20 @@ fn spawn_session(args: &SessionArgs, world: Option<String>) -> Result<SessionBri
             runtime.block_on(async move {
                 match connect(&node, &addrs, no_relay).await {
                     Ok((endpoint, client)) => {
+                        // #20452: a world that runs a module is joined
+                        // only after its signed release verifies, and
+                        // the join names that release so the host
+                        // rechecks it atomically with admission.
+                        let mut client = client.with_world(world.as_deref());
+                        let module = match verified_module(&mut client, &capability).await {
+                            Ok(module) => module,
+                            Err(error) => {
+                                eprintln!("id-native-shell: not joining: {error:#}");
+                                client.close();
+                                endpoint.close().await;
+                                return;
+                            }
+                        };
                         // F13.7 step 4: the local provider adapter. The
                         // shipped shell registers no executor and holds
                         // no grants, so nothing is offered and any
@@ -645,11 +675,17 @@ fn spawn_session(args: &SessionArgs, world: Option<String>) -> Result<SessionBri
                                 }
                             }
                         });
-                        let result = run_session_with_providers(
+                        let result = run_session_with_providers_and_module_identity(
                             client,
                             world.as_deref(),
                             &capability,
                             None,
+                            module.as_ref().map(|release| {
+                                (
+                                    release.module_hash.as_str(),
+                                    Some(release.release_identity.as_str()),
+                                )
+                            }),
                             outbound_rx,
                             views_tx,
                             provider_tx,
@@ -674,6 +710,33 @@ fn spawn_session(args: &SessionArgs, world: Option<String>) -> Result<SessionBri
         outbound: outbound_tx,
         resize: ResizeTracker::default(),
     })
+}
+
+/// Ask the host which module the world runs and verify its signed
+/// release, as the browser, terminal and CLI shells do: `None` for a
+/// world with no active module.
+///
+/// # Errors
+///
+/// The query fails, or the active module has no signed release that
+/// verifies against the host's own trust decision.
+async fn verified_module(
+    client: &mut id::world_net::WorldClient,
+    capability: &str,
+) -> Result<Option<id::release_preflight::VerifiedRelease>> {
+    let info = client
+        .info_details(capability)
+        .await
+        .context("ask the host which module the world runs")?;
+    let Some(module_hash) = info.active_module_hash else {
+        return Ok(None);
+    };
+    id::release_preflight::verify_active_release(
+        &module_hash,
+        info.active_module_provenance.as_ref(),
+    )
+    .map(Some)
+    .with_context(|| format!("cannot verify the world's module {module_hash}"))
 }
 
 /// Dial a world host, mirroring the CLI's `world join` connection:
@@ -718,6 +781,16 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if let Some(path) = args.suggest_tags {
+        let result = tokio::runtime::Runtime::new()
+            .context("create tag-suggestion runtime")
+            .and_then(|runtime| runtime.block_on(run_tag_suggestions(&path)));
+        if let Err(error) = result {
+            eprintln!("id-native-shell: tag suggestions refused: {error:#}");
+            std::process::exit(2);
+        }
+        return;
+    }
     let mut app = App::new();
     app.add_plugins(DefaultPlugins)
         .add_plugins(ShellRenderPlugin)
