@@ -277,7 +277,10 @@ thin in-CI wrapper over that entry point:
 
 - `.github/actions/pm-dispatch-start` ("the starter") — POSTs to
   `/v1/sessions`; outputs `task_id`, `session_id`, `issue_number`
-  and `issue_url`.
+  and `issue_url`. A `409` that names a task (a fleet worker claimed
+  it before the launch could) is not a failure: the step succeeds with
+  that `task_id` and an empty `session_id`, since the work runs under
+  the worker that claimed it.
 - `.github/actions/pm-dispatch-queue` ("the queuer") — POSTs to
   `/v1/tasks`, including the `issue` / `issue_number` inputs;
   outputs `task_id`, `issue_number` and `issue_url`.
