@@ -84,7 +84,7 @@ const APP_CATALOG = [
   { id: "mind-map", name: "Mind Map", category: "knowledge", wasm: "./apps/mind-map-web.wasm", subtitle: "Stable-ID tree nodes with cross-links and reparenting.", controls: "Add cross-links, reparent, or rename nodes.", caps: ["layout.self"] },
   { id: "sketch", name: "Sketch", category: "knowledge", wasm: "./apps/sketch-web.wasm", subtitle: "Vector strokes with preview-only drafts and undo/copy provenance.", controls: "Begin draft, confirm stroke, undo, or copy.", caps: ["layout.self"] },
 
-  // Viewers & Tools (11)
+  // Viewers & Tools (12)
   { id: "docs-viewer", name: "Docs & PDF Viewer", category: "viewers", wasm: "./apps/docs-viewer-web.wasm", subtitle: "Markdown, EPUB TOC, and deterministic PDF 1.4 export.", controls: "Browse chapters and export PDF.", caps: ["layout.self"] },
   { id: "decks", name: "Decks Slides", category: "viewers", wasm: "./apps/decks-web.wasm", subtitle: "Slide decks with speaker notes and overview grid.", controls: "Left/Right navigate slides.", caps: ["layout.self"] },
   { id: "image-viewer", name: "Image Viewer", category: "viewers", wasm: "./apps/image-viewer-web.wasm", subtitle: "Pan/zoom, EXIF/BLAKE3 bar, and terminal display ladder.", controls: "Pan/zoom commands or click controls.", caps: ["layout.self"] },
@@ -94,6 +94,7 @@ const APP_CATALOG = [
   { id: "file-explorer", name: "File Explorer", category: "viewers", wasm: "./apps/file-explorer-web.wasm", subtitle: "ID store browser with BLAKE3 digests and open-with dispatch.", controls: "Browse store items and metadata.", caps: ["layout.self"] },
   { id: "graph-explorer", name: "Graph Explorer (D5)", category: "viewers", wasm: "./apps/graph-explorer-web.wasm", subtitle: "Deterministic D5 polar radial graph and list/tree floor.", controls: "Focus, open, or inspect nodes and edges.", caps: ["layout.self"] },
   { id: "qr", name: "QR & D1 URI", category: "viewers", wasm: "./apps/qr-web.wasm", subtitle: "Canonical D1 uppercase alphanumeric QR encode/decode.", controls: "Encode or verify D1 URIs.", caps: ["layout.self"] },
+  { id: "cal-personal", name: "Personal Calendar", category: "viewers", wasm: "./apps/cal-personal-web.wasm", subtitle: "Month and agenda views with RFC 5545 .ics import, export, and recurrence.", controls: "Add events, repeat them, page months, import or export .ics.", caps: ["layout.self"] },
   { id: "qotd", name: "QOTD", category: "viewers", wasm: "./apps/qotd-web.wasm", subtitle: "Deterministic daily quote with curated fallback.", controls: "Inspect daily quote and submit additions.", caps: ["layout.self"] },
   { id: "recommendations", name: "Recommendations", category: "viewers", wasm: "./apps/recommendations-web.wasm", subtitle: "Versioned provenance envelopes with read-authority filtering.", controls: "Browse merged Recent, Recommendations, and Activity.", caps: ["layout.self"] },
 
