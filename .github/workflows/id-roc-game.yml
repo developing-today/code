@@ -32,6 +32,7 @@ on:
       - "pkgs/id/apps/checkers/**"
       - "pkgs/id/apps/chess/**"
       - "pkgs/id/apps/connect-four/**"
+      - "pkgs/id/apps/reversi/**"
       - "pkgs/id/examples/roc-world/**"
       - "pkgs/id/examples/roc-web-wasm/**"
       - "pkgs/id/examples/roc-cap-demo/**"
@@ -181,6 +182,9 @@ jobs:
       - name: Connect Four tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/program/main.roc
 
+      - name: Reversi tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/reversi/program/main.roc
+
       - name: Build checkers to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/program/build.sh
 
@@ -189,6 +193,9 @@ jobs:
 
       - name: Build Connect Four to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/connect-four/program/build.sh
+
+      - name: Build Reversi to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/reversi/program/build.sh
 
       - name: Record the modules in the job summary
         run: |

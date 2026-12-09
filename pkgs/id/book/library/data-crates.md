@@ -30,6 +30,33 @@ Features: `default = []` only. Dependents: the facade, `id-cli`, `id-events`, `i
 
 Embedding example: the facade `lib.rs` quick-start is this crate's surface reached through `id::` paths — `open_store(false).await?`, `store.as_store().blobs().add_bytes(…)`, `store.as_store().tags().set(…)`. The tag commands in [Tutorial: organise a library with tags and claims](../tutorials/organise-with-tags.md) write into this crate's tag store.
 
+### Native setup: exports and contract (#20411)
+
+The native ID setup ceremony (#5884 §7, #5888) is split between two crates, so a host client, the `id setup` command and a firmware client (task 27756) share one implementation and copy nothing.
+
+`id-core` holds the protocol, with no I/O:
+
+- `setup_statement`: `SetupStatement`, `SignedSetupStatement`, `RecoverySet`, `SignedRecoverySet`, `GenesisArtefacts`, `CustodyVariant`, `AdvisoryDay`, `VerifiedSetup`, `verify_setup` (the §8 five checks), `GenesisIndex` (one genesis per identity, §7 invariant 6), and the domain constants `SETUP_DOMAIN`, `SETUP_CEREMONY`, `RECOVERY_SET_DOMAIN` and `GENESIS_RECORD_VERSION`. `GenesisArtefacts::to_record_bytes` and `from_record_bytes` are the published genesis record: one canonical CBOR map holding both signed objects.
+- `recovery_codes`: `RecoveryCode` (parse, normalise, print), `RecoverySlot`, `GeneratedRecoveryCodes` and the slot commitments.
+- `setup_ceremony`: the state machine `SetupCeremony`, its start `Begin` (`Fresh`, `Incomplete`, `AlreadyCreated`) with `IncompleteCeremony`, `CeremonyStage`, `CeremonyError`, `ShownCodes`, and the three injection points `KeyCustody`, `GenesisPublisher` and `CeremonyEntropy`, with `OsEntropy` as the host's random source.
+
+`id-store` holds the host adapters: `setup_custody::FileKeyCustody` (the key file) and `setup_journal::DirGenesisPublisher` (one `<identity hex>.genesis` file per identity in a directory). A target with its own storage implements the three traits instead. `crates/id-store/tests/native_setup_consumer.rs` uses only these public exports.
+
+The contract a consumer can rely on:
+
+- `SetupCeremony::begin` never generates over a held key. A held key with no published genesis is `Begin::Incomplete`: `resume` continues with the same key, and `abort` destroys it. A held key whose genesis is published is `Begin::AlreadyCreated`.
+- The steps run in one order: `attest_variant`, `show_codes`, `prove_transcription`, `publish`. A step out of order is refused with `CeremonyError::OutOfOrder`. A wrong or malformed typed-back code leaves the ceremony where it was, so it can be retried.
+- `publish` signs the setup statement, then the recovery set, verifies both, and hands them to the publisher. If publication fails, calling `publish` again retries the same signed artefacts. A process that stops before publication leaves an incomplete setup: a resumed ceremony shows a new code set, and the earlier codes are never used.
+- `created()` returns the identity only after publication. A consumer gates anything that needs the identity to exist, such as owner or ceiling enrolment, on `created()` or on `GenesisPublisher::published` returning a record, never on a stage it tracks itself.
+- Publication is never rolled back: `abort` after publication is refused with `CeremonyError::AlreadyPublished`, and a later binding failure is a post-genesis problem.
+- `DirGenesisPublisher::publish` verifies before it writes, is idempotent for identical bytes, and refuses a second, different genesis for an identity. `published` re-verifies what it reads.
+
+Limitations:
+
+- `FileKeyCustody` needs Unix owner-only files: it writes mode `0600`, tightens a looser file on load, and refuses every operation on other platforms. `destroy` deletes the file; it makes no secure-erasure claim about the storage underneath.
+- `DirGenesisPublisher` is one local directory. Replicating the record to the journal or durable store that holds the identity's chain is separate work.
+- `OsEntropy` draws from the thread-local CSPRNG. A target without one supplies its own `CeremonyEntropy`.
+
 ## id-events — 13 public modules
 
 Purpose (from its `Cargo.toml`): "Events layer of the id crate: event store, group projection, writer sets and sync gating (pkgs/id crate split step 2b, #4405)".

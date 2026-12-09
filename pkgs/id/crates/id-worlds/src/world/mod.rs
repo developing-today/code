@@ -59,7 +59,10 @@ mod util;
 mod tests;
 
 #[cfg(test)]
+mod admission_lock_tests;
+#[cfg(test)]
 mod governance_grant_tests;
+
 #[cfg(test)]
 mod membership_tests;
 
@@ -90,14 +93,14 @@ pub use hotness::{FiredSignal, HotnessBand, HotnessReport, HotnessSignal};
 /// handle/hub portal surface names the same types the kernel checks.
 pub use id_caps::portal::{PortalGrantState, PortalGrants, PortalRefusal};
 pub use journal::{
-    CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB,
-    JOURNAL_VERSION_CHAT_REFUSAL, JOURNAL_VERSION_CHECKPOINT_PARTS,
-    JOURNAL_VERSION_EXECUTION_PROFILE, JOURNAL_VERSION_GOVERNANCE_GRANTS,
-    JOURNAL_VERSION_HTTP_FETCH_CAPTURE, JOURNAL_VERSION_HTTP_FETCH_SOURCES,
-    JOURNAL_VERSION_INSTALL_POLICY, JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV,
-    JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MEMBERSHIP, JOURNAL_VERSION_MIRROR_RECEIPT,
-    JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS,
-    JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
+    CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS,
+    JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB, JOURNAL_VERSION_CHAT_REFUSAL,
+    JOURNAL_VERSION_CHECKPOINT_PARTS, JOURNAL_VERSION_EXECUTION_PROFILE,
+    JOURNAL_VERSION_GOVERNANCE_GRANTS, JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
+    JOURNAL_VERSION_HTTP_FETCH_SOURCES, JOURNAL_VERSION_INSTALL_POLICY, JOURNAL_VERSION_JOIN_TIMES,
+    JOURNAL_VERSION_KV, JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MEMBERSHIP,
+    JOURNAL_VERSION_MIRROR_RECEIPT, JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE,
+    JOURNAL_VERSION_PORTALS, JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
     JOURNAL_VERSION_PROGRAM_UPGRADE, JOURNAL_VERSION_REGION_HANDOFF,
     JOURNAL_VERSION_SAFETY_RECORDS, JOURNAL_VERSION_SCHEDULE_RECURRENCE,
     JOURNAL_VERSION_SIGNED_PLAY, JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET,
@@ -633,6 +636,32 @@ impl Authority {
                     id_caps::governance::GovernanceScopes::MODERATION
                 } else {
                     id_caps::governance::GovernanceScopes::EMPTY
+                }
+            }
+        }
+    }
+
+    /// The world powers this authority holds (#21488, design §5). The
+    /// process admin holds every power. A directory moderator holds what
+    /// the `MODERATOR` preset implies (`REVOKE`, `BOOT`, `MUTE`); powers
+    /// granted through role definitions are not wired to worlds yet, so
+    /// any other signer holds none.
+    #[must_use]
+    pub fn world_powers(
+        &self,
+        directory: &crate::directory::Directory,
+    ) -> id_caps::world_powers::WorldPowers {
+        use id_caps::world_powers::WorldPowers;
+        match self {
+            Self::Admin => WorldPowers::all_recognized(),
+            Self::Signed(key) => {
+                if directory
+                    .account_for_key(key)
+                    .is_some_and(|account| directory.is_moderator(&account))
+                {
+                    WorldPowers::implied_by(WorldScopes::MODERATOR)
+                } else {
+                    WorldPowers::EMPTY
                 }
             }
         }
@@ -2171,6 +2200,18 @@ pub struct CapabilityBounds {
     /// Committed chat and input actions the capability may take. Enforced by
     /// the host alone, from its own journal.
     pub uses: Option<u32>,
+}
+
+/// One of the world's admission locks (#21488), as a holder of the
+/// `SEE_LOCKS` power reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldLockInfo {
+    /// The verb the lock narrows.
+    pub verb: id_caps::admission_lock::Verb,
+    /// The lock expression.
+    pub lock: id_caps::admission_lock::LockExpr,
+    /// The lock's version: 1 at create, one more per edit.
+    pub version: u64,
 }
 
 /// An account the world has expelled (#18842, the governance action
