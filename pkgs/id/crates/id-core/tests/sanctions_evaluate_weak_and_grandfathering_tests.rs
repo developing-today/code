@@ -6,9 +6,9 @@
     missing_debug_implementations
 )]
 
-use std::collections::BTreeSet;
 use id_core::boundary::EnforcementPoint;
 use id_core::sanctions::{ListSource, ListVersion, SanctionsBoundary, SanctionsEntry};
+use std::collections::BTreeSet;
 
 fn sample_list(version: u64, effective_from: u64, entries: Vec<SanctionsEntry>) -> ListVersion {
     ListVersion {
@@ -61,7 +61,10 @@ fn weak_match_and_existing_access_flag_for_review_while_new_strong_denies() {
     .unwrap();
     assert_eq!(weak.outcome, DecisionOutcome::FlagForReview);
     assert_eq!(weak.matched_entry.as_deref(), Some("P-100"));
-    assert_eq!(weak.appeal_path.as_deref(), Some("contact compliance@example.org"));
+    assert_eq!(
+        weak.appeal_path.as_deref(),
+        Some("contact compliance@example.org")
+    );
 
     // Strong match with existing access -> FlagForReview (grandfathering).
     let grandfathered = evaluate(
@@ -91,5 +94,8 @@ fn weak_match_and_existing_access_flag_for_review_while_new_strong_denies() {
     .unwrap();
     assert_eq!(denied.outcome, DecisionOutcome::Deny);
     assert_eq!(denied.matched_entry.as_deref(), Some("P-100"));
-    assert_eq!(denied.appeal_path.as_deref(), Some("contact compliance@example.org"));
+    assert_eq!(
+        denied.appeal_path.as_deref(),
+        Some("contact compliance@example.org")
+    );
 }

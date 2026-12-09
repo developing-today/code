@@ -32,11 +32,11 @@ Both packages run their test phase under the `ci-check` profile, with the `serve
 
 ## Verification on `main`
 
-Merges land on `main` first and are verified there. The workflow `.github/workflows/id-check.yml` (workflow name `id`) is the gate:
+Merges land on `main` first and are verified there. The workflow `.github/workflows/id-check.yml` (workflow name `id`) is the gate. It runs on its nightly schedule and on manual dispatch; the repository's CI policy (`.github/ci-policy.md`) has no push or pull-request triggers.
 
-- On a push to `main`, it runs the fast checks as a parallel matrix, one job per check listed in `.github/scripts/id-pr-checks.txt`. A guard job checks that list against the flake first: a new flake check that is neither listed nor explicitly excluded fails the guard by name. The matrix is aggregated by a job that keeps the historical required status name `nix flake check`.
-- On its schedule (nightly) and on manual dispatch, it runs the full `nix flake check` for `pkgs/id` instead: the complete check set in [Building and testing](building.md), in the Nix sandbox.
-- The Playwright browser tests and the NixOS VM tests are not in the push matrix. They run in `.github/workflows/id-e2e-nightly.yml`, nightly and on manual dispatch.
+- A guard job checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake first: a new flake check that is neither listed nor explicitly excluded fails the guard by name.
+- The full `nix flake check` for `pkgs/id` then runs: the complete check set in [Building and testing](building.md), in the Nix sandbox.
+- The Playwright browser tests and the NixOS VM tests run in `.github/workflows/id-e2e-nightly.yml`, nightly and on manual dispatch.
 
 A build that is red on `main` is not a release candidate. There is no second channel — no beta or stable branch — between `main` and a deployed node.
 
