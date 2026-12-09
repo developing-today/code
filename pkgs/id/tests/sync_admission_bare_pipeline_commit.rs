@@ -162,5 +162,5 @@ fn bare_pipeline_with_no_hooks_commits_cleanly() {
         }
         SyncAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected fresh commit"),
     }
-    assert!(store.has(&event.id));
+    assert!(store.event_by_id(&event.id).unwrap().is_some());
 }
