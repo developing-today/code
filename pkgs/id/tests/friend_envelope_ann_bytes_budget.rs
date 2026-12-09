@@ -1,17 +1,22 @@
 //! Per-hook annotation byte-budget oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK,
-    MAX_ANNOTATIONS_PER_HOOK, MemoryOperationLedger, MemoryOutboxJournal, OpState, OperationId,
-    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK, MAX_ANNOTATIONS_PER_HOOK,
+    MemoryOperationLedger, MemoryOutboxJournal, OpState, OperationId, OperationLedger, OutboxEvent,
+    OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -95,7 +100,8 @@ fn gate_with_budget(max_bytes: u64) -> AdmissionGate {
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", key(11).verifying_key().to_bytes());
     AdmissionGate::new(
-        GatePolicy::admitting([FRIEND_ENVELOPE_DOMAIN.to_string()]).with_max_payload_bytes(max_bytes),
+        GatePolicy::admitting([FRIEND_ENVELOPE_DOMAIN.to_string()])
+            .with_max_payload_bytes(max_bytes),
         dir,
         ScopeBindingAuthorizer,
     )
@@ -103,8 +109,16 @@ fn gate_with_budget(max_bytes: u64) -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct BytesAnnPrepare {
@@ -114,8 +128,12 @@ struct BytesAnnPrepare {
 }
 
 impl PrepareHook for BytesAnnPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { self.ns }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        self.ns
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         PrepareDecision::Annotate(vec![
             Annotation::new(self.ns, "blob", vec![0xabu8; self.byte_len]).unwrap(),
@@ -127,7 +145,11 @@ impl PrepareHook for BytesAnnPrepare {
 fn annotation_bytes_over_budget_rejected_and_exact_limit_admitted() {
     let alice = key(11);
     let bob = key(22);
-    let env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 104)).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 104)).unwrap(),
+    );
 
     let ledger_over = Arc::new(MemoryOperationLedger::new());
     let mut over_pipeline = AdmissionPipeline::new(
@@ -175,7 +197,12 @@ fn annotation_bytes_over_budget_rejected_and_exact_limit_admitted() {
     }));
     let exact = FriendEnvelopeAdmission::new(exact_pipeline);
     let FriendEnvelopeAdmissionOutcome::Committed { annotations, .. } = exact
-        .admit(OperationId::new("fe-ann-bytes-ok").unwrap(), &env, &ctx(), |_| Ok(()))
+        .admit(
+            OperationId::new("fe-ann-bytes-ok").unwrap(),
+            &env,
+            &ctx(),
+            |_| Ok(()),
+        )
         .unwrap()
     else {
         panic!("expected Committed");

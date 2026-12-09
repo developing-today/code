@@ -44,12 +44,14 @@ No cliff appeared between 64 and 4,096 members: median fan-out
 grew linearly at about 0.14 µs per member per input. Under the
 default batched ack mode the journal sets the p99 tail (roughly
 0.4–0.6 ms at 256 members and 1,000 inputs/s), and append
-throughput kept pace with the offered load (about 966 appends/s).
+throughput fell slightly short of the offered load (about 966 to
+968 appends/s at 1,000 inputs/s).
 Low-rate medians run higher than high-rate ones, consistent with
-wake-up cost rather than load. The wall in this range is policy,
-not performance: senders count against the default 256-participant
-limit, so a 275-sender run is refused with "world participant
-limit reached". These are CI-class dispatch-runner numbers, not
+wake-up cost rather than load. The one wall seen in this range is
+policy: senders count against the default 256-participant limit,
+so a 275-sender run is refused with "world participant limit
+reached". The 4,096-member runs measure receivers, so they say
+nothing about active senders past that limit. These are CI-class dispatch-runner numbers, not
 the reference laptop: they establish the curve's shape, not
 latency commitments.
 
@@ -107,6 +109,15 @@ worlds). A map from world to row makes both linear (13.6 ms and
 12.6 ms there, 47 ms and 30 ms at 10⁵). Search for one name is still a
 scan, at about 18 ns per entry rather than 44, because it no longer
 lowercases a copy of each field; only a text index would remove it.
+
+The served registry view (behind the registry endpoint and
+`id registry browse`) had its own quadratic term, fixed on 2026-12-09
+([results file](../../benches/results/2026-12-09T19-10Z-namespace-registry-view-cliff5.md)):
+it found each row's lookalikes by scanning every served row, so a
+browse of 3 × 10⁴ worlds took 3.1 s. Grouping worlds by normalized
+name, only for the names shown, makes it 174 ms there and 871 ms at
+10⁵, while a one-name search stays at its old cost (75 ms at
+3 × 10⁴).
 
 ## Blob GC safety under partition (cliff 4, measured 2026-12-06)
 

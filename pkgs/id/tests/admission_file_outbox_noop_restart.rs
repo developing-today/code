@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -98,7 +98,9 @@ use id::admission::FileOutboxJournal;
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -121,7 +123,9 @@ fn file_outbox_clean_delivery_stays_noop_after_restart() {
             Arc::new(FileOutboxJournal::new(&odir)),
         );
         p.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), cnt.clone())));
-        let _ = p.run(op("st-fonr-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+        let _ = p
+            .run(op("st-fonr-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap();
         assert_eq!(cnt.load(Ordering::SeqCst), 1);
     }
 
