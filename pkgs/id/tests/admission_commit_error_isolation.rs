@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, Annotation, FileOutboxJournal, HookId, MemoryOperationLedger,
-    MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent, OutboxHook, PipelineOutcome,
+    MemoryOutboxJournal, OpState, OperationId, OperationLedger, OutboxEvent, OutboxHook, PipelineOutcome,
     PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_core::admission_gate::{
@@ -128,7 +128,14 @@ fn failed_commit_does_not_leak_ledger_or_outbox_and_can_retry() {
         })
         .unwrap_err();
     assert_eq!(err.stage(), "commit");
-    assert!(ledger.entry(&op("op-ce")).is_none());
+    // A commit failure keeps the ledger entry Admitted: the outcome is
+    // unknown and the operation stays resumable (production contract;
+    // merged sibling friend_envelope_commit_error_rollback.rs asserts
+    // exactly this). The retry below resumes from that entry.
+    let entry = ledger
+        .entry(&op("op-ce"))
+        .expect("failed-commit operation is recorded in the ledger");
+    assert_eq!(entry.state, OpState::Admitted);
     assert_eq!(n.load(Ordering::SeqCst), 0);
 
     let ok = pipeline
