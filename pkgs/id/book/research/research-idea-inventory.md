@@ -1,110 +1,192 @@
 # The ID idea inventory: every recorded idea, its dependencies, and the priority order
 
-_ Phase 0 of the ID research fan-out, executed 2026-12-02 under [#18437](https://github.com/developing-today/code/issues/18437). The commissioning prompt is the dated record [`doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md). The inventory itself is the machine-readable companion file [`idea-inventory.toml`](idea-inventory.toml) in this directory. This chapter is the human read: how the inventory was built, the dependency graph, the priority order and its rule, and the gap pass._
+_Phase 0 (2026-12-02) + Phase 1 Tracks A–I (2026-12-02) + Phase 2 Aggregation (2026-12-03) + Phase 4 Foundational Slices & Reflection Pass 1 (2026-12-06) + Phase 4 Pass 2 (2026-12-08) of the ID research fan-out under [#18437](https://github.com/developing-today/code/issues/18437). The commissioning prompt is the dated record [`doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md). The machine-readable backlog is [`idea-inventory.toml`](idea-inventory.toml) in this directory; the full Phase 2 aggregation record and placeholder-ID issue manifest live in [`doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md) and [`candidate-issues.toml`](https://github.com/developing-today/code/blob/main/doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/candidate-issues.toml); the Phase 4 standing reflection memo lives in [Routine-user reflection memo: 3 months, 1 year, 2 years, and 5 years](research-reflection-memo.md) and `doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md`._
 
-_Phase 2 update, 2026-12-03: all nine Phase 1 tracks have landed and the inventory now holds 527 entries (IDEA-0001..IDEA-0529). The aggregation record — consolidated counts, the rebuilt dependency graph and priority order, and the deduped candidate-filing list — is the dated record [`doc/2026-12-03_id-research-phase2-aggregation.md`](../../../../doc/2026-12-03_id-research-phase2-aggregation.md)._
+_Phase 4 Pass 2 update, 2026-12-08: after Phase 4 Pass 1 landed five foundational Rust contract and `redb` store slices (`11` `partially-landed`, `652` canonical entries, `516` symmetric edges), Phase 4 Pass 2 landed paired-world query/navigation/capability non-interference (`IDEA-0571`), `id-caps` Pass 1 follow-through contracts (`IDEA-0615` ceiling-audit/used-caps purity findings, `IDEA-0583` BLAKE3 `SessionCapabilityAgreement` & remediation, `IDEA-0651` silent-narrowing diff/approval policy, `IDEA-0652` epoch parity-drift detector, `IDEA-0653` multi-slot purity regression gate), and `IDEA-0558` weak-key admission filtering + multi-scalar batch Ed25519 verification in `id-core` and `id-store`, bringing `partially-landed` to **17** across the unchanged **652 canonical entries** and **516 symmetric edges**. Upstream's own Phase 2 aggregation record is `doc/2026-12-03_id-research-phase2-aggregation.md`._
 
 ## What this is
 
-The ID programme has been designing in public for two months: dated design records, book chapters, code comments, and over a hundred open issues. The ideas were all recorded _somewhere_, but nowhere together — so nobody could answer "what do we think we should build, in what order, and what depends on what?" This inventory is that answer's first edition. It expands the collection this research section already kept (the theme chapters, the issue routes in [Route each open issue to its next proof](roadmap-routing.md), the [Current ID issue map](current-issue-map.md)) into a single structured list with stable IDs; it does not replace those chapters, and where they disagree with a one-line inventory statement, the chapter's fuller text wins.
+The ID programme has been designing in public across dated design records, book chapters, code comments, open issues, and nine Phase 1 research tracks. This inventory unifies all of them into one stable, machine-verifiable backlog with an acyclic dependency graph and a deterministic priority order. It expands this research section's living records (the theme chapters, [Route each open issue to its next proof](roadmap-routing.md), [Routine-user reflection memo: 3 months, 1 year, 2 years, and 5 years](research-reflection-memo.md), and the [Current ID issue map](current-issue-map.md)) without replacing them; where a theme chapter or dated research record carries fuller detail than a one-line inventory statement, the fuller record wins.
 
-**The counts.** Six mining shards extracted **512 candidate entries**: the book's research chapters (115), the book's other chapters (105), the dated `doc/` records plus `pkgs/id` architecture/TODO/roadmap sources (140), code-level future work in `pkgs/id` (74), all open ID issues clustered by idea (66 entries covering 113 unique open issues), and closed ID issues carrying a rejection, deferral or remainder (13, from a full enumeration of 1,705 closed `app/id` issues). Cross-shard duplicates of the same idea were merged (67 absorptions; a merged entry keeps every source). The result is **457 canonical entries**: 21 foundations, 34 programmes, 393 items, and 9 set-asides — plus 16 gap-pass entries marked inferred (below). Status at mining time: 67 entries are carried by at least one open issue, 365 rest on documents and code alone (no issue), 9 are set-asides, 16 are inferred.
+**The live Phase 4 counts (652 canonical entries, `IDEA-0001..IDEA-0656`).**
 
-**Method notes and limits.** Mining was read-only and source-faithful: every entry names its source (file, issue, or code location) in the TOML. The book's `tutorials/` folder was checked and states no future work — its content is shipped behaviour, so it contributed no entries. `pkgs/id/TODO.md` was mined but its entries keep their "(TODO.md: idle-planning source)" flag in the source field, per that file's own warning. Area and tier fields were assigned by a stated heuristic (keyword classification over title and statement; foundations hand-picked from the dependency structure) — they are a first sort, not a judgement, and Phase 2 of the fan-out is expected to refine them. `depends_on` and `unblocks` carry the miners' recorded hints verbatim; the graph below is the curated read of them.
+- **Phase 0 baseline (`IDEA-0001..IDEA-0457`, 457 entries):** mined 2026-12-02 from six corpus shards (512 candidates merged across shards) plus the 16-entry gap pass (`IDEA-0442..IDEA-0457`). Zero IDs were renumbered or deleted; upstream statement updates (`IDEA-0168` from `#18448` and `IDEA-0195` from `#18521`) are preserved verbatim.
+- **Upstream Track E (`IDEA-0458..IDEA-0467`, 10 entries):** from upstream PR `#18625` (`pkgs/id/book/research/research-transports.md`, issues `#18618`–`#18622`; `#18618` `PR #18680`, `#18620` `PR #18688`, `#18621` `PR #18667`, and `#18622` `PR #18700` have since landed on `main`, leaving `#18619` live `OPEN`). Three overlapping Track E provisional entries (`IDEA-TE-01`, `IDEA-TE-07`, `IDEA-TE-12`) map directly into `IDEA-0458`, `IDEA-0467`, and `IDEA-0466`.
+- **Upstream Phase 2 slice 1 (`IDEA-0468..IDEA-0541`, 70 entries, upstream numbering kept):** one row per idea of upstream's aggregation record. Live-GitHub observations about closed upstream issues remain recorded as *proposed, not applied* in the Phase 2 aggregation record §4.3; only rows with newly landed Phase 4 contract code on this branch (`IDEA-0529`, `IDEA-0533`, `IDEA-0534`, `IDEA-0539`) were promoted to `partially-landed` with their landed module paths appended to `sources`.
+- **Phase 1–2 additions (`IDEA-0542..IDEA-0650`, 109 entries):** all 132 provisional Phase 1 `[[idea]]` entries across Tracks A–I are accounted for with zero dropped items (`101` standalone `canonical_new` + `16` merged into unified cross-track entries + `3` absorbed into Phase 0 `IDEA-0185`/`0453`/`0456` + `3` absorbed into Track E `IDEA-0458`/`0466`/`0467` + `9` whose canonical entry was merged into an upstream Phase 2 row).
+- **Phase 4 reflection follow-ups (`IDEA-0651..IDEA-0656`, 6 entries):** surfaced by [Routine-user reflection memo: 3 months, 1 year, 2 years, and 5 years](research-reflection-memo.md) and `doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md` after landing the Phase 4 `id-caps`, `id-core`, and `id-store` contract slices (`#18437`), recorded under the Placeholder-ID protocol (no live GitHub issue creation).
+- **Tier breakdown:** Tier 1 Foundations = **39**; Tier 2 Programmes = **128**; Tier 3 Items = **476**; Tier 4 Set-Asides = **9** (`39 + 128 + 476 + 9 = 652`; all `643` non-set-aside entries remain actionable, `0` fully `landed`, `17` `partially-landed`).
+- **Status breakdown:** `recorded` = **512**, `open-issue` = **105**, `partially-landed` = **17** (`IDEA-0446`, `0447`, `0449`, `0450`, `0451`, `0452`, `0529`, `0533`, `0534`, `0539`, `0558`, `0571`, `0583`, `0615`, `0651`, `0652`, `0653`), `inferred` = **9**, `set-aside` = **9**, `landed` = **0** (`512 + 105 + 17 + 9 + 9 + 0 = 652`).
 
 ## The dependency graph
 
-Read at cluster level, the inventory's dependency direction is consistent across every shard:
+All **652** canonical entries participate in one machine-checked directed acyclic graph (**516** symmetric directed edges encoded as canonical `IDEA-####` tokens in `depends_on` and `unblocks`, `0` cycles, `0` self-loops, `0` dangling IDs, `100%` bidirectional `depends_on <-> unblocks` symmetry, `0` fully `landed` rows, `0` `landed -> actionable` violations, and `0` new Tier 1 prerequisites pointing to Tier > 1; the `4` upstream-owned Tier 1 -> Tier > 1 edges (`IDEA-0510`->`IDEA-0509`, `IDEA-0513`->`IDEA-0506`, `IDEA-0533`->`IDEA-0471`, `IDEA-0533`->`IDEA-0473`) are kept verbatim). Upstream's own edges are kept as written; where upstream recorded only one direction of an edge, the missing reciprocal token was added.
+
+Read at cluster level (a conceptual reading of the themes; not every arrow below is an encoded `IDEA-####` edge, because upstream rows keep upstream's free-text prerequisites), the Phase 2 dependency direction unifies Phase 0's substrate with the Phase 1 contract layers:
 
 ```text
-planes model ──► signed-record substrate ──► reconstruction-as-admission ──► capability model
-      │                    │                            │                        │
-      │                    ▼                            ▼                        ▼
-      │              store ports ──► store admission pipeline ──► store backends (redb/Turso/D1/IndexedDB/Postgres/NATS…)
-      │                    │                            │                        │
-      ▼                    ▼                            ▼                        ▼
- namespace ──► sync handshake ──► writer sets ──► trust views ──► discovery/registry ──► apps on one graph
-                        │              │               │                 │
-                        ▼              ▼               ▼                 ▼
-                 transports    graph query      knowledge layer    program ecosystem
-                        │      (SQL/PGQ, Falcor)      │                 │
-                        ▼              │               ▼                 ▼
-                 hosted editions ◄── residency/jurisdiction      shells & clients
-                        │
-                        ▼
-                 economy (currencies, grants, metering) — anchored to capabilities + ledger throughout
+planes model (0012) ──► signed-record substrate (0017) ──► receipt contract (0016) ──► reconstruction-as-admission (0006)
+      │                          │                                                               │
+      │                          ▼                                                               ▼
+      │               store ports (0014) ──► admission pipeline (0007) ──► GraphIndex (0568)   capability model (0001)
+      │                     │                      │                          │                  │          │
+      │                     ▼                      ▼                          ▼                  ▼          ▼
+      │          blobs (0450) + journals (0449)  IndexedDB (0011)   GraphQueryIR (0566)   providers (0004)  CapExpr (0446)
+      │                     │                                          │          │              │          │        │
+      ▼                     ▼                                          ▼          ▼              ▼          ▼        ▼
+ namespace (0009) ◄── sync (0013) ──► writer sets (0005→0008)    Falcor (0015) NI-1 (0571)  purity (0451) preflight (0447)
+      │                     │                  │                       │                          │             │
+      ▼                     ▼                  ▼                       ▼                          ▼             ▼
+ leasing (0542)    IdCapChain/Willow (0572)  knowledge (0018)   GraphSub/IVM (0505→0567)   StrictV1 (0616) semantic/2 (0577→0578)
+      │                     │                  │                       │                          │             │
+      ▼                     ▼                  ▼                       ▼                          ▼             ▼
+ namespaces/petnames  held carriers (0458)   apps on one graph   starter conformance (0452)  PooledHub (0627) Kitty/ECS (0448/0457)
+      │                                        │                                                  │
+      └────────────────► residency (0020) ──► peer/hosted equivalence (0021) ──► 4-shape hosting, backup & 5-year archive
 ```
 
-The load-bearing chains, with their inventory IDs:
+The load-bearing chains, with their canonical IDs:
 
-- **Authority chain.** [IDEA-0012](idea-inventory.toml) (model the peer, link, storage, tier and namespace planes independently) frames everything. [IDEA-0017](idea-inventory.toml) (the signed-record substrate slice, #9106) is the walking skeleton; [IDEA-0006](idea-inventory.toml) (reconstruction is admission — a node admits only what it can reconstruct and verify) is the invariant the substrate serves. The capability line — [IDEA-0001](idea-inventory.toml) (requested vs discovered-used sets), attenuation, ceilings, [IDEA-0004](idea-inventory.toml) (the provider registry and declaration lifecycle) — is what every guest effect, agent action and provider grant is bounded by.
-- **Storage chain.** [IDEA-0014](idea-inventory.toml) (store ports stay separate per store kind; an adapter serves one port or says unsupported) is the boundary; [IDEA-0007](idea-inventory.toml) (the store lifecycle-hooks and admission pipeline, #10192) is the live blocker the book already names as the ID tier's dependency root — it gates the Turso row-layer backend, the browser adapter, and the adapter conformance work. [IDEA-0011](idea-inventory.toml) (adopt the IndexedDB request-batch profile) unlocks the browser store and its proof family.
-- **Sync and trust chain.** [IDEA-0013](idea-inventory.toml) (one `/id-sync/1` handshake with a range-store seam) underlies replication; [IDEA-0008](idea-inventory.toml) (writer sets v2 — view-as-object, set algebra) on top of [IDEA-0005](idea-inventory.toml) (accept-all ingest, writer-set views as the trust model) is the federation trust foundation; discovery, registry and the knowledge layer all read through it.
-- **Addressing chain.** [IDEA-0019](idea-inventory.toml) (the `id://` URI scheme), [IDEA-0009](idea-inventory.toml) (the namespace resolution contract) and [IDEA-0016](idea-inventory.toml) (one receipt contract for all artifacts) are the naming/evidence layer apps and discovery share.
-- **Runtime chain.** [IDEA-0010](idea-inventory.toml) (pin the guest/library profile, #5955) is the profile every app proof replays against; [IDEA-0002](idea-inventory.toml) (ID core v1: app model and minimum capabilities) states the smallest honest platform. [IDEA-0018](idea-inventory.toml) (the knowledge layer: stable notes, signed revisions, typed links) is the first big consumer and the prerequisite of the importers, export, and the "ID apps on one graph" epic.
-- **Sovereignty chain.** [IDEA-0020](idea-inventory.toml) (the residency framework — declarations, evidence, enforcement) cuts across storage, sync and hosting: jurisdiction-partitioned stores, fenced migration, and shared-world residency all hang off it.
-- **Acceptance capstone.** [IDEA-0021](idea-inventory.toml) (the peer/hosted equivalence fixture — identical signed inputs, policy snapshot and causal cut must produce identical accepted event IDs, projections and refusal classes on any backend) is the programme's master acceptance case; a large share of the item tier is, directly or indirectly, evidence for or against it.
+- **Authority & capability-contract chain:** [IDEA-0012](idea-inventory.toml) (independent planes) -> [IDEA-0017](idea-inventory.toml) (signed-record substrate `#9106`) -> [IDEA-0016](idea-inventory.toml) (one receipt contract) -> [IDEA-0006](idea-inventory.toml) (reconstruction is admission) -> [IDEA-0001](idea-inventory.toml) (requested vs discovered-used capabilities) -> [IDEA-0004](idea-inventory.toml) (provider registry) -> [IDEA-0446](idea-inventory.toml) (`id-cap-expr/1` requirement expressions) -> [IDEA-0451](idea-inventory.toml) (6-level declared purity taxonomy) and [IDEA-0447](idea-inventory.toml) (platform specialization declarations and client pre-flight).
+- **Storage, blob & journal chain:** [IDEA-0014](idea-inventory.toml) (separate store ports) -> [IDEA-0007](idea-inventory.toml) (`#10192` lifecycle hooks & admission pipeline) -> [IDEA-0011](idea-inventory.toml) (IndexedDB request-batch profile) and [IDEA-0568](idea-inventory.toml) (`GraphIndex` secondary covering indexes & retractions); in parallel [IDEA-0450](idea-inventory.toml) (`id.blob/v1` hash metadata & lineage) -> [IDEA-0449](idea-inventory.toml) (`id.journal/v1` forgery-resistant linked-list journals) -> [IDEA-0558](idea-inventory.toml) (weak-key-guarded Ed25519 batch verification & checkpoints).
+- **Graph query, OCAP & sync chain:** [IDEA-0013](idea-inventory.toml) (`/id-sync/1`) -> [IDEA-0005](idea-inventory.toml) -> [IDEA-0008](idea-inventory.toml) (writer sets v2) and [IDEA-0572](idea-inventory.toml) (`IdCapChain v2` + `id-willow/v1`); [IDEA-0003](idea-inventory.toml) + [IDEA-0568](idea-inventory.toml) -> [IDEA-0566](idea-inventory.toml) (`GraphQueryIR` on `GraphIndex` + `KeysetCursorV2`) -> [IDEA-0015](idea-inventory.toml) (Falcor path-sets `#7612`) and [IDEA-0571](idea-inventory.toml) (paired-world NI-1 non-interference).
+- **Addressing, leasing & runtime chain:** [IDEA-0019](idea-inventory.toml) (`id://` URI scheme) -> [IDEA-0009](idea-inventory.toml) (namespace resolution) -> [IDEA-0542](idea-inventory.toml) (Jini distributed leasing `id-lease`) and [IDEA-0561](idea-inventory.toml) (generalized petnames & multi-upstream resolver chains) -> [IDEA-0562](idea-inventory.toml) (leased namespace bindings & dispute trails). [IDEA-0008](idea-inventory.toml) + [IDEA-0019](idea-inventory.toml) -> [IDEA-0018](idea-inventory.toml) (knowledge layer); [IDEA-0010](idea-inventory.toml) (pinned guest/library profile `#5955`) -> [IDEA-0002](idea-inventory.toml) (ID core v1) -> [IDEA-0452](idea-inventory.toml) (starter app library as conformance suite).
+- **Sovereignty & acceptance capstone:** [IDEA-0020](idea-inventory.toml) (residency framework) and core substrate chains converge on [IDEA-0021](idea-inventory.toml) (peer/hosted equivalence fixture) -> [IDEA-0052](idea-inventory.toml) (hosted Workers equivalence) -> [IDEA-0630](idea-inventory.toml) (4-shape migration & `POST /v1/import`); in parallel, [IDEA-0013](idea-inventory.toml) + [IDEA-0019](idea-inventory.toml) + [IDEA-0447](idea-inventory.toml) -> [IDEA-0455](idea-inventory.toml) (packaged friend hosting), and [IDEA-0647](idea-inventory.toml) (streaming `IDBUNDLE/2`) -> [IDEA-0185](idea-inventory.toml) (whole-node backup/restore), [IDEA-0630](idea-inventory.toml), and [IDEA-0633](idea-inventory.toml) (5-year runnable archive guarantee).
 
 ## The priority order
 
-**The ordering rule.** Sort by tier, then by dependency depth, then by leverage:
+**The exact algorithmic ordering rule (Tier-Partitioned Priority-Queue Kahn's Topological Sort).** Every entry in `idea-inventory.toml` is ordered deterministically by script from the live `652`-node, `516`-edge DAG:
 
-1. **Tier 1 — foundations first**: an entry is a foundation when many other entries' `depends_on` chains pass through it or when the book's own records name it a dependency root. Foundations are ordered among themselves by the chains above (framing → substrate → authority → storage → sync/trust → addressing → runtime → sovereignty → acceptance).
-2. **Tier 2 — programmes next**: multi-slice design lines and epics, ordered by how much of the item tier they organise.
-3. **Tier 3 — items**: single features, fixes, proofs and questions, worked as their programmes and foundations allow.
-4. **Tier 4 — set-asides last**: recorded rejections, deferrals and duplicates. They stay in the inventory so the ideas are never re-mined as new; each carries its disposition and the ruling that set it aside.
+1. **Partition into five ordered strata:**
+   - Actionable **Tier 1 Foundations** (`39` entries, of which `3` are `partially-landed`; `0` new dependencies on Tier > 1 — the `4` upstream-owned Tier 1 -> Tier > 1 edges are listed in the dependency-graph section)
+   - Actionable **Tier 2 Programmes** (`128` entries, of which `6` are `partially-landed`)
+   - Actionable **Tier 3 Items** (`476` entries, of which `8` are `partially-landed`)
+   - **Landed** (`0` entries at present, sorted by `(tier, id)`)
+   - **Tier 4 Set-Asides** (`9` entries, sorted by `id`)
+2. **Compute global DAG metrics once across all 652 entries:**
+   - `trans_unblocks(u)`: number of distinct nodes reachable from `u` along `unblocks` edges.
+   - `direct_unblocks(u)`: number of direct `unblocks` neighbors of `u`.
+   - `open_pen(u)`: `0` if `u` has `status = "open-issue"` or transitively unblocks any `open-issue` entry; else `1`.
+   - `topo_depth(u)`: longest directed path length from any global root (`in_deg == 0`) to `u`.
+   - `kind_r(u)`: `todo=0, half-design=1, proposal=2, idea=3, gap=4, open-question=5` (correctness defects outrank features on equal leverage).
+   - `size_r(u)`: `S=0, M=1, L=2, XL=3` (smaller effort unblocks faster on ties).
+3. **Schedule each actionable tier `T in {1, 2, 3}` via min-heap Kahn's sort:** maintain a priority queue of intra-tier ready nodes (`intra_tier_indeg(u) == 0`) keyed by the 7-tuple:
+   `score(u) = (-trans_unblocks(u), -direct_unblocks(u), open_pen(u), topo_depth(u), kind_r(u), size_r(u), id)`.
+   Because the final element is the unique canonical `IDEA-####` string, the ordering is 100% deterministic and zero-ambiguity.
 
-Within a tier, an item that unblocks an open issue outranks one that rests on documents alone; a correctness defect outranks a feature of the same size.
+### Tier 1 — all 39 actionable foundations in exact algorithmic order (Ranks 1–39)
 
-**Tier 1 — the foundations, in order:**
+| Rank | ID | Trans. Unblocks | Direct | Open Path | Depth | Kind | Size | Status | Metric Tuple | Title |
+| ---: | --- | ---: | ---: | --- | ---: | --- | --- | --- | --- | --- |
+| 1 | `IDEA-0001` | 74 | 9 | Yes | 0 | `half-design` | `L` | `recorded` | `(-74, -9, 0, 0, 1, 2, 'IDEA-0001')` | Capability model: requested vs discovered-used sets |
+| 2 | `IDEA-0014` | 44 | 8 | Yes | 0 | `proposal` | `M` | `recorded` | `(-44, -8, 0, 0, 2, 1, 'IDEA-0014')` | Store port boundaries: separate ports per store kind, no flattening |
+| 3 | `IDEA-0017` | 40 | 2 | Yes | 0 | `todo` | `L` | `recorded` | `(-40, -2, 0, 0, 0, 2, 'IDEA-0017')` | Signed-record substrate end-to-end slice (#9106) |
+| 4 | `IDEA-0003` | 38 | 6 | Yes | 0 | `proposal` | `M` | `recorded` | `(-38, -6, 0, 0, 2, 1, 'IDEA-0003')` | SQL/PGQ graph query as a capability boundary |
+| 5 | `IDEA-0007` | 34 | 2 | Yes | 0 | `todo` | `L` | `open-issue` | `(-34, -2, 0, 0, 0, 2, 'IDEA-0007')` | Store abstraction: lifecycle hooks and admission pipeline |
+| 6 | `IDEA-0009` | 33 | 6 | Yes | 0 | `half-design` | `M` | `recorded` | `(-33, -6, 0, 0, 1, 1, 'IDEA-0009')` | Namespace resolution contract |
+| 7 | `IDEA-0568` | 33 | 3 | Yes | 1 | `proposal` | `L` | `recorded` | `(-33, -3, 0, 1, 2, 2, 'IDEA-0568')` | Secondary covering indexes and incremental retraction table for GraphIndex |
+| 8 | `IDEA-0566` | 28 | 7 | Yes | 2 | `proposal` | `L` | `recorded` | `(-28, -7, 0, 2, 2, 2, 'IDEA-0566')` | Wire GraphQueryIR evaluator directly onto GraphIndex with keyset pagination |
+| 9 | `IDEA-0006` | 23 | 5 | Yes | 0 | `proposal` | `M` | `recorded` | `(-23, -5, 0, 0, 2, 1, 'IDEA-0006')` | Reconstruction is admission |
+| 10 | `IDEA-0008` | 22 | 7 | Yes | 0 | `proposal` | `L` | `recorded` | `(-22, -7, 0, 0, 2, 2, 'IDEA-0008')` | Writer sets v2: view-as-object and set algebra |
+| 11 | `IDEA-0010` | 22 | 2 | Yes | 0 | `proposal` | `M` | `recorded` | `(-22, -2, 0, 0, 2, 1, 'IDEA-0010')` | Pin the guest/library profile (#5955) |
+| 12 | `IDEA-0533` | 21 | 4 | Yes | 3 | `proposal` | `M` | `partially-landed` | `(-21, -4, 0, 3, 2, 1, 'IDEA-0533')` | One platform-declaration format for specializations |
+| 13 | `IDEA-0013` | 18 | 3 | Yes | 0 | `todo` | `M` | `recorded` | `(-18, -3, 0, 0, 0, 1, 'IDEA-0013')` | One /id-sync/1 handshake with range-store seam |
+| 14 | `IDEA-0005` | 17 | 4 | Yes | 0 | `half-design` | `L` | `recorded` | `(-17, -4, 0, 0, 1, 2, 'IDEA-0005')` | Accept-all ingest with writer-set views as the trust model |
+| 15 | `IDEA-0534` | 17 | 4 | Yes | 4 | `proposal` | `M` | `partially-landed` | `(-17, -4, 0, 4, 2, 1, 'IDEA-0534')` | Capability requirements as preference-ordered clause expressions |
+| 16 | `IDEA-0492` | 15 | 4 | Yes | 0 | `proposal` | `M` | `open-issue` | `(-15, -4, 0, 0, 2, 1, 'IDEA-0492')` | Declared store profile per namespace |
+| 17 | `IDEA-0500` | 11 | 3 | Yes | 1 | `proposal` | `L` | `open-issue` | `(-11, -3, 0, 1, 2, 2, 'IDEA-0500')` | Query capabilities: attenuable references that name a graph read |
+| 18 | `IDEA-0004` | 8 | 4 | No | 0 | `half-design` | `L` | `recorded` | `(-8, -4, 1, 0, 1, 2, 'IDEA-0004')` | The provider registry and declaration lifecycle |
+| 19 | `IDEA-0015` | 8 | 1 | Yes | 3 | `proposal` | `L` | `open-issue` | `(-8, -1, 0, 3, 2, 2, 'IDEA-0015')` | Falcor-style path-set navigation |
+| 20 | `IDEA-0012` | 7 | 2 | Yes | 0 | `half-design` | `M` | `open-issue` | `(-7, -2, 0, 0, 1, 1, 'IDEA-0012')` | Model peer, link, storage, tier and namespace planes independently |
+| 21 | `IDEA-0011` | 7 | 1 | No | 0 | `proposal` | `M` | `recorded` | `(-7, -1, 1, 0, 2, 1, 'IDEA-0011')` | Adopt the IndexedDB request-batch profile |
+| 22 | `IDEA-0572` | 6 | 5 | No | 2 | `proposal` | `XL` | `recorded` | `(-6, -5, 1, 2, 2, 3, 'IDEA-0572')` | IdCapChain v2 and id-willow/v1 profile unifying p2panda logs, Willow 3D areas, Meadowcap, and delegation.rs |
+| 23 | `IDEA-0524` | 6 | 4 | Yes | 0 | `proposal` | `L` | `open-issue` | `(-6, -4, 0, 0, 2, 2, 'IDEA-0524')` | Platform declaration artefact |
+| 24 | `IDEA-0571` | 6 | 3 | No | 3 | `proposal` | `L` | `partially-landed` | `(-6, -3, 1, 3, 2, 2, 'IDEA-0571')` | Paired-world non-interference suite closing query existence, step-budget, cursor, and hidden-hop side channels |
+| 25 | `IDEA-0019` | 5 | 3 | No | 0 | `proposal` | `M` | `recorded` | `(-5, -3, 1, 0, 2, 1, 'IDEA-0019')` | The id:// URI scheme |
+| 26 | `IDEA-0493` | 5 | 1 | Yes | 1 | `proposal` | `M` | `open-issue` | `(-5, -1, 0, 1, 2, 1, 'IDEA-0493')` | Journal-rebuild conformance test for every store profile |
+| 27 | `IDEA-0516` | 4 | 4 | Yes | 0 | `proposal` | `L` | `open-issue` | `(-4, -4, 0, 0, 2, 2, 'IDEA-0516')` | The six-cliff load-test programme |
+| 28 | `IDEA-0016` | 4 | 2 | No | 0 | `half-design` | `M` | `recorded` | `(-4, -2, 1, 0, 1, 1, 'IDEA-0016')` | One receipt contract for all artifacts |
+| 29 | `IDEA-0525` | 3 | 2 | Yes | 1 | `proposal` | `M` | `open-issue` | `(-3, -2, 0, 1, 2, 1, 'IDEA-0525')` | Pre-flight: declared vs scanned vs offered, three-way |
+| 30 | `IDEA-0020` | 3 | 2 | No | 0 | `half-design` | `L` | `recorded` | `(-3, -2, 1, 0, 1, 2, 'IDEA-0020')` | Residency framework: declarations, evidence, enforcement |
+| 31 | `IDEA-0002` | 3 | 1 | No | 0 | `proposal` | `M` | `recorded` | `(-3, -1, 1, 0, 2, 1, 'IDEA-0002')` | ID core v1: app model and minimum capabilities |
+| 32 | `IDEA-0510` | 1 | 1 | Yes | 2 | `gap` | `L` | `open-issue` | `(-1, -1, 0, 2, 4, 2, 'IDEA-0510')` | Abuse controls at the grant |
+| 33 | `IDEA-0513` | 1 | 1 | Yes | 3 | `gap` | `M` | `open-issue` | `(-1, -1, 0, 3, 4, 1, 'IDEA-0513')` | World backup contract with rehearsed restore |
+| 34 | `IDEA-0021` | 1 | 1 | No | 0 | `proposal` | `L` | `recorded` | `(-1, -1, 1, 0, 2, 2, 'IDEA-0021')` | Peer/hosted equivalence fixture |
+| 35 | `IDEA-0517` | 1 | 1 | No | 1 | `proposal` | `M` | `recorded` | `(-1, -1, 1, 1, 2, 1, 'IDEA-0517')` | Measure the hot-world fan-out curve before raising the participant cap |
+| 36 | `IDEA-0018` | 0 | 0 | Yes | 0 | `half-design` | `XL` | `open-issue` | `(0, 0, 0, 0, 1, 3, 'IDEA-0018')` | Knowledge layer: stable notes, signed revisions, typed links |
+| 37 | `IDEA-0472` | 0 | 0 | Yes | 0 | `proposal` | `S` | `open-issue` | `(0, 0, 0, 0, 2, 0, 'IDEA-0472')` | Pinned Wasm determinism for replay |
+| 38 | `IDEA-0501` | 0 | 0 | Yes | 0 | `proposal` | `M` | `open-issue` | `(0, 0, 0, 0, 2, 1, 'IDEA-0501')` | Cursor-resume authority recheck, implemented |
+| 39 | `IDEA-0519` | 0 | 0 | No | 1 | `proposal` | `M` | `recorded` | `(0, 0, 1, 1, 2, 1, 'IDEA-0519')` | Blob GC safety under partition |
 
-| Order | ID        | Foundation                                                          |
-| ----- | --------- | ------------------------------------------------------------------- |
-| 1     | IDEA-0012 | Model peer, link, storage, tier and namespace planes independently  |
-| 2     | IDEA-0017 | Signed-record substrate end-to-end slice (#9106)                    |
-| 3     | IDEA-0006 | Reconstruction is admission                                         |
-| 4     | IDEA-0001 | Capability model: requested vs discovered-used sets                 |
-| 5     | IDEA-0004 | The provider registry and declaration lifecycle                     |
-| 6     | IDEA-0014 | Store port boundaries: separate ports per store kind, no flattening |
-| 7     | IDEA-0007 | Store abstraction: lifecycle hooks and admission pipeline (#10192)  |
-| 8     | IDEA-0011 | Adopt the IndexedDB request-batch profile                           |
-| 9     | IDEA-0010 | Pin the guest/library profile (#5955)                               |
-| 10    | IDEA-0013 | One /id-sync/1 handshake with range-store seam                      |
-| 11    | IDEA-0005 | Accept-all ingest with writer-set views as the trust model          |
-| 12    | IDEA-0008 | Writer sets v2: view-as-object and set algebra                      |
-| 13    | IDEA-0019 | The id:// URI scheme                                                |
-| 14    | IDEA-0009 | Namespace resolution contract                                       |
-| 15    | IDEA-0016 | One receipt contract for all artifacts                              |
-| 16    | IDEA-0003 | SQL/PGQ graph query as a capability boundary                        |
-| 17    | IDEA-0015 | Falcor-style path-set navigation                                    |
-| 18    | IDEA-0018 | Knowledge layer: stable notes, signed revisions, typed links        |
-| 19    | IDEA-0002 | ID core v1: app model and minimum capabilities                      |
-| 20    | IDEA-0020 | Residency framework: declarations, evidence, enforcement            |
-| 21    | IDEA-0021 | Peer/hosted equivalence fixture                                     |
+### Tier 2 — Top 20 programmes (Global Ranks 40–59, immediately following Tier 1)
 
-**Tier 2 — the programmes** (IDEA-0022…IDEA-0055 in the TOML): the first provider family; the OCapN/keyhive decentralised-capabilities direction; the speech capability family; hosted worlds and always-on hosting; the SAML IdP chain and our own OIDC/SAML/SSO provider; shells v2 and the native TUI/GUI lines; ID apps on one graph; the Turso EventStoreBackend port; Roc-defined multiplayer worlds; staged store decomposition; the adapter certification pack; hot-world sharding; the scale programme and the #5685 tiered-CI system; spill v2; the grant lifecycle system; discovery/registry/federation v1; the program ecosystem ladder (share/fork → gallery → open discovery); currencies v1 and production currencies; market and escrow; metered fuel budgets; jurisdiction fenced migration and partitioned hosted worlds; the Cloudflare hosted edition; the DoS/benchmark programme; group encryption long-term; and the product lines held behind named triggers.
+| Global Rank | ID | Trans. Unblocks | Direct | Open Path | Depth | Size | Status | Metric Tuple | Title |
+| ---: | --- | ---: | ---: | --- | ---: | --- | --- | --- | --- |
+| 40 | `IDEA-0615` | 38 | 10 | Yes | 1 | `L` | `partially-landed` | `(-38, -10, 0, 1, 2, 2, 'IDEA-0615')` | 6-level PurityLevel lattice and Dual-Vector World Purity Contract in id-caps |
+| 41 | `IDEA-0470` | 35 | 2 | Yes | 0 | `S` | `open-issue` | `(-35, -2, 0, 0, 1, 0, 'IDEA-0470')` | Source attribute on capability purity classes |
+| 42 | `IDEA-0468` | 34 | 4 | Yes | 1 | `S` | `open-issue` | `(-34, -4, 0, 1, 1, 0, 'IDEA-0468')` | Purity level as the set of input classes a re-run needs |
+| 43 | `IDEA-0542` | 28 | 14 | Yes | 1 | `L` | `recorded` | `(-28, -14, 0, 1, 2, 2, 'IDEA-0542')` | Unified Jini-style distributed leasing contract across capabilities, grants, sessions, and namespaces |
+| 44 | `IDEA-0473` | 26 | 3 | Yes | 0 | `M` | `open-issue` | `(-26, -3, 0, 0, 2, 1, 'IDEA-0473')` | App-declared http.fetch source set |
+| 45 | `IDEA-0471` | 24 | 3 | Yes | 2 | `M` | `open-issue` | `(-24, -3, 0, 2, 2, 1, 'IDEA-0471')` | Declared and checked app purity level |
+| 46 | `IDEA-0479` | 16 | 1 | Yes | 3 | `M` | `open-issue` | `(-16, -1, 0, 3, 2, 1, 'IDEA-0479')` | Pre-join world facts |
+| 47 | `IDEA-0616` | 14 | 6 | Yes | 1 | `M` | `recorded` | `(-14, -6, 0, 1, 2, 1, 'IDEA-0616')` | Strict Deterministic Wasmtime Engine Pool (DeterminismProfile::StrictV1, memory_init_cow=false) in sandbox.rs |
+| 48 | `IDEA-0577` | 14 | 3 | Yes | 1 | `M` | `recorded` | `(-14, -3, 0, 1, 2, 1, 'IDEA-0577')` | Reconcile id-render #5849 vocabulary.rs with runtime semantic/1 ALLOWED_SEMANTIC_KINDS and complete 10 fallthrough lowerers |
+| 49 | `IDEA-0536` | 14 | 1 | Yes | 5 | `M` | `recorded` | `(-14, -1, 0, 5, 2, 1, 'IDEA-0536')` | Client pre-flight with symmetric evaluation |
+| 50 | `IDEA-0583` | 13 | 4 | Yes | 6 | `M` | `partially-landed` | `(-13, -4, 0, 6, 2, 1, 'IDEA-0583')` | Explainable Pre-Flight Shortfall Tree and mutually inspectable SessionCapabilityAgreement handshake |
+| 51 | `IDEA-0022` | 11 | 5 | No | 0 | `L` | `recorded` | `(-11, -5, 1, 0, 0, 2, 'IDEA-0022')` | First provider family: kv, blob, http.fetch, notify |
+| 52 | `IDEA-0558` | 10 | 3 | Yes | 1 | `L` | `partially-landed` | `(-10, -3, 0, 1, 2, 2, 'IDEA-0558')` | Verified fast journal replay: weak-key-guarded Ed25519 batch verification, signed checkpoint chains, O(log N) skip-links, and anti-spam index |
+| 53 | `IDEA-0578` | 10 | 3 | Yes | 2 | `L` | `recorded` | `(-10, -3, 0, 2, 2, 2, 'IDEA-0578')` | semantic/2 cross-platform component expansion (12 new portable component kinds with 7-platform degradation) |
+| 54 | `IDEA-0532` | 9 | 2 | Yes | 1 | `M` | `recorded` | `(-9, -2, 0, 1, 2, 1, 'IDEA-0532')` | Component translatability catalogue with named degradations |
+| 55 | `IDEA-0505` | 8 | 4 | No | 3 | `L` | `recorded` | `(-8, -4, 1, 3, 2, 2, 'IDEA-0505')` | Live queries: declared query + journal position, with attributed retractions |
+| 56 | `IDEA-0031` | 8 | 3 | No | 0 | `XL` | `recorded` | `(-8, -3, 1, 0, 1, 3, 'IDEA-0031')` | Roc-defined multiplayer worlds |
+| 57 | `IDEA-0033` | 8 | 2 | Yes | 0 | `XL` | `recorded` | `(-8, -2, 0, 0, 2, 3, 'IDEA-0033')` | Adapter certification fixture pack (#5814 §7) |
+| 58 | `IDEA-0477` | 7 | 3 | Yes | 0 | `L` | `open-issue` | `(-7, -3, 0, 0, 2, 2, 'IDEA-0477')` | Governance as declared capabilities |
+| 59 | `IDEA-0539` | 7 | 1 | Yes | 7 | `M` | `partially-landed` | `(-7, -1, 0, 7, 2, 1, 'IDEA-0539')` | Platform conformance kit: honesty, semantics, journal |
 
-**Tier 4 — the set-asides** (IDEA-0433…IDEA-0441): the per-user Turso rehome (superseded by the 2026-11-26 per-tenant D1 ruling; successor #15538), the P8.1 time-and-witnesses designs (rejected by the 2026-11-03 ruling on #802 — causal-validity-only is permanent Phase 8 scope), and six duplicate filings whose canonical issues carry the work (#4071, #4455, #3187, #16019, #14270, #14272), plus two rejected-as-unmeasurable/unsupported items (#3438, #1401). One further deferral sits in the item tier because its parent feature landed: the SSH-over-iroh UDP-denied fallback transport choice (the #785 remainder), which still awaits its A/B/C decision.
+### Tier 4 — the set-asides (`IDEA-0433..IDEA-0441`, 9 entries)
 
-## The gap pass — implied but never stated
+The nine recorded set-asides remain unchanged so rejected, superseded, or duplicate filings are never re-mined: per-user Turso rehome (superseded by per-tenant D1 `#15538`), P8.1 time-and-witnesses (`#802` ruling), six duplicates (`#4071`, `#4455`, `#3187`, `#16019`, `#14270`, `#14272`), and two rejected-as-unmeasurable items (`#3438`, `#1401`).
 
-Sixteen entries (IDEA-0442…IDEA-0457, `status = "inferred"`) state ideas the corpus implies but nowhere records — most of them surfaced by reading the corpus against the fan-out prompt's research tracks:
+## Phase 1 & Phase 2 reconciliations, technical seams, and source records
 
-- **Storage breadth the corpus gestures at but never names**: GraphBLAS-class graph analytics (IDEA-0442), Redpanda as a graph-change feed (IDEA-0443 — the corpus has the NATS adapter but not its log-store sibling), and Parquet/S3 object-bucket backends (IDEA-0444). The store-port design (IDEA-0014) makes all three cheap to try; none had an entry.
-- **The Rust Falcor check** (IDEA-0445): the corpus designs Falcor-style navigation (IDEA-0015) without ever evaluating the existing Rust implementation the prompt names.
-- **Drew's platform-contract layer**: the corpus has capability ceilings, change diffs and permission UX, but never states the _requirement expression language_ (required/optional, all-of/any-of, preference-ordered — IDEA-0446), the _specialization declaration + client pre-flight_ that tells a client before connecting whether a world behaves differently on its platform (IDEA-0447), or the _declared purity-level taxonomy_ for apps (IDEA-0451). These three are the contract half of several recorded designs.
-- **The two-process terminal platform** (IDEA-0448): Kitty graphics work exists in the shell, but the companion-process split (terminal renders; a local-or-remote companion holds engine/DLL access) is nowhere stated.
-- **The graph-native journal and blob objects** (IDEA-0449, IDEA-0450): journal replication and blob GC exist; the journal-as-linked-list contract for app logs (starting ID, latest ID, forgery-resistant next link) and the blob-object model (hash metadata, successor links) do not.
-- **The starter library as conformance suite** (IDEA-0452): six playbook apps exist, but the deliberate library — calculators, calendars, a few dozen classic games — as the platform's conformance instrument is unstated, as are further fantasy consoles beyond the Pico-8 reference point (IDEA-0453).
-- **Protocol surface audits and hosting shapes**: the REST/WebSocket/GraphQL audit with latency budgets (IDEA-0454), the packaged ticket-based friend-hosting flow (IDEA-0455), time-travel debugging from journals (IDEA-0456), and the ECS execution model for very large simulations (IDEA-0457).
+**Gap pass findings (upstream rows unchanged).** Phase 1 Tracks A–I researched every Phase 0 gap-pass entry (`IDEA-0442..IDEA-0457`). Because upstream rows are authoritative, those rows keep upstream's `inferred`/tier values; the findings live in this branch's new rows and their edges instead: `IDEA-TF-11` (fantasy consoles) and `IDEA-TI-03` (time-travel journal debugger) are mapped onto `IDEA-0453` and `IDEA-0456` in the traceability matrix, and Track B's license/archive findings for `IDEA-0442`/`0443` (Apache-2.0 `SuiteSparse:GraphBLAS` over a CC-BY-NC-4.0 crate; Apache-2.0 NATS JetStream over archived BSL-1.1 Redpanda) are in the Track B record. Proposed promotions are listed, not applied, in the aggregation record §4.2.
+
+**Live GitHub observations (proposed, not applied).** The read-only pulse of `2026-12-03T13:45Z` found closed issues behind several upstream `open-issue` rows (Phase 0, Track E `#18618`/`#18620`/`#18621`/`#18622`, and `20` upstream Phase 2 rows). Those rows are left exactly as upstream recorded them; the observed states and the status each would move to are tabulated in the aggregation record §4.1–§4.3 for a follow-up upstream reconciliation.
+
+**Three cross-track technical seams resolved:**
+1. **Wasmtime `memory_init_cow` (Track G vs Track H):** Dual-Engine Pool architecture in `sandbox.rs` keyed by distinct `MODULE_CACHE_SALT`/`runtime_profile_id` — isolated `DeterminismProfile::StrictV1` (`memory_init_cow(false)`, `IDEA-0616`) for certified `L1/L2/L3/L6` compute vs isolated `RuntimeProfile::PooledHubV1` (`PoolingAllocationConfig` + `memory_init_cow(true)` + hibernation, `IDEA-0627`) for high-density `L4/L5` hubs, with post-instantiation fuel metering gated as future `StrictV2`.
+2. **`id-sim` name collision (Track F vs Track I):** Pure Roc simulation/ECS SDK renamed **`id-sim-sdk`** (`IDEA-0612`); Rust network/storage fault simulator renamed **`id-netsim`** (`IDEA-0635`).
+3. **Scoped filesystem capability (Track B vs Track D):** Standardized on **`fs.scoped`** (`fs.scoped.read`/`fs.scoped.write`, scoped `per-world-user | per-world | per-user`, matching shipped `fs.sandbox.{read,write}` and superseding alias `fs.path.scoped`) paired with separate wildcard-excluded **`fs.host.explicit`** (`IDEA-0556`).
+
+**Phase 1 dated research records (all 9 tracks landed in `doc/`):**
+
+- **Track A (History & Prior Art, 14 provisional ideas):** [`doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md)
+- **Track B (Data: Stores, Graphs, Blobs, Journals & Namespaces, 11 provisional ideas):** [`doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md)
+- **Track C (The Graph Layer: Access, Query & OCAP, 12 provisional ideas):** [`doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md)
+- **Track D (Platforms: Components, Specializations, Caps, Kitty & ECS, 15 provisional ideas):** [`doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md)
+- **Track E (Protocols & Transports Audit, 12 provisional ideas):** [`doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md)
+- **Track F (Apps: Graph Apps, Starter Library, Consoles, Assets & Roc, 22 provisional ideas):** [`doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md)
+- **Track G (6-Level Purity & Reproducibility Taxonomy, 12 provisional ideas):** [`doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md)
+- **Track H (Scale Cliffs, 4-Shape Hosting & Reflection Memo, 12 provisional ideas):** [`doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md)
+- **Track I (Cross-Cutting Gap Areas (All 10 Domains), 22 provisional ideas):** [`doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md)
+
+**Phase 2 aggregation record & Placeholder-ID issue manifest:**
+- Aggregation report (complete 132-row traceability table, seam rulings, reconciliations, priority derivation): [`doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md)
+- Machine-readable Placeholder-ID manifest (85 deduplicated net-new `[[candidate_issue]]` entries with 85/85 acyclic `depends_on`, 612/612 full-646 contracted quotient acyclic, 23/23 convex multi-idea bundles, and 100% live-verified labels + 75 live-verified `OPEN` `[[cross_link_comment]]` targets; zero GitHub write mutations performed): [`doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/candidate-issues.toml`](https://github.com/developing-today/code/blob/main/doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/candidate-issues.toml)
+**Phase 4 standing reflection record:**
+- Living book chapter: [Routine-user reflection memo: 3 months, 1 year, 2 years, and 5 years](research-reflection-memo.md) (summarizes Pass 1 follow-ups `IDEA-0651..IDEA-0656` and recomputed priority shifts)
+- Dated immutable report: `doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md`
 
 ## Keeping this inventory live
 
-- **IDs are stable.** Never renumber. New ideas append at the end with the next free `IDEA-####`.
-- **One entry per idea.** When work files an issue for an entry, add the number to its `issues` list; when a PR must reference an idea whose issue does not exist yet, reference the `IDEA-####` ID and replace it when the issue is filed (the placeholder protocol in [#18437](https://github.com/developing-today/code/issues/18437)).
-- **Status moves, entries don't die.** An entry whose idea lands becomes `status = "landed"` with the landing PR in its sources; a rejected idea becomes a set-aside with the ruling recorded — it is never deleted, so it is never re-mined as new.
-- **Phase 2 refines.** The fan-out's aggregation phase merges this inventory with the Phase 1 research findings, files the missing issues for actionable entries, and re-derives tiers and the graph from the enlarged set. Until then, this chapter's order is the working order.
+- **IDs are stable.** Never renumber. New ideas append at the end with the next free `IDEA-####` (currently `IDEA-0657`).
+- **One entry per idea.** When work files an issue from `candidate-issues.toml`, add the real GitHub issue number to `issues`, flip `status` to `"open-issue"`, and replace the placeholder ID in any PR bodies that referenced it (the placeholder-ID protocol in [#18437](https://github.com/developing-today/code/issues/18437)).
+- **Status moves, entries don't die.** An entry whose idea lands becomes `status = "landed"` (or `"partially-landed"` while follow-up slices remain) with the landing PR/paths in `sources`; a rejected idea becomes `status = "set-aside"` with the ruling recorded.
+- **Keep graph symmetry and priority live.** Every `IDEA-####` token in `depends_on` must carry its reciprocal token in `unblocks`, with zero cycles and zero landed rows waiting on an actionable prerequisite; do not add Tier 1 prerequisites that point to Tier > 1 (the few upstream-owned exceptions are listed in the dependency-graph section). Re-run the Priority-Queue Kahn sort whenever Phase 3 or Phase 4 changes the graph materially.
 
 ## Change log
 
+- 2026-12-08 — Phase 4 Pass 2 sync: promoted 6 additional contract/security rows (`IDEA-0571` paired-world NI-1 query/nav/cap non-interference; `IDEA-0583` BLAKE3 `SessionCapabilityAgreement` & remediation; `IDEA-0651` agreement diffing & silent-narrowing approval policy; `IDEA-0652` epoch parity-drift detector; `IDEA-0653` multi-slot purity regression gate; `IDEA-0558` weak-key admission guard & multi-scalar batch Ed25519 replay) from `recorded` to `partially-landed` and expanded `IDEA-0615` sources (`ceiling_audit.rs` purity findings + `used_caps::PurityPartition::derived_level`), bringing counts to `512 recorded`, `105 open-issue`, `17 partially-landed`, `9 inferred`, `9 set-aside`, `0 landed` across the unchanged `652`-entry / `516`-edge DAG. Refs #18437.
+- 2026-12-06 — Phase 4 foundational contract sync & Pass 1 reflection memo: promoted 11 foundational contract rows (`IDEA-0446`, `0447`, `0449`, `0450`, `0451`, `0452`, `0529`, `0533`, `0534`, `0539`, `0615`) to `partially-landed` with landed `id-caps`/`id-core`/`id-store` module paths, appended 6 standing 3m/1y/2y/5y reflection follow-ups (`IDEA-0651..IDEA-0656`), and recomputed the unified DAG and Priority-Queue Kahn tables (`652` entries, `516` symmetric edges, next free `IDEA-0657`; reflection records in [Routine-user reflection memo: 3 months, 1 year, 2 years, and 5 years](research-reflection-memo.md) and `doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md`). Refs #18437.
+- 2026-12-03 — Phase 2 aggregation (this branch), rebased onto upstream's inventory (`IDEA-0001..IDEA-0541`, numbering authoritative): this branch's 109 surviving ideas renumbered `IDEA-0542..IDEA-0650`, 9 merged into upstream rows, graph/priority order/candidate manifest recomputed (646 entries, 498 edges, 85 candidates, 75 cross-links; old-to-new table in the aggregation record §8). Upstream rows kept verbatim apart from additive symmetric `depends_on`/`unblocks` tokens; live-GitHub status observations recorded as proposals only. Refs #18437.
 - 2026-12-02 — created: Phase 0 inventory (457 entries) from the six-shard corpus mine, with the dependency graph, the priority order and its rule, and the 16-entry gap pass. Refs #18437.
