@@ -103,15 +103,14 @@ impl PrepareHook for StepPrep {
     fn namespace(&self) -> &str {
         "step"
     }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.runs.fetch_add(1, Ordering::SeqCst);
         if self.veto {
-            Ok(PrepareDecision::Veto("blocked-at-2".to_string()))
+            PrepareDecision::Veto {
+                reason: "blocked-at-2".to_string(),
+            }
         } else {
-            Ok(PrepareDecision::Accept {
-                annotations: Vec::new(),
-                follow_ups: Vec::new(),
-            })
+            PrepareDecision::Proceed
         }
     }
 }
