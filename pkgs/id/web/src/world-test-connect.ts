@@ -35,6 +35,7 @@ const TEST_PLATFORM_BOUND = [
   "fs.sandbox.read",
   "fs.sandbox.write",
   "http.fetch",
+  "http.request",
   "ipc.call",
   "ipc.subscribe",
   "kv.delete",
@@ -63,6 +64,7 @@ const TEST_PLATFORM_BOUND = [
   "time.now",
   "time.tick",
   "world.info",
+  "ws.connect",
 ];
 const TEST_MESSAGE_SET = [
   "app.ipc",
