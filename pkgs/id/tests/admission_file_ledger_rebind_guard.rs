@@ -94,7 +94,6 @@ impl Reauthorizer for FlexReauth {
     }
 }
 
-use id::admission::FileOperationLedger;
 
 #[test]
 fn file_operation_ledger_refuses_rebind_across_restart() {
