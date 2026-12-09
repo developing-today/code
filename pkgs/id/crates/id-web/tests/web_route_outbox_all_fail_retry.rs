@@ -55,7 +55,7 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
     let req = WebRouteRequest {
         method: method.to_string(),
         path: path.to_string(),
-        body: serde_json::json!({"ok": true}),
+        body_sha256: None,
     };
     serde_json::to_vec(&req).unwrap()
 }
@@ -140,7 +140,7 @@ fn web_route_three_outbox_hooks_all_fail_then_recover_on_single_retry() {
     }
 
     fail.store(false, Ordering::SeqCst);
-    let still_pending = admission.pipeline().retry_outbox(&op("web-outbox-all-1")).unwrap();
+    let still_pending = admission.pipeline().retry_outbox().unwrap();
     assert!(still_pending.is_empty());
     for c in delivered {
         assert_eq!(c.load(Ordering::SeqCst), 1);
