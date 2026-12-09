@@ -141,7 +141,8 @@ impl PrepareHook for VetoHook {
 
 #[test]
 fn prepare_veto_blocks_sync_relay_ingest() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let ledger = Arc::new(MemoryOperationLedger::new());
     let mut pipeline = AdmissionPipeline::new(
         gate_sync(),
