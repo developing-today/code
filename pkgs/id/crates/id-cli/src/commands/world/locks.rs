@@ -84,7 +84,7 @@ fn resolve_document_petnames(text: &str, book: Option<&PetnameBook>) -> Result<S
     let mut doc: toml::Table =
         toml::from_str(text).map_err(|error| anyhow::anyhow!("invalid lock document: {error}"))?;
     let mut found = false;
-    for value in doc.values_mut() {
+    for (_, value) in doc.iter_mut() {
         replace_petnames(value, book, &mut found)?;
     }
     if !found {
@@ -113,7 +113,7 @@ fn replace_petnames(
                 *table = atom;
                 return Ok(());
             }
-            for child in table.values_mut() {
+            for (_, child) in table.iter_mut() {
                 replace_petnames(child, book, found)?;
             }
         }
