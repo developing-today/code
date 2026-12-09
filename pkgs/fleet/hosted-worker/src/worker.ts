@@ -35,6 +35,7 @@ import { openD1KvTenancyStore } from "./d1-kv-tenancy.ts";
 import type { D1DatabaseLike } from "./d1-queue-store.ts";
 import type { KvTenancyAuthority } from "./membership.ts";
 import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
+import { runHostedFeedBuild } from "./feed-builder.ts";
 import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
 import { httpDecisionEventsPublisher, httpDecisionEventsPushNotifier } from "./decision-events-publish.ts";
@@ -335,16 +336,58 @@ export function kvGroupPrimariesFor(config: Pick<HostedConfig, "kvGroupLibsql">)
   return primaries;
 }
 
+/** The cron trigger's controller and execution-context shapes,
+ * narrowed locally like the binding surfaces in src/config.ts —
+ * this package compiles without the Workers types package, and
+ * the scheduled handler needs only these two members. */
+export interface ScheduledControllerLike {
+  readonly cron: string;
+  readonly scheduledTime: number;
+}
+
+export interface ExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
 export default {
   async fetch(req: Request, env: HostedEnv): Promise<Response> {
     return dispatch(req, buildDeps(env));
   },
 
-  // No scheduled handler: the interval ingestion sweep that used
-  // to run here every 15 minutes is retired (C2-S4, #17079;
+  // The scheduled handler is the hosted feed builder (#20764):
+  // on the cron trigger (wrangler.toml, every 5 minutes) it
+  // regenerates the fleet feed's consumer projection from the
+  // decisions door's D1 store into the feed door's KV store
+  // (src/feed-builder.ts), so the feed's hosted-owned sections
+  // stay fresh with the laptop aggregator down. It runs only in
+  // the production binding shape (QUEUE_D1 + FEED_KV present);
+  // any other shape logs a skip — a local/dev isolate must never
+  // publish fixture state as the fleet feed. A failed build logs
+  // and leaves the stored projection untouched: readers label
+  // staleness from generatedAt, never a silent gap.
+  //
+  // This is not the retired ingestion sweep (C2-S4, #17079;
   // design D8 — inert: INGESTION_REPOS was never populated in
   // production and the sweep route was not adopted on a timer).
-  // The sweeper survives as the on-demand door,
-  // POST /v1/ingestion/sweep, and backfill covers whole-scope
-  // passes; wrangler.toml declares no cron trigger.
+  // That sweeper survives as the on-demand door,
+  // POST /v1/ingestion/sweep; it stays off the timer.
+  async scheduled(_controller: ScheduledControllerLike, env: HostedEnv, ctx: ExecutionContextLike): Promise<void> {
+    if (!env.QUEUE_D1 || !env.FEED_KV) {
+      console.log("feed-builder: skipped (production bindings QUEUE_D1 + FEED_KV not both present)");
+      return;
+    }
+    ctx.waitUntil(
+      runHostedFeedBuild(buildDeps(env))
+        .then((build) => {
+          console.log(
+            `feed-builder: published projection generated ${build.generatedAt} (${build.decisionResolutions} resolutions: ${build.doorResolutions} door + ${build.carriedResolutions} carried; ${build.answers} answers carried; ${build.doorSets} door sets)`,
+          );
+        })
+        .catch((err: unknown) => {
+          console.error(
+            `feed-builder: build failed (${err instanceof Error ? err.message : String(err)}); stored projection untouched`,
+          );
+        }),
+    );
+  },
 };
