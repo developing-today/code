@@ -29,11 +29,12 @@ Other named hash domains in `id-store`: `id.name-candidate/v1`, `id.name-curatio
 
 ## The graph index
 
-| Item         | Value                                                      |
-| ------------ | ---------------------------------------------------------- |
-| Backing      | redb.                                                      |
-| Tables       | `graph_spo`, `graph_pos`, `graph_osp`, `graph_index_meta`. |
-| Sort profile | `address-asc/v1`.                                          |
+| Item           | Value                                                                                                                                                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backing        | redb (`crates/id-store/src/graph_index/`).                                                                                                                                                               |
+| Schema version | `INDEX_SCHEMA = 2` (stored under `schema` in `graph_index_meta`; schema `1` is rejected with `IndexError::UnsupportedSchema(1)`).                                                                        |
+| Tables: 8      | Primary triple indexes: `graph_spo`, `graph_pos`, `graph_osp`; secondary covering indexes: `graph_type_time`, `graph_author_seq`, `graph_willow_3d`; incremental tombstones: `graph_retractions`; metadata: `graph_index_meta` (11 meta keys covering schema plus per-family counts and BLAKE3 digests). |
+| Sort profile   | `address-asc/v1` (big-endian `u64` key encoding across secondary indexes; `Null` vs `Int(u32)` assertion/whole-record retraction keys; O(log N) zig-zag seek on `graph_willow_3d`).                      |
 
 ## Sidecar snapshots
 
