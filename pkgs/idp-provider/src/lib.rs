@@ -30,13 +30,14 @@
 //! repo or any config file, and there is no provider-local key
 //! generation, ever.
 //!
-//! The account session + pending-claim approval surface
-//! (#16655) hangs off `/account/pending`: completing a door login
-//! with an active identity establishes a short-lived,
-//! account-bound session (cookie scoped to `/account`), from
-//! which the holder lists pending claims against their account
-//! and approves or rejects them; the surface and session
-//! establishment are rate-limited per account / per identity.
+//! The account session surface includes `/account/links` (#13415),
+//! which lists the account's active doors, pending claims, and
+//! retained unlinked identity rows, and `/account/pending` (#16655),
+//! which lets the holder approve or reject pending claims. Completing
+//! a door login with an active identity establishes the short-lived,
+//! account-bound session (cookie scoped to `/account`) required for
+//! both; the surface and session establishment are rate-limited per
+//! account / per identity.
 //!
 //! The passkey store + WebAuthn ceremony core (#16731, slice 1
 //! of #13973) lives in `passkeys`: credentials stored against the
@@ -386,9 +387,11 @@ pub fn build_app_with_saml_metadata(
             "/saml/sso",
             get(saml::sso::get_sso).post(saml::sso::post_sso),
         )
+        .route("/saml/door/{name}/start", get(doors::saml_door_start))
         .route("/door/{name}/start", get(doors::door_start))
         .route("/door/{name}/callback", get(doors::door_callback))
         .route("/account/pending", get(account::pending_list))
+        .route("/account/links", get(account::links_list))
         .route(
             "/account/pending/approve",
             axum::routing::post(account::pending_approve),
