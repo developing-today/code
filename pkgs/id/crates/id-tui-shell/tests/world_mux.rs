@@ -718,8 +718,8 @@ fn app_catalog_discovers_all_64_apps_and_rejects_symlink_escapes_and_oversized_w
     assert_eq!(catalog.len(), 64, "expected all 64 repo apps");
     let pure_count = catalog.entries().iter().filter(|e| e.is_pure).count();
     let impure_count = catalog.entries().iter().filter(|e| !e.is_pure).count();
-    assert_eq!(pure_count, 37);
-    assert_eq!(impure_count, 27);
+    assert_eq!(pure_count, 36);
+    assert_eq!(impure_count, 28);
 
     let ttt = catalog.get("tic-tac-toe").unwrap();
     assert!(ttt.wasm_path.is_some());
