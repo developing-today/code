@@ -155,7 +155,7 @@ fn main() {
             &secret,
             &format!("file://{}", canonical_path.display()),
             &format!("turso://{actual_secret_host}/{SECRET_DATABASE}"),
-            Sensitivity::SecretBearing,
+            Sensitivity::Sensitive,
             &args.vec_table,
         )
         .expect("inventory failed");
@@ -196,7 +196,7 @@ fn main() {
         &secret,
         &format!("turso://{monolith_host}/atlas"),
         &format!("turso://{actual_secret_host}/{SECRET_DATABASE}"),
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
         &args.vec_table,
     )
     .expect("inventory failed");

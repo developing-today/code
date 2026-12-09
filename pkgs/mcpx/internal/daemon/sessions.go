@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
+	"github.com/developing-today/code/pkgs/mcpx/internal/pool"
 )
 
 // The lease table says which caller holds which instance. It is written next
@@ -44,6 +45,30 @@ func (r *Registry) snapshotLeases() map[string]leaseRecord {
 		out[id] = leaseRecord{LastSeen: st.lastSeen, Owned: owned}
 	}
 	return out
+}
+
+// ResumeSession rejoins still-warm session-scoped instances by renewing their
+// idle lifetime. SessionID is a host identity, not a caller lease (CallID), so
+// this does not create, transfer or renew ownership. Subsequent calls with the
+// same SessionID acquire and release their own holders normally.
+// No historical lease is required: release can forget it while a busy instance
+// survives. Conversely, a lease alone cannot resurrect a dead process.
+func (r *Registry) ResumeSession(session string) int {
+	if session == "" {
+		return 0
+	}
+	key := "session:" + session
+	n := 0
+	r.mu.RLock()
+	seen := map[*pool.Pool]bool{}
+	for _, p := range r.pools {
+		if !seen[p] {
+			seen[p] = true
+			n += p.ResumeKey(key)
+		}
+	}
+	r.mu.RUnlock()
+	return n
 }
 
 // SaveSessions writes the lease table atomically, readable only by its owner.
