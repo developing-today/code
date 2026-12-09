@@ -235,7 +235,7 @@ impl NatsStream {
     pub fn first_seq(&self) -> u64 {
         self.messages
             .front()
-            .map_or(self.last_seq.saturating_add(1), |m| m.seq)
+            .map_or_else(|| self.last_seq.saturating_add(1), |m| m.seq)
     }
 
     /// The last sequence ever assigned. It does not go down when
@@ -263,12 +263,12 @@ impl NatsStream {
                 self.dedup.clear();
                 if self.config.duplicate_window_ms > 0 {
                     for message in &self.messages {
-                        if let Some(key) = &message.msg_id {
-                            if self.in_window(message.at_ms) {
-                                self.dedup
-                                    .entry(key.clone())
-                                    .or_insert((message.seq, message.at_ms));
-                            }
+                        if let Some(key) = &message.msg_id
+                            && self.in_window(message.at_ms)
+                        {
+                            self.dedup
+                                .entry(key.clone())
+                                .or_insert((message.seq, message.at_ms));
                         }
                     }
                 }
@@ -283,7 +283,7 @@ impl NatsStream {
         }
     }
 
-    fn in_window(&self, at_ms: u64) -> bool {
+    const fn in_window(&self, at_ms: u64) -> bool {
         at_ms.saturating_add(self.config.duplicate_window_ms) > self.now_ms
     }
 
@@ -349,10 +349,10 @@ impl MessageStreamPort for NatsStream {
         } else {
             None
         };
-        if let Some(key) = &msg_id {
-            if let Some((seq, _)) = self.dedup.get(key) {
-                return Ok(StreamOffset(*seq));
-            }
+        if let Some(key) = &msg_id
+            && let Some((seq, _)) = self.dedup.get(key)
+        {
+            return Ok(StreamOffset(*seq));
         }
         self.last_seq = self.last_seq.saturating_add(1);
         let seq = self.last_seq;
