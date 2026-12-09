@@ -289,3 +289,26 @@ both; slice 4 needs 3.
 - Room identity before #6015's parcel records land in code. Default: a room
   is a parcel whose extent is one room id, so slice 3 needs no separate room
   type.
+
+## 2026-12-09T23:30Z Progress: slice 3a (world domain)
+
+Slice 3 is split. Slice 3a wires the `world` domain into `id-worlds`:
+
+- Journal version 29 adds `lock_set`, `lock_cleared`, `tag_added` and
+  `tag_removed`. Replay checks each lock's shape and that versions only
+  grow; checkpoints re-emit the standing locks and tags.
+- `authorize` asks the world lock of every verb whose scope the request
+  needs, after the scope check and expiry, so a lock only narrows. A
+  refusal names the verb and the domain, never the lock.
+- Facts: the capability's account key and other keys, the directory
+  `moderator` role, the world's tags on the account, and the chain's
+  effective scopes. Writer-set `member` atoms fail closed for now, and a
+  lock may not name the all-zero key that guests carry.
+- Powers: the process admin holds all; a directory moderator holds the
+  `MODERATOR` preset (`REVOKE`, `BOOT`, `MUTE`). Lock edits need
+  `EDIT_LOCKS`, reading locks `SEE_LOCKS`, the `muted` tag `MUTE` and any
+  other tag `TAG`.
+- Petname resolution at save is a surface concern and moves to slice 4.
+
+Slice 3b adds parcel and room domains once #6015's parcel records exist,
+plus refused-admission audit traces for `SEE_LOCKS` holders.

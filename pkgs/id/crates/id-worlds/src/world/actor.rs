@@ -2100,6 +2100,11 @@ impl WorldActor {
                 );
                 let _ = reply.send(result);
             }
+            command @ (WorldCommand::SetWorldLock { .. }
+            | WorldCommand::ClearWorldLock { .. }
+            | WorldCommand::WorldLocks { .. }
+            | WorldCommand::AddTag { .. }
+            | WorldCommand::RemoveTag { .. }) => self.run_admission_command(command),
             WorldCommand::SetIsolation {
                 authority,
                 isolation,
