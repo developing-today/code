@@ -106,7 +106,6 @@ impl Reauthorizer for AllowReauth {
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use id::admission::{HookId, OutboxEvent, OutboxHook};
-use id::admission_gate::AdmissionRejection;
 
 struct DenyReauth;
 impl Reauthorizer for DenyReauth {
@@ -116,7 +115,7 @@ impl Reauthorizer for DenyReauth {
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized { reason: "denied".to_string() })
+        Err(AdmissionRejection::Unauthorized { problem: "denied".to_string() })
     }
 }
 
@@ -131,7 +130,8 @@ impl OutboxHook for CntOut {
 
 #[test]
 fn sync_admission_reauthorizer_denial_skips_ingest_and_outbox() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let o_cnt = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
         gate_sync(),
@@ -139,7 +139,7 @@ fn sync_admission_reauthorizer_denial_skips_ingest_and_outbox() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_outbox_hook(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
+    pipeline.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
     let admission = SyncAdmission::new(pipeline, Arc::new(Mutex::new(RevocationRegistry::new())));
 
     let ev = signed_event(61, 0, None);
