@@ -116,7 +116,7 @@ fn five_replays_append_exactly_once_to_file_journal() {
         .admit_append(&mut journal, op("op-wj-idem"), &env, &ctx("alice", TENANT_A))
         .unwrap();
     let first_id = match first {
-        WorldJournalAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id,
+        WorldJournalAdmissionOutcome::Committed { receipt, .. } => *receipt.envelope_id(),
         WorldJournalAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit"),
     };
 
@@ -126,7 +126,7 @@ fn five_replays_append_exactly_once_to_file_journal() {
             .unwrap();
         match replay {
             WorldJournalAdmissionOutcome::AlreadyCommitted { receipt } => {
-                assert_eq!(receipt.envelope_id, first_id);
+                assert_eq!(*receipt.envelope_id(), first_id);
             }
             WorldJournalAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
         }
