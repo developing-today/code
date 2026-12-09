@@ -13,7 +13,7 @@ A personal calendar for `roc-world`, `roc-web-wasm` and `roc-stdio`, and the fir
 
 ## Limits of this slice
 
-Every time is stored in UTC, to the minute; a floating time is read as UTC. An event whose times name a `TZID` other than UTC, or whose `RRULE` uses a part not listed above (such as `BYMONTHDAY` or `BYDAY=2MO`), is skipped on import and counted with its reason. The pinned tzdb dependency is the next slice of #21552. `DTSTAMP` repeats `DTSTART`, since the app has no clock.
+Times are kept to the minute; a floating time is read as UTC. An event whose `DTSTART` names a `TZID` keeps its wall-clock time in that zone and repeats in it, so a 09:00 meeting stays at 09:00 across daylight saving. Zones come from a pinned table of 72 IANA zones with their current rules, checked against tzdb 2025b, plus the Windows zone names Outlook writes (`Eastern Standard Time` and the like). A time the spring change skips reads with the offset before the change, and a time the autumn change repeats reads as its first instance (RFC 5545 section 3.3.5). Export writes `TZID` times with a `VTIMEZONE` built from the same rules; a file's own `VTIMEZONE` is not read. An event in a zone outside the table, one dated before its zone's current rules took effect, or one whose `RRULE` uses a part not listed above (such as `BYMONTHDAY` or `BYDAY=2MO`) is skipped on import and counted with its reason. Views show times in UTC. `DTSTAMP` repeats `DTSTART` in UTC, since the app has no clock.
 
 ## Commands
 
@@ -22,6 +22,7 @@ Every time is stored in UTC, to the minute; a floating time is read as UTC. An e
 - `repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE]`
 - `skip <uid> <YYYY-MM-DD>`
 - `alarm <uid> <minutes>`, `alarm <uid> off`
+- `zone <uid> <tzid>` (keeps the wall-clock time and reads it in that zone), `zone <uid> utc`
 - `remove <uid>`
 - `month <YYYY-MM>`, `next`, `prev`
 - `agenda <YYYY-MM-DD> [days]`
