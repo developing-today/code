@@ -1,0 +1,26 @@
+[
+  {
+    "sha": "22f3009f4ba473c89a71b042c88161946ab56809",
+    "filename": "packages/core/src/config/plugin/provider.ts",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 1,
+    "changes": 2,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/e0a3a8e41a688c637f085c33d881937bd9c8cb1c/packages%2Fcore%2Fsrc%2Fconfig%2Fplugin%2Fprovider.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/e0a3a8e41a688c637f085c33d881937bd9c8cb1c/packages%2Fcore%2Fsrc%2Fconfig%2Fplugin%2Fprovider.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fcore%2Fsrc%2Fconfig%2Fplugin%2Fprovider.ts?ref=e0a3a8e41a688c637f085c33d881937bd9c8cb1c",
+    "patch": "@@ -129,7 +129,7 @@ export const Plugin = define({\n         // opencode-go's pin their own per-model `api`, which becomes a model-level baseURL that wins\n         // over the provider setting in the runtime merge, so a provider-only override never took\n         // effect for them (#434).\n-        if (!routeProvider && item.settings?.baseURL !== undefined) {\n+        if (!conflict && !routeProvider && item.settings?.baseURL !== undefined) {\n           const catalog = providers.get(providerID)\n           if (catalog)\n             for (const modelID of catalog.models.keys())"
+  },
+  {
+    "sha": "10f3f8627e26a2ab325f413658ca74a33eac2bbf",
+    "filename": "packages/core/test/plugin/provider-ownership.test.ts",
+    "status": "modified",
+    "additions": 35,
+    "deletions": 4,
+    "changes": 39,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/e0a3a8e41a688c637f085c33d881937bd9c8cb1c/packages%2Fcore%2Ftest%2Fplugin%2Fprovider-ownership.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/e0a3a8e41a688c637f085c33d881937bd9c8cb1c/packages%2Fcore%2Ftest%2Fplugin%2Fprovider-ownership.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fcore%2Ftest%2Fplugin%2Fprovider-ownership.test.ts?ref=e0a3a8e41a688c637f085c33d881937bd9c8cb1c",
+    "patch": "@@ -180,11 +180,22 @@ const providerDocument = (providers: Record<string, unknown>) =>\n const applyProviderConfig = Effect.fn(function* (entries: Entry[]) {\n   const plugin = yield* Plugin.Service\n   const providers = yield* Provider.Service\n+  const providerID = Provider.ID.make(\"claude-code\")\n+  const catalogModelID = Model.ID.make(\"catalog-model\")\n   yield* providers.transform((editor) => {\n-    editor.update(Provider.ID.make(\"claude-code\"), (provider) => {\n-      provider.name = \"Claude Code\"\n-      provider.package = \"@opencode/claude-code\"\n-      provider.integrationID = Integration.ID.make(\"claude-code\")\n+    editor.add({\n+      info: {\n+        ...Provider.Info.empty(providerID),\n+        name: \"Claude Code\",\n+        package: \"@opencode/claude-code\",\n+        integrationID: Integration.ID.make(\"claude-code\"),\n+      },\n+      models: [\n+        {\n+          ...Model.Info.default(providerID, catalogModelID),\n+          settings: { baseURL: \"https://catalog.example/v1\" },\n+        },\n+      ],\n     })\n   })\n   const config = Config.testLayer(entries)\n@@ -225,6 +236,26 @@ describe(\"provider transform package seating (#2202)\", () => {\n       expect(provider?.compatibility?.supportsStore).toBe(true)\n       expect(provider?.compatibility?.supportsStrictMode).toBeUndefined()\n       expect(provider?.settings?.baseURL).toBeUndefined()\n+      const snapshot = yield* providers.snapshot()\n+      const catalogModel = snapshot.records\n+        .get(Provider.ID.make(\"claude-code\"))\n+        ?.models.get(Model.ID.make(\"catalog-model\"))\n+      expect(catalogModel?.settings?.baseURL).toBe(\"https://catalog.example/v1\")\n+    }),\n+  )\n+\n+  it.effect(\"a non-conflicted provider baseURL still replaces catalog model pins\", () =>\n+    Effect.gen(function* () {\n+      const providers = yield* Provider.Service\n+      yield* applyProviderConfig([\n+        providerDocument({ \"claude-code\": { package: \"@opencode/claude-code\" } }),\n+        providerDocument({ \"claude-code\": { settings: { baseURL: \"https://user.example/v1\" } } }),\n+      ])\n+      const snapshot = yield* providers.snapshot()\n+      const catalogModel = snapshot.records\n+        .get(Provider.ID.make(\"claude-code\"))\n+        ?.models.get(Model.ID.make(\"catalog-model\"))\n+      expect(catalogModel?.settings?.baseURL).toBeUndefined()\n     }),\n   )\n "
+  }
+]
