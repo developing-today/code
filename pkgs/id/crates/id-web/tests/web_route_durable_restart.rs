@@ -11,9 +11,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -118,12 +118,20 @@ fn durable_web_route_persists_replay_and_refuses_rebind_across_restart() {
     let env2 = carrier(WEB_ROUTE_DOMAIN, "alice", &alice, TENANT_A, p2);
 
     let first_receipt = {
-        let admission = WebRouteAdmission::durable(dir.path(), gate_with_alice_bob(), FlexReauth::new(9));
+        let admission =
+            WebRouteAdmission::durable(dir.path(), gate_with_alice_bob(), FlexReauth::new(9));
         let out = admission
-            .admit_route(op("op-dur-1"), &env1, &ctx("alice", TENANT_A), |_| Ok(42usize))
+            .admit_route(op("op-dur-1"), &env1, &ctx("alice", TENANT_A), |_| {
+                Ok(42usize)
+            })
             .unwrap();
         match out {
-            WebRouteAdmissionOutcome::Committed { receipt, result, policy_epoch, .. } => {
+            WebRouteAdmissionOutcome::Committed {
+                receipt,
+                result,
+                policy_epoch,
+                ..
+            } => {
                 assert_eq!(result, 42);
                 assert_eq!(policy_epoch, 9);
                 receipt
@@ -132,7 +140,8 @@ fn durable_web_route_persists_replay_and_refuses_rebind_across_restart() {
         }
     };
 
-    let restarted = WebRouteAdmission::durable(dir.path(), gate_with_alice_bob(), FlexReauth::new(10));
+    let restarted =
+        WebRouteAdmission::durable(dir.path(), gate_with_alice_bob(), FlexReauth::new(10));
     let mut commit_called = false;
     let replay = restarted
         .admit_route(op("op-dur-1"), &env1, &ctx("alice", TENANT_A), |_| {
@@ -140,7 +149,10 @@ fn durable_web_route_persists_replay_and_refuses_rebind_across_restart() {
             Ok(99usize)
         })
         .unwrap();
-    assert!(!commit_called, "replay across restart must not re-invoke commit");
+    assert!(
+        !commit_called,
+        "replay across restart must not re-invoke commit"
+    );
     match replay {
         WebRouteAdmissionOutcome::AlreadyCommitted { receipt } => {
             assert_eq!(receipt.envelope_id(), first_receipt.envelope_id());
@@ -149,7 +161,9 @@ fn durable_web_route_persists_replay_and_refuses_rebind_across_restart() {
     }
 
     let rebind_err = restarted
-        .admit_route(op("op-dur-1"), &env2, &ctx("alice", TENANT_A), |_| Ok(0usize))
+        .admit_route(op("op-dur-1"), &env2, &ctx("alice", TENANT_A), |_| {
+            Ok(0usize)
+        })
         .unwrap_err();
     assert_eq!(rebind_err.stage(), "replay");
 }

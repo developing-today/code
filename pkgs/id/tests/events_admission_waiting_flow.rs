@@ -107,26 +107,43 @@ fn waiting_event_replays_as_already_committed_and_releases_when_parent_commits()
     let env1 = carrier(&ev1);
 
     let op1 = OperationId::new("op-wait-1").unwrap();
-    let first = adm.admit(&mut store, op1.clone(), &env1, &ctx, 100).unwrap();
+    let first = adm
+        .admit(&mut store, op1.clone(), &env1, &ctx, 100)
+        .unwrap();
     assert!(matches!(
         first,
-        EventsAdmissionOutcome::Committed { ingest: Ingest::Waiting { .. }, .. }
+        EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Waiting { .. },
+            ..
+        }
     ));
     assert!(store.is_waiting(&ev1.id));
     assert_eq!(store.waiting_len(), 1);
 
     // Replaying the same op while waiting resolves as AlreadyCommitted.
     let replay = adm.admit(&mut store, op1, &env1, &ctx, 100).unwrap();
-    assert!(matches!(replay, EventsAdmissionOutcome::AlreadyCommitted { .. }));
+    assert!(matches!(
+        replay,
+        EventsAdmissionOutcome::AlreadyCommitted { .. }
+    ));
     assert_eq!(store.waiting_len(), 1);
 
     // Committing ev0 releases ev1 from waiting.
     let parent = adm
-        .admit(&mut store, OperationId::new("op-parent-0").unwrap(), &env0, &ctx, 200)
+        .admit(
+            &mut store,
+            OperationId::new("op-parent-0").unwrap(),
+            &env0,
+            &ctx,
+            200,
+        )
         .unwrap();
     assert!(matches!(
         parent,
-        EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }
+        EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        }
     ));
     assert_eq!(store.waiting_len(), 0);
     assert!(store.event_applied(&ev0.id).unwrap());
