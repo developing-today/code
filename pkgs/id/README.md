@@ -304,6 +304,7 @@ it is — a valid world capability, minted by the host's admin with
 | `id`            |                                | Print local node public ID                              |
 | `key`           |                                | Export or import a passphrase-wrapped identity key      |
 | `keyset`        |                                | Show or change the identity's admin and device keys     |
+| `setup`         |                                | Create a native ID: key, recovery codes, genesis        |
 | `peers`         |                                | Discover and list known peers                           |
 | `world`         |                                | Mint invites for, and join, multiplayer worlds          |
 | `gallery`       |                                | Administer a program gallery directory                  |

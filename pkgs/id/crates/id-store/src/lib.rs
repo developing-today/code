@@ -87,6 +87,8 @@ pub mod reference_generation;
 pub mod related_links;
 pub mod search;
 pub mod session_checkpoint;
+pub mod setup_custody;
+pub mod setup_journal;
 pub mod sidecar_migration;
 pub mod sidecar_snapshot;
 pub mod store;
