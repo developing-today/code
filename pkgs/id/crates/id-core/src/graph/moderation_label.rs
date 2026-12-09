@@ -133,7 +133,7 @@ pub struct LabelFields {
 }
 
 /// True for 1 to 128 bytes of lowercase ASCII letters, digits and `-`,
-/// optionally after one leading `!` (the ATProto convention for values a
+/// optionally after one leading `!` (the `ATProto` convention for values a
 /// labeler means as system-level, such as `!hide`).
 fn is_label_word(word: &str) -> bool {
     let body = word.strip_prefix('!').unwrap_or(word);
