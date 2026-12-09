@@ -20,7 +20,7 @@ const CATEGORIES = [
 ];
 
 const APP_CATALOG = [
-  // Games (12)
+  // Games (13)
   {
     id: "chess",
     name: "Chess",
@@ -67,6 +67,7 @@ const APP_CATALOG = [
   { id: "orbit", name: "Orbit", category: "games", wasm: "./apps/orbit-web.wasm", subtitle: "Orbital gravity arcade simulator.", controls: "Arrow keys adjust thrust; Space steps.", caps: ["layout.self", "time.tick"] },
   { id: "pacifism", name: "Pacifism", category: "games", wasm: "./apps/pacifism-web.wasm", subtitle: "Arena gate-trigger survival game.", controls: "Arrow keys / WASD steer through gates.", caps: ["layout.self", "time.tick"] },
   { id: "territory", name: "Territory", category: "games", wasm: "./apps/territory-web.wasm", subtitle: "Turn-based territory capture board game.", controls: "Arrows select cell; Enter claims.", caps: ["layout.self", "players"] },
+  { id: "battleship", name: "Battleship", category: "games", wasm: "./apps/battleship-web.wasm", subtitle: "Two-player Battleship with per-viewer views and placements committed before play.", controls: "Switch viewer, place or auto-place ships, ready, fire, reveal.", caps: ["layout.self"] },
 
   // Social (6)
   { id: "irc", name: "IRC Chat", category: "social", wasm: "./apps/irc-web.wasm", subtitle: "Channel chat with /join, /say, /reply, /quote, /hist.", controls: "Type IRC slash commands or click actions.", caps: ["layout.self", "chat.say", "chat.history"] },
