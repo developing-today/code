@@ -9,6 +9,8 @@ if [ ! -f ../../../examples/roc-world/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-world && bash ./build-host.sh >/dev/null)
 fi
 "$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=battleship.wasm
-$WASM_OPT -Os --all-features battleship.wasm -o battleship.wasm.opt && mv battleship.wasm.opt battleship.wasm
-$WASM_TOOLS strip battleship.wasm -o battleship.wasm.stripped && mv battleship.wasm.stripped battleship.wasm
+$WASM_OPT -Os --all-features battleship.wasm -o battleship.wasm.opt
+mv battleship.wasm.opt battleship.wasm
+$WASM_TOOLS strip battleship.wasm -o battleship.wasm.stripped
+mv battleship.wasm.stripped battleship.wasm
 $WASM_TOOLS validate battleship.wasm

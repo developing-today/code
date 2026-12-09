@@ -9,6 +9,8 @@ if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
 fi
 "$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=battleship-web.wasm
-$WASM_OPT -Os --all-features battleship-web.wasm -o battleship-web.wasm.opt && mv battleship-web.wasm.opt battleship-web.wasm
-$WASM_TOOLS strip battleship-web.wasm -o battleship-web.wasm.stripped && mv battleship-web.wasm.stripped battleship-web.wasm
+$WASM_OPT -Os --all-features battleship-web.wasm -o battleship-web.wasm.opt
+mv battleship-web.wasm.opt battleship-web.wasm
+$WASM_TOOLS strip battleship-web.wasm -o battleship-web.wasm.stripped
+mv battleship-web.wasm.stripped battleship-web.wasm
 $WASM_TOOLS validate battleship-web.wasm
