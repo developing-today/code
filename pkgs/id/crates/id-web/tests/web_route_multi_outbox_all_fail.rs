@@ -119,7 +119,7 @@ fn web_route_durable_outbox_failure_recovers_after_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.add_outbox_hook(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+        p.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
         let adm = WebRouteAdmission::new(p);
         let out = adm.admit_route(op("web-dob-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
         assert!(matches!(out, WebRouteAdmissionOutcome::Committed { .. }));
@@ -133,8 +133,8 @@ fn web_route_durable_outbox_failure_recovers_after_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.add_outbox_hook(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
-    let report = p2.retry_outbox(&op("web-dob-1")).unwrap();
-    assert_eq!(report.delivered.len(), 1);
+    p2.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+    let still_pending = p2.retry_outbox().unwrap();
+    assert!(still_pending.is_empty());
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 }
