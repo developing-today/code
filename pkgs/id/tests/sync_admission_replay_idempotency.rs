@@ -123,7 +123,7 @@ fn five_sync_replays_return_identical_receipt() {
         .admit(&mut store, op("op-sync-idem"), &env, &ctx("alice", TENANT_A), 0)
         .unwrap();
     let id1 = match first {
-        SyncAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id(),
+        SyncAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id().clone(),
         SyncAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit"),
     };
 
@@ -132,7 +132,7 @@ fn five_sync_replays_return_identical_receipt() {
             .admit(&mut store, op("op-sync-idem"), &env, &ctx("alice", TENANT_A), 0)
             .unwrap();
         match replay {
-            SyncAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id(), id1),
+            SyncAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id(), &id1),
             SyncAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
         }
     }
