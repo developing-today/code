@@ -137,9 +137,9 @@ bank = |model| {
     o_score = if model.turn == "O" model.o_score + model.turn_points else model.o_score
     banked = if model.turn == "X" x_score else o_score
     if banked >= target {
-        { model & dice: [], left: 6, turn_points: 0, x_score: x_score, o_score: o_score, phase: "over", winner: model.turn }
+        { model & dice: [], left: 6, turn_points: 0, x_score: x_score, o_score: o_score, phase: "over", winner: model.turn, farkled: "" }
     } else {
-        { model & dice: [], left: 6, turn_points: 0, x_score: x_score, o_score: o_score, turn: other(model.turn), phase: "roll" }
+        { model & dice: [], left: 6, turn_points: 0, x_score: x_score, o_score: o_score, turn: other(model.turn), phase: "roll", farkled: "" }
     }
 }
 
