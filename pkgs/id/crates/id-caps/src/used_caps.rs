@@ -49,7 +49,7 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::Value;
 
 use crate::world_caps::{
-    ImpurityKind, PROVIDER_REGISTRY, ProviderRegistry, PurityClass, Subscription,
+    ImpurityKind, PROVIDER_REGISTRY, ProviderRegistry, PurityClass, PurityLevel, Subscription,
     UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, is_known,
 };
 
@@ -94,6 +94,10 @@ pub struct PurityPartition {
     pub certified: bool,
     /// True iff `certified && used_impure.is_empty()`.
     pub certified_pure: bool,
+    /// Derived Track G [`PurityLevel`] (`IDEA-0615`): lattice join of
+    /// `registry.min_purity_level_for_name(name)` across `used`, forced to
+    /// [`PurityLevel::UnscopedImpure`] whenever `!certified`.
+    pub derived_level: PurityLevel,
 }
 
 /// The derived used-set (§6.1). Built only through [`UsedCaps::new`],
@@ -200,7 +204,13 @@ impl UsedCaps {
         let mut used_pure = BTreeSet::new();
         let mut used_impure = BTreeSet::new();
         let mut impurities = BTreeMap::new();
+        let mut derived_level = if self.certified {
+            PurityLevel::L1Pure
+        } else {
+            PurityLevel::UnscopedImpure
+        };
         for name in &self.used {
+            derived_level = derived_level.join(registry.min_purity_level_for_name(name));
             match registry.purity_for_name(name) {
                 PurityClass::Pure => {
                     used_pure.insert(name.clone());
@@ -218,6 +228,7 @@ impl UsedCaps {
             impurities,
             certified: self.certified,
             certified_pure,
+            derived_level,
         }
     }
 
@@ -2370,6 +2381,39 @@ Cap := { next : U64 }.{
         assert_eq!(
             pure_used.used_impure_with(&empty_registry),
             names(&["layout.self", "embed.slot"])
+        );
+        assert_eq!(
+            pure_used
+                .partition_by_purity_with(&empty_registry)
+                .derived_level,
+            PurityLevel::UnscopedImpure
+        );
+
+        // 6. Track G derived_level lattice join and invariant check (IDEA-0615).
+        assert_eq!(
+            pure_used.partition_by_purity().derived_level,
+            PurityLevel::L1Pure
+        );
+        assert_eq!(mixed_part.derived_level, PurityLevel::UnscopedImpure);
+        assert_eq!(dyn_part.derived_level, PurityLevel::UnscopedImpure);
+        assert_eq!(
+            partial.partition_by_purity().derived_level,
+            PurityLevel::UnscopedImpure
+        );
+        let l5_used = UsedCaps::new(
+            names(&["layout.self", "time.now", "http.fetch"]),
+            true,
+            names(&["main.init"]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        let l5_part = l5_used.partition_by_purity();
+        assert_eq!(l5_part.derived_level, PurityLevel::L5FetchImpure);
+        assert!(!l5_part.certified_pure);
+        assert_eq!(
+            l5_part.certified_pure,
+            l5_part.certified && l5_part.derived_level == PurityLevel::L1Pure
         );
     }
 }
