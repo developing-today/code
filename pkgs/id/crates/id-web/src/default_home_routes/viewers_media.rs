@@ -58,10 +58,9 @@ struct MediaStreamSnap {
 
 impl MediaStreamRec {
     fn to_snap(&self) -> MediaStreamSnap {
-        let raw_b64 = (!self.ended
-            && self.raw_matches_buffered
-            && !self.inner.buffered_bytes().is_empty())
-        .then(|| BASE64_STD.encode(self.inner.buffered_bytes()));
+        let raw_b64 =
+            (!self.ended && self.raw_matches_buffered && !self.inner.buffered_bytes().is_empty())
+                .then(|| BASE64_STD.encode(self.inner.buffered_bytes()));
         MediaStreamSnap {
             ceiling: self.ceiling,
             credit: self.credit,
@@ -707,7 +706,10 @@ async fn api_media_artifacts(State(state): State<AppState>) -> Response {
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    json_nosniff(StatusCode::OK, json!({ "ok": true, "artifacts": artifacts }))
+    json_nosniff(
+        StatusCode::OK,
+        json!({ "ok": true, "artifacts": artifacts }),
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -846,10 +848,7 @@ async fn api_media_captions_post(
     );
     {
         let vm = &state.default_home.routes_state().viewers_media;
-        let mut captions = vm
-            .captions
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut captions = vm.captions.write().unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = captions.get(trimmed_id) {
             let caller = req.actor.as_deref().unwrap_or("anon");
             if caller != existing.owner {
@@ -926,7 +925,9 @@ pub(super) fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static 
     if manifest_len > MAX_BUNDLE_MANIFEST_BYTES {
         return Err("manifest_too_large");
     }
-    let manifest_end = 14usize.checked_add(manifest_len).ok_or("truncated_manifest")?;
+    let manifest_end = 14usize
+        .checked_add(manifest_len)
+        .ok_or("truncated_manifest")?;
     if manifest_end > buf.len() {
         return Err("truncated_manifest");
     }
@@ -1131,7 +1132,8 @@ pub(super) fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static 
 
     // Step 5: Object payloads verified by BLAKE3-256
     let mut obj_pos = sig_end;
-    let mut verified_payloads: Vec<(&BundleContentEntry, &[u8])> = Vec::with_capacity(entries.len());
+    let mut verified_payloads: Vec<(&BundleContentEntry, &[u8])> =
+        Vec::with_capacity(entries.len());
     let mut present_digests = BTreeSet::new();
     let mut imported_digests = Vec::with_capacity(entries.len());
 
@@ -1170,10 +1172,7 @@ pub(super) fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static 
             && val.get("verb").and_then(Value::as_str) == Some("mention")
             && let Some(target) = val.get("target").and_then(Value::as_str)
         {
-            let bare = target
-                .rsplit("raw-blake3-256.")
-                .next()
-                .unwrap_or(target);
+            let bare = target.rsplit("raw-blake3-256.").next().unwrap_or(target);
             if !present_digests.contains(target) && !present_digests.contains(bare) {
                 dangling_mentions.push(json!({
                     "target": target,
@@ -1601,7 +1600,9 @@ struct D1ParseRequest {
 }
 
 fn is_lower_hex64(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 async fn api_d1_parse(Json(req): Json<D1ParseRequest>) -> Response {
@@ -1777,7 +1778,10 @@ pub(crate) fn find_disk_web_wasm(app: &str) -> Option<Vec<u8>> {
         let base = PathBuf::from(dir);
         let base_real = std::fs::canonicalize(&base).ok()?;
         let scoped = [
-            base_real.join(app).join("web").join(format!("{app}-web.wasm")),
+            base_real
+                .join(app)
+                .join("web")
+                .join(format!("{app}-web.wasm")),
             base_real.join(format!("{app}-web.wasm")),
         ];
         for cand in scoped {

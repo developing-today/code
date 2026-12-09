@@ -437,6 +437,7 @@ async fn main() -> Result<()> {
         Some(Command::Id { client }) => cmd_id(client).await,
         Some(Command::Key { command }) => id::commands::cmd_key(command).await,
         Some(Command::Keyset { command }) => id::commands::cmd_keyset(command).await,
+        Some(Command::Setup(args)) => id::commands::cmd_setup(args).await,
         Some(Command::Peers {
             gossip,
             rpc,
@@ -553,6 +554,7 @@ async fn main() -> Result<()> {
         Some(Command::Registry(args)) => id::commands::cmd_registry(&args),
         Some(Command::ShellListing(args)) => id::commands::cmd_shell_listing(args).await,
         Some(Command::Petname { json, command }) => id::commands::cmd_petname(command, json),
+        Some(Command::Moderation { json, command }) => id::commands::cmd_moderation(command, json),
         Some(Command::Login { json, command }) => id::commands::cmd_login(command, json).await,
         #[cfg(feature = "sandbox-exec")]
         Some(Command::MatchAudit(command)) => id::commands::cmd_match_audit(command),

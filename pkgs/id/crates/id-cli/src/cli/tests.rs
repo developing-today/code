@@ -4202,3 +4202,54 @@ fn test_cli_parse_mcp_serve_board_view() {
     assert!(parse_mcp(&["--nav", "--hide", "h1"]).is_err());
     assert!(parse_mcp(&["--nav", "--mute", "k1"]).is_err());
 }
+
+#[test]
+fn test_cli_parse_setup() {
+    let Some(Command::Setup(args)) = parse_on_big_stack(["id", "setup", "--variant", "c"]).command
+    else {
+        panic!("expected setup");
+    };
+    assert_eq!(
+        args.variant,
+        Some(id_core::setup_statement::CustodyVariant::C)
+    );
+    assert_eq!(
+        args.key_file,
+        std::path::PathBuf::from(setup::NATIVE_KEY_FILE)
+    );
+    assert_eq!(args.journal, std::path::PathBuf::from(setup::GENESIS_DIR));
+    assert!(!args.resume && !args.abort);
+
+    let Some(Command::Setup(args)) = parse_on_big_stack([
+        "id",
+        "setup",
+        "--variant",
+        "d-ready",
+        "--resume",
+        "--key-file",
+        "k",
+        "--journal",
+        "j",
+    ])
+    .command
+    else {
+        panic!("expected setup --resume");
+    };
+    assert_eq!(
+        args.variant,
+        Some(id_core::setup_statement::CustodyVariant::DReady)
+    );
+    assert!(args.resume);
+    assert_eq!(args.key_file, std::path::PathBuf::from("k"));
+
+    let Some(Command::Setup(args)) = parse_on_big_stack(["id", "setup", "--abort"]).command else {
+        panic!("expected setup --abort");
+    };
+    assert!(args.abort && args.variant.is_none());
+
+    // Service custody never starts from a local setup; unknown
+    // variants and resume-with-abort are parse errors.
+    assert!(try_parse_on_big_stack(["id", "setup", "--variant", "a"]).is_err());
+    assert!(try_parse_on_big_stack(["id", "setup", "--variant", "e"]).is_err());
+    assert!(try_parse_on_big_stack(["id", "setup", "--resume", "--abort"]).is_err());
+}
