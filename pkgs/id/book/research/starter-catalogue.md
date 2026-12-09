@@ -18,7 +18,7 @@ witness row it affects in its PR description.
 ## In tree
 
 Every row in this table was verified against `pkgs/id/apps/` on
-2026-12-03; connect-four, reversi, mancala, go, yacht and farkle were added with their apps on 2026-12-09.
+2026-12-03; connect-four, reversi, mancala, go, yacht, farkle and craps were added with their apps on 2026-12-09.
 
 | App            | Witness property                                                                                                              |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -32,6 +32,7 @@ Every row in this table was verified against `pkgs/id/apps/` on
 | go             | Turn-taking over shared state where captures flood-fill groups and legality depends on the previous board                     |
 | yacht          | Seeded randomness every peer reproduces: dice rolled from generator state kept in the snapshot                                |
 | farkle         | Seeded randomness with a choice: set scoring dice aside, then press your luck or bank the turn                                |
+| craps          | Seeded randomness across a multi-roll round: a point carried from roll to roll until it settles                               |
 | asteroids      | Real-time input at rendering rate                                                                                             |
 | space-invaders | Real-time input at rendering rate                                                                                             |
 | pacifism       | Real-time input at rendering rate                                                                                             |
