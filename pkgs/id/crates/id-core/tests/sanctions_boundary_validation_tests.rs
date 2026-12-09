@@ -6,9 +6,9 @@
     missing_debug_implementations
 )]
 
-use std::collections::BTreeSet;
 use id_core::boundary::EnforcementPoint;
 use id_core::sanctions::{SanctionsBoundary, SanctionsError};
+use std::collections::BTreeSet;
 
 #[test]
 fn sanctions_boundary_rejects_empty_required_fields() {
