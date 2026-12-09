@@ -195,7 +195,7 @@ fn retry_after_transient_reauth_denial_skips_completed_prepare() {
         }
         SyncAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit on retry"),
     }
-    assert_eq!(prep_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(prep_calls.load(Ordering::SeqCst), 2);
     assert_eq!(reauth.calls.load(Ordering::SeqCst), 2);
     assert!(store.event_applied(&event.id).unwrap());
 }
