@@ -94,8 +94,8 @@ struct OkPrep(HookId);
 impl PrepareHook for OkPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "ok" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept { annotations: vec![] })
+    fn prepare(&self, _input: &PrepareInput) -> PrepareDecision {
+        PrepareDecision::Proceed
     }
 }
 
@@ -103,8 +103,8 @@ struct VetoPrep(HookId);
 impl PrepareHook for VetoPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "veto" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Veto { reason: "policy".to_string() })
+    fn prepare(&self, _input: &PrepareInput) -> PrepareDecision {
+        PrepareDecision::Veto { reason: "policy".to_string() }
     }
 }
 
@@ -118,8 +118,8 @@ fn web_route_second_prepare_hook_veto_aborts_handler() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_prepare_hook(Arc::new(OkPrep(HookId::new("p1").unwrap())));
-    pipeline.add_prepare_hook(Arc::new(VetoPrep(HookId::new("p2").unwrap())));
+    pipeline.register_prepare(Arc::new(OkPrep(HookId::new("p1").unwrap())));
+    pipeline.register_prepare(Arc::new(VetoPrep(HookId::new("p2").unwrap())));
     let admission = WebRouteAdmission::new(pipeline);
     let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v2"));
 
