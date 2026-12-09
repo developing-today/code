@@ -94,7 +94,6 @@ impl Reauthorizer for FlexReauth {
     }
 }
 
-use id::admission::FileOperationLedger;
 
 #[test]
 fn file_operation_ledger_preserves_multi_tenant_commits_across_restart() {
