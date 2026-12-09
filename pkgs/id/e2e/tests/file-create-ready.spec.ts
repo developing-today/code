@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
-test("the Files create button waits for its handler on first load and stays usable after SPA return", async ({ page }) => {
+test("the Files create button waits for its handler on first load and stays usable after SPA return", async ({
+  page,
+}) => {
   // Defer one real registration request to widen the server-HTML interval,
   // then forward it untouched. The server supplies the actual identity.
   let releaseRegistration = () => {};
