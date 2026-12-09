@@ -107,9 +107,10 @@ impl Reauthorizer for AllowReauth {
 #[test]
 fn durable_sync_admission_replays_and_refuses_rebind_across_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let ev1 = signed_event(22, 0, None);
-    let ev2 = signed_event(22, 1, Some(ev1.hash));
+    let ev2 = signed_event(22, 1, Some(ev1.id));
     let env1 = carrier_domain(SYNC_DOMAIN, "alice", 11, TENANT_A, ev1.bytes.clone());
     let env2 = carrier_domain(SYNC_DOMAIN, "alice", 11, TENANT_A, ev2.bytes.clone());
 
@@ -124,7 +125,7 @@ fn durable_sync_admission_replays_and_refuses_rebind_across_restart() {
             .admit(&mut store, op("op-sync-dur"), &env1, &ctx("alice", TENANT_A), 0)
             .unwrap();
         match out {
-            SyncAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id,
+            SyncAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id(),
             SyncAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit"),
         }
     };
@@ -139,7 +140,7 @@ fn durable_sync_admission_replays_and_refuses_rebind_across_restart() {
         .admit(&mut store, op("op-sync-dur"), &env1, &ctx("alice", TENANT_A), 0)
         .unwrap();
     match replay {
-        SyncAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id, id1),
+        SyncAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id(), id1),
         SyncAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
     }
 
