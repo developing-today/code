@@ -176,8 +176,9 @@ libc = "0.2"
 # releases a 0.103-based build — mixing the two gossip versions leaves
 # DTT's AutoDiscoveryGossip trait unimplemented for our Gossip type.
 # 0.3.6 is the last release on iroh-gossip 0.101. Unpin once iroh-docs
-# moves past 0.101.
-distributed-topic-tracker = "=0.3.8"
+# moves past 0.101. (Dependabot bumped this pin to =0.3.8 in fbb0d4956
+# and broke id-cli compilation — #21435; restored to =0.3.6.)
+distributed-topic-tracker = "=0.3.6"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 futures-lite = "2"
 futures-util = { version = "0.3", features = ["sink"] }
