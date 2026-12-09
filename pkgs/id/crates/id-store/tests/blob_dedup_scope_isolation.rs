@@ -157,6 +157,6 @@ fn shared_buckets_fail_closed_without_a_tenant_key() {
         (DedupError::MissingScopeSecret, "missing_scope_secret"),
     ] {
         assert_eq!(err.class(), class);
-        assert!(!err.to_string().is_empty());
+        assert_ne!(err.to_string(), "");
     }
 }
