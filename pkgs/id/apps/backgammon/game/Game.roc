@@ -1,0 +1,784 @@
+import lib.RocJson
+
+# A two-player game of Backgammon with seeded dice.
+#
+# X moves its fifteen checkers from point 24 down towards point 1 and bears
+# them off past point 1; O moves the other way, from point 1 up to 24 and
+# off past 24. Each turn starts with a roll of two dice, and each die moves
+# one checker that many points; doubles give four moves. A checker cannot
+# land on a point held by two or more of the other side's checkers, and
+# landing on a lone one (a blot) hits it to the bar. A side with a checker
+# on the bar has to bring it back in first: X enters on points 25 minus the
+# die, O on the point of the die. Once all of a side's checkers are in its
+# home board (points 1-6 for X, 19-24 for O) it may bear off with the exact
+# die, or with a higher die when no checker sits further from home. When
+# no move is left the turn passes on its own, and the first side to bear
+# off all fifteen wins: a gammon if the other side has borne off none, a
+# backgammon if it also still has a checker on the bar or in the winner's
+# home board. The dice come from a xorshift generator seeded by the host,
+# so a game replays the same rolls on every peer. There is no doubling cube,
+# and a player is not made to use both dice when only one can be.
+#
+# Inputs: "roll", a move written as from/to ("24/18", "bar/22", "3/off"),
+# clicks (on [roll]; on a point or the bar to pick a checker, then on a
+# point or "off" to move it there), and "reset".
+
+Model : {
+    seed : U64,
+    rng : U64,
+    x : List(U64),
+    o : List(U64),
+    x_bar : U64,
+    o_bar : U64,
+    x_off : U64,
+    o_off : U64,
+    turn : Str,
+    phase : Str,
+    dice : List(U64),
+    winner : Str,
+    blocked : Str,
+    selected : U64,
+}
+
+## One move: `src` is a point (1-24) or 25 for the bar; `dst` is a point or
+## 0 for bearing off.
+Move : { src : U64, dst : U64 }
+
+Game := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+}
+
+## The bar, as a move's `from`.
+bar_code : U64
+bar_code = 25
+
+## Bearing off, as a move's `to`.
+off_code : U64
+off_code = 0
+
+## No such point.
+none_code : U64
+none_code = 99
+
+points_asc : List(U64)
+points_asc = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+
+points_desc : List(U64)
+points_desc = [24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
+
+faces : List(U64)
+faces = [1, 2, 3, 4, 5, 6]
+
+## X starts with two on 24, five on 13, three on 8 and five on 6; O mirrors
+## it on 1, 12, 17 and 19. Index 0 is unused.
+start_x : List(U64)
+start_x = [0, 0, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]
+
+start_o : List(U64)
+start_o = [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 5, 0, 3, 0, 0, 0, 0, 0]
+
+init : U64 -> Model
+init = |seed| {
+    rng = if seed == 0 { 2685821657736338717 } else { seed }
+    { seed: seed, rng: rng, x: start_x, o: start_o, x_bar: 0, o_bar: 0, x_off: 0, o_off: 0, turn: "X", phase: "roll", dice: [], winner: "", blocked: "", selected: 0 }
+}
+
+update : Model, U64, Str -> Model
+update = |model, _pid, ev| {
+    trimmed = trim_ascii(ev)
+    if trimmed == "reset" or trimmed == "RESET" {
+        init(model.seed)
+    } else if model.winner != "" {
+        model
+    } else if trimmed == "roll" or trimmed == "ROLL" {
+        if model.phase == "roll" { roll(model) } else { model }
+    } else if model.phase != "move" {
+        match RocJson.decode(trimmed) {
+            Ok(doc) => if click_target(doc) == "roll" { roll(model) } else { model }
+            Err(_) => model
+        }
+    } else {
+        match RocJson.decode(trimmed) {
+            Ok(doc) => click(model, click_target(doc))
+            Err(_) => typed_move(model, trimmed)
+        }
+    }
+}
+
+## Roll both dice; doubles give four moves. A roll with no legal move passes
+## the turn at once and is noted.
+roll : Model -> Model
+roll = |model| {
+    first = xorshift(model.rng)
+    second = xorshift(first)
+    a = 1 + first % 6
+    b = 1 + second % 6
+    dice = if a == b { [a, a, a, a] } else { [a, b] }
+    rolled = { ..model, rng: second, dice: dice, phase: "move", selected: 0 }
+    stuck = List.is_empty(legal(rolled))
+    note = if stuck { model.turn } else { "" }
+    settle({ ..rolled, blocked: note })
+}
+
+## A move typed as from/to; anything that is not a legal move is ignored.
+typed_move : Model, Str -> Model
+typed_move = |model, text| {
+    parts = Str.split_on(text, "/")
+    from_text = match List.get(parts, 0) {
+        Ok(t) => t
+        Err(_) => ""
+    }
+    to_text = match List.get(parts, 1) {
+        Ok(t) => t
+        Err(_) => ""
+    }
+    source = if from_text == "bar" { bar_code } else { point_of(from_text) }
+    target = if to_text == "off" { off_code } else { point_of(to_text) }
+    if List.len(parts) == 2 and is_legal(model, source, target) {
+        play(model, source, target)
+    } else {
+        model
+    }
+}
+
+## A point number 1-24 written in decimal; `none_code` otherwise.
+point_of : Str -> U64
+point_of = |text|
+    match U64.from_str(text) {
+        Ok(n) => if n >= 1 and n <= 24 { n } else { none_code }
+        Err(_) => none_code
+    }
+
+## A click on the board: with a checker picked, a point or "off" it can
+## legally go to moves it; otherwise a point or the bar with a legal move
+## picks that checker, and anything else drops the pick.
+click : Model, Str -> Model
+click = |model, target| {
+    source = source_of(target)
+    landing = landing_of(target)
+    if target == "" {
+        model
+    } else if model.selected != 0 and is_legal(model, model.selected, landing) {
+        play(model, model.selected, landing)
+    } else if List.any(legal(model), |m| m.src == source) {
+        { ..model, selected: source }
+    } else {
+        { ..model, selected: 0 }
+    }
+}
+
+source_of : Str -> U64
+source_of = |target| if target == "bar" { bar_code } else { point_of(target) }
+
+landing_of : Str -> U64
+landing_of = |target| if target == "off" { off_code } else { point_of(target) }
+
+is_legal : Model, U64, U64 -> Bool
+is_legal = |model, source, target| List.any(legal(model), |m| m.src == source and m.dst == target)
+
+## Play a legal move with the smallest die that makes it, hitting a blot,
+## then pass the turn when the dice are used up or nothing is left to play.
+play : Model, U64, U64 -> Model
+play = |model, source, target| {
+    used = match List.first(List.keep_if(faces, |d| List.any(model.dice, |e| e == d) and dest(model, model.turn, source, d) == target)) {
+        Ok(d) => d
+        Err(_) => 0
+    }
+    left = remove_one(model.dice, used)
+    mine = board(model, model.turn)
+    theirs = board(model, other(model.turn))
+    lifted = if source == bar_code { mine } else { set_at(mine, source, at(mine, source) - 1) }
+    landed = if target == off_code { lifted } else { set_at(lifted, target, at(lifted, target) + 1) }
+    hit = target != off_code and at(theirs, target) == 1
+    cleared = if hit { set_at(theirs, target, 0) } else { theirs }
+    from_bar = if source == bar_code { 1 } else { 0 }
+    borne = if target == off_code { 1 } else { 0 }
+    sent = if hit { 1 } else { 0 }
+    moved = if model.turn == "X" {
+        { ..model, x: landed, o: cleared, x_bar: model.x_bar - from_bar, o_bar: model.o_bar + sent, x_off: model.x_off + borne }
+    } else {
+        { ..model, o: landed, x: cleared, o_bar: model.o_bar - from_bar, x_bar: model.x_bar + sent, o_off: model.o_off + borne }
+    }
+    settle({ ..moved, dice: left, selected: 0 })
+}
+
+## The side to move wins on its fifteenth checker off; otherwise the turn
+## passes once the dice are used up or none of them can be played.
+settle : Model -> Model
+settle = |model|
+    if off_of(model, model.turn) == 15 {
+        { ..model, winner: model.turn, phase: "over", dice: [], selected: 0 }
+    } else if List.is_empty(model.dice) or List.is_empty(legal(model)) {
+        { ..model, dice: [], turn: other(model.turn), phase: "roll", selected: 0 }
+    } else {
+        model
+    }
+
+## Every legal move for the side to move: from the bar first, else from each
+## of its points (furthest from home first), once per distinct die.
+legal : Model -> List(Move)
+legal = |model| {
+    turn = model.turn
+    mine = board(model, turn)
+    theirs = board(model, other(turn))
+    distinct = List.fold(model.dice, [], |acc, d| if List.any(acc, |e| e == d) { acc } else { List.append(acc, d) })
+    order = if turn == "X" { points_desc } else { points_asc }
+    sources = if bar_of(model, turn) > 0 { [bar_code] } else { List.keep_if(order, |p| at(mine, p) > 0) }
+    List.fold(
+        sources,
+        [],
+        |acc, source|
+            List.fold(
+                distinct,
+                acc,
+                |inner, d| {
+                    target = dest(model, turn, source, d)
+                    open = target == off_code or at(theirs, target) < 2
+                    if target != none_code and open {
+                        List.append(inner, { src: source, dst: target })
+                    } else {
+                        inner
+                    }
+                },
+            ),
+    )
+}
+
+## Where die `d` takes a checker of `turn` from `source`: a point, `off_code`
+## to bear off, or `none_code`.
+dest : Model, Str, U64, U64 -> U64
+dest = |model, turn, source, d|
+    if source == bar_code {
+        if turn == "X" { 25 - d } else { d }
+    } else if turn == "X" {
+        if source > d {
+            source - d
+        } else if !all_home(model, turn) {
+            none_code
+        } else if d == source {
+            off_code
+        } else if List.all(points_asc, |p| p <= source or p > 6 or at(model.x, p) == 0) {
+            off_code
+        } else {
+            none_code
+        }
+    } else {
+        distance = 25 - source
+        if source + d <= 24 {
+            source + d
+        } else if !all_home(model, turn) {
+            none_code
+        } else if d == distance {
+            off_code
+        } else if List.all(points_asc, |p| p >= source or p < 19 or at(model.o, p) == 0) {
+            off_code
+        } else {
+            none_code
+        }
+    }
+
+## No checker on the bar or outside the home board.
+all_home : Model, Str -> Bool
+all_home = |model, turn|
+    if turn == "X" {
+        model.x_bar == 0 and List.all(points_asc, |p| p <= 6 or at(model.x, p) == 0)
+    } else {
+        model.o_bar == 0 and List.all(points_asc, |p| p >= 19 or at(model.o, p) == 0)
+    }
+
+board : Model, Str -> List(U64)
+board = |model, turn| if turn == "X" { model.x } else { model.o }
+
+bar_of : Model, Str -> U64
+bar_of = |model, turn| if turn == "X" { model.x_bar } else { model.o_bar }
+
+off_of : Model, Str -> U64
+off_of = |model, turn| if turn == "X" { model.x_off } else { model.o_off }
+
+other : Str -> Str
+other = |turn| if turn == "X" { "O" } else { "X" }
+
+at : List(U64), U64 -> U64
+at = |counts, index|
+    match List.get(counts, index) {
+        Ok(n) => n
+        Err(_) => 0
+    }
+
+set_at : List(U64), U64, U64 -> List(U64)
+set_at = |counts, index, value|
+    match List.set(counts, index, value) {
+        Ok(updated) => updated
+        Err(_) => counts
+    }
+
+## `dice` without its first `d`.
+remove_one : List(U64), U64 -> List(U64)
+remove_one = |dice, d| {
+    result = List.fold(
+        dice,
+        { kept: [], gone: Bool.False },
+        |acc, e|
+            if !acc.gone and e == d {
+                { kept: acc.kept, gone: Bool.True }
+            } else {
+                { kept: List.append(acc.kept, e), gone: acc.gone }
+            },
+    )
+    result.kept
+}
+
+## How the game ended for the winner: "single", "gammon" or "backgammon".
+win_kind : Model -> Str
+win_kind = |model| {
+    loser = other(model.winner)
+    home_held = if model.winner == "X" {
+        List.any(points_asc, |p| p <= 6 and at(model.o, p) > 0)
+    } else {
+        List.any(points_asc, |p| p >= 19 and at(model.x, p) > 0)
+    }
+    if model.winner == "" {
+        ""
+    } else if off_of(model, loser) > 0 {
+        "single"
+    } else if bar_of(model, loser) > 0 or home_held {
+        "backgammon"
+    } else {
+        "gammon"
+    }
+}
+
+move_text : Move -> Str
+move_text = |m| {
+    source = if m.src == bar_code { "bar" } else { m.src.to_str() }
+    target = if m.dst == off_code { "off" } else { m.dst.to_str() }
+    "${source}/${target}"
+}
+
+## One point's cell, four columns wide: "." when empty, else the side and
+## how many checkers it has there.
+cell : Model, U64 -> Str
+cell = |model, p| {
+    xs = at(model.x, p)
+    os = at(model.o, p)
+    text = if xs > 0 {
+        "X${xs.to_str()}"
+    } else if os > 0 {
+        "O${os.to_str()}"
+    } else {
+        "."
+    }
+    left_pad(text)
+}
+
+## `text` padded with spaces to four columns.
+left_pad : Str -> Str
+left_pad = |text| {
+    short = 4 - List.len(Str.to_utf8(text))
+    spaces = bytes_to_str(List.drop_last(four_spaces, 4 - short), "")
+    "${text}${spaces}"
+}
+
+four_spaces : List(U8)
+four_spaces = Str.to_utf8("    ")
+
+## The board as points 13-24 along the top and 12-1 along the bottom (four
+## columns a point), the bar and borne-off counts, the dice, the roll
+## button, whose turn it is, and the legal moves while there are dice.
+view : Model -> Str
+view = |model| {
+    top = List.fold(List.drop_first(points_asc, 12), "", |acc, p| "${acc}${left_pad(p.to_str())}")
+    upper = List.fold(List.drop_first(points_asc, 12), "", |acc, p| "${acc}${cell(model, p)}")
+    lower = List.fold(List.drop_first(points_desc, 12), "", |acc, p| "${acc}${cell(model, p)}")
+    bottom = List.fold(List.drop_first(points_desc, 12), "", |acc, p| "${acc}${left_pad(p.to_str())}")
+    counts = "bar X${model.x_bar.to_str()} O${model.o_bar.to_str()}  off X${model.x_off.to_str()} O${model.o_off.to_str()}"
+    dice = if List.is_empty(model.dice) {
+        "dice -"
+    } else {
+        rolled = Str.join_with(List.map(model.dice, |d| d.to_str()), " ")
+        "dice ${rolled}"
+    }
+    picked = if model.selected == bar_code {
+        " from bar"
+    } else if model.selected != 0 {
+        " from ${model.selected.to_str()}"
+    } else {
+        ""
+    }
+    status = if model.winner != "" {
+        "winner=${model.winner} ${win_kind(model)}"
+    } else if model.phase == "roll" {
+        "turn ${model.turn} next=roll"
+    } else {
+        "turn ${model.turn} next=move${picked}"
+    }
+    note = if model.blocked != "" { " (${model.blocked} could not move)" } else { "" }
+    moves = if model.phase == "move" {
+        shown = Str.join_with(List.map(legal(model), move_text), " ")
+        "\nmoves ${shown}"
+    } else {
+        ""
+    }
+    "${top}\n${upper}\n${lower}\n${bottom}\n${counts}\n${dice}\n[roll]\n${status}${note}${moves}"
+}
+
+## This program wants nothing from the host.
+wants : Model -> Str
+wants = |_model| "{}"
+
+## This program renders the same layout at any viewport.
+layout : Model, U64, U64 -> Str
+layout = |model, _width, _height| view(model)
+
+records : Model -> Str
+records = |model| {
+    outcome = if model.winner != "" { model.winner } else { "in_progress" }
+    how = win_kind(model)
+    summary = if model.winner != "" {
+        "${model.winner} wins (${how})"
+    } else {
+        "In progress (off X ${model.x_off.to_str()}, O ${model.o_off.to_str()})"
+    }
+    encode_or_crash(
+        RocJson.Object([
+            { key: "dice", value: RocJson.Array(List.map(model.dice, |d| RocJson.Number(d.to_str()))) },
+            { key: "turn", value: RocJson.String(model.turn) },
+            { key: "phase", value: RocJson.String(model.phase) },
+            { key: "moves", value: RocJson.Array(List.map(legal(model), |m| RocJson.String(move_text(m)))) },
+            { key: "bar", value: RocJson.Object([{ key: "X", value: RocJson.Number(model.x_bar.to_str()) }, { key: "O", value: RocJson.Number(model.o_bar.to_str()) }]) },
+            { key: "off", value: RocJson.Object([{ key: "X", value: RocJson.Number(model.x_off.to_str()) }, { key: "O", value: RocJson.Number(model.o_off.to_str()) }]) },
+            { key: "winner", value: RocJson.String(model.winner) },
+            { key: "win_kind", value: RocJson.String(how) },
+            {
+                key: "app_result",
+                value: RocJson.Object([
+                    { key: "app_id", value: RocJson.String("backgammon") },
+                    { key: "result_kind", value: RocJson.String("match") },
+                    { key: "players", value: RocJson.Array([RocJson.String("X"), RocJson.String("O")]) },
+                    { key: "outcome", value: RocJson.String(outcome) },
+                    { key: "summary", value: RocJson.String(summary) },
+                ]),
+            },
+        ]),
+    )
+}
+
+## A snapshot is fixed width: the side to move, the phase (r, m or o), who
+## could not move last (or -), how many dice are left and the dice (padded
+## with 0 to four), X's and then O's checkers on points 1-24 as two digits
+## each, the bars and the borne-off counts as two digits each, the picked
+## checker (00 for none, 25 for the bar), then the generator state and the
+## seed as twenty digits each.
+snapshot : Model -> Str
+snapshot = |model| {
+    phase = if model.phase == "move" {
+        "m"
+    } else if model.phase == "over" {
+        "o"
+    } else {
+        "r"
+    }
+    blocked = if model.blocked == "" { "-" } else { model.blocked }
+    dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
+    padding = bytes_to_str(List.drop_last(twenty_zeros, 16 + List.len(model.dice)), "")
+    xs = List.fold(points_asc, "", |acc, p| "${acc}${pad(at(model.x, p), 2)}")
+    os = List.fold(points_asc, "", |acc, p| "${acc}${pad(at(model.o, p), 2)}")
+    "${model.turn}${phase}${blocked}${List.len(model.dice).to_str()}${dice}${padding}${xs}${os}${pad(model.x_bar, 2)}${pad(model.o_bar, 2)}${pad(model.x_off, 2)}${pad(model.o_off, 2)}${pad(model.selected, 2)}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+}
+
+## A snapshot is only taken back if play could leave it: fifteen checkers a
+## side, no point shared, dice only while moving (and all alike past two),
+## a move left to play while moving, a pick only of a checker that can
+## move, and a winner only with all fifteen off. Anything else restores a
+## new game.
+restore : Str -> Model
+restore = |text| {
+    bytes = Str.to_utf8(text)
+    turn = byte_str(bytes, 0)
+    phase_code = byte_str(bytes, 1)
+    blocked_code = byte_str(bytes, 2)
+    count = digit_at(bytes, 3)
+    slots = List.map([4, 5, 6, 7], |i| digit_at(bytes, i))
+    taken = if count <= 4 { count } else { 4 }
+    shown = List.drop_last(slots, 4 - taken)
+    rest = List.drop_first(slots, taken)
+    xs = List.concat([0], List.map(points_asc, |p| number_at(bytes, 6 + 2 * p, 2)))
+    os = List.concat([0], List.map(points_asc, |p| number_at(bytes, 54 + 2 * p, 2)))
+    x_bar = number_at(bytes, 104, 2)
+    o_bar = number_at(bytes, 106, 2)
+    x_off = number_at(bytes, 108, 2)
+    o_off = number_at(bytes, 110, 2)
+    selected = number_at(bytes, 112, 2)
+    rng = number_at(bytes, 114, 20)
+    seed = number_at(bytes, 134, 20)
+    phase = if phase_code == "m" {
+        "move"
+    } else if phase_code == "o" {
+        "over"
+    } else if phase_code == "r" {
+        "roll"
+    } else {
+        ""
+    }
+    blocked = if blocked_code == "-" { "" } else { blocked_code }
+    candidate = { seed: seed, rng: rng, x: xs, o: os, x_bar: x_bar, o_bar: o_bar, x_off: x_off, o_off: o_off, turn: turn, phase: phase, dice: shown, winner: "", blocked: blocked, selected: selected }
+    digits_ok = List.all(List.drop_first(bytes, 4), |b| b >= 48 and b <= 57)
+    shape_ok = List.len(bytes) == 154 and (turn == "X" or turn == "O") and phase != "" and count <= 4 and digits_ok and rng != 0
+    dice_ok = List.all(shown, |d| d >= 1 and d <= 6) and List.all(rest, |d| d == 0)
+    lead = match List.first(shown) {
+        Ok(d) => d
+        Err(_) => 0
+    }
+    doubles_ok = count <= 2 or List.all(shown, |d| d == lead)
+    x_total = List.fold(xs, 0, |acc, n| acc + n) + x_bar + x_off
+    o_total = List.fold(os, 0, |acc, n| acc + n) + o_bar + o_off
+    apart = List.all(points_asc, |p| at(xs, p) == 0 or at(os, p) == 0)
+    counts_ok = x_total == 15 and o_total == 15 and apart
+    blocked_ok = if phase == "roll" {
+        blocked == "" or blocked == other(turn)
+    } else {
+        blocked == ""
+    }
+    phase_ok = if phase == "roll" {
+        count == 0 and selected == 0 and x_off < 15 and o_off < 15
+    } else if phase == "move" {
+        moves = legal(candidate)
+        pick_ok = selected == 0 or List.any(moves, |m| m.src == selected)
+        count >= 1 and doubles_ok and !List.is_empty(moves) and pick_ok and x_off < 15 and o_off < 15
+    } else {
+        count == 0 and selected == 0 and off_of(candidate, turn) == 15 and off_of(candidate, other(turn)) < 15
+    }
+    if !shape_ok or !dice_ok or !counts_ok or !blocked_ok or !phase_ok {
+        init(0)
+    } else {
+        winner = if phase == "over" { turn } else { "" }
+        { ..candidate, winner: winner }
+    }
+}
+
+# --- helpers ---------------------------------------------------------------
+
+encode_or_crash = |value| match RocJson.encode(value) {
+    Ok(text) => text
+    Err(_) => crash "backgammon attempted to encode an invalid or oversized JSON value"
+}
+
+bytes_to_str : List(U8), Str -> Str
+bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
+    Ok(text) => text
+    Err(_) => fallback
+}
+
+trim_ascii : Str -> Str
+trim_ascii = |text| {
+    bytes = Str.to_utf8(text)
+    trimmed = trim_end(trim_start(bytes))
+    bytes_to_str(trimmed, "")
+}
+
+trim_start : List(U8) -> List(U8)
+trim_start = |bytes| match List.first(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+trim_end : List(U8) -> List(U8)
+trim_end = |bytes| match List.last(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+field = |value, name|
+    match RocJson.get(value, name) {
+        Ok(found) => found
+        Err(_) => RocJson.Null
+    }
+
+string_field : RocJson, Str -> Str
+string_field = |value, name|
+    match RocJson.as_string(field(value, name)) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+
+bool_field : RocJson, Str -> Bool
+bool_field = |value, name|
+    match RocJson.as_bool(field(value, name)) {
+        Ok(b) => b
+        Err(_) => Bool.False
+    }
+
+## A non-negative integer field; 255 when absent or not a U64.
+u64_field : RocJson, Str -> U64
+u64_field = |value, name|
+    match RocJson.as_number(field(value, name)) {
+        Ok(text) =>
+            match U64.from_str(text) {
+                Ok(n) => n
+                Err(_) => 255
+            }
+
+        Err(_) => 255
+    }
+
+xorshift : U64 -> U64
+xorshift = |state| {
+    s = if state == 0 { 88172645463325252 } else { state }
+    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
+    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
+    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
+}
+
+byte_str : List(U8), U64 -> Str
+byte_str = |bytes, index|
+    match List.get(bytes, index) {
+        Ok(b) => bytes_to_str([b], "")
+        Err(_) => ""
+    }
+
+## What a primary click hits: "roll" on the button (row 6, columns 0-5),
+## "13" and so on for a point (rows 0-1 are points 13-24 and rows 2-3 are
+## points 12-1, four columns a point), "bar" or "off" on row 4, or "".
+## Only the click-classified primary `release` counts.
+click_target : RocJson -> Str
+click_target = |doc| {
+    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
+    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+    x = u64_field(doc, "x")
+    y = u64_field(doc, "y")
+    column = x / 4
+    upper = 13 + column
+    lower = if column < 12 { 12 - column } else { 0 }
+    if !is_click {
+        ""
+    } else if y <= 1 and column < 12 {
+        upper.to_str()
+    } else if (y == 2 or y == 3) and column < 12 {
+        lower.to_str()
+    } else if y == 4 and x <= 9 {
+        "bar"
+    } else if y == 4 and x >= 11 and x <= 30 {
+        "off"
+    } else if y == 6 and x <= 5 {
+        "roll"
+    } else {
+        ""
+    }
+}
+
+## A decimal digit at `index`; 99 when it is not a digit.
+digit_at : List(U8), U64 -> U64
+digit_at = |bytes, index|
+    match List.get(bytes, index) {
+        Ok(d) => if d >= 48 and d <= 57 { d.to_u64() - 48 } else { 99 }
+        Err(_) => 99
+    }
+
+twenty_zeros : List(U8)
+twenty_zeros = Str.to_utf8("00000000000000000000")
+
+## The `count`-digit number at `start`; 0 when any of it is not a digit.
+number_at : List(U8), U64, U64 -> U64
+number_at = |bytes, start, count| {
+    offsets = List.map_with_index(List.drop_last(twenty_zeros, 20 - count), |_z, i| i)
+    digits = List.map(offsets, |i| digit_at(bytes, start + i))
+    if List.all(digits, |d| d <= 9) {
+        List.fold(digits, 0, |acc, d| acc * 10 + d)
+    } else {
+        0
+    }
+}
+
+## `n` in decimal, padded with zeros to `count` digits.
+pad : U64, U64 -> Str
+pad = |n, count| {
+    text = n.to_str()
+    short = count - List.len(Str.to_utf8(text))
+    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
+    "${zeros}${text}"
+}
+
+# --- expects ---------------------------------------------------------------
+run : U64, List(Str) -> Model
+run = |seed, inputs| List.fold(inputs, init(seed), |m, ev| update(m, 1, ev))
+
+expect init(3).phase == "roll" and init(3).dice == [] and init(3).x_off == 0 and init(3).o_bar == 0
+expect view(init(3)) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  .   .   .   .   X2  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice -\n[roll]\nturn X next=roll"
+
+# A roll shows the dice and the legal moves; anything else is ignored.
+expect view(run(3, ["roll"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  .   .   .   .   X2  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice 4 1\n[roll]\nturn X next=move\nmoves 24/20 24/23 13/9 8/4 8/7 6/2 6/5"
+expect run(3, ["roll", "1/off"]) == run(3, ["roll"]) and run(3, ["roll", "bar/22"]) == run(3, ["roll"])
+expect run(3, ["roll", "roll"]) == run(3, ["roll"]) and run(3, ["roll", "24/"]) == run(3, ["roll"]) and run(3, ["roll", "25/20"]) == run(3, ["roll"])
+expect run(3, ["24/18"]) == init(3) and run(3, ["bar/22"]) == init(3)
+expect view(run(3, ["roll", "24/20"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX5  .   .   .   O3  .   O5  X1  .   .   .   X1  \nO5  .   .   .   X3  .   X5  .   .   .   .   O2  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O0\ndice 1\n[roll]\nturn X next=move\nmoves 24/23 8/7 6/5"
+
+# Seed 118 played by always taking the first legal move: a blot is hit to
+# the bar, which has to come back in before anything else moves.
+game : List(Str)
+game = ["roll", "24/23", "24/20", "roll", "1/4", "1/7", "roll", "23/22", "13/10", "roll", "4/10", "10/16", "12/18", "12/18", "roll", "bar/22", "22/20", "roll", "7/12", "12/17", "12/17", "12/17", "roll", "22/20", "20/16", "roll", "bar/1", "1/2", "2/3", "3/4", "roll", "16/15", "15/13", "roll", "4/9", "9/11", "roll", "20/16", "20/14", "roll", "11/14", "12/15", "14/17", "15/18", "roll", "bar/22", "16/13", "13/10", "13/10", "roll", "17/20", "17/21", "roll", "22/16", "16/11", "roll", "17/22", "17/23", "roll", "13/8", "13/7", "roll", "17/23", "17/18", "roll", "13/12", "13/12", "12/11", "12/11", "roll", "17/23", "18/19", "roll", "11/8", "11/10", "roll", "18/20", "18/23", "roll", "11/9", "10/9", "roll", "18/22", "19/21", "roll", "10/5", "10/4", "roll", "19/off", "19/off", "19/off", "19/off", "roll", "9/4", "9/4", "8/3", "8/3", "roll", "19/23", "20/23", "roll", "8/5", "8/4", "roll", "20/23", "21/off", "roll", "8/6", "7/1", "roll", "21/off", "22/off", "roll", "6/2", "6/1", "roll", "22/23", "23/off", "roll", "6/3", "6/4", "roll", "23/off", "23/off", "roll", "6/2", "6/1", "roll", "23/off", "23/24", "roll", "5/3", "5/1", "roll", "23/off", "23/off", "roll", "4/3", "4/3", "4/3", "4/3", "roll", "23/off", "24/off"]
+
+played : U64 -> Model
+played = |n| run(118, List.take_first(game, n))
+
+expect played(11).x_bar + played(11).o_bar == 1 and played(10).x_bar + played(10).o_bar == 0
+expect view(played(15)) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX4  .   .   O1  O3  O2  O5  X1  .   X1  .   .   \nO3  .   .   .   X3  O1  X5  .   .   .   .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X1 O0  off X0 O0\ndice 3 2\n[roll]\nturn X next=move\nmoves bar/22 bar/23"
+expect played(16).x_bar + played(16).o_bar == 0
+
+# A higher die bears off the furthest checker when none sits further out.
+expect view(played(105)) == "13  14  15  16  17  18  19  20  21  22  23  24  \n.   .   .   .   .   .   .   .   O2  O2  O7  .   \n.   .   .   .   X1  X1  X5  X2  X4  X2  .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O4\ndice 6\n[roll]\nturn O next=move\nmoves 21/off"
+expect snapshot(played(106)) == "Xr-0000000000204020501010000000000000000000000000000000000000000000000000000000000000000000000000102070000000005000773206528348832701700000000000000000118"
+
+# A roll with no legal move passes the turn and says so.
+expect view(run(81, ["roll", "24/18", "24/18", "13/7", "13/7", "roll", "1/5", "1/2", "roll", "18/15", "15/14", "roll", "2/3", "5/9", "roll", "18/15", "15/10", "roll", "3/4", "4/5", "9/10", "10/11", "roll"])) == "13  14  15  16  17  18  19  20  21  22  23  24  \nX3  X1  .   .   O3  .   O5  .   .   .   .   .   \nO5  O1  .   .   X3  X2  X5  O1  .   .   .   .   \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X1 O0  off X0 O0\ndice -\n[roll]\nturn O next=roll (X could not move)"
+
+# The whole game: O bears off all fifteen before X bears off any.
+whole : Model
+whole = run(118, game)
+
+expect whole.winner == "O" and whole.phase == "over" and whole.o_off == 15 and whole.x_off == 0
+expect view(whole) == "13  14  15  16  17  18  19  20  21  22  23  24  \n.   .   .   .   .   .   .   .   .   .   .   .   \n.   .   .   .   .   .   .   .   X1  X8  X2  X4  \n12  11  10  9   8   7   6   5   4   3   2   1   \nbar X0 O0  off X0 O15\ndice -\n[roll]\nwinner=O gammon"
+expect update(whole, 1, "roll") == whole and update(whole, 1, "reset") == init(118)
+expect Str.contains(records(whole), "\"summary\":\"O wins (gammon)\"") and Str.contains(records(whole), "\"outcome\":\"O\"")
+expect Str.contains(records(run(3, ["roll"])), "\"summary\":\"In progress (off X 0, O 0)\"")
+
+# Snapshots round-trip, and states play could not leave restore a new game.
+expect snapshot(run(3, ["roll"])) == "Xm-2410000000000000500030000000005000000000000000000000202000000000000000000000500000000030005000000000000000000000345897896187325561800000000000000000003"
+expect restore(snapshot(init(3))) == init(3) and restore(snapshot(run(3, ["roll"]))) == run(3, ["roll"])
+expect restore(snapshot(played(11))) == played(11) and restore(snapshot(played(15))) == played(15)
+expect restore(snapshot(run(81, ["roll", "24/18", "24/18", "13/7", "13/7", "roll", "1/5", "1/2", "roll", "18/15", "15/14", "roll", "2/3", "5/9", "roll", "18/15", "15/10", "roll", "3/4", "4/5", "9/10", "10/11", "roll"]))) == run(81, ["roll", "24/18", "24/18", "13/7", "13/7", "roll", "1/5", "1/2", "roll", "18/15", "15/14", "roll", "2/3", "5/9", "roll", "18/15", "15/10", "roll", "3/4", "4/5", "9/10", "10/11", "roll"])
+expect restore(snapshot(whole)) == whole
+expect restore("<<<malformed-not-json-snapshot>>>") == init(0)
+expect List.all(["Xz-2410000000000000500030000000005000000000000000000000202000000000000000000000500000000030005000000000000000000000345897896187325561800000000000000000003", "Zm-2410000000000000500030000000005000000000000000000000202000000000000000000000500000000030005000000000000000000000345897896187325561800000000000000000003", "XmX2410000000000000500030000000005000000000000000000000202000000000000000000000500000000030005000000000000000000000345897896187325561800000000000000000003", "Xm-0410000000000000500030000000005000000000000000000000202000000000000000000000500000000030005000000000000000000000345897896187325561800000000000000000003", "Xm-2417000000000000500030000000005000000000000000000000202000000000000000000000500000000030005000000000000000000000345897896187325561800000000000000000003", "Xm-2410001000000000500030000000005000000000000000000000202000000000000000000000500000000030005000000000000000000000345897896187325561800000000000000000003", "Xm-2410001000000000400030000000005000000000000000000000202000000000000000000000500000000030005000000000000000000000345897896187325561800000000000000000003", "Xm-2410000000000000500030000000005000000000000000000000202000000000000000000000500000000030005000000000000000000010345897896187325561800000000000000000003", "Xo-0000000000000000500030000000005000000000000000000000202000000000000000000000500000000030005000000000000000000000000000000000000000500000000000000000005", "Xr-2340000000000000500030000000005000000000000000000000202000000000000000000000500000000030005000000000000000000000000000000000000000500000000000000000005"], |text| restore(text) == init(0))
+
+## Pointer clicks: [roll] rolls; a point picks a checker and a second click
+## moves it; a point with no move drops the pick.
+click_release = |x, y| "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":100,\"is_click\":true,\"pointer_id\":0,\"type\":\"pointer\",\"x\":${x},\"y\":${y}}"
+press_at = "{\"environment\":\"android\",\"event\":\"press\",\"pointer_id\":0,\"type\":\"pointer\",\"x\":2,\"y\":6}"
+
+expect update(init(3), 1, click_release("2", "6")) == run(3, ["roll"]) and update(init(3), 1, press_at) == init(3)
+expect update(run(3, ["roll"]), 1, click_release("45", "1")).selected == 24
+expect Str.contains(view(update(run(3, ["roll"]), 1, click_release("45", "1"))), "next=move from 24")
+expect List.fold([click_release("45", "1"), click_release("29", "1")], run(3, ["roll"]), |m, ev| update(m, 1, ev)) == run(3, ["roll", "24/20"])
+expect List.fold([click_release("45", "1"), click_release("41", "2")], run(3, ["roll"]), |m, ev| update(m, 1, ev)) == run(3, ["roll"])
+expect restore(snapshot(update(run(3, ["roll"]), 1, click_release("45", "1")))) == update(run(3, ["roll"]), 1, click_release("45", "1"))
+expect List.fold([click_release("2", "4"), click_release("37", "1")], played(15), |m, ev| update(m, 1, ev)) == played(16)
+
+# Resume from a mid-game checkpoint: the rest of the game rolls the same
+# dice as the game played straight through.
+expect {
+    restored = restore(snapshot(played(70)))
+    finished = List.fold(List.drop_first(game, 70), restored, |m, ev| update(m, 1, ev))
+    restored == played(70) and finished == whole and records(finished) == records(whole)
+}
