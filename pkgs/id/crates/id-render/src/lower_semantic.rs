@@ -1244,9 +1244,15 @@ mod tests {
             wasm_embed_script: None,
         };
         let html = lower_semantic_html(&doc, &opts);
-        assert!(html.contains("<form method=\"post\" action=\"/native/sheets\" data-action=\"set_cell\">"));
+        assert!(
+            html.contains(
+                "<form method=\"post\" action=\"/native/sheets\" data-action=\"set_cell\">"
+            )
+        );
         assert!(html.contains("<label for=\"id-field-cell\">Cell: </label><input id=\"id-field-cell\" type=\"text\" name=\"cell\" value=\"\" aria-label=\"Cell\">"));
-        assert!(html.contains("<button type=\"submit\" name=\"action\" value=\"next\">Next</button>"));
+        assert!(
+            html.contains("<button type=\"submit\" name=\"action\" value=\"next\">Next</button>")
+        );
         assert!(!html.contains("<input type=\"hidden\""));
         assert!(!html.contains("<roc-wasm-app"));
         assert!(!html.contains(".wasm"));
