@@ -62,6 +62,33 @@ describe("fetchOpenCodeProviderQuota", () => {
     expect(result).toBeNull();
   });
 
+  test("accepts the deployed schema's nullable error field", async () => {
+    // Oracle: GET /openapi.json declares `error: string | null` for the
+    // provider quota payload; a null error is a valid quota answer, not a
+    // malformed response, so the gatherer must adopt it instead of falling
+    // back to the managed-store read.
+    const answer = {
+      data: {
+        providerId: "opendesign",
+        providerName: "Open Design",
+        ok: true,
+        configured: true,
+        usage: { windows: {} },
+        fetchedAt: 1,
+        error: null,
+      },
+    };
+    const result = await fetchOpenCodeProviderQuota({
+      baseUrl: "http://127.0.0.1:13420",
+      auth: { username: "opencode", password: "fixture-password" },
+      providerId: "opendesign",
+      fetchImpl: (async () => Response.json(answer)) as unknown as typeof fetch,
+    });
+    const { error: _error, ...expected } = answer.data;
+    expect(result).toEqual(expected);
+    expect(result?.error).toBeUndefined();
+  });
+
   test("rejects malformed or mismatched provider responses", async () => {
     const result = await fetchOpenCodeProviderQuota({
       baseUrl: "http://127.0.0.1:13420",
