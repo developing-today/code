@@ -453,9 +453,9 @@ mod tests {
         let received: WireLease = serde_json::from_str(&json).unwrap();
         let held = received.anchor(5, 200);
         assert_eq!(held.deadline_ms, 5 + 10_000 - 200);
-        assert!(held.is_live(9_799));
-        assert!(!held.is_live(9_800));
-        assert_eq!(held.remaining_ms(9_000), 800);
+        assert!(held.is_live(9_804));
+        assert!(!held.is_live(9_805));
+        assert_eq!(held.remaining_ms(9_000), 805);
         assert_eq!(held.remaining_ms(20_000), 0);
         // A margin longer than the lease leaves nothing, not an underflow.
         let lease = table
