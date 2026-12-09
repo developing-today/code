@@ -108,10 +108,10 @@ export const loadSpendCards = async (): Promise<SpendCardsView | null> => {
  * engine — built only when the operator opts in via
  * PM_COST_ANOMALY_ENABLED (cost-anomaly-activation.ts); undefined =
  * the detector stays dormant. It reads the same rollup store as the
- * spend cards, and the busiest-root and source-total seams read the
- * censuses spend ingestion records each tick (costAnomalyCensus).
- * Closure counts and charge activity are not supplied yet, so those
- * classes stay suppressed — never fabricated (see COST-ANOMALY.md). */
+ * spend cards, and the busiest-root, source-total and closure-count
+ * seams read the censuses spend ingestion records each tick
+ * (costAnomalyCensus). Charge activity is not supplied yet, so that
+ * class stays suppressed — never fabricated (see COST-ANOMALY.md). */
 export const costAnomalyCensus = new CostAnomalyCensusStore();
 export const costAnomalyEvidence = productionCostAnomalyEvidence(process.env, {
   readRollups: () => spendRollupStore.readAll(),
