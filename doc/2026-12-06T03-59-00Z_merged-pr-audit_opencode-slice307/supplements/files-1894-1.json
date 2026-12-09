@@ -1,0 +1,26 @@
+[
+  {
+    "sha": "0996313a370d94d3a6f4a13da32d0afe1905c444",
+    "filename": "packages/ai/src/providers/muse-direct-auth.ts",
+    "status": "modified",
+    "additions": 8,
+    "deletions": 1,
+    "changes": 9,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/dafae6dac6a16e5066ae7d2c5b46948afc01f6c5/packages%2Fai%2Fsrc%2Fproviders%2Fmuse-direct-auth.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/dafae6dac6a16e5066ae7d2c5b46948afc01f6c5/packages%2Fai%2Fsrc%2Fproviders%2Fmuse-direct-auth.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fproviders%2Fmuse-direct-auth.ts?ref=dafae6dac6a16e5066ae7d2c5b46948afc01f6c5",
+    "patch": "@@ -37,6 +37,7 @@\n // hold).\n import { Effect } from \"effect\"\n import { Headers } from \"effect/http\"\n+import { readBoundedResponseText } from \"@opencode/util/http-body\"\n import { AIError, AuthenticationError } from \"../schema/index.js\"\n import { Auth } from \"../route/auth.js\"\n \n@@ -47,6 +48,8 @@ export const KEY_EXCHANGE_PATH = \"/muse-code/key\"\n export const MINTED_KEY_TTL_MS = 10 * 60 * 1000\n /** Deadline for the key exchange; the endpoint returns a small JSON struct. */\n export const KEY_EXCHANGE_TIMEOUT_MS = 15_000\n+/** Byte cap for the key-exchange response body; the claude-code exchange's cap (#1862). */\n+export const KEY_EXCHANGE_RESPONSE_MAX_BYTES = 1024 * 1024\n \n export const NOT_SIGNED_IN_MESSAGE =\n   \"Muse account credential unavailable: no usable providers.meta credential in the Muse auth file \" +\n@@ -148,7 +151,11 @@ export const exchangeMintedKey = async (accountToken: string, sources: Credentia\n     body: JSON.stringify({ onboard: false }),\n     signal: AbortSignal.timeout(sources.exchangeTimeoutMs ?? KEY_EXCHANGE_TIMEOUT_MS),\n   })\n-  const text = await response.text()\n+  const text = await readBoundedResponseText(\n+    response,\n+    KEY_EXCHANGE_RESPONSE_MAX_BYTES,\n+    () => new Error(`Muse key exchange response exceeded ${KEY_EXCHANGE_RESPONSE_MAX_BYTES} bytes`),\n+  )\n   if (!response.ok) throw new Error(`Muse key exchange failed: HTTP ${response.status}: ${text.slice(0, 200)}`)\n   let body: unknown\n   try {"
+  },
+  {
+    "sha": "c687dde2f193c6d56ee1e1b9e78225b151341b09",
+    "filename": "packages/ai/test/provider/muse-direct.test.ts",
+    "status": "modified",
+    "additions": 35,
+    "deletions": 0,
+    "changes": 35,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/dafae6dac6a16e5066ae7d2c5b46948afc01f6c5/packages%2Fai%2Ftest%2Fprovider%2Fmuse-direct.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/dafae6dac6a16e5066ae7d2c5b46948afc01f6c5/packages%2Fai%2Ftest%2Fprovider%2Fmuse-direct.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fprovider%2Fmuse-direct.test.ts?ref=dafae6dac6a16e5066ae7d2c5b46948afc01f6c5",
+    "patch": "@@ -294,6 +294,41 @@ it.effect(\"subscription and payment exchange states are hard errors with no infe\n   }),\n )\n \n+it.effect(\"an over-cap key-exchange response is rejected instead of buffered whole (#1893)\", () =>\n+  Effect.gen(function* () {\n+    const handler = (calls: Array<Call>) => (input: HandlerInput) =>\n+      observe(calls, input).pipe(Effect.map(() => input.respond(textStream(\"unreachable\"))))\n+\n+    // Oversized SUCCESS body: valid JSON with a minted key, padded past the 1 MiB cap.\n+    MuseDirectAuth.invalidate()\n+    const bigOk = fakeExchange(() => ({ api_key: MINTED_KEY, pad: \"x\".repeat(2_000_000) }))\n+    const directOk = MuseDirect.configure({\n+      baseURL: \"https://meta.test/v1\",\n+      sources: { readFile: () => accountFile, fetchFn: bigOk.fetchFn },\n+    })\n+    const okCalls: Array<Call> = []\n+    const okError = yield* generate(directOk.model(\"muse-spark-1.3-contributor\"), { prompt: \"Hello\" }, handler(okCalls)).pipe(\n+      Effect.flip,\n+    )\n+    expect(String(okError)).toContain(\"exceeded\")\n+    expect(okCalls).toHaveLength(0)\n+\n+    // Oversized ERROR body: the bounded read rejects it before the HTTP-error slice.\n+    MuseDirectAuth.invalidate()\n+    const bigErrFetch = (async () => new Response(\"E\".repeat(2_000_000), { status: 500 })) as typeof fetch\n+    const directErr = MuseDirect.configure({\n+      baseURL: \"https://meta.test/v1\",\n+      sources: { readFile: () => accountFile, fetchFn: bigErrFetch },\n+    })\n+    const errCalls: Array<Call> = []\n+    const errError = yield* generate(directErr.model(\"muse-spark-1.3-contributor\"), { prompt: \"Hello\" }, handler(errCalls)).pipe(\n+      Effect.flip,\n+    )\n+    expect(String(errError)).toContain(\"exceeded\")\n+    expect(errCalls).toHaveLength(0)\n+  }),\n+)\n+\n it.effect(\"an api_key-only auth file is used directly, with no exchange\", () =>\n   Effect.gen(function* () {\n     MuseDirectAuth.invalidate()"
+  }
+]
