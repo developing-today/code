@@ -125,7 +125,8 @@ impl Reauthorizer for ToggleReauth {
 
 #[test]
 fn policy_revocation_blocks_sync_ingest_until_restored() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let reauth = ToggleReauth::new();
     let pipeline = AdmissionPipeline::new(
         gate_sync(),
