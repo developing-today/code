@@ -18,7 +18,7 @@ witness row it affects in its PR description.
 ## In tree
 
 Every row in this table was verified against `pkgs/id/apps/` on
-2026-12-03.
+2026-12-03; connect-four was added with its app on 2026-12-09.
 
 | App            | Witness property                                                                                                              |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -26,6 +26,7 @@ Every row in this table was verified against `pkgs/id/apps/` on
 | chess          | Turn-taking over shared state                                                                                                 |
 | checkers       | Turn-taking over shared state                                                                                                 |
 | tic-tac-toe    | Turn-taking over shared state (smallest complete proof)                                                                       |
+| connect-four   | Turn-taking over shared state with a gravity rule every peer applies                                                          |
 | asteroids      | Real-time input at rendering rate                                                                                             |
 | space-invaders | Real-time input at rendering rate                                                                                             |
 | pacifism       | Real-time input at rendering rate                                                                                             |
