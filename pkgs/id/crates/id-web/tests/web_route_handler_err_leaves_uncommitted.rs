@@ -107,5 +107,5 @@ fn web_route_handler_err_leaves_operation_id_retryable() {
     let ok = admission
         .admit_route(op("web-herr-1"), &env, &ctx("alice", TENANT_A), |_| Ok("ok"))
         .unwrap();
-    assert!(matches!(ok, WebRouteAdmissionOutcome::Committed { value: "ok", .. }));
+    assert!(matches!(ok, WebRouteAdmissionOutcome::Committed { result: "ok", .. }));
 }
