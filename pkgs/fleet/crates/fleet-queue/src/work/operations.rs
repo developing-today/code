@@ -538,7 +538,10 @@ mod tests {
         );
         assert_eq!(ledger, before);
         assert!(ledger.receipt(fresh_key).is_none());
-        assert_eq!(AuthorizationError::UndigestedArguments.code(), "invalid_schema");
+        assert_eq!(
+            AuthorizationError::UndigestedArguments.code(),
+            "invalid_schema"
+        );
 
         // The argument-free redelivery still replays the receipt.
         let again = ledger
