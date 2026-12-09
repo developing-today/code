@@ -25,6 +25,8 @@ pub(super) async fn lock(args: WorldLockArgs) -> Result<()> {
         action,
         verb,
         file,
+        subject,
+        scopes,
         admin_token,
         world,
         addrs,
@@ -73,6 +75,17 @@ pub(super) async fn lock(args: WorldLockArgs) -> Result<()> {
                     "{verb}: {}",
                     if cleared? { "cleared" } else { "had no lock" }
                 );
+                Ok(())
+            }
+            "test" => {
+                let verb = verb.as_deref().context("test needs a verb")?;
+                let subject = subject.as_deref().context("test needs --subject")?;
+                let scopes = (!scopes.is_empty()).then_some(scopes.as_slice());
+                let answer = client
+                    .test_world_lock(&admin_token, verb, subject, scopes)
+                    .await;
+                client.close();
+                println!("{}", serde_json::to_string(&answer?)?);
                 Ok(())
             }
             _ => {

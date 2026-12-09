@@ -275,16 +275,31 @@ impl WorldCore {
         participant_id: u64,
         scopes: WorldScopes,
     ) -> AdmissionFacts {
-        let mut facts = AdmissionFacts {
-            scopes: Some(scopes),
-            ..AdmissionFacts::default()
-        };
-        let Some(subject) = self
+        match self
             .capabilities
             .get(&participant_id)
             .and_then(|record| record.subject.as_deref())
-        else {
-            return facts;
+        {
+            Some(subject) => self.account_facts(subject, Some(scopes)),
+            None => AdmissionFacts {
+                scopes: Some(scopes),
+                ..AdmissionFacts::default()
+            },
+        }
+    }
+
+    /// The facts the world holds about the account `subject`, as
+    /// [`Self::admission_facts`] builds them for a capability on it.
+    /// `scopes` stands in for a presented chain's scopes; `None` fails
+    /// every `scope` atom.
+    pub(crate) fn account_facts(
+        &self,
+        subject: &str,
+        scopes: Option<WorldScopes>,
+    ) -> AdmissionFacts {
+        let mut facts = AdmissionFacts {
+            scopes,
+            ..AdmissionFacts::default()
         };
         let directory = self.directory();
         if let Some(account) = directory.account(subject) {
@@ -302,6 +317,33 @@ impl WorldCore {
         }
         facts.tags = self.tags_of(subject);
         facts
+    }
+
+    /// Dry-run the world's `verb` lock against the account `subject`
+    /// (#21488 slice 4b): what the lock alone would decide, without the
+    /// scope check that runs before it in `authorize`. A verb with no
+    /// lock admits.
+    #[must_use]
+    pub(crate) fn test_admission_lock(
+        &self,
+        subject: &str,
+        verb: Verb,
+        scopes: Option<WorldScopes>,
+    ) -> LockTest {
+        let Some(stored) = self.admission_locks.get(&verb) else {
+            return LockTest {
+                locked: false,
+                admitted: true,
+                deciding: None,
+            };
+        };
+        let facts = self.account_facts(subject, scopes);
+        let decision = evaluate(&stored.lock, &facts, &WorldLocks(&self.admission_locks));
+        LockTest {
+            locked: true,
+            admitted: decision.admitted,
+            deciding: decision.deciding,
+        }
     }
 
     /// Ask the world's locks whether `participant_id` may use `required`:
