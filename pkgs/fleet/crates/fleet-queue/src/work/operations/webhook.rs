@@ -103,7 +103,8 @@ pub enum WebhookOutcome {
     /// An argument-free verb, accepted (or replayed) by the key-only ledger.
     KeyOnly(AcceptOutcome),
     /// `/fleet priority`, accepted or replayed by the scoped ledger.
-    Operation(Acceptance),
+    /// Boxed: a scoped receipt is several times larger than a key-only one.
+    Operation(Box<Acceptance>),
 }
 
 /// The commenter as a scoped-ledger principal: the DSP-01 grants that
@@ -253,7 +254,7 @@ impl WebhookLedgers {
                 source: KeySource::WebhookForwarder,
                 now,
             })
-            .map(WebhookOutcome::Operation)
+            .map(|acceptance| WebhookOutcome::Operation(Box::new(acceptance)))
             .map_err(WebhookAcceptError::Ledger)
     }
 }
@@ -351,11 +352,18 @@ mod tests {
         }
     }
 
+    fn scoped(outcome: Result<WebhookOutcome, WebhookAcceptError>) -> Acceptance {
+        match outcome {
+            Ok(WebhookOutcome::Operation(acceptance)) => *acceptance,
+            other => panic!("expected a scoped outcome, got {other:?}"),
+        }
+    }
+
     fn first(
         outcome: Result<WebhookOutcome, WebhookAcceptError>,
     ) -> super::super::idempotency::StoredReceipt {
-        match outcome {
-            Ok(WebhookOutcome::Operation(Acceptance::Accepted { receipt })) => receipt,
+        match scoped(outcome) {
+            Acceptance::Accepted { receipt } => receipt,
             other => panic!("expected a first scoped acceptance, got {other:?}"),
         }
     }
@@ -419,16 +427,16 @@ mod tests {
         assert_eq!(receipt.identity.scope.authority_id, "fleet-local");
 
         // GitHub redelivers the same GUID: a plain replay.
-        match ledgers.accept(
+        match scoped(ledgers.accept(
             &policy(),
             &priority("dezren39", 92001, "d-1", "high"),
             &routed(),
             NOW,
-        ) {
-            Ok(WebhookOutcome::Operation(Acceptance::Replayed {
+        )) {
+            Acceptance::Replayed {
                 receipt: again,
                 warnings,
-            })) => {
+            } => {
                 assert_eq!(again.identity.to_bytes(), receipt.identity.to_bytes());
                 assert!(warnings.is_empty());
             }
@@ -436,16 +444,16 @@ mod tests {
         }
 
         // A new delivery of the same comment: the stored id comes back.
-        match ledgers.accept(
+        match scoped(ledgers.accept(
             &policy(),
             &priority("dezren39", 92001, "d-2", "high"),
             &routed(),
             NOW,
-        ) {
-            Ok(WebhookOutcome::Operation(Acceptance::Replayed {
+        )) {
+            Acceptance::Replayed {
                 receipt: again,
                 warnings,
-            })) => {
+            } => {
                 assert_eq!(again.identity.operation_id, "ghop:v1:d-1");
                 assert_eq!(warnings, vec![WARNING_OPERATION_ID_SUPERSEDED.to_string()]);
             }

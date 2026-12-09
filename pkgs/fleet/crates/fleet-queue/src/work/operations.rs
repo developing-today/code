@@ -14,8 +14,8 @@
 //!   run them on. Any mismatch refuses with a distinct reason and
 //!   records nothing — a refusal is never a partial acceptance.
 //! * **Durable idempotency, keyed semantically.** Acceptance is
-//!   keyed by the command's idempotency key (repo + issue + comment
-//!   + verb, minted by the forwarding projector). The GitHub
+//!   keyed by the command's idempotency key (repo, issue, comment
+//!   and verb, minted by the forwarding projector). The GitHub
 //!   delivery GUID rides along as provenance only: two deliveries
 //!   of the same command — including a redelivery after the
 //!   projector already applied the projection — produce exactly one
