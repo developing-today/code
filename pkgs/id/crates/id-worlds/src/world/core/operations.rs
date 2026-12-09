@@ -2075,17 +2075,19 @@ impl WorldCore {
         // `effective_scopes_seeded` only removes bits, so a required
         // authority bit survives only when every record in the chain
         // actually carries it.
-        if !(!record.revoked
-            && self
-                .effective_scopes_seeded(participant_id, WorldScopes::all_recognized())
-                .is_some_and(|scopes| scopes.contains(required)))
-        {
+        let scopes = self
+            .effective_scopes_seeded(participant_id, WorldScopes::all_recognized())
+            .filter(|scopes| !record.revoked && scopes.contains(required));
+        let Some(scopes) = scopes else {
             return Err(CapabilityDenied::new(
                 "invalid, revoked, or insufficient world capability",
             )
             .into());
-        }
+        };
         self.ensure_not_expired(participant_id)?;
+        // The admission locks run after the scope check and only narrow it
+        // (#21488, design §4.1).
+        self.check_admission_locks(participant_id, required, scopes)?;
         Ok(participant_id)
     }
 
