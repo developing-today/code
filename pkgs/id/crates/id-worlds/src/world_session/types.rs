@@ -447,6 +447,19 @@ pub(crate) enum ClientFrame {
         admin_token: Option<String>,
         signed: Option<Signed>,
     },
+    /// Admin, or a signed `GET /world/<name>/locks/<verb>/test/<subject>`
+    /// from a holder of `SEE_LOCKS`: dry-run the world's lock for one verb
+    /// against an account (#21488 slice 4b). `scopes` stands in for a
+    /// presented chain's scopes, for `scope` atoms; the signed body is the
+    /// scope names as a compact JSON array, or empty when none are given.
+    TestWorldLock {
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        #[serde(default)]
+        scopes: Option<Vec<String>>,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
     /// Admin, or a signed `PUT /world/<name>/tags/<subject>/<tag>` from a
     /// holder of `TAG` (`MUTE` for the `muted` tag): put a tag on an
     /// account.
@@ -944,6 +957,16 @@ pub(crate) enum ServerFrame<'a> {
     WorldLocks {
         world: &'a str,
         locks: Vec<super::admission::WorldLockEntry>,
+    },
+    /// A lock dry run (#21488 slice 4b): whether the verb has a lock,
+    /// whether it admits the account, and the atom that decided it.
+    WorldLockTest {
+        world: &'a str,
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        locked: bool,
+        admitted: bool,
+        deciding: Option<id_caps::admission_lock::LockExpr>,
     },
     /// A tag change: whether the account now carries the tag, and whether
     /// this frame changed it.

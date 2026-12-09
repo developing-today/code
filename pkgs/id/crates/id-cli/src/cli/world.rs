@@ -834,16 +834,29 @@ pub struct WorldIsolationArgs {
 pub struct WorldLockArgs {
     /// The host's node ID (64 hex characters).
     pub node: String,
-    /// `set` the locks in `--file`, `show` the world's locks, or `clear`
-    /// one verb's lock.
-    #[arg(value_parser = ["set", "show", "clear"])]
+    /// `set` the locks in `--file`, `show` the world's locks, `clear`
+    /// one verb's lock, or `test` one verb's lock against `--subject`
+    /// without changing anything.
+    #[arg(value_parser = ["set", "show", "clear", "test"])]
     pub action: String,
-    /// The verb to clear: `enter`, `use`, `speak`, `build` or `delegate`.
-    #[arg(value_parser = ["enter", "use", "speak", "build", "delegate"], required_if_eq("action", "clear"))]
+    /// The verb to clear or test: `enter`, `use`, `speak`, `build` or
+    /// `delegate`.
+    #[arg(
+        value_parser = ["enter", "use", "speak", "build", "delegate"],
+        required_if_eq_any([("action", "clear"), ("action", "test")])
+    )]
     pub verb: Option<String>,
     /// A lock document of `[lock.<verb>]` tables to set, one lock per verb.
     #[arg(long, required_if_eq("action", "set"))]
     pub file: Option<PathBuf>,
+    /// For `test`: the account to test the lock against, by its
+    /// directory id.
+    #[arg(long, required_if_eq("action", "test"))]
+    pub subject: Option<String>,
+    /// For `test`: a scope the account's capability would carry, for
+    /// `scope` atoms (repeatable). With none, a `scope` atom fails.
+    #[arg(long = "scope")]
+    pub scopes: Vec<String>,
     /// Admin secret configured with `serve --world-admin-token`.
     #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
     pub admin_token: String,

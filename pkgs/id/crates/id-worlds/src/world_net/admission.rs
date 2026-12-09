@@ -105,6 +105,42 @@ impl WorldClient {
         }
     }
 
+    /// Dry-run the world's `verb` lock against the account `subject`
+    /// (#21488 slice 4b). `scopes` stands in for a presented capability's
+    /// scopes, for `scope` atoms. Returns the host's
+    /// `{verb, subject, locked, admitted, deciding}` answer.
+    ///
+    /// # Errors
+    ///
+    /// Fails with the host's message if the token is refused, the account
+    /// is unknown or a scope name is unknown.
+    pub async fn test_world_lock(
+        &mut self,
+        admin_token: &str,
+        verb: &str,
+        subject: &str,
+        scopes: Option<&[String]>,
+    ) -> Result<serde_json::Value> {
+        let mut reply = self
+            .admission_request(
+                serde_json::json!({
+                    "type": "test_world_lock",
+                    "admin_token": admin_token,
+                    "verb": verb,
+                    "subject": subject,
+                    "scopes": scopes,
+                }),
+                "world_lock_test",
+                "host refused the lock test",
+            )
+            .await?;
+        if let Some(fields) = reply.as_object_mut() {
+            fields.remove("type");
+            fields.remove("world");
+        }
+        Ok(reply)
+    }
+
     /// Put `tag` on the account `subject`, or take it off when `add` is
     /// `false`. Returns whether this call changed the account's tags.
     ///

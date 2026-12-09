@@ -766,6 +766,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
         | ClientFrame::SetWorldLock { .. }
         | ClientFrame::ClearWorldLock { .. }
         | ClientFrame::GetWorldLocks { .. }
+        | ClientFrame::TestWorldLock { .. }
         | ClientFrame::AddTag { .. }
         | ClientFrame::RemoveTag { .. }
         | ClientFrame::Chat { .. }
