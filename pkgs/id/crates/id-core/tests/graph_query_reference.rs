@@ -265,30 +265,55 @@ fn ref_key_order(tuples: &mut [(Vec<usize>, Vec<(String, Term)>)], readable: &[S
     });
 }
 
-/// Steps the page starting at row `offset` takes: every candidate of
-/// every pattern but the last, then the last pattern's candidates, in
-/// row order, until it holds `offset + limit + 1` rows or runs out.
+/// Steps the page after row `after` takes (the first page when `None`;
+/// a row is its tuple of indexes into `readable`, which is sorted by
+/// key, so index order is key order). Every pattern but the last reads
+/// every candidate of every consistent prefix at or after `after`'s
+/// prefix, except that a prefix equal to `after`'s skips, for free, the
+/// candidates below `after`'s assertion for that pattern. The last
+/// pattern does the same, skipping `after`'s own assertion too, in row
+/// order, until it holds `limit + 1` rows or runs out.
 fn ref_page_steps(
     patterns: &[TriplePattern],
     readable: &[StoredAssertion],
-    offset: u64,
+    after: Option<&[usize]>,
     limit: u32,
 ) -> u64 {
+    let keep = |chosen: &[usize]| after.is_none_or(|row| chosen >= &row[..chosen.len()]);
+    let tight = |chosen: &[usize]| after.is_some_and(|row| chosen == &row[..chosen.len()]);
     let last = patterns.len() - 1;
     let mut steps: u64 = (0..last)
         .map(|i| {
             ref_tuples(patterns, i, readable)
                 .iter()
-                .map(|(_, env)| ref_candidates(&patterns[i], env, readable).len() as u64)
+                .filter(|(chosen, _)| keep(chosen))
+                .map(|(chosen, env)| {
+                    let candidates = ref_candidates(&patterns[i], env, readable);
+                    let skipped = match after {
+                        Some(row) if tight(chosen) => {
+                            candidates.iter().filter(|c| **c < row[i]).count()
+                        }
+                        _ => 0,
+                    };
+                    (candidates.len() - skipped) as u64
+                })
                 .sum::<u64>()
         })
         .sum();
-    let wanted = offset + u64::from(limit) + 1;
+    let wanted = u64::from(limit) + 1;
     let mut prefixes = ref_tuples(patterns, last, readable);
+    prefixes.retain(|(chosen, _)| keep(chosen));
     ref_key_order(&mut prefixes, readable);
     let mut produced = 0_u64;
-    for (_, env) in prefixes {
+    for (chosen, env) in prefixes {
+        let floor = match after {
+            Some(row) if tight(&chosen) => Some(row[last]),
+            _ => None,
+        };
         for i in ref_candidates(&patterns[last], &env, readable) {
+            if floor.is_some_and(|floor| i <= floor) {
+                continue;
+            }
             steps += 1;
             let a = &readable[i];
             let mut env = env.clone();
@@ -324,14 +349,12 @@ fn reference(q: &Query, assertions: &[StoredAssertion], policy: &Readable) -> Ex
     ref_key_order(&mut tuples, &readable);
     let limit = q.limit.unwrap();
     let total = tuples.len() as u64;
-    let mut page_steps = Vec::new();
-    let mut offset = 0_u64;
-    loop {
-        page_steps.push(ref_page_steps(&q.patterns, &readable, offset, limit));
+    let mut page_steps = vec![ref_page_steps(&q.patterns, &readable, None, limit)];
+    let mut offset = u64::from(limit);
+    while offset < total {
+        let after = &tuples[usize::try_from(offset).unwrap() - 1].0;
+        page_steps.push(ref_page_steps(&q.patterns, &readable, Some(after), limit));
         offset += u64::from(limit);
-        if offset >= total {
-            break;
-        }
     }
     let rows = tuples
         .into_iter()
