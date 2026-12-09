@@ -113,7 +113,7 @@ fn ten_independent_operations_commit_and_replay_independently() {
             .run(op(&format!("op-ind-{i}")), &env, &ctx("alice", TENANT_A), |_| Ok(()))
             .unwrap();
         match out {
-            PipelineOutcome::Committed { receipt, .. } => ids.push(receipt.envelope_id),
+            PipelineOutcome::Committed { receipt, .. } => ids.push(*receipt.envelope_id()),
             PipelineOutcome::AlreadyCommitted { .. } => panic!("expected commit"),
         }
         envs.push(env);
@@ -124,7 +124,7 @@ fn ten_independent_operations_commit_and_replay_independently() {
             .run(op(&format!("op-ind-{i}")), &envs[i], &ctx("alice", TENANT_A), |_| Ok(()))
             .unwrap();
         match replay {
-            PipelineOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id, ids[i]),
+            PipelineOutcome::AlreadyCommitted { receipt } => assert_eq!(*receipt.envelope_id(), ids[i]),
             PipelineOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
         }
     }
