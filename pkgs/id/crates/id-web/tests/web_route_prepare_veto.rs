@@ -12,8 +12,8 @@ use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
     AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    OpState, OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision,
+    PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -166,5 +166,8 @@ fn prepare_veto_blocks_reauth_commit_and_outbox() {
     assert_eq!(err.stage(), "prepare");
     assert!(!commit_called);
     assert_eq!(reauth.calls.load(Ordering::SeqCst), 0);
-    assert!(ledger.entry(&op("op-vetoed")).is_none());
+    let entry = ledger
+        .entry(&op("op-vetoed"))
+        .expect("a vetoed operation records a ledger entry");
+    assert!(matches!(entry.state, OpState::Rejected));
 }
