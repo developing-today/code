@@ -1,0 +1,1015 @@
+//! Secondary covering index writes, incremental retractions, Willow 3D
+//! zig-zag scans and prefix pruning, and full 8-table `verify_all`.
+
+use std::ops::Bound;
+
+use id_core::tuple::TupleEncoder;
+use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata, WriteTransaction};
+
+use super::codec::{
+    AUTHOR_SEQ_DIGEST_CONTEXT, RETRACTION_DIGEST_CONTEXT, TAG_AUTHOR_SEQ, TAG_RETRACTIONS,
+    TAG_TYPE_TIME, TAG_WILLOW_3D, TYPE_TIME_DIGEST_CONTEXT, WILLOW_3D_DIGEST_CONTEXT,
+    author_seq_fingerprint, author_seq_key, bound_as_ref, bounds_are_empty, decode_author_seq,
+    decode_retraction, decode_row, decode_type_time, decode_willow_3d, encode_continuation,
+    kv_digest, path_matches, prefix_upper_bound, resume_author_seq, resume_retractions,
+    resume_type_time, resume_willow_3d, retraction_fingerprint, retraction_key, retraction_prefix,
+    row_digest, row_key, type_time_fingerprint, type_time_key, willow_3d_fingerprint,
+    willow_3d_key, willow_3d_value, willow_seek_prefix, xor_into,
+};
+use super::types::{
+    AssertionKey, AuthorSeqEntry, AuthorSeqQuery, Continuation, FullIndexState, IndexBatch,
+    IndexError, IndexState, Order, RetractionEntry, RetractionQuery, ScanCost, ScanDirection,
+    SecondaryScanPage, TypeTimeEntry, TypeTimeQuery, Willow3dQuery, WillowEntry, check_limit,
+    check_range, corrupt, storage, validate_type_time, validate_willow,
+};
+use super::{
+    AUTHOR_SEQ, GraphIndex, META, META_AUTHOR_SEQ_COUNT, META_AUTHOR_SEQ_DIGEST,
+    META_RETRACTIONS_COUNT, META_RETRACTIONS_DIGEST, META_TYPE_TIME_COUNT, META_TYPE_TIME_DIGEST,
+    META_WILLOW_3D_COUNT, META_WILLOW_3D_DIGEST, RETRACTIONS, TYPE_TIME, WILLOW_3D,
+};
+
+enum ExistingValue {
+    Absent,
+    Same,
+    Different,
+}
+
+impl GraphIndex {
+    /// Atomically replaces all seven data tables and metadata from `batch`.
+    pub fn rebuild_all(&self, batch: IndexBatch) -> Result<FullIndexState, IndexError> {
+        for entry in &batch.type_time {
+            validate_type_time(entry)?;
+        }
+        for entry in &batch.willow_3d {
+            validate_willow(entry)?;
+        }
+        let txn = self.db.begin_write().map_err(storage)?;
+        for order in Order::ALL {
+            txn.delete_table(order.table()).map_err(storage)?;
+        }
+        txn.delete_table(TYPE_TIME).map_err(storage)?;
+        txn.delete_table(AUTHOR_SEQ).map_err(storage)?;
+        txn.delete_table(WILLOW_3D).map_err(storage)?;
+        txn.delete_table(RETRACTIONS).map_err(storage)?;
+        txn.delete_table(META).map_err(storage)?;
+
+        let mut state = FullIndexState::default();
+        Self::write_primary_rows(&txn, batch.triples, &mut state.triples)?;
+        Self::write_type_time_rows(&txn, batch.type_time, &mut state.type_time)?;
+        Self::write_author_seq_rows(&txn, batch.author_seq, &mut state.author_seq)?;
+        Self::write_willow_3d_rows(&txn, batch.willow_3d, &mut state.willow_3d)?;
+        Self::write_retraction_rows(&txn, batch.retractions, &mut state.retractions)?;
+        Self::write_all_meta(&txn, &state)?;
+        txn.commit().map_err(storage)?;
+        Ok(state)
+    }
+
+    /// Atomically appends a multi-table batch to an available index.
+    pub fn append_batch(&self, batch: IndexBatch) -> Result<FullIndexState, IndexError> {
+        for entry in &batch.type_time {
+            validate_type_time(entry)?;
+        }
+        for entry in &batch.willow_3d {
+            validate_willow(entry)?;
+        }
+        self.precheck_available()?;
+        let txn = self.db.begin_write().map_err(storage)?;
+        let mut state = {
+            let meta = txn.open_table(META).map_err(storage)?;
+            Self::full_state_from(&meta)?
+        };
+        Self::write_primary_rows(&txn, batch.triples, &mut state.triples)?;
+        Self::write_type_time_rows(&txn, batch.type_time, &mut state.type_time)?;
+        Self::write_author_seq_rows(&txn, batch.author_seq, &mut state.author_seq)?;
+        Self::write_willow_3d_rows(&txn, batch.willow_3d, &mut state.willow_3d)?;
+        Self::write_retraction_rows(&txn, batch.retractions, &mut state.retractions)?;
+        Self::write_all_meta(&txn, &state)?;
+        txn.commit().map_err(storage)?;
+        Ok(state)
+    }
+
+    /// Atomically appends entries to `graph_type_time`.
+    pub fn append_type_time(
+        &self,
+        entries: impl IntoIterator<Item = TypeTimeEntry>,
+    ) -> Result<IndexState, IndexError> {
+        let entries: Vec<TypeTimeEntry> = entries.into_iter().collect();
+        for entry in &entries {
+            validate_type_time(entry)?;
+        }
+        self.precheck_available()?;
+        let txn = self.db.begin_write().map_err(storage)?;
+        let mut state = {
+            let meta = txn.open_table(META).map_err(storage)?;
+            Self::full_state_from(&meta)?.type_time
+        };
+        Self::write_type_time_rows(&txn, entries, &mut state)?;
+        Self::write_meta_pair(&txn, META_TYPE_TIME_COUNT, META_TYPE_TIME_DIGEST, &state)?;
+        txn.commit().map_err(storage)?;
+        Ok(state)
+    }
+
+    /// Atomically appends entries to `graph_author_seq`.
+    pub fn append_author_seq(
+        &self,
+        entries: impl IntoIterator<Item = AuthorSeqEntry>,
+    ) -> Result<IndexState, IndexError> {
+        self.precheck_available()?;
+        let txn = self.db.begin_write().map_err(storage)?;
+        let mut state = {
+            let meta = txn.open_table(META).map_err(storage)?;
+            Self::full_state_from(&meta)?.author_seq
+        };
+        Self::write_author_seq_rows(&txn, entries, &mut state)?;
+        Self::write_meta_pair(&txn, META_AUTHOR_SEQ_COUNT, META_AUTHOR_SEQ_DIGEST, &state)?;
+        txn.commit().map_err(storage)?;
+        Ok(state)
+    }
+
+    /// Atomically appends entries to `graph_willow_3d`.
+    pub fn append_willow_3d(
+        &self,
+        entries: impl IntoIterator<Item = WillowEntry>,
+    ) -> Result<IndexState, IndexError> {
+        let entries: Vec<WillowEntry> = entries.into_iter().collect();
+        for entry in &entries {
+            validate_willow(entry)?;
+        }
+        self.precheck_available()?;
+        let txn = self.db.begin_write().map_err(storage)?;
+        let mut state = {
+            let meta = txn.open_table(META).map_err(storage)?;
+            Self::full_state_from(&meta)?.willow_3d
+        };
+        Self::write_willow_3d_rows(&txn, entries, &mut state)?;
+        Self::write_meta_pair(&txn, META_WILLOW_3D_COUNT, META_WILLOW_3D_DIGEST, &state)?;
+        txn.commit().map_err(storage)?;
+        Ok(state)
+    }
+
+    /// Atomically records one incremental retraction tombstone in `graph_retractions`.
+    pub fn retract(&self, entry: RetractionEntry) -> Result<IndexState, IndexError> {
+        self.retract_batch(std::iter::once(entry))
+    }
+
+    /// Atomically records a batch of incremental retractions in `graph_retractions`.
+    pub fn retract_batch(
+        &self,
+        entries: impl IntoIterator<Item = RetractionEntry>,
+    ) -> Result<IndexState, IndexError> {
+        self.precheck_available()?;
+        let txn = self.db.begin_write().map_err(storage)?;
+        let mut state = {
+            let meta = txn.open_table(META).map_err(storage)?;
+            Self::full_state_from(&meta)?.retractions
+        };
+        Self::write_retraction_rows(&txn, entries, &mut state)?;
+        Self::write_meta_pair(
+            &txn,
+            META_RETRACTIONS_COUNT,
+            META_RETRACTIONS_DIGEST,
+            &state,
+        )?;
+        txn.commit().map_err(storage)?;
+        Ok(state)
+    }
+
+    /// Atomically prunes `graph_willow_3d` entries matching
+    /// `(namespace_id, subspace_id, path_prefix, exact_path)` with
+    /// `timestamp < before_timestamp`, updating `graph_index_meta` in the same
+    /// transaction. Returns the number of pruned entries.
+    pub fn prune_willow_prefix(
+        &self,
+        namespace_id: [u8; 32],
+        subspace_id: Option<[u8; 32]>,
+        path_prefix: &[u8],
+        exact_path: bool,
+        before_timestamp: u64,
+    ) -> Result<u64, IndexError> {
+        self.precheck_available()?;
+        if before_timestamp == 0 {
+            return Ok(0);
+        }
+        let seek_prefix =
+            willow_seek_prefix(&namespace_id, subspace_id.as_ref(), path_prefix, exact_path);
+        let upper = if let Some(sub) = subspace_id
+            && exact_path
+        {
+            Bound::Excluded(
+                TupleEncoder::new()
+                    .bytes(&namespace_id)
+                    .bytes(&sub)
+                    .bytes(path_prefix)
+                    .bytes(&before_timestamp.to_be_bytes())
+                    .build(),
+            )
+        } else {
+            prefix_upper_bound(&seek_prefix)
+        };
+
+        let txn = self.db.begin_write().map_err(storage)?;
+        let mut state = {
+            let meta = txn.open_table(META).map_err(storage)?;
+            Self::full_state_from(&meta)?.willow_3d
+        };
+
+        let mut to_remove: Vec<(Vec<u8>, [u8; 32])> = Vec::new();
+        {
+            let table = txn.open_table(WILLOW_3D).map_err(storage)?;
+            let mut current_lower = Bound::Included(seek_prefix.clone());
+            'seek: loop {
+                let lower_ref = bound_as_ref(&current_lower);
+                let upper_ref = bound_as_ref(&upper);
+                if bounds_are_empty(lower_ref, upper_ref) {
+                    break;
+                }
+                for entry in table.range((lower_ref, upper_ref)).map_err(storage)? {
+                    let (key_guard, val_guard) = entry.map_err(storage)?;
+                    let key_bytes = key_guard.value();
+                    if !key_bytes.starts_with(&seek_prefix) {
+                        break 'seek;
+                    }
+                    let val_bytes = val_guard.value();
+                    let row = decode_willow_3d(key_bytes, val_bytes)?;
+
+                    if let Some(jump) = willow_skip_jump(
+                        &row,
+                        key_bytes,
+                        subspace_id,
+                        path_prefix,
+                        exact_path,
+                        None,
+                        Some(before_timestamp),
+                    )? {
+                        match jump {
+                            WillowJump::Stop => break 'seek,
+                            WillowJump::Seek(next_key) => {
+                                current_lower = Bound::Included(next_key);
+                                continue 'seek;
+                            }
+                        }
+                    }
+
+                    let digest = kv_digest(WILLOW_3D_DIGEST_CONTEXT, key_bytes, val_bytes);
+                    to_remove.push((key_bytes.to_vec(), digest));
+                }
+                break;
+            }
+        }
+
+        let mut pruned = 0_u64;
+        if !to_remove.is_empty() {
+            let mut table = txn.open_table(WILLOW_3D).map_err(storage)?;
+            for (key, digest) in to_remove {
+                if table.remove(key.as_slice()).map_err(storage)?.is_some() {
+                    state.count = state
+                        .count
+                        .checked_sub(1)
+                        .ok_or_else(|| corrupt("willow_3d", "row count underflow during prune"))?;
+                    xor_into(&mut state.digest, &digest);
+                    pruned += 1;
+                }
+            }
+            drop(table);
+            Self::write_meta_pair(&txn, META_WILLOW_3D_COUNT, META_WILLOW_3D_DIGEST, &state)?;
+        }
+        txn.commit().map_err(storage)?;
+        Ok(pruned)
+    }
+
+    fn write_type_time_rows(
+        txn: &WriteTransaction,
+        entries: impl IntoIterator<Item = TypeTimeEntry>,
+        state: &mut IndexState,
+    ) -> Result<(), IndexError> {
+        let mut table = txn.open_table(TYPE_TIME).map_err(storage)?;
+        for entry in entries {
+            let key = type_time_key(&entry);
+            let val = entry.summary_bytes.as_slice();
+            let existing = match table.get(key.as_slice()).map_err(storage)? {
+                None => ExistingValue::Absent,
+                Some(guard) if guard.value() == val => ExistingValue::Same,
+                Some(_) => ExistingValue::Different,
+            };
+            match existing {
+                ExistingValue::Same => continue,
+                ExistingValue::Different => {
+                    return Err(IndexError::Conflict {
+                        table: "type_time",
+                        problem: "conflicting summary bytes for existing key",
+                    });
+                }
+                ExistingValue::Absent => {}
+            }
+            table.insert(key.as_slice(), val).map_err(storage)?;
+            state.count += 1;
+            xor_into(
+                &mut state.digest,
+                &kv_digest(TYPE_TIME_DIGEST_CONTEXT, &key, val),
+            );
+        }
+        Ok(())
+    }
+
+    fn write_author_seq_rows(
+        txn: &WriteTransaction,
+        entries: impl IntoIterator<Item = AuthorSeqEntry>,
+        state: &mut IndexState,
+    ) -> Result<(), IndexError> {
+        let mut table = txn.open_table(AUTHOR_SEQ).map_err(storage)?;
+        for entry in entries {
+            let key = author_seq_key(&entry);
+            let fresh = table.insert(key.as_slice(), ()).map_err(storage)?.is_none();
+            if !fresh {
+                continue;
+            }
+            state.count += 1;
+            xor_into(
+                &mut state.digest,
+                &blake3::derive_key(AUTHOR_SEQ_DIGEST_CONTEXT, &key),
+            );
+        }
+        Ok(())
+    }
+
+    fn write_willow_3d_rows(
+        txn: &WriteTransaction,
+        entries: impl IntoIterator<Item = WillowEntry>,
+        state: &mut IndexState,
+    ) -> Result<(), IndexError> {
+        let mut table = txn.open_table(WILLOW_3D).map_err(storage)?;
+        for entry in entries {
+            let key = willow_3d_key(&entry);
+            let val = willow_3d_value(&entry);
+            let existing = match table.get(key.as_slice()).map_err(storage)? {
+                None => ExistingValue::Absent,
+                Some(guard) if guard.value() == val.as_slice() => ExistingValue::Same,
+                Some(_) => ExistingValue::Different,
+            };
+            match existing {
+                ExistingValue::Same => continue,
+                ExistingValue::Different => {
+                    return Err(IndexError::Conflict {
+                        table: "willow_3d",
+                        problem: "conflicting payload metadata for existing key",
+                    });
+                }
+                ExistingValue::Absent => {}
+            }
+            table
+                .insert(key.as_slice(), val.as_slice())
+                .map_err(storage)?;
+            state.count += 1;
+            xor_into(
+                &mut state.digest,
+                &kv_digest(WILLOW_3D_DIGEST_CONTEXT, &key, &val),
+            );
+        }
+        Ok(())
+    }
+
+    fn write_retraction_rows(
+        txn: &WriteTransaction,
+        entries: impl IntoIterator<Item = RetractionEntry>,
+        state: &mut IndexState,
+    ) -> Result<(), IndexError> {
+        let mut table = txn.open_table(RETRACTIONS).map_err(storage)?;
+        for entry in entries {
+            let key = retraction_key(&entry);
+            let fresh = table.insert(key.as_slice(), ()).map_err(storage)?.is_none();
+            if !fresh {
+                continue;
+            }
+            state.count += 1;
+            xor_into(
+                &mut state.digest,
+                &blake3::derive_key(RETRACTION_DIGEST_CONTEXT, &key),
+            );
+        }
+        Ok(())
+    }
+
+    /// Returns whether assertion `(graph, key)` is retracted (either via a
+    /// whole-record tombstone or a per-assertion tombstone).
+    pub fn is_retracted(&self, graph: [u8; 32], key: AssertionKey) -> Result<bool, IndexError> {
+        let txn = self.db.begin_read().map_err(storage)?;
+        Self::full_meta(&txn)?;
+        let retractions = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
+        if retractions.is_empty().map_err(storage)? {
+            return Ok(false);
+        }
+        Self::is_assertion_retracted_in_txn(&retractions, graph, key)
+    }
+
+    /// Returns whether `record` in `graph` has a whole-record tombstone.
+    pub fn is_record_retracted(
+        &self,
+        graph: [u8; 32],
+        record: [u8; 32],
+    ) -> Result<bool, IndexError> {
+        let txn = self.db.begin_read().map_err(storage)?;
+        Self::full_meta(&txn)?;
+        let retractions = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
+        if retractions.is_empty().map_err(storage)? {
+            return Ok(false);
+        }
+        Self::is_record_retracted_in_txn(&retractions, graph, record)
+    }
+
+    /// Reads one bounded page of `graph_type_time` matching `query`.
+    pub fn scan_type_time(
+        &self,
+        query: &TypeTimeQuery,
+        after: Option<&Continuation>,
+        limit: usize,
+    ) -> Result<SecondaryScanPage<TypeTimeEntry>, IndexError> {
+        check_limit(limit)?;
+        check_range(query.time_start, query.time_end)?;
+        let prefix = TupleEncoder::new()
+            .bytes(&query.graph)
+            .bytes(&query.type_tag)
+            .build();
+        let last = after
+            .map(|c| resume_type_time(c, query, &prefix))
+            .transpose()?;
+
+        let txn = self.db.begin_read().map_err(storage)?;
+        Self::full_meta(&txn)?;
+        let table = Self::open_read_bytes(&txn, TYPE_TIME, "type_time")?;
+        let retractions = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
+        let check_retractions =
+            !query.include_retracted && !retractions.is_empty().map_err(storage)?;
+
+        let range_lower = match query.time_start {
+            Some(start) => Bound::Included(
+                TupleEncoder::new()
+                    .bytes(&query.graph)
+                    .bytes(&query.type_tag)
+                    .bytes(&start.to_be_bytes())
+                    .build(),
+            ),
+            None => Bound::Included(prefix.clone()),
+        };
+        let range_upper = match query.time_end {
+            Some(end) => Bound::Excluded(
+                TupleEncoder::new()
+                    .bytes(&query.graph)
+                    .bytes(&query.type_tag)
+                    .bytes(&end.to_be_bytes())
+                    .build(),
+            ),
+            None => prefix_upper_bound(&prefix),
+        };
+        let (lower, upper) = match query.direction {
+            ScanDirection::Asc => (
+                last.as_deref()
+                    .map_or_else(|| bound_as_ref(&range_lower), Bound::Excluded),
+                bound_as_ref(&range_upper),
+            ),
+            ScanDirection::Desc => (
+                bound_as_ref(&range_lower),
+                last.as_deref()
+                    .map_or_else(|| bound_as_ref(&range_upper), Bound::Excluded),
+            ),
+        };
+
+        let mut rows = Vec::new();
+        let mut cost = ScanCost::default();
+        let mut last_key = None;
+        let mut more = false;
+        if !bounds_are_empty(lower, upper) {
+            let range = table.range((lower, upper)).map_err(storage)?;
+            let mut visit = |key: &[u8], val: &[u8]| -> Result<bool, IndexError> {
+                cost.scanned_rows += 1;
+                cost.scanned_bytes += (key.len() + val.len()) as u64;
+                let row = decode_type_time(key, val)?;
+                if check_retractions
+                    && Self::is_assertion_retracted_in_txn(&retractions, row.graph, row.key)?
+                {
+                    return Ok(true);
+                }
+                if rows.len() == limit {
+                    more = true;
+                    return Ok(false);
+                }
+                rows.push(row);
+                last_key = Some(key.to_vec());
+                Ok(true)
+            };
+            match query.direction {
+                ScanDirection::Asc => {
+                    for entry in range {
+                        let (k, v) = entry.map_err(storage)?;
+                        if !visit(k.value(), v.value())? {
+                            break;
+                        }
+                    }
+                }
+                ScanDirection::Desc => {
+                    for entry in range.rev() {
+                        let (k, v) = entry.map_err(storage)?;
+                        if !visit(k.value(), v.value())? {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let next = match (more, last_key) {
+            (true, Some(last)) => Some(encode_continuation(
+                TAG_TYPE_TIME,
+                &type_time_fingerprint(query),
+                &last,
+            )),
+            _ => None,
+        };
+        Ok(SecondaryScanPage { rows, next, cost })
+    }
+
+    /// Reads one bounded page of `graph_author_seq` matching `query`.
+    pub fn scan_author_seq(
+        &self,
+        query: &AuthorSeqQuery,
+        after: Option<&Continuation>,
+        limit: usize,
+    ) -> Result<SecondaryScanPage<AuthorSeqEntry>, IndexError> {
+        check_limit(limit)?;
+        check_range(query.seq_start, query.seq_end)?;
+        let prefix = TupleEncoder::new()
+            .bytes(&query.graph)
+            .bytes(&query.author_pk)
+            .build();
+        let last = after
+            .map(|c| resume_author_seq(c, query, &prefix))
+            .transpose()?;
+
+        let txn = self.db.begin_read().map_err(storage)?;
+        Self::full_meta(&txn)?;
+        let table = Self::open_read_unit(&txn, AUTHOR_SEQ, "author_seq")?;
+        let retractions = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
+        let check_retractions =
+            !query.include_retracted && !retractions.is_empty().map_err(storage)?;
+
+        let range_lower = match query.seq_start {
+            Some(start) => Bound::Included(
+                TupleEncoder::new()
+                    .bytes(&query.graph)
+                    .bytes(&query.author_pk)
+                    .bytes(&start.to_be_bytes())
+                    .build(),
+            ),
+            None => Bound::Included(prefix.clone()),
+        };
+        let range_upper = match query.seq_end {
+            Some(end) => Bound::Excluded(
+                TupleEncoder::new()
+                    .bytes(&query.graph)
+                    .bytes(&query.author_pk)
+                    .bytes(&end.to_be_bytes())
+                    .build(),
+            ),
+            None => prefix_upper_bound(&prefix),
+        };
+        let (lower, upper) = match query.direction {
+            ScanDirection::Asc => (
+                last.as_deref()
+                    .map_or_else(|| bound_as_ref(&range_lower), Bound::Excluded),
+                bound_as_ref(&range_upper),
+            ),
+            ScanDirection::Desc => (
+                bound_as_ref(&range_lower),
+                last.as_deref()
+                    .map_or_else(|| bound_as_ref(&range_upper), Bound::Excluded),
+            ),
+        };
+
+        let mut rows = Vec::new();
+        let mut cost = ScanCost::default();
+        let mut last_key = None;
+        let mut more = false;
+        if !bounds_are_empty(lower, upper) {
+            let range = table.range((lower, upper)).map_err(storage)?;
+            let mut visit = |key: &[u8]| -> Result<bool, IndexError> {
+                cost.scanned_rows += 1;
+                cost.scanned_bytes += key.len() as u64;
+                let row = decode_author_seq(key)?;
+                if check_retractions
+                    && Self::is_assertion_retracted_in_txn(&retractions, row.graph, row.key)?
+                {
+                    return Ok(true);
+                }
+                if rows.len() == limit {
+                    more = true;
+                    return Ok(false);
+                }
+                rows.push(row);
+                last_key = Some(key.to_vec());
+                Ok(true)
+            };
+            match query.direction {
+                ScanDirection::Asc => {
+                    for entry in range {
+                        let (k, _) = entry.map_err(storage)?;
+                        if !visit(k.value())? {
+                            break;
+                        }
+                    }
+                }
+                ScanDirection::Desc => {
+                    for entry in range.rev() {
+                        let (k, _) = entry.map_err(storage)?;
+                        if !visit(k.value())? {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let next = match (more, last_key) {
+            (true, Some(last)) => Some(encode_continuation(
+                TAG_AUTHOR_SEQ,
+                &author_seq_fingerprint(query),
+                &last,
+            )),
+            _ => None,
+        };
+        Ok(SecondaryScanPage { rows, next, cost })
+    }
+
+    /// Reads one bounded page of `graph_willow_3d` matching the 3D Area `query`,
+    /// using O(log N) zig-zag B-tree seeks to skip out-of-range paths and
+    /// timestamps.
+    pub fn scan_willow_3d(
+        &self,
+        query: &Willow3dQuery,
+        after: Option<&Continuation>,
+        limit: usize,
+    ) -> Result<SecondaryScanPage<WillowEntry>, IndexError> {
+        check_limit(limit)?;
+        check_range(query.time_start, query.time_end)?;
+        let seek_prefix = willow_seek_prefix(
+            &query.namespace_id,
+            query.subspace_id.as_ref(),
+            &query.path_prefix,
+            query.exact_path,
+        );
+        let last = after
+            .map(|c| resume_willow_3d(c, query, &seek_prefix))
+            .transpose()?;
+
+        let txn = self.db.begin_read().map_err(storage)?;
+        Self::full_meta(&txn)?;
+        if matches!((query.time_start, query.time_end), (Some(s), Some(e)) if s == e) {
+            return Ok(SecondaryScanPage {
+                rows: Vec::new(),
+                next: None,
+                cost: ScanCost::default(),
+            });
+        }
+        let table = Self::open_read_bytes(&txn, WILLOW_3D, "willow_3d")?;
+        let retractions = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
+        let check_retractions =
+            !query.include_retracted && !retractions.is_empty().map_err(storage)?;
+
+        let mut current_lower = if let Some(last_key_bytes) = last {
+            Bound::Excluded(last_key_bytes)
+        } else if let Some(sub) = query.subspace_id
+            && query.exact_path
+            && let Some(start) = query.time_start
+        {
+            Bound::Included(
+                TupleEncoder::new()
+                    .bytes(&query.namespace_id)
+                    .bytes(&sub)
+                    .bytes(&query.path_prefix)
+                    .bytes(&start.to_be_bytes())
+                    .build(),
+            )
+        } else {
+            Bound::Included(seek_prefix.clone())
+        };
+        let upper = if let Some(sub) = query.subspace_id
+            && query.exact_path
+            && let Some(end) = query.time_end
+        {
+            Bound::Excluded(
+                TupleEncoder::new()
+                    .bytes(&query.namespace_id)
+                    .bytes(&sub)
+                    .bytes(&query.path_prefix)
+                    .bytes(&end.to_be_bytes())
+                    .build(),
+            )
+        } else {
+            prefix_upper_bound(&seek_prefix)
+        };
+
+        let mut rows = Vec::new();
+        let mut cost = ScanCost::default();
+        let mut last_key = None;
+        let mut more = false;
+        'seek: loop {
+            let lower_ref = bound_as_ref(&current_lower);
+            let upper_ref = bound_as_ref(&upper);
+            if bounds_are_empty(lower_ref, upper_ref) {
+                break;
+            }
+            for entry in table.range((lower_ref, upper_ref)).map_err(storage)? {
+                let (key_guard, val_guard) = entry.map_err(storage)?;
+                let key_bytes = key_guard.value();
+                if !key_bytes.starts_with(&seek_prefix) {
+                    break 'seek;
+                }
+                let val_bytes = val_guard.value();
+                cost.scanned_rows += 1;
+                cost.scanned_bytes += (key_bytes.len() + val_bytes.len()) as u64;
+                let row = decode_willow_3d(key_bytes, val_bytes)?;
+
+                if let Some(jump) = willow_skip_jump(
+                    &row,
+                    key_bytes,
+                    query.subspace_id,
+                    &query.path_prefix,
+                    query.exact_path,
+                    query.time_start,
+                    query.time_end,
+                )? {
+                    match jump {
+                        WillowJump::Stop => break 'seek,
+                        WillowJump::Seek(next_key) => {
+                            current_lower = Bound::Included(next_key);
+                            continue 'seek;
+                        }
+                    }
+                }
+
+                if check_retractions
+                    && Self::is_record_retracted_in_txn(&retractions, row.namespace_id, row.record)?
+                {
+                    continue;
+                }
+
+                if rows.len() == limit {
+                    more = true;
+                    break 'seek;
+                }
+                rows.push(row);
+                last_key = Some(key_bytes.to_vec());
+            }
+            break;
+        }
+        let next = match (more, last_key) {
+            (true, Some(last)) => Some(encode_continuation(
+                TAG_WILLOW_3D,
+                &willow_3d_fingerprint(query),
+                &last,
+            )),
+            _ => None,
+        };
+        Ok(SecondaryScanPage { rows, next, cost })
+    }
+
+    /// Reads one bounded page of `graph_retractions` matching `query`.
+    pub fn scan_retractions(
+        &self,
+        query: &RetractionQuery,
+        after: Option<&Continuation>,
+        limit: usize,
+    ) -> Result<SecondaryScanPage<RetractionEntry>, IndexError> {
+        check_limit(limit)?;
+        let prefix = retraction_prefix(query);
+        let last = after
+            .map(|c| resume_retractions(c, query, &prefix))
+            .transpose()?;
+
+        let txn = self.db.begin_read().map_err(storage)?;
+        Self::full_meta(&txn)?;
+        let table = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
+
+        let lower = last
+            .as_deref()
+            .map_or(Bound::Included(prefix.as_slice()), Bound::Excluded);
+        let upper_owned = prefix_upper_bound(&prefix);
+        let upper = bound_as_ref(&upper_owned);
+
+        let mut rows = Vec::new();
+        let mut cost = ScanCost::default();
+        let mut last_key = None;
+        let mut more = false;
+        if !bounds_are_empty(lower, upper) {
+            for entry in table.range((lower, upper)).map_err(storage)? {
+                let (key_guard, _) = entry.map_err(storage)?;
+                let key = key_guard.value();
+                if !key.starts_with(&prefix) {
+                    break;
+                }
+                cost.scanned_rows += 1;
+                cost.scanned_bytes += key.len() as u64;
+                let row = decode_retraction(key)?;
+                if rows.len() == limit {
+                    more = true;
+                    break;
+                }
+                rows.push(row);
+                last_key = Some(key.to_vec());
+            }
+        }
+        let next = match (more, last_key) {
+            (true, Some(last)) => Some(encode_continuation(
+                TAG_RETRACTIONS,
+                &retraction_fingerprint(query),
+                &last,
+            )),
+            _ => None,
+        };
+        Ok(SecondaryScanPage { rows, next, cost })
+    }
+
+    /// Checks that every one of the seven data tables holds exactly its
+    /// recorded count and order-independent digest, and that every stored key
+    /// and value is well-formed and canonical.
+    pub fn verify_all(&self) -> Result<FullIndexState, IndexError> {
+        let txn = self.db.begin_read().map_err(storage)?;
+        let state = Self::full_meta(&txn)?;
+
+        for order in Order::ALL {
+            let table = Self::open_read_unit(&txn, order.table(), order.name())?;
+            let mut found = IndexState::default();
+            for entry in table.iter().map_err(storage)? {
+                let (key, _) = entry.map_err(storage)?;
+                let row = decode_row(key.value(), order)?;
+                if row_key(&row, order) != key.value() {
+                    return Err(corrupt(order.name(), "key is not in canonical form"));
+                }
+                found.count += 1;
+                xor_into(&mut found.digest, &row_digest(&row));
+            }
+            check_table_state(order.name(), found, state.triples)?;
+        }
+
+        {
+            let table = Self::open_read_bytes(&txn, TYPE_TIME, "type_time")?;
+            let mut found = IndexState::default();
+            for entry in table.iter().map_err(storage)? {
+                let (key, val) = entry.map_err(storage)?;
+                let row = decode_type_time(key.value(), val.value())?;
+                if type_time_key(&row) != key.value() {
+                    return Err(corrupt("type_time", "key is not in canonical form"));
+                }
+                found.count += 1;
+                xor_into(
+                    &mut found.digest,
+                    &kv_digest(TYPE_TIME_DIGEST_CONTEXT, key.value(), val.value()),
+                );
+            }
+            check_table_state("type_time", found, state.type_time)?;
+        }
+
+        {
+            let table = Self::open_read_unit(&txn, AUTHOR_SEQ, "author_seq")?;
+            let mut found = IndexState::default();
+            for entry in table.iter().map_err(storage)? {
+                let (key, _) = entry.map_err(storage)?;
+                let row = decode_author_seq(key.value())?;
+                if author_seq_key(&row) != key.value() {
+                    return Err(corrupt("author_seq", "key is not in canonical form"));
+                }
+                found.count += 1;
+                xor_into(
+                    &mut found.digest,
+                    &blake3::derive_key(AUTHOR_SEQ_DIGEST_CONTEXT, key.value()),
+                );
+            }
+            check_table_state("author_seq", found, state.author_seq)?;
+        }
+
+        {
+            let table = Self::open_read_bytes(&txn, WILLOW_3D, "willow_3d")?;
+            let mut found = IndexState::default();
+            for entry in table.iter().map_err(storage)? {
+                let (key, val) = entry.map_err(storage)?;
+                let row = decode_willow_3d(key.value(), val.value())?;
+                if willow_3d_key(&row) != key.value() {
+                    return Err(corrupt("willow_3d", "key is not in canonical form"));
+                }
+                if willow_3d_value(&row) != val.value() {
+                    return Err(corrupt("willow_3d", "value is not in canonical form"));
+                }
+                found.count += 1;
+                xor_into(
+                    &mut found.digest,
+                    &kv_digest(WILLOW_3D_DIGEST_CONTEXT, key.value(), val.value()),
+                );
+            }
+            check_table_state("willow_3d", found, state.willow_3d)?;
+        }
+
+        {
+            let table = Self::open_read_unit(&txn, RETRACTIONS, "retractions")?;
+            let mut found = IndexState::default();
+            for entry in table.iter().map_err(storage)? {
+                let (key, _) = entry.map_err(storage)?;
+                let row = decode_retraction(key.value())?;
+                if retraction_key(&row) != key.value() {
+                    return Err(corrupt("retractions", "key is not in canonical form"));
+                }
+                found.count += 1;
+                xor_into(
+                    &mut found.digest,
+                    &blake3::derive_key(RETRACTION_DIGEST_CONTEXT, key.value()),
+                );
+            }
+            check_table_state("retractions", found, state.retractions)?;
+        }
+
+        Ok(state)
+    }
+}
+
+fn check_table_state(
+    table: &'static str,
+    found: IndexState,
+    expected: IndexState,
+) -> Result<(), IndexError> {
+    if found.count != expected.count {
+        return Err(corrupt(table, "row count differs from meta"));
+    }
+    if found.digest != expected.digest {
+        return Err(corrupt(table, "row set differs from meta"));
+    }
+    Ok(())
+}
+
+enum WillowJump {
+    Stop,
+    Seek(Vec<u8>),
+}
+
+/// Computes the next O(log N) B-tree seek target when `row` falls outside the
+/// active Willow 3D path or timestamp filter, enforcing strict `jump > key_bytes`.
+fn willow_skip_jump(
+    row: &WillowEntry,
+    key_bytes: &[u8],
+    subspace_id: Option<[u8; 32]>,
+    path_prefix: &[u8],
+    exact_path: bool,
+    time_start: Option<u64>,
+    time_end: Option<u64>,
+) -> Result<Option<WillowJump>, IndexError> {
+    if subspace_id.is_none() && !path_matches(&row.path, path_prefix, exact_path) {
+        let jump = if row.path.as_slice() < path_prefix {
+            willow_seek_prefix(
+                &row.namespace_id,
+                Some(&row.subspace_id),
+                path_prefix,
+                exact_path,
+            )
+        } else {
+            let mut next_sub = TupleEncoder::new()
+                .bytes(&row.namespace_id)
+                .bytes(&row.subspace_id)
+                .build();
+            next_sub.push(0x02);
+            next_sub
+        };
+        if jump.as_slice() <= key_bytes {
+            return Err(corrupt("willow_3d", "non-monotonic key order"));
+        }
+        return Ok(Some(WillowJump::Seek(jump)));
+    }
+
+    if let Some(start) = time_start
+        && row.timestamp < start
+    {
+        let jump = TupleEncoder::new()
+            .bytes(&row.namespace_id)
+            .bytes(&row.subspace_id)
+            .bytes(&row.path)
+            .bytes(&start.to_be_bytes())
+            .build();
+        if jump.as_slice() <= key_bytes {
+            return Err(corrupt("willow_3d", "non-monotonic key order"));
+        }
+        return Ok(Some(WillowJump::Seek(jump)));
+    }
+
+    if let Some(end) = time_end
+        && row.timestamp >= end
+    {
+        if subspace_id.is_some() && exact_path {
+            return Ok(Some(WillowJump::Stop));
+        }
+        let mut jump = TupleEncoder::new()
+            .bytes(&row.namespace_id)
+            .bytes(&row.subspace_id)
+            .bytes(&row.path)
+            .build();
+        jump.push(0x02);
+        if jump.as_slice() <= key_bytes {
+            return Err(corrupt("willow_3d", "non-monotonic key order"));
+        }
+        return Ok(Some(WillowJump::Seek(jump)));
+    }
+
+    Ok(None)
+}
