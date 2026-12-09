@@ -50,6 +50,15 @@ impl WorldActor {
             WorldCommand::WorldLocks { authority, reply } => {
                 let _ = reply.send(self.world_locks(&authority));
             }
+            WorldCommand::TestWorldLock {
+                authority,
+                verb,
+                subject,
+                scopes,
+                reply,
+            } => {
+                let _ = reply.send(self.test_world_lock(&authority, verb, &subject, scopes));
+            }
             WorldCommand::AddTag {
                 authority,
                 subject,
@@ -166,6 +175,23 @@ impl WorldActor {
                 })
             })
             .collect())
+    }
+
+    /// Dry-run the world's `verb` lock against the account `subject`
+    /// (#21488 slice 4b, power `SEE_LOCKS`). Changes nothing.
+    pub(in crate::world::actor) fn test_world_lock(
+        &self,
+        authority: &Authority,
+        verb: Verb,
+        subject: &str,
+        scopes: Option<WorldScopes>,
+    ) -> Result<LockTest> {
+        self.require_power(authority, WorldPowers::SEE_LOCKS, "tests locks")?;
+        ensure!(
+            self.core.directory().account(subject).is_some(),
+            "unknown account {subject:?}"
+        );
+        Ok(self.core.test_admission_lock(subject, verb, scopes))
     }
 
     /// Put `tag` on the account `subject` (#21488). The `muted` tag needs

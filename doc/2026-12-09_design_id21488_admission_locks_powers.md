@@ -328,3 +328,11 @@ Still open:
 - Petname resolution for tag subjects.
 - The web surface.
 - Slice 3b: the parcel and room domains (waits on #6015) and refused-admission audit traces.
+
+## 2026-12-09T23:30Z Progress: slice 4b (lock dry run)
+
+- `WorldCore::account_facts` builds the fact snapshot for an account by id; `admission_facts` now delegates to it, so a live check and a dry run read the same facts.
+- `WorldCore::test_admission_lock` asks one verb's lock alone (no scope check first) and returns `locked`, `admitted` and the deciding atom. Behind the `SEE_LOCKS` power; an unknown account is refused.
+- Wire: `test_world_lock` (signed `GET /world/<w>/locks/<verb>/test/<subject>`, body the scope names as compact JSON or empty), answered by `world_lock_test`. Shell contract revision 25.
+- CLI: `id world lock <NODE> test <VERB> --subject <ACCOUNT> [--scope <SCOPE>]...`.
+- Still open: petname resolution for subjects, the web surface, slice 3b (waits on #6015).

@@ -48,6 +48,7 @@ fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
         ServerFrame::WorldLock { .. } => "world_lock",
         ServerFrame::WorldLockCleared { .. } => "world_lock_cleared",
         ServerFrame::WorldLocks { .. } => "world_locks",
+        ServerFrame::WorldLockTest { .. } => "world_lock_test",
         ServerFrame::Tag { .. } => "tag",
         ServerFrame::Caps { .. } => "caps",
         ServerFrame::ExecutionProfile { .. } => "execution_profile",
@@ -95,6 +96,7 @@ const SERVER_FRAME_TYPES: &[&str] = &[
     "world_lock",
     "world_lock_cleared",
     "world_locks",
+    "world_lock_test",
     "tag",
     "caps",
     "execution_profile",
@@ -427,6 +429,22 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
         ServerFrame::WorldLocks {
             world: "w",
             locks: vec![],
+        },
+        ServerFrame::WorldLockTest {
+            world: "w",
+            verb: id_caps::admission_lock::Verb::Speak,
+            subject: "ada".to_owned(),
+            locked: true,
+            admitted: false,
+            deciding: Some(id_caps::admission_lock::LockExpr::Tag("muted".to_owned())),
+        },
+        ServerFrame::WorldLockTest {
+            world: "w",
+            verb: id_caps::admission_lock::Verb::Use,
+            subject: "ada".to_owned(),
+            locked: false,
+            admitted: true,
+            deciding: None,
         },
         ServerFrame::Tag {
             world: "w",
