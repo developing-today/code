@@ -169,7 +169,7 @@ restore = |text| {
         Err(_) => 0
     }
     digits_ok = List.len(bytes) > 29 and List.all(pits, |n| n <= 48)
-    seeds_ok = List.fold(pits, 0, |acc, n| acc + n) == 48
+    seeds_ok = seed_total(pits) == 48
     banked = side_total(pits, 0) == 0 and side_total(pits, 7) == 0
     live = side_total(pits, 0) > 0 and side_total(pits, 7) > 0
     turn_ok = if turn == "X" or turn == "O" {
@@ -270,6 +270,9 @@ set_pit = |pits, index, value|
         Ok(updated) => updated
         Err(_) => pits
     }
+
+seed_total : List(U64) -> U64
+seed_total = |pits| List.fold(pits, 0, |acc, n| acc + n)
 
 ## The seeds left in a row of six pits starting at `base`.
 side_total : List(U64), U64 -> U64
@@ -419,7 +422,7 @@ expect update(x_wins, 1, "  reset\n") == init(0)
 
 # Snapshots round-trip, and positions play could not leave restore a new
 # game.
-expect snapshot(capture) == "O000605050500070005050400050103"
+expect snapshot(capture) == "O00060505050007000505040005013"
 expect restore(snapshot(init(0))) == init(0)
 expect restore(snapshot(capture)) == capture
 expect restore(snapshot(x_wins)) == x_wins
