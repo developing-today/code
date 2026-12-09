@@ -13,6 +13,7 @@
 
 pub mod abuse_terms;
 pub mod account_quota;
+pub mod admission_lock;
 pub mod agent_delegation;
 pub mod agent_majority;
 pub mod agent_quota_ledger;
@@ -56,4 +57,5 @@ pub mod world_caps;
 pub mod world_facts;
 pub mod world_limits;
 pub mod world_manifest;
+pub mod world_powers;
 pub mod world_scopes;
