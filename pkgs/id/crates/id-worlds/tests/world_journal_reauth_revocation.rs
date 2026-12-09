@@ -53,9 +53,10 @@ fn op(id: &str) -> OperationId {
 }
 
 fn sample_entry(seq: u64) -> JournalEntry {
-    JournalEntry::Put {
-        key: format!("world/entity/{seq}"),
-        value: format!("state-{seq}").into_bytes(),
+    JournalEntry::Revoked {
+        participant_id: seq,
+        by: None,
+        revoked_at: None,
     }
 }
 
@@ -105,18 +106,21 @@ impl Reauthorizer for DenyReauth {
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized("revoked".to_string()))
+        Err(AdmissionRejection::Unauthorized { problem: "revoked".to_string() })
     }
 }
 
 #[test]
 fn world_journal_reauth_revocation_prevents_append() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut journal = FileJournal::open(tmp.path().join("world.journal")).unwrap();
+    let jpath = tmp.path().join("world.journal");
+    let (mut journal, initial) = FileJournal::open(&jpath, "world-revoked").unwrap();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), Arc::new(DenyReauth));
     let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(9)));
 
-    let res = admission.admit_entry(op("wj-revoked-1"), &env, &ctx("alice", TENANT_A), &mut journal);
+    let res = admission.admit_append(&mut journal, op("wj-revoked-1"), &env, &ctx("alice", TENANT_A));
     assert!(res.is_err());
-    assert!(journal.read_all().unwrap().is_empty());
+    drop(journal);
+    let (_, entries) = FileJournal::open(&jpath, "world-revoked").unwrap();
+    assert_eq!(entries.len(), initial.len());
 }
