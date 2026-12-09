@@ -367,8 +367,9 @@ pub fn validate_host_header_bindings(
     Ok(checked)
 }
 
-/// The bindings that apply to a request to `url`, in configured
-/// order. The executor calls this for the first request and again
+/// The bindings that apply to a request to `url`, in configured order.
+///
+/// The executor calls this for the first request and again
 /// for every redirect hop, so a credential is only ever sent to a
 /// URL its own entry admits.
 #[must_use]
@@ -382,8 +383,9 @@ pub fn bindings_for<'a>(
         .collect()
 }
 
-/// Pick out the response headers a program may see. Names are
-/// lowercased. A header outside [`SAFE_RESPONSE_HEADERS`], a value
+/// Pick out the response headers a program may see.
+///
+/// Names are lowercased. A header outside [`SAFE_RESPONSE_HEADERS`], a value
 /// that is not visible ASCII, or a value longer than
 /// [`MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES`] is dropped. Repeated
 /// headers are joined with `", "` as RFC 9110 §5.3 allows, and a
