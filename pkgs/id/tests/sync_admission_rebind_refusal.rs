@@ -125,7 +125,8 @@ impl Reauthorizer for ToggleReauth {
 
 #[test]
 fn rebinding_sync_operation_id_to_different_event_is_refused() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let pipeline = AdmissionPipeline::new(
         gate_sync(),
         ToggleReauth::new(),
@@ -135,7 +136,7 @@ fn rebinding_sync_operation_id_to_different_event_is_refused() {
     let admission = SyncAdmission::new(pipeline, Arc::new(Mutex::new(RevocationRegistry::new())));
 
     let ev1 = signed_event(22, 0, None);
-    let ev2 = signed_event(22, 1, Some(ev1.hash));
+    let ev2 = signed_event(22, 1, Some(ev1.id));
     let env1 = carrier("alice", 11, TENANT_A, ev1.bytes.clone());
     let env2 = carrier("alice", 11, TENANT_A, ev2.bytes.clone());
 
