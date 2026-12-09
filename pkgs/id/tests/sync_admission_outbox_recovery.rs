@@ -145,7 +145,8 @@ impl OutboxHook for FlakyOutbox {
 
 #[test]
 fn sync_outbox_failure_recovers_on_retry() {
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let fail = Arc::new(AtomicBool::new(true));
     let count = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
@@ -168,7 +169,7 @@ fn sync_outbox_failure_recovers_on_retry() {
         .unwrap();
     match out {
         SyncAdmissionOutcome::Committed { pending_outbox, ingest, .. } => {
-            assert!(matches!(ingest, Ingest::Accepted(_)));
+            assert!(matches!(ingest, Ingest::Accepted { .. }));
             assert_eq!(pending_outbox, vec![HookId::new("fanout").unwrap()]);
         }
         SyncAdmissionOutcome::AlreadyCommitted { .. } => panic!("unexpected replay"),
@@ -176,6 +177,6 @@ fn sync_outbox_failure_recovers_on_retry() {
     assert_eq!(count.load(Ordering::SeqCst), 0);
 
     fail.store(false, Ordering::SeqCst);
-    assert!(admission.pipeline().retry_outbox().is_empty());
+    assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
