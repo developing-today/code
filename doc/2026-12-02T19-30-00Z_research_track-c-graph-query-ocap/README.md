@@ -735,3 +735,17 @@ Offset (v2) cursors are refused once they pass the query, frontier and
 generation checks, so stale v2 tokens still report expiry as before.
 Still open under #21519: the GraphIndex-backed join evaluator, the
 secondary covering indexes and the retraction table.
+
+## 2026-12-09T23-10-00Z Implementation: bounded reachability first slice (#21524)
+
+The first slice of `IDEA-0570` adds `graph::reach`, the linear recursive
+rule `reach(Y) :- edge(start, Y). reach(Y) :- reach(X), edge(X, Y).`
+over one edge predicate, forward or backward, optionally inside one
+named graph. It reads the same capability-filtered base relation as
+`graph::query`, so hidden graphs change neither the result, its frontier
+nor its cost, and named hidden graphs follow the disclosure profile.
+Evaluation is semi-naive breadth-first, bounded by `max_hops` (part of
+the answer: `closed` says whether the closure was exhausted within it),
+`max_derived` and `max_steps` (both refuse rather than return a partial
+closure). General stratified rules, negation and compilation onto a
+GraphQueryIR remain open under #21524.
