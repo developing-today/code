@@ -515,9 +515,8 @@ impl CaptureRing {
         now_ms: u64,
     ) -> Result<(Self, Recovery), CaptureError> {
         let path = path.as_ref().to_path_buf();
-        let mut file = OpenOptions::new().read(true).write(true).open(&path)?;
-        let mut data = Vec::new();
-        file.read_to_end(&mut data)?;
+        let data = std::fs::read(&path)?;
+        let mut file = OpenOptions::new().write(true).open(&path)?;
         let header = data.get(..RING_HEADER_LEN).ok_or(CaptureError::BadHeader)?;
         if &header[..8] != RING_MAGIC {
             return Err(CaptureError::BadHeader);
@@ -538,24 +537,21 @@ impl CaptureRing {
         let mut pos = RING_HEADER_LEN;
         let end = data.len();
         while pos < end {
-            match parse_record(&data[pos..], &mac_key, &mac, seq) {
-                Some((frame, record_mac, used)) => {
-                    state = advance_state(&state, seq, frame);
-                    mac = record_mac;
-                    pending.push(frame.to_vec());
-                    pos += used;
-                    seq = seq.checked_add(1).ok_or(CaptureError::SeqOverflow)?;
+            let Some((frame, record_mac, used)) = parse_record(&data[pos..], &mac_key, &mac, seq)
+            else {
+                // A torn final record is dropped; a bad record with
+                // anything after it means the ring was altered.
+                let declared = record_len(&data[pos..]);
+                if declared.is_some_and(|len| pos + len < end) {
+                    return Err(CaptureError::Tampered { seq });
                 }
-                None => {
-                    // A torn final record is dropped; a bad record with
-                    // anything after it means the ring was altered.
-                    let declared = record_len(&data[pos..]);
-                    if declared.is_some_and(|len| pos + len < end) {
-                        return Err(CaptureError::Tampered { seq });
-                    }
-                    break;
-                }
-            }
+                break;
+            };
+            state = advance_state(&state, seq, frame);
+            mac = record_mac;
+            pending.push(frame.to_vec());
+            pos += used;
+            seq = seq.checked_add(1).ok_or(CaptureError::SeqOverflow)?;
         }
         let torn = (end - pos) as u64;
         if torn > 0 {

@@ -11,7 +11,7 @@
 )]
 
 use std::fs::OpenOptions;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Seek, SeekFrom, Write};
 
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{Value, encode_canonical};
@@ -29,7 +29,7 @@ use id_worlds::capture_bridge::{
 
 const MAC_KEY: [u8; 32] = [7u8; 32];
 
-fn graph() -> LogicalGraphId {
+const fn graph() -> LogicalGraphId {
     LogicalGraphId::new([9u8; 32])
 }
 
@@ -40,7 +40,7 @@ fn writer() -> SigningKey {
 fn writer_set() -> WriterSetSpec {
     WriterSetSpec {
         epoch: 0,
-        writers: [writer().verifying_key().to_bytes()].into_iter().collect(),
+        writers: std::iter::once(writer().verifying_key().to_bytes()).collect(),
     }
 }
 
@@ -55,14 +55,14 @@ fn genesis() -> OpenedJournalGenesis {
         checkpoint_policy: JournalCheckpointPolicy {
             max_entries: 8,
             quorum_m: 1,
-            witness_keys: [writer().verifying_key().to_bytes()].into_iter().collect(),
+            witness_keys: std::iter::once(writer().verifying_key().to_bytes()).collect(),
         },
     }
     .sign(graph(), "ctx", "writer", &writer())
     .unwrap()
 }
 
-fn sealer(genesis: &OpenedJournalGenesis) -> SegmentSealer {
+fn new_sealer(genesis: &OpenedJournalGenesis) -> SegmentSealer {
     SegmentSealer::new(
         graph(),
         genesis.id,
@@ -92,7 +92,7 @@ fn replay_all(genesis: &OpenedJournalGenesis, sealed: &[SealedSegment]) -> Vec<V
 fn frames_seal_into_signed_segments_and_replay_exactly() {
     let dir = tempfile::tempdir().unwrap();
     let genesis = genesis();
-    let mut sealer = sealer(&genesis);
+    let mut journal = new_sealer(&genesis);
     let config = CaptureConfig {
         seal_every_frames: 256,
         seal_every_ms: 60_000,
@@ -111,13 +111,13 @@ fn frames_seal_into_signed_segments_and_replay_exactly() {
     for i in 1..=total {
         assert_eq!(ring.append(&frame(i), i).unwrap(), i);
         if ring.should_seal(i) {
-            sealed.push(ring.seal(&mut sealer).unwrap());
+            sealed.push(ring.seal(&mut journal).unwrap());
         }
     }
     assert_eq!(sealed.len(), 2, "two full segments of 256");
-    sealed.push(ring.seal(&mut sealer).unwrap());
+    sealed.push(ring.seal(&mut journal).unwrap());
     assert!(matches!(
-        ring.seal(&mut sealer),
+        ring.seal(&mut journal),
         Err(CaptureError::EmptySegment)
     ));
 
@@ -156,7 +156,7 @@ fn frames_seal_into_signed_segments_and_replay_exactly() {
 fn time_bound_seals_a_short_segment() {
     let dir = tempfile::tempdir().unwrap();
     let genesis = genesis();
-    let mut sealer = sealer(&genesis);
+    let mut journal = new_sealer(&genesis);
     let config = CaptureConfig {
         seal_every_frames: 256,
         seal_every_ms: 2_000,
@@ -174,11 +174,11 @@ fn time_bound_seals_a_short_segment() {
     ring.append(&frame(2), 2_500).unwrap();
     assert!(!ring.should_seal(2_999));
     assert!(ring.should_seal(3_000));
-    let s = ring.seal(&mut sealer).unwrap();
+    let s = ring.seal(&mut journal).unwrap();
     assert_eq!((s.commit.first_seq, s.commit.frame_count), (1, 2));
     assert!(!ring.should_seal(1_000_000));
-    assert_eq!(sealer.next_entry_seq(), 2);
-    assert_eq!(sealer.head(), s.entry.id);
+    assert_eq!(journal.next_entry_seq(), 2);
+    assert_eq!(journal.head(), s.entry.id);
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn recovery_keeps_flushed_frames_and_drops_a_torn_tail() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ring");
     let genesis = genesis();
-    let mut sealer = sealer(&genesis);
+    let mut journal = new_sealer(&genesis);
     let config = CaptureConfig::DEFAULT;
 
     let mut ring =
@@ -195,7 +195,7 @@ fn recovery_keeps_flushed_frames_and_drops_a_torn_tail() {
     for i in 1..=300 {
         ring.append(&frame(i), 0).unwrap();
         if ring.should_seal(0) {
-            sealed.push(ring.seal(&mut sealer).unwrap());
+            sealed.push(ring.seal(&mut journal).unwrap());
         }
     }
     ring.sync().unwrap();
@@ -215,7 +215,7 @@ fn recovery_keeps_flushed_frames_and_drops_a_torn_tail() {
     for i in 301..=320 {
         assert_eq!(ring.append(&frame(i), 6).unwrap(), i);
     }
-    sealed.push(ring.seal(&mut sealer).unwrap());
+    sealed.push(ring.seal(&mut journal).unwrap());
 
     let expected: Vec<_> = (1..=320).map(frame).collect();
     assert_eq!(replay_all(&genesis, &sealed), expected);
@@ -269,7 +269,7 @@ fn recovery_fails_closed_on_an_altered_record_or_wrong_key() {
 fn replay_rejects_swapped_altered_or_out_of_order_segments() {
     let dir = tempfile::tempdir().unwrap();
     let genesis = genesis();
-    let mut sealer = sealer(&genesis);
+    let mut journal = new_sealer(&genesis);
     let config = CaptureConfig {
         seal_every_frames: 4,
         seal_every_ms: 60_000,
@@ -286,7 +286,7 @@ fn replay_rejects_swapped_altered_or_out_of_order_segments() {
     for i in 1..=8 {
         ring.append(&frame(i), 0).unwrap();
         if ring.should_seal(0) {
-            sealed.push(ring.seal(&mut sealer).unwrap());
+            sealed.push(ring.seal(&mut journal).unwrap());
         }
     }
     let (a, b) = (&sealed[0], &sealed[1]);
@@ -373,6 +373,6 @@ fn oversize_frames_and_foreign_signers_are_refused() {
     let err = ring.seal(&mut rogue).unwrap_err();
     assert_eq!(err.class(), "journal");
     assert_eq!(ring.pending().len(), 1);
-    let s = ring.seal(&mut sealer(&genesis)).unwrap();
+    let s = ring.seal(&mut new_sealer(&genesis)).unwrap();
     assert_eq!(s.commit.frame_count, 1);
 }
