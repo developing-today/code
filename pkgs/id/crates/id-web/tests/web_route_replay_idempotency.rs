@@ -106,7 +106,7 @@ fn five_replays_invoke_commit_exactly_once() {
         })
         .unwrap();
     let first_id = match first {
-        WebRouteAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id(),
+        WebRouteAdmissionOutcome::Committed { receipt, .. } => *receipt.envelope_id(),
         WebRouteAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit"),
     };
 
@@ -119,7 +119,7 @@ fn five_replays_invoke_commit_exactly_once() {
             .unwrap();
         match replay {
             WebRouteAdmissionOutcome::AlreadyCommitted { receipt } => {
-                assert_eq!(receipt.envelope_id(), first_id);
+                assert_eq!(receipt.envelope_id(), &first_id);
             }
             WebRouteAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
         }
