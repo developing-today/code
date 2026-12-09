@@ -94,11 +94,11 @@ struct ToggleVeto(HookId, Arc<AtomicBool>);
 impl PrepareHook for ToggleVeto {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "veto" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput) -> PrepareDecision {
         if self.1.load(Ordering::SeqCst) {
-            Ok(PrepareDecision::Veto { reason: "maintenance".to_string() })
+            PrepareDecision::Veto { reason: "maintenance".to_string() }
         } else {
-            Ok(PrepareDecision::Accept { annotations: vec![] })
+            PrepareDecision::Proceed
         }
     }
 }
@@ -112,12 +112,12 @@ fn web_route_prepare_veto_leaves_operation_id_retryable() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_prepare_hook(Arc::new(ToggleVeto(HookId::new("v1").unwrap(), veto.clone())));
+    pipeline.register_prepare(Arc::new(ToggleVeto(HookId::new("v1").unwrap(), veto.clone())));
     let admission = WebRouteAdmission::new(pipeline);
     let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/veto"));
 
     assert!(admission.admit_route(op("web-pv-1"), &env, &ctx("alice", TENANT_A), |_| Ok(1)).is_err());
     veto.store(false, Ordering::SeqCst);
     let ok = admission.admit_route(op("web-pv-1"), &env, &ctx("alice", TENANT_A), |_| Ok(2)).unwrap();
-    assert!(matches!(ok, WebRouteAdmissionOutcome::Committed { value: 2, .. }));
+    assert!(matches!(ok, WebRouteAdmissionOutcome::Committed { result: 2, .. }));
 }
