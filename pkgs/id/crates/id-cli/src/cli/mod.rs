@@ -37,6 +37,7 @@
 //!   registry     Browse, search and show worlds in registry lists
 //!   shell-listing Publish, inspect and attest signed shell listings
 //!   petname      List the petnames one owner gave, read-only, from a petnames journal
+//!   moderation   Sign, inspect and resolve id.label/1 moderation labels from local files
 //!   login        Login bindings, challenge proofs and key unlock
 //!   match-audit Export and verify signed match-audit v0 logs
 //!   walk       The #9106 walking skeleton, driven by hand (stored nodes, sync, reports)
@@ -125,6 +126,7 @@ pub mod hosted;
 pub mod login;
 pub mod match_audit;
 pub mod mcp;
+pub mod moderation;
 pub mod nav;
 pub mod petname;
 pub mod registry;
@@ -145,6 +147,7 @@ pub use hosted::{HostedCommand, HostedTarget};
 pub use login::{LoginBindingArgs, LoginCommand};
 pub use match_audit::MatchAuditCommand;
 pub use mcp::McpCommand;
+pub use moderation::ModerationCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
@@ -1551,6 +1554,16 @@ pub enum Command {
         /// The petname action to run.
         #[command(subcommand)]
         command: PetnameCommand,
+    },
+    /// Sign, inspect and resolve `id.label/1` moderation labels from local
+    /// files. Labels are advisory; nothing is published, hidden or deleted.
+    Moderation {
+        /// Print JSON instead of lines.
+        #[arg(long, global = true)]
+        json: bool,
+        /// The moderation action to run.
+        #[command(subcommand)]
+        command: ModerationCommand,
     },
     /// Export and verify signed match-audit v0 logs.
     #[command(subcommand)]

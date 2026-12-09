@@ -101,13 +101,21 @@ fn web_route_unknown_signer_refused_before_handler() {
     let admission = WebRouteAdmission::new(pipeline);
     let called = Arc::new(AtomicBool::new(false));
     let called_c = called.clone();
-    let env = carrier(WEB_ROUTE_DOMAIN, "mallory", &key(99), TENANT_A, route_payload("POST", "/unk"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "mallory",
+        &key(99),
+        TENANT_A,
+        route_payload("POST", "/unk"),
+    );
 
-    assert!(admission
-        .admit_route(op("web-unk-1"), &env, &ctx("mallory", TENANT_A), |_| {
-            called_c.store(true, Ordering::SeqCst);
-            Ok(())
-        })
-        .is_err());
+    assert!(
+        admission
+            .admit_route(op("web-unk-1"), &env, &ctx("mallory", TENANT_A), |_| {
+                called_c.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .is_err()
+    );
     assert!(!called.load(Ordering::SeqCst));
 }

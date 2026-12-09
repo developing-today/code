@@ -268,17 +268,19 @@ impl DefaultHomeState {
         let d5_graph = snapshot
             .route_states
             .get(crate::default_home_routes::NS_D5_GRAPH)
-            .and_then(|bytes| match serde_json::from_slice::<graph::D5Dataset>(bytes) {
-                Ok(ds) => Some(ds),
-                Err(err) => {
-                    tracing::warn!(
-                        namespace = crate::default_home_routes::NS_D5_GRAPH,
-                        error = %err,
-                        "d5_graph snapshot schema mismatch; falling back to empty default"
-                    );
-                    None
-                }
-            })
+            .and_then(
+                |bytes| match serde_json::from_slice::<graph::D5Dataset>(bytes) {
+                    Ok(ds) => Some(ds),
+                    Err(err) => {
+                        tracing::warn!(
+                            namespace = crate::default_home_routes::NS_D5_GRAPH,
+                            error = %err,
+                            "d5_graph snapshot schema mismatch; falling back to empty default"
+                        );
+                        None
+                    }
+                },
+            )
             .unwrap_or_default();
         let routes_state = crate::default_home_routes::DefaultHomeRoutesState::from_persisted_map(
             &snapshot.route_states,
@@ -572,8 +574,8 @@ impl DefaultHomeState {
         let app_id = req.app_id.unwrap_or_else(|| "default-view".to_owned());
         let slot_id = req.slot_id;
         let page_id = req.page_id.unwrap_or_else(|| "workspace".to_owned());
-        let is_pure = crate::default_home_routes::layout_caps::app_capability_profile(&app_id)
-            .is_pure();
+        let is_pure =
+            crate::default_home_routes::layout_caps::app_capability_profile(&app_id).is_pure();
         let existing_prev = custom_session_id.as_deref().and_then(|cid| {
             self.sessions
                 .read()
@@ -598,9 +600,7 @@ impl DefaultHomeState {
         let escalated = req
             .escalated
             .unwrap_or_else(|| existing_prev.as_ref().is_some_and(|p| p.escalated));
-        let tick_count = existing_prev
-            .as_ref()
-            .map_or(1, |p| p.tick_count.max(1));
+        let tick_count = existing_prev.as_ref().map_or(1, |p| p.tick_count.max(1));
         let now_ms = crate::default_home_routes::apps_common::unix_now_ms();
 
         let make_session = move |num: u64| SessionDescriptor {
@@ -686,10 +686,7 @@ impl DefaultHomeState {
         let _guard = self.write_lock.lock().await;
         let now_ms = crate::default_home_routes::apps_common::unix_now_ms();
         let mut updated: Vec<SessionDescriptor> = {
-            let sessions = self
-                .sessions
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
+            let sessions = self.sessions.read().unwrap_or_else(PoisonError::into_inner);
             sessions.clone()
         };
 
@@ -833,7 +830,8 @@ impl DefaultHomeState {
             .await
             .map_err(map_join_err)??;
             if let Some(next_ver) = committed.version.checked_add(1) {
-                self.next_reco_version.fetch_max(next_ver, Ordering::Relaxed);
+                self.next_reco_version
+                    .fetch_max(next_ver, Ordering::Relaxed);
             }
             committed
         } else {
@@ -922,11 +920,10 @@ impl DefaultHomeState {
             )
         })?;
         let store_handle = Arc::clone(store);
-        let save_res = tokio::task::spawn_blocking(move || {
-            store_handle.save_route_state(namespace, &bytes)
-        })
-        .await
-        .map_err(map_join_err);
+        let save_res =
+            tokio::task::spawn_blocking(move || store_handle.save_route_state(namespace, &bytes))
+                .await
+                .map_err(map_join_err);
         let save_err = match save_res {
             Ok(Ok(())) => return Ok(()),
             Ok(Err(err)) | Err(err) => err,
@@ -1382,15 +1379,21 @@ mod tests {
             path.is_file().then_some(path)
         }
 
-        fn compile_sandbox(&self, app_id: &str) -> Option<Result<id_worlds::sandbox::Sandbox, String>> {
+        fn compile_sandbox(
+            &self,
+            app_id: &str,
+        ) -> Option<Result<id_worlds::sandbox::Sandbox, String>> {
             let path = self.wasm_path(app_id)?;
             let bytes = match std::fs::read(&path) {
                 Ok(b) => b,
                 Err(err) => return Some(Err(format!("read {}: {err}", path.display()))),
             };
             Some(
-                id_worlds::sandbox::Sandbox::compile(&bytes, id_worlds::sandbox::SandboxLimits::default())
-                    .map_err(|err| format!("compile {}: {err}", path.display())),
+                id_worlds::sandbox::Sandbox::compile(
+                    &bytes,
+                    id_worlds::sandbox::SandboxLimits::default(),
+                )
+                .map_err(|err| format!("compile {}: {err}", path.display())),
             )
         }
     }
@@ -1401,7 +1404,11 @@ mod tests {
                 && self.wasm_path(app_id).is_some()
         }
 
-        fn render_view(&self, app_id: &str, platform_id: &str) -> Option<Result<NativeAppView, String>> {
+        fn render_view(
+            &self,
+            app_id: &str,
+            platform_id: &str,
+        ) -> Option<Result<NativeAppView, String>> {
             if !self.supports_app(app_id, platform_id) {
                 return None;
             }
@@ -1418,11 +1425,15 @@ mod tests {
                 guard.insert(app_id.to_owned(), inst);
             }
             let inst = guard.get_mut(app_id)?;
-            Some(inst.view().map_err(|e| e.to_string()).map(|bytes| NativeAppView {
-                app_id: app_id.to_owned(),
-                title: app_id.to_owned(),
-                raw_view: String::from_utf8_lossy(&bytes).into_owned(),
-            }))
+            Some(
+                inst.view()
+                    .map_err(|e| e.to_string())
+                    .map(|bytes| NativeAppView {
+                        app_id: app_id.to_owned(),
+                        title: app_id.to_owned(),
+                        raw_view: String::from_utf8_lossy(&bytes).into_owned(),
+                    }),
+            )
         }
 
         fn apply_input(
@@ -1450,11 +1461,15 @@ mod tests {
             if let Err(err) = inst.update(1, input.as_bytes()) {
                 return Some(Err(err.to_string()));
             }
-            Some(inst.view().map_err(|e| e.to_string()).map(|bytes| NativeAppView {
-                app_id: app_id.to_owned(),
-                title: app_id.to_owned(),
-                raw_view: String::from_utf8_lossy(&bytes).into_owned(),
-            }))
+            Some(
+                inst.view()
+                    .map_err(|e| e.to_string())
+                    .map(|bytes| NativeAppView {
+                        app_id: app_id.to_owned(),
+                        title: app_id.to_owned(),
+                        raw_view: String::from_utf8_lossy(&bytes).into_owned(),
+                    }),
+            )
         }
 
         fn render_with_transient_input(
@@ -1477,11 +1492,15 @@ mod tests {
             if let Err(err) = inst.update(1, input.as_bytes()) {
                 return Some(Err(err.to_string()));
             }
-            Some(inst.view().map_err(|e| e.to_string()).map(|bytes| NativeAppView {
-                app_id: app_id.to_owned(),
-                title: app_id.to_owned(),
-                raw_view: String::from_utf8_lossy(&bytes).into_owned(),
-            }))
+            Some(
+                inst.view()
+                    .map_err(|e| e.to_string())
+                    .map(|bytes| NativeAppView {
+                        app_id: app_id.to_owned(),
+                        title: app_id.to_owned(),
+                        raw_view: String::from_utf8_lossy(&bytes).into_owned(),
+                    }),
+            )
         }
     }
 
@@ -1506,67 +1525,73 @@ mod tests {
         };
 
         if has_wasm("phpbb") {
-        // 1. phpbb native zero-WASM semantic HTML5 from real Wasmtime execution
-        let (s, _, b) = send_req(
-            &router,
-            Request::builder()
-                .uri("/native/phpbb")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK);
-        let phpbb = String::from_utf8(b).unwrap();
-        assert!(phpbb.contains("<main"));
-        assert!(phpbb.contains("<nav"));
-        assert!(phpbb.contains("<table"));
-        assert!(phpbb.contains("<form"));
-        assert!(phpbb.contains("<label for="));
-        assert!(!phpbb.contains("<input type=\"hidden\""));
-        assert!(!phpbb.contains(".wasm"));
-        assert!(!phpbb.contains("<canvas"));
-
+            // 1. phpbb native zero-WASM semantic HTML5 from real Wasmtime execution
+            let (s, _, b) = send_req(
+                &router,
+                Request::builder()
+                    .uri("/native/phpbb")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let phpbb = String::from_utf8(b).unwrap();
+            assert!(phpbb.contains("<main"));
+            assert!(phpbb.contains("<nav"));
+            assert!(phpbb.contains("<table"));
+            assert!(phpbb.contains("<form"));
+            assert!(phpbb.contains("<label for="));
+            assert!(!phpbb.contains("<input type=\"hidden\""));
+            assert!(!phpbb.contains(".wasm"));
+            assert!(!phpbb.contains("<canvas"));
         } else {
             skip("phpbb");
         }
 
         if has_wasm("sheets") {
-        // 2. sheets live Wasmtime formula recomputation on POST /native/sheets
-        let (s, _, b) = send_req(
-            &router,
-            Request::builder()
-                .method("POST")
-                .uri("/native/sheets")
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("input=SET+A1+42"))
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK);
-        let sheets = String::from_utf8(b).unwrap();
-        assert!(sheets.contains("SET_OK A1=42"), "sheets missing SET_OK: {sheets}");
-        assert!(sheets.contains("<td>92</td>"), "sheets missing recomputed B1=92");
-        assert!(sheets.contains("<td>138</td>"), "sheets missing recomputed B2=138");
-
+            // 2. sheets live Wasmtime formula recomputation on POST /native/sheets
+            let (s, _, b) = send_req(
+                &router,
+                Request::builder()
+                    .method("POST")
+                    .uri("/native/sheets")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("input=SET+A1+42"))
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let sheets = String::from_utf8(b).unwrap();
+            assert!(
+                sheets.contains("SET_OK A1=42"),
+                "sheets missing SET_OK: {sheets}"
+            );
+            assert!(
+                sheets.contains("<td>92</td>"),
+                "sheets missing recomputed B1=92"
+            );
+            assert!(
+                sheets.contains("<td>138</td>"),
+                "sheets missing recomputed B2=138"
+            );
         } else {
             skip("sheets");
         }
 
         if has_wasm("default-view") {
-        // 3. default-view <embed-slot kind="wasm"> lowers to pure semantic fallback on /native
-        let (s, _, b) = send_req(
-            &router,
-            Request::builder()
-                .uri("/native/default-view")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK);
-        let dv_native = String::from_utf8(b).unwrap();
-        assert!(!dv_native.contains("<roc-wasm-app"));
-        assert!(!dv_native.contains(".wasm"));
-
+            // 3. default-view <embed-slot kind="wasm"> lowers to pure semantic fallback on /native
+            let (s, _, b) = send_req(
+                &router,
+                Request::builder()
+                    .uri("/native/default-view")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let dv_native = String::from_utf8(b).unwrap();
+            assert!(!dv_native.contains("<roc-wasm-app"));
+            assert!(!dv_native.contains(".wasm"));
         } else {
             skip("default-view");
         }
@@ -1584,97 +1609,99 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::OK);
         let ttt = String::from_utf8(b).unwrap();
-        assert!(ttt.contains("X--------  plays=1 next=O"), "ttt output: {ttt}");
+        assert!(
+            ttt.contains("X--------  plays=1 next=O"),
+            "ttt output: {ttt}"
+        );
 
         if has_wasm("chess") {
-        let (s, _, b) = send_req(
-            &router,
-            Request::builder()
-                .uri("/native/chess")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK);
-        let chess = String::from_utf8(b).unwrap();
-        assert!(chess.contains("<pre"));
-        assert!(chess.contains("<form"));
-
+            let (s, _, b) = send_req(
+                &router,
+                Request::builder()
+                    .uri("/native/chess")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let chess = String::from_utf8(b).unwrap();
+            assert!(chess.contains("<pre"));
+            assert!(chess.contains("<form"));
         } else {
             skip("chess");
         }
 
         if has_wasm("html-viewer") {
-        // 5. html-viewer real Wasmtime sanitizer for unsafe vs safe ?url=
-        let (s, _, b) = send_req(
-            &router,
-            Request::builder()
-                .uri("/native/html-viewer?url=javascript:alert(1)")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK);
-        let hv_bad = String::from_utf8(b).unwrap();
-        assert!(hv_bad.contains("neutralized_urls=1"), "hv_bad: {hv_bad}");
-        assert!(hv_bad.contains("(blocked)"), "hv_bad: {hv_bad}");
-        assert!(!hv_bad.to_ascii_lowercase().contains("javascript:"));
+            // 5. html-viewer real Wasmtime sanitizer for unsafe vs safe ?url=
+            let (s, _, b) = send_req(
+                &router,
+                Request::builder()
+                    .uri("/native/html-viewer?url=javascript:alert(1)")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let hv_bad = String::from_utf8(b).unwrap();
+            assert!(hv_bad.contains("neutralized_urls=1"), "hv_bad: {hv_bad}");
+            assert!(hv_bad.contains("(blocked)"), "hv_bad: {hv_bad}");
+            assert!(!hv_bad.to_ascii_lowercase().contains("javascript:"));
 
-        let (s, _, b) = send_req(
-            &router,
-            Request::builder()
-                .uri("/native/html-viewer?url=https://example.invalid/doc")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK);
-        let hv_ok = String::from_utf8(b).unwrap();
-        assert!(hv_ok.contains("href=\"https://example.invalid/doc\""), "hv_ok: {hv_ok}");
-
+            let (s, _, b) = send_req(
+                &router,
+                Request::builder()
+                    .uri("/native/html-viewer?url=https://example.invalid/doc")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let hv_ok = String::from_utf8(b).unwrap();
+            assert!(
+                hv_ok.contains("href=\"https://example.invalid/doc\""),
+                "hv_ok: {hv_ok}"
+            );
         } else {
             skip("html-viewer");
         }
 
         if has_wasm("default-view") {
-        // 6. /embed/default-view emits <roc-wasm-app> + <noscript> + embed.mjs
-        let (s, _, b) = send_req(
-            &router,
-            Request::builder()
-                .uri("/embed/default-view")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK);
-        let embed = String::from_utf8(b).unwrap();
-        assert!(embed.contains("<roc-wasm-app"));
-        assert!(embed.contains("<noscript>"));
-        assert!(embed.contains("/static/roc-web-wasm/embed.mjs"));
-
+            // 6. /embed/default-view emits <roc-wasm-app> + <noscript> + embed.mjs
+            let (s, _, b) = send_req(
+                &router,
+                Request::builder()
+                    .uri("/embed/default-view")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK);
+            let embed = String::from_utf8(b).unwrap();
+            assert!(embed.contains("<roc-wasm-app"));
+            assert!(embed.contains("<noscript>"));
+            assert!(embed.contains("/static/roc-web-wasm/embed.mjs"));
         } else {
             skip("default-view");
         }
 
         if has_wasm("docs-viewer") {
-        // 7. Gopher & Gemini compat gateways run real docs-viewer.wasm transient input
-        for route in [
-            "/compat/gopher/docs-viewer/next",
-            "/compat/gemini/docs-viewer/next",
-        ] {
-            let (s, _, b) = send_req(
-                &router,
-                Request::builder().uri(route).body(Body::empty()).unwrap(),
-            )
-            .await;
-            assert_eq!(s, StatusCode::OK);
-            let html = String::from_utf8(b).unwrap();
-            assert!(html.contains("[1]"));
-            assert!(html.contains("<main"));
-            assert!(html.contains("Portable Document Export"), "{route}: {html}");
-            assert!(!html.contains("<script"));
-        }
-
+            // 7. Gopher & Gemini compat gateways run real docs-viewer.wasm transient input
+            for route in [
+                "/compat/gopher/docs-viewer/next",
+                "/compat/gemini/docs-viewer/next",
+            ] {
+                let (s, _, b) = send_req(
+                    &router,
+                    Request::builder().uri(route).body(Body::empty()).unwrap(),
+                )
+                .await;
+                assert_eq!(s, StatusCode::OK);
+                let html = String::from_utf8(b).unwrap();
+                assert!(html.contains("[1]"));
+                assert!(html.contains("<main"));
+                assert!(html.contains("Portable Document Export"), "{route}: {html}");
+                assert!(!html.contains("<script"));
+            }
         } else {
             skip("docs-viewer");
         }
@@ -4151,7 +4178,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scoped_fs_canonicalization_rejects_arbitrary_and_dangling_symlinks_and_has_no_fabricated_fallback() {
+    async fn scoped_fs_canonicalization_rejects_arbitrary_and_dangling_symlinks_and_has_no_fabricated_fallback()
+     {
         // 1. Unconfigured root: localFiles is empty and /api/files/read fails closed (no fabricated notes.md!)
         let (unconfigured_state, _dir1) = test_app_state().await;
         let unconfigured_router = create_router(unconfigured_state, WebSecurity::default());
@@ -4266,7 +4294,8 @@ mod tests {
         // 1. Fresh persistent store starts with ZERO hardcoded fixture recommendations
         {
             let (mut state, _d) = test_app_state().await;
-            state.default_home = Arc::new(DefaultHomeState::open(db_path.clone(), None).await.unwrap());
+            state.default_home =
+                Arc::new(DefaultHomeState::open(db_path.clone(), None).await.unwrap());
             let router = create_router(state, WebSecurity::default());
 
             let (s, _, b) = send_req(
@@ -4363,7 +4392,10 @@ mod tests {
                 .filter_map(|i| i["object_id"].as_str())
                 .collect();
             assert!(alice_ids.contains(&"priv-1"));
-            assert!(!alice_ids.contains(&"sim-ok"), "opt_out=true must exclude similar-user");
+            assert!(
+                !alice_ids.contains(&"sim-ok"),
+                "opt_out=true must exclude similar-user"
+            );
 
             // Dynamic sidebar reflects new stream post
             let (s, _, _) = send_req(
@@ -4373,7 +4405,9 @@ mod tests {
                     .uri("/api/stream/post")
                     .header(header::CONTENT_TYPE, "application/json")
                     .header(header::ACCEPT, "application/json")
-                    .body(Body::from(r#"{"kind":"chat","author":"zoe","body":"dynamic-sidebar-marker"}"#))
+                    .body(Body::from(
+                        r#"{"kind":"chat","author":"zoe","body":"dynamic-sidebar-marker"}"#,
+                    ))
                     .unwrap(),
             )
             .await;
@@ -4420,7 +4454,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recommendations_enforce_unconditional_self_edge_exclusion_and_top1_cap_across_all_surfaces() {
+    async fn recommendations_enforce_unconditional_self_edge_exclusion_and_top1_cap_across_all_surfaces()
+     {
         let (state, _dir) = test_app_state().await;
         let router = create_router(state, WebSecurity::default());
 
@@ -4471,10 +4506,22 @@ mod tests {
                 .filter_map(|x| x["object_id"].as_str())
                 .collect();
             assert_eq!(item_ids.len(), 5, "items len for {uri}");
-            assert!(!item_ids.contains(&"self-doc-99"), "self-edge in items for {uri}");
-            assert!(item_ids.contains(&"t1"), "highest-scored top1 missing in items for {uri}");
-            assert!(!item_ids.contains(&"t2"), "excess top1 t2 in items for {uri}");
-            assert!(!item_ids.contains(&"t3"), "excess top1 t3 in items for {uri}");
+            assert!(
+                !item_ids.contains(&"self-doc-99"),
+                "self-edge in items for {uri}"
+            );
+            assert!(
+                item_ids.contains(&"t1"),
+                "highest-scored top1 missing in items for {uri}"
+            );
+            assert!(
+                !item_ids.contains(&"t2"),
+                "excess top1 t2 in items for {uri}"
+            );
+            assert!(
+                !item_ids.contains(&"t3"),
+                "excess top1 t3 in items for {uri}"
+            );
             let top1_items = res["items"]
                 .as_array()
                 .unwrap()
@@ -4490,10 +4537,19 @@ mod tests {
                 .filter_map(|x| x["object_id"].as_str())
                 .collect();
             assert_eq!(env_ids.len(), 5, "envelopes len for {uri}");
-            assert!(!env_ids.contains(&"self-doc-99"), "self-edge in envelopes for {uri}");
+            assert!(
+                !env_ids.contains(&"self-doc-99"),
+                "self-edge in envelopes for {uri}"
+            );
             assert!(env_ids.contains(&"t1"), "t1 missing in envelopes for {uri}");
-            assert!(!env_ids.contains(&"t2"), "excess top1 t2 in envelopes for {uri}");
-            assert!(!env_ids.contains(&"t3"), "excess top1 t3 in envelopes for {uri}");
+            assert!(
+                !env_ids.contains(&"t2"),
+                "excess top1 t2 in envelopes for {uri}"
+            );
+            assert!(
+                !env_ids.contains(&"t3"),
+                "excess top1 t3 in envelopes for {uri}"
+            );
 
             // Monotonic ascending envelope version order preserved
             let versions: Vec<u64> = res["envelopes"]
@@ -4502,7 +4558,10 @@ mod tests {
                 .iter()
                 .filter_map(|x| x["version"].as_u64())
                 .collect();
-            assert!(versions.windows(2).all(|w| w[0] < w[1]), "ascending versions for {uri}");
+            assert!(
+                versions.windows(2).all(|w| w[0] < w[1]),
+                "ascending versions for {uri}"
+            );
 
             let sb_ids: Vec<&str> = res["sidebar"]["recommendations"]
                 .as_array()
@@ -4510,7 +4569,10 @@ mod tests {
                 .iter()
                 .filter_map(|x| x["object_id"].as_str())
                 .collect();
-            assert_eq!(sb_ids, env_ids, "sidebar.recommendations must match capped envelopes for {uri}");
+            assert_eq!(
+                sb_ids, env_ids,
+                "sidebar.recommendations must match capped envelopes for {uri}"
+            );
         }
 
         // 2. GET /api/home/sidebar?viewer=outsider
@@ -4544,10 +4606,20 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::OK);
         let html = String::from_utf8(b).unwrap();
-        for expected in ["data-reco-id=\"n1\"", "data-reco-id=\"n2\"", "data-reco-id=\"n3\"", "data-reco-id=\"n4\"", "data-reco-id=\"t1\""] {
+        for expected in [
+            "data-reco-id=\"n1\"",
+            "data-reco-id=\"n2\"",
+            "data-reco-id=\"n3\"",
+            "data-reco-id=\"n4\"",
+            "data-reco-id=\"t1\"",
+        ] {
             assert!(html.contains(expected), "SSR GET / missing {expected}");
         }
-        for forbidden in ["data-reco-id=\"self-doc-99\"", "data-reco-id=\"t2\"", "data-reco-id=\"t3\""] {
+        for forbidden in [
+            "data-reco-id=\"self-doc-99\"",
+            "data-reco-id=\"t2\"",
+            "data-reco-id=\"t3\"",
+        ] {
             assert!(!html.contains(forbidden), "SSR GET / leaked {forbidden}");
         }
     }

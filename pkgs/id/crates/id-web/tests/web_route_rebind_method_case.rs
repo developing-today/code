@@ -99,10 +99,30 @@ fn web_route_reusing_operation_id_with_different_method_refused_as_rebind() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let e_post = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/items"));
-    let e_del = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("post", "/v1/items"));
+    let e_post = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/items"),
+    );
+    let e_del = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("post", "/v1/items"),
+    );
 
-    let first = admission.admit_route(op("web-meth-1"), &e_post, &ctx("alice", TENANT_A), |_| Ok(1)).unwrap();
+    let first = admission
+        .admit_route(op("web-meth-1"), &e_post, &ctx("alice", TENANT_A), |_| {
+            Ok(1)
+        })
+        .unwrap();
     assert!(matches!(first, WebRouteAdmissionOutcome::Committed { .. }));
-    assert!(admission.admit_route(op("web-meth-1"), &e_del, &ctx("alice", TENANT_A), |_| Ok(2)).is_err());
+    assert!(
+        admission
+            .admit_route(op("web-meth-1"), &e_del, &ctx("alice", TENANT_A), |_| Ok(2))
+            .is_err()
+    );
 }

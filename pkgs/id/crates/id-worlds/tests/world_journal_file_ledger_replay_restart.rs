@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -96,7 +96,13 @@ fn world_journal_file_ledger_replay_after_restart_does_not_reappend() {
     let jpath = tmp.path().join("journal.jsonl");
     let ldir = tmp.path().join("ledger");
     let odir = tmp.path().join("outbox");
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(4)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(4)).unwrap(),
+    );
 
     {
         let (mut journal, _) = FileJournal::open(&jpath, "world-flr").unwrap();
@@ -107,8 +113,13 @@ fn world_journal_file_ledger_replay_after_restart_does_not_reappend() {
             Arc::new(FileOutboxJournal::new(&odir)),
         );
         let adm = WorldJournalAdmission::new(p);
-        let first = adm.admit_append(&mut journal, op("wj-flr-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-        assert!(matches!(first, WorldJournalAdmissionOutcome::Committed { .. }));
+        let first = adm
+            .admit_append(&mut journal, op("wj-flr-1"), &env, &ctx("alice", TENANT_A))
+            .unwrap();
+        assert!(matches!(
+            first,
+            WorldJournalAdmissionOutcome::Committed { .. }
+        ));
     }
 
     let (mut journal2, before_replay) = FileJournal::open(&jpath, "world-flr").unwrap();
@@ -119,8 +130,13 @@ fn world_journal_file_ledger_replay_after_restart_does_not_reappend() {
         Arc::new(FileOutboxJournal::new(&odir)),
     );
     let adm2 = WorldJournalAdmission::new(p2);
-    let replay = adm2.admit_append(&mut journal2, op("wj-flr-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-    assert!(matches!(replay, WorldJournalAdmissionOutcome::AlreadyCommitted { .. }));
+    let replay = adm2
+        .admit_append(&mut journal2, op("wj-flr-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
+    assert!(matches!(
+        replay,
+        WorldJournalAdmissionOutcome::AlreadyCommitted { .. }
+    ));
     drop(journal2);
     let (_, after_replay) = FileJournal::open(&jpath, "world-flr").unwrap();
     assert_eq!(after_replay.len(), before_replay.len());
