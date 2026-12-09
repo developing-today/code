@@ -1538,6 +1538,41 @@ test("semantic/2: parseView accepts version 2 and the six new kinds render nativ
   assert.equal(items[0].querySelector("summary").textContent, "src");
   assert.equal(items[1].textContent, "main.rs");
   assert.equal(items[2].textContent, "README.md");
+
+  // aria-expanded follows the reader's toggle, not the starting state.
+  details.setAttribute("open", "");
+  details.dispatchEvent({ type: "toggle" });
+  assert.equal(items[0].getAttribute("aria-expanded"), "true");
+
+  const firstBranchOpen = () =>
+    container.querySelectorAll(".sem-tree-item")[0].querySelector("details").hasAttribute("open");
+
+  // A rebuild with the same expanded value keeps the branch the reader opened.
+  renderSemantic(container, parsed);
+  const kept = container.querySelectorAll(".sem-tree-item")[0];
+  assert.equal(kept.querySelector("details").hasAttribute("open"), true);
+  assert.equal(kept.getAttribute("aria-expanded"), "true");
+
+  // When the app changes the branch's expanded value, the app's value wins.
+  const reopened = parseView(raw.replace('"expanded":false', '"expanded":true'));
+  renderSemantic(container, reopened);
+  assert.equal(firstBranchOpen(), true);
+  renderSemantic(container, parsed);
+  assert.equal(firstBranchOpen(), false);
+
+  // Enter, Space and Tab on a summary keep their native action and do not
+  // reach the app's key handler.
+  for (const summary of container.querySelectorAll("summary")) {
+    for (const key of ["Enter", " ", "Tab"]) {
+      const ev = { type: "keydown", key };
+      summary.dispatchEvent(ev);
+      assert.equal(ev.propagationStopped, true);
+      assert.equal(ev.defaultPrevented, false);
+    }
+    const other = { type: "keydown", key: "ArrowDown" };
+    summary.dispatchEvent(other);
+    assert.equal(other.propagationStopped, false);
+  }
 });
 
 test("renderScreen: invalid and no-op style spans do not mask overlapping subsequent valid spans", () => {

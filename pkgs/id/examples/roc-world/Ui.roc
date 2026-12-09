@@ -758,8 +758,46 @@ Ui := {}.{
     tone_node = |node_kind, tone, content| {
         norm = norm_tone(tone)
         clean = Line.sanitize(content)
-        blank = List.is_empty(trim_spaces_bytes(Str.to_utf8(clean)))
+        blank = is_blank_text(clean)
         make_text_node(node_kind, [str_attr("tone", norm)], if blank { norm } else { clean })
+    }
+
+    ## Blank as id-core reads it: empty, or only Unicode whitespace (Rust's
+    ## `char::is_whitespace`), so a no-break space alone still counts as blank.
+    is_blank_text : Str -> Bool
+    is_blank_text = |s| blank_from(Str.to_utf8(s), 0)
+
+    blank_from : List(U8), U64 -> Bool
+    blank_from = |bytes, i| {
+        if i >= List.len(bytes) {
+            Bool.True
+        } else {
+            step = whitespace_len(bytes, i)
+            if step == 0 { Bool.False } else { blank_from(bytes, i + step) }
+        }
+    }
+
+    ## Byte length of the whitespace character at `i`, or 0 when there is none.
+    whitespace_len : List(U8), U64 -> U64
+    whitespace_len = |bytes, i| {
+        b0 = List.get(bytes, i) ?? 0
+        b1 = List.get(bytes, i + 1) ?? 0
+        b2 = List.get(bytes, i + 2) ?? 0
+        if b0 == 32 or (b0 >= 9 and b0 <= 13) {
+            1
+        } else if b0 == 194 and (b1 == 133 or b1 == 160) {
+            2
+        } else if b0 == 225 and b1 == 154 and b2 == 128 {
+            3
+        } else if b0 == 226 and b1 == 128 and ((b2 >= 128 and b2 <= 138) or b2 == 168 or b2 == 169 or b2 == 175) {
+            3
+        } else if b0 == 226 and b1 == 129 and b2 == 159 {
+            3
+        } else if b0 == 227 and b1 == 128 and b2 == 128 {
+            3
+        } else {
+            0
+        }
     }
 
     norm_tone : Str -> Str
@@ -800,7 +838,7 @@ Ui := {}.{
     tree_item : Str, Bool, List(Node) -> Node
     tree_item = |label, expanded, branches| {
         clean = Line.sanitize(label)
-        shown = if List.is_empty(trim_spaces_bytes(Str.to_utf8(clean))) { "(untitled)" } else { clean }
+        shown = if is_blank_text(clean) { "(untitled)" } else { clean }
         make_container(
             "tree-item",
             [str_attr("label", shown), bool_attr("expanded", expanded)],
@@ -1586,12 +1624,14 @@ expect {
         Ui.meter("Broken", 3, 0, ""),
         Ui.badge("LOUD", "3 stale"),
         Ui.toast("error", ""),
+        Ui.badge("success", "\u(a0)\u(3000)"),
         Ui.sparkline("Load", [1, 5, 3, 9]),
         Ui.sparkline("Empty", []),
         Ui.tree("Files", [
             Ui.text("dropped"),
             Ui.tree_item("src", Bool.False, [Ui.tree_item("main.rs", Bool.True, [])]),
             Ui.tree_item("", Bool.True, []),
+            Ui.tree_item("\u(a0)", Bool.True, []),
         ]),
     ]), [])
     json = Ui.render_json(d)
@@ -1608,6 +1648,8 @@ expect {
     and Str.contains(proj, "Broken: unknown")
     and Str.contains(proj, "[info] 3 stale")
     and Str.contains(proj, "[error] error")
+    and Str.contains(proj, "[success] success")
+    and !Str.contains(json, "\u(a0)")
     and Str.contains(proj, "Load: 1 5 3 9")
     and Str.contains(proj, "Empty: no data")
     and Str.contains(proj, "== Files ==")

@@ -628,6 +628,80 @@ function buildSemanticMeter(docRef, node) {
 }
 
 /**
+ * Keys that open, close or move focus from a disclosure summary. The
+ * viewer's own key handlers send keys to the app and cancel them, so stop
+ * these at the summary and leave their native action alone.
+ */
+const DISCLOSURE_KEYS = new Set(["Enter", " ", "Spacebar", "Tab"]);
+
+function keepDisclosureKeys(summary) {
+  summary.addEventListener("keydown", (event) => {
+    if (DISCLOSURE_KEYS.has(event?.key)) event.stopPropagation?.();
+  });
+}
+
+function firstChildTagged(el, tag) {
+  for (const child of el?.childNodes ?? []) {
+    if (child?.tagName === tag) return child;
+  }
+  return null;
+}
+
+/**
+ * Give every tree branch's `<details>` a key made of its position and label
+ * path, so a rebuilt view can find the branch it replaces.
+ */
+function assignTreeKeys(el, prefix) {
+  let index = 0;
+  for (const child of el?.childNodes ?? []) {
+    if (child?.nodeType !== 1) continue;
+    if (child.classList?.contains("sem-tree-item")) {
+      const details = firstChildTagged(child, "DETAILS");
+      const label = details
+        ? (firstChildTagged(details, "SUMMARY")?.textContent ?? "")
+        : child.textContent;
+      const key = `${prefix}/${index}:${label}`;
+      index++;
+      if (details) {
+        details.dataset.treeKey = key;
+        assignTreeKeys(firstChildTagged(details, "UL"), key);
+      }
+    } else {
+      assignTreeKeys(child, prefix);
+    }
+  }
+}
+
+function collectTreeBranches(el, out) {
+  for (const child of el?.childNodes ?? []) {
+    if (child?.nodeType !== 1) continue;
+    if (child.tagName === "DETAILS" && typeof child.dataset?.treeKey === "string") {
+      out.set(child.dataset.treeKey, child);
+    }
+    collectTreeBranches(child, out);
+  }
+  return out;
+}
+
+/**
+ * Carry the reader's open or closed choice over to the rebuilt branch, as
+ * long as the app has not changed that branch's own `expanded` value.
+ */
+function keepTreeExpansion(oldRoot, newRoot) {
+  assignTreeKeys(newRoot, "");
+  const previous = collectTreeBranches(oldRoot, new Map());
+  if (previous.size === 0) return;
+  for (const [key, details] of collectTreeBranches(newRoot, new Map())) {
+    const old = previous.get(key);
+    if (!old || old.dataset.initialOpen !== details.dataset.initialOpen) continue;
+    const open = old.hasAttribute("open");
+    if (open) details.setAttribute("open", "");
+    else details.removeAttribute("open");
+    details.parentNode?.setAttribute?.("aria-expanded", open ? "true" : "false");
+  }
+}
+
+/**
  * A sparkline as a glyph ramp with a summary, plus every value in a
  * table, so nothing depends on seeing the shape.
  * @param {Document} docRef
@@ -666,6 +740,7 @@ function buildSemanticSparkline(docRef, node) {
   const details = docRef.createElement("details");
   const detailsSummary = docRef.createElement("summary");
   detailsSummary.textContent = "Values";
+  keepDisclosureKeys(detailsSummary);
   const table = docRef.createElement("table");
   const row = docRef.createElement("tr");
   for (const v of points) {
@@ -1042,8 +1117,14 @@ function buildSemanticNode(docRef, node, opts, depth) {
     el.setAttribute("aria-expanded", isOpen ? "true" : "false");
     const details = docRef.createElement("details");
     if (isOpen) details.setAttribute("open", "");
+    details.dataset.initialOpen = isOpen ? "true" : "false";
+    // aria-expanded follows what the reader sees, not the starting state.
+    details.addEventListener("toggle", () => {
+      el.setAttribute("aria-expanded", details.hasAttribute("open") ? "true" : "false");
+    });
     const summary = docRef.createElement("summary");
     summary.textContent = label;
+    keepDisclosureKeys(summary);
     const group = docRef.createElement("ul");
     group.setAttribute("role", "group");
     group.append(...nested);
@@ -1394,6 +1475,7 @@ export function renderSemantic(container, doc, opts = {}) {
     wrapper.append(bar);
   }
 
+  keepTreeExpansion(container, wrapper);
   container.replaceChildren(wrapper);
 }
 
