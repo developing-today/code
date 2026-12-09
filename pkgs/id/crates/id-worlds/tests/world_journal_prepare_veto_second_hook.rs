@@ -94,8 +94,8 @@ struct OkPrep(HookId);
 impl PrepareHook for OkPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "ok" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept { annotations: vec![] })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Proceed
     }
 }
 
@@ -103,8 +103,8 @@ struct VetoPrep(HookId);
 impl PrepareHook for VetoPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "veto" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Veto { reason: "blocked".to_string() })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Veto { reason: "blocked".to_string() }
     }
 }
 
@@ -119,8 +119,8 @@ fn world_journal_second_prepare_hook_veto_aborts_append() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_prepare_hook(Arc::new(OkPrep(HookId::new("p1").unwrap())));
-    pipeline.add_prepare_hook(Arc::new(VetoPrep(HookId::new("p2").unwrap())));
+    pipeline.register_prepare(Arc::new(OkPrep(HookId::new("p1").unwrap())));
+    pipeline.register_prepare(Arc::new(VetoPrep(HookId::new("p2").unwrap())));
     let admission = WorldJournalAdmission::new(pipeline);
     let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(2)).unwrap());
 
