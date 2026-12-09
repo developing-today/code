@@ -247,13 +247,8 @@ fn recovery_fails_closed_on_an_altered_record_or_wrong_key() {
     assert_eq!(err.class(), "tampered");
 
     // Flip one byte inside the third frame (header 48, records 44 + len).
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-        .unwrap();
-    let mut data = Vec::new();
-    file.read_to_end(&mut data).unwrap();
+    let mut data = std::fs::read(&path).unwrap();
+    let mut file = OpenOptions::new().write(true).open(&path).unwrap();
     let offset = 48 + (44 + frame(1).len()) + (44 + frame(2).len()) + 12;
     data[offset] ^= 0xff;
     file.seek(SeekFrom::Start(0)).unwrap();
