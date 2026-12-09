@@ -1,0 +1,43 @@
+# Timers
+
+Named countdown timers and a Pomodoro cycle that keep ringing while the app is
+closed (#21554). Each running timer is one host `schedule.at` fire at the
+moment it ends, so the host wakes the app to ring it.
+
+## Commands
+
+| Command | Effect |
+| --- | --- |
+| `start <name> <duration>` | Count down `25m`, `90s`, `1h30m` or a bare number of minutes, up to 7 days. |
+| `pause <name>` / `resume <name>` | Hold a timer with what is left, then carry on from the new time. |
+| `cancel <name>` | Drop a timer and its fire. |
+| `clear` | Drop the timers that have rung. |
+| `pomodoro [work short long every]` | Work and break phases in minutes, 25, 5 and 15 with a long break after every 4th work phase by default. |
+| `skip` | End the current Pomodoro phase now without ringing. |
+| `now <unix ms>` | Set the clock by hand on a host without `time.now`. |
+
+## How time works
+
+`start`, `pause`, `resume`, `pomodoro` and `skip` need the current time. They
+wait in a queue of at most 16 while the app asks the host for `time.now`, and
+the answer applies them in order. The app then rings any timer already past
+its end and asks for one `schedule.at` per running timer, cancelling the fires
+it no longer wants.
+
+A fire rings its timer. A Pomodoro phase hands over to the next one, which
+starts where the last ended, so the cycle keeps going while the app is
+closed. A phase found long past its end when the time arrives rings once and
+the next phase starts from now. A fire for a timer that has since been
+paused, cancelled or changed is ignored.
+
+Snapshot and restore keep the timers, the fires the host holds, the pending
+requests and the queue. At most 16 timers run at once.
+
+## Build
+
+```sh
+cd program && bash build.sh   # roc-world wasm
+cd stdio && bash build.sh     # roc-stdio binary
+cd web && bash build.sh       # roc-web-wasm bundle
+roc test program/main.roc
+```
