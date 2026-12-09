@@ -56,11 +56,22 @@ cargo test -p id-tui-shell   # capability-statement tests
   SSH terminal presenter. The answer is checked against the
   form's field model before it is sent, and a rejection with a
   fresh token re-presents the form.
+- **Release preflight — landed** (`src/release.rs`): a host with an
+  active module admits only joins that name it (#19253). Before each
+  connection's join the shell sends an `info` query and verifies the
+  `module_info` reply the way the browser shell verifies its release
+  proof: a signed bundle whose publisher the host's trust list
+  accepted, valid bundle and release-proof signatures, and one module
+  named throughout. The join on the same stream then names the module
+  hash and release identity. A world running anything else is
+  refused unless `--module-hash` pins the module.
+  `tests/release_preflight.rs` checks this against a live host.
 
 Run it against a world host:
 
 ```sh
-cargo run -p id-tui-shell -- --node <node-id> --capability <cap> [--world <name>]
+cargo run -p id-tui-shell -- --node <node-id> --capability <cap> [--world <name>] \
+  [--module-hash <hash> [--release-identity <id>]]
 ```
 
 ## Capability statement
