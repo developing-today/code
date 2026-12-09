@@ -75,11 +75,11 @@ fn evaluate_enforces_list_binding_active_window_and_scope() {
         })
     );
 
-    // EnforcementPoint::Admin is outside boundary.scope -> Allow.
+    // EnforcementPoint::CapabilityGrant is outside boundary.scope -> Allow.
     let out = evaluate(
         &boundary,
         &list,
-        EnforcementPoint::Admin,
+        EnforcementPoint::CapabilityGrant,
         Some("CU"),
         &BTreeSet::new(),
         &BTreeSet::new(),
