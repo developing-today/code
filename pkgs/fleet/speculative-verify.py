@@ -91,13 +91,16 @@ def working_tree_hash(worktree: str) -> str:
 
     A temporary index is seeded from HEAD, then every non-ignored path,
     untracked files included, is staged into it, and the result is written
-    as a tree. The lane's real index file is never read or written.
+    as a tree. The lane's real index file is never read or written. The
+    worktree may be a subdirectory; the hash always covers the whole tree.
     """
     with tempfile.TemporaryDirectory(prefix="fleet-spec-idx-") as tmp:
         env = dict(os.environ)
         env["GIT_INDEX_FILE"] = os.path.join(tmp, "index")
         _git(worktree, "read-tree", "HEAD", env=env)
-        _git(worktree, "add", "-A", "--", ".", env=env)
+        # ":/" is the top of the working tree, so a worktree argument that
+        # is a subdirectory (pkgs/fleet) still hashes the whole tree.
+        _git(worktree, "add", "-A", "--", ":/", env=env)
         return _git(worktree, "write-tree", env=env)
 
 

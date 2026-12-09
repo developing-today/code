@@ -17,6 +17,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -26,6 +27,9 @@ SCRIPT = os.path.join(os.path.dirname(HERE), "speculative-verify.py")
 
 _spec = importlib.util.spec_from_file_location("speculative_verify", SCRIPT)
 sv = importlib.util.module_from_spec(_spec)
+# Registered before it runs: dataclasses resolve string annotations
+# through sys.modules[cls.__module__].
+sys.modules["speculative_verify"] = sv
 _spec.loader.exec_module(sv)
 
 
@@ -107,6 +111,19 @@ class SpeculativeVerifyTests(unittest.TestCase):
         self.run_()
         self.repo.write("ignored/build.out", "x\n")
         self.assertEqual(self.lookup()["verdict"], "likely green")
+
+    def test_a_subdirectory_worktree_still_hashes_the_whole_tree(self):
+        self.repo.write("sub/x.txt", "x\n")
+        git(self.repo.path, "add", "-A")
+        git(self.repo.path, "commit", "-q", "-m", "sub")
+        sub = os.path.join(self.repo.path, "sub")
+        call("run", "--worktree", sub, "--check", "true")
+        got = call("lookup", "--worktree", sub, "--check", "true")[1]
+        self.assertEqual(got["verdict"], "likely green")
+        # A change outside the subdirectory still moves the key.
+        self.repo.write("a.txt", "changed\n")
+        got = call("lookup", "--worktree", sub, "--check", "true")[1]
+        self.assertEqual(got["verdict"], "absent")
 
     def test_new_commit_invalidates_even_with_the_same_tree(self):
         self.run_()
