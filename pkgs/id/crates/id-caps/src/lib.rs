@@ -24,6 +24,7 @@ pub mod cap_class;
 pub mod cap_diff;
 pub mod cap_expr;
 pub mod cap_notice;
+pub mod cap_state;
 pub mod ceiling_audit;
 pub mod composition_purity;
 pub mod conformance_kit;
