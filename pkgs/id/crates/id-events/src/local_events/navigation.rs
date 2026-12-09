@@ -38,13 +38,18 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use p2panda_core::Hash;
 
 use super::LocalEvents;
-use id_core::graph::navigation::NavGraph;
+use id_core::graph::navigation::{Edge, EdgeKind, NavGraph, Node, NodeId, NodeKind, PartAnchorRef};
 use id_core::waiting::AuthorKey;
 use id_store::chain::{ChainExt, sign};
+use id_store::chat::CHAT_MESSAGE_KIND;
+use id_store::chat_anchor::{
+    AnchorOp, AnchorRecord, AnchorRelation, CHAT_ANCHOR_KIND, LinkState, PartAnchor,
+    TalkBindingState, project_anchors,
+};
 use id_store::note_checkpoints::{GroupRoles, NoteAccess, NotePrincipal, NoteRole};
 use id_store::note_links::{AppliedLink, LINK_KIND, NoteLinkOp, check_note_link_op, project_links};
 use id_store::note_navigation::project_navigation_subgraph;
@@ -198,8 +203,71 @@ impl LocalEvents {
         let receipt_at = |id: &Hash| Some(receipts.get(id).unwrap_or(LEGACY_RECEIPT));
 
         let can_read = |id: &Hash| readable.contains(id);
-        project_navigation_subgraph(&notes, &projection, &talk, &receipt_at, &can_read)
-            .context("projecting the note navigation graph")
+        let mut graph =
+            project_navigation_subgraph(&notes, &projection, &talk, &receipt_at, &can_read)
+                .context("projecting the note navigation graph")?;
+        let (threads, anchors) = self.chat_navigation_snapshot()?;
+        project_chat_navigation(
+            &mut graph,
+            &notes,
+            &threads,
+            &anchors,
+            &can_read,
+            &receipt_at,
+        )
+        .context("projecting chat anchor navigation")?;
+        Ok(graph)
+    }
+
+    /// Chat groups, their first visible message/anchor receipt, and the anchor events
+    /// this node may currently read. Groups are discovered from held chat-family events,
+    /// then both the roster and the group's history policy are rechecked by the store.
+    fn chat_navigation_snapshot(&self) -> Result<(BTreeMap<Hash, u64>, Vec<AnchorRecord>)> {
+        let reader = self.author();
+        self.read_store(|store| {
+            let mut groups = BTreeSet::new();
+            let mut group_creates = BTreeMap::new();
+            for (author, _) in store.chains()? {
+                for event in store.applied_events(&author, None, None, usize::MAX)? {
+                    let ext = &event.header.extensions;
+                    if ext.kind == "group.op" && ext.group.is_none() {
+                        groups.insert(event.id);
+                        group_creates.insert(event.id, event.id);
+                    }
+                    if matches!(ext.kind.as_str(), CHAT_MESSAGE_KIND | CHAT_ANCHOR_KIND)
+                        && let Some(group) = ext.group
+                    {
+                        groups.insert(group);
+                    }
+                }
+            }
+
+            let mut threads = BTreeMap::new();
+            let mut all_anchors = Vec::new();
+            for group in groups {
+                if !store.roster(&group)?.contains(&reader) {
+                    continue;
+                }
+                let messages = store.chat_timeline(&group, &reader)?;
+                let anchors = store.anchor_records(&group, &reader)?;
+                let mut event_ids: Vec<Hash> =
+                    group_creates.get(&group).copied().into_iter().collect();
+                event_ids.extend(messages.iter().map(|message| message.id));
+                event_ids.extend(anchors.iter().map(|anchor| anchor.id));
+                if event_ids.is_empty() {
+                    continue;
+                }
+                let receipts = store.first_receipts(&event_ids)?;
+                let created_at = event_ids
+                    .iter()
+                    .map(|id| receipts.get(id).unwrap_or(LEGACY_RECEIPT))
+                    .min()
+                    .unwrap_or(LEGACY_RECEIPT);
+                threads.insert(group, created_at);
+                all_anchors.extend(anchors);
+            }
+            Ok((threads, all_anchors))
+        })
     }
 
     /// The IDs of the notes this node's key may read (see the module documentation).
@@ -242,6 +310,250 @@ impl LocalEvents {
             .map(|note| note.id)
             .collect())
     }
+}
+
+fn chat_thread_id(group: Hash) -> NodeId {
+    NodeId::new(format!("chat-thread:{}", group.to_hex()))
+}
+
+fn project_chat_navigation(
+    graph: &mut NavGraph,
+    notes: &[NoteRecord],
+    threads: &BTreeMap<Hash, u64>,
+    anchors: &[AnchorRecord],
+    can_read: &dyn Fn(&Hash) -> bool,
+    receipt_at: &dyn Fn(&Hash) -> Option<u64>,
+) -> Result<()> {
+    let visible_notes: BTreeMap<Hash, &NoteRecord> = notes
+        .iter()
+        .filter(|note| can_read(&note.id))
+        .map(|note| (note.id, note))
+        .collect();
+    for (group, created_at) in threads {
+        graph
+            .insert_node(Node {
+                id: chat_thread_id(*group),
+                kind: NodeKind::ChatThread,
+                created_at: *created_at,
+                disputed: false,
+            })
+            .map_err(|error| anyhow!("adding a chat-thread node: {error:?}"))?;
+    }
+
+    let projection = project_anchors(anchors.iter().cloned());
+    let mut edges = BTreeMap::<String, Edge>::new();
+    for link in projection.links {
+        if !threads.contains_key(&link.conversation) {
+            continue;
+        }
+        let Some(target) = visible_notes.get(&link.target.object_id) else {
+            continue;
+        };
+        if owner_of(target) != Some(link.target.author) {
+            continue;
+        }
+        let kind = match link.relation {
+            AnchorRelation::About => EdgeKind::Discusses,
+            AnchorRelation::AnchoredToPart => EdgeKind::AnchoredTo,
+            AnchorRelation::DerivedFrom => EdgeKind::DerivedFrom,
+            AnchorRelation::TalkFor => continue,
+        };
+        let candidates = match link.state {
+            LinkState::Current | LinkState::Relocated => {
+                vec![(link.part.clone(), link.link_id, false)]
+            }
+            LinkState::Disputed => disputed_link_candidates(link.link_id, anchors)
+                .into_iter()
+                .map(|(part, event)| (part, event, true))
+                .collect(),
+            LinkState::Unbound | LinkState::Tombstoned => Vec::new(),
+        };
+        for (part, event, disputed) in candidates {
+            if let Some(part) = &part
+                && target.revision(part.origin_revision_id).is_none()
+            {
+                continue;
+            }
+            if kind == EdgeKind::AnchoredTo && part.is_none() {
+                continue;
+            }
+            let edge = Edge {
+                kind,
+                from: chat_thread_id(link.conversation),
+                to: NodeId::new(link.target.object_id.to_hex()),
+                created_at: receipt_at(&event).unwrap_or(LEGACY_RECEIPT),
+                part_anchor: part.map(|part| PartAnchorRef {
+                    revision: part.origin_revision_id.to_hex(),
+                    selector: part.encode_v1(),
+                }),
+                disputed,
+            };
+            edges
+                .entry(edge.id())
+                .and_modify(|held| {
+                    held.created_at = held.created_at.min(edge.created_at);
+                    held.disputed |= edge.disputed;
+                })
+                .or_insert(edge);
+        }
+    }
+
+    for binding in projection.talk {
+        let Some(target) = visible_notes.get(&binding.target.object_id) else {
+            continue;
+        };
+        if owner_of(target) != Some(binding.target.author) {
+            continue;
+        }
+        match binding.state {
+            TalkBindingState::Canonical if threads.contains_key(&binding.conversation) => {
+                let edge = Edge {
+                    kind: EdgeKind::TalkFor,
+                    from: chat_thread_id(binding.conversation),
+                    to: NodeId::new(binding.target.object_id.to_hex()),
+                    created_at: receipt_at(&binding.binding_id).unwrap_or(LEGACY_RECEIPT),
+                    part_anchor: None,
+                    disputed: false,
+                };
+                edges
+                    .entry(edge.id())
+                    .and_modify(|held| held.created_at = held.created_at.min(edge.created_at))
+                    .or_insert(edge);
+            }
+            TalkBindingState::Disputed => {
+                let object = NodeId::new(binding.target.object_id.to_hex());
+                for conversation in disputed_talk_candidates(
+                    binding.binding_id,
+                    binding.conversation,
+                    binding.target,
+                    anchors,
+                ) {
+                    if threads.contains_key(&conversation) {
+                        graph
+                            .insert_disputed_thread_candidate(
+                                &chat_thread_id(conversation),
+                                &object,
+                            )
+                            .map_err(|error| {
+                                anyhow!("adding disputed talk candidate: {error:?}")
+                            })?;
+                    }
+                }
+            }
+            TalkBindingState::Canonical | TalkBindingState::Unbound => {}
+        }
+    }
+
+    for edge in edges.into_values() {
+        graph
+            .insert_edge(edge)
+            .map_err(|error| anyhow!("adding a chat anchor edge: {error:?}"))?;
+    }
+    Ok(())
+}
+
+/// The maximal bind/relocate records that make one ordinary link disputed,
+/// with unbind candidates omitted because they assert no graph relation.
+fn disputed_link_candidates(
+    link_id: Hash,
+    records: &[AnchorRecord],
+) -> Vec<(Option<PartAnchor>, Hash)> {
+    let mutations: Vec<&AnchorRecord> = records
+        .iter()
+        .filter(|record| record.id == link_id || record.anchor.link_id() == Some(link_id))
+        .collect();
+    let maximal: Vec<&&AnchorRecord> = mutations
+        .iter()
+        .filter(|candidate| {
+            !mutations.iter().any(|other| {
+                other.id != candidate.id && anchor_record_follows(other.id, candidate.id, records)
+            })
+        })
+        .collect();
+    maximal
+        .into_iter()
+        .filter_map(|record| match &record.anchor {
+            AnchorOp::Bind { part, .. } => Some((part.clone(), record.id)),
+            AnchorOp::Relocate { part, .. } => Some((Some(part.clone()), record.id)),
+            AnchorOp::Unbind { .. } => None,
+        })
+        .collect()
+}
+
+/// The visible conversation candidates that make a folded talk binding disputed.
+/// Superseded binds and bindings with a maximal unbind are omitted, so the graph
+/// reflects the fold rather than exposing raw event history.
+fn disputed_talk_candidates(
+    selected_id: Hash,
+    selected_conversation: Hash,
+    target: id_store::chat_anchor::ObjectRef,
+    records: &[AnchorRecord],
+) -> BTreeSet<Hash> {
+    let binds: Vec<&AnchorRecord> = records
+        .iter()
+        .filter(|record| {
+            matches!(
+                &record.anchor,
+                AnchorOp::Bind {
+                    target: bound,
+                    relation: AnchorRelation::TalkFor,
+                    ..
+                } if *bound == target
+            )
+        })
+        .collect();
+    let minima: BTreeSet<Hash> = binds
+        .iter()
+        .filter(|candidate| {
+            !binds.iter().any(|other| {
+                other.id != candidate.id && anchor_record_follows(candidate.id, other.id, records)
+            })
+        })
+        .map(|record| record.id)
+        .collect();
+    binds
+        .into_iter()
+        .filter(|record| {
+            (minima.contains(&record.id)
+                || record.conversation != selected_conversation
+                || record.id == selected_id)
+                && !has_maximal_unbind(record.id, records)
+        })
+        .map(|record| record.conversation)
+        .collect()
+}
+
+fn has_maximal_unbind(link_id: Hash, records: &[AnchorRecord]) -> bool {
+    let mutations: Vec<&AnchorRecord> = records
+        .iter()
+        .filter(|record| record.anchor.link_id() == Some(link_id))
+        .collect();
+    mutations.iter().any(|candidate| {
+        matches!(&candidate.anchor, AnchorOp::Unbind { .. })
+            && !mutations.iter().any(|other| {
+                other.id != candidate.id && anchor_record_follows(other.id, candidate.id, records)
+            })
+    })
+}
+
+fn anchor_record_follows(record: Hash, ancestor: Hash, records: &[AnchorRecord]) -> bool {
+    let parents: BTreeMap<Hash, Vec<Hash>> = records
+        .iter()
+        .map(|candidate| (candidate.id, candidate.after.clone()))
+        .collect();
+    let mut stack = parents.get(&record).cloned().unwrap_or_default();
+    let mut seen = BTreeSet::new();
+    while let Some(parent) = stack.pop() {
+        if parent == ancestor {
+            return true;
+        }
+        if seen.insert(parent)
+            && let Some(ancestors) = parents.get(&parent)
+        {
+            stack.extend(ancestors.iter().copied());
+        }
+    }
+    false
 }
 
 /// The key that signed the note's `note.create`, which owns the note.
@@ -524,3 +836,7 @@ mod tests {
         assert_eq!(graph.node(&talk_node(&reply)).unwrap().created_at, recorded);
     }
 }
+
+#[cfg(test)]
+#[path = "chat_anchor_navigation_tests.rs"]
+mod chat_anchor_navigation_tests;
