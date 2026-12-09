@@ -53,9 +53,10 @@ fn op(id: &str) -> OperationId {
 }
 
 fn sample_entry(seq: u64) -> JournalEntry {
-    JournalEntry::Put {
-        key: format!("world/entity/{seq}"),
-        value: format!("state-{seq}").into_bytes(),
+    JournalEntry::Revoked {
+        participant_id: seq,
+        by: None,
+        revoked_at: None,
     }
 }
 
@@ -97,12 +98,16 @@ impl Reauthorizer for AllowReauth {
 #[test]
 fn world_journal_refuses_wrong_principal_without_appending() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut journal = FileJournal::open(tmp.path().join("world.journal")).unwrap();
+    let jpath = tmp.path().join("world.journal");
+    let (mut journal, initial) = FileJournal::open(&jpath, "world-wrong-principal").unwrap();
+    let initial_len = initial.len();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
     let entry = sample_entry(1);
     let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&entry));
 
-    let res = admission.admit_entry(op("wj-wrong-principal-1"), &env, &ctx("mallory", TENANT_A), &mut journal);
+    let res = admission.admit_append(&mut journal, op("wj-wrong-principal-1"), &env, &ctx("mallory", TENANT_A));
     assert!(res.is_err());
-    assert!(journal.read_all().unwrap().is_empty());
+    drop(journal);
+    let (_reopened, entries) = FileJournal::open(&jpath, "world-wrong-principal").unwrap();
+    assert_eq!(entries.len(), initial_len);
 }
