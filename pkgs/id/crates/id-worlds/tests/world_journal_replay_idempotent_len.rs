@@ -94,9 +94,9 @@ struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "cnt" }
-    fn prepare(&self, _input: &PrepareInput) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
-        Ok(PrepareDecision::Accept { annotations: vec![] })
+        PrepareDecision::Proceed
     }
 }
 
@@ -122,8 +122,8 @@ fn world_journal_replay_skips_prepare_and_outbox_hooks() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_prepare_hook(Arc::new(CntPrep(HookId::new("p1").unwrap(), p_cnt.clone())));
-    pipeline.add_outbox_hook(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
+    pipeline.register_prepare(Arc::new(CntPrep(HookId::new("p1").unwrap(), p_cnt.clone())));
+    pipeline.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
     let admission = WorldJournalAdmission::new(pipeline);
     let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(3)).unwrap());
 
