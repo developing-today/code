@@ -110,8 +110,13 @@ fn world_journal_refuses_unknown_signature_suite() {
         payload_id: PayloadId::of(RAW, &payload).unwrap(),
         payload_length: payload.len() as u64,
     };
-    let env = Envelope::sign(body, payload, &key(11)).unwrap();
-    assert!(admission.admit_append(&mut journal, op("wj-suite-1"), &env, &ctx("alice", TENANT_A)).is_err());
+    // Production refuses the unknown suite at envelope construction:
+    // signing itself fails, so no such envelope can ever be admitted.
+    let signed = Envelope::sign(body, payload, &key(11));
+    assert!(signed.is_err());
+    if let Ok(env) = signed {
+        assert!(admission.admit_append(&mut journal, op("wj-suite-1"), &env, &ctx("alice", TENANT_A)).is_err());
+    }
 
     drop(journal);
     let (_, entries) = FileJournal::open(&jpath, "world-1").unwrap();
