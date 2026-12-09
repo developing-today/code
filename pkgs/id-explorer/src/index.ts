@@ -127,11 +127,7 @@ async function accessKeys(teamDomain: string): Promise<AccessJwk[]> {
 // Returns the verified identity, or null for any failure (malformed,
 // unknown key, bad signature, wrong issuer/audience, expired, or no
 // identity claim). Callers fail closed on null.
-async function verifyAccessJwt(
-  token: string,
-  teamDomain: string,
-  aud: string,
-): Promise<AccessIdentity | null> {
+async function verifyAccessJwt(token: string, teamDomain: string, aud: string): Promise<AccessIdentity | null> {
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [head, payloadText, signature] = parts;
@@ -150,19 +146,11 @@ async function verifyAccessJwt(
   const jwk = keys.find((k) => k.kid === header.kid);
   if (!jwk) return null;
   const key = await crypto.subtle
-    .importKey(
-      "jwk",
-      jwk as JsonWebKey,
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-      false,
-      ["verify"],
-    )
+    .importKey("jwk", jwk as JsonWebKey, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"])
     .catch(() => null);
   if (!key) return null;
   const signed = new TextEncoder().encode(`${head}.${payloadText}`);
-  const ok = await crypto.subtle
-    .verify("RSASSA-PKCS1-v1_5", key, b64urlToBytes(signature), signed)
-    .catch(() => false);
+  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, b64urlToBytes(signature), signed).catch(() => false);
   if (!ok) return null;
 
   if (payload.iss !== `https://${teamDomain}`) return null;
