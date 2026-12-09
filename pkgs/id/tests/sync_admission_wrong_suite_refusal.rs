@@ -177,5 +177,5 @@ fn unsupported_signature_suite_is_refused_before_hooks() {
         ).unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(prep_calls.load(Ordering::SeqCst), 0);
-    assert!(!store.has(&event.id));
+    assert!(!store.event_applied(&event.id).unwrap());
 }
