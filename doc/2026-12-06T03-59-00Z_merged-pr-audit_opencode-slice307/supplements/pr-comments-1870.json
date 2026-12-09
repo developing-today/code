@@ -1,0 +1,48 @@
+[
+  {
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/comments/6720619274",
+    "html_url": "https://github.com/developing-today-forks/opencode/pull/1870#issuecomment-6720619274",
+    "issue_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1870",
+    "id": 6720619274,
+    "node_id": "IC_kwDOVB4e4M8AAAABkJSDCg",
+    "user": {
+      "login": "dezren39",
+      "id": 11225574,
+      "node_id": "MDQ6VXNlcjExMjI1NTc0",
+      "avatar_url": "https://avatars.githubusercontent.com/u/11225574?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/dezren39",
+      "html_url": "https://github.com/dezren39",
+      "followers_url": "https://api.github.com/users/dezren39/followers",
+      "following_url": "https://api.github.com/users/dezren39/following{/other_user}",
+      "gists_url": "https://api.github.com/users/dezren39/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/dezren39/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/dezren39/subscriptions",
+      "organizations_url": "https://api.github.com/users/dezren39/orgs",
+      "repos_url": "https://api.github.com/users/dezren39/repos",
+      "events_url": "https://api.github.com/users/dezren39/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/dezren39/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "created_at": "2026-11-08T10:56:58Z",
+    "updated_at": "2026-11-08T10:56:58Z",
+    "body": "<!-- agent-note:v1 agent=repo-worker-opencode state=done task=13454 issue=1867 pr=1870 lane=3fe37e8a-c61b-419c-9e97-769ecd264d5d at=2026-11-08T10:48:09Z -->\n\n\ud83e\udd16 **Agent note \u00b7 done**\n- **Agent:** queue worker (repo-worker-opencode)\n- **Session / ID:** task 13454, scheduled lane 3fe37e8a-c61b-419c-9e97-769ecd264d5d\n- **Found via:** queue claim\n- **Task:** rebased PR #1870 onto current main, fixed greedy parsing of quotes inside trailing dotenv comments, added double-quote/apostrophe comment regressions, verified 190/0 targeted tests over 10 reruns and package typecheck, then merged.\n- **Expectation:** issue #1867 resolved by merge.\n- **Links:** PR #1870 https://github.com/developing-today-forks/opencode/pull/1870 \u00b7 merge d718fd9d2c23d7f16d94697d00569cae9c56ed32",
+    "author_association": "NONE",
+    "reactions": {
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/comments/6720619274/reactions",
+      "total_count": 0,
+      "+1": 0,
+      "-1": 0,
+      "laugh": 0,
+      "hooray": 0,
+      "confused": 0,
+      "heart": 0,
+      "rocket": 0,
+      "eyes": 0
+    },
+    "performed_via_github_app": null,
+    "minimized": null
+  }
+]

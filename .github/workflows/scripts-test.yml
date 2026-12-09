@@ -26,8 +26,8 @@ jobs:
       matrix:
         python-version: ["3.12", "3.14"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Run update-nixpkgs-inputs contract tests (#603)
@@ -54,6 +54,8 @@ jobs:
           python3 -m unittest discover -s scripts/fleet/op-bws-reconcile -p 'test_op_bws_reconcile.py' -v
       - name: Run worker preflight contract tests (#4862)
         run: python3 -m unittest discover -s scripts/tests -p 'test_worker_preflight.py' -v
+      - name: Run scheduled issue epic-lineage contract tests (#20345)
+        run: bash .github/scripts/test-attach-scheduled-issues-to-epic.sh
       - name: Run Dependabot npm target regression tests (#14164)
         run: python3 -m unittest discover -s scripts/tests -p 'test_dependabot_npm_targets.py' -v
       - name: Run orchestration-pass retirement record contract tests (#2136)
@@ -66,6 +68,10 @@ jobs:
         run: |
           test -f .github/scripts/main-broken-budget.test.sh
           bash .github/scripts/main-broken-budget.test.sh
+      - name: Run release-gate self-test (#20530)
+        run: |
+          test -f .github/scripts/release-gate.sh
+          bash .github/scripts/release-gate.sh --self-test
       - name: Run main-broken find-existing contract tests (#17756)
         run: |
           test -f .github/scripts/main-broken-find-existing.test.sh
@@ -368,8 +374,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
       - name: Run mcpx embed-selector regression tests (#6866)
