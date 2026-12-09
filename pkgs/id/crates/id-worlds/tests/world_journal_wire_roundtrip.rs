@@ -135,7 +135,7 @@ fn cbor_wire_roundtripped_envelope_admits_and_replays_identically() {
         .admit_append(&mut journal, op("op-wire"), &decoded, &ctx("alice", TENANT_A))
         .unwrap();
     let id1 = match out1 {
-        WorldJournalAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id,
+        WorldJournalAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id(),
         WorldJournalAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit"),
     };
 
@@ -144,7 +144,7 @@ fn cbor_wire_roundtripped_envelope_admits_and_replays_identically() {
         .unwrap();
     match out2 {
         WorldJournalAdmissionOutcome::AlreadyCommitted { receipt } => {
-            assert_eq!(receipt.envelope_id, id1);
+            assert_eq!(receipt.envelope_id(), id1);
         }
         WorldJournalAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
     }
