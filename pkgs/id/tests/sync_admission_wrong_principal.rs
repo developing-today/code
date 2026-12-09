@@ -16,7 +16,7 @@ use id::admission_gate::{
 };
 use id::chain::{ChainExt, Event, sign};
 use id::event_store::EventStore;
-use id::sync_admission::{SYNC_DOMAIN, SyncAdmission, SyncAdmissionOutcome};
+use id::sync_admission::{SYNC_DOMAIN, SyncAdmission};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -35,8 +35,24 @@ fn chain_key(seed: u8) -> ChainSigningKey {
     ChainSigningKey::from_bytes(&[seed; 32])
 }
 
-fn make_event(k: &ChainSigningKey, seq: SeqNum, backlink: Option<Hash>, payload: &[u8]) -> Event {
-    sign(k, 1, seq, backlink, payload, None).unwrap()
+fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
+    let key = chain_key(seed);
+    let ext = ChainExt {
+        kind: "message".to_owned(),
+        group: None,
+        after: Vec::new(),
+        tag: None,
+        document: None,
+        removes: None,
+        note: None,
+        link: None,
+        checkpoint: None,
+        rotation: None,
+        chat: None,
+        anchor: None,
+        thread: None,
+    };
+    sign(&key, seq, backlink, None, ext).unwrap()
 }
 
 fn carrier(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
@@ -98,12 +114,13 @@ fn sync_admission_refuses_wrong_principal_before_ingest() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = SyncAdmission::new(pipeline, Arc::new(Mutex::new(RevocationRegistry::new())));
-    let mut store = EventStore::new(MemStorage::new(), WaitingLimits::default());
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
 
-    let ev = make_event(&chain_key(62), 0, None, b"sync-wp");
-    let env = carrier(SYNC_DOMAIN, "alice", &key(61), TENANT_A, ev.encode_cbor().unwrap());
+    let ev = signed_event(62, 0, None);
+    let env = carrier(SYNC_DOMAIN, "alice", &key(61), TENANT_A, ev.bytes.clone());
 
-    let res = admission.admit(op("sync-wp-1"), &env, &ctx("mallory", TENANT_A), &mut store, &ev);
+    let res = admission.admit(&mut store, op("sync-wp-1"), &env, &ctx("mallory", TENANT_A), 0);
     assert!(res.is_err());
-    assert!(ledger.get(&op("sync-wp-1")).unwrap().is_none());
+    assert!(ledger.entry(&op("sync-wp-1")).is_none());
 }
