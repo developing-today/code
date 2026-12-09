@@ -94,7 +94,7 @@ impl Reauthorizer for FlexReauth {
     }
 }
 
-use id::admission::{FileOperationLedger, FileOutboxJournal};
+use id::admission::FileOutboxJournal;
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
