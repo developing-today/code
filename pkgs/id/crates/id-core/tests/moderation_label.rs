@@ -384,7 +384,10 @@ fn expired_future_and_version_pinned_labels_apply_only_when_they_should() {
             ..fields("spam")
         },
     );
-    assert_eq!(action(std::slice::from_ref(&pinned), Some(&[7; 32])), LabelAction::Warn);
+    assert_eq!(
+        action(std::slice::from_ref(&pinned), Some(&[7; 32])),
+        LabelAction::Warn
+    );
     assert_eq!(
         action(std::slice::from_ref(&pinned), Some(&[8; 32])),
         LabelAction::Allow
