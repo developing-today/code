@@ -22,7 +22,13 @@ fn constants_and_error_messages_match_contract() {
         "recovery code character 3 is not allowed"
     );
     assert_eq!(
-        format!("{}", RecoveryCodeError::WrongLength { expected: 20, found: 19 }),
+        format!(
+            "{}",
+            RecoveryCodeError::WrongLength {
+                expected: 20,
+                found: 19
+            }
+        ),
         "a recovery code has 20 characters, not 19"
     );
     assert_eq!(
