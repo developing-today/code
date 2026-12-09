@@ -8,7 +8,13 @@
  * and the cache keying can never drift between surfaces.
  */
 import { queryKey } from "./key";
-import { observeCorpusWatermark } from "./watermark";
+import { extractCorpusWatermark, observeCorpusWatermark } from "./watermark";
+import {
+  CONTROL_LEASE_MS,
+  forwardWatermarkToQueryCache,
+  resolveCacheAuthorization,
+  type ControlRecordSink,
+} from "./control_record";
 import { CEILING, CONTEXT, type Ceiling, type DisclosureContext } from "./space";
 import { tryServeFromHotCache, type HotCacheReader, type SkipLog } from "./read_path";
 import { ContentMiss, fetchContentByHash, type ServiceEnv } from "./service";
@@ -103,15 +109,41 @@ export async function executeSearch(
      * entry carries no watermark yet (A4/A5), so at the DO the
      * flag fails closed and the request runs (design s5.2 rule 4). */
     realtime?: boolean;
+    /** Tenant identity for the bounded cache (#20619). Threaded
+     * to the DO only together with `authorizedEpoch`. */
+    tenant?: string;
+    /** The policy epoch this request's authorization ran at
+     * (#20619, #9083 authority). Threaded only with `tenant`. */
+    authorizedEpoch?: number;
   },
 ): Promise<SearchOutcome> {
   const ceiling = opts?.ceiling ?? CEILING;
   const context = opts?.context ?? CONTEXT;
   const corpora = opts?.corpora;
+  // Tenant/epoch threading (#20619): both halves must resolve to
+  // a cache authorization before either is threaded to the DO.
+  // When the caller supplied either half but the pair does not
+  // resolve, the request is unauthorized-for-cache: the DO read is
+  // bypassed (no_cache) and no permissive default is invented.
+  // When neither half was supplied the pre-threading path runs
+  // exactly as before.
+  const threadingSupplied = opts?.tenant !== undefined || opts?.authorizedEpoch !== undefined;
+  const authorization = resolveCacheAuthorization({ tenant: opts?.tenant, authorizedEpoch: opts?.authorizedEpoch });
+  const unauthorizedForCache = threadingSupplied && authorization === null;
   // Neither flag is key material (design s5.3): they change
   // whether the cache is used, never what a correct answer is,
-  // so the DO key is identical with and without them.
-  const key = await queryKey({ q: query, k, ceiling, context, corpora: corpora ?? [] });
+  // so the DO key is identical with and without them. A resolved
+  // authorization is key material (#10166): the tenant and the
+  // policy epoch bind the entry, so tenants, scopes and epochs
+  // never share one.
+  const key = await queryKey({
+    q: query,
+    k,
+    ceiling,
+    context,
+    corpora: corpora ?? [],
+    ...(authorization === null ? {} : { tenant: authorization.tenant, policyEpoch: authorization.authorizedEpoch }),
+  });
   if (env.hotCache && !opts?.noCache) {
     const hot = env.hotCache;
     const outcome = await tryServeFromHotCache({
@@ -138,8 +170,11 @@ export async function executeSearch(
       ceiling,
       context,
       ...(corpora === undefined ? {} : { corpora }),
-      ...(opts?.noCache ? { no_cache: true } : {}),
+      ...(opts?.noCache || unauthorizedForCache ? { no_cache: true } : {}),
       ...(opts?.realtime ? { realtime: true } : {}),
+      ...(authorization !== null
+        ? { tenant: authorization.tenant, authorized_epoch: authorization.authorizedEpoch }
+        : {}),
     }),
   });
   const payload = await doJsonObject(resp);
@@ -152,6 +187,27 @@ export async function executeSearch(
   // each answer; the Worker keeps the highest value seen in its
   // coordinating DO. Best-effort — observation never fails a search.
   if (env.WATERMARK) await observeCorpusWatermark(env.WATERMARK, answer);
+  // Control-record forwarding (#20619): for a cache-authorized
+  // request, deliver the watermark this answer carried, and the
+  // epoch the request was authorized at, into the per-query DO's
+  // control record. Best-effort, like observation. Only a source
+  // read is live evidence (#10166): a served hit carries the
+  // watermark it was filled at, so forwarding it would renew the
+  // lease on cached data alone and the entry could serve forever.
+  // The lease therefore bounds how long an entry serves after the
+  // last source read.
+  if (authorization !== null && outcome === "miss") {
+    const watermark = extractCorpusWatermark(answer);
+    if (watermark !== null) {
+      await forwardWatermarkToQueryCache(
+        stub as unknown as ControlRecordSink,
+        watermark,
+        Date.now(),
+        CONTROL_LEASE_MS,
+        authorization.authorizedEpoch,
+      );
+    }
+  }
   return { status: 200, payload: answer };
 }
 
