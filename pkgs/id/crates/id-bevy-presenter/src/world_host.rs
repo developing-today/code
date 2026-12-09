@@ -415,6 +415,8 @@ mod tests {
     fn concurrent_intents_all_land_in_order_and_survive_a_reopen() {
         let (host, path) = world("concurrent");
         let host = Arc::new(host);
+        // Collected so every thread is running before the first join.
+        #[allow(clippy::needless_collect)]
         let threads: Vec<_> = (0..8)
             .map(|t| {
                 let host = Arc::clone(&host);
@@ -448,7 +450,7 @@ mod tests {
         assert_eq!(position, 1);
         // Written, not yet synced: no presenter may hear of it.
         assert_eq!(host.head(), None);
-        assert!(host.read_after(None, 10).is_empty());
+        assert_eq!(host.read_after(None, 10), Vec::new());
         assert_eq!(
             host.await_durable(position, generation),
             GateVerdict::Accepted { position }
