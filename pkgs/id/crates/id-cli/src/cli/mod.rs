@@ -29,6 +29,7 @@
 //!   id         Print node ID
 //!   key        Export or import a local identity key
 //!   keyset     Show or change this identity's keyset (admin key and devices)
+//!   setup      Create a native ID: key, recovery codes, published genesis
 //!   peers      Discover and list known peers
 //!   tag        Manage metadata tags (set, del, list, search) (aliases: label, link)
 //!   world        Mint invites for, and join, multiplayer worlds hosted over Iroh
@@ -36,6 +37,7 @@
 //!   registry     Browse, search and show worlds in registry lists
 //!   shell-listing Publish, inspect and attest signed shell listings
 //!   petname      List the petnames one owner gave, read-only, from a petnames journal
+//!   moderation   Sign, inspect and resolve id.label/1 moderation labels from local files
 //!   login        Login bindings, challenge proofs and key unlock
 //!   match-audit Export and verify signed match-audit v0 logs
 //!   walk       The #9106 walking skeleton, driven by hand (stored nodes, sync, reports)
@@ -124,9 +126,11 @@ pub mod hosted;
 pub mod login;
 pub mod match_audit;
 pub mod mcp;
+pub mod moderation;
 pub mod nav;
 pub mod petname;
 pub mod registry;
+pub mod setup;
 pub mod shell_listing;
 pub mod tag;
 pub mod talk;
@@ -143,9 +147,11 @@ pub use hosted::{HostedCommand, HostedTarget};
 pub use login::{LoginBindingArgs, LoginCommand};
 pub use match_audit::MatchAuditCommand;
 pub use mcp::McpCommand;
+pub use moderation::ModerationCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
+pub use setup::SetupArgs;
 pub use shell_listing::{ShellListingArgs, ShellListingCommand};
 pub use tag::TagCommand;
 pub use talk::TalkCommand;
@@ -1549,6 +1555,16 @@ pub enum Command {
         #[command(subcommand)]
         command: PetnameCommand,
     },
+    /// Sign, inspect and resolve `id.label/1` moderation labels from local
+    /// files. Labels are advisory; nothing is published, hidden or deleted.
+    Moderation {
+        /// Print JSON instead of lines.
+        #[arg(long, global = true)]
+        json: bool,
+        /// The moderation action to run.
+        #[command(subcommand)]
+        command: ModerationCommand,
+    },
     /// Export and verify signed match-audit v0 logs.
     #[command(subcommand)]
     MatchAudit(MatchAuditCommand),
@@ -1796,6 +1812,20 @@ pub enum Command {
         #[command(subcommand)]
         command: KeysetCommand,
     },
+    /// Create a native ID through the setup ceremony (#20411): generate
+    /// its key into a key file, show ten recovery codes once, check one
+    /// is typed back, then sign and publish the genesis record. An
+    /// incomplete setup is finished with `--resume` or deleted with
+    /// `--abort`; setup never generates over an existing key file.
+    ///
+    /// # Examples
+    ///
+    /// ```bash
+    /// id setup --variant c
+    /// id setup --variant c --resume
+    /// id setup --abort
+    /// ```
+    Setup(SetupArgs),
     /// Discover and list known peers.
     ///
     /// Discovers other `id` servers via gossip-based networking, RPC

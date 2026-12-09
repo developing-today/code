@@ -13,6 +13,7 @@
 
 pub mod abuse_terms;
 pub mod account_quota;
+pub mod admission_lock;
 pub mod agent_delegation;
 pub mod agent_majority;
 pub mod agent_quota_ledger;
@@ -47,8 +48,10 @@ pub mod query_ceiling;
 pub mod role_config;
 pub mod shared_review;
 pub mod specialization;
+pub mod storage_needs;
 pub mod surface_host;
 pub mod task_delegation;
+pub mod transport_suitability;
 pub mod used_caps;
 pub mod work_surfaces;
 pub mod world_agents;
@@ -56,4 +59,5 @@ pub mod world_caps;
 pub mod world_facts;
 pub mod world_limits;
 pub mod world_manifest;
+pub mod world_powers;
 pub mod world_scopes;
