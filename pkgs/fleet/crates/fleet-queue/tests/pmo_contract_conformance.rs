@@ -276,6 +276,7 @@ fn to_operation(envelope: &Value) -> OpCommand {
             number: envelope["issue"].as_u64().expect("issue is a number"),
         },
         delivery_id: str_of(envelope, "deliveryId").to_string(),
+        arguments: Default::default(),
     }
 }
 

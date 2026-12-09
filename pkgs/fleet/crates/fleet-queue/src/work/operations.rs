@@ -36,6 +36,10 @@ pub mod resolution;
 /// Directives, owner authority and reauthorization rules (DSP-08).
 pub mod directives;
 
+/// Webhook commands on the scoped ledger: the REL-03 §7 move
+/// (developing-today/code#9513).
+pub mod webhook;
+
 use std::collections::BTreeMap;
 
 /// An actor identity as proven by the verified provider context.
@@ -230,6 +234,11 @@ pub struct Command {
     /// acceptance identity, so projector delivery dedupe state can
     /// neither create nor suppress an acceptance.
     pub delivery_id: String,
+    /// Typed arguments the comment carried (`/fleet priority high`
+    /// carries `value = "high"`). Empty for argument-free verbs; the
+    /// key-only ledger ignores them, and [`webhook`] refuses them on
+    /// any verb other than `priority`.
+    pub arguments: BTreeMap<String, String>,
 }
 
 /// The stored proof that a command was accepted exactly once.
@@ -366,6 +375,7 @@ mod tests {
             verb,
             resource: ResourceRef::parse(&format!("{repo}#754")).unwrap(),
             delivery_id: delivery.to_string(),
+            arguments: BTreeMap::new(),
         }
     }
 
