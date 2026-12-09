@@ -9,7 +9,7 @@ use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
     AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    OperationLedger, OpState, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
     Reauthorizer,
 };
 use id::admission_gate::{
@@ -159,5 +159,11 @@ fn prepare_veto_blocks_sync_relay_ingest() {
         .admit(&mut store, op("op-sync-veto"), &env, &ctx("alice", TENANT_A), 0)
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
-    assert!(ledger.entry(&op("op-sync-veto")).is_none());
+    // A vetoed operation IS recorded in the ledger, as Rejected
+    // (production contract: OpState::Rejected; the operation was
+    // never committed).
+    let entry = ledger
+        .entry(&op("op-sync-veto"))
+        .expect("vetoed op is recorded in the ledger");
+    assert_eq!(entry.state, OpState::Rejected);
 }
