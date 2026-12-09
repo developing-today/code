@@ -55,7 +55,7 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
     let req = WebRouteRequest {
         method: method.to_string(),
         path: path.to_string(),
-        body: serde_json::json!({"ok": true}),
+        body_sha256: None,
     };
     serde_json::to_vec(&req).unwrap()
 }
@@ -117,6 +117,6 @@ fn web_route_multi_signer_enforces_per_principal_isolation() {
 
     let out_a = admission.admit_route(op("iso-a-ok"), &env_a, &ctx("alice", TENANT_A), |r| Ok(r.path.clone())).unwrap();
     let out_b = admission.admit_route(op("iso-b-ok"), &env_b, &ctx("bob", TENANT_A), |r| Ok(r.path.clone())).unwrap();
-    assert!(matches!(out_a, WebRouteAdmissionOutcome::Committed { value, .. } if value == "/a"));
-    assert!(matches!(out_b, WebRouteAdmissionOutcome::Committed { value, .. } if value == "/b"));
+    assert!(matches!(out_a, WebRouteAdmissionOutcome::Committed { result, .. } if result == "/a"));
+    assert!(matches!(out_b, WebRouteAdmissionOutcome::Committed { result, .. } if result == "/b"));
 }
