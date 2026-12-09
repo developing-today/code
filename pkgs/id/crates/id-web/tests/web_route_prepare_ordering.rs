@@ -103,12 +103,9 @@ impl PrepareHook for OrdPrep {
     fn namespace(&self) -> &str {
         "ord"
     }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.log.lock().unwrap().push(self.label.clone());
-        Ok(PrepareDecision::Accept {
-            annotations: Vec::new(),
-            follow_ups: Vec::new(),
-        })
+        PrepareDecision::Proceed
     }
 }
 
