@@ -133,9 +133,15 @@ fn out_of_order_four_event_chain_releases_when_root_arrives() {
             panic!("expected Committed");
         };
         if expect_waiting {
-            assert!(matches!(ingest, Ingest::Waiting { .. }), "{op_name}: {ingest:?}");
+            assert!(
+                matches!(ingest, Ingest::Waiting { .. }),
+                "{op_name}: {ingest:?}"
+            );
         } else {
-            assert!(matches!(ingest, Ingest::Accepted { .. }), "{op_name}: {ingest:?}");
+            assert!(
+                matches!(ingest, Ingest::Accepted { .. }),
+                "{op_name}: {ingest:?}"
+            );
         }
     }
 
