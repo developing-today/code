@@ -8304,6 +8304,84 @@ mod tests {
         assert_eq!(revocations(&again), expected);
     }
 
+    /// #21336: a delegated capability revoked directly, and then again
+    /// with its ancestor, keeps its own revoker through a checkpoint. The
+    /// checkpoint writes participants in ID order, so on restore the
+    /// parent's revocation is replayed before the child is issued; the
+    /// child then read as revoked by inheritance, and its own `Revoked`
+    /// entry kept only the time, so the next checkpoint wrote `by: None`.
+    #[test]
+    fn checkpoint_keeps_a_direct_revoker_under_a_revoked_ancestor_21336() {
+        fn revocations(entries: &[JournalEntry]) -> Vec<(u64, Option<u64>)> {
+            entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    JournalEntry::Revoked {
+                        participant_id, by, ..
+                    } => Some((*participant_id, *by)),
+                    _ => None,
+                })
+                .collect()
+        }
+        let mut core = world(8);
+        core.active_module_hash = Some("module".to_owned());
+        let root = WorldScopes::GUEST.union(WorldScopes::DELEGATE);
+        let (owner, owner_token) = core
+            .issue_capability("Owner", root, CapabilityBounds::default())
+            .unwrap();
+        let (direct, _) = core
+            .delegate(
+                &owner_token,
+                WorldScopes::GUEST,
+                CapabilityBounds::default(),
+                "Direct",
+                None,
+            )
+            .unwrap();
+        let (cascaded, _) = core
+            .delegate(
+                &owner_token,
+                WorldScopes::GUEST,
+                CapabilityBounds::default(),
+                "Cascaded",
+                None,
+            )
+            .unwrap();
+        let (moderator, _) = join(&mut core, "Moderator");
+        let (admin, _) = join(&mut core, "Admin");
+        assert!(owner.id < direct.id && owner.id < cascaded.id);
+        assert_eq!(
+            core.revoke_tree_by(direct.id, Some(moderator.id)),
+            vec![direct.id]
+        );
+        let mut revoked = core.revoke_tree_by(owner.id, Some(admin.id));
+        revoked.sort_unstable();
+        assert_eq!(revoked, vec![owner.id, cascaded.id]);
+
+        let expected = vec![
+            (owner.id, Some(admin.id)),
+            (direct.id, Some(moderator.id)),
+            (cascaded.id, None),
+        ];
+        let compacted = core.checkpoint_entries("{}".to_owned()).unwrap();
+        assert_eq!(revocations(&compacted), expected);
+
+        let mut restored = WorldCore::restore("test-world", WorldLimits::default(), compacted)
+            .unwrap()
+            .core;
+        assert_eq!(
+            restored.capabilities.get(&direct.id).unwrap().revoked_by,
+            Some(moderator.id)
+        );
+        assert_eq!(
+            restored.capabilities.get(&cascaded.id).unwrap().revoked_by,
+            None
+        );
+        restored.active_module_hash = Some("module".to_owned());
+        let again = restored.checkpoint_entries("{}".to_owned()).unwrap();
+        assert_eq!(revocations(&again), expected);
+    }
+
     #[test]
     fn revoked_capabilities_cannot_read_or_write() {
         let mut core = world(8);
