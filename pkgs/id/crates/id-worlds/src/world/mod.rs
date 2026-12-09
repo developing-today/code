@@ -2218,6 +2218,18 @@ pub struct WorldLockInfo {
     pub version: u64,
 }
 
+/// What a world's admission lock would decide for one account (#21488
+/// slice 4b), as a holder of the `SEE_LOCKS` power dry-runs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockTest {
+    /// Whether the verb has a lock at all; a verb with none admits.
+    pub locked: bool,
+    /// Whether the lock admits the account.
+    pub admitted: bool,
+    /// The atom that decided the outcome, when the lock names one.
+    pub deciding: Option<id_caps::admission_lock::LockExpr>,
+}
+
 /// An account the world has expelled (#18842, the governance action
 /// **expel**): who expelled it and when, kept so a checkpoint re-emits the
 /// same [`JournalEntry::Expelled`] the world journaled.

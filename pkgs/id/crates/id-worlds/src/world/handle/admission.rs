@@ -79,6 +79,35 @@ impl WorldHandle {
         .await
     }
 
+    /// Dry-run the world's `verb` lock against the account `subject`
+    /// (#21488 slice 4b). `authority` must hold the `SEE_LOCKS` power.
+    /// `scopes` stands in for a presented chain's scopes, for `scope`
+    /// atoms. Changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// A missing power or an unknown account.
+    pub async fn test_world_lock(
+        &self,
+        authority: Authority,
+        verb: Verb,
+        subject: impl Into<String>,
+        scopes: Option<WorldScopes>,
+    ) -> Result<LockTest> {
+        let subject = subject.into();
+        self.ask_admission(
+            |reply| WorldCommand::TestWorldLock {
+                authority,
+                verb,
+                subject,
+                scopes,
+                reply,
+            },
+            "lock test",
+        )
+        .await
+    }
+
     /// Put `tag` on the account `subject` (#21488). `authority` must hold
     /// the `TAG` power, or `MUTE` for the `muted` tag. Returns `false`
     /// when the account already carries it.
