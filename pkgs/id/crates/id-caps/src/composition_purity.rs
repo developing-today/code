@@ -22,7 +22,7 @@
 //!   or uncertified, gating imports through [`crate::library_gate::check_import`],
 //!   and disclosing the unified class set through [`crate::cap_diff::message_set`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -666,6 +666,559 @@ pub fn evaluate_dual_vector(
     }
 }
 
+// ---------------------------------------------------------------------------
+// IDEA-0653: Multi-Slot Workspace Purity & Pinned Regression Gate with Badges
+// ---------------------------------------------------------------------------
+
+/// Specification of one embedded or integrated child slot inside a host
+/// workspace layout (`IDEA-0653`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotCompositionSpec {
+    /// Stable slot identifier within the workspace layout.
+    pub slot_id: String,
+    /// Identifier of the child app occupying the slot.
+    pub app_id: String,
+    /// Composition relationship (`Embed` or `Integrate`).
+    pub mode: CompositionMode,
+    /// Capability profile of the child app.
+    pub child_profile: CapabilityProfile,
+    /// Explicit shared writable channels crossing the slot boundary (B1).
+    pub shared_writable_channels: BTreeSet<String>,
+}
+
+/// Evaluated purity record for a single workspace slot (`IDEA-0653`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotPurity {
+    /// Stable slot identifier.
+    pub slot_id: String,
+    /// Child app identifier.
+    pub app_id: String,
+    /// Effective composition mode requested for the slot.
+    pub mode: CompositionMode,
+    /// Derived minimum [`PurityLevel`] of the child app alone.
+    pub child_level: PurityLevel,
+    /// Contribution of this slot to the host workspace's `self_level`.
+    pub effective_self_level: PurityLevel,
+    /// Contribution of this slot to the workspace's `envelope_level`.
+    pub effective_envelope_level: PurityLevel,
+    /// Non-interference breaches detected across this slot boundary.
+    pub breaches: Vec<EmbedBreach>,
+    /// True iff a B1/B3 breach escalated an `Embed` slot into `Integrate`.
+    pub escalated_to_integrate: bool,
+}
+
+/// Multi-slot workspace purity envelope (`IDEA-0653`).
+///
+/// Always satisfies the lattice invariant `self_level <= envelope_level`:
+/// clean `Embed` slots leave `self_level == host_level` while lifting
+/// `envelope_level`; `Integrate` slots or B1/B2/B3 breached `Embed` slots lift
+/// `self_level` as well.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspacePurityEnvelope {
+    /// Effective purity level of the outer/host workspace itself.
+    pub self_level: PurityLevel,
+    /// Least upper bound across the host and every slot (`>= self_level`).
+    pub envelope_level: PurityLevel,
+    /// Per-slot evaluated purity keyed deterministically by `slot_id`.
+    pub slots: BTreeMap<String, SlotPurity>,
+    /// True iff any `Embed` slot was escalated to `Integrate` due to a B1/B3 breach.
+    pub any_escalated: bool,
+}
+
+/// Evaluate multi-slot workspace purity (`IDEA-0653`).
+///
+/// Duplicate `slot_id` entries are merged conservatively (upserting child
+/// profiles, unioning shared channels, and elevating `Embed` + `Integrate` to
+/// `Integrate`) so a pure decoy entry can never mask an impure slot.
+#[must_use]
+pub fn evaluate_workspace_purity(
+    host_profile: &CapabilityProfile,
+    slots: &[SlotCompositionSpec],
+    registry: &ProviderRegistry,
+) -> WorkspacePurityEnvelope {
+    let mut merged: BTreeMap<String, SlotCompositionSpec> = BTreeMap::new();
+    for spec in slots {
+        if let Some(existing) = merged.get_mut(&spec.slot_id) {
+            existing.child_profile = existing.child_profile.upsert(&spec.child_profile);
+            existing
+                .shared_writable_channels
+                .extend(spec.shared_writable_channels.iter().cloned());
+            if spec.mode == CompositionMode::Integrate {
+                existing.mode = CompositionMode::Integrate;
+            }
+            if existing.app_id != spec.app_id {
+                existing.app_id = format!("{}+{}", existing.app_id, spec.app_id);
+            }
+        } else {
+            merged.insert(spec.slot_id.clone(), spec.clone());
+        }
+    }
+
+    let host_level = profile_purity_level(host_profile, registry);
+    let mut self_level = host_level;
+    let mut envelope_level = host_level;
+    let mut evaluated_slots = BTreeMap::new();
+    let mut any_escalated = false;
+
+    for (slot_id, spec) in merged {
+        let child_level = profile_purity_level(&spec.child_profile, registry);
+        let vec = evaluate_dual_vector(
+            spec.mode,
+            host_profile,
+            &spec.child_profile,
+            &spec.shared_writable_channels,
+            registry,
+        );
+        self_level = self_level.join(vec.self_level);
+        envelope_level = envelope_level.join(vec.envelope_level);
+        if vec.escalated_to_integrate {
+            any_escalated = true;
+        }
+        evaluated_slots.insert(
+            slot_id.clone(),
+            SlotPurity {
+                slot_id,
+                app_id: spec.app_id,
+                mode: spec.mode,
+                child_level,
+                effective_self_level: vec.self_level,
+                effective_envelope_level: vec.envelope_level,
+                breaches: vec.breaches,
+                escalated_to_integrate: vec.escalated_to_integrate,
+            },
+        );
+    }
+
+    // Enforce invariant unconditionally.
+    envelope_level = envelope_level.join(self_level);
+
+    WorkspacePurityEnvelope {
+        self_level,
+        envelope_level,
+        slots: evaluated_slots,
+        any_escalated,
+    }
+}
+
+/// Pinned purity ceiling for a single workspace slot (`IDEA-0653`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedSlotCeiling {
+    /// Expected child app identifier.
+    pub app_id: String,
+    /// Expected composition mode (`Embed` or `Integrate`).
+    pub mode: CompositionMode,
+    /// Maximum tolerated child [`PurityLevel`] for this slot.
+    pub max_level: PurityLevel,
+    /// Whether non-interference breaches are tolerated (default `false`).
+    pub allow_breaches: bool,
+}
+
+/// Pinned workspace purity baseline used by [`evaluate_purity_regression_gate`]
+/// (`IDEA-0653`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedPurityEnvelope {
+    /// Maximum tolerated outer workspace `self_level`.
+    pub max_self_level: PurityLevel,
+    /// Maximum tolerated overall workspace `envelope_level`.
+    pub max_envelope_level: PurityLevel,
+    /// Per-slot ceilings keyed by `slot_id`.
+    pub slots: BTreeMap<String, PinnedSlotCeiling>,
+    /// Whether newly added unpinned slots within `max_envelope_level` and
+    /// certified purity may pass without operator confirmation.
+    pub allow_new_unpinned_slots: bool,
+}
+
+impl PinnedPurityEnvelope {
+    /// Pin an evaluated [`WorkspacePurityEnvelope`] as the expected baseline,
+    /// disallowing breaches on every slot.
+    #[must_use]
+    pub fn from_workspace(env: &WorkspacePurityEnvelope, allow_new_unpinned_slots: bool) -> Self {
+        let slots = env
+            .slots
+            .iter()
+            .map(|(slot_id, slot)| {
+                (
+                    slot_id.clone(),
+                    PinnedSlotCeiling {
+                        app_id: slot.app_id.clone(),
+                        mode: slot.mode,
+                        max_level: slot.child_level,
+                        allow_breaches: false,
+                    },
+                )
+            })
+            .collect();
+        Self {
+            max_self_level: env.self_level,
+            max_envelope_level: env.envelope_level,
+            slots,
+            allow_new_unpinned_slots,
+        }
+    }
+}
+
+/// Visual/audit badge category for a single workspace slot (`IDEA-0653`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlotBadgeKind {
+    /// Slot purity, mode, and breach posture are unchanged.
+    Unchanged,
+    /// Slot purity strictly improved with zero new breaches.
+    Improved,
+    /// Slot child purity level escalated above its pinned ceiling.
+    PurityEscalated,
+    /// Slot became fail-closed [`PurityLevel::UnscopedImpure`].
+    NewlyUnscopedImpure,
+    /// Slot switched from `Embed` to `Integrate` (explicitly or via B1/B3 breach).
+    ModeEscalatedToIntegrate,
+    /// Slot introduced a new [`EmbedBreach`].
+    EmbedBreachIntroduced,
+    /// New slot was added to the workspace.
+    AddedSlot,
+    /// Previously pinned slot was removed from the workspace.
+    RemovedSlot,
+}
+
+/// Per-slot purity diff badge rendered for operator review (`IDEA-0653`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotPurityDiffBadge {
+    /// Slot identifier.
+    pub slot_id: String,
+    /// Child app identifier.
+    pub app_id: String,
+    /// Badge category.
+    pub kind: SlotBadgeKind,
+    /// Pinned baseline purity level, if the slot was previously pinned.
+    pub before_level: Option<PurityLevel>,
+    /// Observed candidate purity level, if the slot is present in candidate.
+    pub after_level: Option<PurityLevel>,
+    /// Pinned baseline composition mode, if previously pinned.
+    pub before_mode: Option<CompositionMode>,
+    /// Observed candidate composition mode, if present in candidate.
+    pub after_mode: Option<CompositionMode>,
+    /// Non-interference breaches observed on this slot.
+    pub new_breaches: Vec<EmbedBreach>,
+    /// True iff the host workspace's `self_level` remained within
+    /// `pinned.max_self_level`.
+    pub host_self_level_preserved: bool,
+    /// True iff this slot triggered operator confirmation.
+    pub requires_confirmation: bool,
+    /// Deterministic human-readable badge text.
+    pub label: String,
+}
+
+/// Structured purity regression blocking automatic activation (`IDEA-0653`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PurityRegression {
+    /// Host workspace `self_level` exceeded the pinned `max_self_level`.
+    SelfPurityRegressed {
+        /// Pinned ceiling.
+        pinned_max: PurityLevel,
+        /// Observed level.
+        observed: PurityLevel,
+    },
+    /// Overall workspace `envelope_level` exceeded the pinned `max_envelope_level`.
+    EnvelopeCeilingBreached {
+        /// Pinned ceiling.
+        pinned_max: PurityLevel,
+        /// Observed level.
+        observed: PurityLevel,
+    },
+    /// A pinned slot's child purity level exceeded its pinned ceiling.
+    SlotPurityEscalated {
+        /// Slot identifier.
+        slot_id: String,
+        /// Child app identifier.
+        app_id: String,
+        /// Pinned ceiling.
+        pinned_max: PurityLevel,
+        /// Observed level.
+        observed: PurityLevel,
+    },
+    /// A slot moved to fail-closed [`PurityLevel::UnscopedImpure`].
+    SlotNewlyUnscopedImpure {
+        /// Slot identifier.
+        slot_id: String,
+        /// Child app identifier.
+        app_id: String,
+    },
+    /// A slot escalated from `Embed` to `Integrate` (explicitly or via B1/B3 breach).
+    SlotModeEscalated {
+        /// Slot identifier.
+        slot_id: String,
+        /// Child app identifier.
+        app_id: String,
+        /// True when a B1/B3 breach caused the escalation.
+        breach_induced: bool,
+    },
+    /// A slot introduced one or more [`EmbedBreach`]es while breaches are disallowed.
+    SlotEmbedBreachIntroduced {
+        /// Slot identifier.
+        slot_id: String,
+        /// Child app identifier.
+        app_id: String,
+        /// Observed breaches.
+        breaches: Vec<EmbedBreach>,
+    },
+    /// An unpinned slot was added that violates policy, exceeds the envelope
+    /// ceiling, or is uncertified.
+    UnpinnedSlotAdded {
+        /// Slot identifier.
+        slot_id: String,
+        /// Child app identifier.
+        app_id: String,
+        /// Observed child purity level.
+        level: PurityLevel,
+    },
+}
+
+/// Outcome of [`evaluate_purity_regression_gate`] (`IDEA-0653`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurityRegressionGateVerdict {
+    /// True iff zero [`PurityRegression`]s were raised.
+    pub passed: bool,
+    /// True iff operator confirmation is required before activating the update.
+    pub requires_confirmation: bool,
+    /// Observed multi-slot workspace purity envelope.
+    pub observed: WorkspacePurityEnvelope,
+    /// All regressions triggered by the candidate workspace.
+    pub regressions: Vec<PurityRegression>,
+    /// Per-slot diff badges in deterministic `slot_id` order (including removed slots).
+    pub slot_badges: Vec<SlotPurityDiffBadge>,
+}
+
+/// Evaluate a candidate multi-slot workspace against a pinned
+/// [`PinnedPurityEnvelope`], returning regressions and deterministic per-slot
+/// diff badges (`IDEA-0653`).
+#[must_use]
+pub fn evaluate_purity_regression_gate(
+    pinned: &PinnedPurityEnvelope,
+    host_profile: &CapabilityProfile,
+    candidate_slots: &[SlotCompositionSpec],
+    registry: &ProviderRegistry,
+) -> PurityRegressionGateVerdict {
+    let observed = evaluate_workspace_purity(host_profile, candidate_slots, registry);
+    let mut regressions = Vec::new();
+    let mut slot_badges = Vec::new();
+
+    let host_self_level_preserved = observed.self_level <= pinned.max_self_level;
+    if !host_self_level_preserved {
+        regressions.push(PurityRegression::SelfPurityRegressed {
+            pinned_max: pinned.max_self_level,
+            observed: observed.self_level,
+        });
+    }
+    if observed.envelope_level > pinned.max_envelope_level {
+        regressions.push(PurityRegression::EnvelopeCeilingBreached {
+            pinned_max: pinned.max_envelope_level,
+            observed: observed.envelope_level,
+        });
+    }
+
+    let mut all_slot_ids: BTreeSet<&str> = BTreeSet::new();
+    for id in pinned.slots.keys() {
+        all_slot_ids.insert(id.as_str());
+    }
+    for id in observed.slots.keys() {
+        all_slot_ids.insert(id.as_str());
+    }
+
+    let host_note = if host_self_level_preserved {
+        format!(
+            "workspace self_level remains {}",
+            observed.self_level.wire_name()
+        )
+    } else {
+        format!(
+            "workspace self_level escalated to {}",
+            observed.self_level.wire_name()
+        )
+    };
+
+    for slot_id in all_slot_ids {
+        match (pinned.slots.get(slot_id), observed.slots.get(slot_id)) {
+            (Some(pin), Some(slot)) => {
+                let mut slot_regressed = false;
+                let mut badge_kind = if slot.child_level < pin.max_level
+                    && slot.breaches.is_empty()
+                    && !(pin.mode == CompositionMode::Embed
+                        && (slot.mode == CompositionMode::Integrate || slot.escalated_to_integrate))
+                {
+                    SlotBadgeKind::Improved
+                } else {
+                    SlotBadgeKind::Unchanged
+                };
+
+                if !slot.breaches.is_empty() && !pin.allow_breaches {
+                    slot_regressed = true;
+                    badge_kind = SlotBadgeKind::EmbedBreachIntroduced;
+                    regressions.push(PurityRegression::SlotEmbedBreachIntroduced {
+                        slot_id: slot.slot_id.clone(),
+                        app_id: slot.app_id.clone(),
+                        breaches: slot.breaches.clone(),
+                    });
+                }
+
+                if pin.mode == CompositionMode::Embed
+                    && (slot.mode == CompositionMode::Integrate || slot.escalated_to_integrate)
+                {
+                    slot_regressed = true;
+                    badge_kind = SlotBadgeKind::ModeEscalatedToIntegrate;
+                    regressions.push(PurityRegression::SlotModeEscalated {
+                        slot_id: slot.slot_id.clone(),
+                        app_id: slot.app_id.clone(),
+                        breach_induced: slot.escalated_to_integrate,
+                    });
+                }
+
+                if slot.child_level == PurityLevel::UnscopedImpure
+                    && pin.max_level != PurityLevel::UnscopedImpure
+                {
+                    slot_regressed = true;
+                    badge_kind = SlotBadgeKind::NewlyUnscopedImpure;
+                    regressions.push(PurityRegression::SlotNewlyUnscopedImpure {
+                        slot_id: slot.slot_id.clone(),
+                        app_id: slot.app_id.clone(),
+                    });
+                } else if slot.child_level > pin.max_level {
+                    slot_regressed = true;
+                    if badge_kind == SlotBadgeKind::Unchanged {
+                        badge_kind = SlotBadgeKind::PurityEscalated;
+                    }
+                    regressions.push(PurityRegression::SlotPurityEscalated {
+                        slot_id: slot.slot_id.clone(),
+                        app_id: slot.app_id.clone(),
+                        pinned_max: pin.max_level,
+                        observed: slot.child_level,
+                    });
+                }
+
+                let label = match badge_kind {
+                    SlotBadgeKind::Unchanged => format!(
+                        "slot {} ({}) unchanged at {}; {host_note}",
+                        slot.slot_id,
+                        slot.app_id,
+                        slot.child_level.wire_name()
+                    ),
+                    SlotBadgeKind::Improved => format!(
+                        "slot {} ({}) improved from {} to {}; {host_note}",
+                        slot.slot_id,
+                        slot.app_id,
+                        pin.max_level.wire_name(),
+                        slot.child_level.wire_name()
+                    ),
+                    SlotBadgeKind::PurityEscalated | SlotBadgeKind::NewlyUnscopedImpure => format!(
+                        "slot {} ({}) escalated from {} to {}; {host_note}",
+                        slot.slot_id,
+                        slot.app_id,
+                        pin.max_level.wire_name(),
+                        slot.child_level.wire_name()
+                    ),
+                    SlotBadgeKind::ModeEscalatedToIntegrate => format!(
+                        "slot {} ({}) escalated from embed to integrate (level {}); {host_note}",
+                        slot.slot_id,
+                        slot.app_id,
+                        slot.child_level.wire_name()
+                    ),
+                    SlotBadgeKind::EmbedBreachIntroduced => format!(
+                        "slot {} ({}) introduced {} embed breach(es); {host_note}",
+                        slot.slot_id,
+                        slot.app_id,
+                        slot.breaches.len()
+                    ),
+                    SlotBadgeKind::AddedSlot | SlotBadgeKind::RemovedSlot => String::new(),
+                };
+
+                slot_badges.push(SlotPurityDiffBadge {
+                    slot_id: slot.slot_id.clone(),
+                    app_id: slot.app_id.clone(),
+                    kind: badge_kind,
+                    before_level: Some(pin.max_level),
+                    after_level: Some(slot.child_level),
+                    before_mode: Some(pin.mode),
+                    after_mode: Some(slot.mode),
+                    new_breaches: slot.breaches.clone(),
+                    host_self_level_preserved,
+                    requires_confirmation: slot_regressed,
+                    label,
+                });
+            }
+            (None, Some(slot)) => {
+                let mut requires_confirmation = false;
+                if !pinned.allow_new_unpinned_slots
+                    || slot.child_level > pinned.max_envelope_level
+                    || !slot.child_level.is_certified()
+                {
+                    requires_confirmation = true;
+                    regressions.push(PurityRegression::UnpinnedSlotAdded {
+                        slot_id: slot.slot_id.clone(),
+                        app_id: slot.app_id.clone(),
+                        level: slot.child_level,
+                    });
+                }
+                if !slot.breaches.is_empty() {
+                    requires_confirmation = true;
+                    regressions.push(PurityRegression::SlotEmbedBreachIntroduced {
+                        slot_id: slot.slot_id.clone(),
+                        app_id: slot.app_id.clone(),
+                        breaches: slot.breaches.clone(),
+                    });
+                }
+                let label = format!(
+                    "slot {} ({}) added at {}; {host_note}",
+                    slot.slot_id,
+                    slot.app_id,
+                    slot.child_level.wire_name()
+                );
+                slot_badges.push(SlotPurityDiffBadge {
+                    slot_id: slot.slot_id.clone(),
+                    app_id: slot.app_id.clone(),
+                    kind: SlotBadgeKind::AddedSlot,
+                    before_level: None,
+                    after_level: Some(slot.child_level),
+                    before_mode: None,
+                    after_mode: Some(slot.mode),
+                    new_breaches: slot.breaches.clone(),
+                    host_self_level_preserved,
+                    requires_confirmation,
+                    label,
+                });
+            }
+            (Some(pin), None) => {
+                let label = format!(
+                    "slot {slot_id} ({}) removed (was {}); {host_note}",
+                    pin.app_id,
+                    pin.max_level.wire_name()
+                );
+                slot_badges.push(SlotPurityDiffBadge {
+                    slot_id: slot_id.to_owned(),
+                    app_id: pin.app_id.clone(),
+                    kind: SlotBadgeKind::RemovedSlot,
+                    before_level: Some(pin.max_level),
+                    after_level: None,
+                    before_mode: Some(pin.mode),
+                    after_mode: None,
+                    new_breaches: Vec::new(),
+                    host_self_level_preserved,
+                    requires_confirmation: false,
+                    label,
+                });
+            }
+            (None, None) => {}
+        }
+    }
+
+    let passed = regressions.is_empty();
+    PurityRegressionGateVerdict {
+        passed,
+        requires_confirmation: !passed,
+        observed,
+        regressions,
+        slot_badges,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -1011,6 +1564,182 @@ mod tests {
         )
         .unwrap();
         assert!(!impure_manifest.is_structurally_pure(&PROVIDER_REGISTRY));
+    }
+
+    #[test]
+    fn purity_regression_gate_rejects_b1_b2_b3_embed_breaches_on_pinned_slots() {
+        // Kills surviving mutant M5b (`!slot.breaches.is_empty() && !pin.allow_breaches`
+        // disabled in evaluate_purity_regression_gate), including B2 where
+        // child_level <= pin.max_level and !escalated_to_integrate so ONLY the
+        // embed-breach check fails the gate!
+        let fetch_child = CapabilityProfile::from_names(&PROVIDER_REGISTRY, &set(&["http.fetch"]));
+
+        // --- B2: LayoutIntrospectionEscalation (non-escalating breach) ---
+        // Host pinned at L4GraphContained, envelope pinned at L5FetchImpure,
+        // slot pinned at L5FetchImpure with Embed & allow_breaches=false.
+        // Neither self_level, envelope_level, slot child_level, nor mode escalates;
+        // ONLY the B2 EmbedBreach triggers failure!
+        let b2_host = CapabilityProfile::from_names(
+            &PROVIDER_REGISTRY,
+            &set(&["Screen", "layout.inspect.page"]),
+        );
+        let b2_pinned = PinnedPurityEnvelope {
+            max_self_level: PurityLevel::L4GraphContained,
+            max_envelope_level: PurityLevel::L5FetchImpure,
+            slots: BTreeMap::from([(
+                "slot-b2".to_owned(),
+                PinnedSlotCeiling {
+                    app_id: "widget-fetch".to_owned(),
+                    max_level: PurityLevel::L5FetchImpure,
+                    mode: CompositionMode::Embed,
+                    allow_breaches: false,
+                },
+            )]),
+            allow_new_unpinned_slots: false,
+        };
+        let b2_slots = vec![SlotCompositionSpec {
+            slot_id: "slot-b2".to_owned(),
+            app_id: "widget-fetch".to_owned(),
+            mode: CompositionMode::Embed,
+            child_profile: fetch_child.clone(),
+            shared_writable_channels: BTreeSet::new(),
+        }];
+        let b2_verdict =
+            evaluate_purity_regression_gate(&b2_pinned, &b2_host, &b2_slots, &PROVIDER_REGISTRY);
+        assert!(!b2_verdict.passed);
+        assert!(b2_verdict.requires_confirmation);
+        assert!(b2_verdict.regressions.iter().any(|r| matches!(
+            r,
+            PurityRegression::SlotEmbedBreachIntroduced {
+                slot_id,
+                breaches,
+                ..
+            } if slot_id == "slot-b2"
+                && breaches
+                    .iter()
+                    .any(|b| matches!(b, EmbedBreach::LayoutIntrospectionEscalation { .. }))
+        )));
+        assert!(
+            !b2_verdict
+                .regressions
+                .iter()
+                .any(|r| matches!(r, PurityRegression::SlotModeEscalated { .. })),
+            "B2 must not escalate to Integrate; only SlotEmbedBreachIntroduced should fire"
+        );
+        assert_eq!(b2_verdict.slot_badges.len(), 1);
+        assert_eq!(
+            b2_verdict.slot_badges[0].kind,
+            SlotBadgeKind::EmbedBreachIntroduced
+        );
+        assert!(b2_verdict.slot_badges[0].requires_confirmation);
+
+        // --- B1: SharedWritableChannel (clipboard) ---
+        let b1_host =
+            CapabilityProfile::from_names(&PROVIDER_REGISTRY, &set(&["Screen", "clipboard.read"]));
+        let b1_child = CapabilityProfile::from_names(
+            &PROVIDER_REGISTRY,
+            &set(&["clipboard.write", "http.fetch"]),
+        );
+        let b1_pinned = PinnedPurityEnvelope {
+            max_self_level: PurityLevel::L4GraphContained,
+            max_envelope_level: PurityLevel::L5FetchImpure,
+            slots: BTreeMap::from([(
+                "slot-b1".to_owned(),
+                PinnedSlotCeiling {
+                    app_id: "widget-clip".to_owned(),
+                    max_level: PurityLevel::L5FetchImpure,
+                    mode: CompositionMode::Embed,
+                    allow_breaches: false,
+                },
+            )]),
+            allow_new_unpinned_slots: false,
+        };
+        let b1_slots = vec![SlotCompositionSpec {
+            slot_id: "slot-b1".to_owned(),
+            app_id: "widget-clip".to_owned(),
+            mode: CompositionMode::Embed,
+            child_profile: b1_child,
+            shared_writable_channels: BTreeSet::new(),
+        }];
+        let b1_verdict =
+            evaluate_purity_regression_gate(&b1_pinned, &b1_host, &b1_slots, &PROVIDER_REGISTRY);
+        assert!(!b1_verdict.passed);
+        assert!(b1_verdict.requires_confirmation);
+        assert!(b1_verdict.regressions.iter().any(|r| matches!(
+            r,
+            PurityRegression::SlotEmbedBreachIntroduced {
+                slot_id,
+                breaches,
+                ..
+            } if slot_id == "slot-b1"
+                && breaches.contains(&EmbedBreach::SharedWritableChannel {
+                    channel: "clipboard".to_owned(),
+                })
+        )));
+        assert!(b1_verdict.regressions.iter().any(|r| matches!(
+            r,
+            PurityRegression::SlotModeEscalated {
+                slot_id,
+                breach_induced: true,
+                ..
+            } if slot_id == "slot-b1"
+        )));
+        assert_eq!(
+            b1_verdict.slot_badges[0].kind,
+            SlotBadgeKind::ModeEscalatedToIntegrate
+        );
+
+        // --- B3: CrossSlotPayloadProxy (ipc.call) ---
+        let b3_host =
+            CapabilityProfile::from_names(&PROVIDER_REGISTRY, &set(&["Screen", "ipc.call"]));
+        let b3_pinned = PinnedPurityEnvelope {
+            max_self_level: PurityLevel::L4GraphContained,
+            max_envelope_level: PurityLevel::L5FetchImpure,
+            slots: BTreeMap::from([(
+                "slot-b3".to_owned(),
+                PinnedSlotCeiling {
+                    app_id: "widget-ipc".to_owned(),
+                    max_level: PurityLevel::L5FetchImpure,
+                    mode: CompositionMode::Embed,
+                    allow_breaches: false,
+                },
+            )]),
+            allow_new_unpinned_slots: false,
+        };
+        let b3_slots = vec![SlotCompositionSpec {
+            slot_id: "slot-b3".to_owned(),
+            app_id: "widget-ipc".to_owned(),
+            mode: CompositionMode::Embed,
+            child_profile: fetch_child,
+            shared_writable_channels: BTreeSet::new(),
+        }];
+        let b3_verdict =
+            evaluate_purity_regression_gate(&b3_pinned, &b3_host, &b3_slots, &PROVIDER_REGISTRY);
+        assert!(!b3_verdict.passed);
+        assert!(b3_verdict.requires_confirmation);
+        assert!(b3_verdict.regressions.iter().any(|r| matches!(
+            r,
+            PurityRegression::SlotEmbedBreachIntroduced {
+                slot_id,
+                breaches,
+                ..
+            } if slot_id == "slot-b3"
+                && breaches
+                    .iter()
+                    .any(|b| matches!(b, EmbedBreach::CrossSlotPayloadProxy { .. }))
+        )));
+        assert!(b3_verdict.regressions.iter().any(|r| matches!(
+            r,
+            PurityRegression::SlotModeEscalated {
+                slot_id,
+                breach_induced: true,
+                ..
+            } if slot_id == "slot-b3"
+        )));
+        assert_eq!(
+            b3_verdict.slot_badges[0].kind,
+            SlotBadgeKind::ModeEscalatedToIntegrate
+        );
     }
 
     mod property {

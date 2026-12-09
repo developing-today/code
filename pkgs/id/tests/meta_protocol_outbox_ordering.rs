@@ -1,7 +1,13 @@
 //! 4-hook deterministic outbox ordering oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -81,7 +87,9 @@ struct OrderOutbox {
 }
 
 impl OutboxHook for OrderOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.log.lock().unwrap().push(self.id.as_str().to_string());
         Ok(())
@@ -105,10 +113,22 @@ fn meta_four_outbox_hooks_deliver_in_deterministic_id_order() {
     }
     let admission = MetaProtocolAdmission::new(pipeline);
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let outcome = admission
-        .admit_request(OperationId::new("mp-ord-o-1").unwrap(), &env, &ctx(), |_| Ok(()))
+        .admit_request(
+            OperationId::new("mp-ord-o-1").unwrap(),
+            &env,
+            &ctx(),
+            |_| Ok(()),
+        )
         .unwrap();
-    assert!(matches!(outcome, MetaProtocolAdmissionOutcome::Committed { .. }));
+    assert!(matches!(
+        outcome,
+        MetaProtocolAdmissionOutcome::Committed { .. }
+    ));
     assert_eq!(*log.lock().unwrap(), ["mo1", "mo2", "mo3", "mo4"]);
 }

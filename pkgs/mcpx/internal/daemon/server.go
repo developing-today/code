@@ -1045,7 +1045,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
-		cc := config.CallContext{SessionID: req.SessionID, CallID: req.CallID}
+		cc := config.CallContext{SessionID: req.SessionID, CallID: req.CallID, Owner: keyOwner(r.Context())}
 		out, err := s.reg.GetPrompt(r.Context(), req.Server, req.Name, req.Arguments, cc)
 		if err != nil {
 			writeJSON(w, failureStatus(err), map[string]any{"error": err.Error()})
@@ -1360,6 +1360,10 @@ type callReq struct {
 // curl can still reach a scoped server without constructing a context object.
 func callContext(r *http.Request, body config.CallContext, session string) config.CallContext {
 	cc := body
+	// The owner comes from the authenticated request alone; the body's
+	// value is ignored (it is not even decoded) so no caller can claim
+	// another key's sessions (#21056).
+	cc.Owner = keyOwner(r.Context())
 	if cc.SessionID == "" {
 		cc.SessionID = firstNonEmpty(session, r.Header.Get("X-Mcpx-Session"))
 	}
@@ -1742,7 +1746,38 @@ func (s *Server) handleRelease(w http.ResponseWriter, r *http.Request) {
 	if req.Session == "" {
 		req.Session = r.Header.Get("X-Mcpx-Session")
 	}
+	if !s.mayControlLease(w, r, req.Session) {
+		return
+	}
 	writeJSON(w, 200, map[string]any{"released": s.reg.ReleaseCaller(req.Session)})
+}
+
+// mayControlLease refuses, with a typed 403, a per-user key that asks to
+// release or kill a caller lease another key (or the daemon owner)
+// created (#21056). The daemon owner -- the legacy shared token, the
+// owner's unix socket, or any caller when auth is off -- controls every
+// lease, as before. An unknown handle passes: each route answers it as it
+// always has.
+func (s *Server) mayControlLease(w http.ResponseWriter, r *http.Request, session string) bool {
+	who := keyOwner(r.Context())
+	if who == "" {
+		return true
+	}
+	owner, found := s.reg.LeaseOwner(session)
+	if !found || owner == who {
+		return true
+	}
+	writeErr(w, http.StatusForbidden, SessionNotOwned{Session: session})
+	return false
+}
+
+// SessionNotOwned refuses session control from a key that did not create
+// the session (#21056). It names the handle the caller sent and nothing
+// about who does own it.
+type SessionNotOwned struct{ Session string }
+
+func (e SessionNotOwned) Error() string {
+	return fmt.Sprintf("session %q was not created by this key", e.Session)
 }
 
 // handleKill ends the instances a caller session created, even when busy
@@ -1760,6 +1795,9 @@ func (s *Server) handleKill(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Session == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("session is required"))
+		return
+	}
+	if !s.mayControlLease(w, r, req.Session) {
 		return
 	}
 	killed, found := s.reg.KillCaller(req.Session)

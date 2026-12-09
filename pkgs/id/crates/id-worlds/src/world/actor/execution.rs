@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeSet, HashMap};
 use tokio::sync::oneshot;
 
+mod admission;
 mod delivery;
 #[cfg(feature = "sandbox-exec")]
 mod function_tick;

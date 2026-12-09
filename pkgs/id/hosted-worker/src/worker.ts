@@ -101,7 +101,9 @@ interface Env extends BlobsEnv {
   USER_CEILING_BYTES?: string;
 }
 
-export { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
+// The routing header constant is imported from tenant-worker-binding.ts
+// by whoever needs it. The Worker entry module exports only handlers and
+// Durable Object classes: workerd refuses any other export at startup.
 
 /** Tenant WFP scripts are reachable only through the authenticated
  * platform front door. The front door consumes caller auth and sets

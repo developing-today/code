@@ -26,7 +26,10 @@ reopened.
 
 State is a JSON watermark file: per repo, the newest close-event time
 processed. Each close event is processed once; the watermark advances
-past skipped events too.
+past skipped events too. The file also keeps _pending_repairs: issues
+that were reopened but whose label removal or evidence comment failed.
+A reopened issue drops out of the closed-issue scan, so each run
+retries those steps first until they succeed (#21327).
 
 The original 2026-11-14 implementation lived only in the Muse sandbox
 (~/workspace/closure-watchdog/) and was lost in the 2026-11-21 sandbox
@@ -248,10 +251,19 @@ class GhClient:
         )
 
     def remove_label(self, repo, number, label):
-        self.run(
+        # A 404 means the label is already off the issue, which is the
+        # state we want. Any other failure is raised (#21327): it used
+        # to be swallowed, so a reopened issue could keep status:done
+        # with nothing ever noticing.
+        out = self.run(
             ["api", "-X", "DELETE", f"repos/{repo}/issues/{number}/labels/{label}"],
             check=False,
         )
+        if out.returncode != 0 and "HTTP 404" not in (out.stderr or ""):
+            raise RuntimeError(
+                f"gh label delete {repo}#{number} failed: "
+                f"{(out.stderr or '').strip()[:300]}"
+            )
 
     def comment(self, repo, number, body):
         self.run(
@@ -292,6 +304,70 @@ def _read_with_retry(read, repo, number):
         return read(repo, number)
     except RuntimeError:
         return read(repo, number)
+
+
+# Repair steps that may still be owed after a reopen (#21327). The
+# reopen itself is never pending: until it succeeds the issue is still
+# closed and the next run's closed-issue scan re-examines it.
+REPAIR_STEPS = ("remove_label", "comment")
+
+# State-file key for repairs left half-done by a failed gh call. It is
+# not a repo name, so the per-repo watermark loop never touches it.
+PENDING_KEY = "_pending_repairs"
+
+
+def _retry_once(call, *args):
+    """One immediate retry for a gh mutation, as _read_with_retry does
+    for reads: most failures here are a single transient blip."""
+    try:
+        return call(*args)
+    except RuntimeError:
+        return call(*args)
+
+
+def finish_repair(client, repair):
+    """Run the repair steps still owed for one reopened issue.
+
+    repair is {"repo", "issue", "body", "steps"}. Each step that
+    succeeds is dropped from steps; the first that fails (after one
+    retry) stops the sequence. Returns the repair with the steps still
+    owed, or None once nothing is owed.
+    """
+    repo, number = repair["repo"], repair["issue"]
+    steps = list(repair["steps"])
+    while steps:
+        step = steps[0]
+        try:
+            if step == "remove_label":
+                _retry_once(client.remove_label, repo, number, DONE_LABEL)
+            elif step == "comment":
+                _retry_once(client.comment, repo, number, repair["body"])
+        except RuntimeError as exc:
+            print(
+                f"closure-watchdog: {repo}#{number} repair step {step} "
+                f"failed, kept for the next run — {exc}",
+                flush=True,
+            )
+            return dict(repair, steps=steps)
+        steps.pop(0)
+    return None
+
+
+def retry_pending_repairs(client, pending):
+    """Retry every repair a previous run left half-done (#21327).
+    Returns the repairs still owed."""
+    still_owed = []
+    for repair in pending or []:
+        left = finish_repair(client, repair)
+        if left is None:
+            print(
+                f"closure-watchdog: {repair['repo']}#{repair['issue']} "
+                "pending repair completed",
+                flush=True,
+            )
+        else:
+            still_owed.append(left)
+    return still_owed
 
 
 def process_repo(client, repo, watermark_iso, dry_run=False):
@@ -381,18 +457,38 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
             "dry_run": dry_run,
         }
         if not dry_run:
-            client.reopen(repo, number)
-            client.remove_label(repo, number, DONE_LABEL)
-            client.comment(
-                repo,
-                number,
-                evidence_comment(
-                    actor=actor,
-                    closed_at=closed_at,
-                    closing_pr=closing_pr,
-                    rules=rules,
-                ),
+            try:
+                _retry_once(client.reopen, repo, number)
+            except RuntimeError as exc:
+                # Still closed, so treat it like a skipped read: cap the
+                # watermark here and the next run re-examines it.
+                print(
+                    f"closure-watchdog: {repo}#{number} reopen FAILED — {exc}",
+                    flush=True,
+                )
+                examined.pop()
+                if skip_floor is None or closed_at < skip_floor:
+                    skip_floor = closed_at
+                continue
+            # Reopened: the issue has left the closed-issue scan, so a
+            # failed label removal or comment must be remembered and
+            # retried on later runs, never dropped (#21327).
+            left = finish_repair(
+                client,
+                {
+                    "repo": repo,
+                    "issue": number,
+                    "body": evidence_comment(
+                        actor=actor,
+                        closed_at=closed_at,
+                        closing_pr=closing_pr,
+                        rules=rules,
+                    ),
+                    "steps": list(REPAIR_STEPS),
+                },
             )
+            if left is not None:
+                action["pending_repair"] = left
         actions.append(action)
     if skip_floor is not None:
         before_skip = [c for c in examined if c < skip_floor]
@@ -453,11 +549,19 @@ def main(argv=None):
     state = load_state(args.state)
     client = GhClient()
     total = 0
+    pending = state.get(PENDING_KEY) or []
+    if pending and not args.dry_run:
+        pending = retry_pending_repairs(client, pending)
+        state[PENDING_KEY] = pending
+        save_state(args.state, state)
     for repo in args.repos or REPOS:
         actions, new_watermark = process_repo(
             client, repo, state.get(repo), dry_run=args.dry_run
         )
         state[repo] = new_watermark
+        owed = [a["pending_repair"] for a in actions if a.get("pending_repair")]
+        if owed:
+            state[PENDING_KEY] = (state.get(PENDING_KEY) or []) + owed
         # Save per repo, as each repo finishes (#18151): a run killed
         # mid-way (timeout, restart) keeps the progress it made
         # instead of restarting every repo from the same watermarks.
@@ -472,7 +576,12 @@ def main(argv=None):
                 f"closing_pr={a['closing_pr']}"
             )
     if not args.dry_run:
+        if not state.get(PENDING_KEY):
+            state.pop(PENDING_KEY, None)
         save_state(args.state, state)
+    owed = len(state.get(PENDING_KEY) or [])
+    if owed:
+        print(f"closure-watchdog: {owed} repair(s) still owed, retried next run")
     print(f"closure-watchdog: {total} wrongful close(s) handled")
     return 0
 

@@ -216,12 +216,88 @@ interface WireSets {
   objects_digest: string;
 }
 
+interface WireState {
+  format: string;
+  watermark: number;
+  kv: { key: string; value: string }[];
+}
+
+type ExportBody = WireSets & { watermarks: { state: number }; state: WireState };
+
+async function putKv(doA: UserDO, key: string, value: string): Promise<void> {
+  const res = await doA.fetch(routed(`/v1/kv/${key}`, null, { method: "PUT", body: value }));
+  assert.equal(res.status, 200);
+}
+
+/** The DO's current head and kv rows, through the unsigned export. */
+async function currentState(doA: UserDO): Promise<{ watermark: number; kv: Record<string, string> }> {
+  const res = await doA.fetch(routed("/v1/export", null));
+  assert.equal(res.status, 200);
+  return (await res.json()) as { watermark: number; kv: Record<string, string> };
+}
+
+test("the state half carries every kv row, sorted by key bytes, at the signed head", async () => {
+  const { doA, key } = await seedStore();
+  // Inserted out of order; uppercase sorts before lowercase by bytes.
+  for (const [k, v] of [
+    ["zeta", "last"],
+    ["Alpha", "A"],
+    ["a-b", ""],
+    ["prefs.theme", "dark"],
+  ] as const) {
+    await putKv(doA, k, v);
+  }
+  const before = await currentState(doA);
+  const res = await callExport(doA, key);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as ExportBody;
+  assert.equal(body.state.format, "hosted-state/v1");
+  assert.equal(body.state.watermark, body.watermarks.state);
+  assert.equal(body.state.watermark, before.watermark);
+  assert.deepEqual(
+    body.state.kv.map((e) => e.key),
+    ["Alpha", "a-b", "prefs.theme", "zeta"],
+  );
+  assert.deepEqual(Object.fromEntries(body.state.kv.map((e) => [e.key, e.value])), before.kv);
+  // Only kv travels: no meta key, no bookkeeping column.
+  for (const entry of body.state.kv) assert.deepEqual(Object.keys(entry).sort(), ["key", "value"]);
+  assert.deepEqual(Object.keys(body.state).sort(), ["format", "kv", "watermark"]);
+});
+
+test("a kv write racing the export lands in the state half with its head, or neither does", async () => {
+  // Oracle (state-payload design §9): the exported rows match
+  // watermarks.state exactly. Both orders of issuing the two requests.
+  for (const exportFirst of [true, false]) {
+    const { doA, key } = await seedStore();
+    await putKv(doA, "existing", "1");
+    const start = await currentState(doA);
+    const exporting = exportFirst ? callExport(doA, key) : null;
+    const writing = putKv(doA, "raced", "2");
+    const res = await (exporting ?? callExport(doA, key));
+    await writing;
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as ExportBody;
+    const end = await currentState(doA);
+    assert.ok(end.watermark > start.watermark, "the racing write advanced the head");
+    const rows = Object.fromEntries(body.state.kv.map((e) => [e.key, e.value]));
+    assert.equal(body.state.watermark, body.watermarks.state);
+    if ("raced" in rows) {
+      assert.equal(body.state.watermark, end.watermark, "the write is in the export, so is its head");
+      assert.deepEqual(rows, end.kv);
+    } else {
+      assert.equal(body.state.watermark, start.watermark, "the write is not in the export, nor its head");
+      assert.deepEqual(rows, start.kv);
+    }
+  }
+});
+
 test("export production: seeded DO yields the §6 sets, pinned to the fixture", async () => {
   const { doA, key, events, blobHashes } = await seedStore();
   const res = await callExport(doA, key);
   assert.equal(res.status, 200);
-  const { watermarks, ...wire } = (await res.json()) as WireSets & {
+  const { watermarks, state, ...wire } = (await res.json()) as WireSets & {
     watermarks: { events: { residency: string; watermark: number }; state: number };
+    state: WireState;
   };
 
   // Two-source export (#15538): the event watermark (a DO-resident
@@ -229,6 +305,9 @@ test("export production: seeded DO yields the §6 sets, pinned to the fixture", 
   // the sets. The sets alone are the cross-language fixture.
   assert.deepEqual(watermarks.events, { residency: "do", watermark: 4 });
   assert.ok(Number.isSafeInteger(watermarks.state) && watermarks.state >= 1, "the DO head the export read at");
+  // The state half (#15538): read at the same head; this store holds
+  // no kv rows, so it carries an empty, signed-able table.
+  assert.deepEqual(state, { format: "hosted-state/v1", watermark: watermarks.state, kv: [] });
 
   assert.equal(wire.object_count, 4);
   assert.equal(wire.blob_count, 2);

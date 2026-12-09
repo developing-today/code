@@ -204,6 +204,12 @@ pub struct RunManifest {
     /// How the app's pages reach the client (§4.6).
     #[serde(default)]
     pub pages: crate::presentation::Pages,
+    /// How quickly the app needs updates and which carriers suit it
+    /// (`[platforms.transport]`, #21549), so a client can warn before it
+    /// joins over a carrier that will feel slow. Absent when the app
+    /// declares none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<id_caps::transport_suitability::TransportSuitability>,
     /// The app folder its client-side assets are served from. Never
     /// serialized: clients see asset URLs, not server paths.
     #[serde(skip)]
@@ -1299,6 +1305,7 @@ mod tests {
                 optional: vec!["device.audio".to_owned()],
             },
             pages: crate::presentation::Pages::default(),
+            transport: None,
             root: None,
         };
         Arc::new(BTreeMap::from([("notes".to_owned(), manifest)]))

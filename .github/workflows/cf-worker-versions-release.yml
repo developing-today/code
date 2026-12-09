@@ -74,6 +74,7 @@ on:
           - developing-today-backup
           - pm-dispatch-hosted
           - fleet-conductor-hosted
+          - drive-door
           - pm-notify
       operation:
         description: "deploy this commit, or roll back to an existing version"
@@ -267,6 +268,11 @@ jobs:
               health_url="https://fleet-conductor-hosted.developing-today.workers.dev/health"
               health_marker='"service":"fleet-conductor-hosted"'
               version_url="https://fleet-conductor-hosted.developing-today.workers.dev/version" ;;
+            drive-door)
+              dir="pkgs/fleet/drive-door"; build="bun test && bun run typecheck"
+              health_url="https://drive-door.developing-today.workers.dev/health"
+              health_marker='"service":"drive-door"'
+              version_url="https://drive-door.developing-today.workers.dev/version" ;;
             pm-notify)
               dir="pm-stack/notify-relay"; build="bun test && bun run typecheck"
               health_url="https://pm-notify.developing-today.workers.dev/status"

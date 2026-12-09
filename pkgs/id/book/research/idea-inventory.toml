@@ -5,7 +5,7 @@
 # Every upstream row (IDEA-0001..IDEA-0541) is upstream-verbatim except for additive IDEA-#### tokens in
 # depends_on/unblocks that make each edge symmetric; IDEA-0542..IDEA-0650 are the 109 Phase 1-2 ideas this branch's aggregation adds on top
 # (renumbered from the next free upstream ID; the old->new table is in doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md §8).
-# 646 entries, 498 symmetric DAG edges; 518 recorded, 105 open-issue, 14 inferred, 9 set-aside.
+# 652 entries, 516 symmetric DAG edges; 512 recorded, 105 open-issue, 17 partially-landed, 9 inferred, 9 set-aside, 0 landed.
 # IDEA-#### IDs are stable: never renumber; append new entries at the end. Fields: id, title, statement,
 # area, kind, size (S/M/L/XL), tier (1 foundation, 2 programme, 3 item, 4 set-aside),
 # status (open-issue | recorded | partially-landed | landed | set-aside | inferred), sources, issues,
@@ -7291,8 +7291,8 @@ area = "store-and-data"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "https://github.com/dalek-cryptography/curve25519-dalek/blob/main/ed25519-dalek/README.md"]
+status = "partially-landed"
+sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "https://github.com/dalek-cryptography/curve25519-dalek/blob/main/ed25519-dalek/README.md", "pkgs/id/crates/id-core/src/signed_envelope.rs", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-core/src/graph/journal_batch.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
 depends_on = "IDEA-0005, IDEA-0006, IDEA-0008, IDEA-0449, IDEA-0450"
 unblocks = "IDEA-0456, IDEA-0624, IDEA-0655"
 
@@ -7460,8 +7460,8 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 1
-status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "pkgs/id/crates/id-core/src/graph/query.rs:436", "https://github.com/developing-today/code/issues/13583"]
+status = "partially-landed"
+sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "pkgs/id/crates/id-core/src/graph/query.rs:436", "https://github.com/developing-today/code/issues/13583", "pkgs/id/crates/id-core/src/graph/navigation.rs", "pkgs/id/crates/id-core/tests/graph_non_interference.rs", "pkgs/id/crates/id-caps/src/query_cap.rs", "pkgs/id/crates/id-caps/src/query_ceiling.rs", "pkgs/id/crates/id-caps/tests/query_cap_non_interference.rs"]
 depends_on = "IDEA-0003, IDEA-0566"
 unblocks = "IDEA-0227, IDEA-0240, IDEA-0570"
 
@@ -7616,8 +7616,8 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#5-client-pre-flight-negotiation", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+status = "partially-landed"
+sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#5-client-pre-flight-negotiation", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md", "pkgs/id/crates/id-caps/src/cap_agreement.rs", "pkgs/id/crates/id-caps/src/preflight.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "IDEA-0536; IDEA-0060, IDEA-0446, IDEA-0447, IDEA-0579"
 unblocks = "IDEA-0350, IDEA-0585, IDEA-0539, IDEA-0651"
 
@@ -8033,7 +8033,7 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "partially-landed"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-caps/src/world_caps/purity.rs", "pkgs/id/crates/id-caps/src/composition_purity.rs", "pkgs/id/crates/id-caps/src/ceiling_audit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-caps/src/world_caps/purity.rs", "pkgs/id/crates/id-caps/src/composition_purity.rs", "pkgs/id/crates/id-caps/src/ceiling_audit.rs", "pkgs/id/crates/id-caps/src/used_caps.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "IDEA-0001, IDEA-0451"
 unblocks = "IDEA-0060, IDEA-0475, IDEA-0617, IDEA-0619, IDEA-0620, IDEA-0621, IDEA-0622, IDEA-0623, IDEA-0624, IDEA-0653"
 
@@ -8500,8 +8500,8 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/cap_expr.rs"]
+status = "partially-landed"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/cap_agreement.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "IDEA-0446, IDEA-0534, IDEA-0583"
 unblocks = "—"
 
@@ -8513,8 +8513,8 @@ area = "platforms"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/specialization.rs"]
+status = "partially-landed"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "IDEA-0447, IDEA-0529, IDEA-0533"
 unblocks = "—"
 
@@ -8526,8 +8526,8 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/composition_purity.rs"]
+status = "partially-landed"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/composition_purity.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "IDEA-0451, IDEA-0615"
 unblocks = "—"
 

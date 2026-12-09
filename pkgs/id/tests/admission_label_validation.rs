@@ -7,8 +7,18 @@ use id::admission::{Annotation, HookId, OperationId};
 
 #[test]
 fn operation_id_and_hook_id_reject_empty_whitespace_control_and_non_ascii() {
-    for bad in ["", "has space", "line\nbreak", "tab\there", "café", "null\0byte"] {
-        assert!(OperationId::new(bad).is_err(), "OperationId must reject {bad:?}");
+    for bad in [
+        "",
+        "has space",
+        "line\nbreak",
+        "tab\there",
+        "café",
+        "null\0byte",
+    ] {
+        assert!(
+            OperationId::new(bad).is_err(),
+            "OperationId must reject {bad:?}"
+        );
         assert!(HookId::new(bad).is_err(), "HookId must reject {bad:?}");
     }
 

@@ -1,0 +1,21 @@
+[app]
+id = "calc-prog"
+name = "Programmer calculator"
+version = "0.1.0"
+description = "Fixed-width (8/16/32/64-bit) register with wrapping arithmetic, bitwise ops, shifts, rotations, byte swap, bit toggles and simultaneous DEC/HEX/OCT/BIN, signed or unsigned."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/calc-prog"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/calc-prog-web.wasm"
+purity = "pure"
+permissions = []

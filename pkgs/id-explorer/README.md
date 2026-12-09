@@ -17,19 +17,50 @@ not a static site — Pages cannot host it.
 
 ## Auth
 
-The id web security layer's token gate is the control (pkgs/id
-WEB.md, "Security Layer"):
+From the visitor's side, sign-in is **Cloudflare Access only**:
+open the URL, sign in with Google (the Access application "ID
+Explorer" carries a single "Drew only" policy), and you are in the
+app. There is no token step for a human — the two-step Access +
+`?token=` paste flow from the first deployment was removed the same
+night it shipped (Drew: "not workable").
 
-- The token is a Worker secret, `ID_WEB_TOKEN`. The Worker passes it
-  to the container as the container's `ID_WEB_TOKEN` env var, which
-  the `id` CLI reads natively; it also **fails closed (503) before
-  starting any container** while the secret is unset, so a deploy
-  that forgets the secret exposes nothing.
+How it works:
+
+- Access authenticates the visitor at the edge and injects a signed
+  JWT (`Cf-Access-Jwt-Assertion`). The Worker verifies it on every
+  request against the Access team's published certs
+  (`https://<team domain>/cdn-cgi/access/certs`): RS256 signature,
+  issuer == the team domain, audience == this app's AUD, not
+  expired. The team domain is a plain var in `wrangler.jsonc`
+  (`ACCESS_TEAM_DOMAIN`); the AUD is resolved by `deploy.mjs` from
+  the Access app record on every deploy and passed as a deploy-time
+  var — read from its source of truth instead of copied into the
+  repo, and the deploy fails if it cannot be resolved. If either
+  coordinate is unset at runtime the Worker **fails closed
+  (503)**. A request with no valid JWT is
+  refused (403) and never reaches the container, and a verified
+  user identity is admitted only when its email is the owner's —
+  matching the Access policy. (An operator-issued Access service
+  token also verifies — it authenticates only while an Access
+  policy names it; that is the deployment-verification path, and
+  the temporary policy is removed right after a check.)
+- The id web security layer's token gate (pkgs/id WEB.md,
+  "Security Layer") still guards the container itself, but the
+  **Worker** now satisfies it: with identity established, the
+  Worker sets `Authorization: Bearer <ID_WEB_TOKEN>` from its own
+  secret on every proxied request (the security layer accepts the
+  Bearer form on all routes, WebSocket handshakes included), so
+  the token never reaches the browser. The Access assertion header
+  is stripped before proxying.
+- The token is a Worker secret, `ID_WEB_TOKEN`. The Worker also
+  passes it to the container as the container's `ID_WEB_TOKEN` env
+  var, which the `id` CLI reads natively; it **fails closed (503)
+  before starting any container** while the secret is unset, so a
+  deploy that forgets the secret exposes nothing.
 - The token value lives in the vault under the name
-  `id-explorer.web-token` (never in this repo). Sign in by opening
-  `https://id-explorer.developing-today.workers.dev/?token=<token>`
-  once; the server sets the `id_token` cookie and redirects to the
-  clean URL.
+  `id-explorer.web-token` (never in this repo). It is still needed:
+  it is the source the Worker secret is set from
+  (`deploy.sh secret`). Nobody signs in with it by hand any more.
 - `--web-cookie-secure` is set in the image entrypoint: it declares
   the Worker's HTTPS termination in front of the plain-HTTP
   listener, which the security layer's Origin check requires, and
@@ -154,3 +185,33 @@ build under the ID programme — it is not built into this deployment.
     policy.)
   - Follow-up filed: #20766, the multi-tenant design under epic
     #2056 (see Target architecture above).
+
+- 2026-12-08: Access-only sign-in deployed — the `?token=` paste
+  flow is gone.
+  - Landed by PR #21050 (merge `b9012f9c7`): the Worker verifies
+    the Cloudflare Access JWT itself (RS256 against the Access
+    JWKS; iss/aud/exp checked; owner email or a service token's
+    common name admitted; fail-closed 503 when ID_WEB_TOKEN or the
+    Access coordinates are unset) and presents ID_WEB_TOKEN to the
+    container itself. `deploy.mjs` resolves ACCESS_AUD from the
+    Access app record at deploy time and refuses to deploy when it
+    cannot. Deploy run: Actions 48124011854 (success). The
+    ID_WEB_TOKEN Worker secret was (re)set the same day from the
+    Bitwarden secret named `id-explorer.web-token`.
+  - Live verification of that build caught a real defect: the
+    service-token identity was read from a `cn` claim, but
+    Cloudflare's documented service-token payload carries the
+    Client ID as `common_name` — a policy-admitted service token
+    was rejected 403. Fixed by PR #21063 (merge `c3fe76ca8`);
+    deploy run Actions 48132371693 (success).
+  - Verified from the outside (2026-12-08 ~19:00 UTC, build
+    `c3fe76ca8872`): an unauthenticated request is 302'd to Access;
+    through a temporary Access service token + policy (both
+    deleted immediately after), GET /version reports
+    `c3fe76ca8872`, GET / serves the explorer UI (HTTP 200, "ID
+    Default View") with no token prompt and no `?token=` link, and
+    the /ws/tags WebSocket upgrades (101). /version moved from the
+    phase-1 build to `b9012f9c749e` (#21050), then to
+    `c3fe76ca8872` (#21063). The Access app is back to the single
+    "Drew only" policy. Sign-in is now just: pass Access with the
+    Google account and the app loads.

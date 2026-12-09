@@ -59,12 +59,14 @@ pub trait FsRead {
     /// The underlying I/O error; `NotFound` when the path vanished.
     fn kind(&self, path: &Path) -> io::Result<EntryKind>;
 
-    /// The entries of directory `path`, as full paths.
+    /// The entries of directory `path`, as full paths: at most `cap` of
+    /// them, read in the filesystem's own order and cut at `cap`, so a
+    /// very wide directory is never listed in full.
     ///
     /// # Errors
     ///
     /// The underlying I/O error; `NotFound` when the directory vanished.
-    fn list(&self, path: &Path) -> io::Result<Vec<PathBuf>>;
+    fn list(&self, path: &Path, cap: usize) -> io::Result<Vec<PathBuf>>;
 }
 
 /// The real filesystem.
@@ -89,8 +91,9 @@ impl FsRead for RealFs {
         })
     }
 
-    fn list(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+    fn list(&self, path: &Path, cap: usize) -> io::Result<Vec<PathBuf>> {
         std::fs::read_dir(path)?
+            .take(cap)
             .map(|entry| entry.map(|entry| entry.path()))
             .collect()
     }
@@ -254,6 +257,12 @@ pub fn inventory_with(
     root: &Path,
     limits: WalkLimits,
 ) -> Result<StorageInventory, StorageError> {
+    // A trailing separator makes `symlink_metadata` resolve through a
+    // directory symlink, so `/world-link/` would read as a directory and
+    // the walk would enter the linked tree. Rebuilding the path from its
+    // components drops trailing separators before the root is checked.
+    let root_path: PathBuf = root.components().collect();
+    let root = root_path.as_path();
     let as_of_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
@@ -285,11 +294,16 @@ pub fn inventory_with(
         as_of_unix_ms,
     };
     let mut seen: u64 = 0;
-    // Depth-first, one directory listing held per level: memory is bounded
-    // by depth times the widest directory, not by the tree.
+    // Depth-first, one directory listing held per level, and each listing
+    // is cut at the entries the walk may still examine plus one (the one
+    // that shows the bound was hit). Memory is bounded by depth times
+    // `max_entries`, however wide a directory is.
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_owned(), 0)];
     'walk: while let Some((dir, depth)) = stack.pop() {
-        let mut entries = match fs.list(&dir) {
+        let cap = usize::try_from(limits.max_entries.saturating_sub(seen))
+            .unwrap_or(usize::MAX)
+            .saturating_add(1);
+        let mut entries = match fs.list(&dir, cap) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound && dir != root => {
                 report.vanished += 1;
@@ -297,7 +311,9 @@ pub fn inventory_with(
             }
             Err(source) => return Err(StorageError::Io { path: dir, source }),
         };
-        // A stable order makes a truncated walk deterministic.
+        // A stable order makes an untruncated walk deterministic. When a
+        // listing was cut, which entries it holds is the filesystem's
+        // order, and the report says `truncated` either way.
         entries.sort();
         for path in entries {
             if seen >= limits.max_entries {
@@ -441,6 +457,95 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_root_with_a_trailing_separator_is_still_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "journal.jsonl", 10);
+        let link = tempfile::tempdir().unwrap();
+        let root_link = link.path().join("world");
+        std::os::unix::fs::symlink(dir.path(), &root_link).unwrap();
+        for form in ["world/", "world//", "world/."] {
+            let path = PathBuf::from(format!("{}/{form}", link.path().display()));
+            assert!(
+                matches!(
+                    inventory(&path, WalkLimits::default()),
+                    Err(StorageError::RootIsSymlink(_))
+                ),
+                "{form}"
+            );
+        }
+        // A real directory with a trailing separator is still walked.
+        let trailing = PathBuf::from(format!("{}/", dir.path().display()));
+        assert_eq!(
+            inventory(&trailing, WalkLimits::default())
+                .unwrap()
+                .total_bytes,
+            10
+        );
+    }
+
+    /// A directory far wider than the walk's bound, counting how many
+    /// entries each listing was asked for.
+    struct Wide {
+        width: usize,
+        asked: std::cell::Cell<usize>,
+    }
+
+    impl FsRead for Wide {
+        fn kind(&self, path: &Path) -> io::Result<EntryKind> {
+            Ok(if path == Path::new("/w") {
+                EntryKind::Dir
+            } else {
+                EntryKind::File(1)
+            })
+        }
+
+        fn list(&self, path: &Path, cap: usize) -> io::Result<Vec<PathBuf>> {
+            self.asked.set(self.asked.get().max(cap.min(self.width)));
+            Ok((0..self.width)
+                .take(cap)
+                .map(|i| path.join(format!("f{i}")))
+                .collect())
+        }
+    }
+
+    #[test]
+    fn a_wide_directory_is_listed_only_up_to_the_entry_bound() {
+        let fs = Wide {
+            width: 1_000_000,
+            asked: std::cell::Cell::new(0),
+        };
+        let report = inventory_with(
+            &fs,
+            Path::new("/w"),
+            WalkLimits {
+                max_entries: 5,
+                max_depth: 32,
+            },
+        )
+        .unwrap();
+        assert!(report.truncated);
+        assert_eq!(report.other.files, 5);
+        assert_eq!(fs.asked.get(), 6, "listing cut at the bound plus one");
+
+        let exact = Wide {
+            width: 5,
+            asked: std::cell::Cell::new(0),
+        };
+        let report = inventory_with(
+            &exact,
+            Path::new("/w"),
+            WalkLimits {
+                max_entries: 5,
+                max_depth: 32,
+            },
+        )
+        .unwrap();
+        assert!(!report.truncated, "exactly max_entries is not truncated");
+        assert_eq!(report.other.files, 5);
+    }
+
     #[test]
     fn a_nested_world_is_not_traversed() {
         let dir = tempfile::tempdir().unwrap();
@@ -519,10 +624,10 @@ mod tests {
                 .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
         }
 
-        fn list(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+        fn list(&self, path: &Path, cap: usize) -> io::Result<Vec<PathBuf>> {
             self.listings
                 .get(path)
-                .cloned()
+                .map(|entries| entries.iter().take(cap).cloned().collect())
                 .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
         }
     }
@@ -557,7 +662,7 @@ mod tests {
             fn kind(&self, _: &Path) -> io::Result<EntryKind> {
                 Ok(EntryKind::Dir)
             }
-            fn list(&self, _: &Path) -> io::Result<Vec<PathBuf>> {
+            fn list(&self, _: &Path, _: usize) -> io::Result<Vec<PathBuf>> {
                 Err(io::Error::from(io::ErrorKind::PermissionDenied))
             }
         }

@@ -1,0 +1,1036 @@
+import lib.Ui
+import lib.Line
+import lib.RocJson
+
+## checklist: offline shared checklists that merge without a server.
+##
+## Everyday utility gap suite, first app (#21554). Pure and deterministic:
+## the app never reads a clock, and the same commands give the same lists on
+## every platform.
+##
+## - Every change is an operation in an append-only log. Each writer keeps a
+##   replica and works offline; `sync` merges two replicas by set union, so
+##   any order of syncs reaches the same lists (a state-based CRDT).
+## - Operations carry a Lamport clock and are kept in one total order:
+##   clock, then writer, then the writer's sequence number.
+## - An item's text, its done mark and its place in the list are separate
+##   multi-value registers. An edit names the heads its writer had seen, so
+##   two writers who tick and untick the same item, or reword it, without
+##   seeing each other leave two heads. The list shows the later head and
+##   marks the conflict; the next edit by anyone who has seen both heads
+##   settles it. Nothing is dropped silently.
+## - Order is a rank per item. New items go to the bottom; `move` picks a
+##   rank between the neighbours, and equal ranks fall back to the item id,
+##   so every replica shows the same order.
+## - A delete wins over concurrent edits of the same item. `clear` deletes
+##   the done items of the current list in one step.
+## - Several named lists share one log; item ids are unique across them.
+
+Op : {
+    writer : Str,
+    seq : U64,
+    lamport : U64,
+    uid : Str,
+    kind : Str,
+    list : Str,
+    rank : U64,
+    flag : U64,
+    text : Str,
+    prev : List(Str),
+}
+
+Replica : { name : Str, ops : List(Op), seq : U64 }
+
+Model : {
+    replicas : List(Replica),
+    current : Str,
+    list : Str,
+    show_done : Bool,
+    steps : U64,
+    last_msg : Str,
+}
+
+Register : { value : Op, heads : List(Op) }
+
+Item : {
+    uid : Str,
+    list : Str,
+    author : Str,
+    text : Str,
+    done : Bool,
+    rank : U64,
+    text_conflict : Bool,
+    done_conflict : Bool,
+    rank_conflict : Bool,
+    deleted : Bool,
+}
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+default_writer : Str
+default_writer = "alice"
+
+default_list : Str
+default_list = "todo"
+
+## Ranks start high so items can move above the first one.
+first_rank : U64
+first_rank = 1099511627776
+
+rank_gap : U64
+rank_gap = 1048576
+
+max_items : U64
+max_items = 500
+
+init : U64 -> Model
+init = |_seed| {
+    replicas: [{ name: default_writer, ops: [], seq: 1 }],
+    current: default_writer,
+    list: default_list,
+    show_done: Bool.True,
+    steps: 0,
+    last_msg: "READY checklist replica=alice list=todo",
+}
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+# --- Command dispatch ------------------------------------------------------
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw_ev| {
+    cmd = Line.parse_line(raw_ev)
+    next = match cmd.command {
+        "" => model
+        "as" => handle_as(model, cmd.args)
+        "list" => handle_list(model, cmd.args)
+        "lists" => { ..model, last_msg: lists_report(current_ops(model)) }
+        "add" => handle_add(model, cmd.args)
+        "edit" => handle_edit(model, cmd.args)
+        "check" => handle_mark(model, cmd.args, 1)
+        "uncheck" => handle_mark(model, cmd.args, 0)
+        "move" => handle_move(model, cmd.args)
+        "delete" => handle_delete(model, cmd.args)
+        "clear" => handle_clear(model)
+        "filter" => handle_filter(model, cmd.args)
+        "sync" => handle_sync(model, cmd.args)
+        "syncall" => sync_all(model)
+        "conflicts" => { ..model, last_msg: conflict_report(current_ops(model)) }
+        "help" => { ..model, last_msg: help_text }
+        "quit" => { ..model, last_msg: "BYE checklist" }
+        _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
+    }
+    if cmd.command == "" {
+        next
+    } else {
+        { ..next, steps: next.steps + 1 }
+    }
+}
+
+help_text : Str
+help_text = "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | sync <from> <to> | syncall | conflicts | quit"
+
+handle_as : Model, List(Str) -> Model
+handle_as = |model, args| {
+    name = arg(args, 0)
+    if !valid_name(name) {
+        { ..model, last_msg: "ERROR: invalid_name" }
+    } else {
+        replica = find_replica(model, name)
+        {
+            ..put_replica(model, replica),
+            current: name,
+            last_msg: "AS ${name} ops=${U64.to_str(List.len(replica.ops))}",
+        }
+    }
+}
+
+handle_list : Model, List(Str) -> Model
+handle_list = |model, args| {
+    name = arg(args, 0)
+    if !valid_name(name) {
+        { ..model, last_msg: "ERROR: invalid_name" }
+    } else {
+        live = list_items(current_ops(model), name)
+        { ..model, list: name, last_msg: "LIST ${name} ${count_text(live)}" }
+    }
+}
+
+handle_add : Model, List(Str) -> Model
+handle_add = |model, args| {
+    uid = arg(args, 0)
+    text = join_from(args, 1)
+    ops = current_ops(model)
+    live = list_items(ops, model.list)
+    if !valid_uid(uid) {
+        { ..model, last_msg: "ERROR: invalid_id" }
+    } else if has_create(ops, uid) {
+        { ..model, last_msg: "ERROR: id_taken ${uid}" }
+    } else if text == "" {
+        { ..model, last_msg: "ERROR: missing_text" }
+    } else if List.len(live) >= max_items {
+        { ..model, last_msg: "ERROR: list_full" }
+    } else {
+        rank = bottom_rank(live)
+        authored = author(model, { ..blank_op, uid: uid, kind: "create", list: model.list, rank: rank, text: text })
+        { ..authored, last_msg: "ADDED ${uid} to ${model.list} by ${model.current}" }
+    }
+}
+
+handle_edit : Model, List(Str) -> Model
+handle_edit = |model, args| {
+    uid = arg(args, 0)
+    text = join_from(args, 1)
+    if text == "" {
+        { ..model, last_msg: "ERROR: missing_text" }
+    } else {
+        edit_register(model, uid, "text", { ..blank_op, text: text }, |heads| "EDITED ${uid} superseded=${U64.to_str(heads)}")
+    }
+}
+
+handle_mark : Model, List(Str), U64 -> Model
+handle_mark = |model, args, flag| {
+    uid = arg(args, 0)
+    word = if flag == 1 { "CHECKED" } else { "UNCHECKED" }
+    edit_register(model, uid, "done", { ..blank_op, flag: flag }, |heads| "${word} ${uid} superseded=${U64.to_str(heads)}")
+}
+
+handle_move : Model, List(Str) -> Model
+handle_move = |model, args| {
+    uid = arg(args, 0)
+    place = arg(args, 1)
+    ops = current_ops(model)
+    match find_create(ops, uid) {
+        Err(_) => { ..model, last_msg: "ERROR: unknown_item ${uid}" }
+        Ok(create) => {
+            others = List.keep_if(list_items(ops, create.list), |it| it.uid != uid)
+            target = match place {
+                "top" => Ok(top_rank(others))
+                "bottom" => Ok(bottom_rank(others))
+                "after" => rank_after(others, arg(args, 2), uid)
+                _ => Err("invalid_position")
+            }
+            match target {
+                Err(reason) => { ..model, last_msg: "ERROR: ${reason}" }
+                Ok(rank) => edit_register(model, uid, "rank", { ..blank_op, rank: rank }, |heads| "MOVED ${uid} ${place} superseded=${U64.to_str(heads)}")
+            }
+        }
+    }
+}
+
+handle_delete : Model, List(Str) -> Model
+handle_delete = |model, args| {
+    uid = arg(args, 0)
+    edit_register(model, uid, "delete", blank_op, |_heads| "DELETED ${uid}")
+}
+
+handle_clear : Model -> Model
+handle_clear = |model| {
+    done = List.keep_if(list_items(current_ops(model), model.list), |it| it.done)
+    cleared = List.fold(done, model, |acc, it| author(acc, { ..blank_op, uid: it.uid, kind: "delete" }))
+    { ..cleared, last_msg: "CLEARED ${U64.to_str(List.len(done))} from ${model.list}" }
+}
+
+handle_filter : Model, List(Str) -> Model
+handle_filter = |model, args| match arg(args, 0) {
+    "all" => { ..model, show_done: Bool.True, last_msg: "FILTER all" }
+    "open" => { ..model, show_done: Bool.False, last_msg: "FILTER open" }
+    _ => { ..model, last_msg: "ERROR: invalid_filter" }
+}
+
+## Author an edit to an existing item. The new operation supersedes every
+## head of the register its writer can see.
+edit_register : Model, Str, Str, Op, (U64 -> Str) -> Model
+edit_register = |model, uid, kind, fields, message| {
+    ops = current_ops(model)
+    match find_create(ops, uid) {
+        Err(_) => { ..model, last_msg: "ERROR: unknown_item ${uid}" }
+        Ok(create) =>
+            if is_deleted(ops, uid) {
+                { ..model, last_msg: "ERROR: deleted_item ${uid}" }
+            } else {
+                heads = if kind == "delete" { [] } else { register(ops, create, kind).heads }
+                op = { ..fields, uid: uid, kind: kind, prev: List.map(heads, op_id) }
+                authored = author(model, op)
+                { ..authored, last_msg: message(List.len(heads)) }
+            }
+    }
+}
+
+handle_sync : Model, List(Str) -> Model
+handle_sync = |model, args| {
+    from_name = arg(args, 0)
+    to_name = arg(args, 1)
+    if !has_replica(model, from_name) {
+        { ..model, last_msg: "ERROR: unknown_replica ${from_name}" }
+    } else if !has_replica(model, to_name) {
+        { ..model, last_msg: "ERROR: unknown_replica ${to_name}" }
+    } else {
+        source = find_replica(model, from_name)
+        target = find_replica(model, to_name)
+        merged = merge_ops(target.ops, source.ops)
+        added = List.len(merged) - List.len(target.ops)
+        {
+            ..put_replica(model, { ..target, ops: merged }),
+            last_msg: "SYNCED ${from_name} -> ${to_name} new=${U64.to_str(added)} ops=${U64.to_str(List.len(merged))}",
+        }
+    }
+}
+
+sync_all : Model -> Model
+sync_all = |model| {
+    everything = List.fold(model.replicas, [], |acc, r| merge_ops(acc, r.ops))
+    {
+        ..model,
+        replicas: List.map(model.replicas, |r| { ..r, ops: everything }),
+        last_msg: "SYNCED all replicas=${U64.to_str(List.len(model.replicas))} ops=${U64.to_str(List.len(everything))}",
+    }
+}
+
+# --- Ranks -----------------------------------------------------------------
+
+bottom_rank : List(Item) -> U64
+bottom_rank = |row| match List.last(row) {
+    Ok(last) => last.rank + rank_gap
+    Err(_) => first_rank
+}
+
+top_rank : List(Item) -> U64
+top_rank = |row| match List.first(row) {
+    Ok(first) => if first.rank > rank_gap { first.rank - rank_gap } else { first.rank / 2 }
+    Err(_) => first_rank
+}
+
+## A rank strictly between the anchor and the item after it.
+rank_after : List(Item), Str, Str -> Try(U64, Str)
+rank_after = |row, anchor, uid| {
+    if anchor == uid {
+        Err("move_after_self")
+    } else {
+        match index_where(row, |it| it.uid == anchor, 0) {
+            Err(_) => Err("unknown_anchor ${anchor}")
+            Ok(idx) => {
+                low = (List.get(row, idx) ?? blank_item).rank
+                match List.get(row, idx + 1) {
+                    Err(_) => Ok(low + rank_gap)
+                    Ok(next) => {
+                        mid = low + (next.rank - low) / 2
+                        if mid == low { Err("no_room") } else { Ok(mid) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+index_where : List(Item), (Item -> Bool), U64 -> Try(U64, [NotFound])
+index_where = |row, pred, idx| match List.get(row, idx) {
+    Err(_) => Err(NotFound)
+    Ok(it) => if pred(it) { Ok(idx) } else { index_where(row, pred, idx + 1) }
+}
+
+# --- Replicas and the operation log ----------------------------------------
+
+blank_op : Op
+blank_op = { writer: "", seq: 0, lamport: 0, uid: "", kind: "", list: "", rank: 0, flag: 0, text: "", prev: [] }
+
+blank_item : Item
+blank_item = {
+    uid: "",
+    list: "",
+    author: "",
+    text: "",
+    done: Bool.False,
+    rank: 0,
+    text_conflict: Bool.False,
+    done_conflict: Bool.False,
+    rank_conflict: Bool.False,
+    deleted: Bool.False,
+}
+
+op_id : Op -> Str
+op_id = |op| "${op.writer}#${U64.to_str(op.seq)}"
+
+## The total order every replica keeps: Lamport clock, writer, sequence.
+op_lt : Op, Op -> Bool
+op_lt = |a, b| {
+    if a.lamport != b.lamport {
+        a.lamport < b.lamport
+    } else if a.writer != b.writer {
+        str_lt(a.writer, b.writer)
+    } else {
+        a.seq < b.seq
+    }
+}
+
+## Insert into a sorted log; an operation already present is a no-op.
+insert_op : List(Op), Op -> List(Op)
+insert_op = |ops, op| {
+    id = op_id(op)
+    if List.any(ops, |o| op_id(o) == id) {
+        ops
+    } else {
+        before = List.keep_if(ops, |o| op_lt(o, op))
+        List.concat(List.append(before, op), List.drop_first(ops, List.len(before)))
+    }
+}
+
+merge_ops : List(Op), List(Op) -> List(Op)
+merge_ops = |into, from| List.fold(from, into, insert_op)
+
+has_replica : Model, Str -> Bool
+has_replica = |model, name| List.any(model.replicas, |r| r.name == name)
+
+find_replica : Model, Str -> Replica
+find_replica = |model, name| match List.find_first(model.replicas, |r| r.name == name) {
+    Ok(r) => r
+    Err(_) => { name: name, ops: [], seq: 1 }
+}
+
+put_replica : Model, Replica -> Model
+put_replica = |model, replica| {
+    if has_replica(model, replica.name) {
+        { ..model, replicas: List.map(model.replicas, |r| if r.name == replica.name { replica } else { r }) }
+    } else {
+        { ..model, replicas: List.append(model.replicas, replica) }
+    }
+}
+
+current_ops : Model -> List(Op)
+current_ops = |model| find_replica(model, model.current).ops
+
+## Stamp an operation as the current writer's next one and append it to that
+## writer's replica.
+author : Model, Op -> Model
+author = |model, fields| {
+    replica = find_replica(model, model.current)
+    clock = List.fold(replica.ops, 0, |acc, o| max_u64(acc, o.lamport)) + 1
+    op = { ..fields, writer: replica.name, seq: replica.seq, lamport: clock }
+    put_replica(model, { ..replica, ops: insert_op(replica.ops, op), seq: replica.seq + 1 })
+}
+
+# --- Projection -------------------------------------------------------------
+
+## The first `create` for an id in log order owns it; a later create of the
+## same id by another writer is ignored.
+find_create : List(Op), Str -> Try(Op, [NotFound])
+find_create = |ops, uid| List.find_first(ops, |o| o.kind == "create" and o.uid == uid)
+
+has_create : List(Op), Str -> Bool
+has_create = |ops, uid| List.any(ops, |o| o.kind == "create" and o.uid == uid)
+
+## Heads of one register of an item: the create and every edit of that kind
+## that no other candidate supersedes. The last head in log order is shown.
+register : List(Op), Op, Str -> Register
+register = |ops, create, kind| {
+    edits = List.keep_if(ops, |o| o.uid == create.uid and o.kind == kind)
+    candidates = List.prepend(edits, create)
+    superseded = List.fold(candidates, [], |acc, o| List.concat(acc, o.prev))
+    heads = List.keep_if(candidates, |o| !(List.any(superseded, |id| id == op_id(o))))
+    live = if List.is_empty(heads) { [create] } else { heads }
+    { value: List.last(live) ?? create, heads: live }
+}
+
+is_deleted : List(Op), Str -> Bool
+is_deleted = |ops, uid| List.any(ops, |o| o.uid == uid and o.kind == "delete")
+
+creates : List(Op) -> List(Op)
+creates = |ops| List.fold(ops, [], |acc, o| {
+    if o.kind == "create" and !(List.any(acc, |c| c.uid == o.uid)) { List.append(acc, o) } else { acc }
+})
+
+item_of : List(Op), Op -> Item
+item_of = |ops, create| {
+    text = register(ops, create, "text")
+    done = register(ops, create, "done")
+    rank = register(ops, create, "rank")
+    {
+        uid: create.uid,
+        list: create.list,
+        author: create.writer,
+        text: text.value.text,
+        done: done.value.flag == 1,
+        rank: rank.value.rank,
+        text_conflict: List.len(text.heads) > 1,
+        done_conflict: List.len(done.heads) > 1,
+        rank_conflict: List.len(rank.heads) > 1,
+        deleted: is_deleted(ops, create.uid),
+    }
+}
+
+item_lt : Item, Item -> Bool
+item_lt = |a, b| if a.rank != b.rank { a.rank < b.rank } else { str_lt(a.uid, b.uid) }
+
+insert_item : List(Item), Item -> List(Item)
+insert_item = |row, item| {
+    before = List.keep_if(row, |it| item_lt(it, item))
+    List.concat(List.append(before, item), List.drop_first(row, List.len(before)))
+}
+
+## Every live item, sorted by rank and then id.
+all_items : List(Op) -> List(Item)
+all_items = |ops| List.fold(creates(ops), [], |acc, c| {
+    it = item_of(ops, c)
+    if it.deleted { acc } else { insert_item(acc, it) }
+})
+
+list_items : List(Op), Str -> List(Item)
+list_items = |ops, name| List.keep_if(all_items(ops), |it| it.list == name)
+
+shown_items : Model -> List(Item)
+shown_items = |model| {
+    live = list_items(current_ops(model), model.list)
+    if model.show_done { live } else { List.keep_if(live, |it| !it.done) }
+}
+
+list_names : List(Op) -> List(Str)
+list_names = |ops| List.fold(all_items(ops), [], |acc, it| {
+    if List.any(acc, |n| n == it.list) { acc } else { insert_name(acc, it.list) }
+})
+
+insert_name : List(Str), Str -> List(Str)
+insert_name = |names, name| {
+    before = List.keep_if(names, |n| str_lt(n, name))
+    List.concat(List.append(before, name), List.drop_first(names, List.len(before)))
+}
+
+done_count : List(Item) -> U64
+done_count = |live| List.len(List.keep_if(live, |it| it.done))
+
+count_text : List(Item) -> Str
+count_text = |live| "done=${U64.to_str(done_count(live))}/${U64.to_str(List.len(live))}"
+
+lists_report : List(Op) -> Str
+lists_report = |ops| {
+    names = list_names(ops)
+    if List.is_empty(names) {
+        "LISTS none"
+    } else {
+        parts = List.map(names, |n| {
+            live = list_items(ops, n)
+            "${n}=${U64.to_str(done_count(live))}/${U64.to_str(List.len(live))}"
+        })
+        "LISTS ${Str.join_with(parts, ",")}"
+    }
+}
+
+conflict_kinds : Item -> List(Str)
+conflict_kinds = |it| {
+    a = if it.text_conflict { ["text"] } else { [] }
+    b = if it.done_conflict { List.append(a, "done") } else { a }
+    if it.rank_conflict { List.append(b, "order") } else { b }
+}
+
+conflict_report : List(Op) -> Str
+conflict_report = |ops| {
+    found = List.fold(all_items(ops), [], |acc, it| List.concat(acc, List.map(conflict_kinds(it), |k| "${it.uid}:${k}")))
+    if List.is_empty(found) { "CONFLICTS none" } else { "CONFLICTS ${Str.join_with(found, ",")}" }
+}
+
+## One line per live item, for tests and replica comparison.
+digest : List(Op) -> Str
+digest = |ops| Str.join_with(List.map(all_items(ops), digest_line), "\n")
+
+digest_line : Item -> Str
+digest_line = |it| {
+    mark = if it.done { "x" } else { " " }
+    t = if it.text_conflict { "T" } else { "-" }
+    d = if it.done_conflict { "D" } else { "-" }
+    o = if it.rank_conflict { "O" } else { "-" }
+    "${it.uid}|${it.list}|${it.text}|${mark}|${t}${d}${o}"
+}
+
+# --- Views -----------------------------------------------------------------
+
+item_line : Item -> Str
+item_line = |it| {
+    box = if it.done { "[x]" } else { "[ ]" }
+    kinds = conflict_kinds(it)
+    note = if List.is_empty(kinds) { "" } else { " conflict=${Str.join_with(kinds, "+")}" }
+    "${box} ${it.text} [${it.uid}]${note}"
+}
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+layout : Model, U64, U64 -> Str
+layout = |model, width, height| {
+    w = if width == 0 { 80 } else { width }
+    h = if height == 0 { 24 } else { height }
+    ops = current_ops(model)
+    live = list_items(ops, model.list)
+    shown = shown_items(model)
+    header = Ui.row(List.map(["Done", "Item", "Added by"], Ui.header_cell))
+    rows = List.map(shown, |it| {
+        box = if it.done { "[x]" } else { "[ ]" }
+        kinds = conflict_kinds(it)
+        note = if List.is_empty(kinds) { "" } else { " (conflict: ${Str.join_with(kinds, ", ")})" }
+        Ui.row([Ui.data_cell(box), Ui.data_cell("${it.text}${note}"), Ui.data_cell(it.author)])
+    })
+    lists = List.map(list_names(ops), |n| {
+        mark = if n == model.list { " (open)" } else { "" }
+        Ui.item_text("${n}${mark} ${count_text(list_items(ops, n))}")
+    })
+    replicas = List.map(model.replicas, |r| {
+        mark = if r.name == model.current { " (you)" } else { "" }
+        Ui.item_text("${r.name}${mark} ops=${U64.to_str(List.len(r.ops))}")
+    })
+    filter = if model.show_done { "all" } else { "open" }
+    root = Ui.document([
+        Ui.page("Checklist", [
+            Ui.heading(1, "Checklist: ${model.list}"),
+            Ui.alert("info", model.last_msg),
+            Ui.table("${model.list} ${count_text(live)} filter=${filter}", List.prepend(rows, header)),
+            Ui.panel("Lists", [Ui.list("unordered", lists)]),
+            Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
+            Ui.status_bar_text(
+                "checklist",
+                "replica=${model.current} list=${model.list} shown=${U64.to_str(List.len(shown))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
+            ),
+        ]),
+    ])
+    Ui.render_json(Ui.doc("Checklist", root, [
+        Ui.action("syncall", "syncall", "Sync all replicas"),
+        Ui.action("clear", "clear", "Clear done items"),
+        Ui.action("conflicts", "conflicts", "Conflicts"),
+    ]))
+}
+
+stdio_view : Model -> Str
+stdio_view = |model| {
+    ops = current_ops(model)
+    live = list_items(ops, model.list)
+    shown = shown_items(model)
+    header = "CHECKLIST replica=${model.current} list=${model.list} ${count_text(live)} ops=${U64.to_str(List.len(ops))}"
+    lines = List.map(List.take_first(shown, 60), |it| "  ${item_line(it)}")
+    Line.format_lines(List.append(List.prepend(lines, header), model.last_msg))
+}
+
+# --- Records, snapshot, restore --------------------------------------------
+
+records : Model -> Str
+records = |model| {
+    ops = current_ops(model)
+    live = list_items(ops, model.list)
+    encode_json_safe(RocJson.Object([
+        { key: "app_id", value: RocJson.String("checklist") },
+        { key: "replica", value: RocJson.String(model.current) },
+        { key: "list", value: RocJson.String(model.list) },
+        { key: "lists", value: RocJson.String(lists_report(ops)) },
+        { key: "items", value: RocJson.Number(U64.to_str(List.len(live))) },
+        { key: "done", value: RocJson.Number(U64.to_str(done_count(live))) },
+        { key: "replicas", value: RocJson.Number(U64.to_str(List.len(model.replicas))) },
+        { key: "ops", value: RocJson.Number(U64.to_str(List.len(ops))) },
+        { key: "conflicts", value: RocJson.String(conflict_report(ops)) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+        { key: "last_msg", value: RocJson.String(model.last_msg) },
+    ]))
+}
+
+## An operation as one tab-separated line; the text is last because it may
+## hold any text but a tab.
+op_line : Op -> Str
+op_line = |op| Str.join_with([
+    op.writer,
+    U64.to_str(op.seq),
+    U64.to_str(op.lamport),
+    op.uid,
+    op.kind,
+    op.list,
+    U64.to_str(op.rank),
+    U64.to_str(op.flag),
+    Str.join_with(op.prev, ","),
+    op.text,
+], "\t")
+
+parse_op_line : Str -> Try(Op, [Invalid])
+parse_op_line = |line| {
+    parts = List.map(split_bytes(Str.to_utf8(line), 9), bytes_to_str)
+    part = |idx| List.get(parts, idx) ?? ""
+    number = |idx| parse_u64_or(part(idx), 0)
+    prev_text = part(8)
+    op = {
+        writer: part(0),
+        seq: number(1),
+        lamport: number(2),
+        uid: part(3),
+        kind: part(4),
+        list: part(5),
+        rank: number(6),
+        flag: number(7),
+        prev: if prev_text == "" { [] } else { Str.split_on(prev_text, ",") },
+        text: Str.join_with(List.drop_first(parts, 9), "\t"),
+    }
+    known = List.any(["create", "text", "done", "rank", "delete"], |k| k == op.kind)
+    if List.len(parts) >= 10 and valid_name(op.writer) and valid_uid(op.uid) and op.seq >= 1 and op.lamport >= 1 and known {
+        Ok(op)
+    } else {
+        Err(Invalid)
+    }
+}
+
+snapshot : Model -> Str
+snapshot = |model| encode_json_safe(RocJson.Object([
+    { key: "v", value: RocJson.String("CHK1") },
+    { key: "current", value: RocJson.String(model.current) },
+    { key: "list", value: RocJson.String(model.list) },
+    { key: "show_done", value: RocJson.Bool(model.show_done) },
+    { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
+    {
+        key: "replicas",
+        value: RocJson.Array(List.map(model.replicas, |r| RocJson.Object([
+            { key: "name", value: RocJson.String(r.name) },
+            { key: "seq", value: RocJson.Number(U64.to_str(r.seq)) },
+            { key: "ops", value: RocJson.Array(List.map(r.ops, |op| RocJson.String(op_line(op)))) },
+        ]))),
+    },
+]))
+
+restore : Str -> Model
+restore = |raw| match RocJson.decode(raw) {
+    Err(_) => init(0)
+    Ok(obj) =>
+        if json_str_or(obj, "v", "") != "CHK1" {
+            init(0)
+        } else {
+            base = init(0)
+            replicas = List.keep_if(List.map(json_array_or(obj, "replicas"), restore_replica), |r| valid_name(r.name))
+            current = json_str_or(obj, "current", "")
+            list = json_str_or(obj, "list", "")
+            if List.is_empty(replicas) or !(List.any(replicas, |r| r.name == current)) {
+                base
+            } else {
+                {
+                    replicas: replicas,
+                    current: current,
+                    list: if valid_name(list) { list } else { default_list },
+                    show_done: json_bool_or(obj, "show_done", Bool.True),
+                    steps: json_u64_or(obj, "steps", 0),
+                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY checklist")),
+                }
+            }
+        }
+}
+
+restore_replica : RocJson -> Replica
+restore_replica = |item| {
+    name = json_str_or(item, "name", "")
+    lines = List.map(json_array_or(item, "ops"), |v| match RocJson.as_string(v) {
+        Ok(s) => s
+        Err(_) => ""
+    })
+    ops = List.fold(lines, [], |acc, line| match parse_op_line(line) {
+        Ok(op) => insert_op(acc, op)
+        Err(_) => acc
+    })
+    own = List.fold(ops, 0, |acc, o| if o.writer == name { max_u64(acc, o.seq) } else { acc })
+    { name: name, ops: ops, seq: max_u64(json_u64_or(item, "seq", 1), own + 1) }
+}
+
+# --- Formatting and parsing helpers ----------------------------------------
+
+valid_name : Str -> Bool
+valid_name = |text| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    len >= 1 and len <= 32 and List.all(bytes, |b| (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 95)
+}
+
+## A uid is 1 to 64 printable ASCII bytes with no `#`, which op ids use.
+valid_uid : Str -> Bool
+valid_uid = |text| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    len >= 1 and len <= 64 and List.all(bytes, |b| b > 32 and b < 127 and b != 35)
+}
+
+digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
+digits = |bytes, start, count| {
+    if count > 19 or start + count > List.len(bytes) {
+        { ok: Bool.False, value: 0 }
+    } else {
+        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
+            if acc.ok and b >= 48 and b <= 57 {
+                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
+            } else {
+                { ok: Bool.False, value: 0 }
+            }
+        })
+    }
+}
+
+## Up to 19 digits, so ranks near 2^40 survive a snapshot.
+parse_u64_or : Str, U64 -> U64
+parse_u64_or = |text, fallback| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    if len == 0 or len > 19 {
+        fallback
+    } else {
+        parsed = digits(bytes, 0, len)
+        if parsed.ok { parsed.value } else { fallback }
+    }
+}
+
+max_u64 : U64, U64 -> U64
+max_u64 = |a, b| if a > b { a } else { b }
+
+arg : List(Str), U64 -> Str
+arg = |args, idx| List.get(args, idx) ?? ""
+
+join_from : List(Str), U64 -> Str
+join_from = |args, idx| Str.join_with(List.drop_first(args, idx), " ")
+
+split_bytes : List(U8), U8 -> List(List(U8))
+split_bytes = |bytes, sep| {
+    parts = List.fold(bytes, { done: [], current: [] }, |acc, b| {
+        if b == sep { { done: List.append(acc.done, acc.current), current: [] } } else { { ..acc, current: List.append(acc.current, b) } }
+    })
+    List.append(parts.done, parts.current)
+}
+
+str_lt : Str, Str -> Bool
+str_lt = |a, b| bytes_lt(Str.to_utf8(a), Str.to_utf8(b), 0)
+
+bytes_lt : List(U8), List(U8), U64 -> Bool
+bytes_lt = |a, b, idx| {
+    if idx >= List.len(b) {
+        Bool.False
+    } else if idx >= List.len(a) {
+        Bool.True
+    } else {
+        x = byte_at(a, idx)
+        y = byte_at(b, idx)
+        if x < y { Bool.True } else if x > y { Bool.False } else { bytes_lt(a, b, idx + 1) }
+    }
+}
+
+byte_at : List(U8), U64 -> U8
+byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+
+bytes_to_str : List(U8) -> Str
+bytes_to_str = |bytes| match Str.from_utf8(bytes) {
+    Ok(s) => s
+    Err(_) => ""
+}
+
+encode_json_safe : RocJson -> Str
+encode_json_safe = |val| match RocJson.encode(val) {
+    Ok(s) => s
+    Err(_) => "{}"
+}
+
+json_str_or : RocJson, Str, Str -> Str
+json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(s) => s
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_bool_or : RocJson, Str, Bool -> Bool
+json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_bool(v) {
+        Ok(b) => b
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_u64_or : RocJson, Str, U64 -> U64
+json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(s) => parse_u64_or(s, fallback)
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_array_or : RocJson, Str -> List(RocJson)
+json_array_or = |obj, key| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_array(v) {
+        Ok(items) => items
+        Err(_) => []
+    }
+    Err(_) => []
+}
+
+# --- Tests -----------------------------------------------------------------
+
+run : Model, List(Str) -> Model
+run = |model, lines| List.fold(lines, model, |acc, line| update(acc, 1, line))
+
+replica_digest : Model, Str -> Str
+replica_digest = |model, name| digest(find_replica(model, name).ops)
+
+## Alice starts a grocery list and shares it with Bob.
+shared : Model
+shared = run(init(0), [
+    "list groceries",
+    "add m1 Milk",
+    "add e1 Eggs",
+    "add b1 Bread",
+    "as bob",
+    "list groceries",
+    "sync alice bob",
+])
+
+## Bob ticks Milk while Alice, offline, rewords it and unticks it.
+concurrent : Model
+concurrent = run(shared, [
+    "check m1",
+    "as alice",
+    "edit m1 Oat milk",
+    "uncheck m1",
+])
+
+# Items keep the order they were added in, and ticking shows in the counts.
+expect {
+    m = run(shared, ["check e1", "lists"])
+    m.last_msg == "LISTS groceries=1/3"
+    and replica_digest(m, "bob") == "m1|groceries|Milk| |---\ne1|groceries|Eggs|x|---\nb1|groceries|Bread| |---"
+}
+
+# A concurrent tick and untick keep both heads; the later one in log order
+# (Alice's untick) shows, and the conflict is reported on every replica once synced. The
+# text edit only Alice made merges cleanly.
+expect {
+    m = run(concurrent, ["syncall", "conflicts"])
+    m.last_msg == "CONFLICTS m1:done"
+    and (List.first(Str.split_on(replica_digest(m, "alice"), "\n")) ?? "") == "m1|groceries|Oat milk| |-D-"
+    and replica_digest(m, "bob") == replica_digest(m, "alice")
+}
+
+# A later tick by anyone who has seen both heads settles it.
+expect {
+    m = run(concurrent, ["syncall", "check m1", "conflicts"])
+    m.last_msg == "CONFLICTS none"
+    and m.steps == 14
+}
+
+# Merge order does not matter.
+expect {
+    a = run(concurrent, ["sync alice bob", "sync bob alice"])
+    b = run(concurrent, ["sync bob alice", "sync alice bob"])
+    c = run(concurrent, ["syncall"])
+    replica_digest(a, "alice") == replica_digest(b, "bob")
+    and replica_digest(b, "alice") == replica_digest(c, "bob")
+    and replica_digest(a, "bob") == replica_digest(c, "alice")
+    and run(a, ["sync bob alice"]).last_msg == "SYNCED bob -> alice new=0 ops=6"
+}
+
+# Concurrent rewording conflicts on the text register.
+expect {
+    m = run(shared, ["edit b1 Rye bread", "as alice", "edit b1 Sourdough", "syncall", "conflicts"])
+    m.last_msg == "CONFLICTS b1:text"
+    and Str.contains(replica_digest(m, "bob"), "b1|groceries|Rye bread| |T--")
+}
+
+# Items added offline by two writers land in the same order on both.
+expect {
+    m = run(shared, ["add j1 Jam", "as alice", "add a1 Apples", "syncall"])
+    replica_digest(m, "alice") == replica_digest(m, "bob")
+    and Str.ends_with(replica_digest(m, "alice"), "a1|groceries|Apples| |---\nj1|groceries|Jam| |---")
+}
+
+# Move to the top, to the bottom and after another item.
+expect {
+    top = run(shared, ["move b1 top"])
+    after = run(shared, ["move m1 after e1"])
+    bottom = run(shared, ["move m1 bottom"])
+    top.last_msg == "MOVED b1 top superseded=1"
+    and List.map(list_items(current_ops(top), "groceries"), |it| it.uid) == ["b1", "m1", "e1"]
+    and List.map(list_items(current_ops(after), "groceries"), |it| it.uid) == ["e1", "m1", "b1"]
+    and List.map(list_items(current_ops(bottom), "groceries"), |it| it.uid) == ["e1", "b1", "m1"]
+}
+
+# A delete wins over a concurrent edit of the same item.
+expect {
+    m = run(shared, ["edit e1 Free-range eggs", "as alice", "delete e1", "syncall"])
+    replica_digest(m, "bob") == "m1|groceries|Milk| |---\nb1|groceries|Bread| |---"
+    and update(m, 1, "check e1").last_msg == "ERROR: deleted_item e1"
+}
+
+# Clear deletes the done items of the current list only.
+expect {
+    m = run(shared, ["check m1", "check b1", "list todo", "add t1 Call the plumber", "check t1", "list groceries", "clear", "lists"])
+    run(shared, ["check m1", "check b1", "clear"]).last_msg == "CLEARED 2 from groceries"
+    and m.last_msg == "LISTS groceries=0/1,todo=1/1"
+}
+
+# The open filter hides done items without changing the list.
+expect {
+    m = run(shared, ["check m1", "filter open"])
+    List.map(shown_items(m), |it| it.uid) == ["e1", "b1"]
+    and List.len(list_items(current_ops(m), "groceries")) == 3
+}
+
+# Errors leave the lists as they were.
+expect {
+    update(shared, 1, "add m1 Again").last_msg == "ERROR: id_taken m1"
+    and update(shared, 1, "check zz").last_msg == "ERROR: unknown_item zz"
+    and update(shared, 1, "add x1").last_msg == "ERROR: missing_text"
+    and update(shared, 1, "move m1 after m1").last_msg == "ERROR: move_after_self"
+    and update(shared, 1, "move m1 after zz").last_msg == "ERROR: unknown_anchor zz"
+    and update(shared, 1, "move m1 sideways").last_msg == "ERROR: invalid_position"
+    and update(shared, 1, "list Big").last_msg == "ERROR: invalid_name"
+    and update(shared, 1, "sync alice zed").last_msg == "ERROR: unknown_replica zed"
+    and update(shared, 1, "filter some").last_msg == "ERROR: invalid_filter"
+}
+
+# Views: semantic JSON, records, and stdio without escapes.
+expect {
+    m = run(concurrent, ["syncall"])
+    v = view(m)
+    r = records(m)
+    s = stdio_view(m)
+    Str.contains(v, "\"kind\":\"semantic\"")
+    and Str.contains(v, "Checklist: groceries")
+    and Str.contains(r, "\"app_id\":\"checklist\"")
+    and Str.contains(r, "\"ops\":6")
+    and Str.contains(s, "CHECKLIST replica=alice list=groceries done=0/3 ops=6")
+    and Str.contains(s, "[ ] Oat milk [m1] conflict=done")
+    and !Line.has_escape(s)
+    and wants(m) == "{}"
+}
+
+# Snapshot and restore round-trip every replica; a malformed snapshot
+# restores a fresh checklist.
+expect {
+    m = run(concurrent, ["sync alice bob", "as carol"])
+    s1 = snapshot(m)
+    back = restore(s1)
+    snapshot(back) == s1
+    and records(back) == records(m)
+    and replica_digest(back, "bob") == replica_digest(m, "bob")
+    and snapshot(restore("not json")) == snapshot(init(0))
+    and update(back, 1, "as bob").last_msg == "AS bob ops=6"
+}

@@ -98,6 +98,7 @@ pub mod lower_native;
 pub mod lower_semantic;
 pub mod native_table;
 mod parse;
+pub mod semantic_v2;
 pub mod tooling;
 mod validate;
 pub mod vocabulary;

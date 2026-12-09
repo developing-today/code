@@ -66,6 +66,13 @@ pub(crate) const UPLOAD_BODY_LIMIT: usize = MAX_IMAGE_SIZE + UPLOAD_MULTIPART_AL
 /// Request-body limit for the router as a whole (all non-upload routes).
 pub(crate) const DEFAULT_BODY_LIMIT: usize = 10 * 1024 * 1024;
 
+/// Largest message a JSON WebSocket route takes from a client (#21546):
+/// the `/v1/sessions/{id}/socket` input frames and `/ws/stream` posts carry
+/// the same JSON bodies as their HTTP routes, so a socket takes no more than
+/// [`DEFAULT_BODY_LIMIT`] would let through. Without it, axum's own 64 MiB
+/// default applied, so one message could buffer 64 MiB before any check.
+pub(crate) const MAX_JSON_WS_MESSAGE_BYTES: usize = DEFAULT_BODY_LIMIT;
+
 /// Image MIME types allowed for upload.
 const ALLOWED_IMAGE_TYPES: &[&str] = &[
     "image/png",

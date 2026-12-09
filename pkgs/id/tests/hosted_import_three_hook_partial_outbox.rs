@@ -1,7 +1,13 @@
 //! 3-hook partial outbox retry oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -120,8 +126,16 @@ fn gate_multi() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct ToggleOutbox {
@@ -130,7 +144,9 @@ struct ToggleOutbox {
     delivered: Arc<AtomicUsize>,
 }
 impl OutboxHook for ToggleOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail.load(Ordering::SeqCst) {
             Err("transient-err".to_string())
@@ -153,23 +169,59 @@ fn hosted_import_middle_outbox_hook_failure_retries_only_middle_hook() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(ToggleOutbox { id: HookId::new("h1").unwrap(), fail: Arc::new(AtomicBool::new(false)), delivered: c1.clone() }));
-    pipeline.register_outbox(Arc::new(ToggleOutbox { id: HookId::new("h2").unwrap(), fail: f2.clone(), delivered: c2.clone() }));
-    pipeline.register_outbox(Arc::new(ToggleOutbox { id: HookId::new("h3").unwrap(), fail: Arc::new(AtomicBool::new(false)), delivered: c3.clone() }));
+    pipeline.register_outbox(Arc::new(ToggleOutbox {
+        id: HookId::new("h1").unwrap(),
+        fail: Arc::new(AtomicBool::new(false)),
+        delivered: c1.clone(),
+    }));
+    pipeline.register_outbox(Arc::new(ToggleOutbox {
+        id: HookId::new("h2").unwrap(),
+        fail: f2.clone(),
+        delivered: c2.clone(),
+    }));
+    pipeline.register_outbox(Arc::new(ToggleOutbox {
+        id: HookId::new("h3").unwrap(),
+        fail: Arc::new(AtomicBool::new(false)),
+        delivered: c3.clone(),
+    }));
     let admission = HostedImportAdmission::new(pipeline);
 
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-mf-1")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-mf-1")).unwrap(),
+    );
     let HostedImportAdmissionOutcome::Committed { pending_outbox, .. } = admission
-        .admit_import(OperationId::new("hi-midfail-1").unwrap(), &env, false, &ctx("alice"), |_e, _v| Ok(()))
+        .admit_import(
+            OperationId::new("hi-midfail-1").unwrap(),
+            &env,
+            false,
+            &ctx("alice"),
+            |_e, _v| Ok(()),
+        )
         .unwrap()
     else {
         panic!("expected Committed");
     };
     assert_eq!(pending_outbox, vec![HookId::new("h2").unwrap()]);
-    assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 0, 1));
+    assert_eq!(
+        (
+            c1.load(Ordering::SeqCst),
+            c2.load(Ordering::SeqCst),
+            c3.load(Ordering::SeqCst)
+        ),
+        (1, 0, 1)
+    );
 
     f2.store(false, Ordering::SeqCst);
     assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
-    assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 1, 1));
+    assert_eq!(
+        (
+            c1.load(Ordering::SeqCst),
+            c2.load(Ordering::SeqCst),
+            c3.load(Ordering::SeqCst)
+        ),
+        (1, 1, 1)
+    );
 }

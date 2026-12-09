@@ -2015,7 +2015,10 @@ mod budget_tests {
             .expect_err("world cap is shared across peers");
         assert_eq!(refusal.reason, RefusalReason::BudgetExhausted);
 
-        eval.check_range_budget(second_peer, &[world_b.clone()], 1_000, 0)
+        // World B's own 800-byte cap is untouched by world A's usage;
+        // 800 more bytes also keeps the second peer within its
+        // 1_000-byte peer cap (100 + 800).
+        eval.check_range_budget(second_peer, &[world_b.clone()], 800, 0)
             .expect("another world has an independent cap");
         let usage = eval.budget_usage(0);
         let world_a_usage = usage
@@ -2027,7 +2030,7 @@ mod budget_tests {
             .iter()
             .find(|(scope, _, _)| scope == &BudgetScope::Peer(second_peer))
             .expect("peer usage is visible");
-        assert_eq!(second_peer_usage.2.bytes, 1_100);
+        assert_eq!(second_peer_usage.2.bytes, 900);
     }
 
     #[test]

@@ -1,11 +1,17 @@
 //! Multi-annotation per-hook ordering oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -71,14 +77,26 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct MultiAnn(HookId);
 impl PrepareHook for MultiAnn {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/multi" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/multi"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         PrepareDecision::Annotate(vec![
             Annotation::new("ns/multi", "k1", b"v1".to_vec()).unwrap(),
@@ -91,15 +109,27 @@ impl PrepareHook for MultiAnn {
 #[test]
 fn meta_multiple_annotations_from_single_hook_preserve_order() {
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
     pipeline.register_prepare(Arc::new(MultiAnn(HookId::new("ma1").unwrap())));
     let admission = MetaProtocolAdmission::new(pipeline);
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let MetaProtocolAdmissionOutcome::Committed { annotations, .. } = admission
-        .admit_request(OperationId::new("mp-ma-1").unwrap(), &env, &ctx(), |_| Ok(())).unwrap()
-    else { panic!("expected Committed"); };
+        .admit_request(OperationId::new("mp-ma-1").unwrap(), &env, &ctx(), |_| {
+            Ok(())
+        })
+        .unwrap()
+    else {
+        panic!("expected Committed");
+    };
     let keys: Vec<&str> = annotations.iter().map(Annotation::key).collect();
     assert_eq!(keys, ["k1", "k2", "k3"]);
 }

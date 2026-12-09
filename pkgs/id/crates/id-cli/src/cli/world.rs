@@ -828,6 +828,76 @@ pub struct WorldIsolationArgs {
     pub no_relay: bool,
 }
 
+/// The arguments of `id world lock` (#21488), extracted into their
+/// own `Args` struct for the same reason as `ServeArgs` (#4751).
+#[derive(Args, Debug)]
+pub struct WorldLockArgs {
+    /// The host's node ID (64 hex characters).
+    pub node: String,
+    /// `set` the locks in `--file`, `show` the world's locks, `clear`
+    /// one verb's lock, or `test` one verb's lock against `--subject`
+    /// without changing anything.
+    #[arg(value_parser = ["set", "show", "clear", "test"])]
+    pub action: String,
+    /// The verb to clear or test: `enter`, `use`, `speak`, `build` or
+    /// `delegate`.
+    #[arg(
+        value_parser = ["enter", "use", "speak", "build", "delegate"],
+        required_if_eq_any([("action", "clear"), ("action", "test")])
+    )]
+    pub verb: Option<String>,
+    /// A lock document of `[lock.<verb>]` tables to set, one lock per verb.
+    #[arg(long, required_if_eq("action", "set"))]
+    pub file: Option<PathBuf>,
+    /// For `test`: the account to test the lock against, by its
+    /// directory id.
+    #[arg(long, required_if_eq("action", "test"))]
+    pub subject: Option<String>,
+    /// For `test`: a scope the account's capability would carry, for
+    /// `scope` atoms (repeatable). With none, a `scope` atom fails.
+    #[arg(long = "scope")]
+    pub scopes: Vec<String>,
+    /// Admin secret configured with `serve --world-admin-token`.
+    #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
+    pub admin_token: String,
+    /// World on the host to change (default: the host's default world).
+    #[arg(long, env = "ID_WORLD")]
+    pub world: Option<String>,
+    /// Direct socket address of the host (repeatable); skips discovery.
+    #[arg(long = "addr")]
+    pub addrs: Vec<SocketAddr>,
+    /// Disable relay servers (direct connection only).
+    #[arg(long)]
+    pub no_relay: bool,
+}
+
+/// The arguments of `id world tag` (#21488), extracted into their own
+/// `Args` struct for the same reason as `ServeArgs` (#4751).
+#[derive(Args, Debug)]
+pub struct WorldTagArgs {
+    /// The host's node ID (64 hex characters).
+    pub node: String,
+    /// `add` the tag to the account or `remove` it.
+    #[arg(value_parser = ["add", "remove"])]
+    pub action: String,
+    /// The account to tag, by its directory id.
+    pub subject: String,
+    /// The tag, such as `muted` or `vip`.
+    pub tag: String,
+    /// Admin secret configured with `serve --world-admin-token`.
+    #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
+    pub admin_token: String,
+    /// World on the host to change (default: the host's default world).
+    #[arg(long, env = "ID_WORLD")]
+    pub world: Option<String>,
+    /// Direct socket address of the host (repeatable); skips discovery.
+    #[arg(long = "addr")]
+    pub addrs: Vec<SocketAddr>,
+    /// Disable relay servers (direct connection only).
+    #[arg(long)]
+    pub no_relay: bool,
+}
+
 /// The arguments of `id world crossworldwrite`, extracted into
 /// their own `Args` struct for the same reason as `ServeArgs`
 /// (#4751): keeping clap's derive-generated construction in its
@@ -1096,6 +1166,12 @@ pub enum WorldCommand {
     /// worlds (needs the host's admin token). Worlds are isolated by default;
     /// writes never cross worlds.
     Isolation(WorldIsolationArgs),
+    /// Set, show or clear a world's admission locks (needs the host's
+    /// admin token): who may enter, use, speak, build or delegate (#21488).
+    Lock(WorldLockArgs),
+    /// Put a world-held tag on an account, or take it off, for admission
+    /// locks to test (needs the host's admin token).
+    Tag(WorldTagArgs),
     /// Let other unisolated worlds write into a world (needs the host's admin token).
     CrossWorldWrite(WorldCrossWorldWriteArgs),
     /// Force cross-world writes on for an unisolated world, overriding its own

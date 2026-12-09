@@ -47,3 +47,13 @@
 
 **Learning:** `ProviderTable::apply_announcement` paid O(hashes in world) twice per complete announcement: the removal loop over every hash map, and the `retain` that dropped empty maps afterwards. Adding a (world, endpoint) reverse index fixed the loop, but the retain alone kept 2,000 announcements over a 20,000-row world at 1.58s (baseline 10.60s, same harness); dropping only the maps the removal emptied brought it to 0.99s, where the remaining cost is the per-announced-hash insert/remove floor.
 **Action:** When eliminating a scan, check the same function for sibling whole-collection passes (retain/remove sweeps) — the asymptotic cost hides in the cleanup pass, not just the obvious loop.
+
+## 2026-12-08 - [Concurrent console reads duplicate the store token fetch; batch them instead]
+
+**Learning:** `Ops.queueCounts()` and `Ops.queueList()` each make their own `/v2/pipeline` POST, and each lazily fetches the queue-store token through the fleet binary. `Promise.all` on them would still be two asks and, on a cold `Ops`, two concurrent secret subprocesses. `Ops.reads([...])` already carries several SELECTs in one pipeline, so batching the two statements is one HTTP ask, one token fetch and one ask deadline.
+**Action:** When one console screen needs independent queue reads, build their statements and send them in one `Ops.reads` call (see `queuePage`); reserve `Promise.all` for reads that must reach different services.
+
+## 2026-12-09 - [Screen v2 patch apply re-validated a whole surface that was valid by construction]
+
+**Learning:** `applyScreenPatchV2` ran `isValidScreenSurfaceV2` on the previous surface, then applied the patch (validating every incoming cell), then ran `isValidScreenSurfaceV2` again on the result. The second pass rescanned all cells even though the result cannot be invalid: unchanged cells were validated as input, replaced cells were validated individually, and dimensions/version are untouched. That is one full O(width*height) cell-validation pass per patch — ~117 µs → ~59 µs for a 3-cell patch on a 120x50 frame in a Bun microbenchmark, i.e. roughly half the validation cost of every frame update.
+**Action:** For a pure transform over an already-validated input plus individually validated replacements, prove the result valid by construction and return it directly; reserve a full re-validation for inputs that are not already validated in the same call.

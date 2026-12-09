@@ -1,7 +1,13 @@
 //! Empty signer directory refusal oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -75,8 +81,12 @@ impl Reauthorizer for AllowReauth {
 
 struct ProbePrepare(HookId, Arc<AtomicUsize>);
 impl PrepareHook for ProbePrepare {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/probe" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/probe"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -97,17 +107,29 @@ fn empty_signer_directory_refuses_meta_request_before_hooks() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(ProbePrepare(HookId::new("p1").unwrap(), prep.clone())));
+    pipeline.register_prepare(Arc::new(ProbePrepare(
+        HookId::new("p1").unwrap(),
+        prep.clone(),
+    )));
     let admission = MetaProtocolAdmission::new(pipeline);
 
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let commits = AtomicUsize::new(0);
     let err = admission
-        .admit_request(OperationId::new("mp-empty-dir-1").unwrap(), &env, &ctx(), |_| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
+        .admit_request(
+            OperationId::new("mp-empty-dir-1").unwrap(),
+            &env,
+            &ctx(),
+            |_| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(err.class(), "signer_binding");

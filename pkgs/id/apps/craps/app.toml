@@ -1,0 +1,20 @@
+[app]
+id = "craps"
+name = "Craps"
+version = "0.1.0"
+description = "A one-player Roc world Craps dice game with play chips and seeded rolls."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/craps"
+
+[platforms]
+supported = ["roc-world"]
+default_surface = "text"
+line_mode = true
+purity = "pure"
+permissions = []

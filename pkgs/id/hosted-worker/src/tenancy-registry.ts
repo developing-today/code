@@ -1,5 +1,6 @@
 // The authoritative account/binding reader for the hosted ID world.
 
+import { hexToBytes, verifyEd25519 } from "./ed25519.ts";
 import { FailClosed, parseBindingId } from "./routing.ts";
 import { tenantWorkerScriptName } from "./tenant-worker-binding.ts";
 
@@ -95,6 +96,128 @@ export interface VerifiedInitialBinding {
 }
 
 export type ProvisioningBlockReason = "binding_missing" | "binding_not_active" | "account_not_active";
+
+/** Domain prefix of the published rebind record (#2258 §4.4). Mirrors
+ * `REBIND_RECORD_DOMAIN` in `pkgs/id/src/hosted_binding.rs`. */
+export const REBIND_RECORD_DOMAIN = "id-rebind-record/v1";
+
+/** The two ways a rebind takes effect (#2258 §4.1 and §4.2). */
+export type RebindVia = "old-key-signature" | "delayed-rebind";
+
+/** A rebind record as the binding service publishes it (#2258 §4.4,
+ * `RebindRecord` in `hosted_binding.rs`): the service signs every
+ * field but the two signatures, and the new key countersigns the
+ * transfer claim itself. */
+export interface SignedRebindRecord {
+  rebindId: string;
+  bindingId: string;
+  /** The previous root public key, 64 lowercase hex characters. */
+  oldIrohId: string;
+  /** The new root public key, 64 lowercase hex characters. */
+  newIrohId: string;
+  effectiveAt: string;
+  via: RebindVia;
+  /** Hex Ed25519 signature by the binding service over
+   * {@link rebindRecordCanonicalBytes}. */
+  serviceSignature: string;
+  /** Hex Ed25519 signature by the new key over
+   * {@link rebindRecordCountersignBytes}. */
+  newKeyCountersignature: string;
+}
+
+/** A binding row after a rebind, with the root key it now carries. */
+export interface RebindResult extends RegistryBinding {
+  irohId: string;
+}
+
+const encoder = new TextEncoder();
+
+/** Length-prefixed canonical bytes: the domain, then each field, each
+ * preceded by its UTF-8 byte length as a big-endian u32. The same
+ * layout as `canonical_fields` in `hosted_binding.rs`. */
+function canonicalFields(domain: string, fields: readonly string[]): Uint8Array {
+  const parts = [domain, ...fields].map((field) => encoder.encode(field));
+  const out = new Uint8Array(parts.reduce((total, part) => total + 4 + part.length, 0));
+  const view = new DataView(out.buffer);
+  let offset = 0;
+  for (const part of parts) {
+    view.setUint32(offset, part.length, false);
+    out.set(part, offset + 4);
+    offset += 4 + part.length;
+  }
+  return out;
+}
+
+/** The bytes the binding service signs: every record field except the
+ * two signatures. */
+export function rebindRecordCanonicalBytes(record: SignedRebindRecord): Uint8Array {
+  return canonicalFields(REBIND_RECORD_DOMAIN, [
+    record.rebindId,
+    record.bindingId,
+    record.oldIrohId,
+    record.newIrohId,
+    record.effectiveAt,
+    record.via,
+  ]);
+}
+
+/** The bytes the new key countersigns: this binding, from this old key,
+ * to this new key, by this path. */
+export function rebindRecordCountersignBytes(record: SignedRebindRecord): Uint8Array {
+  return canonicalFields(REBIND_RECORD_DOMAIN, [record.bindingId, record.oldIrohId, record.newIrohId, record.via]);
+}
+
+const IROH_ID_RE = /^[0-9a-f]{64}$/;
+const SIGNATURE_RE = /^[0-9a-f]{128}$/;
+
+/** True only when the service signature and the new key's
+ * countersignature both verify. Malformed hex is false. */
+export async function verifyRebindRecord(servicePublicKey: Uint8Array, record: SignedRebindRecord): Promise<boolean> {
+  if (
+    !SIGNATURE_RE.test(record.serviceSignature) ||
+    !SIGNATURE_RE.test(record.newKeyCountersignature) ||
+    !IROH_ID_RE.test(record.newIrohId)
+  ) {
+    return false;
+  }
+  const serviceOk = await verifyEd25519(
+    servicePublicKey,
+    hexToBytes(record.serviceSignature),
+    rebindRecordCanonicalBytes(record),
+  );
+  if (!serviceOk) return false;
+  return verifyEd25519(
+    hexToBytes(record.newIrohId),
+    hexToBytes(record.newKeyCountersignature),
+    rebindRecordCountersignBytes(record),
+  );
+}
+
+function checkRebindRecordShape(record: SignedRebindRecord): string {
+  if (
+    typeof record !== "object" ||
+    record === null ||
+    typeof record.rebindId !== "string" ||
+    record.rebindId === "" ||
+    typeof record.oldIrohId !== "string" ||
+    typeof record.newIrohId !== "string" ||
+    !IROH_ID_RE.test(record.oldIrohId) ||
+    !IROH_ID_RE.test(record.newIrohId) ||
+    record.oldIrohId === record.newIrohId ||
+    (record.via !== "old-key-signature" && record.via !== "delayed-rebind") ||
+    typeof record.effectiveAt !== "string" ||
+    !Number.isFinite(Date.parse(record.effectiveAt)) ||
+    typeof record.serviceSignature !== "string" ||
+    typeof record.newKeyCountersignature !== "string"
+  ) {
+    throw new FailClosed(400, "invalid_rebind_record", "rebind record is incomplete or malformed");
+  }
+  try {
+    return parseBindingId(typeof record.bindingId === "string" ? record.bindingId : null);
+  } catch {
+    throw new FailClosed(400, "invalid_rebind_record", "rebind record names no minted binding id");
+  }
+}
 
 type RegistryRow = Record<string, unknown> & {
   binding_id: string;
@@ -284,6 +407,34 @@ const LOOKUP_ACTIVE_BINDING = `
    LIMIT 1
 `;
 
+// The rebind keeps the binding id (the DO and tenant never move, #2258
+// §4) and replaces only the root key, in one statement guarded by
+// everything the verified record claims: the row still carries the
+// old key, is active or rebind_pending, belongs to an active account,
+// and the new key is not reserved by any other live binding.
+const APPLY_REBIND = `
+  UPDATE binding SET iroh_id = ?, status = 'active'
+   WHERE binding_id = ?
+     AND iroh_id = ?
+     AND status IN ('active', 'rebind_pending')
+     AND EXISTS (
+       SELECT 1 FROM account AS a
+        WHERE a.account_id = binding.account_id AND a.state = 'active'
+     )
+     AND NOT EXISTS (
+       SELECT 1 FROM binding AS other
+        WHERE other.iroh_id = ?
+          AND other.binding_id <> binding.binding_id
+          AND other.status IN ('active', 'rebind_pending')
+     )
+`;
+
+const LOOKUP_LIVE_KEY_OWNER = `
+  SELECT binding_id FROM binding
+   WHERE iroh_id = ? AND binding_id <> ? AND status IN ('active', 'rebind_pending')
+   LIMIT 1
+`;
+
 export class TenancyRegistry {
   constructor(private readonly database?: TenancyDatabase) {}
 
@@ -441,6 +592,97 @@ export class TenancyRegistry {
       );
     }
     return { bindingId: row.binding_id, bindingStatus: row.binding_status, accountState: row.account_state };
+  }
+
+  /** Apply a rebind the binding service has published (#2258 §4.4).
+   * Both signatures are checked before the registry is touched, so an
+   * unverified record changes nothing. A verified record replaces the
+   * root key in place on its binding and leaves the binding active; the
+   * binding id never changes. A retry of an applied record returns the
+   * same row. Internal storage seam: no Worker route reaches it. */
+  async applyRebind(record: SignedRebindRecord, servicePublicKey: Uint8Array): Promise<RebindResult> {
+    const bindingId = checkRebindRecordShape(record);
+    if (!(await verifyRebindRecord(servicePublicKey, record))) {
+      throw new FailClosed(403, "rebind_record_unverified", "rebind record signatures do not verify; nothing changed");
+    }
+    const database = this.requireDatabase();
+    const update = database
+      .prepare(APPLY_REBIND)
+      .bind(record.newIrohId, bindingId, record.oldIrohId, record.newIrohId);
+    if (!update.run) {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry cannot write bindings; failing closed",
+      );
+    }
+    try {
+      await update.run();
+    } catch {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry rejected a rebind write; failing closed",
+      );
+    }
+
+    const unavailable = () =>
+      new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed");
+    let row: BindingDetailsRow | null;
+    try {
+      row = await database.prepare(LOOKUP_BINDING_DETAILS).bind(bindingId).first<BindingDetailsRow>();
+    } catch {
+      throw unavailable();
+    }
+    if (row === null) {
+      throw new FailClosed(404, "registry_binding_missing", "no central binding to rebind");
+    }
+    if (
+      typeof row.iroh_id !== "string" ||
+      typeof row.binding_status !== "string" ||
+      typeof row.account_state !== "string" ||
+      row.binding_id !== bindingId
+    ) {
+      throw new FailClosed(
+        503,
+        "invalid_tenancy_registry_record",
+        "central tenancy registry returned an invalid binding record; failing closed",
+      );
+    }
+    if (row.account_state !== "active") {
+      throw new FailClosed(403, "registry_account_inactive", "an active central account is required to rebind");
+    }
+    if (row.iroh_id === record.newIrohId && row.binding_status === "active") {
+      return {
+        bindingId: row.binding_id,
+        bindingStatus: row.binding_status,
+        accountState: row.account_state,
+        irohId: row.iroh_id,
+      };
+    }
+    if (row.binding_status === "superseded") {
+      throw new FailClosed(409, "registry_binding_superseded", "a superseded binding cannot be rebound");
+    }
+    if (row.iroh_id !== record.oldIrohId) {
+      throw new FailClosed(409, "registry_rebind_stale", "binding no longer carries the record's old key");
+    }
+    let owner: Record<string, unknown> | null;
+    try {
+      owner = await database
+        .prepare(LOOKUP_LIVE_KEY_OWNER)
+        .bind(record.newIrohId, bindingId)
+        .first<Record<string, unknown>>();
+    } catch {
+      throw unavailable();
+    }
+    if (owner !== null) {
+      throw new FailClosed(409, "registry_rebind_key_conflict", "the new key is held by another live binding");
+    }
+    throw new FailClosed(
+      503,
+      "invalid_tenancy_registry_record",
+      "rebind write did not produce an authoritative row; failing closed",
+    );
   }
 
   /** Read the central binding and its owning account state. Missing rows

@@ -10,7 +10,7 @@ require (
 	charm.land/wish/v2 v2.0.6
 	github.com/charmbracelet/keygen v0.5.4
 	github.com/gobwas/glob v1.1.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/term v0.48.0
 )
 

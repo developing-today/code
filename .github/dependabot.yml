@@ -238,6 +238,13 @@ updates:
       - dependency-name: "n0-mainline"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
+      # bao-tree must match the version iroh-blobs uses: id-core's
+      # swarm_live test passes bao-tree ChunkNum ranges into iroh-blobs, and
+      # a grouped bump to 0.17 alone made them different types, so the test
+      # target stopped compiling. It moves with iroh-blobs, by hand.
+      - dependency-name: "bao-tree"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: "pip"
     directory: "/"
     schedule:

@@ -1,7 +1,13 @@
 //! 4-hook deterministic outbox ordering oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -103,7 +109,9 @@ struct OrderOutbox {
 }
 
 impl OutboxHook for OrderOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.log.lock().unwrap().push(self.id.as_str().to_string());
         Ok(())
@@ -128,10 +136,22 @@ fn four_outbox_hooks_deliver_in_deterministic_id_order() {
     let admission = FriendEnvelopeAdmission::new(pipeline);
     let alice = key(11);
     let bob = key(22);
-    let env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 13)).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 13)).unwrap(),
+    );
     let outcome = admission
-        .admit(OperationId::new("fe-ord-o-1").unwrap(), &env, &ctx(), |_| Ok(()))
+        .admit(
+            OperationId::new("fe-ord-o-1").unwrap(),
+            &env,
+            &ctx(),
+            |_| Ok(()),
+        )
         .unwrap();
-    assert!(matches!(outcome, FriendEnvelopeAdmissionOutcome::Committed { .. }));
+    assert!(matches!(
+        outcome,
+        FriendEnvelopeAdmissionOutcome::Committed { .. }
+    ));
     assert_eq!(*log.lock().unwrap(), ["o1", "o2", "o3", "o4"]);
 }

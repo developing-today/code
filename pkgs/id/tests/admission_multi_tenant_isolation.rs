@@ -80,27 +80,43 @@ fn cross_tenant_presentation_is_refused_and_independent_tenants_commit_cleanly()
 
     // Cross-tenant refusal both ways.
     assert_eq!(
-        p.run(OperationId::new("op-xa").unwrap(), &env_a, &ctx_b, |_| Ok(()))
-            .unwrap_err()
-            .class(),
+        p.run(OperationId::new("op-xa").unwrap(), &env_a, &ctx_b, |_| Ok(
+            ()
+        ))
+        .unwrap_err()
+        .class(),
         "unauthorized"
     );
     assert_eq!(
-        p.run(OperationId::new("op-xb").unwrap(), &env_b, &ctx_a, |_| Ok(()))
-            .unwrap_err()
-            .class(),
+        p.run(OperationId::new("op-xb").unwrap(), &env_b, &ctx_a, |_| Ok(
+            ()
+        ))
+        .unwrap_err()
+        .class(),
         "unauthorized"
     );
 
     // Independent tenant operations commit with distinct receipts.
     let out_a = p
-        .run(OperationId::new("op-a").unwrap(), &env_a, &ctx_a, |_| Ok(()))
+        .run(
+            OperationId::new("op-a").unwrap(),
+            &env_a,
+            &ctx_a,
+            |_| Ok(()),
+        )
         .unwrap();
     let out_b = p
-        .run(OperationId::new("op-b").unwrap(), &env_b, &ctx_b, |_| Ok(()))
+        .run(
+            OperationId::new("op-b").unwrap(),
+            &env_b,
+            &ctx_b,
+            |_| Ok(()),
+        )
         .unwrap();
-    let (PipelineOutcome::Committed { receipt: ra, .. }, PipelineOutcome::Committed { receipt: rb, .. }) =
-        (out_a, out_b)
+    let (
+        PipelineOutcome::Committed { receipt: ra, .. },
+        PipelineOutcome::Committed { receipt: rb, .. },
+    ) = (out_a, out_b)
     else {
         panic!("expected both Committed");
     };

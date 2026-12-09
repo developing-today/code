@@ -119,8 +119,12 @@ fn policy_epoch_source_is_strictly_monotone_and_fail_closed_on_corruption() {
 fn corrupt_operation_ledger_halts_pipeline_fail_closed() {
     let dir = tempfile::tempdir().unwrap();
     let ledger_path = dir.path().join("admission-ledger");
-    fs::write(&ledger_path, b"not-valid-ledger-record
-").unwrap();
+    fs::write(
+        &ledger_path,
+        b"not-valid-ledger-record
+",
+    )
+    .unwrap();
 
     let pipeline = AdmissionPipeline::new(
         gate(),
@@ -137,9 +141,12 @@ fn corrupt_operation_ledger_halts_pipeline_fail_closed() {
     // corrupt ledger halts the pipeline fail-closed and the commit
     // step never runs — is asserted against that panic.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        pipeline.run(OperationId::new("op-corrupt").unwrap(), &env, &ctx(), |_| {
-            Ok(())
-        })
+        pipeline.run(
+            OperationId::new("op-corrupt").unwrap(),
+            &env,
+            &ctx(),
+            |_| Ok(()),
+        )
     }));
     let payload = outcome.expect_err("corrupt ledger must halt the pipeline fail-closed");
     let message = payload
@@ -172,9 +179,12 @@ fn prepare_hook_follow_ups_are_returned_without_inline_recursion() {
     }));
 
     let out = pipeline
-        .run(OperationId::new("op-parent").unwrap(), &env1, &ctx(), |_| {
-            Ok(())
-        })
+        .run(
+            OperationId::new("op-parent").unwrap(),
+            &env1,
+            &ctx(),
+            |_| Ok(()),
+        )
         .unwrap();
     let PipelineOutcome::Committed { follow_ups, .. } = out else {
         panic!("expected Committed");

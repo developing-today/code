@@ -1,0 +1,1168 @@
+import lib.Ui
+import lib.Line
+import lib.RocJson
+
+## cal-shared: a multi-writer shared calendar with per-viewer free/busy.
+##
+## Starter Conformance Library slice 2, second app (#21552). Pure and
+## deterministic: the app never reads a clock, and the same commands give the
+## same calendar on every platform.
+##
+## - Every change is an operation in an append-only log. Each writer keeps a
+##   replica of the log, and `sync` merges two replicas by set union, so any
+##   order of syncs reaches the same state (a state-based CRDT).
+## - Operations carry a Lamport clock and are kept in one total order:
+##   clock, then writer, then the writer's sequence number.
+## - An event's time and title are multi-value registers. An edit names the
+##   register heads its writer had seen, so two writers who move the same
+##   event without seeing each other leave two heads. The calendar shows the
+##   later head and reports the conflict, never dropping either silently. The
+##   next edit by anyone who has seen both heads resolves it.
+## - Each writer owns the events they create and grants other people one of
+##   four levels on their own calendar: `none`, `freebusy`, `details` or
+##   `edit`. A viewer sees only what each owner granted them: nothing, a busy
+##   block, or the event. Only the owner and people granted `edit` can move,
+##   rename or delete an owner's event. Grants are read from the merged log,
+##   so a revoked `edit` grant also withdraws the edits made under it.
+## - `freebusy` prints the viewer's projection as an RFC 5545 `VFREEBUSY`,
+##   with overlapping busy blocks merged so it does not reveal how many events
+##   lie behind a block.
+##
+## Times are UTC at minute resolution, as in cal-personal. Recurrence, time
+## zones and alarms stay in cal-personal and later slices of #21552.
+
+Op : {
+    writer : Str,
+    seq : U64,
+    lamport : U64,
+    uid : Str,
+    kind : Str,
+    start : U64,
+    duration : U64,
+    level : U64,
+    text : Str,
+    prev : List(Str),
+}
+
+Replica : { name : Str, ops : List(Op), seq : U64 }
+
+Model : {
+    replicas : List(Replica),
+    current : Str,
+    viewer : Str,
+    from : U64,
+    days : U64,
+    show_freebusy : Bool,
+    steps : U64,
+    last_msg : Str,
+}
+
+Register : { value : Op, heads : List(Op) }
+
+Entry : {
+    uid : Str,
+    owner : Str,
+    start : U64,
+    duration : U64,
+    title : Str,
+    time_conflict : Bool,
+    title_conflict : Bool,
+    deleted : Bool,
+}
+
+Seen : { entry : Entry, level : U64 }
+
+Span : { start : U64, end : U64 }
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+minutes_per_day : U64
+minutes_per_day = 1440
+
+## Grant levels, lowest first.
+level_names : List(Str)
+level_names = ["none", "freebusy", "details", "edit"]
+
+level_edit : U64
+level_edit = 3
+
+default_writer : Str
+default_writer = "alice"
+
+init : U64 -> Model
+init = |_seed| {
+    replicas: [{ name: default_writer, ops: [], seq: 1 }],
+    current: default_writer,
+    viewer: default_writer,
+    from: day_number(2026, 12, 1),
+    days: 7,
+    show_freebusy: Bool.False,
+    steps: 0,
+    last_msg: "READY cal-shared replica=alice",
+}
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+# --- Command dispatch ------------------------------------------------------
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw_ev| {
+    cmd = Line.parse_line(raw_ev)
+    next = match cmd.command {
+        "" => model
+        "as" => handle_as(model, cmd.args)
+        "viewer" => handle_viewer(model, cmd.args)
+        "add" => handle_add(model, cmd.args)
+        "move" => handle_move(model, cmd.args)
+        "rename" => handle_rename(model, cmd.args)
+        "delete" => handle_delete(model, cmd.args)
+        "grant" => handle_grant(model, cmd.args)
+        "sync" => handle_sync(model, cmd.args)
+        "syncall" => sync_all(model)
+        "range" => handle_range(model, cmd.args)
+        "freebusy" => handle_freebusy(model, cmd.args)
+        "conflicts" => { ..model, last_msg: conflict_report(current_ops(model)) }
+        "help" => { ..model, last_msg: help_text }
+        "quit" => { ..model, last_msg: "BYE cal-shared" }
+        _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
+    }
+    if cmd.command == "" {
+        next
+    } else if cmd.command == "freebusy" {
+        { ..next, steps: next.steps + 1 }
+    } else {
+        { ..next, show_freebusy: Bool.False, steps: next.steps + 1 }
+    }
+}
+
+help_text : Str
+help_text = "COMMANDS: as <writer> | viewer <name> | add <uid> <YYYY-MM-DD> <HH:MM> <minutes> <title> | move <uid> <YYYY-MM-DD> <HH:MM> <minutes> | rename <uid> <title> | delete <uid> | grant <name> none|freebusy|details|edit | sync <from> <to> | syncall | range <YYYY-MM-DD> [days] | freebusy [viewer] | conflicts | quit"
+
+handle_as : Model, List(Str) -> Model
+handle_as = |model, args| {
+    name = arg(args, 0)
+    if !valid_name(name) {
+        { ..model, last_msg: "ERROR: invalid_name" }
+    } else {
+        replica = find_replica(model, name)
+        {
+            ..put_replica(model, replica),
+            current: name,
+            viewer: name,
+            last_msg: "AS ${name} ops=${U64.to_str(List.len(replica.ops))}",
+        }
+    }
+}
+
+handle_viewer : Model, List(Str) -> Model
+handle_viewer = |model, args| {
+    name = arg(args, 0)
+    if valid_name(name) {
+        { ..model, viewer: name, last_msg: "VIEWER ${name} visible=${U64.to_str(List.len(window_view(model, name)))}" }
+    } else {
+        { ..model, last_msg: "ERROR: invalid_name" }
+    }
+}
+
+handle_add : Model, List(Str) -> Model
+handle_add = |model, args| {
+    uid = arg(args, 0)
+    date = parse_dash_date(arg(args, 1))
+    time = parse_hhmm(arg(args, 2))
+    minutes = parse_u64_or(arg(args, 3), 0)
+    title = join_from(args, 4)
+    ops = current_ops(model)
+    if !valid_uid(uid) {
+        { ..model, last_msg: "ERROR: invalid_uid" }
+    } else if has_create(ops, uid) {
+        { ..model, last_msg: "ERROR: uid_taken ${uid}" }
+    } else if !date.ok {
+        { ..model, last_msg: "ERROR: invalid_date" }
+    } else if !time.ok {
+        { ..model, last_msg: "ERROR: invalid_time" }
+    } else if !valid_duration(minutes) {
+        { ..model, last_msg: "ERROR: invalid_duration" }
+    } else if title == "" {
+        { ..model, last_msg: "ERROR: missing_title" }
+    } else {
+        start = date.value * minutes_per_day + time.value
+        op = { ..blank_op, uid: uid, kind: "create", start: start, duration: minutes, text: title }
+        authored = author(model, op)
+        { ..authored, last_msg: "ADDED ${uid} by ${model.current} at ${fmt_minute(start)} for ${U64.to_str(minutes)}m" }
+    }
+}
+
+handle_move : Model, List(Str) -> Model
+handle_move = |model, args| {
+    uid = arg(args, 0)
+    date = parse_dash_date(arg(args, 1))
+    time = parse_hhmm(arg(args, 2))
+    minutes = parse_u64_or(arg(args, 3), 0)
+    if !date.ok {
+        { ..model, last_msg: "ERROR: invalid_date" }
+    } else if !time.ok {
+        { ..model, last_msg: "ERROR: invalid_time" }
+    } else if !valid_duration(minutes) {
+        { ..model, last_msg: "ERROR: invalid_duration" }
+    } else {
+        start = date.value * minutes_per_day + time.value
+        edit_register(model, uid, "time", { ..blank_op, start: start, duration: minutes }, |heads| "MOVED ${uid} to ${fmt_minute(start)} for ${U64.to_str(minutes)}m superseded=${U64.to_str(heads)}")
+    }
+}
+
+handle_rename : Model, List(Str) -> Model
+handle_rename = |model, args| {
+    uid = arg(args, 0)
+    title = join_from(args, 1)
+    if title == "" {
+        { ..model, last_msg: "ERROR: missing_title" }
+    } else {
+        edit_register(model, uid, "title", { ..blank_op, text: title }, |heads| "RENAMED ${uid} superseded=${U64.to_str(heads)}")
+    }
+}
+
+handle_delete : Model, List(Str) -> Model
+handle_delete = |model, args| {
+    uid = arg(args, 0)
+    edit_register(model, uid, "delete", blank_op, |_heads| "DELETED ${uid}")
+}
+
+## Author an edit to an existing event. The new operation supersedes every
+## head of the register its writer can see.
+edit_register : Model, Str, Str, Op, (U64 -> Str) -> Model
+edit_register = |model, uid, kind, fields, message| {
+    ops = current_ops(model)
+    match find_create(ops, uid) {
+        Err(_) => { ..model, last_msg: "ERROR: unknown_event ${uid}" }
+        Ok(create) =>
+            if is_deleted(ops, create) {
+                { ..model, last_msg: "ERROR: deleted_event ${uid}" }
+            } else if !may_edit(ops, create.writer, model.current) {
+                { ..model, last_msg: "ERROR: not_permitted ${uid}" }
+            } else {
+                heads = if kind == "delete" { [] } else { register(ops, create, kind).heads }
+                op = { ..fields, uid: uid, kind: kind, prev: List.map(heads, op_id) }
+                authored = author(model, op)
+                { ..authored, last_msg: message(List.len(heads)) }
+            }
+    }
+}
+
+handle_grant : Model, List(Str) -> Model
+handle_grant = |model, args| {
+    who = arg(args, 0)
+    word = arg(args, 1)
+    level = index_of(level_names, word, 0)
+    if !valid_name(who) {
+        { ..model, last_msg: "ERROR: invalid_name" }
+    } else if who == model.current {
+        { ..model, last_msg: "ERROR: self_grant" }
+    } else if level >= List.len(level_names) {
+        { ..model, last_msg: "ERROR: invalid_level" }
+    } else {
+        authored = author(model, { ..blank_op, kind: "grant", level: level, text: who })
+        { ..authored, last_msg: "GRANTED ${who} ${word} by ${model.current}" }
+    }
+}
+
+handle_sync : Model, List(Str) -> Model
+handle_sync = |model, args| {
+    from_name = arg(args, 0)
+    to_name = arg(args, 1)
+    if !has_replica(model, from_name) {
+        { ..model, last_msg: "ERROR: unknown_replica ${from_name}" }
+    } else if !has_replica(model, to_name) {
+        { ..model, last_msg: "ERROR: unknown_replica ${to_name}" }
+    } else {
+        source = find_replica(model, from_name)
+        target = find_replica(model, to_name)
+        merged = merge_ops(target.ops, source.ops)
+        added = List.len(merged) - List.len(target.ops)
+        {
+            ..put_replica(model, { ..target, ops: merged }),
+            last_msg: "SYNCED ${from_name} -> ${to_name} new=${U64.to_str(added)} ops=${U64.to_str(List.len(merged))}",
+        }
+    }
+}
+
+sync_all : Model -> Model
+sync_all = |model| {
+    everything = List.fold(model.replicas, [], |acc, r| merge_ops(acc, r.ops))
+    {
+        ..model,
+        replicas: List.map(model.replicas, |r| { ..r, ops: everything }),
+        last_msg: "SYNCED all replicas=${U64.to_str(List.len(model.replicas))} ops=${U64.to_str(List.len(everything))}",
+    }
+}
+
+handle_range : Model, List(Str) -> Model
+handle_range = |model, args| {
+    date = parse_dash_date(arg(args, 0))
+    days = parse_u64_or(arg(args, 1), 7)
+    if !date.ok {
+        { ..model, last_msg: "ERROR: invalid_date" }
+    } else if days == 0 or days > 62 {
+        { ..model, last_msg: "ERROR: invalid_days" }
+    } else {
+        next = { ..model, from: date.value, days: days }
+        { ..next, last_msg: "RANGE ${fmt_date(date.value)} days=${U64.to_str(days)} visible=${U64.to_str(List.len(window_view(next, next.viewer)))}" }
+    }
+}
+
+handle_freebusy : Model, List(Str) -> Model
+handle_freebusy = |model, args| {
+    name = arg(args, 0)
+    if name != "" and !valid_name(name) {
+        { ..model, last_msg: "ERROR: invalid_name" }
+    } else {
+        viewer = if name == "" { model.viewer } else { name }
+        next = { ..model, viewer: viewer, show_freebusy: Bool.True }
+        { ..next, last_msg: "FREEBUSY viewer=${viewer} intervals=${U64.to_str(List.len(busy_spans(next, viewer)))}" }
+    }
+}
+
+# --- Replicas and the operation log ----------------------------------------
+
+blank_op : Op
+blank_op = { writer: "", seq: 0, lamport: 0, uid: "", kind: "", start: 0, duration: 0, level: 0, text: "", prev: [] }
+
+op_id : Op -> Str
+op_id = |op| "${op.writer}#${U64.to_str(op.seq)}"
+
+## The total order every replica keeps: Lamport clock, writer, sequence.
+op_lt : Op, Op -> Bool
+op_lt = |a, b| {
+    if a.lamport != b.lamport {
+        a.lamport < b.lamport
+    } else if a.writer != b.writer {
+        str_lt(a.writer, b.writer)
+    } else {
+        a.seq < b.seq
+    }
+}
+
+## Insert into a sorted log; an operation already present is a no-op.
+insert_op : List(Op), Op -> List(Op)
+insert_op = |ops, op| {
+    id = op_id(op)
+    if List.any(ops, |o| op_id(o) == id) {
+        ops
+    } else {
+        before = List.keep_if(ops, |o| op_lt(o, op))
+        List.concat(List.append(before, op), List.drop_first(ops, List.len(before)))
+    }
+}
+
+merge_ops : List(Op), List(Op) -> List(Op)
+merge_ops = |into, from| List.fold(from, into, insert_op)
+
+has_replica : Model, Str -> Bool
+has_replica = |model, name| List.any(model.replicas, |r| r.name == name)
+
+find_replica : Model, Str -> Replica
+find_replica = |model, name| match List.find_first(model.replicas, |r| r.name == name) {
+    Ok(r) => r
+    Err(_) => { name: name, ops: [], seq: 1 }
+}
+
+put_replica : Model, Replica -> Model
+put_replica = |model, replica| {
+    if has_replica(model, replica.name) {
+        { ..model, replicas: List.map(model.replicas, |r| if r.name == replica.name { replica } else { r }) }
+    } else {
+        { ..model, replicas: List.append(model.replicas, replica) }
+    }
+}
+
+current_ops : Model -> List(Op)
+current_ops = |model| find_replica(model, model.current).ops
+
+## Stamp an operation as the current writer's next one and append it to that
+## writer's replica.
+author : Model, Op -> Model
+author = |model, fields| {
+    replica = find_replica(model, model.current)
+    clock = List.fold(replica.ops, 0, |acc, o| max_u64(acc, o.lamport)) + 1
+    op = { ..fields, writer: replica.name, seq: replica.seq, lamport: clock }
+    put_replica(model, { ..replica, ops: insert_op(replica.ops, op), seq: replica.seq + 1 })
+}
+
+# --- Projection -------------------------------------------------------------
+
+## The first `create` for a uid in log order owns it; later creates of the
+## same uid by other writers are ignored.
+find_create : List(Op), Str -> Try(Op, [NotFound])
+find_create = |ops, uid| match List.find_first(ops, |o| o.kind == "create" and o.uid == uid) {
+    Ok(op) => Ok(op)
+    Err(_) => Err(NotFound)
+}
+
+has_create : List(Op), Str -> Bool
+has_create = |ops, uid| List.any(ops, |o| o.kind == "create" and o.uid == uid)
+
+## The newest grant an owner wrote for a viewer; the owner always has `edit`.
+grant_level : List(Op), Str, Str -> U64
+grant_level = |ops, owner, viewer| {
+    if owner == viewer {
+        level_edit
+    } else {
+        List.fold(ops, 0, |acc, o| if o.kind == "grant" and o.writer == owner and o.text == viewer { o.level } else { acc })
+    }
+}
+
+may_edit : List(Op), Str, Str -> Bool
+may_edit = |ops, owner, writer| grant_level(ops, owner, writer) >= level_edit
+
+## Heads of one register of an event: the create and every permitted edit of
+## that kind that no other candidate supersedes. The last head in log order
+## is the value shown.
+register : List(Op), Op, Str -> Register
+register = |ops, create, kind| {
+    edits = List.keep_if(ops, |o| o.uid == create.uid and o.kind == kind and may_edit(ops, create.writer, o.writer))
+    candidates = List.prepend(edits, create)
+    superseded = List.fold(candidates, [], |acc, o| List.concat(acc, o.prev))
+    heads = List.keep_if(candidates, |o| !(List.any(superseded, |id| id == op_id(o))))
+    live = if List.is_empty(heads) { [create] } else { heads }
+    { value: List.last(live) ?? create, heads: live }
+}
+
+is_deleted : List(Op), Op -> Bool
+is_deleted = |ops, create| List.any(ops, |o| o.uid == create.uid and o.kind == "delete" and may_edit(ops, create.writer, o.writer))
+
+creates : List(Op) -> List(Op)
+creates = |ops| List.fold(ops, [], |acc, o| {
+    if o.kind == "create" and !(List.any(acc, |c| c.uid == o.uid)) { List.append(acc, o) } else { acc }
+})
+
+entry_of : List(Op), Op -> Entry
+entry_of = |ops, create| {
+    time = register(ops, create, "time")
+    title = register(ops, create, "title")
+    {
+        uid: create.uid,
+        owner: create.writer,
+        start: time.value.start,
+        duration: time.value.duration,
+        title: title.value.text,
+        time_conflict: List.len(time.heads) > 1,
+        title_conflict: List.len(title.heads) > 1,
+        deleted: is_deleted(ops, create),
+    }
+}
+
+## Every event, sorted by start and then uid.
+entries : List(Op) -> List(Entry)
+entries = |ops| List.fold(creates(ops), [], |acc, c| insert_entry(acc, entry_of(ops, c)))
+
+insert_entry : List(Entry), Entry -> List(Entry)
+insert_entry = |list, item| {
+    before = List.keep_if(list, |e| e.start < item.start or (e.start == item.start and str_lt(e.uid, item.uid)))
+    List.concat(List.append(before, item), List.drop_first(list, List.len(before)))
+}
+
+## What one viewer may see of the live events overlapping the window.
+visible : List(Op), Str, U64, U64 -> List(Seen)
+visible = |ops, viewer, from, to| {
+    live = List.keep_if(entries(ops), |e| !e.deleted and e.start < to and e.start + max_u64(e.duration, 1) > from)
+    seen = List.map(live, |e| { entry: e, level: grant_level(ops, e.owner, viewer) })
+    List.keep_if(seen, |s| s.level >= 1)
+}
+
+window_view : Model, Str -> List(Seen)
+window_view = |model, viewer| visible(current_ops(model), viewer, model.from * minutes_per_day, (model.from + model.days) * minutes_per_day)
+
+## Busy time, clipped to the window, with overlapping and touching blocks
+## merged.
+busy_spans : Model, Str -> List(Span)
+busy_spans = |model, viewer| {
+    from = model.from * minutes_per_day
+    to = (model.from + model.days) * minutes_per_day
+    spans = List.map(window_view(model, viewer), |s| {
+        start = max_u64(s.entry.start, from)
+        end = min_u64(s.entry.start + s.entry.duration, to)
+        { start: start, end: max_u64(end, start) }
+    })
+    List.fold(List.keep_if(spans, |s| s.end > s.start), [], |acc, s| {
+        match List.last(acc) {
+            Ok(prev) =>
+                if s.start <= prev.end {
+                    List.append(List.drop_last(acc, 1), { start: prev.start, end: max_u64(prev.end, s.end) })
+                } else {
+                    List.append(acc, s)
+                }
+            Err(_) => [s]
+        }
+    })
+}
+
+freebusy_ics : Model, Str -> Str
+freebusy_ics = |model, viewer| {
+    from = model.from * minutes_per_day
+    to = (model.from + model.days) * minutes_per_day
+    busy = List.map(busy_spans(model, viewer), |s| "FREEBUSY:${fmt_ics_stamp(s.start)}/${fmt_ics_stamp(s.end)}")
+    head = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//developing-today//id cal-shared//EN",
+        "METHOD:PUBLISH",
+        "BEGIN:VFREEBUSY",
+        "UID:freebusy-${viewer}-${fmt_ics_date(model.from)}@cal-shared",
+        "DTSTAMP:${fmt_ics_stamp(from)}",
+        "DTSTART:${fmt_ics_stamp(from)}",
+        "DTEND:${fmt_ics_stamp(to)}",
+    ]
+    lines = List.concat(List.concat(head, busy), ["END:VFREEBUSY", "END:VCALENDAR"])
+    Str.concat(Str.join_with(lines, "\r\n"), "\r\n")
+}
+
+conflict_report : List(Op) -> Str
+conflict_report = |ops| {
+    found = List.fold(List.keep_if(entries(ops), |e| !e.deleted), [], |acc, e| {
+        time = if e.time_conflict { ["${e.uid}:time"] } else { [] }
+        title = if e.title_conflict { ["${e.uid}:title"] } else { [] }
+        List.concat(acc, List.concat(time, title))
+    })
+    if List.is_empty(found) { "CONFLICTS none" } else { "CONFLICTS ${Str.join_with(found, ",")}" }
+}
+
+## One line per event, the same on every replica that holds the same log.
+digest : List(Op) -> Str
+digest = |ops| Str.join_with(List.map(entries(ops), |e| {
+    t = if e.time_conflict { "T" } else { "-" }
+    n = if e.title_conflict { "N" } else { "-" }
+    d = if e.deleted { "D" } else { "-" }
+    flags = "${t}${n}${d}"
+    "${e.uid}|${e.owner}|${fmt_minute(e.start)}|${U64.to_str(e.duration)}|${e.title}|${flags}"
+}), "\n")
+
+# --- Views -----------------------------------------------------------------
+
+seen_line : Seen -> Str
+seen_line = |s| {
+    e = s.entry
+    day = e.start / minutes_per_day
+    name = List.get(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], weekday(day)) ?? ""
+    when = "${fmt_date(day)} ${name} ${fmt_hhmm(e.start % minutes_per_day)}-${fmt_hhmm((e.start + e.duration) % minutes_per_day)}"
+    if s.level >= 2 {
+        "${when} ${e.title} [${e.uid}] owner=${e.owner}${conflict_note(e)}"
+    } else {
+        "${when} busy (${e.owner})"
+    }
+}
+
+conflict_note : Entry -> Str
+conflict_note = |e| {
+    if e.time_conflict and e.title_conflict {
+        " conflict=time,title"
+    } else if e.time_conflict {
+        " conflict=time"
+    } else if e.title_conflict {
+        " conflict=title"
+    } else {
+        ""
+    }
+}
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+layout : Model, U64, U64 -> Str
+layout = |model, width, height| {
+    w = if width == 0 { 80 } else { width }
+    h = if height == 0 { 24 } else { height }
+    seen = window_view(model, model.viewer)
+    header = Ui.row(List.map(["When", "What", "Owner"], Ui.header_cell))
+    rows = List.map(seen, |s| {
+        e = s.entry
+        what = if s.level >= 2 { "${e.title}${conflict_note(e)}" } else { "busy" }
+        Ui.row([
+            Ui.data_cell("${fmt_date(e.start / minutes_per_day)} ${fmt_hhmm(e.start % minutes_per_day)} ${U64.to_str(e.duration)}m"),
+            Ui.data_cell(what),
+            Ui.data_cell(e.owner),
+        ])
+    })
+    replicas = List.map(model.replicas, |r| {
+        mark = if r.name == model.current { " (you)" } else { "" }
+        Ui.item_text("${r.name}${mark} ops=${U64.to_str(List.len(r.ops))}")
+    })
+    root = Ui.document([
+        Ui.page("Shared calendar", [
+            Ui.heading(1, "Shared calendar as seen by ${model.viewer}"),
+            Ui.alert("info", model.last_msg),
+            Ui.table("From ${fmt_date(model.from)} (${U64.to_str(model.days)} days)", List.prepend(rows, header)),
+            Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
+            Ui.status_bar_text(
+                "cal-shared",
+                "replica=${model.current} viewer=${model.viewer} visible=${U64.to_str(List.len(seen))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
+            ),
+        ]),
+    ])
+    Ui.render_json(Ui.doc("Shared calendar", root, [
+        Ui.action("syncall", "syncall", "Sync all replicas"),
+        Ui.action("freebusy", "freebusy", "Free/busy"),
+        Ui.action("conflicts", "conflicts", "Conflicts"),
+    ]))
+}
+
+stdio_view : Model -> Str
+stdio_view = |model| {
+    seen = window_view(model, model.viewer)
+    header = "SHARED replica=${model.current} viewer=${model.viewer} from=${fmt_date(model.from)} days=${U64.to_str(model.days)} ops=${U64.to_str(List.len(current_ops(model)))} visible=${U64.to_str(List.len(seen))}"
+    lines = List.map(List.take_first(seen, 40), |s| "  ${seen_line(s)}")
+    extra = if model.show_freebusy {
+        List.keep_if(Str.split_on(freebusy_ics(model, model.viewer), "\r\n"), |line| line != "")
+    } else {
+        []
+    }
+    Line.format_lines(List.concat(List.concat(List.prepend(lines, header), [model.last_msg]), extra))
+}
+
+# --- Records, snapshot, restore --------------------------------------------
+
+records : Model -> Str
+records = |model| {
+    ops = current_ops(model)
+    encode_json_safe(RocJson.Object([
+        { key: "app_id", value: RocJson.String("cal-shared") },
+        { key: "replica", value: RocJson.String(model.current) },
+        { key: "viewer", value: RocJson.String(model.viewer) },
+        { key: "replicas", value: RocJson.Number(U64.to_str(List.len(model.replicas))) },
+        { key: "ops", value: RocJson.Number(U64.to_str(List.len(ops))) },
+        { key: "visible", value: RocJson.Number(U64.to_str(List.len(window_view(model, model.viewer)))) },
+        { key: "conflicts", value: RocJson.String(conflict_report(ops)) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+        { key: "last_msg", value: RocJson.String(model.last_msg) },
+        { key: "freebusy", value: RocJson.String(freebusy_ics(model, model.viewer)) },
+    ]))
+}
+
+## An operation as one tab-separated line; the title is last because it may
+## hold any text but a tab.
+op_line : Op -> Str
+op_line = |op| Str.join_with([
+    op.writer,
+    U64.to_str(op.seq),
+    U64.to_str(op.lamport),
+    op.uid,
+    op.kind,
+    U64.to_str(op.start),
+    U64.to_str(op.duration),
+    U64.to_str(op.level),
+    Str.join_with(op.prev, ","),
+    op.text,
+], "\t")
+
+parse_op_line : Str -> Try(Op, [Invalid])
+parse_op_line = |line| {
+    parts = List.map(split_bytes(Str.to_utf8(line), 9), bytes_to_str)
+    part = |idx| List.get(parts, idx) ?? ""
+    number = |idx| parse_u64_or(part(idx), 0)
+    prev_text = part(8)
+    op = {
+        writer: part(0),
+        seq: number(1),
+        lamport: number(2),
+        uid: part(3),
+        kind: part(4),
+        start: number(5),
+        duration: number(6),
+        level: number(7),
+        prev: if prev_text == "" { [] } else { Str.split_on(prev_text, ",") },
+        text: Str.join_with(List.drop_first(parts, 9), "\t"),
+    }
+    known = List.any(["create", "time", "title", "delete", "grant"], |k| k == op.kind)
+    if List.len(parts) >= 10 and valid_name(op.writer) and op.seq >= 1 and op.lamport >= 1 and known {
+        Ok(op)
+    } else {
+        Err(Invalid)
+    }
+}
+
+snapshot : Model -> Str
+snapshot = |model| encode_json_safe(RocJson.Object([
+    { key: "v", value: RocJson.String("CALS1") },
+    { key: "current", value: RocJson.String(model.current) },
+    { key: "viewer", value: RocJson.String(model.viewer) },
+    { key: "from", value: RocJson.Number(U64.to_str(model.from)) },
+    { key: "days", value: RocJson.Number(U64.to_str(model.days)) },
+    { key: "show_freebusy", value: RocJson.Bool(model.show_freebusy) },
+    { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
+    {
+        key: "replicas",
+        value: RocJson.Array(List.map(model.replicas, |r| RocJson.Object([
+            { key: "name", value: RocJson.String(r.name) },
+            { key: "seq", value: RocJson.Number(U64.to_str(r.seq)) },
+            { key: "ops", value: RocJson.Array(List.map(r.ops, |op| RocJson.String(op_line(op)))) },
+        ]))),
+    },
+]))
+
+restore : Str -> Model
+restore = |raw| match RocJson.decode(raw) {
+    Err(_) => init(0)
+    Ok(obj) =>
+        if json_str_or(obj, "v", "") != "CALS1" {
+            init(0)
+        } else {
+            base = init(0)
+            replicas = List.keep_if(List.map(json_array_or(obj, "replicas"), restore_replica), |r| valid_name(r.name))
+            current = json_str_or(obj, "current", "")
+            viewer = json_str_or(obj, "viewer", "")
+            days = json_u64_or(obj, "days", 7)
+            if List.is_empty(replicas) or !(List.any(replicas, |r| r.name == current)) {
+                base
+            } else {
+                {
+                    replicas: replicas,
+                    current: current,
+                    viewer: if valid_name(viewer) { viewer } else { current },
+                    from: max_u64(json_u64_or(obj, "from", base.from), 1),
+                    days: if days == 0 or days > 62 { 7 } else { days },
+                    show_freebusy: json_bool_or(obj, "show_freebusy", Bool.False),
+                    steps: json_u64_or(obj, "steps", 0),
+                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY cal-shared")),
+                }
+            }
+        }
+}
+
+restore_replica : RocJson -> Replica
+restore_replica = |item| {
+    name = json_str_or(item, "name", "")
+    lines = List.map(json_array_or(item, "ops"), |v| match RocJson.as_string(v) {
+        Ok(s) => s
+        Err(_) => ""
+    })
+    ops = List.fold(lines, [], |acc, line| match parse_op_line(line) {
+        Ok(op) => insert_op(acc, op)
+        Err(_) => acc
+    })
+    own = List.fold(ops, 0, |acc, o| if o.writer == name { max_u64(acc, o.seq) } else { acc })
+    { name: name, ops: ops, seq: max_u64(json_u64_or(item, "seq", 1), own + 1) }
+}
+
+# --- Formatting and parsing helpers ----------------------------------------
+
+valid_name : Str -> Bool
+valid_name = |text| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    len >= 1 and len <= 32 and List.all(bytes, |b| (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 95)
+}
+
+## A uid is 1 to 64 printable ASCII bytes with no `#`, which op ids use.
+valid_uid : Str -> Bool
+valid_uid = |text| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    len >= 1 and len <= 64 and List.all(bytes, |b| b > 32 and b < 127 and b != 35)
+}
+
+## One minute up to two weeks.
+valid_duration : U64 -> Bool
+valid_duration = |minutes| minutes >= 1 and minutes <= 14 * minutes_per_day
+
+index_of : List(Str), Str, U64 -> U64
+index_of = |items, item, idx| match List.get(items, idx) {
+    Ok(x) => if x == item { idx } else { index_of(items, item, idx + 1) }
+    Err(_) => idx
+}
+
+pad2 : U64 -> Str
+pad2 = |n| if n < 10 { "0${U64.to_str(n)}" } else { U64.to_str(n) }
+
+pad4 : U64 -> Str
+pad4 = |n| if n < 10 { "000${U64.to_str(n)}" } else if n < 100 { "00${U64.to_str(n)}" } else if n < 1000 { "0${U64.to_str(n)}" } else { U64.to_str(n) }
+
+fmt_date : U64 -> Str
+fmt_date = |day| {
+    c = civil_from_days(day)
+    "${pad4(c.year)}-${pad2(c.month)}-${pad2(c.day)}"
+}
+
+fmt_minute : U64 -> Str
+fmt_minute = |minute| "${fmt_date(minute / minutes_per_day)} ${fmt_hhmm(minute % minutes_per_day)}"
+
+fmt_ics_date : U64 -> Str
+fmt_ics_date = |day| {
+    c = civil_from_days(day)
+    "${pad4(c.year)}${pad2(c.month)}${pad2(c.day)}"
+}
+
+fmt_ics_stamp : U64 -> Str
+fmt_ics_stamp = |minute| {
+    tod = minute % minutes_per_day
+    "${fmt_ics_date(minute / minutes_per_day)}T${pad2(tod / 60)}${pad2(tod % 60)}00Z"
+}
+
+fmt_hhmm : U64 -> Str
+fmt_hhmm = |tod| "${pad2(tod / 60)}:${pad2(tod % 60)}"
+
+digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
+digits = |bytes, start, count| {
+    if count > 18 or start + count > List.len(bytes) {
+        { ok: Bool.False, value: 0 }
+    } else {
+        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
+            if acc.ok and b >= 48 and b <= 57 {
+                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
+            } else {
+                { ok: Bool.False, value: 0 }
+            }
+        })
+    }
+}
+
+## `YYYY-MM-DD` as a day number.
+parse_dash_date : Str -> { ok : Bool, value : U64 }
+parse_dash_date = |text| {
+    bytes = Str.to_utf8(text)
+    y = digits(bytes, 0, 4)
+    m = digits(bytes, 5, 2)
+    d = digits(bytes, 8, 2)
+    shaped = List.len(bytes) == 10 and byte_at(bytes, 4) == 45 and byte_at(bytes, 7) == 45
+    if shaped and y.ok and m.ok and d.ok and y.value >= 1 and m.value >= 1 and m.value <= 12 and d.value >= 1 and d.value <= days_in_month(y.value, m.value) {
+        { ok: Bool.True, value: day_number(y.value, m.value, d.value) }
+    } else {
+        { ok: Bool.False, value: 0 }
+    }
+}
+
+parse_hhmm : Str -> { ok : Bool, value : U64 }
+parse_hhmm = |text| {
+    bytes = Str.to_utf8(text)
+    hour = digits(bytes, 0, 2)
+    minute = digits(bytes, 3, 2)
+    if List.len(bytes) == 5 and byte_at(bytes, 2) == 58 and hour.ok and minute.ok and hour.value < 24 and minute.value < 60 {
+        { ok: Bool.True, value: hour.value * 60 + minute.value }
+    } else {
+        { ok: Bool.False, value: 0 }
+    }
+}
+
+parse_u64_or : Str, U64 -> U64
+parse_u64_or = |text, fallback| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    if len == 0 or len > 12 {
+        fallback
+    } else {
+        parsed = digits(bytes, 0, len)
+        if parsed.ok { parsed.value } else { fallback }
+    }
+}
+
+max_u64 : U64, U64 -> U64
+max_u64 = |a, b| if a > b { a } else { b }
+
+min_u64 : U64, U64 -> U64
+min_u64 = |a, b| if a < b { a } else { b }
+
+arg : List(Str), U64 -> Str
+arg = |args, idx| List.get(args, idx) ?? ""
+
+join_from : List(Str), U64 -> Str
+join_from = |args, idx| Str.join_with(List.drop_first(args, idx), " ")
+
+split_bytes : List(U8), U8 -> List(List(U8))
+split_bytes = |bytes, sep| {
+    parts = List.fold(bytes, { done: [], current: [] }, |acc, b| {
+        if b == sep { { done: List.append(acc.done, acc.current), current: [] } } else { { ..acc, current: List.append(acc.current, b) } }
+    })
+    List.append(parts.done, parts.current)
+}
+
+str_lt : Str, Str -> Bool
+str_lt = |a, b| bytes_lt(Str.to_utf8(a), Str.to_utf8(b), 0)
+
+bytes_lt : List(U8), List(U8), U64 -> Bool
+bytes_lt = |a, b, idx| {
+    if idx >= List.len(b) {
+        Bool.False
+    } else if idx >= List.len(a) {
+        Bool.True
+    } else {
+        x = byte_at(a, idx)
+        y = byte_at(b, idx)
+        if x < y { Bool.True } else if x > y { Bool.False } else { bytes_lt(a, b, idx + 1) }
+    }
+}
+
+byte_at : List(U8), U64 -> U8
+byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+
+bytes_to_str : List(U8) -> Str
+bytes_to_str = |bytes| match Str.from_utf8(bytes) {
+    Ok(s) => s
+    Err(_) => ""
+}
+
+encode_json_safe : RocJson -> Str
+encode_json_safe = |val| match RocJson.encode(val) {
+    Ok(s) => s
+    Err(_) => "{}"
+}
+
+json_str_or : RocJson, Str, Str -> Str
+json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(s) => s
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_bool_or : RocJson, Str, Bool -> Bool
+json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_bool(v) {
+        Ok(b) => b
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_u64_or : RocJson, Str, U64 -> U64
+json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(s) => parse_u64_or(s, fallback)
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_array_or : RocJson, Str -> List(RocJson)
+json_array_or = |obj, key| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_array(v) {
+        Ok(items) => items
+        Err(_) => []
+    }
+    Err(_) => []
+}
+
+## Days since 0000-03-01, after H. Hinnant's `days_from_civil`.
+day_number : U64, U64, U64 -> U64
+day_number = |year, month, day| {
+    y = if month <= 2 { year - 1 } else { year }
+    era = y / 400
+    yoe = y - era * 400
+    mp = (month + 9) % 12
+    doy = (153 * mp + 2) / 5 + day - 1
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe
+}
+
+civil_from_days : U64 -> { year : U64, month : U64, day : U64 }
+civil_from_days = |z| {
+    era = z / 146097
+    doe = z - era * 146097
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp = (5 * doy + 2) / 153
+    day = doy - (153 * mp + 2) / 5 + 1
+    month = if mp < 10 { mp + 3 } else { mp - 9 }
+    year = yoe + era * 400 + (if month <= 2 { 1 } else { 0 })
+    { year, month, day }
+}
+
+## Monday is 0. Day 0 (0000-03-01) was a Wednesday.
+weekday : U64 -> U64
+weekday = |day| (day + 2) % 7
+
+days_in_month : U64, U64 -> U64
+days_in_month = |year, month| match month {
+    2 => if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) { 29 } else { 28 }
+    4 | 6 | 9 | 11 => 30
+    _ => 31
+}
+
+# --- Tests -----------------------------------------------------------------
+
+run : Model, List(Str) -> Model
+run = |model, lines| List.fold(lines, model, |acc, line| update(acc, 1, line))
+
+replica_digest : Model, Str -> Str
+replica_digest = |model, name| digest(find_replica(model, name).ops)
+
+## Alice owns a standup and lets Bob edit it; both move it without seeing
+## each other's move.
+concurrent : Model
+concurrent = run(init(0), [
+    "add ev1 2026-12-01 09:00 60 Standup",
+    "grant bob edit",
+    "as bob",
+    "sync alice bob",
+    "move ev1 2026-12-01 10:00 60",
+    "as alice",
+    "move ev1 2026-12-01 11:00 60",
+])
+
+# Concurrent moves keep both heads; the later head in log order is shown,
+# and the conflict is reported on every replica once synced.
+expect {
+    m = run(concurrent, ["syncall", "conflicts"])
+    m.last_msg == "CONFLICTS ev1:time"
+    and replica_digest(m, "alice") == "ev1|alice|2026-12-01 10:00|60|Standup|T--"
+    and replica_digest(m, "bob") == replica_digest(m, "alice")
+}
+
+# An edit by a writer who has seen both heads resolves the conflict.
+expect {
+    m = run(concurrent, ["syncall", "move ev1 2026-12-01 12:00 30", "conflicts"])
+    m.last_msg == "CONFLICTS none"
+    and replica_digest(m, "alice") == "ev1|alice|2026-12-01 12:00|30|Standup|---"
+}
+
+# Merge order does not matter: syncing one way first, the other way first, or
+# all at once reaches the same calendar.
+expect {
+    a = run(concurrent, ["sync alice bob", "sync bob alice"])
+    b = run(concurrent, ["sync bob alice", "sync alice bob"])
+    c = run(concurrent, ["syncall"])
+    replica_digest(a, "alice") == replica_digest(b, "bob")
+    and replica_digest(b, "alice") == replica_digest(c, "bob")
+    and replica_digest(a, "bob") == replica_digest(c, "alice")
+    and run(a, ["sync bob alice"]).last_msg == "SYNCED bob -> alice new=0 ops=4"
+}
+
+# Concurrent renames conflict separately from moves.
+expect {
+    m = run(init(0), [
+        "add ev1 2026-12-02 15:00 45 Review",
+        "grant bob edit",
+        "as bob",
+        "sync alice bob",
+        "rename ev1 Design review",
+        "as alice",
+        "rename ev1 Code review",
+        "syncall",
+        "conflicts",
+    ])
+    m.last_msg == "CONFLICTS ev1:title"
+    and replica_digest(m, "alice") == "ev1|alice|2026-12-02 15:00|45|Design review|-N-"
+}
+
+# Without an edit grant a writer cannot change someone else's event, and a
+# revoked grant withdraws the edits made under it.
+expect {
+    refused = run(concurrent, ["syncall", "as carol", "sync alice carol", "move ev1 2026-12-03 09:00 60"])
+    revoked = run(concurrent, ["grant bob details", "syncall", "conflicts"])
+    refused.last_msg == "ERROR: not_permitted ev1"
+    and revoked.last_msg == "CONFLICTS none"
+    and replica_digest(revoked, "bob") == "ev1|alice|2026-12-01 11:00|60|Standup|---"
+}
+
+# Per-viewer projection: details, a busy block, or nothing, as each owner
+# granted; free/busy merges overlapping blocks.
+granted : Model
+granted = run(init(0), [
+    "add ev1 2026-12-01 09:00 60 Dentist",
+    "add ev2 2026-12-01 09:30 90 Planning",
+    "add ev3 2026-12-03 14:00 30 One to one",
+    "grant bob freebusy",
+    "grant dave details",
+])
+
+expect {
+    dave = List.map(window_view({ ..granted, viewer: "dave" }, "dave"), seen_line)
+    bob = List.map(window_view(granted, "bob"), seen_line)
+    eve = window_view(granted, "eve")
+    fb = run(granted, ["freebusy bob"])
+    dave == ["2026-12-01 Tue 09:00-10:00 Dentist [ev1] owner=alice", "2026-12-01 Tue 09:30-11:00 Planning [ev2] owner=alice", "2026-12-03 Thu 14:00-14:30 One to one [ev3] owner=alice"]
+    and bob == ["2026-12-01 Tue 09:00-10:00 busy (alice)", "2026-12-01 Tue 09:30-11:00 busy (alice)", "2026-12-03 Thu 14:00-14:30 busy (alice)"]
+    and List.is_empty(eve)
+    and fb.last_msg == "FREEBUSY viewer=bob intervals=2"
+    and Str.contains(freebusy_ics(fb, "bob"), "FREEBUSY:20261201T090000Z/20261201T110000Z\r\nFREEBUSY:20261203T140000Z/20261203T143000Z\r\nEND:VFREEBUSY")
+    and Str.contains(freebusy_ics(fb, "eve"), "DTEND:20261208T000000Z\r\nEND:VFREEBUSY")
+}
+
+# Two owners on one shared log: each viewer sees what each owner granted.
+expect {
+    m = run(granted, [
+        "as bob",
+        "add b1 2026-12-02 08:00 30 Gym",
+        "grant alice details",
+        "syncall",
+        "viewer alice",
+    ])
+    m.last_msg == "VIEWER alice visible=4"
+    and List.map(window_view(m, "dave"), |s| s.entry.uid) == ["ev1", "ev2", "ev3"]
+    and List.map(window_view(m, "bob"), |s| "${s.entry.uid}:${U64.to_str(s.level)}") == ["ev1:1", "ev2:1", "b1:3", "ev3:1"]
+}
+
+# Deletes hide an event everywhere; errors are named.
+expect {
+    m = run(granted, ["delete ev2", "freebusy bob"])
+    m.last_msg == "FREEBUSY viewer=bob intervals=2"
+    and Str.contains(freebusy_ics(m, "bob"), "FREEBUSY:20261201T090000Z/20261201T100000Z")
+    and update(m, 1, "move ev2 2026-12-01 09:00 30").last_msg == "ERROR: deleted_event ev2"
+    and update(m, 1, "move ev9 2026-12-01 09:00 30").last_msg == "ERROR: unknown_event ev9"
+    and update(m, 1, "add ev1 2026-12-01 09:00 30 Again").last_msg == "ERROR: uid_taken ev1"
+    and update(m, 1, "add x#1 2026-12-01 09:00 30 Bad").last_msg == "ERROR: invalid_uid"
+    and update(m, 1, "add ev7 2026-02-30 09:00 30 Bad").last_msg == "ERROR: invalid_date"
+    and update(m, 1, "grant alice edit").last_msg == "ERROR: self_grant"
+    and update(m, 1, "grant bob admin").last_msg == "ERROR: invalid_level"
+    and update(m, 1, "as Bob").last_msg == "ERROR: invalid_name"
+    and update(m, 1, "sync alice zed").last_msg == "ERROR: unknown_replica zed"
+}
+
+# Range moves the window and the free/busy period with it.
+expect {
+    m = run(granted, ["range 2026-12-03 1", "freebusy bob"])
+    run(granted, ["range 2026-12-03 1"]).last_msg == "RANGE 2026-12-03 days=1 visible=1"
+    and Str.contains(freebusy_ics(m, "bob"), "FREEBUSY:20261203T140000Z/20261203T143000Z\r\nEND:VFREEBUSY")
+    and update(granted, 1, "range 2026-12-03 0").last_msg == "ERROR: invalid_days"
+}
+
+# Views: semantic JSON, records, and stdio without escapes.
+expect {
+    v = view(granted)
+    r = records(granted)
+    s = stdio_view(run(granted, ["freebusy bob"]))
+    Str.contains(v, "\"kind\":\"semantic\"")
+    and Str.contains(r, "\"app_id\":\"cal-shared\"")
+    and Str.contains(r, "\"ops\":5")
+    and Str.contains(s, "BEGIN:VFREEBUSY")
+    and Str.contains(s, "busy (alice)")
+    and !Line.has_escape(s)
+    and wants(granted) == "{}"
+}
+
+# Snapshot and restore round-trip every replica; a malformed snapshot
+# restores a fresh calendar.
+expect {
+    m = run(concurrent, ["sync alice bob", "as carol"])
+    s1 = snapshot(m)
+    back = restore(s1)
+    snapshot(back) == s1
+    and records(back) == records(m)
+    and replica_digest(back, "bob") == replica_digest(m, "bob")
+    and snapshot(restore("not json")) == snapshot(init(0))
+    and update(back, 1, "as bob").last_msg == "AS bob ops=4"
+}

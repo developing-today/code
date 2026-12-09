@@ -83,6 +83,12 @@ impl WorldCommand {
             Self::AuthorizeGovernance { .. } => "AuthorizeGovernance",
             Self::Expel { .. } => "Expel",
             Self::Admit { .. } => "Admit",
+            Self::SetWorldLock { .. } => "SetWorldLock",
+            Self::ClearWorldLock { .. } => "ClearWorldLock",
+            Self::WorldLocks { .. } => "WorldLocks",
+            Self::TestWorldLock { .. } => "TestWorldLock",
+            Self::AddTag { .. } => "AddTag",
+            Self::RemoveTag { .. } => "RemoveTag",
             Self::AuthorizeLifecycle { .. } => "AuthorizeLifecycle",
             Self::IsolationInfo { .. } => "IsolationInfo",
             Self::SetCrossWorldWrite { .. } => "SetCrossWorldWrite",
@@ -557,6 +563,50 @@ pub(crate) enum WorldCommand {
     Admit {
         authority: Authority,
         subject: String,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// A holder of the `EDIT_LOCKS` power: set the world lock for a verb
+    /// (#21488). Replies with the lock's new version.
+    SetWorldLock {
+        authority: Authority,
+        verb: id_caps::admission_lock::Verb,
+        lock: id_caps::admission_lock::LockExpr,
+        reply: oneshot::Sender<Result<u64>>,
+    },
+    /// A holder of the `EDIT_LOCKS` power: clear the world lock for a verb
+    /// (#21488).
+    ClearWorldLock {
+        authority: Authority,
+        verb: id_caps::admission_lock::Verb,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// A holder of the `SEE_LOCKS` power: read the world's locks (#21488).
+    WorldLocks {
+        authority: Authority,
+        reply: oneshot::Sender<Result<Vec<WorldLockInfo>>>,
+    },
+    /// A holder of the `SEE_LOCKS` power: dry-run the world lock for a
+    /// verb against an account (#21488 slice 4b).
+    TestWorldLock {
+        authority: Authority,
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        scopes: Option<WorldScopes>,
+        reply: oneshot::Sender<Result<LockTest>>,
+    },
+    /// A holder of the `TAG` power (`MUTE` for the muted tag): put a tag on
+    /// an account (#21488).
+    AddTag {
+        authority: Authority,
+        subject: String,
+        tag: String,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// The same power as adding it: take a tag off an account (#21488).
+    RemoveTag {
+        authority: Authority,
+        subject: String,
+        tag: String,
         reply: oneshot::Sender<Result<bool>>,
     },
     /// Admin or moderator: change the world's isolation.

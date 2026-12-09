@@ -67,6 +67,23 @@ pub struct JournalStore {
     broken: bool,
     /// Bytes a torn last line held when the store was opened.
     recovered: u64,
+    /// Bytes known to be on disk: written and synced.
+    synced_len: u64,
+    /// Positions known to be on disk, counted from the first.
+    synced_count: usize,
+    /// Bumped by every roll-back, so a writer can tell its position was
+    /// undone even if a later write took the same number.
+    generation: u64,
+}
+
+/// What a [`JournalStore`] had written when a group sync started. Pass
+/// it back to [`JournalStore::mark_synced`] or
+/// [`JournalStore::roll_back_unsynced`] once the sync ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WrittenMark {
+    len: u64,
+    count: usize,
+    generation: u64,
 }
 
 impl JournalStore {
@@ -101,6 +118,9 @@ impl JournalStore {
             batches: Vec::new(),
             broken: false,
             recovered: 0,
+            synced_len: u64::try_from(line.len()).unwrap_or(u64::MAX),
+            synced_count: 0,
+            generation: 0,
         })
     }
 
@@ -172,6 +192,7 @@ impl JournalStore {
             file.set_len(len).map_err(io_error)?;
             file.sync_all().map_err(io_error)?;
         }
+        let synced_count = batches.len();
         Ok(Self {
             path: path.to_owned(),
             file,
@@ -179,6 +200,9 @@ impl JournalStore {
             batches,
             broken: false,
             recovered,
+            synced_len: len,
+            synced_count,
+            generation: 0,
         })
     }
 
@@ -229,6 +253,32 @@ impl JournalStore {
     /// The write or sync failed. The file is cut back to the last whole
     /// position; if even that fails, the store refuses further appends.
     pub fn append(&mut self, deltas: Vec<JournalDelta>) -> Result<u64, StoreError> {
+        let position = self.write(deltas)?;
+        let mark = self.written_mark();
+        match self.file.sync_data() {
+            Ok(()) => {
+                self.mark_synced(mark);
+                Ok(position)
+            }
+            Err(source) => {
+                self.roll_back_unsynced(mark);
+                Err(StoreError::Io {
+                    path: self.path.clone(),
+                    source,
+                })
+            }
+        }
+    }
+
+    /// Journal `deltas` as the next position without syncing it: the
+    /// first half of a group commit (#21542). The position is readable
+    /// through [`Self::batches`] at once, but is not durable, and not in
+    /// [`Self::durable_batches`], until a sync covers it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::append`], for the write alone.
+    pub fn write(&mut self, deltas: Vec<JournalDelta>) -> Result<u64, StoreError> {
         if self.broken {
             return Err(StoreError::Broken(self.path.clone()));
         }
@@ -247,11 +297,7 @@ impl JournalStore {
         let mut line =
             serde_json::to_string(&batch).map_err(|error| io_error(io::Error::other(error)))?;
         line.push('\n');
-        let written = self
-            .file
-            .write_all(line.as_bytes())
-            .and_then(|()| self.file.sync_data());
-        if let Err(source) = written {
+        if let Err(source) = self.file.write_all(line.as_bytes()) {
             let undone = self
                 .file
                 .set_len(self.len)
@@ -265,6 +311,79 @@ impl JournalStore {
         self.len += u64::try_from(line.len()).unwrap_or(u64::MAX);
         self.batches.push(batch);
         Ok(position)
+    }
+
+    /// Everything written so far, to hand to a sync.
+    #[must_use]
+    pub const fn written_mark(&self) -> WrittenMark {
+        WrittenMark {
+            len: self.len,
+            count: self.batches.len(),
+            generation: self.generation,
+        }
+    }
+
+    /// Bumped by every roll-back of unsynced positions.
+    #[must_use]
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The last position known to be on disk.
+    #[must_use]
+    pub fn durable_head(&self) -> Option<u64> {
+        self.durable_batches().last().map(|batch| batch.position)
+    }
+
+    /// Every position known to be on disk, in order.
+    #[must_use]
+    pub fn durable_batches(&self) -> &[PositionBatch] {
+        self.batches
+            .get(..self.synced_count)
+            .unwrap_or(self.batches.as_slice())
+    }
+
+    /// A second handle on the journal file, so a group sync can run
+    /// without holding whatever guards the store.
+    ///
+    /// # Errors
+    ///
+    /// The handle could not be duplicated.
+    pub fn sync_handle(&self) -> Result<File, StoreError> {
+        self.file.try_clone().map_err(|source| StoreError::Io {
+            path: self.path.clone(),
+            source,
+        })
+    }
+
+    /// Record that a sync started at `mark` succeeded. A mark from before
+    /// a roll-back changes nothing.
+    pub fn mark_synced(&mut self, mark: WrittenMark) {
+        if mark.generation == self.generation {
+            self.synced_len = self.synced_len.max(mark.len);
+            self.synced_count = self.synced_count.max(mark.count);
+        }
+    }
+
+    /// A sync started at `mark` failed: cut the journal back to the last
+    /// position known to be on disk and forget every position after it.
+    /// If the file cannot be cut back, the store refuses further writes.
+    /// A mark from before an earlier roll-back changes nothing.
+    pub fn roll_back_unsynced(&mut self, mark: WrittenMark) {
+        if mark.generation != self.generation {
+            return;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        let undone = self
+            .file
+            .set_len(self.synced_len)
+            .and_then(|()| self.file.seek(SeekFrom::End(0)).map(drop))
+            .and_then(|()| self.file.sync_all());
+        if undone.is_err() {
+            self.broken = true;
+        }
+        self.len = self.synced_len;
+        self.batches.truncate(self.synced_count);
     }
 
     /// Sync and close the journal.
@@ -348,6 +467,46 @@ mod tests {
             id: id.to_owned(),
             values: vec![("position".to_owned(), serde_json::json!([x, 0.0]))],
         }
+    }
+
+    #[test]
+    fn written_positions_become_durable_only_when_marked_synced() {
+        let path = temp_path("group");
+        let mut store = JournalStore::create(&path).unwrap();
+        store.append(vec![upsert("a", 0.0)]).unwrap();
+        assert_eq!(store.write(vec![upsert("a", 1.0)]).unwrap(), 2);
+        assert_eq!(store.head(), Some(2));
+        assert_eq!(store.durable_head(), Some(1));
+        let mark = store.written_mark();
+        store.sync_handle().unwrap().sync_data().unwrap();
+        store.mark_synced(mark);
+        assert_eq!(store.durable_head(), Some(2));
+        store.close().unwrap();
+        assert_eq!(JournalStore::open(&path).unwrap().head(), Some(2));
+    }
+
+    #[test]
+    fn a_failed_group_sync_rolls_back_to_the_last_durable_position() {
+        let path = temp_path("rollback");
+        let mut store = JournalStore::create(&path).unwrap();
+        store.append(vec![upsert("a", 0.0)]).unwrap();
+        store.write(vec![upsert("a", 1.0)]).unwrap();
+        store.write(vec![upsert("a", 2.0)]).unwrap();
+        let mark = store.written_mark();
+        store.roll_back_unsynced(mark);
+        assert_eq!(store.head(), Some(1));
+        assert_eq!(store.generation(), 1);
+        // A stale mark from before the roll-back changes nothing.
+        store.mark_synced(mark);
+        assert_eq!(store.durable_head(), Some(1));
+        store.roll_back_unsynced(mark);
+        assert_eq!(store.generation(), 1);
+        // The next position takes the undone number.
+        assert_eq!(store.append(vec![upsert("a", 3.0)]).unwrap(), 2);
+        store.close().unwrap();
+        let reopened = JournalStore::open(&path).unwrap();
+        assert_eq!(reopened.head(), Some(2));
+        assert_eq!(reopened.recovered_bytes(), 0);
     }
 
     #[test]

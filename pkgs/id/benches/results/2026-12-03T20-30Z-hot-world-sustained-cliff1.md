@@ -90,23 +90,28 @@ against it.
 - **No cliff from 64 to 256 members, or beyond.** Median fan-out grows
   roughly linearly with member count, about 0.14 µs per member per
   input (42 µs at 256, 137 µs at 1,024, 577 µs at 4,096 at
-  1,000 inputs/s). Every case attained its full rate with identical
-  member streams.
+  1,000 inputs/s). Every case completed its requested input count
+  with identical member streams.
 - **The journal sets the tail, not the member count.** With the
   batched journal, fan-out p99 sits near 0.4 to 0.6 ms at every
   member count up to 1,024, against 0.03 to 0.16 ms unjournaled. The
   async mode removes that tail (p99 53 µs at 256 members and
   1,000/s), and the sync mode moves the median to about 0.4 to
   0.7 ms because every input waits for its own sync.
-- **Append throughput keeps up with the offered stream.** At
-  1,000 inputs/s the world appended about 966 entries/s in every
-  mode and at every member count, with no backlog.
+- **Append throughput falls slightly short of the offered rate.** At
+  1,000 inputs/s the world appended about 966 to 968 entries/s in
+  every mode and at every member count, so 10,000 inputs took about
+  10.6 s instead of 10 s. The pacer schedules each input from the
+  previous acknowledgement, so a late acknowledgement delays the rest
+  of the stream rather than building a backlog.
 - **Lower rates show higher medians.** At 20 inputs/s the median is
   2 to 4 times the 1,000/s median at every size, consistent with
   idle wake-up cost between widely spaced inputs, not with load.
 - **The wall is policy.** The one refusal came from the default
-  256-participant limit, which the sender rotation counts against;
-  the cost curve behind it shows no reason for the limit sits at 256.
+  256-participant limit, which the sender rotation counts against.
+  The 275-sender case was refused before it measured anything, and
+  the 4,096-member cases measure receivers, not active capabilities,
+  so this sweep says nothing about the cost above the limit.
 
 ## Qualification
 

@@ -38,15 +38,27 @@
 //! promotion question is likewise decided (lane 2312-LN, PR #20651):
 //! a replica is never promoted — recovery after host loss is a new
 //! writer restore. What #20628 still owns after these decisions:
-//! hosted-side placement of replicas, and surfacing a replica's
-//! [`ReplicaCursor`] to members as the staleness contract (the
-//! cursor a replica stands at is exact: a replica restored from a
-//! verified journal prefix stands at that prefix and nothing past
-//! it).
+//! hosted-side placement of replicas. The staleness contract is
+//! surfaced (lane 4, 2026-12-09): every snapshot a replica serves
+//! carries [`ReplicaFreshness`], so a member learns it is reading a
+//! replica from its join answer, not from a refused mutation.
+//!
+//! ## Staleness contract (#20628)
+//!
+//! A replica advertises exactly one freshness fact: the last world
+//! sequence it verified. That figure is exact, never an estimate. A
+//! replica restored from a verified journal prefix stands at that prefix
+//! and nothing past it until it is reopened at a newer cursor, because
+//! every local mutation is refused. What a replica cannot know is how
+//! far the writer has moved since, so it claims nothing about lag: a
+//! member that needs the live head reconnects to the writer. A writer's
+//! snapshot carries no freshness field at all (`replica` is omitted from
+//! the wire), so the field's presence alone says "served by a replica".
 
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
+use serde::Serialize;
 
 use super::{
     JournalEntry, MAX_JOURNAL_VERSION, RestoredProgram, WorldCore, WorldEvent, WorldHandle,
@@ -71,6 +83,15 @@ pub struct ReplicaRestore {
     pub presence: std::collections::BTreeMap<u64, u64>,
     /// Where the verified journal stands.
     pub cursor: ReplicaCursor,
+}
+
+/// The staleness contract a replica advertises on every snapshot it
+/// serves (#20628). See the module docs: the sequence is exact, and the
+/// replica claims nothing about how far the writer has moved since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReplicaFreshness {
+    /// The last world sequence this replica verified and serves from.
+    pub verified_through_sequence: u64,
 }
 
 /// Recomputed position of a verified replica journal.
@@ -383,6 +404,17 @@ mod tests {
                 "Bo spectator",
             )
             .unwrap();
+        // Staleness contract (#20628): a writer's snapshot carries no
+        // freshness field, not even an empty one.
+        let writer_snapshot = source.snapshot(&owner_token).unwrap();
+        assert_eq!(writer_snapshot.replica, None);
+        assert!(
+            !serde_json::to_value(&writer_snapshot)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("replica")
+        );
         let source_directory = source.directory().clone();
         let entries = vec![
             JournalEntry::Created {
@@ -432,6 +464,18 @@ mod tests {
 
         let snapshot = replica.snapshot(spectator_token.clone()).await.unwrap();
         assert_eq!(snapshot.current_sequence, 0);
+        // Staleness contract (#20628): the member learns from its join
+        // answer that a replica serves it, and exactly how far it verified.
+        assert_eq!(
+            snapshot.replica,
+            Some(ReplicaFreshness {
+                verified_through_sequence: cursor.sequence,
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap()["replica"],
+            serde_json::json!({ "verified_through_sequence": 0 })
+        );
         assert_eq!(snapshot.events, [] as [WorldEvent; 0]);
         assert!(
             replica

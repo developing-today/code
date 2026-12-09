@@ -121,6 +121,28 @@ def main(argv):
             "registry missing path", ["list", "--registry"], 2, err_has="needs a path"
         )
         check("registry= empty", ["--registry=", "list"], 2, err_has="needs a path")
+        # #20769: a recognised option token is a missing value, never the
+        # value. Consuming `--dry-run` here used to store it in
+        # --state-dir and silently disable the rollback's dry-run guard.
+        check(
+            "state-dir eats dry-run",
+            ["--registry", a, "--state-dir", "--dry-run", "svc-a", "rollback"],
+            2,
+            err_has="got option '--dry-run'",
+        )
+        check(
+            "state-dir eats registry",
+            ["--registry", a, "--state-dir", "--registry", b, "list"],
+            2,
+            err_has="got option '--registry'",
+        )
+        # Same class in the release parser: --version must not eat --commit.
+        check(
+            "version eats commit",
+            ["--registry", a, "release", "svc-a", "--version", "--commit", "abc"],
+            2,
+            err_has="got option '--commit'",
+        )
     print("deploy argv checks: ok")
     return 0
 
