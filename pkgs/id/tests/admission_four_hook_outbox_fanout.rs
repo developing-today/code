@@ -107,16 +107,16 @@ impl OutboxHook for CntOut {
 fn four_hook_outbox_fanout_delivers_all_hooks_once() {
     let counts: Vec<_> = (0..4).map(|_| Arc::new(AtomicUsize::new(0))).collect();
     let mut p = AdmissionPipeline::new(
-        gate(),
-        Arc::new(AllowReauth),
+        gate_alice(),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
     for (i, c) in counts.iter().enumerate() {
-        p.add_outbox_hook(Arc::new(CntOut(HookId::new(&format!("h{i}")).unwrap(), c.clone())));
+        p.register_outbox(Arc::new(CntOut(HookId::new(&format!("h{i}")).unwrap(), c.clone())));
     }
-    let env = carrier("alice", 11, TENANT_A, b"fan4".to_vec());
-    let _ = p.admit(op("st-fan4-1"), &env, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
+    let env = signed_env("alice", &key(11), TENANT_A, b"fan4".to_vec());
+    let _ = p.run(op("st-fan4-1"), &env, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
     for c in &counts {
         assert_eq!(c.load(Ordering::SeqCst), 1);
     }
