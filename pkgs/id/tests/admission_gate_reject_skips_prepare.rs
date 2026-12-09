@@ -98,9 +98,9 @@ struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "cnt" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
-        Ok(PrepareDecision::Accept { annotations: Vec::new(), follow_ups: Vec::new() })
+        PrepareDecision::Proceed
     }
 }
 
@@ -110,7 +110,7 @@ fn gate_refusal_short_circuits_before_prepare_and_commit() {
     let cc = Arc::new(AtomicUsize::new(0));
     let mut p = AdmissionPipeline::new(
         gate_alice(),
-        AllowReauth::new(1),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
