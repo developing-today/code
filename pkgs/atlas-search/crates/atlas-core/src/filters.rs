@@ -30,19 +30,19 @@ pub const CANONICAL_SENS_ORDER: [&str; 4] = ["public", "internal", "private", "s
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Sensitivity {
-    Shareable,
-    Personal,
-    LocalOnly,
-    SecretBearing,
+    Public,
+    Internal,
+    Private,
+    Sensitive,
 }
 
 impl Sensitivity {
     pub fn from_name(name: &str) -> Option<Sensitivity> {
         match name {
-            "shareable" => Some(Sensitivity::Shareable),
-            "personal" => Some(Sensitivity::Personal),
-            "local-only" => Some(Sensitivity::LocalOnly),
-            "secret-bearing" => Some(Sensitivity::SecretBearing),
+            "shareable" => Some(Sensitivity::Public),
+            "personal" => Some(Sensitivity::Internal),
+            "local-only" => Some(Sensitivity::Private),
+            "secret-bearing" => Some(Sensitivity::Sensitive),
             _ => None,
         }
     }
@@ -55,10 +55,10 @@ impl Sensitivity {
     /// `internal`, which must never read as a ceiling rung.
     pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
         Sensitivity::from_name(name).or(match name {
-            "public" => Some(Sensitivity::Shareable),
-            "internal" => Some(Sensitivity::Personal),
-            "private" => Some(Sensitivity::LocalOnly),
-            "sensitive" => Some(Sensitivity::SecretBearing),
+            "public" => Some(Sensitivity::Public),
+            "internal" => Some(Sensitivity::Internal),
+            "private" => Some(Sensitivity::Private),
+            "sensitive" => Some(Sensitivity::Sensitive),
             _ => None,
         })
     }
@@ -106,7 +106,7 @@ impl Sensitivity {
 impl Default for Sensitivity {
     /// The production default ceiling.
     fn default() -> Self {
-        Sensitivity::Personal
+        Sensitivity::Internal
     }
 }
 
@@ -674,13 +674,29 @@ mod tests {
 
     #[test]
     fn ceiling_prefixes() {
-        assert_eq!(Sensitivity::Shareable.allowed(), vec!["shareable"]);
+        assert_eq!(Sensitivity::Public.allowed(), vec!["shareable"]);
         assert_eq!(
-            Sensitivity::Personal.allowed(),
+            Sensitivity::Internal.allowed(),
             vec!["shareable", "personal"]
         );
-        assert_eq!(Sensitivity::SecretBearing.allowed(), SENS_ORDER.to_vec());
+        assert_eq!(Sensitivity::Sensitive.allowed(), SENS_ORDER.to_vec());
         assert!(Sensitivity::from_name("bogus").is_none());
+    }
+
+    #[test]
+    fn sensitivity_debug_names_match_the_canonical_ladder() {
+        // Oracle: a golden map of Rust Debug output to the public
+        // identifier names. Separate parser and serde tests pin the
+        // persisted and wire spellings.
+        let expected = [
+            (Sensitivity::Public, "Public"),
+            (Sensitivity::Internal, "Internal"),
+            (Sensitivity::Private, "Private"),
+            (Sensitivity::Sensitive, "Sensitive"),
+        ];
+        for (sensitivity, expected) in expected {
+            assert_eq!(format!("{sensitivity:?}"), expected);
+        }
     }
 
     #[test]
@@ -726,10 +742,10 @@ mod tests {
             ],
         ];
         for (rung, expected) in [
-            Sensitivity::Shareable,
-            Sensitivity::Personal,
-            Sensitivity::LocalOnly,
-            Sensitivity::SecretBearing,
+            Sensitivity::Public,
+            Sensitivity::Internal,
+            Sensitivity::Private,
+            Sensitivity::Sensitive,
         ]
         .into_iter()
         .zip(expected)
@@ -754,7 +770,7 @@ mod tests {
         // published labels. Its internal legacy name is unchanged.
         let filters =
             Filters::new(vec![], vec![], vec![], vec![], "internal", None, None).expect("filters");
-        assert_eq!(filters.max_sensitivity, Sensitivity::Personal);
+        assert_eq!(filters.max_sensitivity, Sensitivity::Internal);
         assert_eq!(
             filters.max_sensitivity.allowed(),
             vec!["shareable", "personal"]
