@@ -99,7 +99,11 @@ function insertBinding(db: DatabaseSync, bindingId: string, accountId: string, i
 }
 
 function bindingRows(db: DatabaseSync) {
-  return db.prepare("SELECT binding_id, account_id, iroh_id, status, superseded_by FROM binding ORDER BY binding_id").all();
+  // node:sqlite rows have a null prototype; copy them into plain objects.
+  return db
+    .prepare("SELECT binding_id, account_id, iroh_id, status, superseded_by FROM binding ORDER BY binding_id")
+    .all()
+    .map((row) => ({ ...row }));
 }
 
 async function signedRecord(
