@@ -121,7 +121,7 @@ fn file_outbox_journal_three_hook_all_fail_recovers_after_restart() {
         let fail = Arc::new(AtomicBool::new(true));
         let mut p = AdmissionPipeline::new(
             gate_alice(),
-            AllowReauth::new(1),
+            FlexReauth::new(1),
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
@@ -137,14 +137,14 @@ fn file_outbox_journal_three_hook_all_fail_recovers_after_restart() {
     let ok = Arc::new(AtomicBool::new(false));
     let mut p = AdmissionPipeline::new(
         gate_alice(),
-        AllowReauth::new(1),
+        FlexReauth::new(1),
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
     for i in 0..3 {
         p.register_outbox(Arc::new(FlakyOut(HookId::new(format!("h{i}")).unwrap(), ok.clone(), counts[i].clone())));
     }
-    assert!(p.retry_outbox(&op("st-afr-1")).unwrap().is_empty());
+    assert!(p.retry_outbox().unwrap().is_empty());
     for c in counts {
         assert_eq!(c.load(Ordering::SeqCst), 1);
     }
