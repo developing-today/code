@@ -180,7 +180,7 @@ fn read_staged_chunks(db_path: &Path, unit_id: &str) -> Result<Vec<StagedChunk>>
                     observed_at: r.get(2)?,
                     text: r.get(3)?,
                     content_hash: r.get(4)?,
-                    effective_sensitivity: Sensitivity::SecretBearing,
+                    effective_sensitivity: Sensitivity::Sensitive,
                     span_start: 0,
                 },
                 r.get::<_, i64>(5)?,
@@ -202,10 +202,10 @@ fn read_staged_chunks(db_path: &Path, unit_id: &str) -> Result<Vec<StagedChunk>>
             Some(Some(records)) => records
                 .get(idx as usize)
                 .map(|record| record.sensitivity)
-                .unwrap_or(Sensitivity::SecretBearing),
+                .unwrap_or(Sensitivity::Sensitive),
             // Legacy item (or item not seen above): no classification,
             // so promotion fails closed regardless of the item's tier.
-            _ => Sensitivity::SecretBearing,
+            _ => Sensitivity::Sensitive,
         };
         out.push(chunk);
     }
