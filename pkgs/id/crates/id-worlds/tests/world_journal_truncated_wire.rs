@@ -53,9 +53,10 @@ fn op(id: &str) -> OperationId {
 }
 
 fn sample_entry(seq: u64) -> JournalEntry {
-    JournalEntry::Put {
-        key: format!("world/entity/{seq}"),
-        value: format!("state-{seq}").into_bytes(),
+    JournalEntry::Revoked {
+        participant_id: seq,
+        by: None,
+        revoked_at: None,
     }
 }
 
@@ -97,17 +98,21 @@ impl Reauthorizer for AllowReauth {
 #[test]
 fn world_journal_refuses_truncated_wire_envelopes_before_append() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut journal = FileJournal::open(tmp.path().join("world.journal")).unwrap();
+    let jpath = tmp.path().join("world.journal");
+    let (mut journal, initial) = FileJournal::open(&jpath, "world-trunc").unwrap();
+    let initial_len = initial.len();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
     let original = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(7)));
-    let wire = original.encode().unwrap();
+    let wire = original.canonical_bytes().unwrap();
 
     for cut in [0, 1, wire.len() / 3, wire.len() - 1] {
         let accepted = Envelope::decode(&wire[..cut])
             .ok()
-            .and_then(|e| admission.admit_entry(op(&format!("wj-trunc-{cut}")), &e, &ctx("alice", TENANT_A), &mut journal).ok())
+            .and_then(|e| admission.admit_append(&mut journal, op(&format!("wj-trunc-{cut}")), &e, &ctx("alice", TENANT_A)).ok())
             .is_some();
         assert!(!accepted, "truncated wire length {cut} must not be admitted");
     }
-    assert!(journal.read_all().unwrap().is_empty());
+    drop(journal);
+    let (_reopened, entries) = FileJournal::open(&jpath, "world-trunc").unwrap();
+    assert_eq!(entries.len(), initial_len);
 }
