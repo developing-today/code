@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "2c7020e6b733ce7d566bacffac288c343587cdaa",
+    "filename": "script/check-proto-reads.allowlist.txt",
+    "status": "modified",
+    "additions": 1,
+    "deletions": 0,
+    "changes": 1,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/518e0a7053351609593032cdb3805c9421724fd9/script%2Fcheck-proto-reads.allowlist.txt",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/518e0a7053351609593032cdb3805c9421724fd9/script%2Fcheck-proto-reads.allowlist.txt",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/script%2Fcheck-proto-reads.allowlist.txt?ref=518e0a7053351609593032cdb3805c9421724fd9",
+    "patch": "@@ -34,6 +34,7 @@ packages/core/src/model-route.ts :: const total = candidateIndexes.reduce((sum,\n packages/core/src/model-route.ts :: const trace = tracedWeightOf(definition.targets[child.leaf], node.weights[position] ?? 1, now, { :: safe: numeric index into a weight array\n packages/core/src/model-route.ts :: draw -= weights[index] ?? 1 :: safe: numeric index into a weight array\n packages/core/src/model-route.ts :: node.selection === \"round-robin\" ? (tiers?.[position]?.weight ?? 1) : (effective[position] ?? 1), :: safe: numeric index into a weight array (round-robin ternary form since #1277)\n+packages/core/src/model-route.ts :: const until = now + Math.min(INFRA_LADDER_MS[Math.min(failures - 1, INFRA_LADDER_MS.length - 1)]!, INFRA_CAP_MS) :: safe: numeric index into the module-local const ladder array — failures is the in-module infra-hold counter, always an integer >= 1 in plantInfraHold, clamped to [0, length-1] by Math.min; a numeric index cannot name a prototype member (#1841)\n packages/core/src/plugin/command.ts :: (prompt.arguments ?? []).map((argument, index) => [argument.name, args[index] ?? \"\"]), :: safe: numeric index into an array\n packages/core/src/plugin/tool-input-repair.ts :: ? (tuple[index] ?? (Array.isArray(schema.prefixItems) ? schema.items : schema.additionalItems)) :: safe: numeric index into an array\n packages/core/src/ripgrep/binary.ts :: const config = PLATFORM[platformKey] :: safe: key is the internally composed `${process.arch}-${process.platform}` (#833)"
+  }
+]
