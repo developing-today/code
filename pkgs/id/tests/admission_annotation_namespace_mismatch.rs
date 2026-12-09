@@ -98,11 +98,10 @@ struct BadNsPrep(HookId);
 impl PrepareHook for BadNsPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "owned" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("foreign", "k", b"v".to_vec()).unwrap()],
-            follow_ups: Vec::new(),
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![
+            Annotation::new("foreign", "k", b"v".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -110,7 +109,7 @@ impl PrepareHook for BadNsPrep {
 fn prepare_hook_returning_foreign_namespace_annotation_is_rejected() {
     let mut pipeline = AdmissionPipeline::new(
         gate_alice(),
-        AllowReauth::new(1),
+        FlexReauth::new(1),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
