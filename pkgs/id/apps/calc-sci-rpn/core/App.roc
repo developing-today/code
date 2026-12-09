@@ -1001,7 +1001,7 @@ layout = |model, _w, _h| {
     stack_items = if List.is_empty(st.stack) {
         [Ui.item_text("(empty)")]
     } else {
-        List.map(List.reverse(st.stack), |v| Ui.item_text(fmt10(v)))
+        List.map(reverse_dec(st.stack, []), |v| Ui.item_text(fmt10(v)))
     }
     var_items = List.map(st.vars, |v| Ui.item_text("${v.name} = ${fmt10(v.value)}"))
     journal_items = List.map(List.take_last(model.journal, 8), |s| Ui.item_text("#${U64.to_str(s.id)} ${s.line}"))
@@ -1026,6 +1026,12 @@ layout = |model, _w, _h| {
             Ui.action("rpn", "rpn", "RPN mode"),
         ]),
     )
+}
+
+reverse_dec : List(Dec), List(Dec) -> List(Dec)
+reverse_dec = |rest, acc| match List.last(rest) {
+    Ok(v) => reverse_dec(List.drop_last(rest, 1), List.append(acc, v))
+    Err(_) => acc
 }
 
 stdio_view : Model -> Str
@@ -1243,5 +1249,6 @@ expect restore("{{bad").journal == []
 expect Str.contains(stdio_view(run(["3 4"])), "STACK 3 4")
 expect Str.contains(view(run(["3 4 hypot"])), "Scientific calculator")
 expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
+expect reverse_dec([1.0, 2.0, 3.0], []) == [3.0, 2.0, 1.0]
 expect !Line.has_escape(stdio_view(run(["3\u(001b)[31m"])))
 expect Str.contains(records(run(["3 4 hypot"])), "\"stack\":[\"5\"]")
