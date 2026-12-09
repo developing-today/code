@@ -14,7 +14,7 @@ import { costAnomalyCensusSeams } from "../src/cost-anomaly-activation.ts";
 import { CostAnomalyCensusStore, coversWindow } from "../src/cost-anomaly-census-store.ts";
 import type { CensusWindow } from "../src/cost-anomaly-census-producers.ts";
 import { loadCostAnomalyEvidence } from "../src/cost-anomaly-producer.ts";
-import type { RootSessionCensusEntry } from "../src/cost-anomaly-rollup-sources.ts";
+import type { ClosureCensusEntry, RootSessionCensusEntry } from "../src/cost-anomaly-rollup-sources.ts";
 import { ingestSpendRollupsOnce, type SpendIngestionConfig } from "../src/spend-ingestion.ts";
 import { SpendRollupStore } from "../src/spend-rollups.ts";
 
@@ -168,6 +168,46 @@ describe("census store (#4825)", () => {
     store.record(at("2026-11-30T00:00:00.000Z", "2026-12-07T00:00:00.000Z"), whole, [], []);
     store.record(at("2026-11-23T00:00:00.000Z", "2026-11-30T00:00:00.000Z"), whole, [], []);
     expect(store.size).toBe(2);
+  });
+
+  test("the store holds closure entries under the same non-downgrade rule", () => {
+    const closure = (closedChildren: number): ClosureCensusEntry => ({
+      scopeKind: "epic",
+      scopeId: EPIC,
+      ...week,
+      closedChildren,
+      coverage: whole,
+    });
+    const store = new CostAnomalyCensusStore();
+    expect(store.record(week, whole, [], [], [closure(3)])).toBe(true);
+    expect(store.closureEntries().map((e) => e.closedChildren)).toEqual([3]);
+    expect(store.record(week, narrow, [], [], [closure(0)])).toBe(false);
+    expect(store.closureEntries().map((e) => e.closedChildren)).toEqual([3]);
+  });
+
+  test("the seam certifies a complete-window closure count and stays null for an unseen window", async () => {
+    const closure: ClosureCensusEntry = {
+      scopeKind: "epic",
+      scopeId: EPIC,
+      ...week,
+      closedChildren: 3,
+      coverage: whole,
+    };
+    const store = new CostAnomalyCensusStore();
+    store.record(week, whole, [], [], [closure]);
+    const seams = costAnomalyCensusSeams(store);
+    const spend = {
+      scopeKind: "epic",
+      scopeId: EPIC,
+      ...week,
+      attributionVersion: 1,
+    } as unknown as Parameters<NonNullable<typeof seams.closedChildren>>[0];
+    const record = await seams.closedChildren!(spend);
+    expect(record).not.toBeNull();
+    expect(record!.count).toBe(3);
+    expect(record!.coverage).toBe("complete");
+    const empty = costAnomalyCensusSeams(new CostAnomalyCensusStore());
+    expect(await empty.closedChildren!(spend)).toBeNull();
   });
 });
 
