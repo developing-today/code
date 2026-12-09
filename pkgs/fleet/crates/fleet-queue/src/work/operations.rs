@@ -33,6 +33,9 @@ pub mod idempotency;
 /// Pure canonical item resolution and safe routing decisions (DSP-04).
 pub mod resolution;
 
+/// Directives, owner authority and reauthorization rules (DSP-08).
+pub mod directives;
+
 use std::collections::BTreeMap;
 
 /// An actor identity as proven by the verified provider context.
