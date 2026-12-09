@@ -44,12 +44,14 @@ No cliff appeared between 64 and 4,096 members: median fan-out
 grew linearly at about 0.14 µs per member per input. Under the
 default batched ack mode the journal sets the p99 tail (roughly
 0.4–0.6 ms at 256 members and 1,000 inputs/s), and append
-throughput kept pace with the offered load (about 966 appends/s).
+throughput fell slightly short of the offered load (about 966 to
+968 appends/s at 1,000 inputs/s).
 Low-rate medians run higher than high-rate ones, consistent with
-wake-up cost rather than load. The wall in this range is policy,
-not performance: senders count against the default 256-participant
-limit, so a 275-sender run is refused with "world participant
-limit reached". These are CI-class dispatch-runner numbers, not
+wake-up cost rather than load. The one wall seen in this range is
+policy: senders count against the default 256-participant limit,
+so a 275-sender run is refused with "world participant limit
+reached". The 4,096-member runs measure receivers, so they say
+nothing about active senders past that limit. These are CI-class dispatch-runner numbers, not
 the reference laptop: they establish the curve's shape, not
 latency commitments.
 
