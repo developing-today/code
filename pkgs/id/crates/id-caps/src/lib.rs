@@ -47,6 +47,7 @@ pub mod query_ceiling;
 pub mod role_config;
 pub mod shared_review;
 pub mod specialization;
+pub mod storage_needs;
 pub mod surface_host;
 pub mod task_delegation;
 pub mod used_caps;
