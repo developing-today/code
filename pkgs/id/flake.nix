@@ -25,7 +25,6 @@
       url = "github:nix-community/bun2nix";
       inputs = {
         flake-parts.follows = "flake-parts";
-        import-tree.follows = "import-tree";
         nixpkgs.follows = "nixpkgs";
         systems.follows = "systems";
       };

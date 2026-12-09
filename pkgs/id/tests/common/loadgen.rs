@@ -27,6 +27,14 @@
 //!   writer of record §4 is [`report_lines`] (step 2): one header
 //!   line carrying the #5894 harness fields, one summary line per
 //!   operation family, and one run-level line.
+//! - **Adversarial profiles are generator data too** (step 4). The
+//!   `garbage` and `churn` modifiers are seeded streams
+//!   ([`GarbageStream`], [`ChurnStream`]) over an
+//!   [`OpenLoopSchedule`]; the surface renders each
+//!   input in its own framing and reports [`OfferedLoadCounts`]. The
+//!   record §5 assertion vocabulary has [`healthy_within`] and
+//!   [`no_wedge`], which return a verdict for the scenario to assert
+//!   on.
 //!
 //! This module is `std`-only on purpose: integration tests reach it
 //! through `mod common;`, benches through a `#[path]` include, and
@@ -685,6 +693,489 @@ impl Profile {
     }
 }
 
+/// The `garbage` modifier's invalid inputs (record §3: "malformed
+/// frames, wrong-version handshakes, truncated messages"; #5892
+/// scenario row 2, "truncated/invalid encodings" and the
+/// `M_bytes + 1` case). The generator picks the case; the surface
+/// renders it in its own framing, so one schedule drives every
+/// surface. Wrong-version handshakes are a connect-time case and
+/// arrive with the churn modifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GarbageCase {
+    /// A valid frame cut short.
+    Truncated,
+    /// Bytes that do not parse as the surface's encoding at all.
+    NotEncoded,
+    /// Well-formed encoding naming an operation the protocol lacks.
+    UnknownOperation,
+    /// A valid frame padded to one byte over the surface's cap.
+    AboveCap,
+}
+
+impl GarbageCase {
+    pub const ALL: [Self; 4] = [
+        Self::Truncated,
+        Self::NotEncoded,
+        Self::UnknownOperation,
+        Self::AboveCap,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Truncated => "truncated",
+            Self::NotEncoded => "not_encoded",
+            Self::UnknownOperation => "unknown_operation",
+            Self::AboveCap => "above_cap",
+        }
+    }
+}
+
+/// One offered input of a `garbage` stream. Valid inputs include
+/// the two in-cap boundary sizes (#5892 row 2: `M_bytes - 1` and
+/// `M_bytes` "follow normal semantics").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfferedInput {
+    /// A valid operation at its natural size.
+    Valid,
+    /// A valid operation padded to exactly this many bytes.
+    ValidAtSize(usize),
+    Invalid(GarbageCase),
+}
+
+impl OfferedInput {
+    pub const fn is_valid(self) -> bool {
+        !matches!(self, Self::Invalid(_))
+    }
+}
+
+/// The deterministic input stream of the `garbage` modifier: a pure
+/// function of (seed, offer index), like the corpus. Every
+/// `invalid_every`-th offer is invalid (the catalogue's "1 in 10"),
+/// its case drawn from the seed; two fixed slots per
+/// `boundary_period` carry the in-cap boundary sizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GarbageStream {
+    pub seed: u64,
+    pub invalid_every: u64,
+    /// The surface's frame cap in bytes (`M_bytes`).
+    pub cap: usize,
+    /// Offers per boundary cycle: slot 0 is `cap - 1` bytes, the
+    /// middle slot is exactly `cap`.
+    pub boundary_period: u64,
+}
+
+impl GarbageStream {
+    pub fn input_at(&self, index: u64) -> OfferedInput {
+        if self.invalid_every > 0 && index % self.invalid_every == self.invalid_every - 1 {
+            let draw = SplitMix64::new(
+                self.seed ^ 0x6A4B_A6E0_0000_0000 ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            )
+            .next_u64();
+            let cases = GarbageCase::ALL;
+            let pick = usize::try_from(draw % u64::try_from(cases.len()).unwrap_or(1)).unwrap_or(0);
+            return OfferedInput::Invalid(cases[pick]);
+        }
+        if self.boundary_period > 1 {
+            let slot = index % self.boundary_period;
+            if slot == 0 {
+                return OfferedInput::ValidAtSize(self.cap.saturating_sub(1));
+            }
+            if slot == self.boundary_period / 2 {
+                return OfferedInput::ValidAtSize(self.cap);
+            }
+        }
+        OfferedInput::Valid
+    }
+}
+
+/// Pad a JSON text with trailing whitespace to exactly `len` bytes.
+/// JSON allows trailing whitespace, so the padded frame keeps its
+/// meaning: the size changes, the operation does not. Returns `None`
+/// when the frame is already longer than `len`.
+pub fn pad_json_to(frame: &str, len: usize) -> Option<String> {
+    let pad = len.checked_sub(frame.len())?;
+    let mut out = String::with_capacity(len);
+    out.push_str(frame);
+    out.extend(std::iter::repeat_n(' ', pad));
+    Some(out)
+}
+
+/// The `churn` modifier's session lifecycles (record §3: "connection
+/// open/close floods, short-lived sessions"; #5892 scenario row 1).
+/// Each offered attempt opens a fresh connection and ends it one of
+/// these ways; the surface maps them onto its own handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ChurnCase {
+    /// Complete the surface's join, then close cleanly.
+    JoinThenClose,
+    /// Open the transport, then close before joining.
+    OpenThenClose,
+    /// Complete the join, then drop the connection without a close.
+    JoinThenDrop,
+}
+
+impl ChurnCase {
+    pub const ALL: [Self; 3] = [Self::JoinThenClose, Self::OpenThenClose, Self::JoinThenDrop];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::JoinThenClose => "join_then_close",
+            Self::OpenThenClose => "open_then_close",
+            Self::JoinThenDrop => "join_then_drop",
+        }
+    }
+}
+
+/// The deterministic attempt stream of the `churn` modifier: a pure
+/// function of (seed, attempt index), like the corpus and the garbage
+/// stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChurnStream {
+    pub seed: u64,
+}
+
+impl ChurnStream {
+    pub fn case_at(self, index: u64) -> ChurnCase {
+        let draw = SplitMix64::new(
+            self.seed ^ 0xC4A2_0000_0000_0000 ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+        )
+        .next_u64();
+        let cases = ChurnCase::ALL;
+        let pick = usize::try_from(draw % u64::try_from(cases.len()).unwrap_or(1)).unwrap_or(0);
+        cases[pick]
+    }
+}
+
+/// An open-loop offered-load schedule (record §1; #5892: "submits at
+/// the configured rate without slowing down in response to
+/// rejects"). Offer `i` is due `i / rate` seconds after the phase
+/// starts, whatever happened to offer `i - 1`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OpenLoopSchedule {
+    pub rate_per_sec: f64,
+    pub duration: Duration,
+}
+
+impl OpenLoopSchedule {
+    /// Offers in the phase: every offer due strictly before its end.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn offers(&self) -> u64 {
+        if self.rate_per_sec <= 0.0 {
+            return 0;
+        }
+        // Offers are due at 0, 1/rate, …; one due exactly at the end
+        // belongs to the next phase, hence the ceiling. The product is
+        // a non-negative count bounded by the phase.
+        (self.duration.as_secs_f64() * self.rate_per_sec).ceil() as u64
+    }
+
+    pub fn due_at(&self, index: u64) -> Duration {
+        #[allow(clippy::cast_precision_loss)]
+        let offset = index as f64 / self.rate_per_sec;
+        Duration::from_secs_f64(offset)
+    }
+}
+
+/// A linearly ramped open-loop schedule (#5892 scenario row 7,
+/// legitimate surge: "ramp valid, representative operations from
+/// `C_rate/2` to `C_rate` over 30 s"). The offered rate climbs from
+/// `from_per_sec` at the start to `to_per_sec` at the end; offer `n`
+/// is due when the ramp's cumulative offers reach `n`, whatever
+/// happened to the offers before it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RampSchedule {
+    pub from_per_sec: f64,
+    pub to_per_sec: f64,
+    pub duration: Duration,
+}
+
+impl RampSchedule {
+    /// The rate's slope, in offers per second per second.
+    fn slope(&self) -> f64 {
+        let secs = self.duration.as_secs_f64();
+        if secs <= 0.0 {
+            return 0.0;
+        }
+        (self.to_per_sec - self.from_per_sec) / secs
+    }
+
+    /// Offers in the phase: every offer due strictly before its end,
+    /// the ramp's area rounded up as [`OpenLoopSchedule::offers`] does.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn offers(&self) -> u64 {
+        if self.from_per_sec < 0.0 || self.to_per_sec < 0.0 {
+            return 0;
+        }
+        let area = f64::midpoint(self.from_per_sec, self.to_per_sec) * self.duration.as_secs_f64();
+        if area <= 0.0 {
+            return 0;
+        }
+        area.ceil() as u64
+    }
+
+    /// When offer `index` is due: the root of
+    /// `from·t + slope·t²/2 = index`, in the form that stays exact
+    /// for a flat ramp (`slope` zero) and a ramp from zero.
+    pub fn due_at(&self, index: u64) -> Duration {
+        if index == 0 {
+            return Duration::ZERO;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let n = index as f64;
+        let from = self.from_per_sec;
+        let root = from.mul_add(from, 2.0 * self.slope() * n).max(0.0).sqrt();
+        let denominator = from + root;
+        if denominator <= 0.0 {
+            // An idle ramp offers nothing; no offer is ever due.
+            return self.duration;
+        }
+        Duration::from_secs_f64(2.0 * n / denominator)
+    }
+
+    /// The offered rate `at` into the phase, for reporting.
+    pub fn rate_at(&self, at: Duration) -> f64 {
+        let at = at.min(self.duration).as_secs_f64();
+        self.slope().mul_add(at, self.from_per_sec)
+    }
+}
+
+/// What an open-loop phase did with its offers (#5892: "records
+/// offered/admitted/rejected/completed counts"), split so a scenario
+/// can tell a correct refusal from a wrong answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OfferedLoadCounts {
+    pub offered: u64,
+    /// Valid inputs answered normally.
+    pub admitted: u64,
+    /// Invalid inputs refused at the boundary, as expected.
+    pub rejected: u64,
+    /// Valid inputs refused, or invalid inputs answered as if valid.
+    pub misjudged: u64,
+    /// Offers with no answer before the drain deadline.
+    pub unanswered: u64,
+    /// Refusals per input case, by the case's recorded name.
+    pub rejected_by_case: BTreeMap<&'static str, u64>,
+}
+
+impl OfferedLoadCounts {
+    pub fn summary_line(&self) -> String {
+        let mut line = format!(
+            "loadgen-offered offered={} admitted={} rejected={} misjudged={} unanswered={}",
+            self.offered, self.admitted, self.rejected, self.misjudged, self.unanswered,
+        );
+        for (case, count) in &self.rejected_by_case {
+            let _ = write!(line, " rejected_{case}={count}");
+        }
+        line
+    }
+}
+
+/// The record §5 `no_wedge` assertion: the server's queues drain to
+/// empty and stay empty for a probe interval. `depth` samples the
+/// queued work the surface can see; the result is how long the drain
+/// took.
+///
+/// # Errors
+///
+/// A message naming the depth when the queues never drained within
+/// `drain_within`, or refilled during the probe interval; a sampling
+/// failure is passed through as its message.
+pub fn no_wedge(
+    drain_within: Duration,
+    probe_interval: Duration,
+    sample_gap: Duration,
+    mut depth: impl FnMut() -> Result<u64, OpError>,
+) -> Result<Duration, String> {
+    let mut sample = || depth().map_err(|error| format!("sampling queue depth: {error:?}"));
+    let start = std::time::Instant::now();
+    let deadline = start + drain_within;
+    let drained = loop {
+        let queued = sample()?;
+        // A sample counts at the moment it returned: an empty answer
+        // that arrives after the window is a late drain, not a pass.
+        let at = start.elapsed();
+        if queued == 0 {
+            if at > drain_within {
+                return Err(format!(
+                    "queues drained only after {at:?}, past {drain_within:?}"
+                ));
+            }
+            break at;
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return Err(format!("queues still held {queued} after {drain_within:?}"));
+        }
+        // Spend the rest of the window, not past it.
+        std::thread::sleep(sample_gap.min(deadline - now));
+    };
+    let probe_end = std::time::Instant::now() + probe_interval;
+    let probe_start = std::time::Instant::now();
+    loop {
+        let now = std::time::Instant::now();
+        if now >= probe_end {
+            return Ok(drained);
+        }
+        // Every probe sample falls inside the interval, the last at
+        // its end.
+        std::thread::sleep(sample_gap.min(probe_end - now));
+        let queued = sample()?;
+        if queued != 0 {
+            return Err(format!(
+                "queues refilled to {queued} {:?} into the probe interval",
+                probe_start.elapsed()
+            ));
+        }
+    }
+}
+
+/// The record §5 `state_bounded(<bytes>)` assertion: once the attack's
+/// connections close, the server state the surface can measure has
+/// grown by at most `bound` bytes over `baseline`, the same measure
+/// taken before the attack. The result is the growth; state that
+/// shrank counts as none.
+///
+/// # Errors
+///
+/// A message naming the growth, the bound and both measures when the
+/// growth is over the bound.
+pub fn state_bounded(baseline: u64, settled: u64, bound: u64) -> Result<u64, String> {
+    let growth = settled.saturating_sub(baseline);
+    if growth > bound {
+        return Err(format!(
+            "state grew {growth} bytes ({baseline} -> {settled}), over the {bound}-byte bound"
+        ));
+    }
+    Ok(growth)
+}
+
+/// Completed honest operations over a measured window: the input to
+/// record §5 `honest_throughput_at_least`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Throughput {
+    pub ops: u64,
+    pub window: Duration,
+}
+
+impl Throughput {
+    /// Operations per second over the window; none for an empty window.
+    pub fn per_sec(self) -> f64 {
+        let secs = self.window.as_secs_f64();
+        if secs > 0.0 {
+            #[allow(clippy::cast_precision_loss)]
+            let ops = self.ops as f64;
+            ops / secs
+        } else {
+            0.0
+        }
+    }
+}
+
+/// The record §5 `honest_throughput_at_least(<fraction>)` assertion:
+/// during the attack the honest co-tenant sustains at least `fraction`
+/// of its solo rate. The result is the measured fraction.
+///
+/// # Errors
+///
+/// A message naming both rates when the solo run completed nothing
+/// (no rate to compare against) or the attack-phase rate is under the
+/// named fraction of it.
+pub fn honest_throughput_at_least(
+    solo: Throughput,
+    under_attack: Throughput,
+    fraction: f64,
+) -> Result<f64, String> {
+    let solo_rate = solo.per_sec();
+    if solo_rate <= 0.0 {
+        return Err(format!("the solo run completed nothing: {solo:?}"));
+    }
+    let kept = under_attack.per_sec() / solo_rate;
+    if kept < fraction {
+        return Err(format!(
+            "honest throughput fell to {kept:.3} of solo ({:.1}/s under attack vs {solo_rate:.1}/s solo), under {fraction}",
+            under_attack.per_sec()
+        ));
+    }
+    Ok(kept)
+}
+
+/// The record §5 `healthy_within(<duration>)` assertion: retry the
+/// honest probe until it succeeds or the window closes. Returns how
+/// long recovery took, or the last probe failure.
+///
+/// # Errors
+///
+/// The probe's last error when it never succeeded inside `window`.
+pub fn healthy_within(
+    window: Duration,
+    retry_gap: Duration,
+    mut probe: impl FnMut() -> Result<(), OpError>,
+) -> Result<Duration, OpError> {
+    let start = std::time::Instant::now();
+    loop {
+        let last = match probe() {
+            Ok(()) => return Ok(start.elapsed()),
+            Err(error) => error,
+        };
+        if start.elapsed() + retry_gap > window {
+            return Err(last);
+        }
+        std::thread::sleep(retry_gap);
+    }
+}
+
+/// Where a target's server runs, as invariant 3 judges it: on this
+/// machine's loopback (the run-created fixtures) or anywhere else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetLocation {
+    Loopback,
+    Remote,
+}
+
+impl TargetLocation {
+    /// Loopback only when every address the target is reached at is a
+    /// loopback address; no addresses at all is not proof of loopback.
+    pub fn of_addresses(addresses: impl IntoIterator<Item = std::net::IpAddr>) -> Self {
+        let mut any = false;
+        for address in addresses {
+            if !address.is_loopback() {
+                return Self::Remote;
+            }
+            any = true;
+        }
+        if any { Self::Loopback } else { Self::Remote }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Loopback => "loopback",
+            Self::Remote => "remote",
+        }
+    }
+}
+
+/// Invariant 3: no adversarial profile runs against a target off
+/// loopback unless the run configuration carries the operator's
+/// explicit flag. Honest profiles may measure any target.
+///
+/// # Errors
+///
+/// [`OpError::RemoteTargetRefused`] for an adversarial profile aimed
+/// at a remote target without the flag.
+pub fn guard_target(
+    profile: &Profile,
+    location: TargetLocation,
+    operator_allows_remote: bool,
+) -> Result<(), OpError> {
+    if profile.modifier != Modifier::None
+        && location == TargetLocation::Remote
+        && !operator_allows_remote
+    {
+        return Err(OpError::RemoteTargetRefused);
+    }
+    Ok(())
+}
+
 /// The interface surface a run drives (record §2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
@@ -730,6 +1221,11 @@ pub struct RunSpec {
     pub scale: String,
     pub surface: Surface,
     pub actors: u32,
+    /// The explicit operator flag of invariant 3: without it an
+    /// adversarial profile refuses a target that is not on loopback.
+    /// Constructors leave it off; only a run configuration that sets
+    /// it on purpose can aim an attack at another host.
+    pub operator_allows_remote: bool,
 }
 
 /// One of the #5894 scales, as data (standard server baseline
@@ -831,6 +1327,7 @@ impl RunSpec {
             scale: scale.name.to_owned(),
             surface,
             actors: scale.connected_clients,
+            operator_allows_remote: false,
         }
     }
 
@@ -904,6 +1401,9 @@ pub enum OpError {
     /// open-loop pacing is the DoS consumers' executor work
     /// (record implementation order, step 4).
     UnsupportedPacing,
+    /// Invariant 3: an adversarial profile was aimed at a target off
+    /// loopback without the operator's explicit flag.
+    RemoteTargetRefused,
     /// The operation itself failed; the run records it and
     /// continues (record §4: errors are measurement, not verdicts).
     /// Counted as [`ErrorClass::Unclassified`].
@@ -926,6 +1426,10 @@ impl fmt::Display for OpError {
             OpError::UnsupportedPacing => {
                 write!(f, "this step's scheduler executes closed-loop runs only")
             }
+            OpError::RemoteTargetRefused => write!(
+                f,
+                "an adversarial profile refuses a remote target without the operator's explicit flag"
+            ),
             OpError::Failed(msg) => write!(f, "operation failed: {msg}"),
             OpError::Rejected { class, message } => {
                 write!(f, "operation failed ({}): {message}", class.name())
@@ -946,6 +1450,13 @@ pub trait Target<S> {
     ///
     /// Fails when the surface cannot establish the actor's session.
     fn connect(&mut self, seed: u64, actor: &Actor) -> Result<S, OpError>;
+
+    /// Where the target's server runs (invariant 3). The in-process
+    /// and run-created loopback fixtures keep this default; a surface
+    /// that can be pointed at another host reports what it dials.
+    fn location(&self) -> TargetLocation {
+        TargetLocation::Loopback
+    }
 
     /// Execute one operation of the run's stream, returning its
     /// latency. `Err(OpError::Unsupported)` refuses the operation
@@ -1050,6 +1561,8 @@ impl RunSummary {
 ///
 /// # Errors
 ///
+/// - [`OpError::RemoteTargetRefused`] for an adversarial profile
+///   aimed off loopback without the operator's flag (invariant 3).
 /// - [`OpError::UnsupportedPacing`] for an open-loop profile (see
 ///   the variant: this step's executor is closed-loop).
 /// - [`OpError::Unsupported`] the first time the surface refuses an
@@ -1059,6 +1572,11 @@ pub fn run<T, S>(target: &mut T, spec: &RunSpec) -> Result<RunSummary, OpError>
 where
     T: Target<S>,
 {
+    guard_target(
+        &spec.profile,
+        target.location(),
+        spec.operator_allows_remote,
+    )?;
     if spec.profile.pacing == Pacing::OpenLoop {
         return Err(OpError::UnsupportedPacing);
     }
@@ -1539,6 +2057,7 @@ mod tests {
             scale: "S0".to_owned(),
             surface: Surface::InProcess,
             actors: 2,
+            operator_allows_remote: false,
         }
     }
 
