@@ -773,7 +773,7 @@ valid_uid = |text| {
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
-    if start + count > List.len(bytes) {
+    if count > 19 or start + count > List.len(bytes) {
         { ok: Bool.False, value: 0 }
     } else {
         List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
@@ -791,8 +791,12 @@ parse_u64_or : Str, U64 -> U64
 parse_u64_or = |text, fallback| {
     bytes = Str.to_utf8(text)
     len = List.len(bytes)
-    parsed = digits(bytes, 0, len)
-    if len == 0 or len > 19 or !parsed.ok { fallback } else { parsed.value }
+    if len == 0 or len > 19 {
+        fallback
+    } else {
+        parsed = digits(bytes, 0, len)
+        if parsed.ok { parsed.value } else { fallback }
+    }
 }
 
 max_u64 : U64, U64 -> U64
