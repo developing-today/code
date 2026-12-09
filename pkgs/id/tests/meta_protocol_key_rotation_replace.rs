@@ -86,20 +86,30 @@ fn meta_rotating_signer_key_invalidates_old_key_and_admits_new_key() {
 
     let commits = AtomicUsize::new(0);
     let err = admission
-        .admit_request(OperationId::new("meta-rot-old").unwrap(), &old_env, &ctx, |_| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
+        .admit_request(
+            OperationId::new("meta-rot-old").unwrap(),
+            &old_env,
+            &ctx,
+            |_| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(err.class(), "signer_binding");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
 
     let outcome = admission
-        .admit_request(OperationId::new("meta-rot-new").unwrap(), &new_env, &ctx, |req| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(matches!(req, MetaRequest::List))
-        })
+        .admit_request(
+            OperationId::new("meta-rot-new").unwrap(),
+            &new_env,
+            &ctx,
+            |req| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(matches!(req, MetaRequest::List))
+            },
+        )
         .unwrap();
     assert!(matches!(
         outcome,

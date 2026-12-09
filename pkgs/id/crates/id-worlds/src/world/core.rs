@@ -986,9 +986,13 @@ impl WorldCore {
                 } => {
                     if inherited_revocations.remove(&participant_id) {
                         // Revoked with an ancestor before this checkpointed
-                        // entry was read: keep the time the entry carries.
+                        // entry was read: keep the time and the revoker the
+                        // entry carries. A capability revoked directly
+                        // before its ancestor names its own revoker (#21336);
+                        // one revoked only with its ancestor carries `None`.
                         if let Some(record) = core.capabilities.get_mut(&participant_id) {
                             record.revoked_at = revoked_at;
+                            record.revoked_by = by;
                         }
                     } else {
                         ensure!(
