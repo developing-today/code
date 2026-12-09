@@ -55,7 +55,7 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
     let req = WebRouteRequest {
         method: method.to_string(),
         path: path.to_string(),
-        body: serde_json::json!({"ok": true}),
+        body_sha256: None,
     };
     serde_json::to_vec(&req).unwrap()
 }
@@ -112,5 +112,5 @@ fn web_route_refuses_empty_payload_before_handler() {
 
     assert!(res.is_err());
     assert_eq!(runs.load(Ordering::SeqCst), 0);
-    assert!(ledger.get(&op("web-empty-1")).unwrap().is_none());
+    assert!(ledger.entry(&op("web-empty-1")).is_none());
 }
