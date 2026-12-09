@@ -113,7 +113,9 @@ fn strict_chain_folds_cleanly_ignores_unauthorized_and_freezes_on_equivocation()
         prev: vec![e1.id],
         skip_prev: None,
         writer_set_epoch: 0,
-        payload: JournalPayload::InlineCbor(encode_canonical(&Value::Text("a".to_owned())).unwrap()),
+        payload: JournalPayload::InlineCbor(
+            encode_canonical(&Value::Text("a".to_owned())).unwrap(),
+        ),
     }
     .sign(graph, "ctx", "writer", &writer)
     .unwrap();
@@ -123,7 +125,9 @@ fn strict_chain_folds_cleanly_ignores_unauthorized_and_freezes_on_equivocation()
         prev: vec![e1.id],
         skip_prev: None,
         writer_set_epoch: 0,
-        payload: JournalPayload::InlineCbor(encode_canonical(&Value::Text("b".to_owned())).unwrap()),
+        payload: JournalPayload::InlineCbor(
+            encode_canonical(&Value::Text("b".to_owned())).unwrap(),
+        ),
     }
     .sign(graph, "ctx", "writer", &writer)
     .unwrap();

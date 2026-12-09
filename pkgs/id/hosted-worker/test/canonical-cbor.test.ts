@@ -166,3 +166,22 @@ test("unknown critical fields reject and others tolerate", () => {
     criticalFields: ["future_proof"],
   });
 });
+
+test("non-text record keys reject whatever the spec (#21556)", () => {
+  const record: CborValue = {
+    kind: "map",
+    value: [
+      [uint(0n), text("hidden")],
+      [text("subject"), text("content:abc")],
+    ],
+  };
+  for (const spec of [
+    { knownFields: ["subject"], criticalFields: ["subject", "future_proof"] },
+    { knownFields: ["subject"], criticalFields: [] },
+  ]) {
+    assert.throws(
+      () => validateRecord(record, spec),
+      (err: unknown) => err instanceof CborError && err.code === "NonTextRecordKey",
+    );
+  }
+});
