@@ -284,7 +284,7 @@ fn allow_is_a_user_override_for_a_value() {
     subs.map(public(&a), "nsfw", LabelAction::Allow).unwrap();
     let resolution = subs.resolve(TARGET, None, &[label(&a, fields("nsfw"))], NOW);
     assert_eq!(resolution.action, LabelAction::Allow);
-    assert!(resolution.because.is_empty());
+    assert_eq!(resolution.because, Vec::new());
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn a_retraction_clears_a_value_until_a_later_label_restores_it() {
     );
 
     let action = |labels: &[Label]| subs.resolve(TARGET, None, labels, NOW).action;
-    assert_eq!(action(&[applied.clone()]), LabelAction::Hide);
+    assert_eq!(action(std::slice::from_ref(&applied)), LabelAction::Hide);
     assert_eq!(
         action(&[retracted.clone(), applied.clone()]),
         LabelAction::Allow
@@ -384,9 +384,9 @@ fn expired_future_and_version_pinned_labels_apply_only_when_they_should() {
             ..fields("spam")
         },
     );
-    assert_eq!(action(&[pinned.clone()], Some(&[7; 32])), LabelAction::Warn);
+    assert_eq!(action(std::slice::from_ref(&pinned), Some(&[7; 32])), LabelAction::Warn);
     assert_eq!(
-        action(&[pinned.clone()], Some(&[8; 32])),
+        action(std::slice::from_ref(&pinned), Some(&[8; 32])),
         LabelAction::Allow
     );
     assert_eq!(
