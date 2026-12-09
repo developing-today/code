@@ -5148,7 +5148,7 @@ dependencies = [
  "iroh-base",
  "iroh-blobs",
  "iroh-docs",
- "iroh-gossip 0.101.0",
+ "iroh-gossip",
  "iroh-mainline-address-lookup",
  "iroh-mainline-endpoint-discovery",
  "iroh-mdns-address-lookup",
@@ -5246,6 +5246,7 @@ name = "id-caps"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "ed25519-dalek 3.0.0",
  "id-core",
  "proptest",
@@ -5284,7 +5285,7 @@ dependencies = [
  "iroh-base",
  "iroh-blobs",
  "iroh-docs",
- "iroh-gossip 0.101.0",
+ "iroh-gossip",
  "iroh-mdns-address-lookup",
  "libc",
  "p2panda-core",
@@ -5349,6 +5350,7 @@ dependencies = [
  "blake3",
  "cbor-core",
  "chacha20poly1305 0.11.0",
+ "curve25519-dalek 5.0.0",
  "ed25519-dalek 3.0.0",
  "flate2",
  "futures-lite",
@@ -5631,7 +5633,7 @@ dependencies = [
  "iroh-base",
  "iroh-blobs",
  "iroh-docs",
- "iroh-gossip 0.101.0",
+ "iroh-gossip",
  "p2panda-core",
  "p2panda-store",
  "parquet",
@@ -5670,7 +5672,7 @@ dependencies = [
  "iroh-base",
  "iroh-blobs",
  "iroh-docs",
- "iroh-gossip 0.101.0",
+ "iroh-gossip",
  "iroh-mainline-address-lookup",
  "iroh-mainline-endpoint-discovery",
  "iroh-tickets",
@@ -5748,7 +5750,7 @@ dependencies = [
  "iroh-base",
  "iroh-blobs",
  "iroh-docs",
- "iroh-gossip 0.101.0",
+ "iroh-gossip",
  "libc",
  "mime_guess",
  "p2panda-core",
@@ -5794,7 +5796,7 @@ dependencies = [
  "iroh-base",
  "iroh-blobs",
  "iroh-docs",
- "iroh-gossip 0.101.0",
+ "iroh-gossip",
  "libc",
  "p2panda-core",
  "postcard",
@@ -6125,7 +6127,7 @@ dependencies = [
  "hex",
  "iroh",
  "iroh-blobs",
- "iroh-gossip 0.101.0",
+ "iroh-gossip",
  "iroh-metrics",
  "iroh-tickets",
  "irpc",
@@ -6175,7 +6177,6 @@ dependencies = [
  "tokio-util",
  "tracing",
 ]
-
 
 [[package]]
 name = "iroh-io"

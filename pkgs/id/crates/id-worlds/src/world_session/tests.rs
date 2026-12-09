@@ -5453,6 +5453,1937 @@ mod tests {
     }
 
     #[cfg(feature = "sandbox-exec")]
+    fn bundle_hub_with_limits(
+        world_name: &str,
+        service: WorldService,
+        limits: crate::world_hub::HubLimits,
+    ) -> (WorldHub, Arc<std::sync::atomic::AtomicBool>) {
+        struct PreloadedOpener {
+            world_name: String,
+            service: WorldService,
+            created_unknown: Arc<std::sync::atomic::AtomicBool>,
+        }
+
+        impl crate::world_hub::WorldOpener for PreloadedOpener {
+            fn open<'a>(&'a self, name: &'a str, create: bool) -> crate::world_hub::OpenFuture<'a> {
+                Box::pin(async move {
+                    if name == self.world_name {
+                        return Ok(Some(self.service.clone()));
+                    }
+                    if create {
+                        self.created_unknown.store(true, Ordering::SeqCst);
+                    }
+                    Ok(None)
+                })
+            }
+
+            fn exists(&self, name: &str) -> bool {
+                name == self.world_name
+            }
+
+            fn list(&self) -> Vec<String> {
+                vec![self.world_name.clone()]
+            }
+
+            fn durable(&self) -> bool {
+                false
+            }
+        }
+
+        let created_unknown = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let opener: Arc<dyn crate::world_hub::WorldOpener> = Arc::new(PreloadedOpener {
+            world_name: world_name.to_owned(),
+            service,
+            created_unknown: Arc::clone(&created_unknown),
+        });
+        let hub = WorldHub::new(opener, Some("admin".to_owned()), world_name, limits);
+        (hub, created_unknown)
+    }
+
+    /// #8546: pre-lookup admin-auth refusal for networked `apply_update` never
+    /// leaks world existence, never auto-creates a world, and rejects joined
+    /// sessions with `"already joined"`.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn apply_update_enforces_prelookup_admin_auth_without_leaking_existence() {
+        let author = SigningKey::from_bytes(&[71; 32]);
+        let (service, world, guest, hash_before) =
+            counted_bundle_world(&author, crate::world::InstallPolicy::Tracking).await;
+        let provenance_before = service.active_module_provenance().await;
+        let sequence_before = world
+            .snapshot(guest.clone())
+            .await
+            .unwrap()
+            .current_sequence;
+        let history_before = admin_history(service.clone()).await;
+
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        let v2_hex = encode_hex(&v2.to_bytes());
+
+        let (hub, created_unknown) = bundle_hub_with_limits(
+            "lobby",
+            service.clone(),
+            crate::world_hub::HubLimits::default(),
+        );
+
+        for token in [
+            None,
+            Some(serde_json::Value::Null),
+            Some(serde_json::json!("")),
+            Some(serde_json::json!("wrong")),
+            Some(serde_json::json!(guest.expose())),
+            Some(serde_json::json!("x".repeat(MAX_ADMIN_TOKEN_BYTES + 1))),
+        ] {
+            for name in ["lobby", "does-not-exist"] {
+                let mut peer = Peer::connect_hub(hub.clone(), SessionConfig::default());
+                let mut frame = serde_json::json!({
+                    "type": "apply_update",
+                    "world": name,
+                    "bundle_hex": v2_hex,
+                    "seed": 5,
+                    "approved": true,
+                });
+                if let Some(token) = token.clone() {
+                    frame["admin_token"] = token;
+                }
+                peer.say(frame).await;
+                assert_eq!(
+                    peer.next().await.unwrap(),
+                    serde_json::json!({
+                        "type": "error",
+                        "message": "admin denied",
+                    })
+                );
+                assert!(peer.next().await.is_none());
+                peer.close().await;
+            }
+        }
+        assert!(
+            !created_unknown.load(Ordering::SeqCst),
+            "unauthorized apply_update must never create a world"
+        );
+
+        // Valid admin against nonexistent world returns "unknown world" and
+        // never auto-creates it.
+        let mut peer = Peer::connect_hub(hub.clone(), SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "apply_update",
+            "world": "does-not-exist",
+            "admin_token": "admin",
+            "bundle_hex": v2_hex,
+            "seed": 5,
+            "approved": true,
+        }))
+        .await;
+        let missing_reply = peer.next().await.unwrap();
+        assert_eq!(missing_reply["type"], "error");
+        assert_eq!(missing_reply["message"], "unknown world");
+        assert!(peer.next().await.is_none());
+        peer.close().await;
+        assert!(
+            !created_unknown.load(Ordering::SeqCst),
+            "valid admin apply_update must never auto-create a missing world"
+        );
+
+        // Raw non-bundle world does not disclose non-bundle status until admin
+        // authenticates.
+        let raw_world = WorldHandle::spawn(WorldCore::new("raw", WorldLimits::default()).unwrap());
+        let raw_service = WorldService::new(raw_world, Some("admin".to_owned()));
+        for token in [None, Some("wrong"), Some("admin")] {
+            let mut peer = Peer::connect(raw_service.clone(), SessionConfig::default());
+            peer.say(serde_json::json!({
+                "type": "apply_update",
+                "admin_token": token,
+                "bundle_hex": v2_hex,
+            }))
+            .await;
+            let reply = peer.next().await.unwrap();
+            assert_eq!(reply["type"], "error");
+            if token == Some("admin") {
+                assert_eq!(reply["code"], "not_a_bundle_install");
+            } else {
+                assert_eq!(
+                    reply,
+                    serde_json::json!({ "type": "error", "message": "admin denied" })
+                );
+            }
+            assert!(peer.next().await.is_none());
+            peer.close().await;
+        }
+
+        // Joined session rejects apply_update with "already joined".
+        let release_identity = service
+            .active_bundle_provenance()
+            .await
+            .unwrap()
+            .release_manifest
+            .as_deref()
+            .map(crate::program_bundle::release_manifest_identity);
+        let mut joined = Peer::connect(service.clone(), SessionConfig::default());
+        joined
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": guest.expose(),
+                "expected_module_hash": hash_before,
+                "expected_release_identity": release_identity,
+            }))
+            .await;
+        let opening = joined.next().await.unwrap();
+        assert_eq!(opening["type"], "snapshot", "{opening}");
+        joined
+            .say(serde_json::json!({
+                "type": "apply_update",
+                "admin_token": "admin",
+                "bundle_hex": v2_hex,
+            }))
+            .await;
+        let already = next_of_type(&mut joined, "error").await;
+        assert_eq!(already["message"], "already joined");
+        joined.close().await;
+
+        assert_eq!(service.active_module_hash().await, Some(hash_before));
+        assert_eq!(service.active_module_provenance().await, provenance_before);
+        assert_eq!(
+            world
+                .snapshot(guest.clone())
+                .await
+                .unwrap()
+                .current_sequence,
+            sequence_before
+        );
+        assert_eq!(admin_history(service).await, history_before);
+        assert!(shows_count(&world, &guest, 2).await);
+    }
+
+    /// #8546: networked `apply_update` handles out-of-envelope capability
+    /// widening with signed changelog / `NO_CHANGELOG`, explicit approval,
+    /// wrong-line/fork refusals, and `InstallPolicy` preservation.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn apply_update_handles_envelope_approval_wrong_line_fork_and_policy() {
+        use crate::program_bundle::{ProgramSpec, export_with_changelog, fork_with_changelog};
+        use crate::program_update::NO_CHANGELOG;
+        use crate::world::InstallPolicy;
+        use crate::world_caps::HttpFetchSource;
+
+        let author = SigningKey::from_bytes(&[72; 32]);
+        let other_author = SigningKey::from_bytes(&[73; 32]);
+        let (service, world, guest, v1_hash) =
+            counted_bundle_world(&author, InstallPolicy::Tracking).await;
+        let v1_provenance = service.active_bundle_provenance().await.unwrap();
+
+        let widened_sources = [HttpFetchSource {
+            entry: "example.com".to_owned(),
+            capture_lifetime_ms: None,
+        }];
+        let changelog = "Add example.com fetch for live scoreboard.";
+        let v2_widened = export_with_changelog(
+            counter_v2_payload(),
+            ProgramSpec {
+                name: "counter",
+                version: 2,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &widened_sources,
+                level: None,
+            },
+            Some(changelog),
+            &author,
+        )
+        .unwrap();
+        let v2_no_changelog = export_with_changelog(
+            counter_v2_payload(),
+            ProgramSpec {
+                name: "counter",
+                version: 2,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &widened_sources,
+                level: None,
+            },
+            None,
+            &author,
+        )
+        .unwrap();
+
+        // 1. Out-of-envelope with approved omitted -> update_approval_required
+        //    naming capability_widening + added source + verbatim signed changelog.
+        let mut peer = Peer::connect(service.clone(), SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "apply_update",
+            "admin_token": "admin",
+            "bundle_hex": encode_hex(&v2_widened.to_bytes()),
+            "seed": 5,
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["type"], "update_approval_required", "{reply}");
+        assert_eq!(reply["summary"]["changelog"], changelog);
+        assert_eq!(reply["summary"]["policy"], "tracking");
+        let breaches = reply["summary"]["breaches"].as_array().unwrap();
+        assert_eq!(breaches.len(), 1);
+        assert_eq!(breaches[0]["term"], "capability_widening");
+        assert_eq!(
+            breaches[0]["detail"]["added"],
+            serde_json::json!(["http.fetch:example.com"])
+        );
+        assert!(peer.next().await.is_none());
+        peer.close().await;
+        assert_eq!(service.active_module_hash().await, Some(v1_hash.clone()));
+        assert!(shows_count(&world, &guest, 2).await);
+
+        // 2. Absent changelog falls back verbatim to NO_CHANGELOG.
+        let mut peer = Peer::connect(service.clone(), SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "apply_update",
+            "admin_token": "admin",
+            "bundle_hex": encode_hex(&v2_no_changelog.to_bytes()),
+            "seed": 5,
+            "approved": false,
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["type"], "update_approval_required", "{reply}");
+        assert_eq!(reply["summary"]["changelog"], NO_CHANGELOG);
+        assert!(peer.next().await.is_none());
+        peer.close().await;
+
+        // 3. Wrong-line (different name) and fork (different author with lineage)
+        //    both return update_wrong_line even when approved: true.
+        let wrong_name = counter_release(&author, "other-counter", 2, counter_v2_payload());
+        let v1_bundle = counter_release(
+            &author,
+            "counter",
+            1,
+            include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec(),
+        );
+        let fork_bundle = fork_with_changelog(
+            &v1_bundle,
+            counter_v2_payload(),
+            ProgramSpec {
+                name: "counter",
+                version: 2,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            Some("Independent fork"),
+            &other_author,
+        )
+        .unwrap();
+        for bad in [&wrong_name, &fork_bundle] {
+            let mut peer = Peer::connect(service.clone(), SessionConfig::default());
+            peer.say(serde_json::json!({
+                "type": "apply_update",
+                "admin_token": "admin",
+                "bundle_hex": encode_hex(&bad.to_bytes()),
+                "seed": 5,
+                "approved": true,
+            }))
+            .await;
+            let reply = peer.next().await.unwrap();
+            assert_eq!(reply["type"], "error", "{reply}");
+            assert_eq!(reply["code"], "update_wrong_line", "{reply}");
+            assert!(peer.next().await.is_none());
+            peer.close().await;
+            assert_eq!(service.active_module_hash().await, Some(v1_hash.clone()));
+            assert_eq!(
+                service.active_bundle_provenance().await.as_ref(),
+                Some(&v1_provenance)
+            );
+        }
+
+        // 4. Retrying with approved: true applies and preserves Tracking policy.
+        let mut peer = Peer::connect(service.clone(), SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "apply_update",
+            "admin_token": "admin",
+            "bundle_hex": encode_hex(&v2_widened.to_bytes()),
+            "seed": 5,
+            "approved": true,
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["type"], "update_applied", "{reply}");
+        assert_eq!(reply["module_hash"], v2_widened.identity().content_hash);
+        assert_eq!(reply["summary"]["changelog"], changelog);
+        assert_eq!(reply["summary"]["policy"], "tracking");
+        assert!(peer.next().await.is_none());
+        peer.close().await;
+        let after = service.active_bundle_provenance().await.unwrap();
+        assert_eq!(after.program, v2_widened.identity());
+        assert_eq!(after.policy, InstallPolicy::Tracking);
+        assert!(shows_count(&world, &guest, 2).await);
+
+        // 5. Pinned install requires approved: true even in-envelope, and keeps
+        //    Pinned after applying.
+        let (pinned_service, pinned_world, pinned_guest, pinned_v1_hash) =
+            counted_bundle_world(&author, InstallPolicy::Pinned).await;
+        let v2_in_envelope = export_with_changelog(
+            counter_v2_payload(),
+            ProgramSpec {
+                name: "counter",
+                version: 2,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            Some("In-envelope bugfix"),
+            &author,
+        )
+        .unwrap();
+        let mut peer = Peer::connect(pinned_service.clone(), SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "apply_update",
+            "admin_token": "admin",
+            "bundle_hex": encode_hex(&v2_in_envelope.to_bytes()),
+            "seed": 5,
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["type"], "update_approval_required", "{reply}");
+        assert_eq!(reply["summary"]["policy"], "pinned");
+        assert_eq!(reply["summary"]["breaches"], serde_json::json!([]));
+        assert_eq!(reply["summary"]["changelog"], "In-envelope bugfix");
+        peer.close().await;
+        assert_eq!(
+            pinned_service.active_module_hash().await,
+            Some(pinned_v1_hash)
+        );
+
+        let mut peer = Peer::connect(pinned_service.clone(), SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "apply_update",
+            "admin_token": "admin",
+            "bundle_hex": encode_hex(&v2_in_envelope.to_bytes()),
+            "seed": 5,
+            "approved": true,
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["type"], "update_applied", "{reply}");
+        assert_eq!(reply["summary"]["policy"], "pinned");
+        peer.close().await;
+        let pinned_after = pinned_service.active_bundle_provenance().await.unwrap();
+        assert_eq!(pinned_after.program, v2_in_envelope.identity());
+        assert_eq!(pinned_after.policy, InstallPolicy::Pinned);
+        assert!(shows_count(&pinned_world, &pinned_guest, 2).await);
+    }
+
+    /// #8546 + #1067 (F12.10 + F12.9): apply-time storage quota re-check
+    /// refuses over-quota updates cleanly (both direct `WorldService` and
+    /// networked `WorldHub` `apply_update`), admits once quota headroom is
+    /// freed, and releases the storage charge back to pre-attempt state on
+    /// F12.9 migration rollback.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn apply_update_enforces_f12_10_storage_quota_and_f12_9_rollback() {
+        use crate::program_update::{BundleUpdate, BundleUpdateError};
+        use crate::world::InstallPolicy;
+
+        let author = SigningKey::from_bytes(&[74; 32]);
+        let v2_payload = counter_v2_payload();
+        let v2_bytes_len = u64::try_from(v2_payload.len()).unwrap();
+        let v2 = counter_release(&author, "counter", 2, v2_payload);
+
+        // Part 1: Direct WorldService::update_bundle with AccountStorageQuota.
+        let (direct_service, direct_world, direct_guest, direct_v1_hash) =
+            counted_bundle_world(&author, InstallPolicy::Tracking).await;
+        let direct_quota = Arc::new(std::sync::Mutex::new(
+            crate::account_charge::AccountStorageQuota::new(v2_bytes_len),
+        ));
+        direct_quota.lock().unwrap().try_charge("alice", 1).unwrap();
+        let direct_service = direct_service.with_storage_quota(Arc::clone(&direct_quota), "alice");
+        let direct_prov_before = direct_service.active_bundle_provenance().await;
+        let direct_seq_before = direct_world
+            .snapshot(direct_guest.clone())
+            .await
+            .unwrap()
+            .current_sequence;
+
+        match direct_service
+            .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+            .await
+        {
+            Err(BundleUpdateError::QuotaExceeded(refusal)) => {
+                assert_eq!(refusal.account, "alice");
+                assert_eq!(refusal.limit_bytes, v2_bytes_len);
+                assert_eq!(refusal.charged_bytes, 1);
+                assert_eq!(refusal.requested_bytes, v2_bytes_len);
+            }
+            other => panic!("expected QuotaExceeded, got {other:?}"),
+        }
+        assert_eq!(
+            direct_service.active_module_hash().await,
+            Some(direct_v1_hash)
+        );
+        assert_eq!(
+            direct_service.active_bundle_provenance().await,
+            direct_prov_before
+        );
+        assert_eq!(
+            direct_world
+                .snapshot(direct_guest.clone())
+                .await
+                .unwrap()
+                .current_sequence,
+            direct_seq_before
+        );
+        assert_eq!(direct_quota.lock().unwrap().charged_by("alice"), 1);
+        assert!(shows_count(&direct_world, &direct_guest, 2).await);
+
+        // Free 1 byte so the update fits exactly.
+        direct_quota.lock().unwrap().release("alice", 1);
+        assert!(matches!(
+            direct_service
+                .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+                .await,
+            Ok(BundleUpdate::Applied { .. })
+        ));
+        assert_eq!(
+            direct_quota.lock().unwrap().charged_by("alice"),
+            v2_bytes_len
+        );
+
+        // Part 2: Networked apply_update via WorldHub with HubLimits
+        // max_storage_bytes_per_account, including F12.9 rollback charge release.
+        let grid = include_bytes!("../../../../examples/roc-grid/roc-grid.wasm").to_vec();
+        let grid_len = u64::try_from(grid.len()).unwrap();
+        let cap = v2_bytes_len.max(grid_len) + 100;
+        let (service, world, guest, v1_hash) =
+            counted_bundle_world(&author, InstallPolicy::Tracking).await;
+        let (hub, _) = bundle_hub_with_limits(
+            "lobby",
+            service.clone(),
+            crate::world_hub::HubLimits {
+                max_storage_bytes_per_account: cap,
+                ..crate::world_hub::HubLimits::default()
+            },
+        );
+        // Pre-charge so v2 overflows the cap by 1 byte.
+        let precharge = cap - v2_bytes_len + 1;
+        hub.try_charge_storage_as("alice", precharge).unwrap();
+
+        let prov_before = service.active_bundle_provenance().await;
+        let seq_before = world
+            .snapshot(guest.clone())
+            .await
+            .unwrap()
+            .current_sequence;
+        let history_before = admin_history(service.clone()).await;
+
+        let mut peer = Peer::connect_hub_with_account(
+            hub.clone(),
+            SessionConfig::default(),
+            Some("alice".to_owned()),
+        );
+        peer.say(serde_json::json!({
+            "type": "apply_update",
+            "world": "lobby",
+            "admin_token": "admin",
+            "bundle_hex": encode_hex(&v2.to_bytes()),
+            "seed": 5,
+            "approved": false,
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["type"], "error", "{reply}");
+        assert_eq!(reply["code"], "update_quota_exceeded", "{reply}");
+        assert!(
+            reply["message"]
+                .as_str()
+                .unwrap()
+                .contains("update_quota_exceeded"),
+            "{reply}"
+        );
+        assert!(peer.next().await.is_none());
+        peer.close().await;
+
+        assert_eq!(service.active_module_hash().await, Some(v1_hash.clone()));
+        assert_eq!(service.active_bundle_provenance().await, prov_before);
+        assert_eq!(
+            world
+                .snapshot(guest.clone())
+                .await
+                .unwrap()
+                .current_sequence,
+            seq_before
+        );
+        assert_eq!(admin_history(service.clone()).await, history_before);
+        assert_eq!(hub.storage_charged_by("alice"), precharge);
+        assert!(shows_count(&world, &guest, 2).await);
+
+        // Release precharge so incompatible roc-grid.wasm fits quota, then
+        // verify F12.9 rollback restores BOTH world state AND quota ledger!
+        hub.release_storage_as("alice", precharge);
+        assert_eq!(hub.storage_charged_by("alice"), 0);
+        let incompatible = counter_release(&author, "counter", 3, grid);
+        let mut peer = Peer::connect_hub_with_account(
+            hub.clone(),
+            SessionConfig::default(),
+            Some("alice".to_owned()),
+        );
+        peer.say(serde_json::json!({
+            "type": "apply_update",
+            "world": "lobby",
+            "admin_token": "admin",
+            "bundle_hex": encode_hex(&incompatible.to_bytes()),
+            "seed": 5,
+            "approved": true,
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["type"], "error", "{reply}");
+        assert_eq!(reply["code"], "update_rolled_back", "{reply}");
+        assert!(
+            reply["message"]
+                .as_str()
+                .unwrap()
+                .contains("migration_failure"),
+            "{reply}"
+        );
+        assert!(peer.next().await.is_none());
+        peer.close().await;
+
+        assert_eq!(service.active_module_hash().await, Some(v1_hash));
+        assert_eq!(service.active_bundle_provenance().await, prov_before);
+        assert_eq!(
+            world
+                .snapshot(guest.clone())
+                .await
+                .unwrap()
+                .current_sequence,
+            seq_before
+        );
+        assert_eq!(admin_history(service.clone()).await, history_before);
+        assert_eq!(
+            hub.storage_charged_by("alice"),
+            0,
+            "failed migration rollback must release the F12.10 storage charge"
+        );
+        assert!(shows_count(&world, &guest, 2).await);
+
+        // Now applying valid v2 succeeds and charges exactly v2_bytes_len.
+        let mut peer = Peer::connect_hub_with_account(
+            hub.clone(),
+            SessionConfig::default(),
+            Some("alice".to_owned()),
+        );
+        peer.say(serde_json::json!({
+            "type": "apply_update",
+            "world": "lobby",
+            "admin_token": "admin",
+            "bundle_hex": encode_hex(&v2.to_bytes()),
+            "seed": 5,
+            "approved": false,
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["type"], "update_applied", "{reply}");
+        assert_eq!(reply["module_hash"], v2.identity().content_hash);
+        assert_eq!(hub.storage_charged_by("alice"), v2_bytes_len);
+        assert!(shows_count(&world, &guest, 2).await);
+        peer.close().await;
+    }
+
+    /// #8546 path-independence oracle: the same signed bundle with changelog
+    /// offered as local file bytes vs published to and fetched from a
+    /// [`crate::program_registry::Registry`] produces identical `update_applied`
+    /// replies, provenance, policy, and running state.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn apply_update_path_independence_local_file_vs_registry_oracle() {
+        use crate::program_bundle::{ProgramSpec, export_with_changelog};
+        use crate::program_registry::{AdmitAll, ListQuery, Registry};
+        use crate::world::InstallPolicy;
+
+        let author = SigningKey::from_bytes(&[75; 32]);
+        let notes = "Deterministic release v2 changelog.";
+        let v2 = export_with_changelog(
+            counter_v2_payload(),
+            ProgramSpec {
+                name: "counter",
+                version: 2,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            Some(notes),
+            &author,
+        )
+        .unwrap();
+        let local_bytes = v2.to_bytes();
+
+        // Publish into a real Registry, discover record, fetch bytes back.
+        let mut registry = Registry::in_memory(AdmitAll);
+        let published = registry.publish(&local_bytes).unwrap();
+        let listed = registry.list(&ListQuery::default());
+        assert_eq!(listed, vec![published.clone()]);
+        let registry_bytes = registry
+            .fetch(&published.verify().unwrap().content_hash)
+            .unwrap();
+
+        let (local_service, local_world, local_guest, _) =
+            counted_bundle_world(&author, InstallPolicy::Tracking).await;
+        let (reg_service, reg_world, reg_guest, _) =
+            counted_bundle_world(&author, InstallPolicy::Tracking).await;
+
+        let mut local_peer = Peer::connect(local_service.clone(), SessionConfig::default());
+        local_peer
+            .say(serde_json::json!({
+                "type": "apply_update",
+                "admin_token": "admin",
+                "bundle_hex": encode_hex(&local_bytes),
+                "seed": 5,
+                "approved": false,
+            }))
+            .await;
+        let local_reply = local_peer.next().await.unwrap();
+        local_peer.close().await;
+
+        let mut reg_peer = Peer::connect(reg_service.clone(), SessionConfig::default());
+        reg_peer
+            .say(serde_json::json!({
+                "type": "apply_update",
+                "admin_token": "admin",
+                "bundle_hex": encode_hex(&registry_bytes),
+                "seed": 5,
+                "approved": false,
+            }))
+            .await;
+        let reg_reply = reg_peer.next().await.unwrap();
+        reg_peer.close().await;
+
+        assert_eq!(local_reply["type"], "update_applied");
+        assert_eq!(local_reply, reg_reply);
+        assert_eq!(local_reply["summary"]["changelog"], notes);
+        assert_eq!(
+            local_service.active_bundle_provenance().await,
+            reg_service.active_bundle_provenance().await
+        );
+        assert_eq!(
+            local_service
+                .active_bundle_provenance()
+                .await
+                .unwrap()
+                .policy,
+            InstallPolicy::Tracking
+        );
+        assert_eq!(
+            local_world.view(local_guest.clone()).await.unwrap(),
+            reg_world.view(reg_guest.clone()).await.unwrap()
+        );
+        assert!(shows_count(&local_world, &local_guest, 2).await);
+        assert!(shows_count(&reg_world, &reg_guest, 2).await);
+    }
+
+    /// #8546 + #1067 (F12.9 + F12.10 durable `ModuleDir` parity): when a
+    /// migration fails on a durable `WorldService` (`with_module_dir`),
+    /// rollback must BOTH release the F12.10 storage quota charge AND delete
+    /// the newly-written orphan `<hash>.wasm` file from `ModuleDir`.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn apply_update_durable_module_dir_rollback_cleans_up_orphan_and_releases_quota() {
+        use crate::account_charge::AccountStorageQuota;
+        use crate::program_update::{BundleUpdate, BundleUpdateError};
+        use crate::world::InstallPolicy;
+        use crate::world_store::ModuleDir;
+        use iroh_blobs::store::mem::MemStore;
+
+        let author = SigningKey::from_bytes(&[76; 32]);
+        let v1_wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let v2_wasm = counter_v2_payload();
+        let v2_len = u64::try_from(v2_wasm.len()).unwrap();
+        let grid_wasm = include_bytes!("../../../../examples/roc-grid/roc-grid.wasm").to_vec();
+        let grid_len = u64::try_from(grid_wasm.len()).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let modules = ModuleDir::new(dir.path().to_path_buf());
+        let quota = Arc::new(std::sync::Mutex::new(AccountStorageQuota::new(
+            v2_len.max(grid_len),
+        )));
+
+        let world =
+            WorldHandle::spawn(WorldCore::new("durable-a", WorldLimits::default()).unwrap());
+        let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_dir(modules.clone())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+            .with_storage_quota(Arc::clone(&quota), "alice");
+
+        let v1 = counter_release(&author, "counter", 1, v1_wasm);
+        let (v1_hash, _) = service
+            .install_bundle_with_policy(Some("admin"), &v1.to_bytes(), 5, InstallPolicy::Tracking)
+            .await
+            .expect("v1 durable install");
+        let (_, guest) = world
+            .issue("ada".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+        world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+        assert!(modules.path_of(&v1_hash).unwrap().exists());
+
+        let incompatible = counter_release(&author, "counter", 2, grid_wasm);
+        let grid_hash = incompatible.identity().content_hash.clone();
+        assert!(!modules.path_of(&grid_hash).unwrap().exists());
+
+        match service
+            .update_bundle(Some("admin"), &incompatible.to_bytes(), 5, true)
+            .await
+        {
+            Err(BundleUpdateError::RolledBack(summary)) => {
+                assert!(
+                    summary
+                        .breaches
+                        .iter()
+                        .any(|breach| breach.term() == "migration_failure"),
+                    "{summary:?}"
+                );
+            }
+            other => panic!("expected RolledBack, got {other:?}"),
+        }
+
+        assert_eq!(
+            quota.lock().unwrap().charged_by("alice"),
+            0,
+            "rolled-back durable update must release quota charge"
+        );
+        assert!(
+            !modules.path_of(&grid_hash).unwrap().exists(),
+            "rolled-back durable update must remove newly-written orphan .wasm file"
+        );
+        assert!(
+            modules.path_of(&v1_hash).unwrap().exists(),
+            "existing v1 module file must stay intact on disk"
+        );
+        assert_eq!(service.active_module_hash().await, Some(v1_hash));
+        assert!(shows_count(&world, &guest, 2).await);
+
+        // Subsequent valid v2 update commits, persists `<v2_hash>.wasm`, and charges `v2_len`.
+        let v2 = counter_release(&author, "counter", 2, v2_wasm);
+        let v2_hash = v2.identity().content_hash.clone();
+        assert!(matches!(
+            service
+                .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+                .await,
+            Ok(BundleUpdate::Applied { .. })
+        ));
+        assert!(modules.path_of(&v2_hash).unwrap().exists());
+        assert_eq!(quota.lock().unwrap().charged_by("alice"), v2_len);
+        assert!(shows_count(&world, &guest, 2).await);
+    }
+
+    /// #8546 (F12.9 durable pre-existing module preservation): if
+    /// `<hash>.wasm` ALREADY existed in `ModuleDir` before a migration-failing
+    /// update, rollback must preserve the pre-existing file intact on disk so
+    /// other worlds or prior journal entries relying on it stay replayable.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn apply_update_durable_module_dir_rollback_preserves_preexisting_module() {
+        use crate::account_charge::AccountStorageQuota;
+        use crate::program_update::BundleUpdateError;
+        use crate::world::InstallPolicy;
+        use crate::world_store::ModuleDir;
+        use iroh_blobs::store::mem::MemStore;
+
+        let author = SigningKey::from_bytes(&[77; 32]);
+        let v1_wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let grid_wasm = include_bytes!("../../../../examples/roc-grid/roc-grid.wasm").to_vec();
+        let grid_len = u64::try_from(grid_wasm.len()).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let modules = ModuleDir::new(dir.path().to_path_buf());
+        // Pre-seed `<grid_hash>.wasm` as already stored by another world.
+        let preexisting_hash = modules.save(&grid_wasm).unwrap();
+        assert!(modules.path_of(&preexisting_hash).unwrap().exists());
+
+        let quota = Arc::new(std::sync::Mutex::new(AccountStorageQuota::new(grid_len)));
+        let world =
+            WorldHandle::spawn(WorldCore::new("durable-preserve", WorldLimits::default()).unwrap());
+        let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_dir(modules.clone())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+            .with_storage_quota(Arc::clone(&quota), "alice");
+
+        let v1 = counter_release(&author, "counter", 1, v1_wasm);
+        let (v1_hash, _) = service
+            .install_bundle_with_policy(Some("admin"), &v1.to_bytes(), 5, InstallPolicy::Tracking)
+            .await
+            .expect("v1 durable install");
+        let (_, guest) = world
+            .issue("ada".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+        world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+
+        let incompatible = counter_release(&author, "counter", 2, grid_wasm.clone());
+        assert_eq!(incompatible.identity().content_hash, preexisting_hash);
+        assert!(matches!(
+            service
+                .update_bundle(Some("admin"), &incompatible.to_bytes(), 5, true)
+                .await,
+            Err(BundleUpdateError::RolledBack(_))
+        ));
+
+        assert!(
+            modules.path_of(&preexisting_hash).unwrap().exists(),
+            "rollback must NOT delete a module file that already existed prior to the failed update"
+        );
+        assert_eq!(modules.load(&preexisting_hash).unwrap(), grid_wasm);
+        assert_eq!(quota.lock().unwrap().charged_by("alice"), 0);
+        assert_eq!(service.active_module_hash().await, Some(v1_hash));
+        assert!(shows_count(&world, &guest, 2).await);
+    }
+
+    /// #8546 + #1067 (F12.10 shared-`ModuleDir` zero-headroom quota-bypass
+    /// regression): bouncing a candidate `v2` off an incompatible World A
+    /// (causing F12.9 `RolledBack`) must NOT leave `<v2_hash>.wasm` behind in
+    /// the shared `ModuleDir` to let an account at 0 remaining quota headroom
+    /// bypass F12.10 when applying `v2` to World B.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn apply_update_durable_shared_module_dir_blocks_zero_headroom_quota_bypass() {
+        use crate::account_charge::AccountStorageQuota;
+        use crate::program_update::{BundleUpdate, BundleUpdateError};
+        use crate::world::InstallPolicy;
+        use crate::world_store::ModuleDir;
+        use iroh_blobs::store::mem::MemStore;
+
+        let author = SigningKey::from_bytes(&[78; 32]);
+        let v1_counter = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let v1_grid = include_bytes!("../../../../examples/roc-grid/roc-grid.wasm").to_vec();
+        let v2_payload = counter_v2_payload();
+        let v2_len = u64::try_from(v2_payload.len()).unwrap();
+        let v2 = counter_release(&author, "counter", 2, v2_payload);
+        let v2_hash = v2.identity().content_hash.clone();
+
+        let dir = tempfile::tempdir().unwrap();
+        let shared_modules = ModuleDir::new(dir.path().to_path_buf());
+        let shared_quota = Arc::new(std::sync::Mutex::new(AccountStorageQuota::new(v2_len)));
+
+        // World A: durable world running roc-grid.wasm as "counter" v1 with mutated state.
+        let world_a =
+            WorldHandle::spawn(WorldCore::new("world-a", WorldLimits::default()).unwrap());
+        let service_a = WorldService::new(world_a.clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_dir(shared_modules.clone())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+            .with_storage_quota(Arc::clone(&shared_quota), "alice");
+        let grid_v1 = counter_release(&author, "counter", 1, v1_grid);
+        service_a
+            .install_bundle_with_policy(
+                Some("admin"),
+                &grid_v1.to_bytes(),
+                5,
+                InstallPolicy::Tracking,
+            )
+            .await
+            .expect("world A grid v1 installs");
+        let (_, guest_a) = world_a
+            .issue("ada".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        world_a
+            .input(guest_a.clone(), b"right".to_vec())
+            .await
+            .unwrap();
+
+        // World B: durable world running counter.wasm as "counter" v1 sharing ModuleDir & quota.
+        let world_b =
+            WorldHandle::spawn(WorldCore::new("world-b", WorldLimits::default()).unwrap());
+        let service_b = WorldService::new(world_b.clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_dir(shared_modules.clone())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+            .with_storage_quota(Arc::clone(&shared_quota), "alice");
+        let counter_v1 = counter_release(&author, "counter", 1, v1_counter);
+        let (world_b_v1_hash, _) = service_b
+            .install_bundle_with_policy(
+                Some("admin"),
+                &counter_v1.to_bytes(),
+                5,
+                InstallPolicy::Tracking,
+            )
+            .await
+            .expect("world B counter v1 installs");
+        let (_, guest_b) = world_b
+            .issue("ada".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        world_b
+            .input(guest_b.clone(), b"inc".to_vec())
+            .await
+            .unwrap();
+        world_b
+            .input(guest_b.clone(), b"inc".to_vec())
+            .await
+            .unwrap();
+        let world_b_prov_before = service_b.active_bundle_provenance().await;
+        let world_b_seq_before = world_b
+            .snapshot(guest_b.clone())
+            .await
+            .unwrap()
+            .current_sequence;
+
+        // Step 1: Bounce v2 off incompatible World A -> RolledBack, 0 charge, no orphan file.
+        assert!(!shared_modules.path_of(&v2_hash).unwrap().exists());
+        assert!(matches!(
+            service_a
+                .update_bundle(Some("admin"), &v2.to_bytes(), 5, true)
+                .await,
+            Err(BundleUpdateError::RolledBack(_))
+        ));
+        assert_eq!(shared_quota.lock().unwrap().charged_by("alice"), 0);
+        assert!(
+            !shared_modules.path_of(&v2_hash).unwrap().exists(),
+            "World A rollback must clean up <v2_hash>.wasm from shared ModuleDir"
+        );
+
+        // Step 2: Fill alice's storage quota to 100% (0 bytes headroom remaining).
+        shared_quota
+            .lock()
+            .unwrap()
+            .try_charge("alice", v2_len)
+            .unwrap();
+        assert_eq!(shared_quota.lock().unwrap().charged_by("alice"), v2_len);
+
+        // Step 3: Applying v2 to World B at 0 headroom MUST fail with QuotaExceeded.
+        match service_b
+            .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+            .await
+        {
+            Err(BundleUpdateError::QuotaExceeded(refusal)) => {
+                assert_eq!(refusal.account, "alice");
+                assert_eq!(refusal.limit_bytes, v2_len);
+                assert_eq!(refusal.charged_bytes, v2_len);
+                assert_eq!(refusal.requested_bytes, v2_len);
+            }
+            other => panic!("expected QuotaExceeded (no 0-headroom bypass), got {other:?}"),
+        }
+        assert_eq!(service_b.active_module_hash().await, Some(world_b_v1_hash));
+        assert_eq!(
+            service_b.active_bundle_provenance().await,
+            world_b_prov_before
+        );
+        assert_eq!(
+            world_b
+                .snapshot(guest_b.clone())
+                .await
+                .unwrap()
+                .current_sequence,
+            world_b_seq_before
+        );
+        assert!(shows_count(&world_b, &guest_b, 2).await);
+        assert!(!shared_modules.path_of(&v2_hash).unwrap().exists());
+
+        // Step 4: After releasing v2_len, applying v2 to World B succeeds,
+        // writes `<v2_hash>.wasm`, and charges `v2_len`.
+        shared_quota.lock().unwrap().release("alice", v2_len);
+        assert!(matches!(
+            service_b
+                .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+                .await,
+            Ok(BundleUpdate::Applied { .. })
+        ));
+        assert!(shared_modules.path_of(&v2_hash).unwrap().exists());
+        assert_eq!(shared_quota.lock().unwrap().charged_by("alice"), v2_len);
+        assert!(shows_count(&world_b, &guest_b, 2).await);
+    }
+
+    /// Polls `fut` until it returns `Poll::Pending` `stop_at` times, then drops it.
+    #[cfg(feature = "sandbox-exec")]
+    async fn run_until_pending_then_drop<F, T>(fut: F, stop_at: usize) -> (bool, usize)
+    where
+        F: Future<Output = T>,
+    {
+        let mut fut = std::pin::pin!(fut);
+        let mut pending_seen = 0usize;
+        std::future::poll_fn(|cx| match fut.as_mut().poll(cx) {
+            std::task::Poll::Ready(_) => std::task::Poll::Ready((true, pending_seen)),
+            std::task::Poll::Pending => {
+                pending_seen += 1;
+                if pending_seen >= stop_at {
+                    std::task::Poll::Ready((false, pending_seen))
+                } else {
+                    std::task::Poll::Pending
+                }
+            }
+        })
+        .await
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    async fn run_until_predicate_then_drop<F, T, P>(fut: F, mut should_cancel: P) -> bool
+    where
+        F: Future<Output = T>,
+        P: FnMut() -> bool,
+    {
+        let mut fut = std::pin::pin!(fut);
+        std::future::poll_fn(|cx| match fut.as_mut().poll(cx) {
+            std::task::Poll::Ready(_) => std::task::Poll::Ready(true),
+            std::task::Poll::Pending => {
+                if should_cancel() {
+                    std::task::Poll::Ready(false)
+                } else {
+                    std::task::Poll::Pending
+                }
+            }
+        })
+        .await
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    fn module_dir_entries(dir: &std::path::Path) -> BTreeSet<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    fn journal_committed_hash(journal: &CapturingJournal, hash: &str) -> bool {
+        use crate::world::JournalEntry;
+        journal.entries().iter().any(|entry| {
+            matches!(
+                entry,
+                JournalEntry::Committed { event }
+                    if matches!(
+                        &event.kind,
+                        WorldEventKind::ProgramInstalled { module_hash, .. }
+                            if module_hash == hash
+                    )
+            )
+        })
+    }
+
+    /// Durable async cancellation regression (#8546, zero-sleep deterministic):
+    /// dropping `WorldService::update_bundle` at ANY `Poll::Pending` boundary
+    /// (both pre-spawn and post-spawn) must preserve the durable invariant:
+    /// - if `ProgramInstalled` committed -> `<hash>.wasm` exists, quota == len,
+    ///   active module metadata matches the committed hash;
+    /// - if not committed -> `<hash>.wasm` (and any `.tmp`) is deleted and
+    ///   quota == 0;
+    /// - `profile_operation.lock().await` is an exact happens-before barrier.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn apply_update_durable_async_cancellation_preserves_file_journal_and_quota_invariants() {
+        use crate::account_charge::AccountStorageQuota;
+        use crate::world::InstallPolicy;
+        use crate::world_store::ModuleDir;
+        use iroh_blobs::store::mem::MemStore;
+
+        let author = SigningKey::from_bytes(&[79; 32]);
+        let v1_wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let v2_wasm = counter_v2_payload();
+        let v2_len = u64::try_from(v2_wasm.len()).unwrap();
+        let grid_wasm = include_bytes!("../../../../examples/roc-grid/roc-grid.wasm").to_vec();
+        let grid_len = u64::try_from(grid_wasm.len()).unwrap();
+
+        let v1_bytes = counter_release(&author, "counter", 1, v1_wasm).to_bytes();
+        let incompatible = counter_release(&author, "counter", 2, grid_wasm);
+        let grid_hash = incompatible.identity().content_hash.clone();
+        let incompatible_bytes = incompatible.to_bytes();
+        let v2 = counter_release(&author, "counter", 2, v2_wasm);
+        let v2_hash = v2.identity().content_hash.clone();
+        let v2_bytes = v2.to_bytes();
+
+        // Part 1: Full `stop_at = 1..=20` sweep for incompatible rollback (`grid_wasm`).
+        let mut rollback_completed_at = None;
+        for stop_at in 1..=20 {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = ModuleDir::new(dir.path().to_path_buf());
+            let journal = CapturingJournal::default();
+            let world = WorldHandle::spawn_durable(
+                WorldCore::new("cancel-rollback", WorldLimits::default()).unwrap(),
+                Box::new(NoProgram),
+                Some(Box::new(journal.clone())),
+            );
+            let quota = Arc::new(std::sync::Mutex::new(AccountStorageQuota::new(grid_len)));
+            let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+                .with_blob_store(MemStore::new().into())
+                .with_module_dir(modules)
+                .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+                .with_storage_quota(Arc::clone(&quota), "alice");
+
+            let (v1_hash, _) = service
+                .install_bundle_with_policy(Some("admin"), &v1_bytes, 5, InstallPolicy::Tracking)
+                .await
+                .expect("v1 installs");
+            let (_, guest) = world
+                .issue("ada".to_owned(), WorldScopes::GUEST)
+                .await
+                .unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+
+            let (completed, _) = run_until_pending_then_drop(
+                service.update_bundle(Some("admin"), &incompatible_bytes, 5, true),
+                stop_at,
+            )
+            .await;
+            let barrier = service.profile_operation.lock().await;
+            drop(barrier);
+
+            assert!(
+                !journal_committed_hash(&journal, &grid_hash),
+                "stop_at={stop_at}: incompatible candidate must never commit"
+            );
+            assert_eq!(
+                module_dir_entries(dir.path()),
+                BTreeSet::from([format!("{v1_hash}.wasm")]),
+                "stop_at={stop_at}: cancelled incompatible update leaked orphan/tmp file"
+            );
+            assert_eq!(
+                quota.lock().unwrap().charged_by("alice"),
+                0,
+                "stop_at={stop_at}: cancelled incompatible update leaked storage quota"
+            );
+            assert_eq!(service.active_module_hash().await, Some(v1_hash));
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS
+            );
+            assert!(shows_count(&world, &guest, 2).await);
+
+            if completed {
+                rollback_completed_at = Some(stop_at);
+                break;
+            }
+        }
+        assert!(
+            rollback_completed_at.is_some_and(|n| n >= 4),
+            "rollback sweep should exercise all suspension points before completing: {rollback_completed_at:?}"
+        );
+
+        // Part 2: Full `stop_at = 1..=20` sweep for valid `v2_wasm`.
+        let mut valid_completed_at = None;
+        let mut saw_uncommitted_cancel = false;
+        for stop_at in 1..=20 {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = ModuleDir::new(dir.path().to_path_buf());
+            let journal = CapturingJournal::default();
+            let world = WorldHandle::spawn_durable(
+                WorldCore::new("cancel-valid", WorldLimits::default()).unwrap(),
+                Box::new(NoProgram),
+                Some(Box::new(journal.clone())),
+            );
+            let quota = Arc::new(std::sync::Mutex::new(AccountStorageQuota::new(v2_len)));
+            let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+                .with_blob_store(MemStore::new().into())
+                .with_module_dir(modules)
+                .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+                .with_storage_quota(Arc::clone(&quota), "alice");
+
+            let (v1_hash, _) = service
+                .install_bundle_with_policy(Some("admin"), &v1_bytes, 5, InstallPolicy::Tracking)
+                .await
+                .expect("v1 installs");
+            let (_, guest) = world
+                .issue("ada".to_owned(), WorldScopes::GUEST)
+                .await
+                .unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+
+            let (completed, _) = run_until_pending_then_drop(
+                service.update_bundle(Some("admin"), &v2_bytes, 5, false),
+                stop_at,
+            )
+            .await;
+            let barrier = service.profile_operation.lock().await;
+            drop(barrier);
+
+            let committed = journal_committed_hash(&journal, &v2_hash);
+            let charged = quota.lock().unwrap().charged_by("alice");
+
+            if committed {
+                assert_eq!(
+                    module_dir_entries(dir.path()),
+                    BTreeSet::from([format!("{v1_hash}.wasm"), format!("{v2_hash}.wasm")]),
+                    "stop_at={stop_at}: journal committed v2 with mismatched ModuleDir entries"
+                );
+                assert_eq!(
+                    charged, v2_len,
+                    "stop_at={stop_at}: journal committed v2 with wrong quota charge ({charged} != {v2_len})"
+                );
+                assert_eq!(
+                    service.active_module_hash().await,
+                    Some(v2_hash.clone()),
+                    "stop_at={stop_at}: service metadata out of sync with committed v2"
+                );
+            } else {
+                assert!(
+                    !completed,
+                    "stop_at={stop_at}: valid v2 update completed without committing"
+                );
+                saw_uncommitted_cancel = true;
+                assert_eq!(
+                    module_dir_entries(dir.path()),
+                    BTreeSet::from([format!("{v1_hash}.wasm")]),
+                    "stop_at={stop_at}: uncommitted cancelled v2 leaked orphan/tmp file"
+                );
+                assert_eq!(
+                    charged, 0,
+                    "stop_at={stop_at}: uncommitted cancelled v2 leaked quota charge ({charged})"
+                );
+                assert_eq!(service.active_module_hash().await, Some(v1_hash));
+            }
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS
+            );
+            assert!(shows_count(&world, &guest, 2).await);
+
+            if completed {
+                valid_completed_at = Some(stop_at);
+                break;
+            }
+        }
+        assert!(
+            valid_completed_at.is_some_and(|n| n >= 4),
+            "valid v2 sweep should exercise all suspension points before completing: {valid_completed_at:?}"
+        );
+        assert!(
+            saw_uncommitted_cancel,
+            "sweep must exercise pre-spawn cancellation points"
+        );
+
+        // Part 3: Deterministic predicate-driven post-spawn commit cancellation (valid `v2_wasm`).
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = ModuleDir::new(dir.path().to_path_buf());
+            let journal = CapturingJournal::default();
+            let world = WorldHandle::spawn_durable(
+                WorldCore::new("cancel-post-spawn-commit", WorldLimits::default()).unwrap(),
+                Box::new(NoProgram),
+                Some(Box::new(journal.clone())),
+            );
+            let quota = Arc::new(std::sync::Mutex::new(AccountStorageQuota::new(v2_len)));
+            let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+                .with_blob_store(MemStore::new().into())
+                .with_module_dir(modules)
+                .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+                .with_storage_quota(Arc::clone(&quota), "alice");
+
+            let (v1_hash, _) = service
+                .install_bundle_with_policy(Some("admin"), &v1_bytes, 5, InstallPolicy::Tracking)
+                .await
+                .expect("v1 installs");
+            let (_, guest) = world
+                .issue("ada".to_owned(), WorldScopes::GUEST)
+                .await
+                .unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+
+            let baseline_strong = Arc::strong_count(&service.module_hash);
+            let completed = run_until_predicate_then_drop(
+                service.update_bundle(Some("admin"), &v2_bytes, 5, false),
+                || Arc::strong_count(&service.module_hash) > baseline_strong,
+            )
+            .await;
+            assert!(
+                !completed,
+                "deterministic post-spawn probe must cancel outer future while commit task is pending"
+            );
+            assert!(
+                service.profile_operation.try_lock().is_err(),
+                "detached commit task must hold profile_operation across caller cancellation"
+            );
+            assert_eq!(
+                quota.lock().unwrap().charged_by("alice"),
+                v2_len,
+                "detached commit task must retain F12.10 quota charge across caller cancellation"
+            );
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS - 1,
+                "detached commit task must retain upload permit across caller cancellation"
+            );
+
+            let barrier = service.profile_operation.lock().await;
+            drop(barrier);
+
+            assert!(journal_committed_hash(&journal, &v2_hash));
+            assert_eq!(
+                module_dir_entries(dir.path()),
+                BTreeSet::from([format!("{v1_hash}.wasm"), format!("{v2_hash}.wasm")])
+            );
+            assert_eq!(quota.lock().unwrap().charged_by("alice"), v2_len);
+            assert_eq!(service.active_module_hash().await, Some(v2_hash.clone()));
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS
+            );
+            assert!(shows_count(&world, &guest, 2).await);
+        }
+
+        // Part 4: Deterministic predicate-driven post-spawn rollback cancellation (`grid_wasm`).
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = ModuleDir::new(dir.path().to_path_buf());
+            let journal = CapturingJournal::default();
+            let world = WorldHandle::spawn_durable(
+                WorldCore::new("cancel-post-spawn-rollback", WorldLimits::default()).unwrap(),
+                Box::new(NoProgram),
+                Some(Box::new(journal.clone())),
+            );
+            let quota = Arc::new(std::sync::Mutex::new(AccountStorageQuota::new(grid_len)));
+            let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+                .with_blob_store(MemStore::new().into())
+                .with_module_dir(modules)
+                .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+                .with_storage_quota(Arc::clone(&quota), "alice");
+
+            let (v1_hash, _) = service
+                .install_bundle_with_policy(Some("admin"), &v1_bytes, 5, InstallPolicy::Tracking)
+                .await
+                .expect("v1 installs");
+            let (_, guest) = world
+                .issue("ada".to_owned(), WorldScopes::GUEST)
+                .await
+                .unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+
+            let baseline_strong = Arc::strong_count(&service.module_hash);
+            let completed = run_until_predicate_then_drop(
+                service.update_bundle(Some("admin"), &incompatible_bytes, 5, true),
+                || Arc::strong_count(&service.module_hash) > baseline_strong,
+            )
+            .await;
+            assert!(
+                !completed,
+                "deterministic post-spawn probe must cancel outer future while rollback task is pending"
+            );
+            assert!(
+                service.profile_operation.try_lock().is_err(),
+                "detached rollback task must hold profile_operation across caller cancellation"
+            );
+            assert_eq!(
+                quota.lock().unwrap().charged_by("alice"),
+                grid_len,
+                "detached rollback task must retain F12.10 quota charge until cleanup completes"
+            );
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS - 1,
+                "detached rollback task must retain upload permit until cleanup completes"
+            );
+
+            let barrier = service.profile_operation.lock().await;
+            drop(barrier);
+
+            assert!(!journal_committed_hash(&journal, &grid_hash));
+            assert_eq!(
+                module_dir_entries(dir.path()),
+                BTreeSet::from([format!("{v1_hash}.wasm")])
+            );
+            assert_eq!(quota.lock().unwrap().charged_by("alice"), 0);
+            assert_eq!(service.active_module_hash().await, Some(v1_hash));
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS
+            );
+            assert!(shows_count(&world, &guest, 2).await);
+        }
+    }
+
+    /// Zero-sleep concurrency & TOCTOU regression (#8546): a second concurrent
+    /// `update_bundle` arriving immediately after a cancelled in-flight update
+    /// must serialize behind the detached task's `profile_operation` lock so
+    /// tight F12.10 quota and `already_stored` / provenance checks never race.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn apply_update_cancelled_in_flight_serializes_concurrent_update_without_toctou() {
+        use crate::account_charge::AccountStorageQuota;
+        use crate::world::InstallPolicy;
+        use crate::world_store::ModuleDir;
+        use iroh_blobs::store::mem::MemStore;
+
+        let author = SigningKey::from_bytes(&[83; 32]);
+        let v1_wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let v2_wasm = counter_v2_payload();
+        let v2_len = u64::try_from(v2_wasm.len()).unwrap();
+        let grid_wasm = include_bytes!("../../../../examples/roc-grid/roc-grid.wasm").to_vec();
+        let grid_len = u64::try_from(grid_wasm.len()).unwrap();
+
+        let v1_bytes = counter_release(&author, "counter", 1, v1_wasm).to_bytes();
+        let incompatible = counter_release(&author, "counter", 2, grid_wasm);
+        let grid_hash = incompatible.identity().content_hash.clone();
+        let incompatible_bytes = incompatible.to_bytes();
+        let v2 = counter_release(&author, "counter", 2, v2_wasm);
+        let v2_hash = v2.identity().content_hash.clone();
+        let v2_bytes = v2.to_bytes();
+
+        // Subtest A: Tight quota (`v2_len.max(grid_len)`) — cancelled incompatible
+        // Request 1 followed immediately by concurrent valid `v2` Request 2.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = ModuleDir::new(dir.path().to_path_buf());
+            let journal = CapturingJournal::default();
+            let world = WorldHandle::spawn_durable(
+                WorldCore::new("toctou-tight-quota", WorldLimits::default()).unwrap(),
+                Box::new(NoProgram),
+                Some(Box::new(journal.clone())),
+            );
+            let quota = Arc::new(std::sync::Mutex::new(AccountStorageQuota::new(
+                v2_len.max(grid_len),
+            )));
+            let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+                .with_blob_store(MemStore::new().into())
+                .with_module_dir(modules)
+                .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+                .with_storage_quota(Arc::clone(&quota), "alice");
+
+            let (v1_hash, _) = service
+                .install_bundle_with_policy(Some("admin"), &v1_bytes, 5, InstallPolicy::Tracking)
+                .await
+                .expect("v1 installs");
+            let (_, guest) = world
+                .issue("ada".to_owned(), WorldScopes::GUEST)
+                .await
+                .unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+
+            let baseline_strong = Arc::strong_count(&service.module_hash);
+            let completed = run_until_predicate_then_drop(
+                service.update_bundle(Some("admin"), &incompatible_bytes, 5, true),
+                || Arc::strong_count(&service.module_hash) > baseline_strong,
+            )
+            .await;
+            assert!(!completed);
+            assert!(service.profile_operation.try_lock().is_err());
+            assert_eq!(quota.lock().unwrap().charged_by("alice"), grid_len);
+
+            let res2 = service
+                .update_bundle(Some("admin"), &v2_bytes, 5, false)
+                .await;
+            assert!(
+                matches!(
+                    res2,
+                    Ok(crate::program_update::BundleUpdate::Applied { .. })
+                ),
+                "concurrent v2 update must serialize behind cancelled rollback, wait for quota release, and apply cleanly: {res2:?}"
+            );
+
+            assert!(journal_committed_hash(&journal, &v2_hash));
+            assert!(!journal_committed_hash(&journal, &grid_hash));
+            assert_eq!(
+                module_dir_entries(dir.path()),
+                BTreeSet::from([format!("{v1_hash}.wasm"), format!("{v2_hash}.wasm")])
+            );
+            assert_eq!(quota.lock().unwrap().charged_by("alice"), v2_len);
+            assert_eq!(service.active_module_hash().await, Some(v2_hash.clone()));
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS
+            );
+            assert!(shows_count(&world, &guest, 2).await);
+        }
+
+        // Subtest B: Cancelled valid `v2` Request 1 followed immediately by
+        // concurrent identical `v2` Request 2 -> refuses cleanly without double-charge.
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = ModuleDir::new(dir.path().to_path_buf());
+            let journal = CapturingJournal::default();
+            let world = WorldHandle::spawn_durable(
+                WorldCore::new("toctou-duplicate-v2", WorldLimits::default()).unwrap(),
+                Box::new(NoProgram),
+                Some(Box::new(journal.clone())),
+            );
+            let quota = Arc::new(std::sync::Mutex::new(AccountStorageQuota::new(v2_len)));
+            let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+                .with_blob_store(MemStore::new().into())
+                .with_module_dir(modules)
+                .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+                .with_storage_quota(Arc::clone(&quota), "alice");
+
+            let (v1_hash, _) = service
+                .install_bundle_with_policy(Some("admin"), &v1_bytes, 5, InstallPolicy::Tracking)
+                .await
+                .expect("v1 installs");
+            let (_, guest) = world
+                .issue("ada".to_owned(), WorldScopes::GUEST)
+                .await
+                .unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+            world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+
+            let baseline_strong = Arc::strong_count(&service.module_hash);
+            let completed = run_until_predicate_then_drop(
+                service.update_bundle(Some("admin"), &v2_bytes, 5, false),
+                || Arc::strong_count(&service.module_hash) > baseline_strong,
+            )
+            .await;
+            assert!(!completed);
+            assert!(service.profile_operation.try_lock().is_err());
+            assert_eq!(quota.lock().unwrap().charged_by("alice"), v2_len);
+
+            let res2 = service
+                .update_bundle(Some("admin"), &v2_bytes, 5, false)
+                .await;
+            assert!(
+                matches!(
+                    res2,
+                    Err(crate::program_update::BundleUpdateError::Refused(_))
+                ),
+                "concurrent identical v2 update must wait for Request 1 commit and refuse cleanly without duplicate apply/charge: {res2:?}"
+            );
+
+            assert!(journal_committed_hash(&journal, &v2_hash));
+            assert_eq!(
+                module_dir_entries(dir.path()),
+                BTreeSet::from([format!("{v1_hash}.wasm"), format!("{v2_hash}.wasm")])
+            );
+            assert_eq!(quota.lock().unwrap().charged_by("alice"), v2_len);
+            assert_eq!(service.active_module_hash().await, Some(v2_hash));
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS
+            );
+            assert!(shows_count(&world, &guest, 2).await);
+        }
+    }
+
+    /// Durable async cancellation & drop-order regression for
+    /// `WorldService::install_wasm_authorized` (zero-sleep deterministic):
+    /// covers full suspension-point sweeps for denied (`GUEST`) and authorized
+    /// (`builder`) capabilities, post-spawn commit cancellation, and post-spawn
+    /// revocation rollback proving `module_file_guard` unlinks `<hash>.wasm`
+    /// strictly before `_profile_operation` unlocks.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn install_wasm_authorized_durable_async_cancellation_preserves_file_and_journal_invariants()
+     {
+        use crate::world_store::ModuleDir;
+        use iroh_blobs::store::mem::MemStore;
+
+        let counter_wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let counter_hash = module_hash(&counter_wasm);
+
+        // Part 1a: Full `stop_at = 1..=20` sweep for denied `GUEST` capability.
+        let mut denied_completed_at = None;
+        for stop_at in 1..=20 {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = ModuleDir::new(dir.path().to_path_buf());
+            let journal = CapturingJournal::default();
+            let world = WorldHandle::spawn_durable(
+                WorldCore::new("auth-cancel-denied", WorldLimits::default()).unwrap(),
+                Box::new(NoProgram),
+                Some(Box::new(journal.clone())),
+            );
+            let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+                .with_blob_store(MemStore::new().into())
+                .with_module_dir(modules);
+            let (_, guest_token) = world
+                .issue("guest".to_owned(), WorldScopes::GUEST)
+                .await
+                .unwrap();
+            let permit = service.try_reserve_module_upload().unwrap();
+
+            let (completed, _) = run_until_pending_then_drop(
+                service.install_wasm_authorized(
+                    guest_token,
+                    counter_wasm.clone(),
+                    5,
+                    &counter_hash,
+                    permit,
+                    None,
+                ),
+                stop_at,
+            )
+            .await;
+            let barrier = service.profile_operation.lock().await;
+            drop(barrier);
+
+            assert!(
+                !journal_committed_hash(&journal, &counter_hash),
+                "stop_at={stop_at}: denied GUEST install must never commit"
+            );
+            assert!(
+                module_dir_entries(dir.path()).is_empty(),
+                "stop_at={stop_at}: denied GUEST install leaked orphan/tmp file"
+            );
+            assert_eq!(service.active_module_hash().await, None);
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS
+            );
+
+            if completed {
+                denied_completed_at = Some(stop_at);
+                break;
+            }
+        }
+        assert!(
+            denied_completed_at.is_some_and(|n| n >= 3),
+            "denied sweep should exercise all suspension points before completing: {denied_completed_at:?}"
+        );
+
+        // Part 1b: Full `stop_at = 1..=20` sweep for authorized `builder` capability.
+        let mut authorized_completed_at = None;
+        let mut saw_uncommitted_cancel = false;
+        for stop_at in 1..=20 {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = ModuleDir::new(dir.path().to_path_buf());
+            let journal = CapturingJournal::default();
+            let world = WorldHandle::spawn_durable(
+                WorldCore::new("auth-cancel-builder", WorldLimits::default()).unwrap(),
+                Box::new(NoProgram),
+                Some(Box::new(journal.clone())),
+            );
+            let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+                .with_blob_store(MemStore::new().into())
+                .with_module_dir(modules);
+            let (_, builder_token) = world
+                .issue("bob".to_owned(), WorldScopes::from_role("builder").unwrap())
+                .await
+                .unwrap();
+            let permit = service.try_reserve_module_upload().unwrap();
+
+            let (completed, _) = run_until_pending_then_drop(
+                service.install_wasm_authorized(
+                    builder_token,
+                    counter_wasm.clone(),
+                    5,
+                    &counter_hash,
+                    permit,
+                    None,
+                ),
+                stop_at,
+            )
+            .await;
+            let barrier = service.profile_operation.lock().await;
+            drop(barrier);
+
+            let committed = journal_committed_hash(&journal, &counter_hash);
+            if committed {
+                assert_eq!(
+                    module_dir_entries(dir.path()),
+                    BTreeSet::from([format!("{counter_hash}.wasm")]),
+                    "stop_at={stop_at}: committed builder install missing module file"
+                );
+                assert_eq!(
+                    service.active_module_hash().await,
+                    Some(counter_hash.clone())
+                );
+            } else {
+                assert!(
+                    !completed,
+                    "stop_at={stop_at}: builder install completed without committing"
+                );
+                saw_uncommitted_cancel = true;
+                assert!(
+                    module_dir_entries(dir.path()).is_empty(),
+                    "stop_at={stop_at}: uncommitted cancelled builder install leaked orphan/tmp file"
+                );
+                assert_eq!(service.active_module_hash().await, None);
+            }
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS
+            );
+
+            if completed {
+                authorized_completed_at = Some(stop_at);
+                break;
+            }
+        }
+        assert!(
+            authorized_completed_at.is_some_and(|n| n >= 3),
+            "authorized sweep should exercise all suspension points before completing: {authorized_completed_at:?}"
+        );
+        assert!(
+            saw_uncommitted_cancel,
+            "authorized sweep must exercise pre-spawn cancellation points"
+        );
+
+        // Part 2: Deterministic post-spawn authorized commit cancellation (`builder` token).
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = ModuleDir::new(dir.path().to_path_buf());
+            let journal = CapturingJournal::default();
+            let world = WorldHandle::spawn_durable(
+                WorldCore::new("auth-post-spawn-commit", WorldLimits::default()).unwrap(),
+                Box::new(NoProgram),
+                Some(Box::new(journal.clone())),
+            );
+            let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+                .with_blob_store(MemStore::new().into())
+                .with_module_dir(modules);
+            let (_, builder_token) = world
+                .issue("bob".to_owned(), WorldScopes::from_role("builder").unwrap())
+                .await
+                .unwrap();
+            let permit = service.try_reserve_module_upload().unwrap();
+
+            let baseline_strong = Arc::strong_count(&service.module_hash);
+            let completed = run_until_predicate_then_drop(
+                service.install_wasm_authorized(
+                    builder_token,
+                    counter_wasm.clone(),
+                    5,
+                    &counter_hash,
+                    permit,
+                    None,
+                ),
+                || Arc::strong_count(&service.module_hash) > baseline_strong,
+            )
+            .await;
+            assert!(!completed);
+            assert!(service.profile_operation.try_lock().is_err());
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS - 1
+            );
+
+            let barrier = service.profile_operation.lock().await;
+            drop(barrier);
+
+            assert!(journal_committed_hash(&journal, &counter_hash));
+            assert_eq!(
+                module_dir_entries(dir.path()),
+                BTreeSet::from([format!("{counter_hash}.wasm")])
+            );
+            assert_eq!(
+                service.active_module_hash().await,
+                Some(counter_hash.clone())
+            );
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS
+            );
+        }
+
+        // Part 3: Deterministic post-spawn revocation rollback (proves `module_file_guard`
+        // unlinks `<hash>.wasm` strictly before `_profile_operation` releases).
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = ModuleDir::new(dir.path().to_path_buf());
+            let journal = CapturingJournal::default();
+            let world = WorldHandle::spawn_durable(
+                WorldCore::new("auth-post-spawn-revoke", WorldLimits::default()).unwrap(),
+                Box::new(NoProgram),
+                Some(Box::new(journal.clone())),
+            );
+            let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+                .with_blob_store(MemStore::new().into())
+                .with_module_dir(modules);
+            let (builder, builder_token) = world
+                .issue("bob".to_owned(), WorldScopes::from_role("builder").unwrap())
+                .await
+                .unwrap();
+            let permit = service.try_reserve_module_upload().unwrap();
+
+            let baseline_strong = Arc::strong_count(&service.module_hash);
+            let completed = run_until_predicate_then_drop(
+                service.install_wasm_authorized(
+                    builder_token,
+                    counter_wasm,
+                    5,
+                    &counter_hash,
+                    permit,
+                    None,
+                ),
+                || Arc::strong_count(&service.module_hash) > baseline_strong,
+            )
+            .await;
+            assert!(!completed);
+            assert!(service.profile_operation.try_lock().is_err());
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS - 1
+            );
+
+            // Revoke before the spawned commit task sends its actor commands.
+            assert!(world.revoke(builder.id).await.unwrap());
+
+            let barrier = service.profile_operation.lock().await;
+            drop(barrier);
+
+            assert!(!journal_committed_hash(&journal, &counter_hash));
+            assert!(
+                module_dir_entries(dir.path()).is_empty(),
+                "revoked post-spawn install must unlink <hash>.wasm before releasing profile_operation"
+            );
+            assert_eq!(service.active_module_hash().await, None);
+            assert_eq!(
+                service.upload_slots.available_permits(),
+                MAX_CONCURRENT_MODULE_UPLOADS
+            );
+        }
+    }
+
+    /// Defense-in-depth unit test for `save_module_with_cleanup_guard`:
+    /// verifies with zero sleeps on a `max_blocking_threads(1)` runtime that
+    /// dropping the outer future while the blocking save is in flight still
+    /// unlinks the newly-written `<hash>.wasm` once the blocking task finishes.
+    #[cfg(feature = "sandbox-exec")]
+    #[test]
+    fn save_module_with_cleanup_guard_cancellation_unlinks_orphan_file() {
+        use crate::world_store::ModuleDir;
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let modules = ModuleDir::new(dir.path().to_path_buf());
+            let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+            let hash = module_hash(&wasm);
+
+            // Occupy the sole blocking thread briefly so the first poll of
+            // `save_module_with_cleanup_guard` is 100% deterministically
+            // `Poll::Pending` regardless of OS scheduling.
+            let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+            let blocker = tokio::task::spawn_blocking(move || {
+                let _ = release_rx.recv();
+            });
+
+            let (completed, _) = run_until_pending_then_drop(
+                service::save_module_with_cleanup_guard(modules, wasm, &hash),
+                1,
+            )
+            .await;
+            assert!(
+                !completed,
+                "first poll of save_module_with_cleanup_guard must suspend while blocking pool is occupied"
+            );
+
+            // Release the blocker so the detached save task runs to completion
+            // on the sole blocking thread and drops its unread `(saved, guard)`.
+            release_tx.send(()).unwrap();
+            blocker.await.unwrap();
+
+            // Deterministic blocking-pool fence: cannot run until the detached
+            // save task has finished `modules.save` AND dropped its guard.
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+
+            assert!(
+                module_dir_entries(dir.path()).is_empty(),
+                "cancelled save_module_with_cleanup_guard leaked orphan file(s): {:?}",
+                module_dir_entries(dir.path())
+            );
+        });
+    }
+
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn joined_guest_install_is_actor_denied_and_journals_nothing() {
         let (world, service, journal) = durable_service();

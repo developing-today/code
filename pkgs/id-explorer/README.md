@@ -185,3 +185,33 @@ build under the ID programme — it is not built into this deployment.
     policy.)
   - Follow-up filed: #20766, the multi-tenant design under epic
     #2056 (see Target architecture above).
+
+- 2026-12-08: Access-only sign-in deployed — the `?token=` paste
+  flow is gone.
+  - Landed by PR #21050 (merge `b9012f9c7`): the Worker verifies
+    the Cloudflare Access JWT itself (RS256 against the Access
+    JWKS; iss/aud/exp checked; owner email or a service token's
+    common name admitted; fail-closed 503 when ID_WEB_TOKEN or the
+    Access coordinates are unset) and presents ID_WEB_TOKEN to the
+    container itself. `deploy.mjs` resolves ACCESS_AUD from the
+    Access app record at deploy time and refuses to deploy when it
+    cannot. Deploy run: Actions 48124011854 (success). The
+    ID_WEB_TOKEN Worker secret was (re)set the same day from the
+    Bitwarden secret named `id-explorer.web-token`.
+  - Live verification of that build caught a real defect: the
+    service-token identity was read from a `cn` claim, but
+    Cloudflare's documented service-token payload carries the
+    Client ID as `common_name` — a policy-admitted service token
+    was rejected 403. Fixed by PR #21063 (merge `c3fe76ca8`);
+    deploy run Actions 48132371693 (success).
+  - Verified from the outside (2026-12-08 ~19:00 UTC, build
+    `c3fe76ca8872`): an unauthenticated request is 302'd to Access;
+    through a temporary Access service token + policy (both
+    deleted immediately after), GET /version reports
+    `c3fe76ca8872`, GET / serves the explorer UI (HTTP 200, "ID
+    Default View") with no token prompt and no `?token=` link, and
+    the /ws/tags WebSocket upgrades (101). /version moved from the
+    phase-1 build to `b9012f9c749e` (#21050), then to
+    `c3fe76ca8872` (#21063). The Access app is back to the single
+    "Drew only" policy. Sign-in is now just: pass Access with the
+    Google account and the app loads.
