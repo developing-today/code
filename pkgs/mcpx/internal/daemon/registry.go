@@ -136,6 +136,11 @@ type leaseState struct {
 	// owned maps server name to the scope key that caller resolved to, for
 	// keys this caller alone can be using.
 	owned map[string]string
+	// owner is the per-user daemon key whose call created this lease, ""
+	// for the daemon owner. Only that key, or the daemon owner, may release
+	// or kill the lease (#21056). It is fixed at creation: a later call from
+	// another key under the same handle joins the lease but does not take it.
+	owner string
 }
 
 // cacheFile is the persisted schema cache.
@@ -3129,7 +3134,7 @@ func (r *Registry) resolvedFor(p *pool.Pool, cc config.CallContext) config.Resol
 		r.sessMu.Lock()
 		st, ok := r.leases[cc.CallID]
 		if !ok {
-			st = &leaseState{owned: map[string]string{}}
+			st = &leaseState{owned: map[string]string{}, owner: cc.Owner}
 			r.leases[cc.CallID] = st
 		}
 		st.lastSeen = time.Now()
@@ -3153,6 +3158,18 @@ func (r *Registry) warnDegraded(server string, scope config.Scope, key, reason s
 		return
 	}
 	r.logf("server %q: scope %q degraded to %s: %s", server, scope, key, reason)
+}
+
+// LeaseOwner reports the per-user key that created a caller lease ("" for
+// the daemon owner) and whether the handle is a live lease at all (#21056).
+func (r *Registry) LeaseOwner(callID string) (string, bool) {
+	r.sessMu.Lock()
+	defer r.sessMu.Unlock()
+	st, ok := r.leases[callID]
+	if !ok || st == nil {
+		return "", false
+	}
+	return st.owner, true
 }
 
 // ReleaseCaller stops instances created for a caller whose scope made them
