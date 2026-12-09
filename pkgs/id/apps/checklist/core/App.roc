@@ -494,14 +494,14 @@ insert_item = |row, item| {
 }
 
 ## Every live item, sorted by rank and then id.
-items : List(Op) -> List(Item)
-items = |ops| List.fold(creates(ops), [], |acc, c| {
+all_items : List(Op) -> List(Item)
+all_items = |ops| List.fold(creates(ops), [], |acc, c| {
     it = item_of(ops, c)
     if it.deleted { acc } else { insert_item(acc, it) }
 })
 
 list_items : List(Op), Str -> List(Item)
-list_items = |ops, name| List.keep_if(items(ops), |it| it.list == name)
+list_items = |ops, name| List.keep_if(all_items(ops), |it| it.list == name)
 
 shown_items : Model -> List(Item)
 shown_items = |model| {
@@ -510,7 +510,7 @@ shown_items = |model| {
 }
 
 list_names : List(Op) -> List(Str)
-list_names = |ops| List.fold(items(ops), [], |acc, it| {
+list_names = |ops| List.fold(all_items(ops), [], |acc, it| {
     if List.any(acc, |n| n == it.list) { acc } else { insert_name(acc, it.list) }
 })
 
@@ -549,13 +549,13 @@ conflict_kinds = |it| {
 
 conflict_report : List(Op) -> Str
 conflict_report = |ops| {
-    found = List.fold(items(ops), [], |acc, it| List.concat(acc, List.map(conflict_kinds(it), |k| "${it.uid}:${k}")))
+    found = List.fold(all_items(ops), [], |acc, it| List.concat(acc, List.map(conflict_kinds(it), |k| "${it.uid}:${k}")))
     if List.is_empty(found) { "CONFLICTS none" } else { "CONFLICTS ${Str.join_with(found, ",")}" }
 }
 
 ## One line per live item, for tests and replica comparison.
 digest : List(Op) -> Str
-digest = |ops| Str.join_with(List.map(items(ops), digest_line), "\n")
+digest = |ops| Str.join_with(List.map(all_items(ops), digest_line), "\n")
 
 digest_line : Item -> Str
 digest_line = |it| {
