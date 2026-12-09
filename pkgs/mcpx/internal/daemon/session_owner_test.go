@@ -211,7 +211,12 @@ func TestAKeyCannotResumeOrListAnotherKeysInstances(t *testing.T) {
 		}
 		lease.Release()
 	}
-	s := &Server{reg: &Registry{pools: map[string]*pool.Pool{"fake": p}, leases: map[string]*leaseState{}}}
+	s := &Server{reg: &Registry{
+		pools:  map[string]*pool.Pool{"fake": p},
+		views:  map[string]*config.Resolved{"fake": resolved},
+		order:  []string{"fake"},
+		leases: map[string]*leaseState{},
+	}}
 	mux := http.NewServeMux()
 	s.routesSessions(mux)
 	resume := func(session string, as func(*http.Request) *http.Request) *httptest.ResponseRecorder {
