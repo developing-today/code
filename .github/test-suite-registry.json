@@ -3050,6 +3050,24 @@
       "notes": "Paths truthed up by #18063: three fleet-queue Python SQL regressions ship as test data executed by Rust test harnesses in crates/fleet-queue/src/turso_queue.rs (implementation_repo_sql_and_budget_matrix, quarantine_atomic_sql_10671, claim_contention_sql_oracle_13602) and are now named; the fourth, bundle_cap_sql.py, is run by no harness and is registered separately as fleet-queue.bundle-cap-sql with its own venue."
     },
     {
+      "id": "fleet.ca.ssh",
+      "paths": [
+        "pkgs/fleet/crates/fleet-ca-ssh/Cargo.toml",
+        "pkgs/fleet/crates/fleet-ca-ssh/Cargo.lock",
+        "pkgs/fleet/crates/fleet-ca-ssh/src/lib.rs"
+      ],
+      "invocation": "cargo +1.99.1 test --manifest-path pkgs/fleet/crates/fleet-ca-ssh/Cargo.toml --all-targets --locked",
+      "venue": {
+        "workflow": ".github/workflows/fleet-rust-tests.yml",
+        "job_step": "fleet-rust-tests / Test the Fleet SSH CA crate (#21760)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [21760],
+      "notes": "Standalone nested Cargo workspace; the nightly fleet Rust workflow runs its SSH key round-trip suite independently of the main Fleet workspace member list."
+    },
+    {
       "id": "fleet-queue.bundle-cap-sql",
       "paths": ["pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py"],
       "invocation": "python3 -I pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py",
