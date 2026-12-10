@@ -1251,11 +1251,11 @@ fn file_extracts_archive(
         &local_manifest,
         &format!(
             "r2bak:{}/{}/{}/extracts-{date}.tar.gz",
-            cfg.r2_bucket, cfg.r2_prefix
+            cfg.r2_bucket, cfg.r2_prefix, date
         ),
         &format!(
             "r2bak:{}/{}/{}/extracts-{date}.manifest.json",
-            cfg.r2_bucket, cfg.r2_prefix
+            cfg.r2_bucket, cfg.r2_prefix, date
         ),
         &archive.digest,
         "R2 extracts",
@@ -1336,6 +1336,51 @@ fn rclone_run(rclone: &Path, envs: &[(String, String)], args: &[&str]) -> Result
     }
 }
 
+fn rclone_sha256(
+    rclone: &Path,
+    envs: &[(String, String)],
+    args: &[&str],
+) -> Result<String, String> {
+    let mut cmd = Command::new(rclone);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "rclone stdout unavailable".to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 1 << 20];
+    loop {
+        let count = match stdout.read(&mut buffer) {
+            Ok(count) => count,
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err.to_string());
+            }
+        };
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
 /// One offsite leg (R2 or Drive): upload, read back and sha-verify,
 /// then upload the manifest — the shell original's leg shape.
 fn leg_rclone(
@@ -1356,8 +1401,8 @@ fn leg_rclone(
     .map_err(|_| format!("{label} upload failed"))?;
     // A failed read-back reads as empty in the shell original and
     // surfaces as a sha mismatch with an empty `got`.
-    let got = match rclone_run(rclone, envs, &["cat", dest_gz]) {
-        Ok(bytes) => sha256_hex(&bytes),
+    let got = match rclone_sha256(rclone, envs, &["cat", dest_gz]) {
+        Ok(digest) => digest,
         Err(_) => String::new(),
     };
     if got != digest {
