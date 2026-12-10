@@ -231,8 +231,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    if raw_argv and raw_argv[0] == "apply" and "--" not in raw_argv:
-        parser.error("apply requires '--' before Home Manager switch arguments")
+    parse_argv = raw_argv
+    switch_args: list[str] = []
+    if raw_argv and raw_argv[0] == "apply":
+        if "--" not in raw_argv:
+            if "--help" not in raw_argv and "-h" not in raw_argv:
+                parser.error("apply requires '--' before Home Manager switch arguments")
+        else:
+            separator = raw_argv.index("--")
+            parse_argv = raw_argv[:separator]
+            switch_args = raw_argv[separator + 1 :]
+            if not switch_args or switch_args[0] != "switch":
+                parser.error("apply requires a Home Manager 'switch' command after '--'")
 
     p_record = sub.add_parser("record", help="validate + append one record")
     p_record.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
@@ -241,11 +251,6 @@ def main(argv: list[str] | None = None) -> int:
     p_apply = sub.add_parser("apply", help="record an override, then run Home Manager switch")
     p_apply.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
     p_apply.add_argument("--record", required=True, help="JSON record file to validate and append")
-    p_apply.add_argument(
-        "switch_args",
-        nargs=argparse.REMAINDER,
-        help="Home Manager switch arguments after '--'",
-    )
 
     p_validate = sub.add_parser("validate", help="load the ledger fail-closed")
     p_validate.add_argument(
@@ -256,9 +261,9 @@ def main(argv: list[str] | None = None) -> int:
     p_list.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
     p_list.add_argument("--open-only", action="store_true")
 
-    args = parser.parse_args(raw_argv)
-    if args.command == "apply" and (not args.switch_args or args.switch_args[0] != "switch"):
-        parser.error("apply requires a Home Manager 'switch' command after '--'")
+    args = parser.parse_args(parse_argv)
+    if args.command == "apply":
+        args.switch_args = switch_args
     try:
         if args.command == "record":
             raw = (
