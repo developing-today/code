@@ -7,6 +7,9 @@
 use ssh_key::{Algorithm, LineEnding, PrivateKey, rand_core::OsRng};
 use zeroize::Zeroizing;
 
+mod rotation;
+pub use rotation::{RotationError, RotationState, SyntheticRotation};
+
 /// Errors returned by SSH key operations.
 #[derive(Debug)]
 pub enum Error {
