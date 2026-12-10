@@ -23,7 +23,7 @@ fn types_value_row_stmt_and_helpers() {
     assert_eq!(stmt.sql, "SELECT ?");
     assert_eq!(stmt.args.len(), 1);
 
-    assert_eq!(parse_json_list(Some("["a", "b"]")).len(), 2);
+    assert_eq!(parse_json_list(Some("[\"a\", \"b\"]")).len(), 2);
     assert!(parse_json_list(None).is_empty());
     assert!((round6(1.2345678) - 1.234568).abs() < 1e-9);
 }
