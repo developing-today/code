@@ -56,6 +56,8 @@ jobs:
         run: bash .github/scripts/check-workflows.test.sh
       - name: Contract tests for pm-dispatch retry safety (#8950)
         run: bash .github/scripts/pm-dispatch-queue-post.test.sh
+      - name: Contract test for pm-dispatch session retry idempotency (#21835)
+        run: bash .github/scripts/pm-dispatch-start-idempotency.test.sh
       - name: Validate workflows and composite actions
         run: bash .github/scripts/check-workflows.sh
       - name: Contract tests for the ci-policy agreement checker (#7089)
