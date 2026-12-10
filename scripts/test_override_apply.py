@@ -11,6 +11,7 @@ Run with: python3 -I scripts/test_override_apply.py
 import importlib.util
 import json
 import pathlib
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -57,8 +58,8 @@ class HomeManagerApplyTests(unittest.TestCase):
                 self.assertEqual(len(ledger.load_ledger(ledger_dir)), 1)
                 return subprocess.CompletedProcess(command, 0)
 
-            with patch.object(ledger.shutil, "which", return_value=expected_command[0]), patch.object(
-                ledger.subprocess, "run", side_effect=run
+            with patch.object(shutil, "which", return_value=expected_command[0]), patch.object(
+                subprocess, "run", side_effect=run
             ):
                 result = ledger.main(
                     [
@@ -84,21 +85,21 @@ class HomeManagerApplyTests(unittest.TestCase):
             record = valid_record()
             del record["probe"]
             record_path = self.write_record(root, record)
-            with patch.object(ledger.shutil, "which", return_value="/bin/home-manager"), patch.object(
-                ledger.subprocess, "run"
+            with patch.object(shutil, "which", return_value="/bin/home-manager"), patch.object(
+                subprocess, "run"
             ) as run:
-                with self.assertRaises(ledger.LedgerError):
-                    ledger.main(
-                        [
-                            "apply",
-                            "--ledger-dir",
-                            str(ledger_dir),
-                            "--record",
-                            str(record_path),
-                            "--",
-                            "switch",
-                        ]
-                    )
+                result = ledger.main(
+                    [
+                        "apply",
+                        "--ledger-dir",
+                        str(ledger_dir),
+                        "--record",
+                        str(record_path),
+                        "--",
+                        "switch",
+                    ]
+                )
+            self.assertEqual(result, 1)
             run.assert_not_called()
             self.assertFalse(ledger_dir.exists())
 
@@ -108,8 +109,8 @@ class HomeManagerApplyTests(unittest.TestCase):
             ledger_dir = root / "overrides"
             record_path = self.write_record(root, valid_record())
             command = ["/bin/home-manager", "switch", "--flake", ".#user"]
-            with patch.object(ledger.shutil, "which", return_value=command[0]), patch.object(
-                ledger.subprocess,
+            with patch.object(shutil, "which", return_value=command[0]), patch.object(
+                subprocess,
                 "run",
                 return_value=subprocess.CompletedProcess(command, 7),
             ):
@@ -135,8 +136,8 @@ class HomeManagerApplyTests(unittest.TestCase):
             root = pathlib.Path(tmp)
             ledger_dir = root / "overrides"
             record_path = self.write_record(root, valid_record())
-            with patch.object(ledger.shutil, "which", return_value="/bin/home-manager"), patch.object(
-                ledger.subprocess, "run"
+            with patch.object(shutil, "which", return_value="/bin/home-manager"), patch.object(
+                subprocess, "run"
             ) as run:
                 with self.assertRaises(SystemExit) as raised:
                     ledger.main(
