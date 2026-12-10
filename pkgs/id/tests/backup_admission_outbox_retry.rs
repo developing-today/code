@@ -83,12 +83,14 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use id::admission::{OutboxEvent, OutboxHook};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 struct FlakyOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -110,7 +112,11 @@ fn backup_admission_outbox_failure_recovers_on_retry() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(FlakyOut(HookId::new("bk-ob").unwrap(), fail.clone(), cnt.clone())));
+    pipeline.register_outbox(Arc::new(FlakyOut(
+        HookId::new("bk-ob").unwrap(),
+        fail.clone(),
+        cnt.clone(),
+    )));
     let admission = BackupAdmission::new(pipeline);
 
     let alice = signing_key(11);
@@ -120,9 +126,20 @@ fn backup_admission_outbox_failure_recovers_on_retry() {
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
     let out = admission
-        .admit_upload(&mut store, op("bk-ob-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000)
+        .admit_upload(
+            &mut store,
+            op("bk-ob-1"),
+            &env,
+            &alice_pub,
+            1,
+            &sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
         .unwrap();
-    assert!(matches!(out, BackupAdmissionOutcome::Committed { pending_outbox, .. } if pending_outbox.len() == 1));
+    assert!(
+        matches!(out, BackupAdmissionOutcome::Committed { pending_outbox, .. } if pending_outbox.len() == 1)
+    );
 
     fail.store(false, Ordering::SeqCst);
     assert!(admission.pipeline().retry_outbox().unwrap().is_empty());

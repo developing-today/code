@@ -40,9 +40,14 @@ fn term_label_formats_text_control_truncation_hex_and_objects() {
     );
 
     let cid = ContentId::new(HashProfile::RawBlake3_256, [0x11; 32]);
-    assert_eq!(term_label(&Term::Object(ObjectRef::Content(cid))), cid.to_string());
     assert_eq!(
-        term_label(&Term::Object(ObjectRef::Envelope(EnvelopeId::from_content_id(cid)))),
+        term_label(&Term::Object(ObjectRef::Content(cid))),
+        cid.to_string()
+    );
+    assert_eq!(
+        term_label(&Term::Object(ObjectRef::Envelope(
+            EnvelopeId::from_content_id(cid)
+        ))),
         cid.to_string()
     );
 }

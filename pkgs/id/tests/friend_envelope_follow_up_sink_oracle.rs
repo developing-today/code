@@ -1,11 +1,17 @@
 //! PrepareHook FollowUpSink queueing oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -84,8 +90,16 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct FollowUpPrepare {
@@ -94,10 +108,16 @@ struct FollowUpPrepare {
     follow_up_env: SignedEnvelope,
 }
 impl PrepareHook for FollowUpPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { "ns/followup" }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        "ns/followup"
+    }
     fn prepare(&self, input: &PrepareInput<'_>) -> PrepareDecision {
-        input.follow_ups.request(self.follow_up_op.clone(), self.follow_up_env.clone());
+        input
+            .follow_ups
+            .request(self.follow_up_op.clone(), self.follow_up_env.clone());
         PrepareDecision::Proceed
     }
 }
@@ -106,12 +126,23 @@ impl PrepareHook for FollowUpPrepare {
 fn friend_prepare_hook_follow_up_surfaces_in_committed_outcome() {
     let alice = key(11);
     let bob = key(22);
-    let env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 301)).unwrap());
-    let follow_env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 302)).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 301)).unwrap(),
+    );
+    let follow_env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 302)).unwrap(),
+    );
     let follow_op = OperationId::new("fe-fu-child").unwrap();
 
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
     pipeline.register_prepare(Arc::new(FollowUpPrepare {
         id: HookId::new("fu-hook").unwrap(),
@@ -121,9 +152,16 @@ fn friend_prepare_hook_follow_up_surfaces_in_committed_outcome() {
     let admission = FriendEnvelopeAdmission::new(pipeline);
 
     let FriendEnvelopeAdmissionOutcome::Committed { follow_ups, .. } = admission
-        .admit(OperationId::new("fe-fu-parent").unwrap(), &env, &ctx(), |_| Ok(()))
+        .admit(
+            OperationId::new("fe-fu-parent").unwrap(),
+            &env,
+            &ctx(),
+            |_| Ok(()),
+        )
         .unwrap()
-    else { panic!("expected Committed"); };
+    else {
+        panic!("expected Committed");
+    };
     assert_eq!(follow_ups.len(), 1);
     assert_eq!(follow_ups[0].operation_id, follow_op);
 }
