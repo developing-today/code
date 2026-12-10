@@ -55,3 +55,19 @@ toolbar, a marked sidebar, and each preference as one prompt line
 Plain mode still emits no escape bytes. Both lowerers dispatch on the
 one `COMPOSITE_KINDS` list. Gopher, Gemini and the vocabulary
 unification remain.
+
+## 2026-12-10T14:30:00Z Progress: slice 3 (Gopher and Gemini)
+
+New module `lower_semantic/composite_line.rs`, dispatched from `lower_gopher_node` and
+`lower_gemini_node` on `COMPOSITE_KINDS`, as the HTML and terminal lowerers already are.
+
+- Each kind keeps the shape of its terminal form (`+= T =+`, `== T ==`, `[ T ]`, numbered tabs).
+- `menu-item` links to `<base>/action/<name>`, the route the document's own actions use; a
+  disabled item or one with no action is plain text.
+- `preference` prints its one-line state (shared with the terminal form), then a Gopher type `7`
+  item or a Gemini input prompt on `<base>/input/<bind>`, the route `field` already uses. The Gemini
+  prompt is registered in `input_prompts`, so a bare request to the route answers with status 10
+  and that line as the prompt. A disabled preference offers no prompt.
+- A `dialog` with a false `show` slot is not rendered.
+
+Remaining: slice 4, one vocabulary table shared by the four lowerers with a drift test.

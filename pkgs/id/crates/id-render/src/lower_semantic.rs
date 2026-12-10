@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 mod composite;
+mod composite_line;
 
 /// One action declared on a [`SemanticDoc`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1177,6 +1178,18 @@ fn lower_gopher_node(
                     sanitize_gopher_field(&action)
                 );
             }
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
+                composite_line::lower_gopher_composite(
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    opts,
+                    host,
+                    port,
+                    out,
+                );
+            }
             "embed-slot" => {
                 let app = attrs.get("app").map(String::as_str).unwrap_or("app");
                 let fb = attrs.get("fallback").map(String::as_str).unwrap_or(app);
@@ -1311,6 +1324,17 @@ fn lower_gemini_node(
                 if !t.trim().is_empty() {
                     let _ = writeln!(body, "> {t}");
                 }
+            }
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
+                composite_line::lower_gemini_composite(
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    base_route,
+                    body,
+                    prompts,
+                );
             }
             "embed-slot" => {
                 let app = attrs.get("app").map(String::as_str).unwrap_or("app");

@@ -38,12 +38,12 @@ pub(super) const COMPOSITE_KINDS: &[&str] = &[
 
 /// Whether a binding slot's value reads as false: the element it gates
 /// is then not rendered or not enabled.
-fn slot_is_false(value: Option<&String>) -> bool {
+pub(super) fn slot_is_false(value: Option<&String>) -> bool {
     value.is_some_and(|v| matches!(v.trim(), "false" | "0" | "no" | "off" | ""))
 }
 
 /// Whether a binding slot's value reads as true.
-fn slot_is_true(value: Option<&String>) -> bool {
+pub(super) fn slot_is_true(value: Option<&String>) -> bool {
     value.is_some_and(|v| matches!(v.trim(), "true" | "1" | "yes" | "on"))
 }
 
@@ -83,7 +83,7 @@ fn lower_body(
 }
 
 /// The `title` attribute, or `fallback` when it is missing.
-fn title_or<'a>(attrs: &'a BTreeMap<String, String>, fallback: &'a str) -> &'a str {
+pub(super) fn title_or<'a>(attrs: &'a BTreeMap<String, String>, fallback: &'a str) -> &'a str {
     attrs.get("title").map_or(fallback, String::as_str)
 }
 
@@ -601,7 +601,10 @@ pub(super) fn lower_term_composite(
 /// One terminal line for a `preference`: a checkbox for a toggle, the
 /// chosen value and its options for a choice, a bracketed value with any
 /// range for text and number.
-fn term_preference(attrs: &BTreeMap<String, String>, children: &[SemanticDocNode]) -> String {
+pub(super) fn term_preference(
+    attrs: &BTreeMap<String, String>,
+    children: &[SemanticDocNode],
+) -> String {
     let bind = attrs.get("bind").map_or("preference", String::as_str);
     let label = strip_ctrl(attrs.get("label").map_or(bind, String::as_str));
     let value = strip_ctrl(attrs.get("value").map_or("", String::as_str));
