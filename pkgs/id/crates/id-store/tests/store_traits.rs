@@ -133,6 +133,10 @@ fn same<T: Debug + PartialEq>(
     native
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 #[derive(Debug)]
 struct BothBackends {
     native: EventStore,
@@ -911,6 +915,90 @@ async fn test_a_topic_resolves_to_the_authors_applied_in_it() {
         BTreeMap::from([(who_carol, vec![ChainLog])])
     );
     assert!(store.resolve(&group(3)).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_shared_hosted_topic_fixture_matches_native_topic_store_across_a_fork() {
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/tenant-d1-topic-author.json"
+    ))
+    .unwrap();
+    let topic = group(4);
+    let other_topic = group(5);
+    assert_eq!(fixture["topic_hex"], hex(topic.as_bytes()));
+    assert_eq!(fixture["other_topic_hex"], hex(other_topic.as_bytes()));
+
+    let event_bytes = |name: &str| -> Vec<u8> {
+        fixture["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["name"] == name)
+            .unwrap_or_else(|| panic!("shared fixture is missing {name}"))["bytes_hex"]
+            .as_str()
+            .unwrap()
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    };
+    let resolve_fixture_authors = |field: &str| -> BTreeMap<VerifyingKey, Vec<ChainLog>> {
+        fixture["expected"][field]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|author| {
+                let bytes: Vec<u8> = author
+                    .as_str()
+                    .unwrap()
+                    .as_bytes()
+                    .chunks_exact(2)
+                    .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                    .collect();
+                let bytes: [u8; 32] = bytes.try_into().unwrap();
+                (VerifyingKey::from_bytes(&bytes).unwrap(), vec![ChainLog])
+            })
+            .collect()
+    };
+
+    let (_dir, store) = open();
+    for name in [
+        "alice0",
+        "alice_topic1",
+        "alice_topic2",
+        "bob_topic0",
+        "carol_other0",
+    ] {
+        assert!(matches!(
+            store.ingest(&event_bytes(name), None, 0).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+    }
+    assert_eq!(
+        store.resolve(&topic).await.unwrap(),
+        resolve_fixture_authors("topic_before_fork")
+    );
+    assert_eq!(
+        store.resolve(&other_topic).await.unwrap(),
+        resolve_fixture_authors("other_topic_before_fork")
+    );
+
+    let alice = key(41);
+    assert_eq!(
+        store.ingest(&event_bytes("alice_rival1"), None, 0).unwrap(),
+        Ingest::Fork {
+            author: *author_of(&alice).as_bytes(),
+            seq: 1,
+        }
+    );
+    assert_eq!(
+        store.resolve(&topic).await.unwrap(),
+        resolve_fixture_authors("topic_after_fork")
+    );
+    assert_eq!(
+        store.resolve(&other_topic).await.unwrap(),
+        resolve_fixture_authors("other_topic_after_fork")
+    );
 }
 
 #[tokio::test]
