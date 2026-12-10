@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -108,7 +108,8 @@ fn file_operation_ledger_cross_restart_replay_never_reinvokes_commit() {
             Arc::new(MemoryOutboxJournal::new()),
         );
         assert!(matches!(
-            p.run(op("st-rsc-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap(),
+            p.run(op("st-rsc-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+                .unwrap(),
             PipelineOutcome::Committed { .. }
         ));
     }
