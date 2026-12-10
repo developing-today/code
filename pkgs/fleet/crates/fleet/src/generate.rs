@@ -27,7 +27,7 @@
 //! - **Entropy accounting.** Each artifact records its effective source
 //!   entropy in bits in its receipt. Generic secret random-byte requests
 //!   require at least 128 bits by default and reject below-floor requests
-//!   before reading entropy.
+//!   before reading entropy. Password policies default to a 70-bit floor.
 //!
 //! Production entropy is [`OsEntropy`], the operating system CSPRNG
 //! through `getrandom`. The [`EntropySource`] and [`Signer`] traits are
@@ -61,7 +61,7 @@ pub const MAX_RANDOM_BYTES: usize = 4096;
 pub const ARTIFACT_ID_LEN: usize = 16;
 
 /// Default minimum entropy for generic secret random-byte requests.
-pub const DEFAULT_ENTROPY_FLOOR_BITS: f64 = 128.0;
+pub const DEFAULT_ENTROPY_FLOOR_BITS: u32 = 128;
 
 /// A stable opaque identity for one generated object.
 ///
@@ -242,7 +242,7 @@ pub struct GenerateRequest {
     /// Defaults to [`DEFAULT_ENTROPY_FLOOR_BITS`]. A named policy may
     /// deliberately choose a different floor with
     /// [`GenerateRequest::with_entropy_floor_bits`].
-    pub entropy_floor_bits: f64,
+    pub entropy_floor_bits: u32,
 }
 
 impl GenerateRequest {
@@ -259,7 +259,7 @@ impl GenerateRequest {
     }
 
     /// Set the minimum source entropy accepted for this request.
-    pub fn with_entropy_floor_bits(mut self, bits: f64) -> Self {
+    pub fn with_entropy_floor_bits(mut self, bits: u32) -> Self {
         self.entropy_floor_bits = bits;
         self
     }
@@ -500,10 +500,7 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
                 ));
             }
             let effective_entropy_bits = (len as f64) * 8.0;
-            if !request.entropy_floor_bits.is_finite()
-                || request.entropy_floor_bits < 0.0
-                || effective_entropy_bits < request.entropy_floor_bits
-            {
+            if effective_entropy_bits < f64::from(request.entropy_floor_bits) {
                 return Err(GenerateError::PolicyUnsatisfiable(
                     "effective entropy is below the policy floor",
                 ));
@@ -697,6 +694,9 @@ pub const MAX_PASSWORD_LEN: usize = 256;
 /// The default password length: 32 characters.
 pub const DEFAULT_PASSWORD_LEN: usize = 32;
 
+/// Default minimum effective entropy for generated human passwords.
+pub const DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS: u32 = 70;
+
 /// One ASCII character class a [`PasswordPolicy`] can require.
 /// Membership is defined over visible non-space ASCII
 /// (U+0021–U+007E): `A`–`Z`, `a`–`z` and `0`–`9` are the first three
@@ -727,7 +727,7 @@ impl AsciiClass {
 
 /// A password policy for [`generate_password`]. The default policy
 /// produces exactly 32 characters from U+0021–U+007E with no class
-/// requirements and no exclusions.
+/// requirements or exclusions and a 70-bit entropy floor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PasswordPolicy {
     /// Number of characters. Must be at least 1 and at most
@@ -746,6 +746,9 @@ pub struct PasswordPolicy {
     /// An optional display name or path, carried into the artifact
     /// exactly as [`GenerateRequest::locator`] is. Never secret.
     pub locator: Option<String>,
+    /// Minimum effective entropy accepted before sampling. Defaults to
+    /// [`DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS`].
+    pub entropy_floor_bits: u32,
 }
 
 impl Default for PasswordPolicy {
@@ -756,6 +759,7 @@ impl Default for PasswordPolicy {
             required: Vec::new(),
             excluded: Vec::new(),
             locator: None,
+            entropy_floor_bits: DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS,
         }
     }
 }
@@ -903,6 +907,12 @@ pub fn generate_password(
     entropy: &mut dyn EntropySource,
 ) -> Result<GeneratedArtifact, GenerateError> {
     let resolved = policy.resolve()?;
+    let effective_entropy_bits = policy.entropy_bits()?;
+    if effective_entropy_bits < f64::from(policy.entropy_floor_bits) {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "effective entropy is below the policy floor",
+        ));
+    }
 
     // Missing classes by index into resolved.required, with the
     // member sizes count_completions needs.
@@ -944,7 +954,6 @@ pub fn generate_password(
     entropy
         .fill(&mut id)
         .map_err(|_| GenerateError::EntropyUnavailable)?;
-    let effective_entropy_bits = policy.entropy_bits()?;
     Ok(GeneratedArtifact {
         id: ArtifactId(id),
         version: CONTRACT_VERSION,
@@ -1558,7 +1567,7 @@ mod tests {
             format,
             ..GenerateRequest::secret_random_bytes(len)
         }
-        .with_entropy_floor_bits(0.0)
+        .with_entropy_floor_bits(0)
     }
 
     fn base16_lower_oracle(bytes: &[u8]) -> Vec<u8> {
@@ -1947,6 +1956,7 @@ mod tests {
                 required: vec![AsciiClass::Uppercase, AsciiClass::Lowercase],
                 excluded: vec![],
                 locator: None,
+                entropy_floor_bits: 0,
             },
             PasswordPolicy {
                 length: 64,
@@ -1954,6 +1964,7 @@ mod tests {
                 required: vec![AsciiClass::Digits],
                 excluded: vec![],
                 locator: None,
+                entropy_floor_bits: 0,
             },
         ];
         for policy in &policies {
@@ -1978,6 +1989,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn password_below_floor_refuses_before_drawing_entropy() {
+        let policy = PasswordPolicy {
+            length: 4,
+            alphabet: Some(vec!['a', 'b']),
+            entropy_floor_bits: DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS,
+            ..Default::default()
+        };
+        let mut entropy = CountingEntropy::new(0);
+        assert!(matches!(
+            generate_password(&policy, &mut entropy),
+            Err(GenerateError::PolicyUnsatisfiable(_))
+        ));
+        assert_eq!(entropy.draws, 0, "below-floor password drew entropy");
     }
 
     /// Brute-force oracle: enumerate every string over a tiny
@@ -2182,6 +2209,7 @@ mod tests {
             format: Format::Raw,
             classification: Classification::Secret,
             locator: None,
+            entropy_floor_bits: DEFAULT_ENTROPY_FLOOR_BITS,
         };
         assert!(matches!(
             generate(&req, &mut e, None),
@@ -2202,6 +2230,7 @@ mod tests {
             required: vec![AsciiClass::Lowercase, AsciiClass::Digits],
             excluded: vec![],
             locator: None,
+            entropy_floor_bits: 0,
         };
         assert_eq!(policy.sample_space_count().unwrap(), "12");
         let bits = policy.entropy_bits().unwrap();
@@ -2330,6 +2359,7 @@ mod tests {
             format: Format::Raw,
             classification: Classification::Public,
             locator: None,
+            entropy_floor_bits: DEFAULT_ENTROPY_FLOOR_BITS,
         };
         assert!(matches!(
             generate(&req, &mut e, None),
@@ -2558,6 +2588,7 @@ mod tests {
             format: Format::Base64UrlNoPad,
             classification: Classification::Secret,
             locator: None,
+            entropy_floor_bits: DEFAULT_ENTROPY_FLOOR_BITS,
         };
         assert!(matches!(
             generate(&req, &mut e, None),
