@@ -79,7 +79,7 @@ function signOidc(repository: string): string {
 // hermetic launch tests to stub queue methods; no queue credentials reach a
 // real service because every unmocked fetch is blocked above.
 process.env.QUEUE_BROKER_TOKEN_FILE ??= "/nonexistent-dispatch-test/broker-token";
-process.env.QUEUE_BROKER_TOKEN ??= "dispatch-server-test-broker-token";
+process.env.QUEUE_BROKER_TOKEN = "dispatch-server-test-broker-token";
 process.env.DISPATCH_API_TOKEN = "dispatch-wake-test-token";
 process.env.PM_DISPATCH_WORKTREE_ROOT = "off";
 const idempotencyDirectory = mkdtempSync(join(tmpdir(), "pm-dispatch-server-test-"));
@@ -116,10 +116,10 @@ describe("POST /v1/sessions directory scoping (issue #2903)", () => {
     expect(body.error).toMatch(/directory/);
   });
 
-  test("OIDC + omitted directory passes validation (fails later at the unconfigured queue)", async () => {
-    // No broker token in test env, so a request that clears
-    // validation reaches requireQueue() and maps to 502 — proving the
-    // directory gate let it through. Any network beyond JWKS throws.
+  test("OIDC + omitted directory passes validation (fails later at the blocked queue)", async () => {
+    // A request that clears validation reaches requireQueue() and maps
+    // the blocked broker fetch to 502, proving the directory gate let it
+    // through. Any network beyond JWKS throws.
     const token = signOidc("developing-today/code");
     const res = await handler(sessionsRequest(token, base));
     expect(res.status).toBe(502);
