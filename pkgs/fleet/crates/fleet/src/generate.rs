@@ -504,6 +504,7 @@ pub struct GeneratedArtifact {
     format: Format,
     locator: Option<String>,
     effective_entropy_bits: f64,
+    password_profile: Option<&'static str>,
     material: Material,
 }
 
@@ -578,6 +579,9 @@ impl GeneratedArtifact {
         if let Algorithm::GraphemePassword { len } = self.algorithm {
             receipt["generation_length"] = serde_json::json!(len);
             receipt["generation_length_unit"] = serde_json::json!("extended-grapheme-clusters");
+        }
+        if let Some(profile) = self.password_profile {
+            receipt["password_profile"] = serde_json::json!(profile);
         }
         receipt
     }
@@ -702,6 +706,7 @@ pub fn generate(
         format: request.format,
         locator: request.locator.clone(),
         effective_entropy_bits: (len as f64) * 8.0,
+        password_profile: None,
         material,
     })
 }
@@ -1077,6 +1082,7 @@ pub fn generate_password(
         format: Format::Raw,
         locator: policy.locator.clone(),
         effective_entropy_bits,
+        password_profile: None,
         material: Material::Secret(SecretBytes(Zeroizing::new(
             std::mem::take(&mut *password).into_bytes(),
         ))),
@@ -1093,6 +1099,13 @@ pub fn generate_password(
 /// constructive fallback for constrained alphabets.
 pub const MAX_GRAPHEME_PASSWORD_ATTEMPTS: usize = 128;
 
+/// Default grapheme counts for the built-in password profiles.
+pub const DEFAULT_CLEAR_PASSWORD_LEN: usize = 24;
+pub const DEFAULT_STANDARD_PASSWORD_LEN: usize = 32;
+pub const DEFAULT_LONG_PASSWORD_LEN: usize = 64;
+
+const STANDARD_PASSWORD_ALPHABET: &str = "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+
 /// Named password alphabets layered on the grapheme-atomic generator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphemePasswordProfile {
@@ -1105,13 +1118,33 @@ pub enum GraphemePasswordProfile {
 }
 
 impl GraphemePasswordProfile {
+    /// Stable, lowercase profile name used in receipts.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            GraphemePasswordProfile::Clear => "clear",
+            GraphemePasswordProfile::Standard => "standard",
+            GraphemePasswordProfile::Long => "long",
+        }
+    }
+
     /// Build this profile's default policy. Length is measured in
     /// extended grapheme clusters by [`generate_grapheme_password`].
     pub fn default_policy(self) -> GraphemePasswordPolicy {
-        // Initial profile seam; profile defaults are filled in below.
+        let (length, symbols): (usize, &str) = match self {
+            GraphemePasswordProfile::Clear => (
+                DEFAULT_CLEAR_PASSWORD_LEN,
+                "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789",
+            ),
+            GraphemePasswordProfile::Standard => {
+                (DEFAULT_STANDARD_PASSWORD_LEN, STANDARD_PASSWORD_ALPHABET)
+            }
+            GraphemePasswordProfile::Long => {
+                (DEFAULT_LONG_PASSWORD_LEN, STANDARD_PASSWORD_ALPHABET)
+            }
+        };
         GraphemePasswordPolicy {
-            length: DEFAULT_PASSWORD_LEN,
-            alphabet: vec!["a".into(), "b".into()],
+            length,
+            alphabet: symbols.chars().map(String::from).collect(),
             locator: None,
             entropy_floor_bits: None,
         }
@@ -1244,6 +1277,7 @@ pub fn generate_grapheme_password(
             format: Format::Raw,
             locator: policy.locator.clone(),
             effective_entropy_bits,
+            password_profile: None,
             material: Material::Secret(SecretBytes(Zeroizing::new(
                 std::mem::take(&mut *password).into_bytes(),
             ))),
@@ -1252,6 +1286,20 @@ pub fn generate_grapheme_password(
     Err(GenerateError::PolicyUnsatisfiable(
         "grapheme alphabet could not form the requested length within the retry limit",
     ))
+}
+
+/// Generate a password using one of the named built-in profiles.
+///
+/// The selected profile is included in the provenance-safe receipt;
+/// generated material remains available only through the explicit
+/// secret-material accessors.
+pub fn generate_grapheme_password_profile(
+    profile: GraphemePasswordProfile,
+    entropy: &mut dyn EntropySource,
+) -> Result<GeneratedArtifact, GenerateError> {
+    let mut artifact = generate_grapheme_password(&profile.default_policy(), entropy)?;
+    artifact.password_profile = Some(profile.as_str());
+    Ok(artifact)
 }
 
 // ---------------------------------------------------------------------
@@ -1308,6 +1356,7 @@ pub fn generate_uuid4(entropy: &mut dyn EntropySource) -> Result<GeneratedArtifa
         format: Format::Raw,
         locator: None,
         effective_entropy_bits: 122.0,
+        password_profile: None,
         material: Material::Public(text.into_bytes()),
     })
 }
@@ -1392,6 +1441,7 @@ pub fn generate_token_urlsafe(
         format: Format::Base64UrlNoPad,
         locator: None,
         effective_entropy_bits: TOKEN_URLSAFE_ENTROPY_BITS as f64,
+        password_profile: None,
         material: Material::Secret(SecretBytes(Zeroizing::new(text.as_bytes().to_vec()))),
     })
 }
@@ -2359,8 +2409,9 @@ mod tests {
                 }
             }
 
-            let artifact = generate_grapheme_password(&policy, &mut CountingEntropy::new(0x51))
-                .expect("the built-in profile satisfies its default entropy floor");
+            let artifact =
+                generate_grapheme_password_profile(profile, &mut CountingEntropy::new(0x51))
+                    .expect("the built-in profile satisfies its default entropy floor");
             let output = password_string(&artifact);
             let clusters: Vec<_> = output.graphemes(true).collect();
             assert_eq!(clusters.len(), expected_length);
@@ -2369,6 +2420,7 @@ mod tests {
                     .iter()
                     .all(|cluster| { alphabet.iter().any(|candidate| candidate == *cluster) })
             );
+            assert_eq!(artifact.receipt()["password_profile"], profile.as_str());
         }
     }
 
