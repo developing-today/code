@@ -65,7 +65,13 @@ import {
 import type { IngestOutcome } from "./bridge-store.ts";
 import { custodyReport } from "./custody.ts";
 import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict, type SyncWatermark } from "./sync-coord.ts";
-import { ExportProductionError, exportSetsToWire, produceTwoSourceExport } from "./export.ts";
+import {
+  ExportProductionError,
+  type ExportStatePayload,
+  exportSetsToWire,
+  HOSTED_STATE_FORMAT_V1,
+  produceTwoSourceExport,
+} from "./export.ts";
 import {
   FENCE_RETRY_AFTER_SECONDS,
   HDR_MIGRATION,
@@ -1944,9 +1950,26 @@ export class UserDO {
           // log lives — this DO until a rehome flips it to D1 — and
           // the bundle stamps the event watermark beside the DO's
           // state watermark, so an import knows both halves replayed.
+          //
+          // The state half (#15538 state-payload design §7): every kv
+          // row and the DO head, read together in this synchronous
+          // turn before anything is awaited, so no write can land
+          // between them — the rows are exactly the ones the head
+          // counts. No meta row travels: those are this object's own
+          // operational state. SQLite's default BINARY collation
+          // orders keys by bytes, the order the verifier checks.
+          const stateKv = this.state.storage.sql
+            .exec("SELECT key, value FROM kv ORDER BY key")
+            .toArray()
+            .map((r) => ({ key: String(r.key), value: String(r.value) }));
+          const state: ExportStatePayload = {
+            format: HOSTED_STATE_FORMAT_V1,
+            watermark: this.head().watermark,
+            kv: stateKv,
+          };
           const { watermarks, ...sets } = await produceTwoSourceExport(
             { residency: log.residency, appliedEvents: () => log.store.appliedEvents() },
-            this.head().watermark,
+            state.watermark,
             blobRows,
             async (hash) => {
               const obj = await bucket.get(blobObjectKey(bindingId, hash, clientSideEncryption));
@@ -1954,7 +1977,7 @@ export class UserDO {
               return new Uint8Array(await new Response(obj.body).arrayBuffer());
             },
           );
-          return json({ ...exportSetsToWire(sets), watermarks });
+          return json({ ...exportSetsToWire(sets), watermarks, state });
         } catch (e) {
           if (e instanceof ExportProductionError) {
             throw new FailClosed(502, "export_production_failed", e.message);
