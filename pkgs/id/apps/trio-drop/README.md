@@ -1,0 +1,47 @@
+# Roc Trio Drop world
+
+A one-player falling-block puzzle for `id`, sharing the platform in
+`../../examples/roc-world`. Pieces of three squares fall into a well six
+columns wide and fourteen rows deep: a straight bar of three and a corner of
+three. The next piece is drawn from a xorshift generator seeded by the host,
+so every peer drops the same pieces. A piece falls one row every few host
+ticks (ten at first, one fewer each level, never fewer than two); a level is
+five cleared rows. When it cannot fall further it locks, every full row
+clears, and the next piece appears at the top. The game ends when a new
+piece has no room. Clearing one, two or three rows at once scores 100, 300 or
+500 times the level plus one; each soft-dropped row scores 1 and each
+hard-dropped row 2.
+
+It is the starter library's falling-block witness for held-key timing
+(#21553): a tap moves the piece one column, while a held key moves it once at
+once, waits three ticks (the delayed auto shift) and then moves it one column
+every tick (the auto repeat rate) until it is let go. Only the key pressed
+last is held. The program subscribes to `time.tick` every 100 ms, so the
+delay is 300 ms and the repeat 100 ms; a host whose terminal only sends key
+repeats, with no key-up, can still play with taps.
+
+Inputs are `a`/`left` and `d`/`right` taps, `left+`/`right+` and
+`left-`/`right-` for a key going down and up, `w`/`rotate` to turn clockwise
+(nudging one column off a wall or a block when it has to), `s`/`down` for a
+soft drop, `x`/`drop` for a hard drop, `time.tick` events (or `tick`), and
+`reset`.
+
+Records are published as JSON: the score, lines, level, next piece, ticks and
+phase, and an `app_result` block of kind `score`. A snapshot is fixed width:
+the phase, the falling piece, its turn and place, the next piece, the held
+key and how long it has been held, the gravity count, the lines, the score,
+the ticks, the well row by row, then the generator state and the seed. One
+that play could not leave (an unknown piece or key, a piece overlapping the
+well, a full row left in it, or a next piece the generator did not draw)
+restores a new game.
+
+## Build and test
+
+```sh
+cd program
+ROC=/path/to/roc ZIG=zig ./build.sh
+roc test main.roc
+```
+
+CI builds and tests it with the pinned Roc toolchain in the `id roc game`
+workflow.
