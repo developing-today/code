@@ -1428,7 +1428,15 @@ impl WorldActor {
     ) -> Result<serde_json::Value, CapError> {
         self.authorize_provider(request)?;
         let allowed_hosts = self.core.limits.http_fetch_hosts.clone();
-        let outcome = super::super::http_request::request(&request.args, &allowed_hosts).await?;
+        let bindings = self.core.limits.http_request_bindings.clone();
+        let secret_dir = self.core.limits.http_request_secret_dir.clone();
+        let outcome = super::super::http_request::request_with_host_config(
+            &request.args,
+            &allowed_hosts,
+            &bindings,
+            secret_dir.as_deref(),
+        )
+        .await?;
         Ok(serde_json::json!({
             "url": outcome.url,
             "status": outcome.status,

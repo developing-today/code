@@ -356,10 +356,12 @@ pub fn validate_host_header_bindings(
         anyhow::ensure!(
             !binding.secret.is_empty()
                 && binding.secret.len() <= MAX_SECRET_NAME_BYTES
+                && binding.secret != "."
+                && binding.secret != ".."
                 && binding.secret.bytes().all(|byte| {
                     byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
                 }),
-            "http.request binding secret name must be 1 to {MAX_SECRET_NAME_BYTES} bytes of a-z, 0-9, '.', '_' or '-'"
+            "http.request binding secret name must be 1 to {MAX_SECRET_NAME_BYTES} bytes of a-z, 0-9, '.', '_' or '-', and may not be '.' or '..'"
         );
         anyhow::ensure!(
             seen.insert((entry.clone(), header.clone())),
@@ -603,6 +605,9 @@ mod tests {
             binding("example.com", "bad header", "s"),
             binding("example.com", "authorization", "Upper"),
             binding("example.com", "authorization", ""),
+            binding("example.com", "authorization", "."),
+            binding("example.com", "authorization", ".."),
+            binding("example.com", "authorization", "../token"),
         ] {
             assert!(
                 validate_host_header_bindings(std::slice::from_ref(&bad)).is_err(),

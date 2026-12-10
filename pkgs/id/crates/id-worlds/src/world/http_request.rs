@@ -5,15 +5,20 @@
 //! revalidated against the operator's exact host and port allowlist.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use id_caps::http_fetch_url::{http_fetch_entry_admits, validate_http_fetch_url};
+use id_caps::http_fetch_url::{
+    http_fetch_entry_admits, validate_http_fetch_entry, validate_http_fetch_url,
+};
 use id_caps::http_request::{
-    HttpMethod, HttpRequest, MAX_HTTP_REQUEST_RESPONSE_BYTES, filter_response_headers,
-    validate_http_request,
+    HostHeaderBinding, HttpMethod, HttpRequest, MAX_HTTP_REQUEST_HEADER_VALUE_BYTES,
+    MAX_HTTP_REQUEST_RESPONSE_BYTES, bindings_for, filter_response_headers,
+    validate_host_header_bindings, validate_http_request,
 };
 use reqwest::header::{HeaderName, HeaderValue, LOCATION};
+use zeroize::Zeroizing;
 
 use crate::world_caps::{CapError, MAX_HTTP_FETCH_REDIRECTS, MAX_HTTP_FETCH_TIMEOUT_MS};
 
@@ -57,11 +62,34 @@ pub(crate) async fn request(
     args: &serde_json::Value,
     allowed_hosts: &BTreeSet<String>,
 ) -> Result<HttpRequestOutcome, CapError> {
+    request_with_host_config(args, allowed_hosts, &[], None).await
+}
+
+/// Validate and perform a request with operator-owned host credential bindings.
+/// Bindings are re-matched against each URL before a secret is resolved.
+pub(crate) async fn request_with_host_config(
+    args: &serde_json::Value,
+    allowed_hosts: &BTreeSet<String>,
+    bindings: &[HostHeaderBinding],
+    secret_dir: Option<&Path>,
+) -> Result<HttpRequestOutcome, CapError> {
     let request = validate_http_request(args)?;
     if !is_allowed(allowed_hosts, &request.url) {
         return Err(CapError::bad_args_with("host_not_allowed"));
     }
-    perform(request, allowed_hosts).await
+    let bindings = validate_host_header_bindings(bindings)
+        .map_err(|_| CapError::failed_with("secret_unavailable"))?;
+    if !bindings.is_empty() && secret_dir.is_none() {
+        return Err(CapError::failed_with("secret_unavailable"));
+    }
+    if bindings.iter().any(|binding| {
+        !allowed_hosts
+            .iter()
+            .any(|entry| validate_http_fetch_entry(entry).is_ok_and(|entry| entry == binding.entry))
+    }) {
+        return Err(CapError::failed_with("secret_unavailable"));
+    }
+    perform(request, allowed_hosts, &bindings, secret_dir).await
 }
 
 fn is_allowed(allowed_hosts: &BTreeSet<String>, url: &str) -> bool {
@@ -74,6 +102,8 @@ fn is_allowed(allowed_hosts: &BTreeSet<String>, url: &str) -> bool {
 async fn perform(
     request: HttpRequest,
     allowed_hosts: &BTreeSet<String>,
+    bindings: &[HostHeaderBinding],
+    secret_dir: Option<&Path>,
 ) -> Result<HttpRequestOutcome, CapError> {
     let client = client()?;
     let mut current =
@@ -100,6 +130,16 @@ async fn perform(
                 .map_err(|_| CapError::bad_args_with("header_value_invalid"))?;
             let value = HeaderValue::from_str(value)
                 .map_err(|_| CapError::bad_args_with("header_value_invalid"))?;
+            builder = builder.header(name, value);
+        }
+        for binding in bindings_for(bindings, current.as_str()) {
+            let secret_dir =
+                secret_dir.ok_or_else(|| CapError::failed_with("secret_unavailable"))?;
+            let secret = read_host_secret(secret_dir, &binding.secret).await?;
+            let name = HeaderName::from_bytes(binding.header.as_bytes())
+                .map_err(|_| CapError::failed_with("secret_unavailable"))?;
+            let value = HeaderValue::from_bytes(secret.as_slice())
+                .map_err(|_| CapError::failed_with("secret_unavailable"))?;
             builder = builder.header(name, value);
         }
         if !body.is_empty() {
@@ -169,7 +209,67 @@ async fn perform(
     }
 }
 
+/// Read one host-only secret from a private directory. Secret names have
+/// already passed `validate_host_header_bindings`; the file itself must be a
+/// regular, private file and contain a valid single-line header value.
+#[cfg(unix)]
+async fn read_host_secret(secret_dir: &Path, name: &str) -> Result<Zeroizing<Vec<u8>>, CapError> {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::AsyncReadExt;
+
+    let unavailable = || CapError::failed_with("secret_unavailable");
+    let directory = tokio::fs::symlink_metadata(secret_dir)
+        .await
+        .map_err(|_| unavailable())?;
+    if !directory.file_type().is_dir() || directory.permissions().mode() & 0o077 != 0 {
+        return Err(unavailable());
+    }
+
+    let mut options = tokio::fs::OpenOptions::new();
+    options.read(true).custom_flags(libc::O_NOFOLLOW);
+    let file = options
+        .open(secret_dir.join(name))
+        .await
+        .map_err(|_| unavailable())?;
+    let metadata = file.metadata().await.map_err(|_| unavailable())?;
+    if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 {
+        return Err(unavailable());
+    }
+
+    let max_bytes = (MAX_HTTP_REQUEST_HEADER_VALUE_BYTES + 1) as u64;
+    let mut secret = Zeroizing::new(Vec::with_capacity(max_bytes as usize));
+    file.take(max_bytes)
+        .read_to_end(&mut secret)
+        .await
+        .map_err(|_| unavailable())?;
+    if !valid_secret_header_value(&secret) {
+        return Err(unavailable());
+    }
+    Ok(secret)
+}
+
+/// Non-Unix hosts cannot prove the private-file permission contract yet.
+#[cfg(not(unix))]
+async fn read_host_secret(_secret_dir: &Path, _name: &str) -> Result<Zeroizing<Vec<u8>>, CapError> {
+    Err(CapError::failed_with("secret_unavailable"))
+}
+
+fn valid_secret_header_value(value: &[u8]) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_HTTP_REQUEST_HEADER_VALUE_BYTES
+        && value
+            .iter()
+            .all(|byte| *byte == b'\t' || (b' '..=b'~').contains(byte))
+        && !value
+            .first()
+            .is_some_and(|byte| *byte == b' ' || *byte == b'\t')
+        && !value
+            .last()
+            .is_some_and(|byte| *byte == b' ' || *byte == b'\t')
+}
+
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use std::collections::BTreeSet;
 
@@ -276,5 +376,94 @@ mod tests {
         .unwrap_err();
         server.await.unwrap();
         assert_eq!(error.reason().map(String::as_str), Some("host_not_allowed"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn host_secret_is_injected_only_for_its_exact_redirect_hop() {
+        use id_caps::http_request::{HostHeaderBinding, validate_host_header_bindings};
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        async fn read_request_headers(stream: &mut tokio::net::TcpStream) -> String {
+            let mut received = Vec::new();
+            let mut chunk = [0; 1024];
+            loop {
+                let count = stream.read(&mut chunk).await.unwrap();
+                assert_ne!(count, 0, "client closed before sending headers");
+                received.extend_from_slice(&chunk[..count]);
+                if received.windows(4).any(|part| part == b"\r\n\r\n") {
+                    return String::from_utf8(received).unwrap();
+                }
+                assert!(
+                    received.len() <= 16 * 1024,
+                    "request headers exceeded the cap"
+                );
+            }
+        }
+
+        // Oracle: two local servers capture the exact wire headers. The
+        // first is the binding's host and must receive the token; the second
+        // is separately allowlisted but must not receive that credential.
+        let first_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first_address = first_listener.local_addr().unwrap();
+        let second_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let second_address = second_listener.local_addr().unwrap();
+        let first_entry = format!("127.0.0.1:{}", first_address.port());
+        let second_entry = format!("127.0.0.1:{}", second_address.port());
+        let second_url = format!("http://{second_address}/redirected");
+        let first_server = tokio::spawn(async move {
+            let (mut stream, _) = first_listener.accept().await.unwrap();
+            let request = read_request_headers(&mut stream).await;
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {second_url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            request
+        });
+        let second_server = tokio::spawn(async move {
+            let (mut stream, _) = second_listener.accept().await.unwrap();
+            let request = read_request_headers(&mut stream).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+            request
+        });
+
+        let secret_dir = tempfile::tempdir().unwrap();
+        let secret_path = secret_dir.path().join("api-token");
+        let mut secret_file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(secret_path)
+            .unwrap();
+        secret_file.write_all(b"Bearer local-test-token").unwrap();
+        drop(secret_file);
+
+        let bindings = validate_host_header_bindings(&[HostHeaderBinding {
+            entry: first_entry.clone(),
+            header: "Authorization".to_owned(),
+            secret: "api-token".to_owned(),
+        }])
+        .unwrap();
+        let allowed_hosts = BTreeSet::from([first_entry, second_entry]);
+        let outcome = request_with_host_config(
+            &serde_json::json!({"url": format!("http://{first_address}/start")}),
+            &allowed_hosts,
+            &bindings,
+            Some(secret_dir.path()),
+        )
+        .await
+        .unwrap();
+
+        let first_request = first_server.await.unwrap().to_ascii_lowercase();
+        let second_request = second_server.await.unwrap().to_ascii_lowercase();
+        assert!(first_request.contains("authorization: bearer local-test-token\r\n"));
+        assert!(!second_request.contains("authorization:"));
+        assert_eq!(outcome.status, 200);
+        assert_eq!(outcome.body, b"ok");
+        assert!(!String::from_utf8_lossy(&outcome.body).contains("local-test-token"));
     }
 }

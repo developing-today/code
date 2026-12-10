@@ -4465,8 +4465,19 @@ fn test_cli_parse_http_request_operator_credentials() {
         "--world-http-request-secret-dir",
         "secrets",
     ]);
-    assert!(
-        parsed.is_ok(),
-        "operator http.request settings must parse: {parsed:?}"
+    let Some(Command::Serve(args)) = parsed.unwrap().command else {
+        panic!("expected serve command");
+    };
+    assert_eq!(
+        args.world_http_fetch_hosts,
+        vec!["127.0.0.1:43210".to_owned()]
+    );
+    assert_eq!(
+        args.world_http_request_bindings,
+        Some(std::path::PathBuf::from("bindings.json"))
+    );
+    assert_eq!(
+        args.world_http_request_secret_dir,
+        Some(std::path::PathBuf::from("secrets"))
     );
 }

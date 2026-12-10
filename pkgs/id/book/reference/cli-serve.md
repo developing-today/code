@@ -86,8 +86,49 @@ Every flag in this section requires `--world`, except `--world` itself, which re
 | `--world-cap`                     | `NAME`        | none                                                           | Capability the default world's program may use. Repeatable. `*` grants the whole catalog.                                                                                                                                                                                                                                                             |
 | `--world-cap-policy`              | `POLICY`      | `deny`                                                         | What an unlisted capability costs the program: `deny`, or `grant-on-use`, which grants a known capability the first time the program uses it.                                                                                                                                                                                                         |
 | `--world-allowed-caps`            | `NAMES`       | the whole catalog                                              | Server-wide capability ceiling, comma-separated. A world may grant less, never more. `*` is refused here.                                                                                                                                                                                                                                             |
+| `--world-http-fetch-host`         | `HOST[:PORT]` | none                                                           | Add one exact outbound HTTP host to the shared `http.fetch` and `http.request` allowlist. Repeat for more hosts. Empty means no outbound HTTP.                                                                                                                                                                                                                                                                     |
+| `--world-http-request-bindings`   | `FILE`        | none                                                           | JSON array of host-bound `http.request` header bindings; the file contains secret names only, never secret values. Each binding entry must exactly match a `--world-http-fetch-host`.                                                                                                                                                                                                                               |
+| `--world-http-request-secret-dir` | `DIR`         | none                                                           | Private directory of files named by the bindings. Requires a bindings file when bindings are used. On Unix the directory must be owner-only and each secret file must be owner-only (normally 0700 and 0600). Other platforms fail closed.                                                                                                                                                                             |
 | `--roc-bin`                       | `BIN`         | `roc` from PATH; environment fallback `ID_ROC_BIN`             | The Roc binary used to compile sources sent to `id world compile`.                                                                                                                                                                                                                                                                                    |
 | `--roc-platform`                  | `DIR`         | `./examples/roc-world`; environment fallback `ID_ROC_PLATFORM` | The world platform directory used for on-the-fly compilation.                                                                                                                                                                                                                                                                                         |
+
+### Host-bound credentials for `http.request`
+
+`http.request` is outside the default `net.out` ceiling. To use it, add the
+capability to `--world-allowed-caps` together with any other capabilities this
+server should permit, and request it in the world program's own capability
+policy. The program may set only the safe request headers in the provider
+contract; it cannot provide credential headers.
+
+The operator supplies a JSON array whose `entry` values are exact members of
+the outbound host allowlist:
+
+```json
+[
+  {"entry":"api.example.test:443","header":"authorization","secret":"api-token"}
+]
+```
+
+The `secret` field names a file in `--world-http-request-secret-dir`. The file
+holds a single-line visible-ASCII header value, such as `Bearer <token>`; no
+secret value belongs in this JSON file, a command argument, an environment
+variable, or a world program. Create the directory with mode 0700 and each
+secret file with mode 0600 using the operator's secret manager or secure file
+editor. The host reads the file only when an allowlisted request uses that
+binding, validates the header value, and injects it on that exact host and
+port. Redirects are checked again; a credential is not sent to an unbound hop.
+The host fails the request closed when a binding file, secret directory, file
+permission, or secret value is invalid.
+
+Example with a private bindings file and secret directory already prepared:
+
+```sh
+id serve --world --world-admin-token "$ID_WORLD_ADMIN_TOKEN" \
+  --world-allowed-caps http.request \
+  --world-http-fetch-host api.example.test:443 \
+  --world-http-request-bindings ./http-request-bindings.json \
+  --world-http-request-secret-dir ./host-secrets
+```
 
 ### World runtime flags (flattened `WorldRuntimeArgs`)
 
