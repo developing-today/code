@@ -88,10 +88,11 @@ impl LeaseMap {
     /// rejected as stale and changes nothing.
     pub fn register(&mut self, key: LeaseKey, expires_at: u64, epoch: u64) -> Result<(), RenewFailure> {
         if let Some(&high) = self.epoch_high_water.get(&key) {
-            // Below the high-water mark is always stale, even after the
-            // entry was removed; at the mark is stale only while that
-            // generation is still tracked.
-            if epoch < high || (epoch == high && self.entries.contains_key(&key)) {
+            // At or below the high-water mark is always stale, even
+            // after the entry was removed: an epoch names one
+            // generation of the lease, and a generation can never be
+            // re-registered once it has been seen.
+            if epoch <= high {
                 return Err(RenewFailure::Fenced { entry_epoch: epoch, current_epoch: high });
             }
         }
@@ -242,6 +243,25 @@ mod tests {
         assert!(map.register(7, 300, 4).is_ok());
         // ...but the removed lease's epoch can never come back.
         assert!(map.register(7, 400, 3).is_err() || map.expires_at(7) == Some(300));
+    }
+
+    #[test]
+    fn same_epoch_reregistration_after_removal_is_fenced() {
+        let mut map = LeaseMap::new();
+        assert!(map.register(7, 100, 3).is_ok());
+        assert!(map.remove(7));
+        // The removed generation's own epoch is spent: re-registering
+        // at the high-water mark reuses an epoch, which the design
+        // forbids even after reaping.
+        assert_eq!(
+            map.register(7, 300, 3),
+            Err(RenewFailure::Fenced { entry_epoch: 3, current_epoch: 3 })
+        );
+        // The fenced re-registration changed nothing, and the next
+        // generation can still register.
+        assert_eq!(map.expires_at(7), None);
+        assert!(map.register(7, 300, 4).is_ok());
+        assert_eq!(map.expires_at(7), Some(300));
     }
 
     #[test]
