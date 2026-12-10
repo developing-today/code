@@ -1,7 +1,13 @@
 //! Reauthorizer denial commit and outbox suppression oracle for BackupAdmission
 //! (P-ING-06, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -122,8 +128,12 @@ struct CountPrepare {
 }
 
 impl PrepareHook for CountPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { "ns/cnt" }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        "ns/cnt"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.calls.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -136,7 +146,9 @@ struct CountOutbox {
 }
 
 impl OutboxHook for CountOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -181,7 +193,8 @@ fn reauthorization_denial_blocks_commit_and_outbox() {
             &sig,
             &context("alice", TENANT_A),
             1000,
-        ).unwrap_err();
+        )
+        .unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
     assert_eq!(prep_calls.load(Ordering::SeqCst), 1);
     assert_eq!(reauth.calls.load(Ordering::SeqCst), 1);

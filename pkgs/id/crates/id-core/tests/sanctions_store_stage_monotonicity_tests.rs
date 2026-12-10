@@ -6,11 +6,11 @@
     missing_debug_implementations
 )]
 
-use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_core::boundary::EnforcementPoint;
 use id_core::sanctions::{ListSource, ListVersion, SanctionsBoundary, SanctionsEntry};
 use id_core::sanctions_store::sign_list;
+use std::collections::BTreeSet;
 
 fn supplier_key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])

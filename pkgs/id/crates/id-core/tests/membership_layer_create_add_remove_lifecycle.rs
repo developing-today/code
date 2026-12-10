@@ -34,8 +34,14 @@ fn linear_group_lifecycle_with_other_event_bridge_and_duplicate_replay() {
             },
         },
     };
-    assert_eq!(layer.receive(create.clone()).unwrap(), vec![(g, Outcome::Applied)]);
-    assert_eq!(layer.receive(create).unwrap(), vec![(g, Outcome::Duplicate)]);
+    assert_eq!(
+        layer.receive(create.clone()).unwrap(),
+        vec![(g, Outcome::Applied)]
+    );
+    assert_eq!(
+        layer.receive(create).unwrap(),
+        vec![(g, Outcome::Duplicate)]
+    );
     assert!(layer.has_group(g));
     assert!(layer.is_effective(&g));
 
@@ -44,7 +50,10 @@ fn linear_group_lifecycle_with_other_event_bridge_and_duplicate_replay() {
         after: vec![g],
         role: Role::Other,
     };
-    assert_eq!(layer.receive(note).unwrap(), vec![(id(2), Outcome::Applied)]);
+    assert_eq!(
+        layer.receive(note).unwrap(),
+        vec![(id(2), Outcome::Applied)]
+    );
 
     let add_bob = CausalEvent {
         id: id(3),
@@ -59,7 +68,10 @@ fn linear_group_lifecycle_with_other_event_bridge_and_duplicate_replay() {
             },
         },
     };
-    assert_eq!(layer.receive(add_bob).unwrap(), vec![(id(3), Outcome::Applied)]);
+    assert_eq!(
+        layer.receive(add_bob).unwrap(),
+        vec![(id(3), Outcome::Applied)]
+    );
     assert_eq!(layer.dependencies(&id(3)), Some([g].as_slice()));
     assert!(layer.is_effective(&id(3)));
 
@@ -76,7 +88,10 @@ fn linear_group_lifecycle_with_other_event_bridge_and_duplicate_replay() {
             },
         },
     };
-    assert_eq!(layer.receive(promote_bob).unwrap(), vec![(id(4), Outcome::Applied)]);
+    assert_eq!(
+        layer.receive(promote_bob).unwrap(),
+        vec![(id(4), Outcome::Applied)]
+    );
 
     let demote_bob = CausalEvent {
         id: id(5),
@@ -91,7 +106,10 @@ fn linear_group_lifecycle_with_other_event_bridge_and_duplicate_replay() {
             },
         },
     };
-    assert_eq!(layer.receive(demote_bob).unwrap(), vec![(id(5), Outcome::Applied)]);
+    assert_eq!(
+        layer.receive(demote_bob).unwrap(),
+        vec![(id(5), Outcome::Applied)]
+    );
 
     let remove_bob = CausalEvent {
         id: id(6),
@@ -105,7 +123,10 @@ fn linear_group_lifecycle_with_other_event_bridge_and_duplicate_replay() {
             },
         },
     };
-    assert_eq!(layer.receive(remove_bob).unwrap(), vec![(id(6), Outcome::Applied)]);
+    assert_eq!(
+        layer.receive(remove_bob).unwrap(),
+        vec![(id(6), Outcome::Applied)]
+    );
     assert!(layer.is_effective(&id(6)));
 
     let members = layer.members(g);
