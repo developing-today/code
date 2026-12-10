@@ -28,6 +28,7 @@ use crate::{
 mod announce;
 mod join;
 mod journal;
+mod locks;
 mod manifest_apply;
 mod owner;
 #[cfg(feature = "sandbox-exec")]
@@ -463,6 +464,8 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             println!("{}", result?);
             Ok(())
         }
+        WorldCommand::Lock(args) => locks::lock(args).await,
+        WorldCommand::Tag(args) => locks::tag(args).await,
         WorldCommand::CrossWorldWrite(args) => {
             let crate::cli::WorldCrossWorldWriteArgs {
                 node,

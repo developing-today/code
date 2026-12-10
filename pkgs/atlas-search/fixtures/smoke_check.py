@@ -40,6 +40,33 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 QUERY = "how do we back up the database"
 
+# The sensitivity ladder, legacy names rung for rung with the canonical
+# names the CLI now emits (#13506; atlas_core::filters SENS_ORDER and
+# CANONICAL_SENS_ORDER). The Python recording predates the cutover, so
+# its labels are mapped the same way cli_parity's canonical_sensitivity
+# maps them before comparing.
+CANONICAL_SENS = dict(
+    zip(
+        ["shareable", "personal", "local-only", "secret-bearing"],
+        ["public", "internal", "private", "sensitive"],
+    )
+)
+
+
+def canonical_sensitivity(value):
+    if isinstance(value, dict):
+        return {
+            key: (
+                CANONICAL_SENS.get(item, item)
+                if key == "sensitivity" and isinstance(item, str)
+                else canonical_sensitivity(item)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [canonical_sensitivity(item) for item in value]
+    return value
+
 
 def fail(msg: str) -> int:
     print(f"smoke_check: FAIL: {msg}", file=sys.stderr)
@@ -106,9 +133,12 @@ def main() -> int:
             # parity tests strip it for the same reason (5b8772045,
             # 299863016); additive keys are invisible to readers.
             got.pop("versions", None)
-            if got != cases[name]["envelope"]:
+            want = canonical_sensitivity(cases[name]["envelope"])
+            if got != want:
                 return fail(
-                    f"{name}: envelope differs from the recorded Python envelope"
+                    f"{name}: envelope differs from the recorded Python envelope\n"
+                    f"got:  {json.dumps(got, sort_keys=True)}\n"
+                    f"want: {json.dumps(want, sort_keys=True)}"
                 )
             print(
                 f"smoke_check: PASS {name} (envelope byte-equal to the Python recording)"
