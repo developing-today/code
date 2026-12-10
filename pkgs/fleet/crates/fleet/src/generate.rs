@@ -24,6 +24,10 @@
 //!   ordinary serialization and never contains material. The only way
 //!   to bytes is an explicit call: [`SecretBytes::expose`], or
 //!   [`materialize`] under an [`OutputPolicy`] that allows a reveal.
+//! - **Entropy accounting.** Each artifact records its effective source
+//!   entropy in bits in its receipt. Generic secret random-byte requests
+//!   require at least 128 bits by default and reject below-floor requests
+//!   before reading entropy.
 //!
 //! Production entropy is [`OsEntropy`], the operating system CSPRNG
 //! through `getrandom`. The [`EntropySource`] and [`Signer`] traits are
@@ -55,6 +59,9 @@ pub const MAX_RANDOM_BYTES: usize = 4096;
 
 /// Length of an [`ArtifactId`], in bytes.
 pub const ARTIFACT_ID_LEN: usize = 16;
+
+/// Default minimum entropy for generic secret random-byte requests.
+pub const DEFAULT_ENTROPY_FLOOR_BITS: f64 = 128.0;
 
 /// A stable opaque identity for one generated object.
 ///
@@ -231,6 +238,11 @@ pub struct GenerateRequest {
     /// identity, and it appears in receipts, so it must not hold
     /// secret material.
     pub locator: Option<String>,
+    /// Minimum source entropy accepted for this request, in bits.
+    /// Defaults to [`DEFAULT_ENTROPY_FLOOR_BITS`]. A named policy may
+    /// deliberately choose a different floor with
+    /// [`GenerateRequest::with_entropy_floor_bits`].
+    pub entropy_floor_bits: f64,
 }
 
 impl GenerateRequest {
@@ -242,7 +254,14 @@ impl GenerateRequest {
             format: Format::Raw,
             classification: Classification::Secret,
             locator: None,
+            entropy_floor_bits: DEFAULT_ENTROPY_FLOOR_BITS,
         }
+    }
+
+    /// Set the minimum source entropy accepted for this request.
+    pub fn with_entropy_floor_bits(mut self, bits: f64) -> Self {
+        self.entropy_floor_bits = bits;
+        self
     }
 }
 
@@ -382,6 +401,7 @@ pub struct GeneratedArtifact {
     algorithm: Algorithm,
     format: Format,
     locator: Option<String>,
+    effective_entropy_bits: f64,
     material: Material,
 }
 
@@ -408,6 +428,11 @@ impl GeneratedArtifact {
 
     pub fn locator(&self) -> Option<&str> {
         self.locator.as_deref()
+    }
+
+    /// The base-2 logarithm of the source sample space, before encoding.
+    pub fn effective_entropy_bits(&self) -> f64 {
+        self.effective_entropy_bits
     }
 
     /// Change the display name or path. The [`ArtifactId`] is unchanged.
@@ -445,6 +470,7 @@ impl GeneratedArtifact {
             "classification": self.classification().as_str(),
             "locator": self.locator,
             "length": self.material.len(),
+            "effective_entropy_bits": self.effective_entropy_bits,
         })
     }
 }
@@ -471,6 +497,15 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
             if len > MAX_RANDOM_BYTES {
                 return Err(GenerateError::PolicyUnsatisfiable(
                     "length exceeds the random-bytes limit",
+                ));
+            }
+            let effective_entropy_bits = (len as f64) * 8.0;
+            if !request.entropy_floor_bits.is_finite()
+                || request.entropy_floor_bits < 0.0
+                || effective_entropy_bits < request.entropy_floor_bits
+            {
+                return Err(GenerateError::PolicyUnsatisfiable(
+                    "effective entropy is below the policy floor",
                 ));
             }
         }
@@ -553,6 +588,7 @@ pub fn generate(
         algorithm: request.algorithm,
         format: request.format,
         locator: request.locator.clone(),
+        effective_entropy_bits: (len as f64) * 8.0,
         material,
     })
 }
@@ -908,12 +944,14 @@ pub fn generate_password(
     entropy
         .fill(&mut id)
         .map_err(|_| GenerateError::EntropyUnavailable)?;
+    let effective_entropy_bits = policy.entropy_bits()?;
     Ok(GeneratedArtifact {
         id: ArtifactId(id),
         version: CONTRACT_VERSION,
         algorithm: Algorithm::AsciiPassword { len: policy.length },
         format: Format::Raw,
         locator: policy.locator.clone(),
+        effective_entropy_bits,
         material: Material::Secret(SecretBytes(Zeroizing::new(
             std::mem::take(&mut *password).into_bytes(),
         ))),
@@ -973,6 +1011,7 @@ pub fn generate_uuid4(entropy: &mut dyn EntropySource) -> Result<GeneratedArtifa
         algorithm: Algorithm::Uuid4,
         format: Format::Raw,
         locator: None,
+        effective_entropy_bits: 122.0,
         material: Material::Public(text.into_bytes()),
     })
 }
@@ -1056,6 +1095,7 @@ pub fn generate_token_urlsafe(
         algorithm: Algorithm::TokenUrlsafe,
         format: Format::Base64UrlNoPad,
         locator: None,
+        effective_entropy_bits: TOKEN_URLSAFE_ENTROPY_BITS as f64,
         material: Material::Secret(SecretBytes(Zeroizing::new(text.as_bytes().to_vec()))),
     })
 }
@@ -1472,15 +1512,16 @@ mod tests {
         assert_eq!(
             a.secret().unwrap().expose(),
             &[
-                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
-                0x1c, 0x1d, 0x1e, 0x1f
+                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d,
+                0x1e, 0x1f
             ]
         );
         assert_eq!(a.classification(), Classification::Secret);
         assert_eq!(a.algorithm(), Algorithm::RandomBytes { len: 16 });
         assert_eq!(a.format(), Format::Raw);
         assert_eq!(a.version(), CONTRACT_VERSION);
-        assert_eq!(a.receipt()["effective_entropy_bits"], 128);
+        assert_eq!(a.effective_entropy_bits(), 128.0);
+        assert_eq!(a.receipt()["effective_entropy_bits"].as_f64(), Some(128.0));
         assert!(a.public().is_none());
         assert_eq!(e.draws, 2, "one draw for material, one for the id");
     }
@@ -1493,7 +1534,11 @@ mod tests {
             let oracle_bits = (len as u32) * 8;
             let request = GenerateRequest::secret_random_bytes(len);
             let artifact = generate(&request, &mut CountingEntropy::new(0), None).unwrap();
-            prop_assert_eq!(artifact.receipt()["effective_entropy_bits"], oracle_bits);
+            prop_assert_eq!(artifact.effective_entropy_bits(), f64::from(oracle_bits));
+            prop_assert_eq!(
+                artifact.receipt()["effective_entropy_bits"].as_f64(),
+                Some(f64::from(oracle_bits))
+            );
         }
     }
 
@@ -1513,6 +1558,7 @@ mod tests {
             format,
             ..GenerateRequest::secret_random_bytes(len)
         }
+        .with_entropy_floor_bits(0.0)
     }
 
     fn base16_lower_oracle(bytes: &[u8]) -> Vec<u8> {
@@ -1753,8 +1799,8 @@ mod tests {
         assert_eq!(
             a.public().unwrap(),
             &[
-                0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b,
-                0x4c, 0x4d, 0x4e, 0x4f
+                0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d,
+                0x4e, 0x4f
             ]
         );
         assert_eq!(a.classification(), Classification::Public);
@@ -1874,6 +1920,8 @@ mod tests {
         );
         let bits = PasswordPolicy::default().entropy_bits().unwrap();
         assert!((bits - 32.0 * 94f64.log2()).abs() < 0.01, "{bits}");
+        assert_eq!(a.effective_entropy_bits(), bits);
+        assert_eq!(a.receipt()["effective_entropy_bits"].as_f64(), Some(bits));
     }
 
     #[test]
@@ -2224,6 +2272,8 @@ mod tests {
         assert_eq!(a.classification(), Classification::Public);
         assert!(a.secret().is_none(), "a UUID is not secret material");
         assert_eq!(a.algorithm(), Algorithm::Uuid4);
+        assert_eq!(a.effective_entropy_bits(), 122.0);
+        assert_eq!(a.receipt()["effective_entropy_bits"].as_f64(), Some(122.0));
         let receipt = a.receipt().to_string();
         assert!(receipt.contains("\"algorithm\":\"uuid4\""), "{receipt}");
         assert!(
@@ -2387,6 +2437,14 @@ mod tests {
             "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
         );
         assert_eq!(e.draws, 2, "one draw for the token, one for the ID");
+        assert_eq!(
+            a.effective_entropy_bits(),
+            TOKEN_URLSAFE_ENTROPY_BITS as f64
+        );
+        assert_eq!(
+            a.receipt()["effective_entropy_bits"].as_f64(),
+            Some(TOKEN_URLSAFE_ENTROPY_BITS as f64)
+        );
         assert_eq!(
             a.id().as_bytes(),
             &[
