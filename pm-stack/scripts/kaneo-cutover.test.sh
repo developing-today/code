@@ -152,6 +152,17 @@ STUB
 chmod +x "$TMP/promoted-fence-check.sh"
 promoted_fence=(--rollback-target-fence-check "$TMP/promoted-fence-check.sh")
 
+# Rollback without an explicit promoted-target checker is a usage error before
+# any helper or store command can run.
+reset_log
+status=0
+out="$(run --mode rollback --dump-file "$TMP/no-target-fence.dump" "${common[@]}")" || status=$?
+if [ "$status" -eq 2 ] && log_is_empty && [[ "$out" == *'--rollback-target-fence-check is required'* ]]; then
+  pass 'rollback refuses to proceed without an explicit promoted-target fence checker'
+else
+  fail "rollback requires a promoted-target fence checker before any subprocess (exit $status, log: $(cat "$TMP/fx/log" | tr '\n' ' '), output: $out)"
+fi
+
 # 1. presync dumps then restores, and passes on schema parity.
 set_counts '45 90139' '45 0'
 reset_log
