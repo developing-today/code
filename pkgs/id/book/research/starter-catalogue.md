@@ -18,7 +18,7 @@ witness row it affects in its PR description.
 ## In tree
 
 Every row in this table was verified against `pkgs/id/apps/` on
-2026-12-03.
+2026-12-03; connect-four, reversi, mancala, go, yacht, farkle, craps, paddle-ball, bricks and light-trails were added with their apps on 2026-12-09.
 
 | App            | Witness property                                                                                                              |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -26,6 +26,16 @@ Every row in this table was verified against `pkgs/id/apps/` on
 | chess          | Turn-taking over shared state                                                                                                 |
 | checkers       | Turn-taking over shared state                                                                                                 |
 | tic-tac-toe    | Turn-taking over shared state (smallest complete proof)                                                                       |
+| connect-four   | Turn-taking over shared state with a gravity rule every peer applies                                                          |
+| reversi        | Turn-taking over shared state where a move flips lines and a blocked player is passed over                                    |
+| mancala        | Turn-taking over shared state where one move sows the whole board and can keep the turn                                       |
+| go             | Turn-taking over shared state where captures flood-fill groups and legality depends on the previous board                     |
+| yacht          | Seeded randomness every peer reproduces: dice rolled from generator state kept in the snapshot                                |
+| farkle         | Seeded randomness with a choice: set scoring dice aside, then press your luck or bank the turn                                |
+| craps          | Seeded randomness across a multi-roll round: a point carried from roll to roll until it settles                               |
+| paddle-ball    | Real-time play on the host tick clock: two paddles and a ball, bounces drawn from the seeded generator                        |
+| bricks         | Pointer precision on the host tick clock: the paddle follows the pointer column for column                                    |
+| light-trails   | Two- to four-player real-time lockstep: every rider moves on the same tick on every peer                                      |
 | asteroids      | Real-time input at rendering rate                                                                                             |
 | space-invaders | Real-time input at rendering rate                                                                                             |
 | pacifism       | Real-time input at rendering rate                                                                                             |

@@ -156,5 +156,8 @@ fn deleting_and_purging_alice_never_affects_bob_and_cross_identity_fails_at_gate
     .unwrap();
     assert!(store.purge_tombstone(&alice_pub));
     assert!(store.record(&alice_pub).is_none());
-    assert_eq!(store.record(&bob_pub).unwrap().envelope(), blob_b.as_slice());
+    assert_eq!(
+        store.record(&bob_pub).unwrap().envelope(),
+        blob_b.as_slice()
+    );
 }

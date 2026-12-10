@@ -9,8 +9,12 @@ use id_core::graph::feed_cursor::{FeedCursorError, FeedLedger, FrontierPin};
 fn advance_generation_and_reset_expire_cursors_and_preserve_high_water() {
     let key = [0x77; 32];
     let mut ledger = FeedLedger::new("srv".to_owned(), "t1".to_owned(), [5; 32], 1, 0);
-    ledger.append("a".to_owned(), 1, 1, "o1".to_owned()).unwrap();
-    ledger.append("a".to_owned(), 1, 2, "o2".to_owned()).unwrap();
+    ledger
+        .append("a".to_owned(), 1, 1, "o1".to_owned())
+        .unwrap();
+    ledger
+        .append("a".to_owned(), 1, 2, "o2".to_owned())
+        .unwrap();
 
     let cutoff = vec![FrontierPin {
         authority: "a".to_owned(),
@@ -41,6 +45,8 @@ fn advance_generation_and_reset_expire_cursors_and_preserve_high_water() {
     );
 
     // Appending after reset allocates seq 3, never reusing 1 or 2.
-    let after_reset = ledger.append("a".to_owned(), 1, 1, "o1".to_owned()).unwrap();
+    let after_reset = ledger
+        .append("a".to_owned(), 1, 1, "o1".to_owned())
+        .unwrap();
     assert_eq!(after_reset.projection_seq, 3);
 }
