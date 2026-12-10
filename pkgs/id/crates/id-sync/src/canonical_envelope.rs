@@ -950,14 +950,97 @@ impl JournalBuffer {
         &mut self,
         envelope: CanonicalEnvelopeV1,
     ) -> Result<Vec<CanonicalEnvelopeV1>, JournalBufferError> {
-        let _ = envelope;
-        Ok(Vec::new())
+        let fields = &envelope.fields;
+        let link = fields
+            .journal_link
+            .as_ref()
+            .filter(|_| fields.body_kind == BodyKindV1::JournalAppend)
+            .ok_or(JournalBufferError::MissingJournalLink)?;
+        let content = envelope.content_hash()?;
+        let audience = postcard::to_allocvec(&fields.audience)
+            .map_err(|error| EnvelopeError::Malformed(error.to_string()))?;
+        let key = JournalBufferKey {
+            issuer: fields.issuer,
+            audience,
+            start_id: link.start_id,
+        };
+
+        if !self.streams.contains_key(&key) && self.streams.len() >= MAX_JOURNAL_BUFFER_STREAMS {
+            return Err(JournalBufferError::Full {
+                limit: MAX_JOURNAL_BUFFER_STREAMS,
+            });
+        }
+        let track = self.streams.entry(key).or_default();
+        if link.seq < track.next_seq {
+            return Ok(Vec::new());
+        }
+        if let Some(existing) = track.waiting.get(&link.seq) {
+            return if existing.content_hash()? == content {
+                Ok(Vec::new())
+            } else {
+                Err(JournalBufferError::JournalConflict(link.seq))
+            };
+        }
+
+        if link.seq > track.next_seq {
+            if self.waiting >= self.limit {
+                return Err(JournalBufferError::Full { limit: self.limit });
+            }
+            track.waiting.insert(link.seq, envelope);
+            self.waiting += 1;
+            return Ok(Vec::new());
+        }
+
+        // Validate the whole newly contiguous prefix before mutating state.
+        // This keeps a bad queued successor from making earlier ready
+        // entries disappear behind an error result.
+        let mut candidates = vec![envelope];
+        let mut expected_seq = track.next_seq;
+        let mut expected_hash = track.last_hash;
+        let mut candidate_hashes = Vec::new();
+        loop {
+            let candidate = candidates
+                .last()
+                .ok_or(JournalBufferError::MissingJournalLink)?;
+            let candidate_link = candidate
+                .fields
+                .journal_link
+                .as_ref()
+                .ok_or(JournalBufferError::MissingJournalLink)?;
+            if candidate_link.seq != expected_seq || candidate_link.prev_hash != expected_hash {
+                return Err(JournalBufferError::JournalFork(candidate_link.seq));
+            }
+            let hash = candidate.content_hash()?;
+            candidate_hashes.push(hash);
+            expected_hash = hash;
+            expected_seq = expected_seq
+                .checked_add(1)
+                .ok_or(JournalBufferError::JournalExhausted)?;
+            if let Some(next) = track.waiting.get(&expected_seq) {
+                candidates.push(next.clone());
+            } else {
+                break;
+            }
+        }
+
+        for candidate in candidates.iter().skip(1) {
+            if let Some(link) = candidate.fields.journal_link.as_ref() {
+                track.waiting.remove(&link.seq);
+                self.waiting -= 1;
+            }
+        }
+        track.next_seq = expected_seq;
+        track.last_hash = candidate_hashes
+            .last()
+            .copied()
+            .ok_or(JournalBufferError::MissingJournalLink)?;
+        Ok(candidates)
     }
 
     /// Number of unresolved envelopes waiting for predecessors.
     #[must_use]
     pub fn buffered_len(&self) -> usize {
-        0
+        self.waiting
     }
 }
 
