@@ -594,6 +594,17 @@ impl WorldHub {
         self.pin.as_deref().unwrap_or(&self.inner.default_world)
     }
 
+    /// The server-configured storage partition, if this hub is partitioned.
+    /// This value comes from the opener configuration, never from a world
+    /// name, journal, or caller-supplied hint.
+    #[must_use]
+    pub fn partition(&self) -> Option<&str> {
+        self.inner
+            .opener
+            .as_ref()
+            .and_then(|opener| opener.partition())
+    }
+
     /// Whether `token` is the process-wide admin token.
     #[must_use]
     pub fn admin_ok(&self, token: &str) -> bool {

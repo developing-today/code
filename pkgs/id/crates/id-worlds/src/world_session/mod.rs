@@ -218,6 +218,10 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
     fn authenticated_caller_account(&self) -> Option<&str> {
         self.inner.authenticated_caller_account()
     }
+
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        self.inner.authenticated_caller_jurisdiction()
+    }
 }
 
 /// Run one session to completion.
@@ -250,6 +254,18 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
     // their bytes go to a throwaway meter rather than being attributed
     // to a world that did not send them.
     let unattributed = WorldMetrics::default();
+    // A partitioned host admits a session only when the transport has
+    // resolved the caller's jurisdiction from authoritative server-side
+    // identity. Refuse before reading a world name so foreign, anonymous,
+    // and nonexistent-world requests expose the same result. Unpartitioned
+    // self-hosted hubs keep the capability-only behavior.
+    if hub
+        .partition()
+        .is_some_and(|partition| io.authenticated_caller_jurisdiction() != Some(partition))
+    {
+        let _ = send_error(&unattributed, io, "unknown world").await;
+        return;
+    }
     let first = match tokio::time::timeout(config.join_timeout, io.recv()).await {
         Ok(Inbound::Text(text)) => text,
         Ok(Inbound::Oversized) => {
