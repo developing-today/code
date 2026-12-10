@@ -60,7 +60,9 @@ bootstraps its roots of trust (BWS token, Google Drive OAuth) per
 ## Rollback after a target promotion
 
 Before restoring a target snapshot into the source, keep both writer sets
-fenced. `pm-stack/scripts/kaneo-cutover.sh --mode rollback` checks the local
+fenced. `pm-stack/scripts/kaneo-cutover.sh --mode rollback` replaces the
+source objects from that snapshot in one transaction and stops on restore
+errors. It checks the local
 source writer with `fence-check.sh` and requires an executable
 `--rollback-target-fence-check PATH` for the promoted target. That checker
 must accept `--target-host HOST`, exit 0 with a `FENCED:` result only when the

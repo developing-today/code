@@ -78,11 +78,13 @@ dsn=""
 clean=0
 if_exists=0
 exit_on_error=0
+single_transaction=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --clean) clean=1; shift ;;
     --if-exists) if_exists=1; shift ;;
     --exit-on-error) exit_on_error=1; shift ;;
+    --single-transaction) single_transaction=1; shift ;;
     -d) dsn="$2"; shift 2 ;;
     *) shift ;;
   esac
@@ -94,7 +96,7 @@ case "$dsn" in
 esac
 printf 'pg_restore:%s\n' "$role" >>"$CUTOVER_FIXTURE_DIR/log"
 if [ "$role" = source ]; then
-  printf 'clean=%s if-exists=%s exit-on-error=%s\n' "$clean" "$if_exists" "$exit_on_error" >"$CUTOVER_FIXTURE_DIR/restore-source-flags"
+  printf 'single-transaction=%s clean=%s if-exists=%s exit-on-error=%s\n' "$single_transaction" "$clean" "$if_exists" "$exit_on_error" >"$CUTOVER_FIXTURE_DIR/restore-source-flags"
 fi
 STUB
 chmod +x "$TMP/bin/psql" "$TMP/bin/pg_dump" "$TMP/bin/pg_restore"
@@ -367,8 +369,8 @@ if out="$(run --mode rollback --dump-file "$TMP/k9.dump" --receipt "$TMP/r9.md" 
   else
     fail "rollback dumps the target then replays into the source (log: $(cat "$TMP/fx/log" | tr '\n' ' '))"
   fi
-  if [ "$(cat "$TMP/fx/restore-source-flags")" = 'clean=1 if-exists=1 exit-on-error=1' ]; then
-    pass 'rollback replaces source objects from the target snapshot and stops on restore errors'
+  if [ "$(cat "$TMP/fx/restore-source-flags")" = 'single-transaction=1 clean=1 if-exists=1 exit-on-error=1' ]; then
+    pass 'rollback atomically replaces source objects from the target snapshot and stops on restore errors'
   else
     fail "rollback replaces source objects from the target snapshot (got: $(cat "$TMP/fx/restore-source-flags"))"
   fi

@@ -394,7 +394,7 @@ if [ "$MODE" = "rollback" ]; then
   FENCE_LINE="$FENCE_LINE; source before replay: $SOURCE_RECHECK_OUT"
 
   echo "kaneo-cutover: rollback — replaying into the source"
-  "$PG_RESTORE" --no-owner --no-privileges -d "$source_dsn" "$DUMP_FILE" || {
+  "$PG_RESTORE" --single-transaction --clean --if-exists --exit-on-error --no-owner --no-privileges -d "$source_dsn" "$DUMP_FILE" || {
     echo "kaneo-cutover: pg_restore into the source failed" >&2
     exit 5
   }
