@@ -2,7 +2,7 @@
 
 use id_caps::agent_quota_ledger::{AgentQuotaLedger, QuotaLedgerStore};
 use id_caps::mcp_policy::Quota;
-use id_caps::role_config::QuotaClass;
+use id_caps::role_config::{QuotaClass, Replenishment};
 
 fn sample_class(frames: u64, tool_calls: u64, program_invocations: u64) -> QuotaClass {
     QuotaClass {
