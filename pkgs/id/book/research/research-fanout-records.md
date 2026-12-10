@@ -24,6 +24,15 @@ Each research track (A–I) exists twice. The book chapter is the short, maintai
 
 Every idea a record proposes is a row of the [machine-readable inventory](idea-inventory.toml), summarised in [The ID idea inventory: every recorded idea, its dependencies, and the priority order](research-idea-inventory.md). The records keep their original candidate-issue lists. The inventory is the live, deduplicated view, so use its `IDEA-####` ids, not record-local numbering.
 
+## Supplements (2026-12-09 pass, #21513)
+
+The supplement pass deepens individual track topics with deployed-history evidence, as new dated records — the frozen 2026-12-02 records are never edited; the supplements annotate them.
+
+| Supplement | Annotates | What it adds |
+| --- | --- | --- |
+| [Append-only log precedents for graph-native journals](https://github.com/developing-today/code/blob/main/doc/2026-12-09T17-31-00Z_research_supplement-journal-append-only-precedents/README.md) | Track B record §5 (`id.journal/v1`, IDEA-0449) | Secure Scuttlebutt feeds, Hypercore, and the Certificate Transparency ecosystem (Trillian, Sigsum, Rekor) mapped onto §5's four-layer defence; annotations A1–A4, incl. the retention/shortening position §5 lacks. |
+| [From Earthstar to Willow](https://github.com/developing-today/code/blob/main/doc/2026-12-09T17-31-00Z_research_supplement-earthstar-to-willow/README.md) | Track C record §3 (Willow/Meadowcap interop) | Earthstar's deployed history and how its shortcomings produced Willow's design (Meadowcap, 3D areas, range-based set reconciliation); annotations C1–C2, incl. the lineage's deletion/ephemerality lesson. |
+
 ## Reflection: what a routine reader will want next
 
 - **After 3 months:** each book chapter links its own record section by section, so this index is needed less.
