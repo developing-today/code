@@ -6,11 +6,11 @@
     missing_debug_implementations
 )]
 
-use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_core::boundary::EnforcementPoint;
 use id_core::sanctions::{ListSource, ListVersion, SanctionsBoundary, SanctionsEntry};
 use id_core::sanctions_store::sign_list;
+use std::collections::BTreeSet;
 
 fn supplier_key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -97,7 +97,13 @@ fn validate_checks_schema_signature_and_records_entry_delta() {
     assert_eq!(r1.previous_version, None);
     assert_eq!(r1.entry_count_delta, 1);
 
-    let v2 = signed_version(&key, "good", 2, 200, vec![country("CU"), country("IR"), country("KP")]);
+    let v2 = signed_version(
+        &key,
+        "good",
+        2,
+        200,
+        vec![country("CU"), country("IR"), country("KP")],
+    );
     store.stage(v2).unwrap();
     let r2 = store.validate("good", 2, &key.verifying_key()).unwrap();
     assert_eq!(r2.previous_version, Some(1));
