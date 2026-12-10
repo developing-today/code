@@ -326,6 +326,35 @@ else
   fail "rollback passes when fenced and parity holds (exit $?, got: $out)"
 fi
 
+# 9b. rollback rechecks the promoted writer after snapshot export and before
+# replaying into the source. A writer that came back during the dump must not
+# overlap the source restore.
+cat >"$TMP/fence-changes-after-dump.sh" <<'STUB'
+#!/usr/bin/env bash
+calls_file="$CUTOVER_FIXTURE_DIR/fence-calls"
+calls=0
+[ ! -r "$calls_file" ] || calls="$(cat "$calls_file")"
+calls=$((calls + 1))
+printf '%s\n' "$calls" >"$calls_file"
+if [ "$calls" -eq 1 ]; then
+  echo 'FENCED: before target snapshot'
+else
+  echo 'UNFENCED: promoted writer active before source restore'
+  exit 1
+fi
+STUB
+chmod +x "$TMP/fence-changes-after-dump.sh"
+set_counts '45 90500' '45 90500'
+rm -f "$TMP/fx/fence-calls"
+reset_log
+status=0
+out="$(run --mode rollback --dump-file "$TMP/k9b.dump" --receipt "$TMP/r9b.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-clean.txt" --fence-check "$TMP/fence-changes-after-dump.sh" "${common[@]}")" || status=$?
+if [ "$status" -eq 3 ] && [ "$(cat "$TMP/fx/log" | tr '\n' ' ')" = 'pg_dump:target ' ] && [ "$(cat "$TMP/fx/fence-calls")" -eq 2 ] && grep -q 'REFUSED' "$TMP/r9b.md"; then
+  pass 'rollback refuses source replay when the promoted writer is no longer fenced after snapshot export'
+else
+  fail "rollback rechecks the fence before source replay (exit $status, log: $(cat "$TMP/fx/log" | tr '\n' ' '), output: $out)"
+fi
+
 # 10. rollback fails when the replayed source still disagrees with the target.
 set_counts '45 90400' '45 90500'
 reset_log
