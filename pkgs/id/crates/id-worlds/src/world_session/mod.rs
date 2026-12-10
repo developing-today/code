@@ -259,10 +259,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
     // identity. Refuse before reading a world name so foreign, anonymous,
     // and nonexistent-world requests expose the same result. Unpartitioned
     // self-hosted hubs keep the capability-only behavior.
-    if hub
-        .partition()
-        .is_some_and(|partition| io.authenticated_caller_jurisdiction() != Some(partition))
-    {
+    if !hub.admits_caller_jurisdiction(io.authenticated_caller_jurisdiction()) {
         let _ = send_error(&unattributed, io, "unknown world").await;
         return;
     }

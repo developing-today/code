@@ -2493,6 +2493,22 @@ mod tests {
 
     proptest! {
         #[test]
+        fn partition_admission_requires_an_exact_authenticated_jurisdiction(
+            partition in "[a-z]{1,12}",
+            caller in proptest::option::of("[a-z]{1,12}"),
+        ) {
+            let admitted = crate::world_hub::caller_partition_matches(
+                Some(&partition),
+                caller.as_deref(),
+            );
+            prop_assert_eq!(admitted, caller.as_deref() == Some(partition.as_str()));
+            prop_assert!(crate::world_hub::caller_partition_matches(
+                None,
+                caller.as_deref(),
+            ));
+        }
+
+        #[test]
         fn duplicate_json_keys_are_rejected_at_any_nesting_depth(
             key in "[a-zA-Z_][a-zA-Z0-9_]{0,15}",
             depth in 0usize..8,
