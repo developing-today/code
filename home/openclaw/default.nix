@@ -390,7 +390,7 @@ in
             pluginTree = builtins.fetchTree {
               type = "path";
               path = ./plugins/summarize;
-              narHash = "sha256-0zRNFJeMpg/CfDEshM+mRsCcidrOgue74NL4CI1RaR4=";
+              narHash = "sha256-4KswSvBw3WCfGwWkxFoqtyVkXyPCynhqid+aN5j7jbI=";
             };
           in
           builtins.unsafeDiscardStringContext "path:${pluginTree.outPath}?narHash=${pluginTree.narHash}";
