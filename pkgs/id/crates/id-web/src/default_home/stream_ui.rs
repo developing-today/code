@@ -1596,7 +1596,8 @@ async fn ws_stream_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    // #21546: a post is one JSON entry, the same body `/api/stream` takes.
+    // #21546: the first text frame authenticates an IdentityStore token;
+    // later text frames are posts, the same body `/api/stream` takes.
     ws.max_message_size(crate::routes::MAX_JSON_WS_MESSAGE_BYTES)
         .max_frame_size(crate::routes::MAX_JSON_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| {
