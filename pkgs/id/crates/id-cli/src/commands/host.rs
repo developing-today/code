@@ -156,6 +156,19 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             actor,
             json,
         } => import_act(&root, &file, &source, actor, json).await,
+        HostCommand::MigrateOut {
+            root,
+            world,
+            file,
+            actor,
+            json,
+        } => migrate_out_act(&root, world, &file, actor, json).await,
+        HostCommand::AbortMigration {
+            root,
+            world,
+            actor,
+            json,
+        } => operator_act(&root, ControlAct::AbortMigration, world, actor, json).await,
         HostCommand::Drill { root, world, json } => drill_act(&root, &world, json).await,
         HostCommand::DrillAll { root, json } => drill_all_act(&root, json).await,
         HostCommand::DrillStatus {
@@ -227,6 +240,7 @@ enum ControlAct {
     Stop,
     Archive,
     Restore,
+    AbortMigration,
 }
 
 /// Send one operator act to the host running on `root` and print its
@@ -246,6 +260,7 @@ async fn operator_act(
         ControlAct::Stop => ControlRequest::Stop { world, actor },
         ControlAct::Archive => ControlRequest::Archive { world, actor },
         ControlAct::Restore => ControlRequest::Restore { world, actor },
+        ControlAct::AbortMigration => ControlRequest::AbortMigration { world, actor },
     };
     let answer = request(root, &message).await?;
     if !answer.ok {
@@ -345,6 +360,63 @@ async fn export_act(
     _json: bool,
 ) -> Result<()> {
     anyhow::bail!("reaching a running host needs its Unix control socket")
+}
+
+/// Migrate a world out of the host running on `root` (#20627).
+#[cfg(unix)]
+async fn migrate_out_act(
+    root: &std::path::Path,
+    world: String,
+    file: &std::path::Path,
+    actor: String,
+    json: bool,
+) -> Result<()> {
+    use id_worlds::host_control::{ControlRequest, request};
+    let path =
+        std::path::absolute(file).with_context(|| format!("resolving {}", file.display()))?;
+    let answer = request(root, &ControlRequest::MigrateOut { world, path, actor }).await?;
+    if !answer.ok {
+        anyhow::bail!(
+            "{}",
+            answer
+                .error
+                .unwrap_or_else(|| "the host refused without a reason".to_owned())
+        );
+    }
+    let body = answer.body.unwrap_or_default();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&body)?);
+    } else {
+        print!("{}", migration_line(&body));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn migrate_out_act(
+    _root: &std::path::Path,
+    _world: String,
+    _file: &std::path::Path,
+    _actor: String,
+    _json: bool,
+) -> Result<()> {
+    anyhow::bail!("reaching a running host needs its Unix control socket")
+}
+
+/// `migrated-out <world> entries=<n> source=<key> <file>`, then the
+/// import line to run on the target host.
+fn migration_line(body: &serde_json::Value) -> String {
+    let text = |key: &str| body[key].as_str().unwrap_or("?").to_owned();
+    format!(
+        "migrated-out {} entries={} source={} {}\n\
+         on the target: id host import <root> {} --source {}\n",
+        text("world"),
+        body["journal_entries"].as_u64().unwrap_or(0),
+        text("source"),
+        text("file"),
+        text("file"),
+        text("source"),
+    )
 }
 
 /// Restore an export through the host running on `root`, or into the data
@@ -1706,6 +1778,21 @@ mod tests {
         assert_eq!(records[1].outcome, DrillOutcome::Fail);
         assert_eq!(records[2].world, "z");
         assert_eq!(records[2].outcome, DrillOutcome::Pass);
+    }
+
+    #[test]
+    fn migration_line_names_the_head_and_the_target_import() {
+        let body = serde_json::json!({
+            "world": "w",
+            "journal_entries": 4,
+            "source": "ab",
+            "file": "/t/w.idexport",
+        });
+        assert_eq!(
+            migration_line(&body),
+            "migrated-out w entries=4 source=ab /t/w.idexport\n\
+             on the target: id host import <root> /t/w.idexport --source ab\n"
+        );
     }
 
     #[test]

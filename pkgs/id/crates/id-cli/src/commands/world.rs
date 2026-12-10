@@ -28,6 +28,7 @@ use crate::{
 mod announce;
 mod join;
 mod journal;
+mod locks;
 mod manifest_apply;
 mod owner;
 #[cfg(feature = "sandbox-exec")]
@@ -463,6 +464,8 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             println!("{}", result?);
             Ok(())
         }
+        WorldCommand::Lock(args) => locks::lock(args).await,
+        WorldCommand::Tag(args) => locks::tag(args).await,
         WorldCommand::CrossWorldWrite(args) => {
             let crate::cli::WorldCrossWorldWriteArgs {
                 node,
@@ -3035,11 +3038,16 @@ mod tests {
             serde_json::from_str(&check_suite_file(&manifest, true).unwrap()).unwrap();
         assert_eq!(report["passed"], false);
         assert_eq!(report["checks"][0]["checks"][0]["outcome"], "fail");
+        let embedded = id_worlds::shell_contract::ShellContract::embedded().unwrap();
+        let expected_reason = format!(
+            "contract v{}.{} does not name",
+            embedded.version, embedded.revision
+        );
         assert!(
             report["checks"][0]["checks"][0]["failures"][0]
                 .as_str()
                 .unwrap()
-                .contains("contract v1.22 does not name"),
+                .contains(&expected_reason),
             "{report}"
         );
 
@@ -3066,7 +3074,7 @@ mod tests {
 
         // An incompatible contract revision is rejected before checking sessions.
         let mut pin = original.clone();
-        pin["contract"]["revision"] = serde_json::json!(23);
+        pin["contract"]["revision"] = serde_json::json!(embedded.revision + 1);
         std::fs::write(&manifest, pin.to_string()).unwrap();
         let error = check_suite_file(&manifest, true).unwrap_err().to_string();
         assert!(error.contains("contract pin does not match"), "{error}");

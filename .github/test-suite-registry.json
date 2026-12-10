@@ -141,7 +141,7 @@
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / Run PR check (test-unit)",
+        "job_step": "full-flake-check / Run full nix flake check (Run PR check (test-unit))",
         "state": "active",
         "dispatchable": true
       },
@@ -153,7 +153,7 @@
       "invocation": "bash scripts/test-shard-sandbox.sh <shard> 4 (four partitions)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-shard-0..3",
+        "job_step": "full-flake-check / Run full nix flake check (test-shard-0..3)",
         "state": "active",
         "dispatchable": true
       },
@@ -166,7 +166,7 @@
       "invocation": "cargo test --release --features web --test crash with sampled, sweep, control, and ingest filters",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / crash-gate-{sampled,sweep,control,ingest}; full flake aggregate",
+        "job_step": "full-flake-check / Run full nix flake check (crash-gate-{sampled,sweep,control,ingest}; full flake aggregate)",
         "state": "active",
         "dispatchable": true
       },
@@ -197,7 +197,7 @@
       "invocation": "bash pkgs/id/tests/planted-bug-check.sh (the planted-bug-check flake check stages a throwaway git repo around pkgs/id and runs the script there; also run by pkgs/id/check-all in non-quick mode)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check / Run full nix flake check (nightly schedule + workflow_dispatch)",
+        "job_step": "full-flake-check / Run full nix flake check (nightly schedule + workflow_dispatch)",
         "state": "active",
         "dispatchable": true
       },
@@ -211,7 +211,7 @@
       "invocation": "cd pkgs/id/web && bun run test (vitest run)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-web-unit",
+        "job_step": "full-flake-check / Run full nix flake check (test-web-unit)",
         "state": "active",
         "dispatchable": true
       },
@@ -244,7 +244,7 @@
       "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / roc-test",
+        "job_step": "full-flake-check / Run full nix flake check (roc-test)",
         "state": "active",
         "dispatchable": true
       },
@@ -269,7 +269,7 @@
       "invocation": "roc-examples flake check: rebuild examples, run sandbox/world tests, cargo test --test toolchain_pin",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / roc-examples",
+        "job_step": "full-flake-check / Run full nix flake check (roc-examples)",
         "state": "active",
         "dispatchable": true
       },
@@ -295,7 +295,7 @@
       "invocation": "cargo test --manifest-path examples/rust-world/Cargo.toml (test-rust-examples flake check)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-rust-examples",
+        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
         "state": "active",
         "dispatchable": true
       },
@@ -309,7 +309,7 @@
       "invocation": "cargo test --manifest-path examples/rust-counter/Cargo.toml (test-rust-examples flake check); counter.wasm rebuilt from source and sandbox-tested in the rust-counter-wasm flake check",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-rust-examples",
+        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
         "state": "active",
         "dispatchable": true
       },
@@ -323,7 +323,7 @@
       "invocation": "cargo test --manifest-path examples/rust-colony/Cargo.toml (test-rust-examples flake check)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-rust-examples",
+        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
         "state": "active",
         "dispatchable": true
       },
@@ -346,7 +346,7 @@
       "invocation": "node node_modules/@playwright/test/cli.js test <spec> (one invocation per spec)",
       "venue": {
         "workflow": ".github/workflows/id-e2e-nightly.yml",
-        "job_step": "check / Run full nix flake check",
+        "job_step": "full-flake-check / Run full nix flake check",
         "state": "active",
         "dispatchable": true
       },
@@ -365,7 +365,7 @@
       "invocation": "nix flake check for nixos-serve, nixos-world-host, nixos-e2e, nixos-integration, and nixos-playwright-e2e (runNixOSTest)",
       "venue": {
         "workflow": ".github/workflows/id-e2e-nightly.yml",
-        "job_step": "check / Run full nix flake check",
+        "job_step": "full-flake-check / Run full nix flake check",
         "state": "active",
         "dispatchable": true
       },
@@ -467,7 +467,7 @@
       "invocation": "nix flake check ./pkgs/id (check test-native-shell runs cargo nextest -p id-native-shell)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-native-shell",
+        "job_step": "full-flake-check / Run full nix flake check (test-native-shell)",
         "state": "active",
         "dispatchable": true
       },
@@ -508,7 +508,7 @@
       "invocation": "nix flake check ./pkgs/id (check test-tui-shell runs cargo nextest -p id-tui-shell)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-tui-shell",
+        "job_step": "full-flake-check / Run full nix flake check (test-tui-shell)",
         "state": "active",
         "dispatchable": true
       },
@@ -521,7 +521,7 @@
       "invocation": "nix flake check ./pkgs/id (check test-hw-shell runs cargo nextest -p id-hw-shell)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-hw-shell",
+        "job_step": "full-flake-check / Run full nix flake check (test-hw-shell)",
         "state": "active",
         "dispatchable": true
       },
@@ -534,7 +534,7 @@
       "invocation": "nix flake check ./pkgs/id (check test-bevy-bridge runs cargo nextest -p id-bevy-bridge)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-bevy-bridge",
+        "job_step": "full-flake-check / Run full nix flake check (test-bevy-bridge)",
         "state": "active",
         "dispatchable": true
       },
@@ -548,7 +548,7 @@
       "invocation": "nix flake check ./pkgs/id (check test-bevy-presenter runs cargo nextest -p id-bevy-presenter)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-bevy-presenter",
+        "job_step": "full-flake-check / Run full nix flake check (test-bevy-presenter)",
         "state": "active",
         "dispatchable": true
       },
@@ -591,7 +591,7 @@
       "invocation": "just-recipes-drift flake check: just-recipes-check && bash scripts/just-recipes-check-test.sh (pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / just-recipes-drift",
+        "job_step": "full-flake-check / Run full nix flake check (just-recipes-drift)",
         "state": "active",
         "dispatchable": true
       },
@@ -605,7 +605,7 @@
       "invocation": "bash scripts/build-sh-test.sh (build-sh-test flake check, pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / build-sh-test",
+        "job_step": "full-flake-check / Run full nix flake check (build-sh-test)",
         "state": "active",
         "dispatchable": true
       },
@@ -619,7 +619,7 @@
       "invocation": "prod-lines-check flake check: just prod-lines-check runs bash scripts/prod-lines-check.sh && bash scripts/prod-lines-check-test.sh (pkgs/id/justfile + pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / prod-lines-check",
+        "job_step": "full-flake-check / Run full nix flake check (prod-lines-check)",
         "state": "active",
         "dispatchable": true
       },
@@ -633,7 +633,7 @@
       "invocation": "bash scripts/test-shard-sandbox-test.sh (test-shard-0 flake check, pkgs/id/flake.nix, via .github/scripts/id-pr-checks.txt)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-shard-0",
+        "job_step": "full-flake-check / Run full nix flake check (test-shard-0)",
         "state": "active",
         "dispatchable": true
       },
@@ -647,7 +647,7 @@
       "invocation": "bash scripts/roc-test.sh (roc-test flake check, via .github/scripts/id-pr-checks.txt) runs bash scripts/key-parity-test.sh and bash scripts/term-parity-test.sh",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / roc-test",
+        "job_step": "full-flake-check / Run full nix flake check (roc-test)",
         "state": "active",
         "dispatchable": true
       },
@@ -3399,6 +3399,7 @@
         "pkgs/id/crates/id-core/tests/content_id_vectors.rs",
         "pkgs/id/crates/id-core/tests/cross_signing_challenge.rs",
         "pkgs/id/crates/id-core/tests/delegation_model.rs",
+        "pkgs/id/crates/id-core/tests/graph_non_interference.rs",
         "pkgs/id/crates/id-core/tests/graph_query_reference.rs",
         "pkgs/id/crates/id-core/tests/graph_term_codec.rs",
         "pkgs/id/crates/id-core/tests/hash_profile.rs",
@@ -3422,7 +3423,28 @@
         "pkgs/id/crates/id-core/tests/succeeds_dag.rs",
         "pkgs/id/crates/id-core/tests/swarm_bench.rs",
         "pkgs/id/crates/id-core/tests/swarm_live.rs",
-        "pkgs/id/crates/id-core/tests/typed_value.rs"
+        "pkgs/id/crates/id-core/tests/typed_value.rs",
+        "pkgs/id/crates/id-core/tests/recovery_5888_vector_derivation_tests.rs",
+        "pkgs/id/crates/id-core/tests/recovery_code_parse_and_folding_tests.rs",
+        "pkgs/id/crates/id-core/tests/recovery_code_parse_error_tests.rs",
+        "pkgs/id/crates/id-core/tests/recovery_commitment_of_public_key_tests.rs",
+        "pkgs/id/crates/id-core/tests/recovery_constants_and_error_display_tests.rs",
+        "pkgs/id/crates/id-core/tests/recovery_generated_set_csprng_tests.rs",
+        "pkgs/id/crates/id-core/tests/recovery_generated_set_from_entropy_tests.rs",
+        "pkgs/id/crates/id-core/tests/recovery_seed_entropy_and_bitmask_tests.rs",
+        "pkgs/id/crates/id-core/tests/recovery_slot_and_identity_isolation_tests.rs",
+        "pkgs/id/crates/id-core/tests/recovery_slot_bounds_and_labels_tests.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_abort_after_publish_refused.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_abort_destroys_key_before_publish.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_begin_already_created.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_custody_create_and_destroy_errors.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_debug_redacts_shown_codes.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_happy_path_creates_identity.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_incomplete_abort_clears_custody.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_incomplete_resume_same_key.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_publish_failure_retries_signed.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_stage_order_enforcement.rs",
+        "pkgs/id/crates/id-core/tests/setup_ceremony_transcription_wrong_and_bad_code.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
       "venue": {
@@ -3571,6 +3593,7 @@
         "pkgs/id/crates/id-store/tests/location_privacy.rs",
         "pkgs/id/crates/id-store/tests/name_candidates.rs",
         "pkgs/id/crates/id-store/tests/namespace_registry_model.rs",
+        "pkgs/id/crates/id-store/tests/native_setup_consumer.rs",
         "pkgs/id/crates/id-store/tests/numeric_registry.rs",
         "pkgs/id/crates/id-store/tests/sidecar_migration.rs",
         "pkgs/id/crates/id-store/tests/sidecar_snapshot.rs",
@@ -3651,7 +3674,7 @@
       "invocation": "nix flake check ./pkgs/id (check test-crate-integration runs cargo nextest --all-features for roc_import_policy, aliases, probe_petname_load, store_traits, and web_router_security)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-crate-integration",
+        "job_step": "full-flake-check / Run full nix flake check (test-crate-integration)",
         "state": "active",
         "dispatchable": true
       },
@@ -3661,6 +3684,7 @@
     {
       "id": "id.rust.crate-tests",
       "paths": [
+        "pkgs/id/crates/id-caps/tests/query_cap_non_interference.rs",
         "pkgs/id/crates/id-client/tests/android_dependency_boundary.rs",
         "pkgs/id/crates/id-client/tests/authenticated_session.rs",
         "pkgs/id/crates/id-client/tests/enrollment_envelope.rs",
@@ -3724,7 +3748,7 @@
       "invocation": "nix flake check ./pkgs/id (check test-web-unit runs bun run test and sh web/scripts/build-manifest.test.sh)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "check_each / test-web-unit",
+        "job_step": "full-flake-check / Run full nix flake check (test-web-unit)",
         "state": "active",
         "dispatchable": true
       },

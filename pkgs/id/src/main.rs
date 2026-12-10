@@ -194,8 +194,15 @@ async fn main() -> Result<()> {
     // Parse CLI first so we can use flags for logging configuration
     let mut command = Cli::command();
     let provenance = id_core::discovery::defaults_provenance();
+    let composition = id::composition::compiled_composition()?;
     let version: &'static str = Box::leak(
-        format!("{}\n{}", env!("CARGO_PKG_VERSION"), provenance.describe()).into_boxed_str(),
+        format!(
+            "{}\n{}\n{}",
+            env!("CARGO_PKG_VERSION"),
+            provenance.describe(),
+            composition.stamp(),
+        )
+        .into_boxed_str(),
     );
     command = command.long_version(version);
     let matches = command
@@ -430,6 +437,7 @@ async fn main() -> Result<()> {
         Some(Command::Id { client }) => cmd_id(client).await,
         Some(Command::Key { command }) => id::commands::cmd_key(command).await,
         Some(Command::Keyset { command }) => id::commands::cmd_keyset(command).await,
+        Some(Command::Setup(args)) => id::commands::cmd_setup(args).await,
         Some(Command::Peers {
             gossip,
             rpc,
@@ -478,21 +486,31 @@ async fn main() -> Result<()> {
         }
         #[cfg(feature = "world-state")]
         Some(Command::Nav(args)) => {
-            id::commands::cmd_nav_with(cli.event_store, &args, |notes, args| {
-                match (&args.board_store, &args.board) {
-                    (Some(store), Some(board)) => id::boards::navigate_board_store(
-                        notes,
-                        store,
-                        &id::boards::BoardNavRequest {
-                            board: board.clone(),
-                            hide: args.hide.clone(),
-                            mute: args.mute.clone(),
-                        },
-                    ),
-                    _ => Ok(notes),
+            #[cfg(feature = "world-state")]
+            {
+                id::commands::cmd_nav_with(cli.event_store, &args, |notes, args| {
+                    match (&args.board_store, &args.board) {
+                        (Some(store), Some(board)) => id::boards::navigate_board_store(
+                            notes,
+                            store,
+                            &id::boards::BoardNavRequest {
+                                board: board.clone(),
+                                hide: args.hide.clone(),
+                                mute: args.mute.clone(),
+                            },
+                        ),
+                        _ => Ok(notes),
+                    }
+                })
+                .await
+            }
+            #[cfg(not(feature = "world-state"))]
+            {
+                if args.board_store.is_some() || args.board.is_some() {
+                    anyhow::bail!("this build has no world-state support");
                 }
-            })
-            .await
+                id::commands::cmd_nav_with(cli.event_store, &args, |notes, _args| Ok(notes)).await
+            }
         }
         #[cfg(not(feature = "world-state"))]
         Some(Command::Nav(args)) => {
@@ -536,6 +554,7 @@ async fn main() -> Result<()> {
         Some(Command::Registry(args)) => id::commands::cmd_registry(&args),
         Some(Command::ShellListing(args)) => id::commands::cmd_shell_listing(args).await,
         Some(Command::Petname { json, command }) => id::commands::cmd_petname(command, json),
+        Some(Command::Moderation { json, command }) => id::commands::cmd_moderation(command, json),
         Some(Command::Login { json, command }) => id::commands::cmd_login(command, json).await,
         #[cfg(feature = "sandbox-exec")]
         Some(Command::MatchAudit(command)) => id::commands::cmd_match_audit(command),
@@ -546,19 +565,7 @@ async fn main() -> Result<()> {
         Some(Command::Walk(command)) => id::commands::cmd_walk(command).await,
         Some(Command::Host(command)) => id::commands::cmd_host(command).await,
         Some(Command::Mcp(command)) => {
-            #[cfg(not(feature = "world-state"))]
-            if matches!(
-                &command,
-                id::cli::McpCommand::Serve {
-                    board_store: Some(_),
-                    ..
-                } | id::cli::McpCommand::Serve {
-                    board: Some(_),
-                    ..
-                }
-            ) {
-                anyhow::bail!("this build has no world-state support");
-            }
+            #[cfg(feature = "world-state")]
             let extend: Option<id::commands::NavExtend> = match &command {
                 #[cfg(feature = "world-state")]
                 id::cli::McpCommand::Serve {
@@ -577,6 +584,17 @@ async fn main() -> Result<()> {
                     Some(Box::new(move |notes| {
                         id::boards::navigate_board_store(notes, &store, &request)
                     }))
+                }
+                id::cli::McpCommand::Serve { .. } => None,
+            };
+            #[cfg(not(feature = "world-state"))]
+            let extend: Option<id::commands::NavExtend> = match &command {
+                id::cli::McpCommand::Serve {
+                    board_store: Some(_),
+                    ..
+                }
+                | id::cli::McpCommand::Serve { board: Some(_), .. } => {
+                    anyhow::bail!("this build has no world-state support")
                 }
                 id::cli::McpCommand::Serve { .. } => None,
             };
