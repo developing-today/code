@@ -622,7 +622,9 @@ mod tests {
             ),
             Err(CeremonyError::RegistryWrite)
         );
-        assert_eq!(service.account("provider-sub-3").unwrap().binding_id, None);
+        // The central registry rejected the write, so the read accessor
+        // fails closed instead of returning the still-cached empty account.
+        assert_eq!(service.account("provider-sub-3"), None);
         let wire = server.join().expect("registry thread");
         assert!(wire.starts_with("POST /v1/internal/tenancy/initial-binding HTTP/1.1"));
     }
