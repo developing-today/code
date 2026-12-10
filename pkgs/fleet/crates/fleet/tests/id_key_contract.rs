@@ -27,6 +27,12 @@ fn ephemeral_generation_is_unique_and_bad_hex_fails() {
     assert_eq!(a.source(), KeySource::Ephemeral);
     assert_ne!(a.node_id_hex(), b.node_id_hex());
 
-    assert_eq!(SessionKey::from_secret_hex("abcd").unwrap_err(), KeyError::BadSecretForm);
-    assert_eq!(SessionKey::from_secret_hex(&"zz".repeat(32)).unwrap_err(), KeyError::BadSecretForm);
+    assert!(matches!(
+        SessionKey::from_secret_hex("abcd"),
+        Err(KeyError::BadSecretForm)
+    ));
+    assert!(matches!(
+        SessionKey::from_secret_hex(&"zz".repeat(32)),
+        Err(KeyError::BadSecretForm)
+    ));
 }
