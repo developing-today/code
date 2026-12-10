@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::http_fetch_url::{
     http_fetch_entry_admits, validate_http_fetch_entry, validate_http_fetch_url,
 };
-use crate::world_caps::CapError;
+use crate::world_caps::{CapError, MAX_ARGS_BYTES, MAX_HTTP_FETCH_RESPONSE_BYTES};
 
 /// The capability name.
 pub const HTTP_REQUEST_CAP: &str = "http.request";
@@ -43,8 +43,15 @@ pub const MAX_HTTP_REQUEST_HEADERS: usize = 16;
 /// The longest request header value a program may set, in bytes.
 pub const MAX_HTTP_REQUEST_HEADER_VALUE_BYTES: usize = 1024;
 
-/// The largest request body, in bytes.
-pub const MAX_HTTP_REQUEST_BODY_BYTES: usize = 256 * 1024;
+/// The largest request body, in bytes: half the request args cap
+/// ([`MAX_ARGS_BYTES`]), so a body never crowds out the URL and
+/// headers in one `wants` entry. A larger body needs a blob
+/// reference, a later slice.
+pub const MAX_HTTP_REQUEST_BODY_BYTES: usize = MAX_ARGS_BYTES / 2;
+
+/// The largest response body a program is shown, in bytes. It
+/// matches `http.fetch`'s cap until the executor can stream.
+pub const MAX_HTTP_REQUEST_RESPONSE_BYTES: usize = MAX_HTTP_FETCH_RESPONSE_BYTES;
 
 /// The most response headers a program is shown.
 pub const MAX_HTTP_RESPONSE_HEADERS: usize = 32;
