@@ -91,16 +91,28 @@ fn advancing_policy_epoch_is_recorded_independently_per_commit() {
     );
 
     let e1 = signed_env("alice", &key(31), b"epoch-10".to_vec());
-    let o1 = pipeline.run(op("epoch-op-1"), &e1, &ctx("alice"), |_| Ok(())).unwrap();
-    let PipelineOutcome::Committed { policy_epoch: epoch1, .. } = o1 else {
+    let o1 = pipeline
+        .run(op("epoch-op-1"), &e1, &ctx("alice"), |_| Ok(()))
+        .unwrap();
+    let PipelineOutcome::Committed {
+        policy_epoch: epoch1,
+        ..
+    } = o1
+    else {
         panic!("expected Committed");
     };
     assert_eq!(epoch1, 10);
 
     reauth.0.store(25, Ordering::SeqCst);
     let e2 = signed_env("alice", &key(31), b"epoch-25".to_vec());
-    let o2 = pipeline.run(op("epoch-op-2"), &e2, &ctx("alice"), |_| Ok(())).unwrap();
-    let PipelineOutcome::Committed { policy_epoch: epoch2, .. } = o2 else {
+    let o2 = pipeline
+        .run(op("epoch-op-2"), &e2, &ctx("alice"), |_| Ok(()))
+        .unwrap();
+    let PipelineOutcome::Committed {
+        policy_epoch: epoch2,
+        ..
+    } = o2
+    else {
         panic!("expected Committed");
     };
     assert_eq!(epoch2, 25);
