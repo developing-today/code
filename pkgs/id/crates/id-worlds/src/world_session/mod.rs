@@ -92,6 +92,7 @@ mod read_only;
 mod signing;
 /// View state and view sending (split from this module, #8594).
 mod view;
+pub use admission::{AdmissionHttpError, admission_http};
 pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
 pub use hex::{decode_hex, encode_hex};
 pub(crate) use install::{

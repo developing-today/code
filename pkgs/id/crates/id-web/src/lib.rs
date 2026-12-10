@@ -69,6 +69,7 @@ pub mod sessions;
 mod tags_ws;
 mod templates;
 mod transport_ad;
+mod world_locks;
 pub mod world_ws;
 pub mod wss_https;
 

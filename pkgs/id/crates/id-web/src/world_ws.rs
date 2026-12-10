@@ -123,6 +123,7 @@ pub fn world_http_routes() -> axum::Router<WorldWebState> {
         )
         .route("/api/world/metrics", axum::routing::get(metrics_handler))
         .merge(super::explore::explore_routes())
+        .merge(super::world_locks::lock_routes())
         .route(
             "/api/world/directory",
             axum::routing::get(directory_read_handler).post(directory_write_handler),
@@ -379,7 +380,7 @@ fn records_revision(records: &Arc<id_worlds::world::Records>) -> u64 {
 /// routes disagreed (invite and host-view read only the header,
 /// metrics only the Bearer form), so a caller holding the secret
 /// could be refused by one route and accepted by another.
-fn admin_secret(headers: &HeaderMap) -> Option<&str> {
+pub(super) fn admin_secret(headers: &HeaderMap) -> Option<&str> {
     if let Some(token) = headers
         .get("x-world-admin-token")
         .and_then(|value| value.to_str().ok())
@@ -3727,6 +3728,16 @@ mod tests {
             ("/api/world/directory", &["get", "post"][..]),
             ("/id/session/{id}", &["delete", "post"][..]),
             ("/id/session/{id}/stream", &["get"][..]),
+            ("/api/world/{world}/locks", &["get"][..]),
+            ("/api/world/{world}/locks/{verb}", &["delete", "put"][..]),
+            (
+                "/api/world/{world}/locks/{verb}/test/{subject}",
+                &["get"][..],
+            ),
+            (
+                "/api/world/{world}/tags/{subject}/{tag}",
+                &["delete", "put"][..],
+            ),
         ]
         .into_iter()
         .collect();
@@ -3753,20 +3764,22 @@ mod tests {
         // Every route literal registered in this file under the
         // document's scope must be documented — this arm catches a
         // route added to world_http_routes() even when the table
-        // above was not updated to match.
-        let source = include_str!("world_ws.rs");
-        let mut rest = source;
-        while let Some(at) = rest.find(".route(\"") {
-            rest = &rest[at + ".route(\"".len()..];
-            let end = rest.find('"').expect("route literal closes");
-            let literal = &rest[..end];
-            if literal.starts_with("/api/world") || literal.starts_with("/id/session") {
-                assert!(
-                    paths.contains_key(literal),
-                    "route {literal} is registered but missing from world-openapi.v1.json"
-                );
+        // above was not updated to match. The lock and tag routes
+        // (#21488) live in world_locks.rs.
+        for source in [include_str!("world_ws.rs"), include_str!("world_locks.rs")] {
+            let mut rest = source;
+            while let Some(at) = rest.find(".route(\"") {
+                rest = &rest[at + ".route(\"".len()..];
+                let end = rest.find('"').expect("route literal closes");
+                let literal = &rest[..end];
+                if literal.starts_with("/api/world") || literal.starts_with("/id/session") {
+                    assert!(
+                        paths.contains_key(literal),
+                        "route {literal} is registered but missing from world-openapi.v1.json"
+                    );
+                }
+                rest = &rest[end..];
             }
-            rest = &rest[end..];
         }
     }
 }
