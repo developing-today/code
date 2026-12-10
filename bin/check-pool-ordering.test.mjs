@@ -384,6 +384,146 @@ test('stale quota-current measurements remain unknown instead of falling back to
   assert.match(result.notes.join('\n'), /no fresh quota-current reset for provider\(s\)/);
 });
 
+test('measured expiry audit keeps four actionable rows and notes the final OpenAI reserve override', () => {
+  const now = Date.parse('2026-12-02T23:31:00Z');
+  const measuredAt = new Date(now - 2 * 60_000).toISOString();
+  const config = configWith({
+    tiers: {
+      scout: {
+        targets: [
+          'opencode-route/beam-plan',
+          'opencode-route/early-expiry-plan',
+          'opencode-route/background',
+        ],
+        selection: 'ordered',
+      },
+      specialist: {
+        targets: ['opencode-route/argon-plan', 'opencode-route/spark-plan'],
+        selection: 'ordered',
+      },
+      workhorse: {
+        targets: [
+          'opencode-route/argon-plan',
+          'opencode-route/spark-plan',
+          'opencode-route/specialist',
+        ],
+        selection: 'ordered',
+      },
+      summit: {
+        targets: ['opencode-route/argon-plan', 'opencode-route/sol-plan'],
+        selection: 'ordered',
+      },
+    },
+    pools: {
+      'beam-plan': {
+        targets: ['_muse/muse-wonder-1.0-contributor'],
+        selection: 'ordered',
+      },
+      'early-expiry-plan': {
+        targets: ['_claude/claude-fable-5-2'],
+        selection: 'ordered',
+      },
+      'argon-plan': {
+        targets: ['command-code/cc-model'],
+        selection: 'ordered',
+      },
+      background: {
+        targets: [
+          'opencode-route/argon-plan',
+          'opencode-route/spark-plan',
+          'opencode-route/workhorse',
+        ],
+        selection: 'ordered',
+      },
+    },
+  });
+  config.provider['command-code'] = {
+    models: { 'cc-model': { variants: { low: {}, medium: {}, high: {} } } },
+  };
+  const quotaCurrent = {
+    version: 1,
+    providers: [
+      ['_claude', '2026-12-02T23:44:41.320Z'],
+      ['_muse', '2026-12-03T03:02:35.000Z'],
+      ['command-code', '2026-12-08T06:05:47.000Z'],
+      ['_openai.alt', '2026-12-03T00:05:00.000Z'],
+      ['_openai.main', '2026-12-03T00:05:00.000Z'],
+      ['opendesign', '2026-12-03T00:05:00.000Z'],
+    ].map(([providerId, resetsAt]) => ({
+      providerId,
+      state: 'ok',
+      measuredAt,
+      windows: [{ name: 'current', resetsAt }],
+    })),
+  };
+
+  const result = inspectPoolOrdering(config, { plans: plansFixture(), quotaCurrent, now });
+  const expiryFindings = result.issues.filter((issue) => issue.includes('burn-by-expiry order differs'));
+  assert.equal(expiryFindings.length, 4, JSON.stringify(expiryFindings));
+  assert.ok(
+    expiryFindings.some((issue) => issue.includes('scout main chain')),
+    JSON.stringify(expiryFindings),
+  );
+  assert.ok(expiryFindings.some((issue) => issue.includes('specialist main chain')));
+  assert.ok(expiryFindings.some((issue) => issue.includes('scout fallback via background')));
+  assert.ok(
+    expiryFindings.some((issue) => issue.includes('workhorse main chain')),
+    JSON.stringify(expiryFindings),
+  );
+
+  const summit = result.expiry.summit.passes[0];
+  assert.equal(result.tiers.summit.passes[0].reserve, 'pass');
+  assert.deepEqual(summit.expiryOrder, ['sol-plan', 'argon-plan']);
+  assert.equal(
+    result.issues.some((issue) => issue.includes('summit main chain')),
+    false,
+  );
+  assert.match(
+    result.notes.join('\n'),
+    /summit main chain: measured expiry inversion for OpenAI final-reserve pool "sol-plan" is overridden by the final-reserve policy/,
+  );
+});
+
+test('final-reserve exemptions cannot mask ordinary measured inversions', () => {
+  // Oracle: all six permutations of three ordinary reset ranks. A finding
+  // exists iff an earlier ordinary leaf has a later reset than a later leaf;
+  // the final OpenAI reserve is exempt, never a reason to stop that search.
+  const now = Date.parse('2026-12-02T23:31:00Z');
+  const providerIds = ['opendesign', '_muse', '_claude', '_openai.main'];
+  const config = configWith({ tiers: { summit: {
+    targets: [
+      'opendesign/gpt-6.1-sol',
+      '_muse/muse-spark-1.3-contributor',
+      '_claude/claude-fable-5-2',
+      '_openai.main/gpt-6.1-sol',
+    ],
+    selection: 'ordered',
+  } } });
+  for (const ranks of [[10, 20, 15], [10, 15, 20], [15, 10, 20], [15, 20, 10], [20, 10, 15], [20, 15, 10]]) {
+    for (const unknown of [null, 'stale', 'missing']) {
+      const quotaCurrent = { providers: providerIds.flatMap((providerId, index) => {
+        if (index === 2 && unknown === 'missing') return [];
+        return [{
+          providerId,
+          state: 'ok',
+          measuredAt: new Date(now - (index === 2 && unknown === 'stale' ? 16 * 60_000 : 60_000)).toISOString(),
+          windows: [{ resetsAt: new Date(now + [...ranks, 1][index] * 60_000).toISOString() }],
+        }];
+      }) };
+      const ordinaryRanks = unknown === null ? ranks : ranks.slice(0, 2);
+      const expected = ordinaryRanks.some((rank, index) => ordinaryRanks.slice(index + 1).some((later) => rank > later));
+      const result = inspectPoolOrdering(config, { plans: plansFixture(), quotaCurrent, now });
+      const findings = result.issues.filter((issue) => issue.startsWith('summit main chain: burn-by-expiry'));
+      assert.equal(findings.length, expected ? 1 : 0, JSON.stringify({ ranks, unknown, findings }));
+      assert.equal(result.tiers.summit.reserve, 'pass');
+      if (ranks.join() === '10,20,15' && unknown === null) {
+        assert.match(findings[0], /"direct:_claude\/claude-fable-5-2".*after "direct:_muse\/muse-spark-1.3-contributor"/);
+        assert.ok(result.notes.some((note) => note.startsWith('summit main chain:') && note.includes('final-reserve policy')));
+      }
+    }
+  }
+});
+
 test('--plans marks pools with no covering plan unknown and notes the uncovered provider', () => {
   // A direct _muse leaf has no plan in the store (no "muse" plan row),
   // while sol-plan is covered through its openai-plan / opendesign
@@ -873,4 +1013,169 @@ test('generated configs match an independent reserve-order model', () => {
       );
     }
   }
+});
+
+// --- #18656: the 2026-12-02 measured audit's five rows as fixtures ---
+// Oracle: the measured audit recorded on #18656 (quota-current
+// measuredAt 2026-12-02T23:30Z). Four rows are non-OpenAI route-order
+// mismatches and stay findings; the fifth — sol-plan expiring before
+// opus-plan on the summit chain — is the protected OpenAI final
+// reserve, so the checker reports it as a policy-override note and
+// `reserve: pass`, never a finding. Stale/missing provider rows stay
+// unknown. The route edits themselves are gated on #6972/#1672 and are
+// NOT made here; these fixtures pin the checker's classification.
+const AUDIT_NOW = Date.parse('2026-12-02T23:31:00Z');
+
+function audit18656Config() {
+  const config = configWith({
+    tiers: {
+      // Beam is tried before deepseek-flash-plan (audit row 1).
+      scout: {
+        targets: ['opencode-route/beam-plan', 'opencode-route/deepseek-flash-plan'],
+        selection: 'ordered',
+      },
+      // Argon is tried before Spark (audit rows 2-4: this chain, plus
+      // the two fallback passes that reach it below).
+      specialist: {
+        targets: ['opencode-route/argon-plan#medium', 'opencode-route/spark-plan#medium'],
+        selection: 'ordered',
+      },
+      workhorse: { targets: ['opencode-route/specialist'], selection: 'ordered' },
+      // Opus before the Sol reserve on the main chain (audit row 5);
+      // specialist is summit's declared class fallback (third Spark row).
+      summit: {
+        targets: [
+          'opencode-route/opus-plan',
+          'opencode-route/sol-plan#high',
+          'opencode-route/specialist',
+        ],
+        selection: 'ordered',
+      },
+    },
+    pools: {
+      'beam-plan': { targets: ['beam/beam-model'], selection: 'ordered' },
+      // The pool keeps the audit's name; its leaf rides a fictional
+      // subscription door ("deepseek-sub") because the real deepseek
+      // provider is metered, and funds leaves are excluded from pool
+      // order by design (check-opencode-metered-providers.mjs).
+      'deepseek-flash-plan': { targets: ['deepseek-sub/deepseek-flash'], selection: 'ordered' },
+      'argon-plan': { targets: ['argon/argon-model'], selection: 'ordered' },
+      'opus-plan': { targets: ['_claude/claude-opus-4'], selection: 'ordered' },
+    },
+  });
+  config.provider.beam = { models: { 'beam-model': { variants: { low: {}, high: {} } } } };
+  config.provider.argon = { models: { 'argon-model': { variants: { low: {}, high: {} } } } };
+  config.provider['deepseek-sub'] = { models: { 'deepseek-flash': { variants: { low: {}, high: {} } } } };
+  config.provider._claude.models['claude-opus-4'] = { variants: { low: {}, high: {} } };
+  return config;
+}
+
+function audit18656QuotaCurrent(overrides = {}) {
+  const rows = {
+    deepseek: {
+      providerId: 'deepseek-sub',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:45.812Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-02T23:44:41.320Z' }],
+    },
+    beam: {
+      providerId: 'beam',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:48.096Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-03T03:02:35.000Z' }],
+    },
+    _muse: {
+      providerId: '_muse',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:45.812Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-03T03:02:35.000Z' }],
+    },
+    argon: {
+      providerId: 'argon',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:45.812Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-08T06:05:47.000Z' }],
+    },
+    _claude: {
+      providerId: '_claude',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:13.313Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-08T06:05:47.000Z' }],
+    },
+    openai: {
+      providerId: 'openai',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:17.657Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-03T03:02:35.000Z' }],
+    },
+    opendesign: {
+      providerId: 'opendesign',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:48.096Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-08T06:05:47.000Z' }],
+    },
+    ...overrides,
+  };
+  return { version: 1, providers: Object.values(rows).filter(Boolean) };
+}
+
+test('#18656 audit rows: the four non-OpenAI measured mismatches stay findings', () => {
+  const result = inspectPoolOrdering(audit18656Config(), {
+    plans: plansFixture(),
+    quotaCurrent: audit18656QuotaCurrent(),
+    now: AUDIT_NOW,
+  });
+  const findings = result.issues.filter((issue) => issue.includes('burn-by-expiry order differs'));
+  assert.equal(findings.length, 4, JSON.stringify(result.issues));
+  // Row 1: scout main chain — deepseek-flash-plan expires first, Beam tried first.
+  assert.ok(findings.some((f) => f.startsWith('scout main chain:') && f.includes('"deepseek-flash-plan"') && f.includes('"beam-plan"')));
+  // Rows 2-4: Spark (spark-plan) expires before Argon (argon-plan) in the
+  // specialist main chain and the two fallback passes that reach it.
+  const sparkRows = findings.filter((f) => f.includes('"spark-plan"') && f.includes('"argon-plan"'));
+  assert.equal(sparkRows.length, 3, JSON.stringify(findings));
+  assert.ok(sparkRows.some((f) => f.startsWith('specialist main chain:')));
+  assert.ok(sparkRows.some((f) => f.startsWith('workhorse fallback via specialist:')));
+  assert.ok(sparkRows.some((f) => f.startsWith('summit fallback via specialist:')));
+});
+
+test('#18656 audit row 5: the Sol reserve expiry mismatch is a policy-override note, not a finding', () => {
+  const result = inspectPoolOrdering(audit18656Config(), {
+    plans: plansFixture(),
+    quotaCurrent: audit18656QuotaCurrent(),
+    now: AUDIT_NOW,
+  });
+  assert.equal(result.tiers.summit.reserve, 'pass');
+  assert.equal(
+    result.issues.filter((issue) => issue.startsWith('summit main chain:')).length,
+    0,
+    JSON.stringify(result.issues),
+  );
+  const overrides = result.notes.filter((note) => note.includes('final-reserve policy'));
+  assert.equal(overrides.length, 1, JSON.stringify(result.notes));
+  assert.ok(overrides[0].startsWith('summit main chain:'));
+  assert.ok(overrides[0].includes('"sol-plan"'));
+  assert.ok(overrides[0].includes('"opus-plan"'));
+  const summit = result.expiry.summit.passes[0];
+  assert.equal(summit.expiry['sol-plan'], '2026-12-03T03:02:35.000Z');
+  assert.equal(summit.expiry['opus-plan'], '2026-12-08T06:05:47.000Z');
+});
+
+test('#18656 audit rows: a stale provider measurement stays unknown and yields no finding for its row', () => {
+  const quotaCurrent = audit18656QuotaCurrent({
+    beam: {
+      providerId: 'beam',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:00:00.000Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-03T03:02:35.000Z' }],
+    },
+  });
+  const result = inspectPoolOrdering(audit18656Config(), { plans: plansFixture(), quotaCurrent, now: AUDIT_NOW });
+  const scout = result.expiry.scout.passes[0];
+  assert.equal(scout.expiry['beam-plan'], null);
+  assert.deepEqual(scout.unknown, ['beam-plan']);
+  assert.equal(
+    result.issues.filter((issue) => issue.startsWith('scout main chain:')).length,
+    0,
+    JSON.stringify(result.issues),
+  );
 });

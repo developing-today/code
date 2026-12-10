@@ -35,12 +35,21 @@ license = "MIT OR Apache-2.0"
 
 [features]
 default = []
-# The wasmtime dependency lives inside id-worlds (design feature
-# mapping); the facade's `sandbox` feature forwards here.
-sandbox = ["dep:wasmtime", "id-caps/sandbox", "id-core/sandbox"]
+# World state is the durable baseline; keep the path explicit for composed
+# dependants even though this world-owning crate always builds its state API.
+world-state = ["id-core/world-state"]
+# The wasmtime dependency lives inside id-worlds (design feature mapping).
+sandbox-exec = [
+  "world-state",
+  "dep:wasmtime",
+  "id-caps/sandbox",
+  "id-core/sandbox-exec",
+]
+# Compatibility alias for existing downstream feature selections.
+sandbox = ["sandbox-exec"]
 # The russh dependency lives inside id-worlds (design feature
 # mapping); the facade `ssh` feature forwards here.
-ssh = ["dep:russh"]
+ssh = ["world-state", "dep:russh"]
 # Test-support surface (world_hub::testing) for downstream test suites
 # (id-web's, since step 6c); mirrors the id-core/id-sync test-utils
 # pattern. Never enabled by a production build.
@@ -63,7 +72,7 @@ futures-lite = "2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 id-caps = { path = "../id-caps", default-features = false }
 id-core = { path = "../id-core", default-features = false, features = [
-  "world",
+  "world-state",
 ] }
 id-directory = { path = "../id-directory", default-features = false }
 id-events = { path = "../id-events", default-features = false }
@@ -88,7 +97,7 @@ reqwest = { version = "0.13", default-features = false, features = [
   "blocking",
   "rustls",
 ] }
-russh = { version = "=0.65.4", optional = true }
+russh = { version = "=0.66.1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -116,7 +125,7 @@ proptest = "1.12"
 tokio = { version = "1", features = ["test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 vt100 = "=0.18.1"
-wat = "=1.263.0"
+wat = "=1.264.0"
 
 [lints.rust]
 unsafe_code = "warn"

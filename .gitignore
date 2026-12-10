@@ -204,3 +204,14 @@ pkgs/id/examples/zig-counter/zig-out/
 # dirty-tree refusal fire permanently (#5562). Root-anchored so only the
 # repo-root cache is ignored.
 /.cache/
+
+# Root screenshots are ad-hoc captures, not repo artefacts (#19281).
+/screenshot*.png
+
+# Machine-local convenience symlinks into the OpenCode worktree root. They
+# were committed by accident pointing at an absolute /home/user path, so on
+# any other host (and in CI, and in the flake source) they dangle. Tools that
+# recurse (statix, formatters) also followed them into the worktree tree.
+# Keep the convenience path locally, never in git.
+/worktrees
+/pkgs/id/worktrees

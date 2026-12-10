@@ -19,7 +19,7 @@ use serde_json::{Value as Json, json};
 
 use crate::blob::{KvBlobRefV1, Partition};
 use crate::blob_central::{BlobPurger, Purged};
-use crate::blob_read::BlobReader;
+use crate::blob_read::{ArchiveBlobReader, BlobReader};
 use crate::central::{Address, CentralError, Pipeline, Result, Rows, Statement, Value};
 use crate::sweep::{BlobUpload, BlobUploader};
 
@@ -193,15 +193,12 @@ impl HttpBlobReader {
     }
 }
 
-impl BlobReader for HttpBlobReader {
-    fn open(&self, address: &Address, reference: &KvBlobRefV1) -> Result<Box<dyn std::io::Read>> {
-        let body = json!({
-            "registry": address.registry_id,
-            "namespace": address.namespace,
-            "scope": address.scope_id,
-            "key": address.key,
-        })
-        .to_string();
+impl HttpBlobReader {
+    /// Mints a capability with `body` and streams what it names. The
+    /// answer must name exactly `reference` (checked in
+    /// [`parse_capability_answer`]); only its query travels, and the
+    /// read goes to this endpoint, never to a host the answer names.
+    fn open_minted(&self, body: String, reference: &KvBlobRefV1) -> Result<Box<dyn std::io::Read>> {
         let mut response = self
             .agent
             .post(&format!("{}/blobs/capability", self.url))
@@ -246,6 +243,41 @@ impl BlobReader for HttpBlobReader {
     }
 }
 
+impl BlobReader for HttpBlobReader {
+    fn open(&self, address: &Address, reference: &KvBlobRefV1) -> Result<Box<dyn std::io::Read>> {
+        let body = json!({
+            "registry": address.registry_id,
+            "namespace": address.namespace,
+            "scope": address.scope_id,
+            "key": address.key,
+        })
+        .to_string();
+        self.open_minted(body, reference)
+    }
+}
+
+impl ArchiveBlobReader for HttpBlobReader {
+    fn open_archive(
+        &self,
+        address: &Address,
+        reference: &KvBlobRefV1,
+    ) -> Result<Box<dyn std::io::Read>> {
+        // `archive` switches the mint to the archive row under this
+        // scope (#18773): the door derives the reference from that
+        // row, and the answer must still name exactly this reference
+        // before any byte is read.
+        let body = json!({
+            "archive": true,
+            "registry": address.registry_id,
+            "namespace": address.namespace,
+            "scope": address.scope_id,
+            "key": address.key,
+        })
+        .to_string();
+        self.open_minted(body, reference)
+    }
+}
+
 /// [`HttpBlobReader`] as the environment configures it, opened only when a
 /// read meets a blob-backed value, so an inline read never needs the blob
 /// door.
@@ -260,6 +292,22 @@ impl BlobReader for EnvBlobReader {
                 ))
             })?
             .open(address, reference)
+    }
+}
+
+impl ArchiveBlobReader for EnvBlobReader {
+    fn open_archive(
+        &self,
+        address: &Address,
+        reference: &KvBlobRefV1,
+    ) -> Result<Box<dyn std::io::Read>> {
+        HttpBlobReader::from_env()?
+            .ok_or_else(|| {
+                CentralError::NotConfigured(format!(
+                    "this value is a blob; set {URL_VAR} and {TOKEN_FILE_VAR} to read it"
+                ))
+            })?
+            .open_archive(address, reference)
     }
 }
 
@@ -887,6 +935,9 @@ mod tests {
                         let asked: Json = serde_json::from_slice(&body).unwrap();
                         assert_eq!(asked["key"], "big");
                         assert_eq!(asked["scope"], "shared:team");
+                        if asked.get("archive").is_some() {
+                            assert_eq!(asked["archive"], true);
+                        }
                         (
                             capability_status,
                             "application/json",
@@ -978,6 +1029,21 @@ mod tests {
             Err(error) => error,
         };
         assert_eq!(error.code(), "central_refused", "{error}");
+    }
+
+    #[test]
+    fn central_http_archive_reader_mints_from_the_archive_row() {
+        let bytes = b"the archived bytes".to_vec();
+        let reference = blob_reference(&bytes);
+        let url = serve_blob_door(bytes.clone(), "200 OK");
+        let reader = HttpBlobReader::new(&url, "agent-jwt").unwrap();
+        // The address is the archive row's scope, as restore builds
+        // it from the row's blob_scope_id / blob_registry_id.
+        let address = Address::new("shared:team", "status", "big");
+        let mut stream = reader.open_archive(&address, &reference).unwrap();
+        let mut out = Vec::new();
+        stream.read_to_end(&mut out).unwrap();
+        assert_eq!(out, bytes);
     }
 
     /// A one-endpoint Hrana server that runs each batch's statements on a

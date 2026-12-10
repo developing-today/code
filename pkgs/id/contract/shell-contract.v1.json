@@ -1,7 +1,7 @@
 {
   "contract": "id-shell",
   "version": 1,
-  "revision": 17,
+  "revision": 25,
   "description": "The client-server frame protocol every id shell (terminal, web, native) speaks to a world host. Version 1 is the protocol behind the /id-world/1 ALPN. A shell sends only frames and fields named here; it ignores server frame types and fields it does not know. Additive changes bump `revision`; removing or changing a frame or field needs version 2 and a new ALPN. Event-producing frames must name their stable world-event contract here.",
   "max_frame_bytes": 1048576,
   "routing_fields": ["world"],
@@ -20,6 +20,12 @@
       "command": "id-world/1",
       "envelope": "u32be-length-prefix",
       "session": "one SSH session channel running the exec command"
+    },
+    "https": {
+      "post": "POST /id/session/{id} — one batch of client frames, as u32be-length-prefixed bytes or as JSON (one frame object, an array of frames, or {\"frames\": [...]}); the response is JSON {\"frames\": [...]} with the server frames the batch produced",
+      "stream": "GET /id/session/{id}/stream — server frames as SSE events, each event id the frame's sequence in the held session; a reconnect sends Last-Event-ID and resumes after that sequence; a keepalive comment is sent about every 15 seconds",
+      "leave": "DELETE /id/session/{id}",
+      "session": "one session held on the server under {id} across requests (revision 18, issue #18618); it ends on leave, on the session idle timeout, or when the world ends it — a POST to an ended ID starts a fresh session under the same ID"
     }
   },
   "phases": {
@@ -43,6 +49,8 @@
       "opens": "joined",
       "fields": {
         "capability": { "type": "string", "max_bytes": 256 },
+        "expected_module_hash": { "type": "string", "optional": true, "max_bytes": 64 },
+        "expected_release_identity": { "type": "string", "optional": true, "max_bytes": 64 },
         "after": "u64?",
         "screen_patches": { "type": "bool", "optional": true, "nullable": false },
         "screen_msgpack": { "type": "bool", "optional": true, "nullable": false },
@@ -107,6 +115,25 @@
       "phases": ["opening"],
       "opens": "closed",
       "fields": { "admin_token": "string", "module_hash": "string" }
+    },
+    "discover_updates": {
+      "class": "admin",
+      "phases": ["opening"],
+      "opens": "closed",
+      "description": "Admin-only read-only discovery over offered signed bundle records. Auth precedes world lookup; never creates a world or applies an update. Reports only newer verified releases of the active author/name line and indexed verification errors.",
+      "fields": { "admin_token": "string?", "offered": "array" }
+    },
+    "apply_update": {
+      "class": "admin",
+      "phases": ["opening"],
+      "opens": "closed",
+      "description": "Admin-only one-shot signed program bundle update for the active bundle install. Auth precedes world lookup; never creates a world. Verifies the bundle, checks the version line and envelope, re-checks F12.10 storage quota at apply time, carries state under F12.9 with byte-identical rollback on failure, and preserves install policy.",
+      "fields": {
+        "admin_token": "string?",
+        "bundle_hex": "hex",
+        "seed": "u64?",
+        "approved": { "type": "bool", "optional": true, "nullable": false }
+      }
     },
     "event_history_admin": {
       "class": "admin",
@@ -195,6 +222,73 @@
       "fields": {
         "scope": { "type": "string", "enum": ["confined", "unrestricted"] },
         "write_override": "bool?",
+        "admin_token": "string?",
+        "signed": "object?"
+      }
+    },
+    "set_world_lock": {
+      "class": "admin",
+      "phases": ["opening"],
+      "opens": "closed",
+      "description": "Set the world's admission lock for one verb (#21488). Needs the admin secret, or a signed PUT /world/<name>/locks/<verb> whose body is the lock as compact JSON, from a holder of the edit-locks power. The lock is a single-key table such as {\"role\": \"moderator\"} or {\"any-of\": [...]}. Journaled before it takes effect.",
+      "fields": {
+        "verb": { "type": "string", "enum": ["enter", "use", "speak", "build", "delegate"] },
+        "lock": "object",
+        "admin_token": "string?",
+        "signed": "object?"
+      }
+    },
+    "clear_world_lock": {
+      "class": "admin",
+      "phases": ["opening"],
+      "opens": "closed",
+      "description": "Clear the world's admission lock for one verb. Needs the admin secret, or a signed DELETE /world/<name>/locks/<verb> with an empty body from a holder of the edit-locks power.",
+      "fields": {
+        "verb": { "type": "string", "enum": ["enter", "use", "speak", "build", "delegate"] },
+        "admin_token": "string?",
+        "signed": "object?"
+      }
+    },
+    "get_world_locks": {
+      "class": "admin",
+      "phases": ["opening"],
+      "opens": "closed",
+      "description": "List the world's admission locks. Needs the admin secret, or a signed GET /world/<name>/locks with an empty body from a holder of the see-locks power. Never changes the world.",
+      "fields": { "admin_token": "string?", "signed": "object?" }
+    },
+    "test_world_lock": {
+      "class": "admin",
+      "phases": ["opening"],
+      "opens": "closed",
+      "description": "Dry-run the world's admission lock for one verb against an account (#21488). Needs the admin secret, or a signed GET /world/<name>/locks/<verb>/test/<subject> from a holder of the see-locks power, whose body is the scope names as a compact JSON array, or empty when scopes is absent. scopes stands in for a presented capability's scopes, for scope atoms. Never changes the world.",
+      "fields": {
+        "verb": { "type": "string", "enum": ["enter", "use", "speak", "build", "delegate"] },
+        "subject": "string",
+        "scopes": { "type": "string[]", "optional": true, "nullable": true },
+        "admin_token": "string?",
+        "signed": "object?"
+      }
+    },
+    "add_tag": {
+      "class": "admin",
+      "phases": ["opening"],
+      "opens": "closed",
+      "description": "Put a world-held tag on an account, for locks to test. Needs the admin secret, or a signed PUT /world/<name>/tags/<subject>/<tag> with an empty body from a holder of the tag power (the mute power for the muted tag).",
+      "fields": {
+        "subject": "string",
+        "tag": "string",
+        "admin_token": "string?",
+        "signed": "object?"
+      }
+    },
+    "remove_tag": {
+      "class": "admin",
+      "phases": ["opening"],
+      "opens": "closed",
+      "description": "Take a world-held tag off an account, under the same power as adding it. A signed request covers DELETE /world/<name>/tags/<subject>/<tag> with an empty body.",
+      "fields": {
+        "subject": "string",
+        "tag": "string",
         "admin_token": "string?",
         "signed": "object?"
       }
@@ -463,6 +557,27 @@
       "class": "reply",
       "fields": { "sequence": "u64", "records": "object", "next_after": "string?" }
     },
+    "updates_discovered": {
+      "class": "reply",
+      "description": "Discovery result: verified candidate identities and [offered index, verification error] pairs. Does not modify the install, running state or journal.",
+      "fields": { "candidates": "array", "unverified": "array" }
+    },
+    "update_applied": {
+      "class": "reply",
+      "description": "The verified bundle update applied carrying running state, preserving install policy.",
+      "fields": {
+        "module_hash": "string",
+        "sequence": "u64",
+        "summary": "object"
+      }
+    },
+    "update_approval_required": {
+      "class": "reply",
+      "description": "The update did not apply because the install is pinned or the candidate breached the update envelope; carries the fixed summary (including signed author changelog or fallback and breached terms) for explicit approval.",
+      "fields": {
+        "summary": "object"
+      }
+    },
     "event_history_begin": {
       "class": "reply",
       "fields": {
@@ -520,6 +635,44 @@
     "policy": {
       "class": "reply",
       "fields": { "world": "string", "policy": "object" }
+    },
+    "world_lock": {
+      "class": "reply",
+      "description": "An admission lock was set; version is 1 at create and one more per edit.",
+      "fields": { "world": "string", "verb": "string", "version": "u64" }
+    },
+    "world_lock_cleared": {
+      "class": "reply",
+      "description": "An admission lock was cleared; cleared is false when the verb had none.",
+      "fields": { "world": "string", "verb": "string", "cleared": "bool" }
+    },
+    "world_locks": {
+      "class": "reply",
+      "description": "The world's admission locks, each {verb, lock, version}.",
+      "fields": { "world": "string", "locks": "array" }
+    },
+    "world_lock_test": {
+      "class": "reply",
+      "description": "A lock dry run: locked says whether the verb has a lock, admitted whether it admits the account, deciding the atom that decided it (null when none).",
+      "fields": {
+        "world": "string",
+        "verb": "string",
+        "subject": "string",
+        "locked": "bool",
+        "admitted": "bool",
+        "deciding": { "type": "object", "nullable": true }
+      }
+    },
+    "tag": {
+      "class": "reply",
+      "description": "A tag change: carried says whether the account now carries the tag, changed whether this frame changed it.",
+      "fields": {
+        "world": "string",
+        "subject": "string",
+        "tag": "string",
+        "carried": "bool",
+        "changed": "bool"
+      }
     },
     "caps": {
       "class": "reply",

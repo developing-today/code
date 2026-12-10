@@ -45,6 +45,11 @@ fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
         ServerFrame::WorldCreated { .. } => "world_created",
         ServerFrame::Isolation { .. } => "isolation",
         ServerFrame::Policy { .. } => "policy",
+        ServerFrame::WorldLock { .. } => "world_lock",
+        ServerFrame::WorldLockCleared { .. } => "world_lock_cleared",
+        ServerFrame::WorldLocks { .. } => "world_locks",
+        ServerFrame::WorldLockTest { .. } => "world_lock_test",
+        ServerFrame::Tag { .. } => "tag",
         ServerFrame::Caps { .. } => "caps",
         ServerFrame::ExecutionProfile { .. } => "execution_profile",
         ServerFrame::PresentationPolicy { .. } => "presentation_policy",
@@ -57,6 +62,9 @@ fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
         ServerFrame::Revoked { .. } => "revoked",
         ServerFrame::ProgramChanged { .. } => "program_changed",
         ServerFrame::EventHistoryBegin { .. } => "event_history_begin",
+        ServerFrame::UpdatesDiscovered { .. } => "updates_discovered",
+        ServerFrame::UpdateApplied { .. } => "update_applied",
+        ServerFrame::UpdateApprovalRequired { .. } => "update_approval_required",
         ServerFrame::EventHistoryEvent { .. } => "event_history_event",
         ServerFrame::Error { .. } => "error",
         ServerFrame::ProviderRequest { .. } => "provider_request",
@@ -85,6 +93,11 @@ const SERVER_FRAME_TYPES: &[&str] = &[
     "world_created",
     "isolation",
     "policy",
+    "world_lock",
+    "world_lock_cleared",
+    "world_locks",
+    "world_lock_test",
+    "tag",
     "caps",
     "execution_profile",
     "presentation_policy",
@@ -96,6 +109,9 @@ const SERVER_FRAME_TYPES: &[&str] = &[
     "module_installed",
     "revoked",
     "program_changed",
+    "updates_discovered",
+    "update_applied",
+    "update_approval_required",
     "event_history_begin",
     "event_history_event",
     "error",
@@ -140,6 +156,92 @@ fn the_embedded_contract_is_version_one_and_matches_the_host_limits() {
 }
 
 #[test]
+fn public_suite_profile_requires_an_exact_contract_pin_and_closed_manifest_shape() {
+    let digest = blake3::hash(SHELL_CONTRACT_JSON.as_bytes())
+        .to_hex()
+        .to_string();
+    let good = json!({
+        "suite": "id-shell-conformance-suite",
+        "version": 1,
+        "contract": {
+            "version": contract().version,
+            "revision": contract().revision,
+            "digest": format!("blake3:{digest}"),
+        },
+        "workflow_evidence": "workflow-evidence.json",
+        "shells": [{
+            "name": "external-shell",
+            "artifact": {
+                "name": "external-shell",
+                "version": "0.1.0",
+                "digest": format!("blake3:{}", "a".repeat(64)),
+            },
+            "target": "x86_64-unknown-linux-gnu",
+            "statement": {
+                "sends": ["join"],
+                "presents": ["snapshot"],
+                "providers": [],
+                "workflow": ["join"],
+            },
+            "exclusions": ["hardware_release"],
+            "session": "sessions/join.jsonl",
+        }]
+    });
+    let parsed = PublicShellSuite::parse(&good.to_string(), contract()).unwrap();
+    assert_eq!(parsed.shells[0].name, "external-shell");
+    assert_eq!(
+        parsed.as_shell_suite().shells[0].session.as_deref(),
+        Some("sessions/join.jsonl")
+    );
+
+    let mut bad_pin = good.clone();
+    bad_pin["contract"]["revision"] = json!(contract().revision + 1);
+    assert!(
+        PublicShellSuite::parse(&bad_pin.to_string(), contract())
+            .unwrap_err()
+            .contains("contract pin does not match")
+    );
+
+    let mut unknown_top_level = good.clone();
+    unknown_top_level["claimed_compatible_revisions"] = json!([1]);
+    assert!(PublicShellSuite::parse(&unknown_top_level.to_string(), contract()).is_err());
+
+    let mut missing_recording = good.clone();
+    missing_recording["shells"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("session");
+    assert!(PublicShellSuite::parse(&missing_recording.to_string(), contract()).is_err());
+
+    let mut missing_statement = good.clone();
+    missing_statement["shells"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("statement");
+    assert!(PublicShellSuite::parse(&missing_statement.to_string(), contract()).is_err());
+
+    let mut unknown_statement_claim = good.clone();
+    unknown_statement_claim["shells"][0]["statement"]["renders"] = json!(["snapshot"]);
+    assert!(PublicShellSuite::parse(&unknown_statement_claim.to_string(), contract()).is_err());
+
+    let mut unknown_provider = good.clone();
+    unknown_provider["shells"][0]["statement"]["providers"] = json!(["external.unknown"]);
+    assert!(
+        PublicShellSuite::parse(&unknown_provider.to_string(), contract())
+            .unwrap_err()
+            .contains("unknown provider")
+    );
+
+    let mut bad_digest = good;
+    bad_digest["shells"][0]["artifact"]["digest"] = json!("blake3:ABC");
+    assert!(
+        PublicShellSuite::parse(&bad_digest.to_string(), contract())
+            .unwrap_err()
+            .contains("artifact digest")
+    );
+}
+
+#[test]
 fn every_client_frame_variant_is_in_the_contract_and_nothing_else_is() {
     let named: BTreeSet<String> = contract().client_frames.keys().cloned().collect();
     assert_eq!(client_frame_variants(), named);
@@ -165,7 +267,36 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
         participant_id: 1,
         kind: crate::world::WorldEventKind::Chat("x".to_owned()),
     };
-    for frame in [
+    let update_summary = crate::program_update::UpdateSummary {
+        from: crate::program_bundle::ProgramIdentity {
+            author: "00".repeat(32),
+            name: "counter".to_owned(),
+            version: 1,
+            content_hash: "11".repeat(32),
+        },
+        to: crate::program_bundle::ProgramIdentity {
+            author: "00".repeat(32),
+            name: "counter".to_owned(),
+            version: 2,
+            content_hash: "22".repeat(32),
+        },
+        changelog: crate::program_update::NO_CHANGELOG.to_owned(),
+        policy: crate::world::InstallPolicy::Tracking,
+        breaches: vec![],
+    };
+    for frame in vec![
+        ServerFrame::UpdatesDiscovered {
+            candidates: vec![],
+            unverified: vec![],
+        },
+        ServerFrame::UpdateApplied {
+            module_hash: "22".repeat(32),
+            sequence: 2,
+            summary: update_summary.clone(),
+        },
+        ServerFrame::UpdateApprovalRequired {
+            summary: update_summary,
+        },
         ServerFrame::FormResultStatus {
             form_id: "form-1",
             ok: false,
@@ -232,10 +363,12 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
         ServerFrame::Error {
             message: "no",
             code: None,
+            retryable: None,
         },
         ServerFrame::Error {
             message: "denied",
             code: Some("actor_denied"),
+            retryable: None,
         },
         ServerFrame::ProviderRequest {
             nonce: "ab12",
@@ -282,6 +415,43 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
         ServerFrame::Revoked {
             participant_id: 7,
             revoked: true,
+        },
+        ServerFrame::WorldLock {
+            world: "w",
+            verb: id_caps::admission_lock::Verb::Speak,
+            version: 1,
+        },
+        ServerFrame::WorldLockCleared {
+            world: "w",
+            verb: id_caps::admission_lock::Verb::Enter,
+            cleared: false,
+        },
+        ServerFrame::WorldLocks {
+            world: "w",
+            locks: vec![],
+        },
+        ServerFrame::WorldLockTest {
+            world: "w",
+            verb: id_caps::admission_lock::Verb::Speak,
+            subject: "ada".to_owned(),
+            locked: true,
+            admitted: false,
+            deciding: Some(id_caps::admission_lock::LockExpr::Tag("muted".to_owned())),
+        },
+        ServerFrame::WorldLockTest {
+            world: "w",
+            verb: id_caps::admission_lock::Verb::Use,
+            subject: "ada".to_owned(),
+            locked: false,
+            admitted: true,
+            deciding: None,
+        },
+        ServerFrame::Tag {
+            world: "w",
+            subject: "ada".to_owned(),
+            tag: "muted".to_owned(),
+            carried: true,
+            changed: true,
         },
         ServerFrame::ModuleInfo {
             world_id: "w".to_owned(),
@@ -608,7 +778,7 @@ fn pointer_and_hover_frames_conform_to_the_input_event_model() {
     // (class event), hover is ephemeral, refusals name a reason from
     // the design's table, and scroll deltas are signed cell units.
     let contract = contract();
-    assert_eq!(contract.revision, 17);
+    assert!(contract.revision >= 18, "additive revisions only grow");
     assert_eq!(contract.client_frames["pointer"].class, FrameClass::Event);
     assert_eq!(contract.client_frames["hover"].class, FrameClass::Ephemeral);
     assert_eq!(
@@ -721,7 +891,7 @@ fn agent_profile_frames_conform_and_are_additive() {
     // stale-decision token on agent input frames. Human shells, which
     // never set the flag or send the new frames, are unaffected.
     let contract = contract();
-    assert_eq!(contract.revision, 17);
+    assert!(contract.revision >= 18, "additive revisions only grow");
     assert_eq!(
         contract.client_frames["screen_subscribe"].class,
         FrameClass::Ephemeral
@@ -826,7 +996,9 @@ fn the_shipped_suite_manifest_parses_and_names_every_v1_shell() {
         .collect();
     assert_eq!(
         names,
-        BTreeSet::from(["browser", "hardware", "native", "terminal", "tui"])
+        BTreeSet::from([
+            "android", "browser", "hardware", "native", "terminal", "tui"
+        ])
     );
     // Every v1 shell must state its capabilities; the manifest is
     // the record, so a shell without a statement fails here first.
@@ -876,7 +1048,9 @@ fn the_shipped_suite_passes_on_its_recorded_sessions() {
         .collect();
     assert_eq!(
         recorded,
-        BTreeSet::from(["browser", "hardware", "native", "terminal", "tui"])
+        BTreeSet::from([
+            "android", "browser", "hardware", "native", "terminal", "tui"
+        ])
     );
 }
 

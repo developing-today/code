@@ -34,9 +34,10 @@ assert "Not connected" in source, "shell must not imply a live relay"
 bridge = (root / "app/src/main/java/org/developingtoday/id/NativeBridge.kt").read_text()
 assert "System.loadLibrary(\"id_android_remote\")" in bridge
 assert "external fun nativeStart" in bridge and "external fun nativeSnapshot" in bridge
-assert "external fun nativeTap" in bridge, "shell must expose the tap relay"
-assert "setOnTouchListener" in source and "nativeTap" in source, "surface taps must be relayed"
-assert "nativeTap" in (root / "../crates/id-android-remote/src/android_jni.rs").read_text()
+assert "external fun nativeTouch" in bridge, "shell must expose the touch relay"
+assert "setOnTouchListener" in source and "nativeTouch" in source, "surface touches must be relayed"
+assert "nativeTouch" in (root / "../crates/id-android-remote/src/android_jni.rs").read_text()
+assert "AndroidGestures" in (root / "../crates/id-android-remote/src/android_jni.rs").read_text(), "touches go through the design's gesture translator"
 gradle = (root / "app/build.gradle.kts").read_text()
 assert '"cargo"' in gradle and '"ndk"' in gradle, "Gradle must build the Rust bridge"
 native = (root / "../crates/id-android-remote/src/android_jni.rs").read_text()
@@ -44,5 +45,5 @@ core = (root / "../crates/id-android-remote/src/lib.rs").read_text()
 assert "nativeStart" in native and "nativeSnapshot" in native and "nativeStop" in native
 assert "WorldClient" in core and "WorldProtocol" not in core + native, "the Android process must be a client only"
 assert "VpnService" not in source and "VpnService" not in manifest.attrib
-print("PASS: Android remote-drive shell and Rust JNI client are wired (incl. tap relay); Internet-only permission; no VPN or implicit host")
+print("PASS: Android remote-drive shell and Rust JNI client are wired (incl. touch relay through the gesture translator); Internet-only permission; no VPN or implicit host")
 PY

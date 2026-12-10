@@ -22,12 +22,7 @@
 import type { AuthDeps } from "../auth.ts";
 import { readJsonBody } from "../body.ts";
 import { FailClosed } from "../errors.ts";
-import {
-  AE_AGENT_VERBS,
-  AE_DEFAULT_JWKS_URI,
-  executeActionsExecVerb,
-  type ActionsExecEnv,
-} from "../actions-exec.ts";
+import { AE_AGENT_VERBS, AE_DEFAULT_JWKS_URI, executeActionsExecVerb, type ActionsExecEnv } from "../actions-exec.ts";
 import { fetchJwksDefault } from "../jwt.ts";
 import type { JsonObject } from "../queue-validate.ts";
 import type { RouteDef } from "../router.ts";

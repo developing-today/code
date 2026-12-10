@@ -1,0 +1,60 @@
+# The real-registry leg for mcpx (#1990, item 9): the one
+# internet-dependent leg of the mcpx testing programme, in its own
+# workflow on purpose (#65's isolation requirement). The realsoftware
+# nightly (.github/workflows/mcpx-realsoftware-nightly.yml) must stay
+# hermetic — every server it runs is local or loopback — so this leg
+# never joins it. Here the real mcpx binary talks to the official MCP
+# Registry (registry.DefaultURL) over the public internet, behind the
+# separate `realregistry` build tag, so the test compiles into no other
+# path: not per-PR, not the realsoftware nightly.
+#
+# Weekly rather than nightly: the oracle is a third-party catalogue
+# this repo does not control, so a registry-side outage should page
+# weekly, not nightly; workflow_dispatch covers on-demand re-checks.
+
+name: mcpx real-registry (live)
+
+on:
+  schedule:
+    # 06:17 UTC on Sundays — off the hour, away from the other dailies.
+    - cron: "17 6 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  realregistry:
+    name: real-registry leg (realregistry tag)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: pkgs/mcpx/go.mod
+          cache: true
+          cache-dependency-path: pkgs/mcpx/go.sum
+
+      # A compile-time tag is only type-checked when it is built, so vet
+      # the tagged tree explicitly (the same caveat the nightly carries).
+      - name: Vet the tagged leg
+        working-directory: pkgs/mcpx
+        run: go vet -tags realregistry ./internal/e2e
+
+      # The default build must NOT contain the leg: the guard test runs
+      # untagged and fails if a real_* file loses its tag or a
+      # RealServer call escapes into the per-PR path; this leg adds
+      # neither, and the guard proves the tree still holds.
+      - name: Guard — real-software subset stays behind its tag
+        working-directory: pkgs/mcpx
+        run: go test ./internal/e2e -run '^TestRealSoftwareGuard$' -count=1 -v
+
+      - name: Run the real-registry leg
+        working-directory: pkgs/mcpx
+        run: go test -tags realregistry -run '^TestLiveRegistry' ./internal/e2e -count=1 -v -timeout 10m

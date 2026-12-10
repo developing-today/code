@@ -82,7 +82,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dnsSectionFromRegister, dnsSectionFromRegisterJson, parseDnsRegister } from "../src/dns.ts";
 import { getDnsPublisher } from "../src/dns-publisher.ts";
-import { getFeedPublisher } from "../src/feed-publisher.ts";
+import { FEED_DOOR_DEFAULT_URL, FEED_DOOR_TOKEN_NAME, getFeedPublisher } from "../src/feed-publisher.ts";
 import {
   disabledProvidersFromConfig,
   aaAbsent,
@@ -91,7 +91,7 @@ import {
   type AaRawPayload,
 } from "../src/aa.ts";
 import {
-  AA_BATCH_INDEX_SQL,
+  AA_INGEST_BATCH_METADATA_SQL,
   AA_PAYLOAD_SQL_REVISION,
   AA_MEASUREMENTS_SQL,
   AA_PRICES_SQL,
@@ -101,13 +101,16 @@ import {
   aaSectionQueries,
   aaRankingValuesSql,
   rankAaValues,
+  aaSourceRowsForBatch,
+  fetchAinventorySources,
+  mergeAinventoryBatchIndex,
+  type AinventorySourceRow,
 } from "../src/aa-turso-sql.ts";
 import {
   aaBatchFingerprint,
   aaCacheFileName,
   aaPricesFingerprint,
   isAaBatchCacheEntry,
-  parseBatchIndex,
   summarizeBatches,
   type AaBatchCacheEntry,
   type AaBatchIndexRow,
@@ -454,6 +457,31 @@ async function resolveBwsSecret(key: string): Promise<string | null> {
   }
 }
 
+/**
+ * Build the rejection for a failed `fleet gh` child process (#18583).
+ * The old code rejected with a bare "fleet gh request failed" and
+ * discarded err/stderr entirely, so when every census started failing
+ * at once the journal could not say which leg broke (binary missing
+ * from the service PATH, broker/secrets failure inside fleet, GitHub
+ * error, timeout). The message now carries the failure class (exec
+ * code / exit status / signal) plus the first stderr line, run
+ * through the collection sanitizer so tokens in stderr are redacted
+ * before the message reaches any log or panel field. Oracle: the
+ * returned string names the class and never contains a credential
+ * that was present in the input.
+ */
+export function fleetGhFailure(args: string[], err: unknown, stderr?: string): Error {
+  const e = err as { code?: unknown; status?: unknown; signal?: unknown; message?: unknown } | null;
+  const parts: string[] = ["fleet gh request failed"];
+  if (typeof e?.code === "string" || typeof e?.code === "number") parts.push(`code=${String(e.code)}`);
+  if (typeof e?.status === "number") parts.push(`exit=${e.status}`);
+  if (typeof e?.signal === "string") parts.push(`signal=${e.signal}`);
+  if (parts.length === 1 && typeof e?.message === "string") parts.push(e.message);
+  const detail = (stderr ?? "").split(/\r?\n/).find((line) => line.trim()) ?? "";
+  const message = sanitizeCollectionError(detail ? `${parts.join(" ")}: ${detail}` : parts.join(" "));
+  return new Error(message);
+}
+
 /** Execute gh through the fleet's rotation, preferring the named org's App installations. */
 function runFleetGh(args: string[], owner: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -465,7 +493,7 @@ function runFleetGh(args: string[], owner: string): Promise<string> {
         maxBuffer: 16 * 1024 * 1024,
         timeout: 60_000,
       },
-      (err, stdout) => (err ? reject(new Error("fleet gh request failed")) : resolve(stdout)),
+      (err, stdout, stderr) => (err ? reject(fleetGhFailure(args, err, stderr)) : resolve(stdout)),
     );
   });
 }
@@ -613,25 +641,43 @@ async function storeQuery(sql: string): Promise<unknown> {
   return client.query(sql);
 }
 
+let ainventoryTokenPromise: Promise<string | null> | null = null;
+async function getAinventorySources(): Promise<AinventorySourceRow[]> {
+  if (!ainventoryTokenPromise) {
+    const pending = resolveBwsSecret(FEED_DOOR_TOKEN_NAME);
+    ainventoryTokenPromise = pending;
+    void pending.then(
+      (token) => {
+        if (!token && ainventoryTokenPromise === pending) ainventoryTokenPromise = null;
+      },
+      () => {
+        if (ainventoryTokenPromise === pending) ainventoryTokenPromise = null;
+      },
+    );
+  }
+  const token = await ainventoryTokenPromise;
+  if (!token) throw new Error("fleet-config source credential unavailable");
+  return fetchAinventorySources({
+    token,
+    baseUrl: process.env.FLEET_FEED_DOOR_URL ?? FEED_DOOR_DEFAULT_URL,
+  });
+}
+
 function aaRawFromRows(rows: unknown): AaRawPayload | null {
   if (!Array.isArray(rows) || typeof rows[0]?.aa !== "object" || rows[0].aa === null) return null;
   return rows[0].aa as AaRawPayload;
 }
 
-/** Fetch one batch payload (a uuid; null is the latest fallback). */
-async function fetchAaPayload(batch: string | null, currentMeasurements = false): Promise<AaRawPayload> {
-  // Pin one batch before independent section reads so an import during the
-  // request cannot mix different workbook versions into one cache entry.
-  if (batch === null) {
-    const latest = (await storeQuery(
-      "select import_batch from ainventory_sources where kind='drive-workbook' order by imported_at desc limit 1",
-    )) as { import_batch: string }[];
-    if (!latest[0]?.import_batch) throw new Error("Turso returned no AA workbook batch");
-    batch = latest[0].import_batch;
-  }
+/** Fetch one explicitly selected batch payload from the existing Turso store. */
+async function fetchAaPayload(
+  batch: string,
+  currentMeasurements = false,
+  sourceBatches = [batch],
+  sourceRows: readonly AinventorySourceRow[] = [],
+): Promise<AaRawPayload> {
   assertAaNumericInputs((await storeQuery(aaNumericInputsSql(batch))) as { cell: unknown }[]);
   const payload: Record<string, unknown> = {};
-  for (const [key, sql] of Object.entries(aaSectionQueries(batch, currentMeasurements))) {
+  for (const [key, sql] of Object.entries(aaSectionQueries(batch, currentMeasurements, sourceBatches))) {
     if (key === "rankings") {
       payload[key] = rankAaValues((await storeQuery(aaRankingValuesSql(batch))) as Record<string, unknown>[]);
     } else {
@@ -640,6 +686,7 @@ async function fetchAaPayload(batch: string | null, currentMeasurements = false)
       payload[key] = key === "batch" ? rows[0].section : JSON.parse(rows[0].section as string);
     }
   }
+  payload.sources = aaSourceRowsForBatch(sourceRows, batch);
   return payload as unknown as AaRawPayload;
 }
 
@@ -700,17 +747,32 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     return section;
   };
 
-  // The workbook index is the complete sources register; ingest_batches is
-  // optional metadata and a missing join row does not hide a batch.
+  // D1 owns the complete source register. Turso still owns AA payload and
+  // optional ingest-run metadata, which are joined here by the stable batch id.
   let index: AaBatchIndexRow[];
+  let sourceRegistry: AinventorySourceRow[];
   try {
-    const rows = (await storeQuery(AA_BATCH_INDEX_SQL)) as { batches?: unknown }[];
-    index = parseBatchIndex(Array.isArray(rows) ? rows[0]?.batches : null);
+    const [sources, ingestMetadata] = await Promise.all([
+      getAinventorySources(),
+      storeQuery(AA_INGEST_BATCH_METADATA_SQL),
+    ]);
+    sourceRegistry = sources;
+    index = mergeAinventoryBatchIndex(sources, ingestMetadata);
   } catch (err) {
     const msg = err instanceof Error ? err.message : "error";
-    return degrade(msg.startsWith("Turso") ? msg : `Turso unreachable (${msg})`);
+    return degrade(
+      msg.startsWith("Turso") || msg.startsWith("fleet-config") ? msg : `AA registry lookup failed (${msg})`,
+    );
   }
-  if (index.length === 0) return degrade("no workbook batches in ainventory.sources");
+  if (index.length === 0) return degrade("no workbook batches in fleet-config ainventory_sources");
+  const sourceBatchesThrough = (batch: string): string[] => {
+    const selected = index.find((row) => row.importBatch === batch);
+    if (!selected) throw new Error("selected AA batch is absent from fleet-config");
+    if (selected.importedAt === null) return [batch];
+    return index
+      .filter((row) => row.importedAt !== null && row.importedAt <= selected.importedAt!)
+      .map((row) => row.importBatch);
+  };
 
   // The current-price overlay, hashed once per tick: it is the
   // validity key for every cached section's prices and price-derived
@@ -806,7 +868,10 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     try {
       // Swap in the arrays read above rather than the payload's own separate
       // configs and CAI reads, which an ingest between them could split.
-      const raw = { ...(await fetchAaPayload(latestBatch, true)), ...currentMeasurements };
+      const raw = {
+        ...(await fetchAaPayload(latestBatch, true, sourceBatchesThrough(latestBatch), sourceRegistry)),
+        ...currentMeasurements,
+      };
       latestSection = await assemble(raw, "current", currentMeasurementsFingerprint);
       if (!latestSection) return degrade("Turso payload failed its structural check");
     } catch (err) {
@@ -837,7 +902,10 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     if (cacheMeta.get(row.importBatch)?.cached) continue;
     attempts++;
     try {
-      await assemble(await fetchAaPayload(row.importBatch), "as-of");
+      await assemble(
+        await fetchAaPayload(row.importBatch, false, sourceBatchesThrough(row.importBatch), sourceRegistry),
+        "as-of",
+      );
     } catch (err) {
       console.error(`collector: AA historical batch build failed (${err instanceof Error ? err.message : "error"})`);
     }

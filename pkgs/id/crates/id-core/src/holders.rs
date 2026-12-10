@@ -400,6 +400,7 @@ pub fn is_public_world(world: &str) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use iroh_base::SecretKey;

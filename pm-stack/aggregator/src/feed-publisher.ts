@@ -70,6 +70,8 @@ export function buildFeedPublishPayload(feed: FeedPublishSource): FeedPublishPay
 }
 
 export interface FeedPublishAnswer {
+  /** The door names its route ("cloudflare-feed-door"). */
+  route?: string;
   publishedAt: string;
   generatedAt: string;
   answers: number;

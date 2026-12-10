@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from datetime import datetime, timedelta
 
-from .models import IssueNode, SafetyDecision
+from .models import IssueNode, IssueRef, SafetyDecision
 
 # 5-label hard safety stop set: automation NEVER mutates issues/PRs carrying these labels.
 HARD_SAFETY_STOPS: frozenset[str] = frozenset(
@@ -317,6 +317,64 @@ def evaluate_issue_safety(
         return SafetyDecision(
             allowed=False,
             reason=reason,
+            violated_rules=violated_rules,
+            stop_labels=stop_labels,
+        )
+
+    return SafetyDecision(allowed=True, reason="passed all safety checks")
+
+
+def evaluate_ref_safety(
+    ref: IssueRef,
+    action_type: str,
+    allow_user_escalated_override: bool = False,
+    allow_user_review_non_destructive: bool = False,
+) -> SafetyDecision:
+    """Evaluate the label guards for a related-issue endpoint known only as an `IssueRef`.
+
+    Every planned mutation must evaluate the safety labels of the SPECIFIC endpoint it
+    acts on — a sub-issue being detached, a blocker being pruned, a parent being
+    detached from — not just the primary issue the plan is keyed on. Endpoints that
+    are CLOSED (closed sub-issues, closed blockers) never appear as full `IssueNode`s
+    in an open-issues snapshot, so their labels travel on the ref itself.
+
+    This mirrors the label guards of `evaluate_issue_safety` (5-label hard safety
+    stop + `user/review` guard, with the same override semantics). The active-lane
+    cooldown is NOT evaluated here: refs carry no `updatedAt`, so cooldown stays
+    enforced on the primary `IssueNode` endpoints, which every planner evaluates
+    with `evaluate_issue_safety`.
+    """
+    if action_type in {"audit_only", "monitor_reconcile_needed"}:
+        return SafetyDecision(allowed=True, reason="non-mutating audit record")
+
+    violated_rules: list[str] = []
+    labels = ref.label_set
+
+    if allow_user_escalated_override:
+        active_stops = sorted(labels & ABSOLUTE_HARD_STOPS)
+    else:
+        active_stops = sorted(labels & HARD_SAFETY_STOPS)
+
+    if active_stops:
+        violated_rules.append("hard_safety_stop")
+
+    has_user_review = bool(labels & REVIEW_GUARD_LABELS)
+    if has_user_review:
+        if action_type == "close_issue":
+            violated_rules.append("user_review_no_autoclose")
+        elif not allow_user_review_non_destructive:
+            violated_rules.append("user_review_guard")
+
+    if violated_rules:
+        stop_labels = list(active_stops)
+        if (
+            any(r.startswith("user_review_") for r in violated_rules)
+            and "user/review" not in stop_labels
+        ):
+            stop_labels.append("user/review")
+        return SafetyDecision(
+            allowed=False,
+            reason="; ".join(violated_rules),
             violated_rules=violated_rules,
             stop_labels=stop_labels,
         )

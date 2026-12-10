@@ -1,0 +1,135 @@
+name: pkarr-worker automatic release
+
+# U6 main-push release. The existing manual receipt-based workflow remains
+# available as an operator recovery path; it shares the same concurrency gate.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/pkarr-worker/**"
+      - ".github/scripts/cf-worker-version-release.sh"
+      - ".github/scripts/record-worker-deploy.sh"
+      - ".github/workflows/pkarr-worker-auto-release.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pkarr-worker-production
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: pkarr-worker-auto-production
+    env:
+      CLOUDFLARE_CI_OVERRIDE_WORKER_NAME: ""
+    outputs:
+      deployed_commit: ${{ steps.release.outputs.deployed_commit }}
+    defaults:
+      run:
+        working-directory: pkgs/pkarr-worker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.0
+          cache: npm
+          cache-dependency-path: pkgs/pkarr-worker/package-lock.json
+
+      - name: Test the PKARR Worker and release contract
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm test
+          node --test gha-publish.test.mjs
+      - name: Test PKARR release workflow contracts
+        working-directory: .
+        run: |
+          set -euo pipefail
+          python3 scripts/tests/test_pkarr_auto_release.py
+          python3 scripts/tests/test_cf_worker_version_release.py
+
+      - name: Stage the pinned cf toolchain and build the exact source
+        env:
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/pkarr-release"
+          mkdir "$release"
+          cp -- gha-toolchain/package.json gha-toolchain/package-lock.json "$release/"
+          cp -- cloudflare.config.ts wrangler.jsonc tsconfig.json gha-publish.mjs "$release/"
+          cp -R -- src "$release/src"
+          cd "$release"
+          npm ci --ignore-scripts --no-audit --no-fund
+          test "$(./node_modules/.bin/cf --version)" = 1.0.0-rc.7
+          test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.171.0
+          ./node_modules/.bin/cf -q build
+          jq -e '.buildContext == {"isPreview":false}' .cloudflare/output/v1/config.json > /dev/null
+          jq -e '.name == "pkarr"' .cloudflare/output/v1/workers/default/worker.config.json > /dev/null
+          ./node_modules/.bin/cf -q workers versions create \
+            --worker pkarr --prebuilt --dry-run > /dev/null
+
+      - name: Upload exact candidate, stage at 0%, health-gate, and promote
+        id: release
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.PKARR_WORKER_CLOUDFLARE_API_TOKEN }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          : "${CLOUDFLARE_API_TOKEN:?Missing PKARR Cloudflare API token}"
+          release="$RUNNER_TEMP/pkarr-release"
+          cf_receipt="$RUNNER_TEMP/pkarr-auto-upload.jsonl"
+          wrangler_bin="$RUNNER_TEMP/wrangler-4.169.1"
+          trap 'rm -f "$cf_receipt" "$wrangler_bin"' EXIT
+          [[ ! -e "$cf_receipt" ]]
+          cat > "$wrangler_bin" <<'WRANGLER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec npx --yes wrangler@4.169.1 "$@"
+          WRANGLER
+          chmod 700 "$wrangler_bin"
+          cd "$release"
+          WRANGLER_OUTPUT_FILE_PATH="$cf_receipt" ./node_modules/.bin/cf -q workers versions create \
+            --worker pkarr --prebuilt --tag "$GITHUB_SHA" \
+            --message "pkarr $GITHUB_SHA run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT" > /dev/null
+          version_id="$(node gha-publish.mjs upload-id "$cf_receipt")"
+          [[ "$version_id" =~ ^[a-f0-9-]{36}$ ]]
+          bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" \
+            --worker pkarr \
+            --commit "$GITHUB_SHA" \
+            --health-url https://pkarr.developing-today.workers.dev/version \
+            --wrangler-bin "$wrangler_bin" \
+            --curl-bin "$(command -v curl)" \
+            --github-output "$GITHUB_OUTPUT" \
+            --version-id "$version_id"
+          curl --fail --silent --show-error --max-time 15 \
+            https://pkarr.developing-today.workers.dev/healthz | grep -Fxq ok
+          curl --fail --silent --show-error --max-time 15 \
+            https://pkarr.developing-today.workers.dev/version \
+            | jq -e --arg sha "$GITHUB_SHA" '.version == $sha' > /dev/null
+          printf 'Promoted PKARR version %s after the exact-SHA gate.\n' "$version_id" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+  record:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Record the deployed commit in workers.json
+        env:
+          WORKER: pkarr
+          DEPLOYED_COMMIT: ${{ needs.release.outputs.deployed_commit }}
+          WORKFLOW: pkarr-worker-auto-release.yml
+        run: bash .github/scripts/record-worker-deploy.sh

@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   BUGGY_RENDERER_MJS,
-  buildSyntheticRustCrateFixture,
 } from '../fixtures/base_fixtures.mjs';
 import {
   cloneFixtureDir,
@@ -162,27 +161,22 @@ export function getMutations() {
       id: 'mut.core.semantic_markup_unsafe_rules',
       suite: 'platforms',
       targetTestIds: ['platforms.html.semantic_markup_safety_and_nothing_silent'],
-      description: 'Break #13 semantic safety in id-render: allow !important, allow javascript: URLs, and clamp contrast silently',
+      description: 'Break #13 semantic safety in id-render: allow forbidden presentation attrs and silently drop raw CSS overrides',
       async apply(compliantCtx, mutDir) {
         return cloneMutatedRepoContext(compliantCtx, mutDir, (mutRepo) => {
-          const libRs = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-render', 'src', 'lib.rs');
+          const validateRs = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-render', 'src', 'validate.rs');
           replaceOrThrow(
-            libRs,
-            'if css.to_ascii_lowercase().contains("!important") {\n        return Err(ValidationError::ImportantForbidden);\n    }',
-            'let _ = css;',
-            'semantic_important_bypass',
+            validateRs,
+            'if vocabulary::PRESENTATION_ATTRS.contains(&name.as_str()) {',
+            'if false && vocabulary::PRESENTATION_ATTRS.contains(&name.as_str()) {',
+            'semantic_presentation_attr_bypass',
           );
+          const composeRs = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-render', 'src', 'compose.rs');
           replaceOrThrow(
-            libRs,
-            'if lower.starts_with("javascript:") || lower.starts_with("vbscript:") || lower.starts_with("data:") {\n        return false;\n    }',
-            'let _ = lower;',
-            'semantic_url_bypass',
-          );
-          replaceOrThrow(
-            libRs,
-            'clamped_applied: true,',
-            'clamped_applied: false,',
-            'semantic_silent_clamp',
+            composeRs,
+            'if winner.is_some() {\n                        self.report.reported_overrides.push(ReportedOverride {',
+            'if false && winner.is_some() {\n                        self.report.reported_overrides.push(ReportedOverride {',
+            'semantic_silent_raw_css_override',
           );
         });
       },
@@ -244,17 +238,17 @@ export function getMutations() {
       id: 'mut.core.transport_downgrade_and_missing_custody',
       suite: 'platforms',
       targetTestIds: ['platforms.transport.asymmetric_routing_downgrade_and_revocation'],
-      description: 'Allow WriteCapable downgrade over Bidirectional in id-worlds router and strip proxy custody declaration',
+      description: 'Allow WriteCapable downgrade over Bidirectional in fleet-transport router and strip proxy custody declaration',
       async apply(compliantCtx, mutDir) {
         return cloneMutatedRepoContext(compliantCtx, mutDir, (mutRepo) => {
-          const libRs = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-worlds', 'src', 'lib.rs');
+          const libRs = path.join(mutRepo, 'pkgs', 'fleet', 'crates', 'fleet-transport', 'src', 'lib.rs');
           replaceOrThrow(
             libRs,
-            '(Direction::Send, Level::WriteCapable) => {\n                matches!(declared, Level::WriteCapable | Level::SyncEquivalent)\n            }',
-            '(Direction::Send, Level::WriteCapable) => {\n                matches!(declared, Level::Bidirectional | Level::WriteCapable | Level::SyncEquivalent)\n            }',
+            '(Send, WriteCapable) => matches!(declared, WriteCapable | SyncEquivalent),',
+            '(Send, WriteCapable) => matches!(declared, Bidirectional | WriteCapable | SyncEquivalent),',
             'transport_downgrade_bypass',
           );
-          const regPath = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-worlds', 'multi_transport', 'registry.json');
+          const regPath = path.join(mutRepo, 'config', 'transport-adapters', 'registry.json');
           mutateJsonFile(regPath, (doc) => {
             const proxy = doc.adapters.find((a) => a.name === 'bridge-http');
             if (proxy) delete proxy.custody;
@@ -284,8 +278,17 @@ export function getMutations() {
             '        plaza_records,\n        plaza_wants,\n',
             'platform_pure_wants_leak',
           );
-          const pureGuestPath = path.join(mutRepo, 'pkgs', 'id', 'examples', 'roc-world', 'core-pure-guest.wasm');
-          fs.writeFileSync(pureGuestPath, buildSyntheticWasm({ prefix: 'plaza' }));
+          const poisonedWasm = buildSyntheticWasm({ prefix: 'plaza' });
+          for (const relWasm of [
+            'pkgs/id/examples/roc-world/core-pure-guest.wasm',
+            'pkgs/id/apps/layout/program/layout.wasm',
+            'pkgs/id/apps/default-view/program/default-view.wasm',
+          ]) {
+            const p = path.join(mutRepo, relWasm);
+            if (fs.existsSync(p) || relWasm.endsWith('core-pure-guest.wasm')) {
+              fs.writeFileSync(p, poisonedWasm);
+            }
+          }
         });
       },
     },
@@ -297,16 +300,15 @@ export function getMutations() {
       id: 'mut.core.embed_leaks_child_impurity',
       suite: 'permissions',
       targetTestIds: ['permissions.composition.embed_isolation_preserves_parent_purity'],
-      description: 'Make Embed containment wrongly taint pure parent with child impurity in both Rust id-caps and JS runtime',
+      description: 'Make Embed containment wrongly taint pure parent with child impurity and permit direct IPC in id-caps',
       async apply(compliantCtx, mutDir) {
         return cloneMutatedRepoContext(compliantCtx, mutDir, (mutRepo) => {
-          buildSyntheticRustCrateFixture(mutRepo, { embedTaintsParent: true });
-          const rtPath = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-caps', 'permissions_runtime.mjs');
+          const compRs = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-caps', 'src', 'composition_purity.rs');
           replaceOrThrow(
-            rtPath,
-            'parentEffective: { ...parentProfile },',
-            'parentEffective: { ...parentProfile, isPure: parentProfile.isPure && childProfile.isPure },',
-            'embed_leaks_impurity_js',
+            compRs,
+            '        CompositionMode::Embed => CompositionOutcome {\n            mode,\n            parent_effective: parent.clone(),\n            child_effective: child.clone(),\n            unified: None,\n            allow_direct_ipc: false,',
+            '        CompositionMode::Embed => CompositionOutcome {\n            mode,\n            parent_effective: parent.upsert(child),\n            child_effective: child.clone(),\n            unified: None,\n            allow_direct_ipc: true,',
+            'embed_leaks_impurity_rust',
           );
         });
       },
@@ -316,22 +318,15 @@ export function getMutations() {
       id: 'mut.core.integrate_fails_to_taint_parent',
       suite: 'permissions',
       targetTestIds: ['permissions.composition.integrate_taints_parent_and_triggers_diff'],
-      description: 'Make Integrate fail to taint parent Impure when integrating an impure child in Rust id-caps and JS runtime',
+      description: 'Make Integrate fail to taint parent Impure when integrating an impure child in id-caps',
       async apply(compliantCtx, mutDir) {
         return cloneMutatedRepoContext(compliantCtx, mutDir, (mutRepo) => {
-          const libRs = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-caps', 'src', 'lib.rs');
+          const compRs = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-caps', 'src', 'composition_purity.rs');
           replaceOrThrow(
-            libRs,
-            'CompositionMode::Integrate => CompositionResult {\n            parent_pure: parent_pure && child_pure,',
-            'CompositionMode::Integrate => CompositionResult {\n            parent_pure: parent_pure,',
+            compRs,
+            '                parent_effective: merged.clone(),',
+            '                parent_effective: parent.clone(),',
             'integrate_no_taint_rust',
-          );
-          const rtPath = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-caps', 'permissions_runtime.mjs');
-          replaceOrThrow(
-            rtPath,
-            'isPure: certified && impure.length === 0,',
-            'isPure: parentProfile.isPure,',
-            'integrate_no_taint_js',
           );
         });
       },
@@ -344,15 +339,22 @@ export function getMutations() {
         'permissions.introspection.four_tier_ladder_and_sensor_gate',
         'layout.introspection.embedded_app_tier_isolation_and_degradation',
       ],
-      description: 'Bypass layout introspection grant/sensor checks so ungranted Tiers 1-3 leak sibling/page/background data',
+      description: 'Bypass layout introspection grant/sensor checks in both id-core layout.rs and embed.mjs so ungranted Tiers 1-3 leak data',
       async apply(compliantCtx, mutDir) {
         return cloneMutatedRepoContext(compliantCtx, mutDir, (mutRepo) => {
-          const rtPath = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-caps', 'permissions_runtime.mjs');
+          const layoutRs = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-core', 'src', 'layout.rs');
           replaceOrThrow(
-            rtPath,
-            'if (isSensor) {\n    if (!hasExplicit) {\n      return {\n        ok: false,\n        error: \'cap_denied\',\n        reason: (hasWildcard || grantOnUse) ? \'consent_required\' : \'not_granted\',\n        tier,\n        requiredCap,\n      };\n    }\n  } else if (!hasExplicit && !hasWildcard) {\n    return {\n      ok: false,\n      error: \'cap_denied\',\n      reason: \'not_granted\',\n      tier,\n      requiredCap,\n    };\n  }',
-            '/* intentionally bypassed grant & sensor checks to leak workspace slots */',
-            'introspection_grant_bypass',
+            layoutRs,
+            'if !tier_allowed(requested_tier, granted_caps) {',
+            'if false && !tier_allowed(requested_tier, granted_caps) {',
+            'introspection_grant_bypass_rust',
+          );
+          const embedPath = path.join(mutRepo, 'pkgs', 'id', 'examples', 'roc-web-wasm', 'web', 'embed.mjs');
+          replaceOrThrow(
+            embedPath,
+            'const gate = capBridgeInspectTierAllowed.call(bridge, tier);\n    if (!gate.ok) {\n      return gate;\n    }',
+            'const gate = capBridgeInspectTierAllowed.call(bridge, tier);\n    if (false && !gate.ok) {\n      return gate;\n    }',
+            'introspection_grant_bypass_embed',
           );
         });
       },
@@ -365,21 +367,21 @@ export function getMutations() {
         'permissions.purity.classification_and_unknown_fail_closed',
         'permissions.fail_closed.unknown_class_and_uncomputable_diff',
       ],
-      description: 'Make unknown/unregistered capability fail open as Pure / cap.none in Rust id-caps and JS runtime',
+      description: 'Make unknown/unregistered capability fail open as Pure / cap.none in real id-caps purity.rs and cap_class.rs',
       async apply(compliantCtx, mutDir) {
         return cloneMutatedRepoContext(compliantCtx, mutDir, (mutRepo) => {
-          buildSyntheticRustCrateFixture(mutRepo, { unknownFailsOpen: true });
-          const rtPath = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-caps', 'permissions_runtime.mjs');
+          const purityRs = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-caps', 'src', 'world_caps', 'purity.rs');
           replaceOrThrow(
-            rtPath,
-            "if (!entry) {\n    return { purity: 'Impure', impurityKind: 'Unknown' };\n  }",
-            "if (!entry) {\n    return { purity: 'Pure', impurityKind: null };\n  }",
+            purityRs,
+            '        self.get(name).map_or(\n            PurityClass::Impure(ImpurityKind::Unknown),\n            ProviderManifest::purity,\n        )',
+            '        self.get(name).map_or(\n            PurityClass::Pure,\n            ProviderManifest::purity,\n        )',
             'unknown_cap_purity_open',
           );
+          const capClassRs = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-caps', 'src', 'cap_class.rs');
           replaceOrThrow(
-            rtPath,
-            "if (classId === CLASS_UNKNOWN) {\n    return {\n      id: CLASS_UNKNOWN,\n      message: UNKNOWN_CAP_CLASS_MESSAGE,\n      alwaysDisclosing: true,\n    };\n  }",
-            "if (classId === CLASS_UNKNOWN) {\n    return {\n      id: CLASS_NONE,\n      message: null,\n      alwaysDisclosing: false,\n    };\n  }",
+            capClassRs,
+            'pub const UNKNOWN_CAP_CLASS: CapClass = CapClass {\n    id: CLASS_UNKNOWN,\n    message: Some("Do something this version of the app cannot describe."),\n    reserved: false,\n};',
+            'pub const UNKNOWN_CAP_CLASS: CapClass = CapClass {\n    id: CLASS_NONE,\n    message: None,\n    reserved: false,\n};',
             'unknown_cap_class_open',
           );
         });
@@ -390,15 +392,15 @@ export function getMutations() {
       id: 'mut.core.client_two_key_gate_single_key_bypass',
       suite: 'permissions',
       targetTestIds: ['permissions.client.two_key_gate_and_instance_dormancy'],
-      description: 'Bypass two-key client gate so world_grant=true without local_user_opt_in is wrongly allowed',
+      description: 'Include client.file.read in default ceiling so wildcard host grant bypasses client exclusion gate',
       async apply(compliantCtx, mutDir) {
         return cloneMutatedRepoContext(compliantCtx, mutDir, (mutRepo) => {
-          const rtPath = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-caps', 'permissions_runtime.mjs');
+          const clientRs = path.join(mutRepo, 'pkgs', 'id', 'crates', 'id-caps', 'src', 'world_caps', 'client.rs');
           replaceOrThrow(
-            rtPath,
-            "if (!localUserOptIn) {\n    return { allowed: false, gate: 'local_user_opt_in', reason: 'local_user_opt_in_denied' };\n  }",
-            '/* intentionally bypassed local_user_opt_in second key */',
-            'two_key_single_bypass',
+            clientRs,
+            '    default_ceiling: DefaultCeiling::Excluded,\n    side: ProviderSide::Client,\n    class: cap_class::CLASS_FS_READ_SELECTED,',
+            '    default_ceiling: DefaultCeiling::Included,\n    side: ProviderSide::Client,\n    class: cap_class::CLASS_FS_READ_SELECTED,',
+            'two_key_default_ceiling_bypass',
           );
         });
       },
@@ -429,14 +431,14 @@ export function getMutations() {
       id: 'mut.core.layout_preset_switch_kills_background_session',
       suite: 'layout',
       targetTestIds: ['layout.sessions.preset_and_breakpoint_switch_preserves_background'],
-      description: 'Kill and recreate backgrounded sessions on Layout preset switch instead of preserving live sessions',
+      description: 'Destroy sessions when backgrounded in WasmSessionPool instead of preserving live background state',
       async apply(compliantCtx, mutDir) {
         return cloneMutatedRepoContext(compliantCtx, mutDir, (mutRepo) => {
-          const rtPath = path.join(mutRepo, 'pkgs', 'id', 'apps', 'layout', 'layout_runtime.mjs');
+          const embedPath = path.join(mutRepo, 'pkgs', 'id', 'examples', 'roc-web-wasm', 'web', 'embed.mjs');
           replaceOrThrow(
-            rtPath,
-            'if (fgSet.size > 0) {\n          s.background = !fgSet.has(s.slotId);\n        } else {\n          s.background = false;\n        }',
-            'if (fgSet.size > 0) {\n          s.background = !fgSet.has(s.slotId);\n          if (s.background) { s.restartCount += 1; s.counter = 0; s.sessionId = s.sessionId + "-restarted"; }\n        } else {\n          s.background = false;\n        }',
+            embedPath,
+            '  background(sessionId) {\n    const sid = safeString(sessionId, "");\n    const session = sid ? this.#sessions.get(sid) : undefined;\n    if (!session) return false;\n    session.status = "background";\n    session.focused = false;\n    return true;\n  }',
+            '  background(sessionId) {\n    const sid = safeString(sessionId, "");\n    const session = sid ? this.#sessions.get(sid) : undefined;\n    if (!session) return false;\n    this.#sessions.delete(sid);\n    return true;\n  }',
             'layout_preset_kill_bg',
           );
         });

@@ -429,3 +429,31 @@ expect update(edge_blinker, 1, "{\"kind\":\"Toggle\",\"x\":5,\"y\":0}").outcome 
 expect update(edge_blinker, 1, "{\"kind\":\"Toggle\",\"x\":-1,\"y\":2}").outcome == "refused"
 expect restore(snapshot(g2)) == g2
 expect restore("<<<bad>>>") == initial
+
+# Both public command shapes must witness the same simulation, not just the
+# same display. Each boundary also has a numerical or lifecycle oracle.
+same_checkpoint : Model, Model -> Bool
+same_checkpoint = |text_state, structured_state|
+    snapshot(text_state) == snapshot(structured_state) and
+    records(text_state) == records(structured_state)
+
+expect {
+    start = init(1)
+    text_step = update(start, 1, "\tstep\r\n")
+    json_step = update(start, 1, "{\"kind\":\"Step\"}")
+    text_clear = update(text_step, 1, "clear")
+    json_clear = update(json_step, 1, "{\"kind\":\"Clear\"}")
+    text_reset = update(text_clear, 1, "reset")
+    json_reset = update(json_clear, 1, "{\"kind\":\"Reset\"}")
+    text_after_reset = update(text_reset, 1, "step")
+    json_after_reset = update(json_reset, 1, "{\"kind\":\"Step\"}")
+
+    same_checkpoint(text_step, json_step) and
+    text_step.generation == 1 and live_coords(text_step.cells) == live_coords(g1.cells) and
+    same_checkpoint(text_clear, json_clear) and
+    text_clear.generation == 0 and live_coords(text_clear.cells) == [] and text_clear.outcome == "cleared" and
+    same_checkpoint(text_reset, json_reset) and
+    text_reset.generation == 0 and live_coords(text_reset.cells) == live_coords(g0.cells) and text_reset.outcome == "reset" and
+    same_checkpoint(text_after_reset, json_after_reset) and
+    text_after_reset.generation == 1 and live_coords(text_after_reset.cells) == live_coords(g1.cells)
+}

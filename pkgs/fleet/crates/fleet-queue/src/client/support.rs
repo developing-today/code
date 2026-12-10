@@ -276,7 +276,7 @@ pub(crate) fn usage(verb: &str) -> &'static str {
             "usage: repo-queue checkpoint <task-id> [--worker <id>] [--lane <id>] --stage <s> [--progress <p>] [--progress-file <f>]\n\nRecords a progress checkpoint."
         }
         "reprioritize" => {
-            "usage: repo-queue reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\nChanges a live task priority (one of 10, 20, 30, 40, 50, 70, 90) and synchronizes its linked issue category."
+            "usage: repo-queue reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\nChanges a live task priority (an integer 1-999, #19177) and synchronizes its linked issue category."
         }
         "resume-update" => {
             "usage: repo-queue resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\nSets, replaces, or clears a live task's resume hint (resume_session_id, #9178 §1). Only the task creator, its bound worker/session, or an operator action with a reason may change it; every change is audit-logged."
@@ -1337,6 +1337,23 @@ pub(super) fn resolve_opencode_base_url(
         }
     }
     "http://127.0.0.1:13420".to_string()
+}
+
+/// Claim identity precedence (#16904): an explicit flag wins unchanged;
+/// otherwise use the first nonblank session exported by the launcher.
+/// Pure so tests never mutate the process environment.
+pub(super) fn resolve_claim_session_id<'a>(
+    explicit: Option<&'a str>,
+    fleet: Option<&'a str>,
+    opencode: Option<&'a str>,
+) -> Option<&'a str> {
+    explicit.or_else(|| {
+        [fleet, opencode]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|id| !id.is_empty())
+    })
 }
 
 /// OpenCode credential file for the claim-stamp lookup (#9409),

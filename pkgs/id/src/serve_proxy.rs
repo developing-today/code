@@ -80,7 +80,10 @@ pub enum FrameType {
     /// identity key — the signature travels in the payload, verification
     /// is the resumption slice's job, not the codec's.
     Resume,
-    /// Resumption answer carrying the replay positions.
+    /// Resumption answer. The payload is a u32 big-endian stream count
+    /// followed by sorted `(stream ID u32, replay-through sequence u64)`
+    /// pairs, all big-endian; a sequence equal to the delivered position
+    /// means that stream has no DATA frame to replay.
     ResumeAck,
     /// Leg-level failure with a classified reason ([`ErrorReason`]).
     Error,

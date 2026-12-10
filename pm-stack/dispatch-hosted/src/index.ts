@@ -341,7 +341,13 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
     }
   }
 
-  if (path === "/driver" || path === "/driver/claim" || path === "/driver/release" || path === "/cycles" || path === "/wake-cycles") {
+  if (
+    path === "/driver" ||
+    path === "/driver/claim" ||
+    path === "/driver/release" ||
+    path === "/cycles" ||
+    path === "/wake-cycles"
+  ) {
     const isClaim = path === "/driver/claim";
     const isRelease = path === "/driver/release";
     const isCycles = path === "/cycles";
@@ -417,7 +423,9 @@ export async function handleScheduled(event: { cron: string }, env: Env): Promis
     dispatch_due: evaluation.dispatch_due,
     stale: evaluation.stale,
     decisions: JSON.stringify(evaluation.decisions),
-    notes: evaluation.capped ? `${HOSTED_CYCLE_NOTES} (per-status read capped at ${MAX_EVALUATED_PER_STATUS})` : HOSTED_CYCLE_NOTES,
+    notes: evaluation.capped
+      ? `${HOSTED_CYCLE_NOTES} (per-status read capped at ${MAX_EVALUATED_PER_STATUS})`
+      : HOSTED_CYCLE_NOTES,
   });
   await s.setMeta(
     "wake_state",

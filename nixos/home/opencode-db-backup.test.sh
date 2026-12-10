@@ -34,6 +34,11 @@
 #   * corrupt compression — a stub zstd whose output does not
 #     decompress to the staged image: exit non-zero before publish,
 #     no artifact, no .tmp- file left behind, no zstd marker.
+#   * restic check failure (code#19725) — the stub restic fails the
+#     R2 check with a distinctive stderr line and exit 3: the run
+#     exits non-zero, the captured check output and exit status reach
+#     the journal (they used to be discarded to /dev/null), the Drive
+#     backend never runs, and no success marker is written.
 #   * missing DB — an HOME without opencode.db exits non-zero before
 #     any restic invocation.
 #   * lock skip — a second instance holding the flock prints SKIP and
@@ -89,7 +94,12 @@ echo "\$*" >> "$calls"
 repo="\$(printf '%s\n' "\$@" | grep -A1 '^-r\$' | tail -1)"
 if [ "\$1" = "-r" ]; then shift 2; fi
 case "\$repo" in
-  *:* ) :;; # remote URL (s3:/rclone:) — record invocation only
+  *:* )
+    if [ "\$1" = "check" ] && [ "\${RESTIC_STUB_FAIL_CHECK_R2:-0}" = "1" ]; then
+      echo "stub restic check error: pack deadbeef unreadable (injected, code#19725)" >&2
+      exit 3
+    fi
+    :;; # remote URL (s3:/rclone:) — record invocation only
   *)
     case "\$1" in
       cat|init) mkdir -p "\$repo"; touch "\$repo/config";;
@@ -133,10 +143,11 @@ EOF
   chmod +x "$b/bws" "$b/sqlite3" "$b/restic" "$b/rclone"
 }
 
-run_script() { # $1 home, $2 bin, $3 remote root, $4 run date, $5 fail copyto, $6 corrupt cat
+run_script() { # $1 home, $2 bin, $3 remote root, $4 run date, $5 fail copyto, $6 corrupt cat, $7 fail check r2
   env HOME="$1" PATH="$2:$PATH" RCLONE_STUB_ROOT="$3" \
     OPENCODE_DB_BACKUP_DATE="${4:-}" \
     RCLONE_STUB_FAIL_COPYTO="${5:-0}" RCLONE_STUB_CORRUPT_CAT="${6:-0}" \
+    RESTIC_STUB_FAIL_CHECK_R2="${7:-0}" \
     bash "$SCRIPT"
 }
 
@@ -261,6 +272,23 @@ tmp_left="$(find "$H7/backups/opencode-db-zstd" -name '.tmp-*' 2>/dev/null)"
 [ -z "$tmp_left" ] || note_fail "temp file left behind after corrupt compression: $tmp_left"
 [ ! -f "$H7/backups/restic/.opencode-db-zstd-last-success-epoch" ] ||
   note_fail "zstd marker written despite corrupt compression"
+
+# --- restic check failure: captured output reaches the journal (code#19725) ----
+H8="$TMP_ROOT/h8" B8="$TMP_ROOT/b8" C8="$TMP_ROOT/calls8" R8="$TMP_ROOT/r8"
+make_home "$H8"
+make_bin "$B8" "$C8"
+out="$(run_script "$H8" "$B8" "$R8" "2026-11-24" 0 0 1 2>&1)" &&
+  note_fail "restic check failure should exit non-zero"
+echo "$out" | grep -q "stub restic check error: pack deadbeef unreadable (injected, code#19725)" ||
+  note_fail "captured restic check output missing from the run output: $out"
+echo "$out" | grep -q "restic check failed for r2 (exit 3; check output above)" ||
+  note_fail "check failure line does not name the backend and exit status: $out"
+backups8="$(grep -c ' backup ' "$C8" 2>/dev/null || true)"
+[ "$backups8" = "2" ] || note_fail "check failure should stop before the Drive backend (expected 2 backups, got $backups8)"
+[ ! -f "$H8/backups/restic/.opencode-db-last-success-epoch" ] ||
+  note_fail "success marker written despite the restic check failure"
+[ ! -f "$H8/backups/restic/.opencode-db-zstd-last-success-epoch" ] ||
+  note_fail "zstd marker written despite the restic check failure"
 
 # --- missing DB ---------------------------------------------------------------
 H2="$TMP_ROOT/h2" B2="$TMP_ROOT/b2" C2="$TMP_ROOT/calls2" R2="$TMP_ROOT/r2"

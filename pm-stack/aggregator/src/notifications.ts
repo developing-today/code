@@ -28,6 +28,7 @@ import type { HealthView } from "./health.ts";
 import type { QuotaView, TierItem, TieredEntry } from "./model.ts";
 import type { NotificationSendRow } from "./alerts.ts";
 import { createHash } from "node:crypto";
+import { hostedDecisionPageUrl } from "./decision-links.ts";
 import type { NeedsUserQuestion } from "./needs-drew.ts";
 import { questionOptions } from "./needs-user.ts";
 import { decisionSetProgress, type DecisionSet } from "./decisions.ts";
@@ -40,6 +41,7 @@ export const NOTIFICATION_CLASS_DEFAULTS: Record<string, boolean> = {
   "quota-near-wall": true,
   "section-risk": true,
   "stack-health": true,
+  trouble: true,
   "blocked-age": true,
   prompt: true,
 };
@@ -88,6 +90,11 @@ export const NOTIFICATION_CLASSES: NotificationClassMeta[] = [
     id: "stack-health",
     label: "Stack health",
     blurb: "A monitored stack service starts failing its probe.",
+  },
+  {
+    id: "trouble",
+    label: "Console trouble",
+    blurb: "A console notifier reports a sustained service, token, or worker problem.",
   },
   {
     id: "blocked-age",
@@ -162,7 +169,7 @@ export const BLOCKED_AGE_BREAKTHROUGH_MS = 48 * 60 * 60_000;
 export const QUOTA_WELL_BEFORE_RESET_MS = 24 * 60 * 60_000;
 
 export interface NotificationCandidate {
-  class: "needs-user" | "blocked-age" | "quota-wall" | "quota-near-wall" | "section-risk" | "stack-health";
+  class: "needs-user" | "blocked-age" | "quota-wall" | "quota-near-wall" | "section-risk" | "stack-health" | "trouble";
   objectRef: string;
   stateFingerprint: string;
   title: string;
@@ -197,6 +204,12 @@ export interface NotificationCandidate {
   decisionSet?: { setId: string };
 }
 
+/** First console-producer slice for #14084 S3. The Notifier's `Seen`
+ * logic remains the source of console trouble transitions; candidates
+ * join the same downstream preferences, dedupe, quiet-hours and sender
+ * pipeline as dashboard-derived candidates. */
+export type ConsoleNotificationCandidate = Omit<NotificationCandidate, "class"> & { class: "trouble" };
+
 export interface NotificationHistoryEntry {
   at: string;
   class: NotificationCandidate["class"];
@@ -224,6 +237,8 @@ export interface NotificationSnapshot {
   attention: AttentionView;
   quota: QuotaView;
   health: Pick<HealthView, "services">;
+  /** #14084 S3: console producer candidates entering the unified sender. */
+  consoleCandidates?: ConsoleNotificationCandidate[];
   /** Pool ids identified as having no alternative route. */
   soleDoorPoolIds?: ReadonlySet<string>;
   /** #8882: route section -> quota pool ids serving it, joined from
@@ -706,7 +721,7 @@ export function buildNotificationCandidates(snapshot: NotificationSnapshot, now 
         objectRef: `decision-set:${set.setId}`,
         title: `${progress.openItems} decision${progress.openItems === 1 ? "" : "s"} waiting for you`,
         body: `${set.title} — ${progress.openQuestions} question${progress.openQuestions === 1 ? "" : "s"} open. Tap to open the decisions page.`,
-        url: `/decisions/${encodeURIComponent(set.setId)}`,
+        url: hostedDecisionPageUrl(set.setId),
         observedAt: set.createdAt,
         breakthrough: true,
         actedRefs: [`decision-set:${set.setId}`],
@@ -730,6 +745,9 @@ export function buildNotificationCandidates(snapshot: NotificationSnapshot, now 
       }),
     );
   }
+  // Console producers own detection and `Seen`; the aggregator owns
+  // class preference, notification history, quiet hours and delivery.
+  candidates.push(...(snapshot.consoleCandidates ?? []));
   return candidates;
 }
 

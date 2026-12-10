@@ -34,6 +34,7 @@ pub mod boundary_surfaces;
 pub mod canonical_cbor;
 pub mod connectivity;
 pub mod content_id;
+pub mod custody;
 pub mod discovery;
 pub mod durable_write;
 pub mod existence_receipt;
@@ -56,6 +57,9 @@ pub mod iroh_hash;
 pub mod json_unique;
 pub mod key_envelope;
 pub mod layout;
+pub mod lease;
+pub mod lease_delegation;
+pub mod lease_signed;
 pub mod location_ref;
 pub mod login_binding;
 pub mod membership;
@@ -70,16 +74,20 @@ pub mod presentation_asset;
 pub mod presentation_fallback;
 pub mod presentation_filter;
 pub mod presentation_policy;
+pub mod recovery_codes;
 pub mod rejection;
 pub mod residency;
 pub mod residency_inventory;
 pub mod sanctions;
 pub mod sanctions_store;
 pub mod seed_phrase;
+pub mod setup_ceremony;
+pub mod setup_statement;
 pub mod signed_envelope;
 pub mod social_object;
 pub mod stream_record;
 pub mod swarm;
+pub mod swarm_fetch;
 pub mod sync_method;
 pub mod text;
 pub mod time;
@@ -89,6 +97,7 @@ pub mod tuple;
 pub mod typed_value;
 mod unicode;
 pub use unicode::is_format_char;
+pub mod vfs_location;
 pub mod waiting;
 pub mod world_definition;
 pub mod world_key_status;
@@ -96,11 +105,11 @@ pub mod world_key_status;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_forgeries;
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod petname;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod screen_codec;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod world_presentation;
 
 #[cfg(feature = "web")]

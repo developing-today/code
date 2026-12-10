@@ -4,6 +4,7 @@ import {
   type ReportRecord,
   type ReportBlockComparison,
 } from "./report-records.ts";
+import { esc } from "./esc.ts";
 
 export interface ReportBlockReview {
   periodId: string;
@@ -62,14 +63,6 @@ export function reportBlockReviews(records: ReportRecord[], current: ReportRecor
   }
   return reviews;
 }
-
-const esc = (value: unknown): string =>
-  String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 
 export function renderReportReview(
   reviews: ReportBlockReview[],

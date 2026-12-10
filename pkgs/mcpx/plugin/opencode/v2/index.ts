@@ -71,9 +71,8 @@ export async function setupMcpxV2(ctx: McpxV2Context, rawOptions?: Options): Pro
   // same daemon the plugin tools use, not walk its own ladder to a
   // possibly different one. MCPX_DAEMON_ENDPOINT, not MCPX_SOCKET —
   // the endpoint is only read when connecting, while the socket also
-  // decides where a newly started daemon binds (v1's reasoning,
-  // mcpx-session.ts). Sessions are tracked so a daemon_select later in
-  // the session can refresh the ones already sent.
+  // decides where a newly started daemon binds. Sessions are tracked so a
+  // daemon_select later in the session can refresh the ones already sent.
   // The per-session mcpx tool filter (#5122): its snapshots refresh
   // asynchronously from ctx.storage, and the context hook below applies
   // the latest snapshot synchronously — the hook never waits on storage

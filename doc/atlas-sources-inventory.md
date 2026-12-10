@@ -9,15 +9,15 @@ Acceptance item 1 of #9097: every source, its store, volume, update mechanism
 its group section; do not edit another slice's section. Append-only: a slice
 adds its section (or extends it) without rewording settled sections.
 
-| Group                                                                                        | #9097 item                                                               | Slice                       | State                        |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------- | ---------------------------- |
-| 1. Turso queue / PM-stack                                                                    | item 1: fleet-queue data, PM-stack aggregator state / boards / reconcile | S1 (this slice, task 22929) | LANDED here                  |
-| 2. GitHub — all orgs/repos                                                                   | item 2                                                                   | S2                          | LANDED here                  |
-| 3. Muse conversations + data                                                                 | item 3                                                                   | S3 (this slice, task 22931) | LANDED here                  |
-| 4. OpenCode sessions + data (incl. thinking-traces decision)                                 | item 4                                                                   | S4                          | PLACEHOLDER — not this slice |
-| 5. ID objects                                                                                | item 5                                                                   | S5                          | PLACEHOLDER — not this slice |
-| 6. Inventory-pass extras (notes/zettel, Reports Space, ask-ledger, quota/burn, laptop state) | item 6                                                                   | S6                          | PLACEHOLDER — not this slice |
-| 7. Continuous-update design + connector filings index                                        | acceptance items 2–3                                                     | S7                          | PLACEHOLDER — not this slice |
+| Group                                                                                        | #9097 item                                                               | Slice                       | State       |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------- | ----------- |
+| 1. Turso queue / PM-stack                                                                    | item 1: fleet-queue data, PM-stack aggregator state / boards / reconcile | S1 (this slice, task 22929) | LANDED here |
+| 2. GitHub — all orgs/repos                                                                   | item 2                                                                   | S2                          | LANDED here |
+| 3. Muse conversations + data                                                                 | item 3                                                                   | S3 (this slice, task 22931) | LANDED here |
+| 4. OpenCode sessions + data (incl. thinking-traces decision)                                 | item 4                                                                   | S4 (lane 7)                 | LANDED here |
+| 5. ID objects                                                                                | item 5                                                                   | S5 (lane 7)                 | LANDED here |
+| 6. Inventory-pass extras (notes/zettel, Reports Space, ask-ledger, quota/burn, laptop state) | item 6                                                                   | S6 (lane 7)                 | LANDED here |
+| 7. Continuous-update design + connector filings index                                        | acceptance items 2–3                                                     | S7 (lane 7)                 | LANDED here |
 
 Corpus anchor (last verified census, NOT a live count): **18,325 sessions /
 122,124 messages / 107,639 chunks** (2026-10-31 publish, recorded on #3125;
@@ -369,33 +369,330 @@ outside this section.
 
 ### Group 4 — OpenCode sessions + data (S4)
 
-Owner: S4. Scope per #9097 item 4: OpenCode session store (laptop server
-127.0.0.1:13420) + OpenChamber session data, via session-close hook or store
-sweep. Must include #9097's explicit **thinking-traces investigation +
-recommendation** (volume, value, classification per workstream D) — undecided.
+Verified 2026-12-03 against `origin/main` in developing-today/code and
+by read-only queries on the laptop's stores (S4 slice, lane 7). Every
+query opened the database with `mode=ro` and `PRAGMA query_only`; no
+store was copied. Times are the laptop's UTC clock at
+2026-12-03T03:07Z. No slice edits outside this section.
+
+#### 4a. OpenCode session store
+
+- **Store:** `~/.local/share/opencode/opencode.db` (SQLite, WAL mode,
+  written live by the OpenCode server). On-disk size **49.4 GB**
+  (`opencode.db`, 49,444,225,024 bytes) plus a 17.6 MB WAL. Two table
+  generations sit in the one file, as the adapter header says:
+  `session_v2` + `session_message` (authoritative) and the legacy
+  `session` / `message` / `part` tables. A second `session_part` table
+  also exists.
+- **Fresh volume (measured 2026-12-03T03:07Z):**
+  - `session_v2`: **43,694** sessions (exact `count(*)`), created
+    2026-01-18 to 2026-12-02. 41,418 of them were created in
+    November 2026.
+  - `session_message`: about **1.22 million** rows. This is
+    `max(rowid)`, an upper bound, because a full `count(*)` over the
+    49 GB file was not run on a live laptop.
+  - Legacy `session`: 515 sessions, of which **7** have no `session_v2`
+    row (the adapter's legacy fallback covers them). Legacy `message`
+    and `part` are about 55k and 192k rows (`max(rowid)`).
+  - Rate, last 7 days: 179,731 `session_message` rows, 491 MB of raw
+    message JSON. Of the assistant content parts in that window,
+    visible `text` is 1.2 MB, readable reasoning text 2.2 MB, and tool
+    parts 210 MB.
+  - Session token totals (`session_v2`): 227 million output tokens and
+    251 million reasoning tokens. 33,976 of the 43,694 sessions report
+    reasoning tokens.
+- **Legacy JSON layout:** `~/.local/share/opencode/storage/` (3.1 GB).
+  `message/` and `session/` hold a handful of entries, `part/` is 51 MB,
+  and `session_diff/` is 3.0 GB of per-session file diffs (newest
+  2026-09-01). `storage/session.db` is an empty file. The adapter reads
+  this layout only when `opencode.db` is absent, so it is not read on
+  this laptop. The diffs are code-change data, not conversation, and
+  stay out of this source (repo history already covers code).
+- **Other file:** `opencode-local.db` (14 MB) holds 3 `session_v2`
+  rows, the newest from 2026-11-05. It is negligible and needs no
+  connector; a recount should still list it.
+- **Connector: BUILT, manual.**
+  `pkgs/atlas-search/crates/atlas-core/src/opencode.rs` (#14162)
+  ports `adapt_opencode` from `atlas-ingest.py`: it opens the file
+  read-only, prefers the v2 tables, falls back to legacy for
+  textless ids, keeps `user` / `assistant` roles, and stages **only
+  `type=text` parts** through `session_stage`. Reasoning, tool and
+  step parts are skipped. It runs by hand; nothing schedules it.
+- **Current mechanism:** manual runs (the Atlas-wide state #9097
+  records). The founding corpus count (18,325 sessions, 2026-10-31)
+  predates the November growth above, so the store now holds more than
+  twice that anchor in OpenCode sessions alone.
+- **Decided mechanism (S4 decides here): scheduled sweep, not a
+  hook.** A session-close hook cannot be built on the event stream:
+  the 2.x event vocabulary has no native `session.idle`; busy and idle
+  are synthesized from `execution.*` events (OpenCode event-system
+  research, `doc/2026-11-24T02-09-40Z_research_opencode-research/`).
+  The store itself, though, persists a terminal marker:
+  `session_v2.time_idle` and `idle_outcome` (`succeeded` 32,374,
+  `failed` 10,066, `interrupted` 291, null 963). The sweep therefore:
+  1. Reads new rows through the indexed
+     `session_message.time_created` with a stored cursor, and collects
+     their session ids.
+  2. Stages a session once it is finalized for the #6019 session-logs
+     class: `time_idle` is set and no message is newer than it. Busy
+     sessions are held (`Hold(None)` in `sweep.rs`), as the design
+     says.
+  3. Restages on content comparison, so a session that wakes again is
+     replay-safe.
+
+  **`session_v2.time_updated` must not be the delta key.** In the last
+  7 days it moved on 39,928 sessions, and 39,081 of those are archived,
+  which shows bulk archive passes touching rows with no new
+  conversation. The message-level cursor avoids re-staging them.
+  Delta key: session id plus its highest `seq`. Internal tier by
+  default; secret-tier sessions stay `secret-tier-held` until the
+  #6059 local embedder route exists.
+
+- **Owner issue:** #9097 (this inventory). The adapter's issue is
+  #14162. **No sweep-connector issue exists yet** for running the
+  adapter on a cursor; filing it is S7's job, and it must cite this
+  section.
+
+#### 4b. OpenChamber data
+
+- **Store:** OpenChamber is a UI over the same OpenCode store (adapter
+  header), so its sessions are §4a's sessions. Its own directory,
+  `~/.config/openchamber/` (3.3 GB), holds one large file:
+  `message-search.sqlite` (2.7 GB). That file is OpenChamber's
+  **derived search index** over OpenCode messages: 37,275 sessions,
+  about 720k message rows (`max(rowid)`), with per-session sync
+  cursors, an FTS table, and a `meta.reasoning = 1` flag. In the last
+  7 days it holds 31,229 assistant, 45,500 reasoning and 4,522 user
+  rows.
+- **Decision:** **not a source.** Ingesting the derived index would
+  double-count §4a and import OpenChamber's own text splitting. The
+  rest of the directory is app state and settings (preferences,
+  queues, credentials files, `chats/` empty, `goals/` 36 KB): no
+  corpus value. Any of it that later proves worth keeping is S6's
+  disposition. Credential files are never a source.
+- **Owner issue:** #9097.
+
+#### 4c. Thinking traces: investigation and recommendation
+
+#9097 asks for an explicit decision on ingesting thinking traces, with
+volume, value and classification. Measured on the 7-day window above
+(18,085 assistant reasoning parts):
+
+- **What a reasoning part holds.** Each is `{type, text, time, state}`.
+  By bytes, 96.5% of it is `state.reasoningEncryptedContent` (50.0 MB):
+  provider-encrypted reasoning that cannot be read or searched.
+  The rest is `state.itemId` (0.9 MB), `time`, small
+  `reasoningDetails` / `reasoningField` / `signature` values, and the
+  readable `text` (2.2 MB).
+- **Readable volume.** The readable reasoning text is about 1.85 times
+  the visible assistant text in the same window (2.2 MB against
+  1.2 MB). 5,043 parts (28%) have empty text: they are encrypted-only.
+  By provider label, the readable text is concentrated in a few
+  routes: `nvidia` 1.69 MB, `_openai.main` 0.33 MB, smaller amounts
+  elsewhere; the `_muse` and `_claude` routes carry none.
+- **Value.** Readable reasoning carries the "why" behind a decision
+  (rejected options, what a tool result meant), which the visible
+  answer often drops. That fits the session-logs question (_what was
+  decided/done, and what evidence supports it?_). It also repeats tool
+  output and drafts that the final answer superseded, so it is noisier
+  per byte.
+- **Classification.** Reasoning restates tool output more freely than
+  the final answer does, including file contents and environment
+  values a tool printed. It is the likeliest place in a session for a
+  secret to surface. It must pass the boundary and secret scan before
+  staging, take the session's tier or stricter, and never appear on a
+  public surface (workstream D disclosure contexts).
+
+**Recommendation:**
+
+1. Never ingest `reasoningEncryptedContent`, `signature`, `itemId` or
+   other opaque provider state. They have no search value and are
+   96% of the bytes.
+2. Ingest readable reasoning `text` as its **own chunk kind**
+   (`reasoning`), kept apart from the assistant's visible text, and
+   **excluded from default search results**. A caller opts in through a
+   corpus or kind filter (workstream A's filter surface). This keeps
+   default answers to what was actually said, while the reasoning
+   stays findable when someone asks why.
+3. Run the secret scan on every reasoning chunk. A hit holds the
+   chunk as `secret-tier-held`, never as an internal chunk.
+4. Sequence it after the §4a sweep runs for visible text. Adding the
+   kind loosens the session-logs inclusion test, which the #6019
+   design gates on human approval. So this is a recommendation for
+   that approval, not a change that ships on its own.
+
+---
 
 ### Group 5 — ID objects (S5)
 
-Owner: S5. Scope per #9097 item 5 + #6062 publication line: laptop redb, Turso
-ID DBs, hosted stores as they arrive — into Atlas (reverse of the designed
-Atlas→ID #6062/#11182–#11186 direction). End state per #9109 Part C:
-automatic vectorization (Snowflake + second embedder) feeding ID search.
+Verified 2026-12-03 against `origin/main` in developing-today/code and
+by unprivileged reads on the laptop (S5 slice, lane 7). No slice edits
+outside this section. Scope per #9097 item 5: ID objects _into_ Atlas.
+That is the reverse of the designed Atlas-to-ID publication line
+(#6062, projectors #11182 to #11186). The end state in #9109 Part C
+(automatic vectorization feeding ID's own search) is ID-side work and
+is not this connector.
+
+#### 5a. Native node stores (redb + iroh blobs)
+
+- **Store:** an `id serve` node keeps its state in its working
+  directory: `events.redb` (the signed event log,
+  `pkgs/id/crates/id-store/src/event_types.rs`), `.identity.redb`
+  (identity registry, `id-cli` `serve.rs`), `.default-home.redb`
+  (default home store, `id-store/src/default_home_store.rs`) and the
+  iroh blob store (`.iroh-store`, `.iroh-meta`). The laptop runs one
+  such node: `id-primary.service`, from the NixOS module
+  `pkgs/id/nix/id-module.nix` (`DynamicUser`, `StateDirectory`
+  `id-primary`), started 2026-12-02 17:32 CST with `--web --world`.
+  Its state lives in `/var/lib/private/id-primary`.
+- **Fresh volume:** **UNVERIFIED in this slice.** The state directory
+  belongs to the service's dynamic user and is readable only with root,
+  which this lane does not use. Recount on the laptop, as root:
+  `du -sh /var/lib/private/id-primary; ls -la /var/lib/private/id-primary`
+  with `measured_at`, then the event count from the store's own chain
+  rows (below).
+- **Other node directories:** `~/id-demo-data` (844 KB, last written
+  2026-10-29) is a demo node with `.identity.redb`, an `events/`
+  directory and `groups.jsonl`. It is test data with no corpus value;
+  a recount lists it and nothing ingests it. Scratch probe
+  directories under `~/tmp` hold only keys and locks.
+- **Connector:** **none.** Atlas has only the opposite direction
+  (`atlas-core/src/id_projection.rs`, #11183).
+- **Decided mechanism (S5 decides here): tail the event log, not a
+  file sweep.** The event store is already an append-only change feed:
+  every author has a chain row (next sequence number and head hash),
+  `EventStore::chains()` lists them, and
+  `EventStore::event(author, seq)` reads one event. The connector
+  keeps one cursor per author
+  (the last sequence it staged) and reads forward from it, so each run
+  is incremental by construction and replay-safe by event hash. It
+  opens the store read-only on a schedule, or reads through the node's
+  own API once one serves ranges, because the running service holds
+  the redb file open. `prune_behind_cut` can drop events behind a
+  cut: a cursor older than the cut records the gap as a gap and never
+  invents the missing events. Blob bytes are staged only when an event
+  references them and they pass the usefulness filter; the blob store
+  is never swept on its own.
+- **What may be staged (the gate on this source):** ID objects belong
+  to their authors and groups, and Atlas is an internal corpus. So the
+  connector stages only events authored by Drew's own identities, plus
+  events in groups whose roster is Drew's alone, until per-reader
+  visibility of derived search results is defined (#13583, OPEN). A
+  group with any other member stays out, whatever its tier. Widening
+  that rule is a new inclusion test, which #6019 gates on human
+  approval.
+- **Owner issue:** #9097. **No connector issue exists yet**; filing it
+  is S7's job, and it must cite this section and #13583.
+
+#### 5b. Turso / libSQL ID databases
+
+- **Store:** `turso-libsql-http` is a supported ID record-store profile
+  for hosted placements (`pkgs/id/book/research/store.md`, #9082;
+  placement decision #5681). **No ID database on Turso is named
+  anywhere in the repo** (no `libsql://` or `*.turso.io` address for
+  ID), and none was found in this slice.
+- **Decision:** no source today. When one is provisioned, it gets its
+  own entry here and is read through the same event-log cursor as
+  §5a, because the record profile carries the same chains.
+
+#### 5c. Hosted stores (D1, Durable Objects, R2)
+
+- **Store:** `pkgs/id/hosted-worker/wrangler.toml` binds a D1
+  registry (`id-hosted-tenancy`), per-user and per-tenant Durable
+  Objects, and one R2 bucket per jurisdiction. Its header says the
+  config is for local development only and that deployment waits on
+  account gates. Those gate issues (#2285, #3403) are now closed, so
+  whether a deployment exists was **not verified** in this slice (no
+  Cloudflare account read).
+- **Decision:** no source until a deployment holds tenant data. Hosted
+  tenants are other people's data by design, so the §5a ownership rule
+  applies with no exception: only Drew's own tenant would be eligible,
+  and only after #13583.
+
+---
 
 ### Group 6 — Inventory-pass extras (S6)
 
-Owner: S6. Scope per #9097 item 6: notes/zettel, Fleet Reports Space records,
-ask-ledger logs, quota/burn records, laptop state stores; related open
-connectors #8622 (memory-lancedb), #8626 (memory/notes/docs/research), #9576
-(reports & pages). "Anything missed gets its own connector issue" — S6 lists
-the disposition of each candidate from research §2.7 (Gmail paused 2026-11-22,
-Drive, Slack allowlist, CI runs, non-Atlas Turso DBs).
+Verified 2026-12-03 against `origin/main` in developing-today/code and
+the live issue states (S6 slice, lane 7). No slice edits outside this
+section. #9097 item 6 asks for a hunt for sources the first five groups
+missed. Each candidate gets one disposition: **covered** (a connector
+exists or another group owns it), **connector needed** (S7 files the
+issue), **decision needed** (Drew decides before any connector), or
+**not a source**.
+
+| Candidate                                               | Disposition      | Where it stands                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Notes / zettel vaults                                   | covered          | Zettelkasten connector `atlas-core/src/notes.rs`, PR #14594 (merged, #8626). Manual runs; the §3b sweep shape (file mtime as `updated_at`) applies unchanged.                                                                                                                                                          |
+| Research reports in the repo                            | covered          | `atlas-core/src/reports.rs`, PR #14872 (merged, #8626). Repo docs: `repo_docs.rs`, PR #14652 (merged).                                                                                                                                                                                                                 |
+| Fleet Reports Space records and PM-stack report pages   | connector needed | The reporting design names the Space's 17 streams (`recordReport` plus a fallback JSONL), and `pkgs/reports-index/` is a derived index over the report records, not a store. The ingest itself is C8, #9576 (OPEN, `status/blocked`). S7 links #9576 as this source's connector issue rather than filing a second one. |
+| Ask-ledger                                              | not a source     | `atlas-ask-ledger` is a Turso database of ask exports, queries and usage counters, with 20 rows at the 2026-11-23 migration audit. It records Atlas's own use, so ingesting it would feed Atlas its own queries. Workstream G (#9099) already owns query history as data.                                              |
+| Quota and burn records                                  | covered by §1b   | They live in the `fleet-platform` PM store (quota family, PM-stack data-stores chapter), which §1b inventories. They belong to the #6019 statistics class: stage period rollups, never raw counter rows.                                                                                                               |
+| Laptop state stores (lane and plan JSON files, ledgers) | not a source     | Small operational state files beside the agents' stores. Live state is read live, never from a corpus (#9101, item 1), and their decisions already reach Atlas through the sessions and issues that made them.                                                                                                         |
+| Gmail                                                   | decision needed  | No connector. The 2026-11-23 research records Drew's 2026-11-22 order pausing Gmail background reads. Any mail ingest needs that order lifted and a tier decision first.                                                                                                                                               |
+| Google Drive and Docs                                   | decision needed  | Not in #9097's list and no design on record. Drew's own documents are private by default, so whether they enter the corpus, and at which tier, is Drew's call before a connector.                                                                                                                                      |
+| Slack                                                   | connector needed | The #6019 chat-logs class already defines it: hourly sweep over the export delta, a channel allowlist approved per channel by a human, bot and heartbeat posts excluded. No connector issue exists.                                                                                                                    |
+| CI run history                                          | connector needed | Statistics class: per-day rollups by workflow, and failure summaries that link the run, which feed C8's error-driven boosts (#9576). Never raw logs.                                                                                                                                                                   |
+| Other Turso databases in the estate (50 on 2026-11-23)  | covered or none  | Queue and PM stores are §1; ID databases are §5; Atlas's own shards are the corpus itself. The PM-stack data-stores chapter names every other database and its role. This slice did not open those databases; a later pass that finds conversation or decision text in one gives it its own row.                       |
+
+**Also found: a Claude export adapter.** `atlas-core/src/claude_export.rs`
+(added 2026-11-29, #14162) stages a Claude data export's
+`conversations.json`. It postdates §3a's 2026-11-28 code check, which
+found no Claude-session reader. §3a's export-drop sweep can use this
+adapter, so the S7 connector issue for chats should cite it.
+
+- **Owner issue:** #9097. The three "connector needed" rows and the
+  OpenCode and ID connectors from §4 and §5 are S7's filings index.
+  The two "decision needed" rows go to Drew in #9091's open-questions
+  batch, not to a connector issue.
+
+---
 
 ### Group 7 — Continuous-update design + connector filings index (S7)
 
-Owner: S7. #9097 acceptance items 2–3: per-source connector issues filed (or
-existing ones linked: #6023, #8626, …) with acceptance criteria each; the
-continuous-update design (hooks + sweeps + watermark); the canonical corpus
-recount procedure's promotion from §3 of this file into the standing runbook.
+Verified 2026-12-03 against `origin/main` and the live issue states (S7
+slice, lane 7). No slice edits outside this section. It closes #9097's
+acceptance items 2 and 3.
+
+**The continuous-update design** is
+[`doc/2026-12-03T03-25-00Z_design_atlas_continuous_ingestion_9097/note.md`](2026-12-03T03-25-00Z_design_atlas_continuous_ingestion_9097/note.md).
+In short: each source's sweep is its only write path; hooks only write a
+nudge that starts the sweep early; and the corpus-change signal for caches is
+`corpus_watermark`, which only a promote moves (A4). Source cursors stay on
+the ingestion side.
+
+**The recount procedure is promoted** to the living
+[corpus recount runbook](living/atlas-corpus-recount-runbook.md), which keeps
+S1's steps 1–6 and adds the recount commands from §§2–5. The "Recount
+procedure" section above stays as S1 wrote it, as the record of where the
+runbook came from. The runbook is the copy to update.
+
+**Connector filings index.** Every "connector needed" note in §§1–6 maps to
+one issue. Each new issue has its own acceptance criteria and is a native
+sub-issue of #9097.
+
+| Source (section)                                 | Connector issue                   | State                       |
+| ------------------------------------------------ | --------------------------------- | --------------------------- |
+| Fleet-queue data (§1a)                           | #18759 (E1)                       | filed                       |
+| PM-stack data (§1b)                              | #18760 (E2)                       | filed                       |
+| GitHub comments (§2)                             | #6023                             | linked, closed (feed built) |
+| GitHub bodies, commits and files (§2)            | #18761 (E3)                       | filed                       |
+| Muse and Claude chats (§3a)                      | #18762 (E4), adapters from #14162 | filed                       |
+| Memory tree, notes, repo docs, reports (§3b, §6) | #8626, #8622                      | linked, closed (built)      |
+| Artifacts (§3c)                                  | none: ride §3b and §3a            | no separate store found     |
+| OpenCode sessions (§4a)                          | #18763 (E5), adapter from #14162  | filed                       |
+| OpenCode reasoning text (§4c)                    | none: a decision, not a connector | goes to #9091's batch       |
+| ID event log (§5a)                               | #18764 (E6), gated on #13583      | filed                       |
+| Turso ID databases and hosted stores (§5b, §5c)  | none until one holds data         | no source today             |
+| Fleet Reports Space and report pages (§6)        | #9576, #12304                     | linked, open                |
+| Slack (§6)                                       | #18765 (E7)                       | filed                       |
+| CI run history (§6)                              | #18766 (E8)                       | built (`ci_history.rs`)     |
+| Gmail, Drive (§6)                                | none: a decision, not a connector | goes to #9091's batch       |
+| Hook nudges and census (design §2, §5)           | #18767 (E9), #18768 (E10)         | filed                       |
+
+- **Owner issue:** #9097. Turning any schedule on stays Drew's decision on
+  #7969; the design's §7 lists every gated decision for #9091's
+  open-questions batch.
 
 ---
 

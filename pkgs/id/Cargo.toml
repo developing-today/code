@@ -44,10 +44,13 @@ members = [
   "crates/id-pg",
   "crates/id-grants",
   "crates/id-bevy-bridge",
+  "firmware",
   "crates/id-bevy-presenter",
   "crates/id-platform-html",
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
+  "crates/id-bridge-irc",
+  "crates/id-transport-nats",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
@@ -72,6 +75,8 @@ default-members = [
   "crates/id-platform-html",
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
+  "crates/id-bridge-irc",
+  "crates/id-transport-nats",
   "crates/id-cli",
   "crates/id-import-notion",
   "crates/id-import-atproto",
@@ -85,23 +90,34 @@ default-members = [
 # =============================================================================
 
 [features]
-default = ["sandbox", "world"]
-sandbox = [
-  "world",
-  "id-core/sandbox",
-  "id-caps/sandbox",
-  "id-worlds/sandbox",
-  "id-cli/sandbox",
+default = ["world-state", "sandbox-exec"]
+world-state = [
+  "id-core/world-state",
+  "id-worlds/world-state",
+  "id-cli/world-state",
+  "dep:num-bigint",
 ]
-world = ["id-core/world", "id-cli/world", "dep:num-bigint"]
-ssh = ["world", "id-worlds/ssh", "id-cli/ssh"]
-web = ["world", "dep:id-web", "id-core/web", "id-cli/web"]
+sandbox-exec = [
+  "world-state",
+  "id-core/sandbox-exec",
+  "id-caps/sandbox",
+  "id-worlds/sandbox-exec",
+  "id-cli/sandbox-exec",
+]
+# Compatibility aliases for existing downstream feature selections.
+world = ["world-state"]
+sandbox = ["sandbox-exec"]
+ssh = ["world-state", "id-worlds/ssh", "id-cli/ssh"]
+web = ["world-state", "dep:id-web", "id-core/web", "id-cli/web"]
 # Mainline DHT address lookup (P7.3, decision 15). Off in the default build; the implementation is in id-sync and the command wiring is in id-cli.
 dht = ["id-sync/dht", "id-cli/dht"]
 # Live-cluster binding for the currency PoC (#2289): the official TigerBeetle
 # Rust client, pinned to the harness server version (harness.rs). Off by
 # default so normal builds do not link the client native tb_client library.
 currency-poc-tb = ["dep:tigerbeetle"]
+# Explicitly opt in to the durable currency-registry Postgres adapter.
+# Ordinary `id` builds keep Postgres out of their dependency graph.
+currency-registry-postgres = ["id-currency-registry/postgres"]
 
 [dependencies]
 num-bigint = { version = "0.5.1", optional = true }
@@ -154,7 +170,15 @@ chrono = "0.4"
 chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 libc = "0.2"
-distributed-topic-tracker = "0.3"
+# Pinned exactly (#20583): distributed-topic-tracker 0.3.8 moved to
+# iroh-gossip 0.103, but the workspace gossip stays on 0.101 until
+# iroh-docs (latest 0.101, whose Docs::spawn takes the 0.101 Gossip type)
+# releases a 0.103-based build — mixing the two gossip versions leaves
+# DTT's AutoDiscoveryGossip trait unimplemented for our Gossip type.
+# 0.3.6 is the last release on iroh-gossip 0.101. Unpin once iroh-docs
+# moves past 0.101. (Dependabot bumped this pin to =0.3.8 in fbb0d4956
+# and broke id-cli compilation — #21435; restored to =0.3.6.)
+distributed-topic-tracker = "=0.3.6"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 futures-lite = "2"
 futures-util = { version = "0.3", features = ["sink"] }
@@ -185,12 +209,12 @@ p2panda-auth = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e
 # declared there now, with the same features.
 postcard = { version = "1", features = ["alloc"] }
 rand = "0.10"
-redb = "=5.0.0"
+redb = "=5.0.1"
 rustyline = "19"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-tigerbeetle = { version = "=0.17.9", optional = true }
+tigerbeetle = { version = "=0.18.0", optional = true }
 tokio = { version = "1", features = ["full"] }
 # TOML parser for the server config (P2.9).
 toml = "1"
@@ -210,8 +234,8 @@ base64 = "0.23"
 blake3 = "1"
 # Turso/libsql HTTP adapter v1 (#7577, decision record #5806): raw HTTP
 # pipeline client in src/foreign_libsql.rs. rustls, tokio-rustls and
-# webpki-roots are already in Cargo.lock via iroh/quinn; no SQLite-family
-# dependency is added (the store_traits guard test stays green).
+# webpki-roots are already in Cargo.lock via iroh/quinn; the HTTP adapter
+# does not use SQLite (the store_traits guard test stays green).
 rustls = { version = "0.23", default-features = false, features = [
   "ring",
   "std",
@@ -231,6 +255,8 @@ webpki-roots = "1"
 # SHA-256 for the hosted binding ceremony's service attestation (slice 1,
 # #3808): required in every build variant, not only `world`/`web`.
 sha2 = "0.11"
+# Durable board receipt adapter in src/boards/receipts.rs.
+rusqlite = { version = "0.43", features = ["bundled"] }
 # HMAC-SHA512 for the Seitan V2 invite ID and Ed25519 seed (P6.1, src/seitan/derive.rs). Already in the lock.
 # scrypt for the Seitan V2 stretch (P6.1). Already in the lock as a transitive dependency.
 # wasmtime moved to id-worlds in step 5b of the crate split (#4408):
@@ -241,6 +267,9 @@ sha2 = "0.11"
 [dev-dependencies]
 # Paused-time session-driver tests. Dev only.
 tokio = { version = "1", features = ["test-util"] }
+# The world_bench WebSocket transport adapter (#18726) serves the
+# id-web world router on a loopback port; same axum major as id-web.
+axum = "0.8"
 # The root package's tests exercise dial deadlines using id-core's test-only helpers.
 id-core = { path = "crates/id-core", default-features = false, features = [
   "test-utils",
@@ -251,6 +280,9 @@ id-core = { path = "crates/id-core", default-features = false, features = [
 id-caps = { path = "crates/id-caps", default-features = false, features = [
   "test-provider",
 ] }
+# The NATS JetStream-shaped ordered-stream adapter (slice 9110-08, #10215);
+# its contract tests live in tests/nats_stream_contract.rs. Dev only.
+id-transport-nats = { path = "crates/id-transport-nats" }
 # The versioned config contract (slice 9111-01, #10178); its invariant
 # tests live in tests/config_invariants.rs.
 id-config = { path = "crates/id-config" }
@@ -258,9 +290,7 @@ id-config = { path = "crates/id-config" }
 id-sync = { path = "crates/id-sync", default-features = false, features = [
   "test-utils",
 ] }
-# SQLite for the bridge PoC's DO-shaped hosted store (#2276). Bundled, so no system SQLite is needed.
-rusqlite = { version = "0.43", features = ["bundled"] }
-wat = "=1.263.0"
+wat = "=1.264.0"
 # Self-signed broker certificates for the serve-proxy leg TLS tests
 # (#14918 slice 1). Dev only; already in the lock via quinn/iroh.
 rcgen = "0.14"
@@ -268,7 +298,7 @@ rcgen = "0.14"
 # The CLI integration tests drive an SSH client against the world SSH
 # server; the server side (and its russh) lives in id-worlds since
 # step 5c, so the facade keeps russh for its tests only.
-russh = "=0.65.4"
+russh = "=0.66.1"
 proptest = "1.12"
 # Interop vectors for the canonical CBOR of event headers. Dev only.
 dcbor = "=0.25.2"
@@ -281,11 +311,16 @@ iroh-blobs = "0.103"
 # Parses the relay kit's configs in tests/relay_ops.rs. Dev only.
 toml = "1"
 # Local mainline DHT testnet for tests/dht_testnet.rs (P7.3). Dev only; already in the lock via the `dht` feature.
-# Pinned to 0.7 (#15143): iroh-mainline-address-lookup 0.6 is built on
-# n0-mainline 0.7, and the test passes its DhtBuilder into that crate, so a
-# direct 0.8 dependency puts two n0-mainline versions in the graph and the
-# test fails with E0308. Unify on 0.7 until the lookup crate moves to 0.8.
-n0-mainline = "0.8"
+# This test uses 0.7 (#15143): iroh-mainline-address-lookup 0.6 takes its
+# DhtBuilder from n0-mainline 0.7. Production id-sync may use 0.8 separately;
+# pinning this test dependency to 0.8 makes the builder types disagree (E0308).
+# Keep the test on 0.7 until the lookup crate moves to 0.8.
+n0-mainline = "0.7"
+# The world-discovery testnet test (#18519) needs the 0.8 line instead:
+# id-sync's world_dht and iroh-mainline-endpoint-discovery 0.2 are built
+# on n0-mainline 0.8, so that test names the same crate under a renamed
+# dependency rather than fighting dht_testnet.rs over the shared name.
+n0-mainline-08 = { version = "0.8", package = "n0-mainline" }
 # The lookup under test in tests/dht_testnet.rs (P7.3); the root package
 # only names it for that test, so it is a dev-dependency.
 iroh-mainline-address-lookup = "0.6"
@@ -296,9 +331,29 @@ serde_bytes = "0.11"
 # Decodes the Keybase vector constants as published (P6.1 known-answer test). Dev only; already in the lock.
 base64 = "0.23"
 
+# The world-discovery testnet test (#18519) names the endpoint-discovery
+# crate directly for its AddrIndex; the implementation under test is in
+# id-sync behind the same `dht` feature. Dev only.
+iroh-mainline-endpoint-discovery = "0.2"
+# In-process UDP address-index server for the local Mainline testnet. This
+# lets the world-discovery test verify a real Publisher -> index -> Resolver
+# round trip without using public index infrastructure.
+udp-addr-index = "0.2"
+
 # The DHT testnet test needs the `dht` feature (P7.3).
 [[test]]
 name = "dht_testnet"
+required-features = ["dht"]
+
+# The bridge PoC integration fixture uses the root package's optional SQLite
+# edge; keep it out of no-world-state builds.
+[[test]]
+name = "bridge_poc"
+required-features = ["world-state"]
+
+# The world-discovery registry test (#18519) needs the `dht` feature.
+[[test]]
+name = "world_dht_testnet"
 required-features = ["dht"]
 
 # =============================================================================
@@ -439,6 +494,41 @@ codegen-units = 256
 # keep file:line in panics and backtraces at a fraction of the size.
 debug = "line-tables-only"
 opt-level = 0
+
+# The workspace's own code stays at opt-level 0 above, but the crypto,
+# store and transport dependencies below are called per event and per
+# packet by the suite's heaviest tests (id-events sync loopback, boards
+# and groups property families): at opt-level 0 their unoptimized code
+# is a large share of those tests' wall time (#15142). Optimizing these
+# dependency crates only — they are small, and none of them is the code
+# under test — cuts that wall time without changing any test's cases,
+# assertions or the behaviour of the workspace code being measured.
+[profile.test.package.ed25519-dalek]
+opt-level = 3
+
+[profile.test.package.ed25519]
+opt-level = 3
+
+[profile.test.package.curve25519-dalek]
+opt-level = 3
+
+[profile.test.package.blake3]
+opt-level = 3
+
+[profile.test.package.redb]
+opt-level = 3
+
+[profile.test.package.aws-lc-rs]
+opt-level = 3
+
+[profile.test.package.quinn]
+opt-level = 3
+
+[profile.test.package.quinn-proto]
+opt-level = 3
+
+[profile.test.package.rustls]
+opt-level = 3
 
 [[bench]]
 name = "world_bench"

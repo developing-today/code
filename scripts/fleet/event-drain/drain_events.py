@@ -74,10 +74,9 @@ import os
 import subprocess
 import sys
 import tempfile
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # The queued kinds, in the design D3 threshold-table order. This list
 # mirrors QUEUE_KINDS in the one checked-in thresholds file
@@ -136,6 +135,22 @@ class TursoStore:
         if not url or not token:
             raise StoreError("turso url/token unset")
         self.url = url.rstrip("/")
+        try:
+            parsed = urlsplit(self.url)
+        except ValueError as exc:
+            raise StoreError("invalid turso URL") from exc
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or any(ord(ch) < 33 or ord(ch) > 126 or ch in '"\\' for ch in self.url)
+        ):
+            raise StoreError("invalid turso URL")
+        if any(ord(ch) < 33 or ord(ch) > 126 or ch in '"\\' for ch in token):
+            raise StoreError("turso token contains unsupported characters")
         self.token = token
 
     def _pipeline(self, stmts: list[dict]) -> list[dict]:
@@ -147,20 +162,47 @@ class TursoStore:
                 stmt["args"] = s["args"]
             requests.append({"type": "execute", "stmt": stmt})
         requests.append({"type": "close"})
-        req = urllib.request.Request(
-            f"{self.url}/v2/pipeline",
-            data=json.dumps({"requests": requests}).encode(),
-            headers={
-                "Authorization": f"Bearer {self.token}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
+        # The installed Muse detector reaches this same gateway with curl;
+        # Python urllib is rejected by Cloudflare's bot screen (HTTP 403 /
+        # error 1010) even though the endpoint, token, and SQL are valid.
+        # Feed the curl config over stdin so the bearer token and request body
+        # stay out of argv and disk, matching the fleet monitor's Turso client.
+        body = json.dumps({"requests": requests}, ensure_ascii=False)
+        config = "\n".join(
+            [
+                f'url = "{self.url}/v2/pipeline"',
+                'request = "POST"',
+                f'header = "Authorization: Bearer {self.token}"',
+                'header = "Content-Type: application/json"',
+                f"data = {json.dumps(body, ensure_ascii=False)}",
+                "fail",
+                "silent",
+                "show-error",
+                "max-time = 60",
+            ]
         )
         try:
-            with urllib.request.urlopen(req, timeout=60) as res:
-                out = json.loads(res.read().decode())
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            raise StoreError(f"turso pipeline failed: {exc}") from exc
+            res = subprocess.run(
+                ["curl", "--disable", "--globoff", "--config", "-"],
+                input=config.encode("utf-8"),
+                capture_output=True,
+                timeout=65,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise StoreError("turso pipeline request failed") from exc
+        if res.returncode != 0:
+            raise StoreError(
+                f"turso pipeline request failed (curl exit {res.returncode})"
+            )
+        try:
+            stdout = (
+                res.stdout.decode("utf-8")
+                if isinstance(res.stdout, bytes)
+                else res.stdout
+            )
+            out = json.loads(stdout)
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise StoreError("turso pipeline returned malformed JSON") from exc
         results = out.get("results") if isinstance(out, dict) else None
         if not isinstance(results, list):
             raise StoreError(
@@ -168,8 +210,36 @@ class TursoStore:
             )
         for r in results:
             if isinstance(r, dict) and r.get("type") == "error":
-                msg = (r.get("error") or {}).get("message", "pipeline error")
-                raise StoreError(f"turso pipeline failed: {msg}")
+                error = r.get("error")
+                if not isinstance(error, dict) or not isinstance(
+                    error.get("message"), str
+                ):
+                    raise StoreError("turso pipeline returned a malformed error record")
+                # Gateway diagnostics may echo SQL bindings; keep them out
+                # of the drain report and error stream.
+                raise StoreError("turso pipeline reported a statement error")
+        if len(results) != len(stmts) + 1:
+            raise StoreError("turso pipeline returned an incomplete response batch")
+        for result in results[:-1]:
+            response = result.get("response") if isinstance(result, dict) else None
+            if (
+                not isinstance(result, dict)
+                or result.get("type") != "ok"
+                or not isinstance(response, dict)
+                or response.get("type") != "execute"
+                or not isinstance(response.get("result"), dict)
+                or not isinstance(response["result"].get("cols"), list)
+                or not isinstance(response["result"].get("rows"), list)
+            ):
+                raise StoreError("turso pipeline returned a malformed execute result")
+        close = results[-1]
+        if (
+            not isinstance(close, dict)
+            or close.get("type") != "ok"
+            or not isinstance(close.get("response"), dict)
+            or close["response"].get("type") != "close"
+        ):
+            raise StoreError("turso pipeline did not confirm the close request")
         return results
 
     def _rows(self, sql: str, args: list) -> list[list]:

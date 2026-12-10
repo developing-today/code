@@ -21,11 +21,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use p2panda_core::Hash;
 
-use super::{LocalEvents, now_ms};
-use crate::event_store::Ingest;
+use super::LocalEvents;
 use id_core::waiting::AuthorKey;
 use id_store::chain::{ChainExt, sign};
 use id_store::chat_anchor::ObjectRef;
@@ -33,6 +32,31 @@ use id_store::notes::accepting_edits;
 use id_store::thread_resolution::{
     ThreadAuthority, ThreadEvent, ThreadEventRecord, ThreadProjection, project_threads,
 };
+use id_store::thread_text::{ThreadCommand, format_command, parse_command, render_projection};
+
+/// One thread step that [`LocalEvents::send_thread_line`] signed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentThreadStep {
+    /// The event's kind, as [`ThreadEvent::kind`] names it.
+    pub kind: &'static str,
+    /// The signed event's ID.
+    pub event: Hash,
+    /// The step's terminal line in its canonical form.
+    pub line: String,
+}
+
+/// One accepting edit that [`LocalEvents::accept_thread_proposal`] made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedThreadProposal {
+    /// The note the proposal is on.
+    pub note: Hash,
+    /// The new revision of the note, which cites the proposal.
+    pub revision: Hash,
+    /// Whether the revision's bytes are exactly the proposal's content.
+    pub matches_proposal: bool,
+    /// The step's terminal line, `accept <proposal>`.
+    pub line: String,
+}
 
 /// This node's answer to the fold's authority questions for one group (see the module
 /// documentation).
@@ -100,10 +124,7 @@ impl LocalEvents {
             thread: Some(event),
         };
         let signed = sign(&self.key, chain.next_seq, chain.head, None, ext)?;
-        match self.store.ingest(&signed.bytes, None, now_ms())? {
-            Ingest::Accepted { id, .. } => Ok(id),
-            refused => bail!("the store did not apply the {kind} event: {refused:?}"),
-        }
+        self.admit_local_event(&signed, None)
     }
 
     /// The thread events of `group` this node may see, as the fold reads them.
@@ -172,5 +193,107 @@ impl LocalEvents {
         let projection = self.thread_projection(group)?;
         let can_read_object = |object: &ObjectRef| self.visible_object(object.object_id).is_ok();
         Ok(projection.visible_to(&|_: &Hash| true, &can_read_object))
+    }
+
+    /// Whether this node's key is on `group`'s roster, the rule every thread read and
+    /// write checks first.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store cannot be read.
+    pub fn is_member(&self, group: Hash) -> Result<bool> {
+        let author = self.author();
+        Ok(self
+            .read_store(|store| store.roster(&group))?
+            .contains(&author))
+    }
+
+    /// [`Self::thread_view`] read back as text lines, one per resolution head and per
+    /// proposal, as `id talk threads` prints them and the web view shows them. A proposal
+    /// on a note this store holds is marked stale against the note's current heads.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::thread_view`], or if the store's notes cannot be read.
+    pub fn thread_lines(&self, group: Hash) -> Result<Vec<String>> {
+        let view = self.thread_view(group)?;
+        let heads: BTreeMap<ObjectRef, Vec<Hash>> = self
+            .notes()?
+            .into_iter()
+            .filter_map(|note| Some((note.object()?, note.heads)))
+            .collect();
+        let object_heads = |object: &ObjectRef| heads.get(object).cloned();
+        let text = render_projection(&view, &object_heads);
+        Ok(text.lines().map(str::to_owned).collect())
+    }
+
+    /// Signs the thread step one terminal line names ([`id_store::thread_text`]) in
+    /// `group`, so `id talk` and the web form write the same events by the same rules.
+    ///
+    /// The line is parsed and written back in its canonical form, so the signed event
+    /// passes the fold's own field checks. `accept` names no event of its own (accepting
+    /// is the note revision that cites the proposal), so it is refused here.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the line breaks the grammar or a field rule, names no thread event, or
+    /// [`Self::send_thread_event`] refuses the write.
+    pub fn send_thread_line(&mut self, group: Hash, line: &str) -> Result<SentThreadStep> {
+        let command = parse_command(line)?;
+        let line = format_command(&command)?;
+        let ThreadCommand::Event(event) = command else {
+            bail!(
+                "`{line}` names no thread event: accepting a proposal is a revision of its note, which takes the new content"
+            );
+        };
+        let kind = event.kind();
+        let event = self.send_thread_event(group, *event)?;
+        Ok(SentThreadStep { kind, event, line })
+    }
+
+    /// Accepts `proposal` in `group`: revises its note with `content`, citing it, on
+    /// `parents` or, with none, on the proposal's base. The revision is the acceptance
+    /// (§3 of the decision record); whether it counts is the fold's call, against the
+    /// note's authority. `id talk accept` and the web form both take this path.
+    ///
+    /// # Errors
+    ///
+    /// Fails if this node is not a member of the group, sees no such proposal there, a
+    /// parent is not a revision of the note, or [`Self::accept_proposal`] refuses the
+    /// revision.
+    pub fn accept_thread_proposal(
+        &mut self,
+        group: Hash,
+        proposal: Hash,
+        media_type: &str,
+        content: &[u8],
+        parents: &[Hash],
+    ) -> Result<AcceptedThreadProposal> {
+        let line = format_command(&ThreadCommand::Accept { proposal })?;
+        let view = self.thread_view(group)?;
+        let record = view
+            .proposals
+            .iter()
+            .find(|record| record.id == proposal)
+            .ok_or_else(|| {
+                anyhow!(
+                    "no proposal {} in the group's threads that this node can see",
+                    proposal.to_hex()
+                )
+            })?;
+        let note = record.proposal.object.object_id;
+        let matches_proposal = record.proposal.content.verify_blob(content).is_ok();
+        let parents = if parents.is_empty() {
+            vec![record.proposal.base]
+        } else {
+            parents.to_vec()
+        };
+        let revision = self.accept_proposal(note, media_type, content, &parents, Some(proposal))?;
+        Ok(AcceptedThreadProposal {
+            note,
+            revision,
+            matches_proposal,
+            line,
+        })
     }
 }

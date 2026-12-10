@@ -54,6 +54,8 @@ import type {
   OutboxSnapshot,
   LinkRow,
   NoteRow,
+  ResolutionBackfillResult,
+  StackRow,
   ReprioritizeSyncRow,
   QueueStore,
   TaskPageFilter,
@@ -86,6 +88,7 @@ export const LIBSQL_QUEUE_SCHEMA: string[] = [
     lane_id TEXT, platform TEXT, attempts INTEGER NOT NULL DEFAULT 0,
     max_attempts INTEGER NOT NULL DEFAULT 1000,
     claim_provider TEXT, claim_model TEXT, claim_variant TEXT, claim_session_id TEXT,
+    resume_session_id TEXT,
     progress TEXT NOT NULL DEFAULT '{}', result TEXT NOT NULL DEFAULT '{}',
     last_error TEXT, park_kind TEXT, wait_kind TEXT, ready_condition TEXT,
     required_budget_minutes INTEGER,
@@ -93,7 +96,9 @@ export const LIBSQL_QUEUE_SCHEMA: string[] = [
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     completed_at TEXT,
     blocked_deps TEXT, dep_next_recheck_at TEXT, dep_blocked_until TEXT,
-    dep_recheck_seconds INTEGER)`,
+    dep_recheck_seconds INTEGER,
+    resolution TEXT, resolution_category TEXT, resolution_substatus TEXT,
+    resolution_reason TEXT, resolution_ref TEXT, resolved_by TEXT, resolved_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS tasks_queue_dedupe
     ON tasks(queue, dedupe_key) WHERE dedupe_key IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS tasks_claim_scan
@@ -173,6 +178,30 @@ export const LIBSQL_QUEUE_SCHEMA: string[] = [
     ON queue_links(other_kind, other_repo, other_number, other_task_id)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS queue_links_active_key
     ON queue_links(task_id, link_kind, link_key) WHERE removed_at IS NULL`,
+  // #18276: the native merge-intent table (merge_intent.rs
+  // MERGE_INTENT_DDL, the DDL of record), verbatim name and
+  // shape — the door's store extension for the stack verbs.
+  // IF NOT EXISTS: on the live fleet-queue DB it already exists.
+  `CREATE TABLE IF NOT EXISTS merge_intents (
+    id INTEGER PRIMARY KEY,
+    stack_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    repo TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    base_branch TEXT NOT NULL,
+    head_sha TEXT,
+    base_head_sha TEXT,
+    issue_number INTEGER,
+    pr_number INTEGER,
+    owner_lane TEXT NOT NULL,
+    owner_worker TEXT NOT NULL,
+    owner_session TEXT,
+    state TEXT NOT NULL DEFAULT 'intended',
+    conflict_detail TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (stack_id, position),
+    UNIQUE (repo, branch))`,
   // #18274: the native reprioritize label-sync outbox (core.rs
   // SCHEMA, verbatim names and shapes) — the door records the
   // intent on a reprioritize; the broker's sync worker fulfills
@@ -192,11 +221,64 @@ export const LIBSQL_QUEUE_SCHEMA: string[] = [
 export const TASK_COLS =
   "id, queue, manual_only, title, body, payload, metadata, dedupe_key, priority, status, " +
   "not_before, worker_id, claimed_at, lease_until, lane_id, platform, attempts, max_attempts, " +
-  "claim_provider, claim_model, claim_variant, claim_session_id, " +
+  "claim_provider, claim_model, claim_variant, claim_session_id, resume_session_id, " +
   "progress, result, last_error, park_kind, wait_kind, ready_condition, " +
   "required_budget_minutes, " +
   "last_checked_at, check_outcome, created_at, updated_at, completed_at, " +
-  "blocked_deps, dep_next_recheck_at, dep_blocked_until, dep_recheck_seconds";
+  "blocked_deps, dep_next_recheck_at, dep_blocked_until, dep_recheck_seconds, " +
+  "resolution, resolution_category, resolution_substatus, resolution_reason, resolution_ref, " +
+  "resolved_by, resolved_at";
+
+/** The tasks columns the #18274 store extension adds (the native
+ *  resume_session_id + the resolution family): the schema-generation
+ *  migration ALTERs each in when a live-generation table predates
+ *  it, in every SQL store. All are plain nullable TEXT, exactly as
+ *  the native SCHEMA declares them. */
+export const TASK_EXTENSION_TEXT_COLS = [
+  "resume_session_id",
+  "resolution",
+  "resolution_category",
+  "resolution_substatus",
+  "resolution_reason",
+  "resolution_ref",
+  "resolved_by",
+  "resolved_at",
+] as const;
+
+/** The native verb_resolution_backfill updates verbatim
+ *  (turso_queue/admin.rs, #14170 Q2), in the native order: only
+ *  terminal resolutions the stored record proves are inferred;
+ *  every ambiguous legacy row stays NULL. */
+export const RESOLUTION_BACKFILL_UPDATES = [
+  `UPDATE tasks SET resolution = 'done', resolution_category = 'success',
+     resolution_substatus = 'verified', resolved_by = COALESCE(worker_id, 'resolution-backfill'),
+     resolved_at = COALESCE(completed_at, updated_at, created_at)
+   WHERE status = 'done' AND resolution IS NULL
+     AND json_extract(result, '$.disposition.verdict') IN ('closed_verified','merged_verified')`,
+  `UPDATE tasks SET resolution = 'already_solved', resolution_category = 'success',
+     resolution_substatus = 'premise_already_met', resolved_by = COALESCE(worker_id, 'resolution-backfill'),
+     resolved_at = COALESCE(completed_at, updated_at, created_at)
+   WHERE status = 'done' AND resolution IS NULL
+     AND json_extract(result, '$.triage_outcome') = 'already_solved'`,
+  `UPDATE tasks SET resolution = 'duplicate', resolution_category = 'redirection',
+     resolution_ref = 'task:' || (SELECT twin.id FROM tasks AS twin
+         WHERE twin.queue = tasks.queue AND twin.dedupe_key = tasks.dedupe_key
+           AND twin.id <> tasks.id AND twin.status IN ('queued','claimed','parked','blocked','done')
+         LIMIT 1),
+     resolution_reason = 'Uniquely identified as a duplicate of the surviving task during Q2 backfill',
+     resolved_by = COALESCE(worker_id, 'resolution-backfill'),
+     resolved_at = COALESCE(completed_at, updated_at, created_at)
+   WHERE status = 'cancelled' AND resolution IS NULL AND dedupe_key IS NOT NULL
+     AND (lower(COALESCE(json_extract(result, '$.cancel_reason'), '')) LIKE '%dedupe%'
+          OR lower(COALESCE(json_extract(result, '$.cancel_reason'), '')) LIKE '%duplicate%')
+     AND (SELECT count(*) FROM tasks AS twin
+         WHERE twin.queue = tasks.queue AND twin.dedupe_key = tasks.dedupe_key
+           AND twin.id <> tasks.id AND twin.status IN ('queued','claimed','parked','blocked','done')) = 1`,
+] as const;
+
+export const RESOLUTION_CENSUS_SQL = "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed')";
+export const RESOLUTION_RESOLVED_SQL =
+  "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed') AND resolution IS NOT NULL";
 export const TASK_INSERT_COLS = TASK_COLS.split(", ").filter((c) => c !== "id");
 
 export const LEDGER_COLS =
@@ -281,6 +363,7 @@ export function readTask(r: Record<string, unknown>): TaskRow {
     claim_model: textOrNull(need("claim_model"), "claim_model"),
     claim_variant: textOrNull(need("claim_variant"), "claim_variant"),
     claim_session_id: textOrNull(need("claim_session_id"), "claim_session_id"),
+    resume_session_id: textOrNull(need("resume_session_id"), "resume_session_id"),
     progress: jsonValue(need("progress"), "progress"),
     result: jsonValue(need("result"), "result"),
     last_error: textOrNull(need("last_error"), "last_error"),
@@ -297,6 +380,13 @@ export function readTask(r: Record<string, unknown>): TaskRow {
     dep_next_recheck_at: textOrNull(need("dep_next_recheck_at"), "dep_next_recheck_at"),
     dep_blocked_until: textOrNull(need("dep_blocked_until"), "dep_blocked_until"),
     dep_recheck_seconds: intOrNull(need("dep_recheck_seconds"), "dep_recheck_seconds"),
+    resolution: textOrNull(need("resolution"), "resolution"),
+    resolution_category: textOrNull(need("resolution_category"), "resolution_category"),
+    resolution_substatus: textOrNull(need("resolution_substatus"), "resolution_substatus"),
+    resolution_reason: textOrNull(need("resolution_reason"), "resolution_reason"),
+    resolution_ref: textOrNull(need("resolution_ref"), "resolution_ref"),
+    resolved_by: textOrNull(need("resolved_by"), "resolved_by"),
+    resolved_at: textOrNull(need("resolved_at"), "resolved_at"),
   };
 }
 
@@ -424,6 +514,50 @@ export function readReprioritizeSync(r: Record<string, unknown>): ReprioritizeSy
  *  ids/counts as integers, everything else as text-or-null. */
 export function encodeReprioritizeSyncValue(col: string, v: unknown): SqlParam {
   if (col === "id" || col === "task_id" || col === "issue" || col === "attempts") {
+    return intOrNull(v, col);
+  }
+  return textOrNull(v, col);
+}
+
+// Native MERGE_INTENT_COLS order (merge_intent.rs /
+// turso_queue::stacks_outbox): the SELECT column order
+// readStack relies on.
+export const STACK_COLS =
+  "id, stack_id, position, repo, branch, base_branch, head_sha, base_head_sha, issue_number, pr_number, " +
+  "owner_lane, owner_worker, owner_session, state, conflict_detail, created_at, updated_at";
+export const STACK_INSERT_COLS = STACK_COLS.split(", ").filter((c) => c !== "id");
+
+export function readStack(r: Record<string, unknown>): StackRow {
+  const need = (col: string): unknown => {
+    if (!(col in r)) failWhere(`stack row lacks column ${col}`);
+    return r[col];
+  };
+  return {
+    id: intOrNull(need("id"), "id") ?? failWhere("stack row has null id"),
+    stack_id: textOrNull(need("stack_id"), "stack_id") ?? "",
+    position: intOrNull(need("position"), "position") ?? failWhere("stack row has null position"),
+    repo: textOrNull(need("repo"), "repo") ?? "",
+    branch: textOrNull(need("branch"), "branch") ?? "",
+    base_branch: textOrNull(need("base_branch"), "base_branch") ?? "",
+    head_sha: textOrNull(need("head_sha"), "head_sha"),
+    base_head_sha: textOrNull(need("base_head_sha"), "base_head_sha"),
+    issue_number: intOrNull(need("issue_number"), "issue_number"),
+    pr_number: intOrNull(need("pr_number"), "pr_number"),
+    owner_lane: textOrNull(need("owner_lane"), "owner_lane") ?? "",
+    owner_worker: textOrNull(need("owner_worker"), "owner_worker") ?? "",
+    owner_session: textOrNull(need("owner_session"), "owner_session"),
+    state: textOrNull(need("state"), "state") ?? "",
+    conflict_detail: textOrNull(need("conflict_detail"), "conflict_detail"),
+    created_at: textOrNull(need("created_at"), "created_at") ?? "",
+    updated_at: textOrNull(need("updated_at"), "updated_at") ?? "",
+  };
+}
+
+/** Encode one merge-intent column value for storage: position
+ *  and the issue/PR numbers as integers, everything else as
+ *  text-or-null (the native shapes). */
+export function encodeStackValue(col: string, v: unknown): SqlParam {
+  if (col === "id" || col === "position" || col === "issue_number" || col === "pr_number") {
     return intOrNull(v, col);
   }
   return textOrNull(v, col);
@@ -766,6 +900,14 @@ export class LibSQLQueueStore implements QueueStore {
     }
     if (!cols.some((col) => col["name"] === "metadata")) {
       db.exec("ALTER TABLE tasks ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}' ");
+    }
+    // The #18274 store extension: a live-generation table also
+    // predates resume_session_id and the resolution family (the
+    // native broker models both; the door now does too).
+    for (const col of TASK_EXTENSION_TEXT_COLS) {
+      if (!cols.some((c) => c["name"] === col)) {
+        db.exec(`ALTER TABLE tasks ADD COLUMN ${col} TEXT`);
+      }
     }
   }
 
@@ -1370,6 +1512,90 @@ export class LibSQLQueueStore implements QueueStore {
       .toArray();
     if (got.length === 0) failWhere("insertReprioritizeSync lost the inserted row");
     return readReprioritizeSync(got[0] as Record<string, unknown>);
+  }
+
+  async resolutionBackfill(): Promise<ResolutionBackfillResult> {
+    const count = (sql: string): number => {
+      const rows = this.db.exec(sql).toArray();
+      const n = rows[0]?.["n"];
+      return typeof n === "number" ? n : typeof n === "bigint" ? Number(n) : 0;
+    };
+    const census = count(RESOLUTION_CENSUS_SQL);
+    const [verified, alreadySolved, duplicates] = RESOLUTION_BACKFILL_UPDATES.map((sql) => {
+      this.db.exec(sql);
+      return this.changes();
+    }) as [number, number, number];
+    const resolved = count(RESOLUTION_RESOLVED_SQL);
+    return {
+      census,
+      proved: verified + alreadySolved + duplicates,
+      verified,
+      already_solved: alreadySolved,
+      duplicates,
+      unresolved: census - resolved,
+    };
+  }
+
+  async stackIntents(stackId: string): Promise<StackRow[]> {
+    return this.db
+      .exec(`SELECT ${STACK_COLS} FROM merge_intents WHERE stack_id = ? ORDER BY position ASC`, stackId)
+      .toArray()
+      .map((r) => readStack(r as Record<string, unknown>));
+  }
+
+  async insertStackIntent(row: Omit<StackRow, "id">): Promise<StackRow> {
+    const rec = row as unknown as Record<string, unknown>;
+    const cols = STACK_INSERT_COLS;
+    const placeholders = cols.map(() => "?").join(", ");
+    this.db.exec(
+      `INSERT INTO merge_intents (${cols.join(", ")}) VALUES (${placeholders})`,
+      ...cols.map((c) => encodeStackValue(c, rec[c]) as string | number | bigint | boolean | null),
+    );
+    const got = this.db.exec(`SELECT ${STACK_COLS} FROM merge_intents WHERE id = last_insert_rowid()`).toArray();
+    if (got.length === 0) failWhere("insertStackIntent lost the inserted row");
+    return readStack(got[0] as Record<string, unknown>);
+  }
+
+  async transitionStackIntent(
+    stackId: string,
+    position: number,
+    expectedState: string,
+    set: { state: string; pr_number: number | null; conflict_detail: string | null; updated_at: string },
+  ): Promise<boolean> {
+    this.db.exec(
+      "UPDATE merge_intents SET state = ?, pr_number = ?, conflict_detail = ?, updated_at = ? " +
+        "WHERE stack_id = ? AND position = ? AND state = ?",
+      set.state,
+      set.pr_number,
+      set.conflict_detail,
+      set.updated_at,
+      stackId,
+      position,
+      expectedState,
+    );
+    return this.changes() === 1;
+  }
+
+  async restackStackIntent(
+    stackId: string,
+    position: number,
+    expectedBase: string,
+    expectedState: string,
+    set: { base_branch: string; head_sha: string | null; base_head_sha: string | null; updated_at: string },
+  ): Promise<boolean> {
+    this.db.exec(
+      "UPDATE merge_intents SET base_branch = ?, head_sha = ?, base_head_sha = ?, updated_at = ? " +
+        "WHERE stack_id = ? AND position = ? AND base_branch = ? AND state = ?",
+      set.base_branch,
+      set.head_sha,
+      set.base_head_sha,
+      set.updated_at,
+      stackId,
+      position,
+      expectedBase,
+      expectedState,
+    );
+    return this.changes() === 1;
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {

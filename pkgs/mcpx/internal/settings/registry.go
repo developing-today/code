@@ -366,18 +366,23 @@ func scriptSettings() []Setting {
 			Path: "script.check", PathAliases: []string{"script.typecheck"},
 			Commands: runCommands, Kind: KindEnum, Default: "off",
 			Scope:       ScopeClient,
-			Enum:        []string{"off", "types", "strict"},
+			Enum:        []string{"off", "syntax", "types", "strict"},
 			EnumAliases: map[string][]string{"types": {"on"}},
 			FlagAliases: []string{"script-typecheck", "typecheck"},
 			EnvAliases:  []string{"MCPX_SCRIPT_TYPECHECK"},
+			LegacyFlags: []string{"script-typecheck", "typecheck"},
+			LegacyEnv:   []string{"MCPX_SCRIPT_TYPECHECK"},
 			Name:        "Script check",
 			Short:       "check the generated program before running it",
-			Long: "types resolves imports and checks types; strict also checks " +
+			Long: "syntax asks the selected runtime's own parser whether it " +
+				"accepts the program (deno, bun or node), resolving no import " +
+				"and checking no type; script.checkJs does not gate it. types " +
+				"resolves imports and checks types; strict also checks " +
 				"declaration files. Checking is off by default for exec; run " +
 				"defaults it on (types) when no value is given, and a " +
 				"default-on run does not print the Deno-only notice on a " +
 				"runtime that cannot check. Type checking is " +
-				"currently supported by Deno. The old " +
+				"currently supported by Deno; syntax checking by all three. The old " +
 				"script.typecheck path, MCPX_SCRIPT_TYPECHECK variable, --script-typecheck " +
 				"flag and --typecheck flag remain accepted; the old value on means types.",
 		},
@@ -408,6 +413,19 @@ func scriptSettings() []Setting {
 				"them. Off, JavaScript entries skip the check while TypeScript " +
 				"checking is unchanged. JavaScript without // @ts-check is " +
 				"unchecked either way: Deno only checks the regions that opt in.",
+		},
+		{
+			Path: "script.compile", Commands: runCommands, Kind: KindEnum, Default: "off",
+			Scope: ScopeClient,
+			Enum:  []string{"off", "auto", "always"},
+			Name:  "Script compilation",
+			Short: "compile a TypeScript script to JavaScript before execution: off, auto or always",
+			Long: "off keeps the selected runtime's direct path. always bundles " +
+				"before execution. auto keeps runtimes with native TypeScript " +
+				"support on the direct path and compiles only when Node reports " +
+				"that its native TypeScript support is unavailable. Compiled output " +
+				"lives under the existing content-addressed WorkRoot; Deno must be " +
+				"available when compilation is requested.",
 		},
 		{
 			Path: "script.imports", Commands: runCommands, Kind: KindEnum, Default: "report",

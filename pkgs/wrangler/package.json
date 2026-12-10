@@ -35,5 +35,8 @@
     "@cloudflare/workers-types": {
       "optional": true
     }
+  },
+  "overrides": {
+    "ws": "8.23.0"
   }
 }

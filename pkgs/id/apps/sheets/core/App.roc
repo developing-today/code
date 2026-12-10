@@ -132,6 +132,8 @@ apply_json_event = |model, doc| {
         cell = json_str_or(doc, "cell", "")
         expr = json_str_or(doc, "expr", "")
         apply_set(model, cell, expr)
+    } else if cmd == "UNSET" {
+        apply_unset(model, json_str_or(doc, "cell", ""))
     } else if cmd == "GET" {
         apply_get(model, json_str_or(doc, "cell", ""))
     } else if cmd == "CLEAR" {
@@ -184,6 +186,10 @@ apply_line_cmd = |model, line| {
             split1 = split_first_word(split0.rest)
             apply_set(model, split1.first, split1.rest)
         }
+        "UNSET" => {
+            split1 = split_first_word(split0.rest)
+            apply_unset(model, split1.first)
+        }
         "GET" => {
             split1 = split_first_word(split0.rest)
             apply_get(model, split1.first)
@@ -201,7 +207,7 @@ apply_line_cmd = |model, line| {
             }
         }
         "HELP" => {
-            msg = "COMMANDS: SET <CELL> <EXPR> | GET <CELL> | LIST | EVAL | CLEAR | QUIT"
+            msg = "COMMANDS: SET <CELL> <EXPR> | UNSET <CELL> | GET <CELL> | LIST | EVAL | CLEAR | QUIT"
             {
                 cells: model.cells,
                 eval_order: model.eval_order,
@@ -247,6 +253,30 @@ apply_set = |model, raw_cell, expr| {
             steps: model.steps + 1,
             last_reply: reply,
             stdio_lines: [reply],
+        }
+    }
+}
+
+apply_unset : Model, Str -> Model
+apply_unset = |model, raw_cell| {
+    cell_id = normalize_cell_id(raw_cell)
+    if cell_id == "" {
+        msg = "ERR: invalid_cell"
+        { ..model, steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
+    } else {
+        saved = List.keep_if(model.cells, |c| c.id != cell_id)
+        msg = "UNSET_OK ${cell_id}"
+        if List.len(saved) == List.len(model.cells) {
+            { ..model, steps: model.steps + 1, last_reply: msg, stdio_lines: [msg] }
+        } else {
+            evaled = evaluate_sheet(List.map(saved, |c| { id: c.id, expr: c.expr }))
+            {
+                cells: evaled.cells,
+                eval_order: evaled.order,
+                steps: model.steps + 1,
+                last_reply: msg,
+                stdio_lines: [msg],
+            }
         }
     }
 }
@@ -1768,4 +1798,46 @@ expect {
         and Str.contains(v, "\"kind\":\"semantic\"")
         and !Line.has_escape(st)
         and wants(m1) == "{}"
+}
+
+expect {
+    # A blank interior cell is part of a two-dimensional dependency range
+    # even when its endpoints are reversed.
+    a = update(update(init(0), 1, "CLEAR"), 1, "SET A1 2")
+    b = update(a, 1, "SET B3 8")
+    c = update(b, 1, "SET D1 =SUM(B3:A1)")
+    d = update(c, 1, "SET D2 =COUNT(B3:A1)")
+    sparse = update(d, 1, "SET D3 =SUM(A1:B3)")
+    filled = update(sparse, 1, "SET A2 5")
+    resumed = restore(snapshot(filled))
+    val_to_str(lookup_val(sparse.cells, "D1")) == "10"
+        and val_to_str(lookup_val(sparse.cells, "D2")) == "2"
+        and val_to_str(lookup_val(sparse.cells, "D3")) == "10"
+        and val_to_str(lookup_val(filled.cells, "D1")) == "15"
+        and val_to_str(lookup_val(filled.cells, "D2")) == "3"
+        and val_to_str(lookup_val(filled.cells, "D3")) == "15"
+        and records(resumed) == records(filled)
+}
+
+expect {
+    blank = update(init(0), 1, "CLEAR")
+    a = update(blank, 1, "SET A1 2")
+    b = update(a, 1, "SET A2 8")
+    sum = update(b, 1, "SET B1 =SUM(A1:A2)")
+    ready = update(sum, 1, "SET B2 =COUNT(A1:A2)")
+    removed = update(ready, 1, "UNSET a1")
+    replay = update(removed, 1, "{\"cmd\":\"UNSET\",\"cell\":\"A1\"}")
+    trimmed = update(replay, 1, "{\"cmd\":\"UNSET\",\"cell\":\"B2\"}")
+    invalid = update(trimmed, 1, "UNSET Z100")
+    resumed = restore(snapshot(trimmed))
+    val_to_str(lookup_val(ready.cells, "B1")) == "10"
+    and val_to_str(lookup_val(ready.cells, "B2")) == "2"
+    and stdio_view(removed) == "UNSET_OK A1"
+    and !List.any(removed.cells, |c| c.id == "A1")
+    and val_to_str(lookup_val(removed.cells, "B1")) == "8"
+    and val_to_str(lookup_val(removed.cells, "B2")) == "1"
+    and replay.cells == removed.cells and replay.eval_order == removed.eval_order
+    and !List.any(trimmed.cells, |c| c.id == "B2")
+    and invalid.last_reply == "ERR: invalid_cell" and invalid.cells == trimmed.cells
+    and records(resumed) == records(trimmed)
 }

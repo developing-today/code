@@ -444,6 +444,11 @@ var exitReportGrace = 10 * time.Second
 // racing a live attach against child exit.
 var onFinishGraceStart func(gen int)
 
+// onRestartBeforeAttach, when non-nil, is invoked by a restart handshake
+// after the child is replaced and before the requester attaches. Tests use
+// it to widen the window in which the new child can exit first (#18294).
+var onRestartBeforeAttach func()
+
 // RunSupervisor runs the supervisor in the current process: it spawns
 // the child with NewStdio's process semantics, serves one attached
 // daemon at a time on the socket, and returns when the child has exited
@@ -771,6 +776,9 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 			_ = conn.Close()
 			return
 		}
+		if onRestartBeforeAttach != nil {
+			onRestartBeforeAttach()
+		}
 		// Fall through: the requester attaches to the new child.
 	default:
 		_ = writeReply(conn, supervisorReply{Error: "unknown supervisor action " + hs.Action})
@@ -947,6 +955,15 @@ func (s *supervisor) restartChild() error {
 	s.exited = false
 	s.exitErr = nil
 	s.reported = false
+	// The new child has not been attached yet: the restart requester
+	// attaches right after this returns. Left true from the previous
+	// generation's daemon, attachedEver let a child that exits at once
+	// (a server that refuses to start) finish the supervisor before
+	// that attach landed, so the restart was refused with "supervisor
+	// closing" instead of getting the child's exit report and stderr
+	// (#18294). Cleared, the new generation's finisher gives the
+	// requester the same first-attach grace a fresh spawn gets.
+	s.attachedEver = false
 	s.pumpDone = make(chan struct{})
 	s.waitDone = make(chan struct{})
 	pumpDone, waitDone := s.pumpDone, s.waitDone
@@ -1316,15 +1333,16 @@ func newSupervised(opts SupervisedOptions, spawn spawnFunc) (*SupervisedTranspor
 		opts.StateDir = StateDir()
 	}
 	if opts.SpawnTimeout <= 0 {
-		// 20s, not 5s: the wait covers re-exec of this binary, the
+		// 30s, not 5s: the wait covers re-exec of this binary, the
 		// supervisor's own start, and its child spawn, all of which
 		// slow down under load (a full test suite, a busy daemon
-		// host). At 5s a healthy-but-slow supervisor lost the race
-		// and the caller reported "did not attach" for a server that
-		// was in fact coming up (#13481 item 5). The supervisor's
+		// host). A full race/shuffle run exceeded 20s before a healthy
+		// supervisor attached. At 5s, a healthy-but-slow supervisor
+		// lost the race and the caller reported "did not attach" for a
+		// server that was in fact coming up (#13481 item 5). The supervisor's
 		// own first-attach grace is 10s; the spawn wait must not be
 		// shorter than the grace the other side allows.
-		opts.SpawnTimeout = 20 * time.Second
+		opts.SpawnTimeout = 30 * time.Second
 	}
 	sock := SupervisorSocketPathForInstance(opts.StateDir, opts.Name, opts.Instance)
 

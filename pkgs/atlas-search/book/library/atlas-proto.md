@@ -23,7 +23,7 @@ Every default in the query-parameter contract lives in one file, `crates/atlas-p
   "fts_multiplier": 1.0,
   "vector_multiplier": 1.0,
   "jaccard_depth": 0,
-  "jaccard_threshold": 0.0,
+  "jaccard_threshold": 0.6,
   "rrf_k": 10,
   "planner_enabled": false,
   "spell_enabled": false,
@@ -31,13 +31,14 @@ Every default in the query-parameter contract lives in one file, `crates/atlas-p
   "variant": "raw",
   "raw": false,
   "no_cache": false,
+  "realtime": false,
   "wait": false,
   "hydrate": 0,
   "raw_mode": "off"
 }
 ```
 
-Its role is to be the single source the defaults are derived from — the CLI's own defaults come from this file, not from a second table in the CLI's source. A missing or invalid default in the file panics at first use rather than falling back to a guessed value: a contract whose defaults are silently invented is worse than a crash. Field meanings, in brief: `k` is the final result count; `pool` is the per-branch candidate count; `expand` is neighbouring chunks included around a hit; `shard_top_k` / `global_top_k` bound the shard fan-out; `fts_weight` / `vector_weight` and `rrf_k` parameterize reciprocal rank fusion (the score-combining method for the full-text and vector branches); `jaccard_depth` / `jaccard_threshold` control an optional token-overlap rescore (off at depth 0); `hydrate` is top-N hydration to full content from the content store, distinct from `expand`; `raw_mode` selects pre-fusion output shapes. `wait: false` is the _wire_ default — the one-shot CLI implies waiting and sets it unless told otherwise.
+Its role is to be the single source the defaults are derived from — the CLI's own defaults come from this file, not from a second table in the CLI's source. A missing or invalid default in the file panics at first use rather than falling back to a guessed value: a contract whose defaults are silently invented is worse than a crash. Field meanings, in brief: `k` is the final result count; `pool` is the per-branch candidate count; `expand` is neighbouring chunks included around a hit; `shard_top_k` / `global_top_k` bound the shard fan-out, and on a single-store backend (a fan-out of one shard) they bound that store's vector pool the same way — the FTS pool is governed by `pool` alone on every backend; `fts_weight` / `vector_weight` and `rrf_k` parameterize reciprocal rank fusion (the score-combining method for the full-text and vector branches); `jaccard_depth` / `jaccard_threshold` control an optional token-overlap rescore (off at depth 0); `hydrate` is top-N hydration to full content from the content store, distinct from `expand`; `raw_mode` selects pre-fusion output shapes. `wait: false` is the _wire_ default — the one-shot CLI implies waiting and sets it unless told otherwise.
 
 ## The shared value types
 
@@ -55,9 +56,9 @@ These types are wire duplicates of atlas-core's own `Sensitivity`, `SearchMode`,
 
 ## `SearchParametersV1` and `SearchRequest`
 
-`SearchParametersV1` is flattened onto the wire — serialized inline into the request object, not nested — so each JSON name matches its CLI spelling exactly. Its fields are the contract file's fields: `parameters_version` (1), `shard_top_k` (100), `global_top_k` (100), `fts_weight` (1.0), `vector_weight` (1.0), `jaccard_depth` (0), `jaccard_threshold` (0.0), `rrf_k` (10), `planner_enabled` (false), `spell_enabled` (false), `query_class_hint` (null), `variant` (`raw`), `raw` (false), `no_cache` (false — bypass cache reads; the fresh result still lands in the cache), `wait` (false), `hydrate` (0), and `raw_mode` (`off`).
+`SearchParametersV1` is flattened onto the wire — serialized inline into the request object, not nested — so each JSON name matches its CLI spelling exactly. Its fields are the contract file's fields: `parameters_version` (1), `shard_top_k` (100), `global_top_k` (100), `fts_weight` (1.0), `vector_weight` (1.0), `jaccard_depth` (0), `jaccard_threshold` (0.6), `rrf_k` (10), `planner_enabled` (false), `spell_enabled` (false), `query_class_hint` (null), `variant` (`raw`), `raw` (false), `no_cache` (false — bypass cache reads; the fresh result still lands in the cache), `realtime` (false — serve only a fresh cached entry; a stale entry is never served, the request runs and refreshes it, #18628), `wait` (false), `hydrate` (0), and `raw_mode` (`off`).
 
-`validate(expand)` is part of the contract, and a conforming client runs the same checks before sending: `parameters_version` must be 1; `shard_top_k` and `global_top_k` in 1..=400; `rrf_k` in 1..=10000; both weights finite and at least 0, with at least one positive; `jaccard_threshold` finite in [0, 1]; `hydrate` at most 1000; `raw` combined with a non-zero `expand` is an error. Three settings are validation errors rather than quiet no-ops: `planner_enabled` or `spell_enabled` set (`planner/spell stages are not implemented yet`), any `query_class_hint` (`not implemented yet`), and a `variant` other than `raw` (`rewritten/both query variants are not implemented yet`).
+`validate(expand)` is part of the contract, and a conforming client runs the same checks before sending: `parameters_version` must be 1; `shard_top_k` and `global_top_k` in 1..=400; `jaccard_depth` at most 4000; `rrf_k` in 1..=10000; both weights finite and at least 0, with at least one positive; `jaccard_threshold` finite in [0, 1]; `hydrate` at most 1000; `raw` combined with a non-zero `expand` is an error. Three settings are validation errors rather than quiet no-ops: `planner_enabled` or `spell_enabled` set (`planner/spell stages are not implemented yet`), any `query_class_hint` (`not implemented yet`), and a `variant` other than `raw` (`rewritten/both query variants are not implemented yet`).
 
 `SearchRequest` is the request envelope for a search:
 
@@ -110,7 +111,7 @@ A toy submission and its created response, in shape only:
 ```
 
 ```json
-{ "job_id": "toy-job-0001", "job_token": "&lt;per-job token&gt;", "status": "queued", "effective_ceiling": "personal", "queue_depth": 0, "queue_position": 0, "submitted_at_ms": 0, "expires_at_ms": 0 }
+{ "job_id": "toy-job-0001", "job_token": "&lt;per-job token&gt;", "status": "queued", "effective_ceiling": "internal", "queue_depth": 0, "queue_position": 0, "submitted_at_ms": 0, "expires_at_ms": 0 }
 ```
 
 ## Versioning posture

@@ -9,6 +9,7 @@ import {
   worldSnapshotStoreKey,
   type StoredWorldSnapshot,
 } from "./world-snapshot-store";
+import { clickWorldJoin } from "./world-test-connect";
 
 /**
  * #10927 (shells v1 slice 1) behavioral tests: the browser shell's
@@ -173,9 +174,9 @@ describe("world page offline read model (#10927)", () => {
     document.body.innerHTML = "";
   });
 
-  it("persists the snapshot store as frames arrive", () => {
+  it("persists the snapshot store as frames arrive", async () => {
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    q<HTMLButtonElement>("[data-world-join]").click();
+    await clickWorldJoin(root);
     expect(FakeSocket.all).toHaveLength(1);
     const socket = FakeSocket.all[0];
     socket.open();
@@ -235,7 +236,7 @@ describe("world page offline read model (#10927)", () => {
     // The persisted sequence has no durable journal identity. Reconnect
     // must ask for an authoritative snapshot rather than replay from it.
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    q<HTMLButtonElement>("[data-world-join]").click();
+    await clickWorldJoin(root);
     expect(FakeSocket.all).toHaveLength(1);
     const socket = FakeSocket.all[0];
     socket.open();
@@ -280,6 +281,9 @@ describe("world page offline read model (#10927)", () => {
 
     serviceWorker.notify({ type: "client.notify", head: 5, content: "must not be trusted or rendered" });
     await vi.waitFor(() => expect(FakeSocket.all.length).toBeGreaterThan(1));
+    // The resync reuses this live session's one-time choice rather than
+    // asking again: the notice stays hidden.
+    expect(q("[data-world-connect-notice]").hidden).toBe(true);
     const resumed = FakeSocket.all.at(-1) as FakeSocket;
     resumed.open();
     expect(resumed.sent("join")[0]).toMatchObject({ after: null });

@@ -408,10 +408,10 @@ pub(super) const HOSTED_QUEUE_TOKEN_SECRET: &str = "fleet.hosted-queue-token";
 
 /// The verbs the hosted door serves: a mirror of QUEUE_VERBS in
 /// pkgs/fleet/hosted-worker/src/queue.ts. Anything else the native
-/// broker serves (the /claim-flow composite, the sweep and
-/// merge-intent stacks) has no hosted counterpart and is refused
-/// here by name rather than sent to a door 404.
-pub(super) const HOSTED_QUEUE_VERBS: [&str; 53] = [
+/// broker serves (the /claim-flow composite, the sweep) has no
+/// hosted counterpart and is refused here by name rather than
+/// sent to a door 404.
+pub(super) const HOSTED_QUEUE_VERBS: [&str; 59] = [
     "validate",
     "enqueue",
     "claim",
@@ -471,11 +471,15 @@ pub(super) const HOSTED_QUEUE_VERBS: [&str; 53] = [
     "manual-only-update",
     // #18274: reprioritize + quarantine-recheck + time-recheck;
     // the door serves the native update/recheck verbs (slice of
-    // #18230's family). resume-update and resolution-backfill
-    // stay native-only pending their store column extensions.
+    // #18230's family).
     "reprioritize",
     "quarantine-recheck",
     "time-recheck",
+    // #18274: resume-update + resolution-backfill; the door
+    // serves the family's last two verbs over the store column
+    // extension (resume_session_id + the resolution columns).
+    "resume-update",
+    "resolution-backfill",
     // #18230: the actions-exec seat family; the door serves the
     // session verbs over its D1 session store (the engine port in
     // pkgs/fleet/hosted-worker/src/actions-exec.ts). The agent
@@ -490,6 +494,13 @@ pub(super) const HOSTED_QUEUE_VERBS: [&str; 53] = [
     "actions-exec-extend-request",
     "actions-exec-extend-decide",
     "actions-exec-close",
+    // #18276: the merge-intent stack family; the door serves all
+    // four verbs over the merge_intents rows its store models
+    // (slice of #18230).
+    "stack-record",
+    "stack-list",
+    "stack-transition",
+    "stack-restack",
 ];
 
 /// Hosted-door selection, pure over the two configured values so
@@ -543,6 +554,27 @@ pub(super) fn hosted_auth_value(token: &str) -> String {
 }
 
 pub(super) fn hosted_roundtrip(base: &str, path: &str, body: &Value) -> Result<Value, String> {
+    let (status, text) = hosted_exchange(base, path, body)?;
+    finish_hosted_response(status, &text, base)
+}
+
+/// The hosted door as the LAST leg (#17074): a plumbing refusal
+/// (401 or another >= 400) dies with exit 3, exactly as before
+/// #18230, because no leg remains to fall back to. A transport
+/// failure or an unparseable 200 stays an Err, as it always was.
+fn hosted_roundtrip_last_leg(base: &str, path: &str, body: &Value) -> Result<Value, String> {
+    let (status, text) = hosted_exchange(base, path, body)?;
+    finish_hosted_response(status, &text, base).map_err(|e| {
+        if status >= 400 {
+            die(3, &e);
+        }
+        e
+    })
+}
+
+/// One POST to the hosted door: the HTTP status and the body text.
+/// Refuses native-only verbs by name before any token is resolved.
+fn hosted_exchange(base: &str, path: &str, body: &Value) -> Result<(u64, String), String> {
     let verb = path.trim_start_matches('/');
     if !HOSTED_QUEUE_VERBS.contains(&verb) {
         return Err(format!(
@@ -573,7 +605,7 @@ pub(super) fn hosted_roundtrip(base: &str, path: &str, body: &Value) -> Result<V
         .body_mut()
         .read_to_string()
         .map_err(|e| format!("hosted queue door read failed: {e}"))?;
-    finish_hosted_response(status, &text, base)
+    Ok((status, text))
 }
 
 /// The hosted door answers every verb outcome at HTTP 200 with the
@@ -581,8 +613,10 @@ pub(super) fn hosted_roundtrip(base: &str, path: &str, body: &Value) -> Result<V
 /// a 200 is returned as-is — {ok:false} envelopes included; the
 /// caller branches on the envelope, not the transport status.
 /// Plumbing refusals keep the Worker's idiom: a 401 is a rejected
-/// token and other >= 400 statuses name their error — both die
-/// with exit 3, exactly as the direct legs treat them.
+/// token and other >= 400 statuses name their error. Both come
+/// back as Err (#18230), so a door-first caller can fall back to
+/// the native legs; the last-leg caller dies with exit 3 on them,
+/// exactly as the direct legs treat them.
 ///
 /// A served envelope gains one additive key, `hosted_door`, naming
 /// the door that answered (#17074 item 3 — the same additive-key
@@ -593,7 +627,7 @@ pub(super) fn hosted_roundtrip(base: &str, path: &str, body: &Value) -> Result<V
 pub(super) fn finish_hosted_response(status: u64, text: &str, base: &str) -> Result<Value, String> {
     let parsed: Result<Value, _> = serde_json::from_str(text);
     if status == 401 {
-        die(3, "hosted queue door rejected the service token (HTTP 401)");
+        return Err("hosted queue door rejected the service token (HTTP 401)".to_string());
     }
     if status >= 400 {
         let msg = parsed
@@ -603,10 +637,9 @@ pub(super) fn finish_hosted_response(status: u64, text: &str, base: &str) -> Res
             .and_then(|e| e.as_str())
             .unwrap_or("hosted queue door error")
             .to_string();
-        die(
-            3,
-            &format!("hosted queue door at {base} answered HTTP {status}: {msg}"),
-        );
+        return Err(format!(
+            "hosted queue door at {base} answered HTTP {status}: {msg}"
+        ));
     }
     let mut parsed = parsed.map_err(|e| {
         format!("hosted queue door answered HTTP {status} with invalid JSON body: {e}")
@@ -666,7 +699,7 @@ pub(super) fn broker_roundtrip(path: &str, body: &Value) -> Result<Value, String
             // #17074: with a direct route (or a native-only verb)
             // the hosted door remains the last leg — consulted
             // only when the native routes did not answer.
-            Some(base) => hosted_roundtrip(&base, path, body),
+            Some(base) => hosted_roundtrip_last_leg(&base, path, body),
             None => Err(e),
         },
     }

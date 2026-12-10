@@ -53,7 +53,7 @@
       "workflow": "message-bridge-deploy.yml",
       "address": "https://bridge.security.cab",
       "next": "Build and test on main; stage the candidate at 0% with the current version at 100%; require /version to match the merge SHA and /healthz to match the candidate and token fingerprint; then promote and record the deployed commit. Roll back from Actions by version id.",
-      "lastDeployedCommit": "d07a5137857ff3acd90f51af3ea355b59d9ca960"
+      "lastDeployedCommit": "9822477844c1af5284a992674aaa46ef0b922e0e"
     },
     {
       "name": "decision-events",
@@ -75,11 +75,11 @@
       "path": "pm-stack/notify-relay",
       "does": "The edge half of the pm-stack dead-man's switch: sends one Web Push when the laptop aggregator goes silent, and one when it recovers. Since 2026-12-01 also the hosted producer door (POST /notify, #14950): any fleet producer raises a needs-user event and the Durable Object delivers it to the mirrored subscription set; undeliverable events wait in a pending buffer and flush on later contacts.",
       "state": "in service",
-      "deploy": "by hand",
-      "workflow": null,
+      "deploy": "actions",
+      "workflow": "pm-notify-deploy.yml",
       "address": "https://pm-notify.developing-today.workers.dev",
-      "next": "Redeployed 2026-12-01 (CF-10, #14950) by hand with the POST /notify producer door (PR #18234), version 7b0f3c26; secrets from Bitwarden by name. Aggregator heartbeat/mirror wiring is live (GET /status up, snapshotSeq advancing). Remaining: a real push subscription (0 registered at 2026-12-01 \u2014 a device-side act) and the real-device dead-man's-switch drill once one exists (#14950).",
-      "lastDeployedCommit": "5b2f712f28f14a39ab01bedb63a7e41358d0358f"
+      "next": "Actions deploy uses staged versions; /version must match the merge SHA and /status must be healthy before recording. Heartbeat/mirror are live (GET /status, snapshotSeq advancing). Still needs a real push subscription and the dead-man's-switch drill (#14950).",
+      "lastDeployedCommit": "71c4076064f46dd67dddb3ab37b080e4cb533788"
     },
     {
       "name": "mcpx",
@@ -89,10 +89,10 @@
       "does": "The OAuth-fronted MCP door at mcpx.security.cab that proxies to the mcpx bridge on the laptop.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "mcpx-worker-publish.yml",
+      "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
-      "next": "Publishes a version from Actions; promotion to live is its own workflow.",
-      "lastDeployedCommit": null
+      "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
+      "lastDeployedCommit": "66d2ffc3497d8960c3b04643fac38cb6064e3236"
     },
     {
       "name": "github-ci",
@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "6b5961cde6360896a27e0640daddd9824b70b75e"
+      "lastDeployedCommit": "66d2ffc3497d8960c3b04643fac38cb6064e3236"
     },
     {
       "name": "voice-line",
@@ -141,10 +141,10 @@
       "does": "The fleet's own relay for remote desktop commands, in place of the vendor's metered one.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "desktop-commander-worker-publish.yml",
-      "address": "https://desktop-commander.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": null
+      "workflow": "desktop-commander-auto-release.yml",
+      "address": "https://commander.security.cab",
+      "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
+      "lastDeployedCommit": "66d2ffc3497d8960c3b04643fac38cb6064e3236"
     },
     {
       "name": "fleet-hosted",
@@ -157,7 +157,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "473ade596a8f157ee70c0dfcef1b17913d5da9c3"
+      "lastDeployedCommit": "21344ab2f48b59087b92ac507b335f8ee4f78d1d"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -179,11 +179,11 @@
       "path": "pkgs/atlas-search/worker",
       "does": "The search surface across the Atlas databases, with each query kept in a Durable Object.",
       "state": "in service",
-      "deploy": "by hand",
-      "workflow": null,
+      "deploy": "actions",
+      "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
-      "next": "Stays deployed by hand on purpose: the Atlas project is a named exception to the Cloudflare-first move (issue 14866), so its deploys belong to the Atlas programme, not the shared versions release.",
-      "lastDeployedCommit": null
+      "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
+      "lastDeployedCommit": "7b236483c914e6035f6d58ff3aa749b7f924d9fa"
     },
     {
       "name": "d1-gateway",
@@ -196,7 +196,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "3d11c90dce297353e55cf7b151dfc7372d09237a"
+      "lastDeployedCommit": "a404ef5e0684ad592ae0ff049663099296595ee2"
     },
     {
       "name": "cold-store-rehydrator",
@@ -209,7 +209,7 @@
       "workflow": "cold-store-rehydrator-deploy.yml",
       "address": "https://cold-store-rehydrator.developing-today.workers.dev",
       "next": "Main pushes under pkgs/cold-store-reaper/worker/ run tests and bundle build, then use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains in the shared workflow.",
-      "lastDeployedCommit": "9fad988713bd94f41595d15d02823fd07c53946a"
+      "lastDeployedCommit": "71c4076064f46dd67dddb3ab37b080e4cb533788"
     },
     {
       "name": "developing-today-backup",
@@ -219,10 +219,10 @@
       "does": "The webhook half of the GitHub mirrors: tells the mirrors what changed so they stay fresh.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "github-backup-worker-release.yml",
+      "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": null
+      "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
+      "lastDeployedCommit": "ac887a3bc80267006228074c5f5d75be6e2bc027"
     },
     {
       "name": "fleet-git-rehost",
@@ -232,10 +232,10 @@
       "does": "Serves read-only git clones of the four fleet repos from the backup copy in R2, so the code can still be cloned when GitHub and the backup laptop are both down.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "fleet-git-rehost-deploy.yml",
       "address": "https://git.security.cab",
-      "next": "Deployed by hand with its deploy.sh; the backup laptop's publisher refreshes what it serves (#8584).",
-      "lastDeployedCommit": "df6651ee1a2f6dc4468f945872705af8e4dc9d65"
+      "next": "Main pushes under infra/github-backup/rehost/worker/ use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. The separate backup publisher continues to refresh R2 packs. Roll back via the shared workflow_dispatch.",
+      "lastDeployedCommit": "8d11ff6fd10d531fde659cb5d22cf3f27aace227"
     },
     {
       "name": "pkarr",
@@ -245,10 +245,10 @@
       "does": "Publishes and resolves signed pkarr records over HTTP and DNS-over-HTTPS for the id system.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "pkarr-worker-deploy.yml",
+      "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
-      "next": "Already deployed from Actions, in two confirmed steps (upload, then promote), so a run that succeeded is not always a deploy. Listed here with its last run.",
-      "lastDeployedCommit": null
+      "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
+      "lastDeployedCommit": "66d2ffc3497d8960c3b04643fac38cb6064e3236"
     },
     {
       "name": "id-hosted-worker",
@@ -294,10 +294,10 @@
       "does": "One Worker that exercises the whole paid Workers surface at personal scale, inside the plan's included amounts.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "cf-worker-versions-release.yml",
+      "workflow": "lab-ops-hub-deploy.yml",
       "address": "https://lab-ops-hub.developing-today.workers.dev",
-      "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy. Its container images are already built by Actions.",
-      "lastDeployedCommit": "df6651ee1a2f6dc4468f945872705af8e4dc9d65"
+      "next": "Worker source changes deploy through the U6 staged version gate. Container image inputs stay on the separate image publication and rollout path until that gate is verified for the image change.",
+      "lastDeployedCommit": "66d2ffc3497d8960c3b04643fac38cb6064e3236"
     },
     {
       "name": "cf-container-hello",
@@ -310,7 +310,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
-      "lastDeployedCommit": "df6651ee1a2f6dc4468f945872705af8e4dc9d65"
+      "lastDeployedCommit": "306408f8e367764ea1897babcc5b60dade08d132"
     }
   ]
 }

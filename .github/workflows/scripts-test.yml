@@ -26,8 +26,8 @@ jobs:
       matrix:
         python-version: ["3.12", "3.14"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Run update-nixpkgs-inputs contract tests (#603)
@@ -48,8 +48,14 @@ jobs:
         run: |
           test -f scripts/tests/test_record_worker_deploy.py
           python3 -m unittest discover -s scripts/tests -p 'test_record_worker_deploy.py' -v
+      - name: Run op-bws-reconcile coordination tests (#17142)
+        run: |
+          test -f scripts/fleet/op-bws-reconcile/test_op_bws_reconcile.py
+          python3 -m unittest discover -s scripts/fleet/op-bws-reconcile -p 'test_op_bws_reconcile.py' -v
       - name: Run worker preflight contract tests (#4862)
         run: python3 -m unittest discover -s scripts/tests -p 'test_worker_preflight.py' -v
+      - name: Run scheduled issue epic-lineage contract tests (#20345)
+        run: bash .github/scripts/test-attach-scheduled-issues-to-epic.sh
       - name: Run Dependabot npm target regression tests (#14164)
         run: python3 -m unittest discover -s scripts/tests -p 'test_dependabot_npm_targets.py' -v
       - name: Run orchestration-pass retirement record contract tests (#2136)
@@ -62,6 +68,10 @@ jobs:
         run: |
           test -f .github/scripts/main-broken-budget.test.sh
           bash .github/scripts/main-broken-budget.test.sh
+      - name: Run release-gate self-test (#20530)
+        run: |
+          test -f .github/scripts/release-gate.sh
+          bash .github/scripts/release-gate.sh --self-test
       - name: Run main-broken find-existing contract tests (#17756)
         run: |
           test -f .github/scripts/main-broken-find-existing.test.sh
@@ -98,6 +108,10 @@ jobs:
         run: |
           test -f nixos/home/turso_mesh_verify_snapshots_test.py
           python3 -m unittest discover -s nixos/home -p 'turso_mesh_verify_snapshots_test.py' -v
+      - name: Run turso mesh R2 to Drive replication tests (#13457 slice 3)
+        run: |
+          test -f nixos/home/turso_mesh_replicate_drive_test.py
+          python3 -m unittest discover -s nixos/home -p 'turso_mesh_replicate_drive_test.py' -v
       - name: Run fleet-paperwork pacing regression tests (#5942)
         run: python3 -m unittest discover -s infra/fleet-paperwork/tests -p test_fleet_paperwork.py -v
       - name: Run 15340 gap-evidence anchor tests (#17905)
@@ -360,8 +374,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
       - name: Run mcpx embed-selector regression tests (#6866)

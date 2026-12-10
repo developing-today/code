@@ -6,7 +6,7 @@ Ingest is how text becomes part of the searchable corpus. This chapter separates
 
 ## The reality first: a manual, script-driven pipeline
 
-The production corpus was built, and is still extended, by scripts that live outside this repository, in the private hatch-personal tree — principally `atlas-ingest.py` and its companions in `workspace/turso-atlas/scripts/`. The pipeline those scripts drive has five steps:
+The production corpus was built by scripts that originally lived outside this repository, in the private hatch-personal tree — principally `atlas-ingest.py` and its companions in `workspace/turso-atlas/scripts/`. Those outside copies are now retired (see the migration status below); their functions live in this repository. The pipeline those scripts drove has five steps:
 
 1. **Collect.** The ingest script runs on a machine and reads each AI client's on-disk conversation store, through per-client adapters and a per-machine locations file. Nothing is uploaded by this step.
 2. **Normalise.** Every conversation becomes the same shape in one local SQLite file: sessions, then messages, then chunks of roughly 3,500 characters, deduplicated by content hash, so re-runs add only what is new. That file is the durable asset; everything downstream is derived.
@@ -14,7 +14,7 @@ The production corpus was built, and is still extended, by scripts that live out
 4. **Publish.** A copy of the hot index — keyword index plus the current-best vectors — is pushed to the hosted Turso database as distribution. The full store stays on the laptop; the hosted copy never holds the only copy of anything.
 5. **Access.** Agents search through the surfaces in [The service and the Worker](service-and-worker.md), not by writing SQL against the corpus.
 
-The operational facts: ingestion is run by hand, or by an agent lane invoking the scripts. There is no ingest schedule; the only Atlas schedule on the laptop is the daily backup timer. The latest local census and the separate dated publish-source counts are recorded in [Backup, restore and the census](../operations/backup-and-census.md). The migration moving these scripts into this repository is issue #5670, still open: the Python search reference and evaluation tooling have landed in-repo; the ingest-side scripts have not. Anything describing Atlas ingest as a running service is describing the design in [Design: automatic ingest of all sources](../design/automatic-ingest.md), not today's system.
+The operational facts: ingestion is run by hand, or by an agent lane invoking the scripts. There is no ingest schedule; the only Atlas schedule on the laptop is the daily backup timer. The latest local census and the separate dated publish-source counts are recorded in [Backup, restore and the census](../operations/backup-and-census.md). The migration that moved these scripts into this repository is issue #5670: the Python search reference and evaluation tooling are vendored in-repo, `embed_pass3.py` and `embed_onnx.py` are covered by the aggregator's embedding stages, and `atlas-ingest.py`'s conversation-export adapters landed as the in-repo staging adapters — #14128 closed 2026-11-29 with that coverage table, and its one adapter gap, #14162, is also closed — while the outside copies carry RETIRED headers. #5670 itself stays open only for its remaining §8 rows: the `atlas-backup` nightly-cycle verification (#14129), the golden-311 parity run (#14131), and the historical archive (#14132). Anything describing Atlas ingest as a running service is describing the design in [Design: automatic ingest of all sources](../design/automatic-ingest.md), not today's system.
 
 ## Staging: one small database per unit of work
 
@@ -92,7 +92,7 @@ Stated once, plainly:
 - The aggregator exists as a promotion step an operator invokes per unit. The aggregator as a standing service polling closing units unattended is not built; it was deliberately out of scope for the staging foundation.
 - The session-close extraction hook — the trigger that would stage a session's content automatically when it ends — is not built.
 - The recurring sweep is not scheduled, and continuous ingestion of all sources (#9097) has unmet acceptance.
-- The production ingest scripts still live in hatch-personal; #5670, their migration, is open.
+- The production ingest scripts' canonical homes are in this repository (#14128, closed 2026-11-29); the hatch-personal copies are retired in place. #5670 remains open only for #14129, #14131, and #14132.
 - The only automatic Atlas job on the laptop remains the daily backup.
 
 The designed pipeline — source hooks and reconciliation crawls feeding detection, staging, classification, the five-stage gate, and per-batch attestation, with classification always before promotion and never after — is the programme recorded in [Design: automatic ingest of all sources](../design/automatic-ingest.md). What ships today is the manual pipeline at the top of this chapter, plus the staging, classification, and promotion machinery in the middle of it, waiting on the automation that connects them.

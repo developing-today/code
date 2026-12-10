@@ -54,10 +54,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -66,6 +68,7 @@ from drain_events import (  # noqa: E402
     FixtureStore,
     QuotaError,
     RecordingEnqueuer,
+    StoreError,
     dedupe_key_for,
     drain_kind,
     due_kinds,
@@ -75,10 +78,172 @@ from drain_events import (  # noqa: E402
     packet_for,
     quota_lines,
     run_drain,
+    TursoStore,
 )
 
 NOW = "2026-11-30T00:00:00Z"
 REPO = "developing-today/code"
+
+
+class TestTursoTransport(unittest.TestCase):
+    def test_pipeline_uses_curl_config_stdin_for_gateway_read(self):
+        # Oracle: live store reads use the same curl transport as the
+        # installed detector, keep the bearer value off argv/disk, and
+        # decode the libSQL pipeline response without Python urllib.
+        token = "fixture-token-not-real"
+        response = {
+            "results": [
+                {
+                    "type": "ok",
+                    "response": {
+                        "type": "execute",
+                        "result": {
+                            "cols": [{"name": "one"}],
+                            "rows": [[{"type": "integer", "value": "1"}]],
+                        },
+                    },
+                },
+                {"type": "ok", "response": {"type": "close"}},
+            ]
+        }
+        curl_result = subprocess.CompletedProcess(
+            args=["curl"],
+            returncode=0,
+            stdout=json.dumps(response).encode(),
+            stderr=b"",
+        )
+        urllib_response = MagicMock()
+        urllib_response.__enter__.return_value.read.return_value = json.dumps(
+            response
+        ).encode()
+        request = [
+            {
+                "sql": "SELECT * FROM events WHERE repo = ? AND id > ?",
+                "args": [
+                    {"type": "text", "value": "developing-today/code"},
+                    {"type": "integer", "value": "7"},
+                ],
+            }
+        ]
+        with (
+            patch("urllib.request.urlopen", return_value=urllib_response) as urlopen,
+            patch("subprocess.run", return_value=curl_result) as run,
+        ):
+            results = TursoStore(
+                "https://d1-gateway.example/db/fleet-queue", token
+            )._pipeline(request)
+
+        self.assertEqual(results, response["results"])
+        urlopen.assert_not_called()
+        run.assert_called_once()
+        argv = run.call_args.args[0]
+        self.assertEqual(argv, ["curl", "--disable", "--globoff", "--config", "-"])
+        self.assertNotIn(token, " ".join(argv))
+        config = run.call_args.kwargs["input"].decode("utf-8")
+        self.assertIn(f'header = "Authorization: Bearer {token}"', config)
+        fields = {}
+        for line in config.splitlines():
+            if " = " in line:
+                key, value = line.split(" = ", 1)
+                fields[key] = json.loads(value)
+        self.assertEqual(
+            fields["url"], "https://d1-gateway.example/db/fleet-queue/v2/pipeline"
+        )
+        self.assertEqual(fields["request"], "POST")
+        body = json.loads(fields["data"])
+        self.assertEqual(
+            body["requests"],
+            [{"type": "execute", "stmt": request[0]}, {"type": "close"}],
+        )
+
+    def test_unsafe_url_or_token_is_rejected_before_curl(self):
+        # Oracle: config delimiters and controls are refused before spawning
+        # curl, so untrusted values cannot add headers or requests.
+        with patch("subprocess.run") as run:
+            with self.assertRaises(StoreError):
+                TursoStore('https://gateway.example/"--data=@/tmp/pwn', "token")
+            with self.assertRaises(StoreError):
+                TursoStore(
+                    "https://gateway.example/db/fleet-queue", "token\nheader = bad"
+                )
+        run.assert_not_called()
+
+    def test_curl_failure_and_invalid_utf8_are_sanitized(self):
+        # Oracle: curl and decoding failures become bounded StoreErrors and
+        # never echo response diagnostics that could include credential data.
+        failed = subprocess.CompletedProcess(
+            args=["curl"], returncode=22, stdout=b"", stderr=b"credential-echo"
+        )
+        with patch("subprocess.run", return_value=failed):
+            with self.assertRaises(StoreError) as error:
+                TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
+                    [{"sql": "SELECT 1"}]
+                )
+        self.assertNotIn("credential-echo", str(error.exception))
+
+        invalid = subprocess.CompletedProcess(
+            args=["curl"], returncode=0, stdout=b"\xff", stderr=b""
+        )
+        with patch("subprocess.run", return_value=invalid):
+            with self.assertRaises(StoreError):
+                TursoStore("https://gateway.example/db/fleet-queue", "token")._pipeline(
+                    [{"sql": "SELECT 1"}]
+                )
+
+    def test_missing_execute_or_close_result_is_rejected(self):
+        # Oracle: a write is not reported complete unless each submitted
+        # statement has an execute result and the final close is confirmed.
+        for response in (
+            {"results": []},
+            {
+                "results": [
+                    {"type": "ok", "response": {"type": "execute", "result": {}}},
+                    {"type": "ok", "response": {"type": "close"}},
+                ]
+            },
+            {
+                "results": [
+                    {
+                        "type": "ok",
+                        "response": {
+                            "type": "execute",
+                            "result": {"cols": [], "rows": []},
+                        },
+                    }
+                ]
+            },
+        ):
+            completed = subprocess.CompletedProcess(
+                args=["curl"],
+                returncode=0,
+                stdout=json.dumps(response).encode(),
+                stderr=b"",
+            )
+            with patch("subprocess.run", return_value=completed):
+                with self.assertRaises(StoreError):
+                    TursoStore(
+                        "https://gateway.example/db/fleet-queue", "token"
+                    )._pipeline(
+                        [{"sql": "UPDATE agent_watermarks SET value = '1'", "args": []}]
+                    )
+
+    def test_server_error_records_are_bounded_and_sanitized(self):
+        # Oracle: even a malformed error envelope or a server diagnostic
+        # containing credential-like text becomes a safe StoreError.
+        for error in ("credential-echo", {"message": "credential-echo"}):
+            response = {"results": [{"type": "error", "error": error}]}
+            completed = subprocess.CompletedProcess(
+                args=["curl"],
+                returncode=0,
+                stdout=json.dumps(response).encode(),
+                stderr=b"",
+            )
+            with patch("subprocess.run", return_value=completed):
+                with self.assertRaises(StoreError) as caught:
+                    TursoStore(
+                        "https://gateway.example/db/fleet-queue", "token"
+                    )._pipeline([{"sql": "SELECT 1"}])
+            self.assertNotIn("credential-echo", str(caught.exception))
 
 
 def issue_event(event_id: int, number: int) -> dict:

@@ -49,6 +49,16 @@ pub enum Key {
     Paste(String),
     /// The terminal was resized to this many columns and rows.
     Resize(u16, u16),
+    /// Up arrow key.
+    Up,
+    /// Down arrow key.
+    Down,
+    /// Left arrow key.
+    Left,
+    /// Right arrow key.
+    Right,
+    /// Ctrl-G: escape from focused child pane input back to shell navigation.
+    CtrlG,
 }
 
 /// What the shell should do after a key.
@@ -126,7 +136,7 @@ impl Keys {
         }
         match self.prompt.focus {
             Focus::Chat => self.chat_key(key),
-            Focus::Document => Self::document_key(key),
+            Focus::Document => Self::document_key(&key),
             Focus::Selector => Ok(Action::Redraw),
         }
     }
@@ -155,12 +165,16 @@ impl Keys {
         Ok(Action::Redraw)
     }
 
-    fn document_key(key: Key) -> Result<Action, FrameError> {
+    fn document_key(key: &Key) -> Result<Action, FrameError> {
         let mut buf = [0_u8; 4];
-        let bytes: &[u8] = match &key {
+        let bytes: &[u8] = match key {
             Key::Char(c) => c.encode_utf8(&mut buf).as_bytes(),
             Key::Enter => b"\r",
             Key::Backspace => b"\x7f",
+            Key::Up => b"\x1b[A",
+            Key::Down => b"\x1b[B",
+            Key::Left => b"\x1b[D",
+            Key::Right => b"\x1b[C",
             Key::Paste(text) => return frames::paste(text, None).map(Action::Send),
             _ => return Ok(Action::Redraw),
         };

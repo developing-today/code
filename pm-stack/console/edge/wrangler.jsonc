@@ -19,8 +19,11 @@
   "observability": { "enabled": true },
   "vars": {
     "PUBLIC_HOST": "pm.security.cab",
+    // CF-5a: the read pages use DECISION_EVENTS_SECRET server-side only.
+    "DECISION_PAGES": "on",
     "LEDGER_PAGES": "on",
     "LEDGER_STORE": "d1",
+    "DNS_PAGES": "on",
     // The queue transport watch (#13503 slice 2): the broker's public
     // route, which the object probes itself on the scheduled tick.
     // The Access service token that may ask it is a pair of Worker
@@ -42,6 +45,9 @@
   // sends the owner's messages through it with the PM stack's own
   // bridge credential, and reads the agents list and the message log
   // from it, instead of waiting for a machine's fleet binary.
+  // Read-only decision activity comes from the authenticated D1 service;
+  // its shared credential is a Worker secret, never a variable or URL.
+  // The edge also checks PM service deployment version on schedule (#15793).
   "services": [
     { "binding": "BRIDGE", "service": "message-bridge" },
     // The platform's Workers the edge checks on its schedule (#15793):

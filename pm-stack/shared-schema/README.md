@@ -215,8 +215,164 @@ deliberate protection against an accidental data-loss rollback.
 Cutover and rollback are the aggregator's `PM_AGG_STORE_BACKEND` switch
 (`file` default → `turso`), documented in
 [the aggregator README](../aggregator/README.md#store-backend-turso-6815).
-Switching to `turso` makes the tables the write path; the local JSON
-stores are preserved as a rebuildable cache and remain the rollback target.
+For dashboard comments, first backfill the existing file before switching
+the backend:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-comments-to-turso.ts --comments /path/to/comments.json
+bun run scripts/backfill-comments-to-turso.ts --comments /path/to/comments.json --apply
+```
+
+The first command is read-only. Before `--apply`, stop the aggregator so the
+file-backed writer cannot add comments after the snapshot is read. Apply
+imports only missing IDs and verifies the remote readback; remote-only rows
+are preserved, while invalid files, duplicate IDs, or differing rows with
+the same ID stop before any write. The source file remains untouched as the
+rollback copy. Switch to `turso` and restart the aggregator after verification;
+there is no startup-time copy.
+
+For the append-only action history, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-actions-to-turso.ts --actions /path/to/actions.json
+bun run scripts/backfill-actions-to-turso.ts --actions /path/to/actions.json --apply
+```
+
+The default is read-only. Apply preserves remote-only rows, inserts only
+missing action IDs in creation order (for self-references), and verifies the
+entire source against a fresh database read. Conflicting IDs or duplicate
+source IDs stop the import; the source file is never modified. The current
+`agg_actions` contract does not store conversational `origin` metadata, so
+the importer rejects a file containing such a row before connecting to the
+database. If the aggregator is still writing this file backend, stop it for
+the apply so the import reads a stable snapshot.
+
+For the quota gatherer's latest-state cache, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-quota-current-to-turso.ts --quota-current /path/to/quota-current.json
+bun run scripts/backfill-quota-current-to-turso.ts --quota-current /path/to/quota-current.json --apply
+```
+
+The default is read-only. Apply preserves remote-only rows, inserts only
+missing (service, provider) entries and their windows (entries first, for
+the windows' foreign key), and verifies the entire source against a fresh
+database read. A differing row under an existing key is a conflict and
+stops the import before any write — the backfill never overwrites a row a
+live writer may have produced. The current `agg_quota_current_*` contract
+has no columns for the entry's read-model provenance fields (credential
+id/label, plan label, failure class, last-success and retention stamps)
+or its raw `usage` payload, so the importer rejects a file containing
+such an entry before connecting to the database. If the gatherer is
+still writing the file, stop it for the apply so the import reads a
+stable snapshot.
+
+For the coverage snapshot cache, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-coverage-to-turso.ts --coverage /path/to/coverage-snapshot.json
+bun run scripts/backfill-coverage-to-turso.ts --coverage /path/to/coverage-snapshot.json --apply
+```
+
+The default is read-only. Apply preserves remote-only rows, inserts only
+missing report slots and their per-repo census rows (reports first, for
+the repos' foreign key), and verifies the entire source against a fresh
+database read. A differing row under an existing slot or (slot, repo)
+key is a conflict and stops the import before any write — the backfill
+never overwrites a row a live writer may have produced. Counts are
+imported exactly as the collector emits them: a non-negative integer, or
+null when that count's query failed ("unavailable, not zero", #3992).
+If the coverage store is still writing the file, stop it for the apply
+so the import reads a stable snapshot.
+
+For the fleet-feed snapshots, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-feed-to-turso.ts --feed /path/to/fleet-feed.json
+bun run scripts/backfill-feed-to-turso.ts --feed /path/to/fleet-feed.json --apply
+```
+
+The default is read-only. A published snapshot is immutable — its
+`hash` is the sha256 of the file's exact bytes — so apply inserts the
+snapshot only when its `generated_at` key is absent, preserves
+remote-only snapshots, and verifies the source against a fresh
+database read. Different content under an existing `generated_at` is
+a conflict and stops the import before any write; the importer never
+overwrites a published snapshot. The document's sections ride in the
+`payload` exactly as the file carries them (they stay projections of
+their own stores, per migration `20261129_0007`). If the collector is
+still writing the file, stop it for the apply so the import reads a
+stable snapshot.
+
+For the session identity registry, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-identity-registry-to-turso.ts --registry /path/to/registry.json
+bun run scripts/backfill-identity-registry-to-turso.ts --registry /path/to/registry.json --apply
+```
+
+The default is read-only. Apply preserves remote-only sessions,
+inserts only missing `(source, id)` records, and verifies the entire
+source against a fresh database read. A differing row under an
+existing key is a conflict and stops the import before any write —
+registry records merge in place in the live store, so the backfill
+never overwrites a row a live merge may have advanced. A record
+without provenance imports with the load filter's effective value
+(`asserted-legacy`, the provenance migration's default). If the
+registry merge is still writing the file, stop it for the apply so
+the import reads a stable snapshot.
+
+For the alerts incident ledger, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-alerts-to-turso.ts --alerts /path/to/alerts-export.json
+bun run scripts/backfill-alerts-to-turso.ts --alerts /path/to/alerts-export.json --apply
+```
+
+The export is one JSON object — `incidents`, `incident_events` and
+`notification_sends` in the alerts store's own row shapes, ids
+preserved (the sends carry their live row id explicitly; the reader
+shape declares none). The default is read-only. Apply preserves
+remote-only rows, inserts only missing id-keyed rows — incidents
+before their events and sends, as the foreign keys require — and
+verifies the entire source against a fresh database read. A
+differing row under an existing id is a conflict and stops the
+import before any write; incidents mutate in place in the live
+store, so the backfill never overwrites a row a live update may
+have advanced. Send timestamps land resolved: `sent_at` is the
+row's explicit `sent_at` when present, else the live table's
+defaulted send-time column (`at`, the #14419 legacy shape), and
+`created_at` is the explicit value when present, else the resolved
+`sent_at` — a send with no timestamp at all is refused, never
+stamped with an invented one.
+
+For the saved dashboard views, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-views-to-turso.ts --views /path/to/views.json
+bun run scripts/backfill-views-to-turso.ts --views /path/to/views.json --apply
+```
+
+The file is the views store's own envelope — the literal `version: 1`
+and a `views` array of SavedView records. The default is read-only.
+Apply preserves remote-only rows, inserts only missing id-keyed
+rows, and verifies the entire source against a fresh database read.
+A differing row under an existing id is a conflict and stops the
+import before any write — views mutate in place in the live store
+(rename, set-default, delete), so the backfill never overwrites a
+row a live mutation may have advanced. The import refuses a file
+the table itself would refuse: duplicate ids, a duplicate
+per-owner name in trimmed case-insensitive form, or a second
+default view for one owner. If the aggregator is still writing the
+file, stop it for the apply so the import reads a stable snapshot.
 The migration test proves the paired PostgreSQL DDL and rollback on a
 disposable PostgreSQL 16 instance; it does not connect to any remote
 database.

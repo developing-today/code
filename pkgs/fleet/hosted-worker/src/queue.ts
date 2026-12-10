@@ -24,7 +24,7 @@
 // PR): the claim-flow composite (a client-side composite of
 // claim+lane+bind, all present here), the sweep and
 // quarantine-recheck background verbs (dep-recheck IS ported,
-// including wake's forced recheck), merge-intent stack verbs,
+// including wake's forced recheck),
 // the creation-outbox WRITE verbs (the read-only pair
 // outbox-list/outbox-metrics IS ported, #18257), signal-count,
 // coverage. The sweep's
@@ -39,6 +39,8 @@ import {
   iso,
   labelBandPriority,
   parseRfc3339Epoch,
+  PRIORITY_MAX,
+  PRIORITY_MIN,
   taskFromPacket,
   validateNotBeforeAt,
   validatePacket,
@@ -53,10 +55,27 @@ import {
   type OutboxRow,
   type LinkRow,
   type NoteRow,
+  type StackRow,
+  type LaneRow,
   type QueueDepProbe,
   type QueueStore,
   type TaskRow,
 } from "./queue-store.ts";
+import {
+  canTransition,
+  nextBaseBranch,
+  nextPosition,
+  parseIntentState,
+  planAppend,
+  planRestack,
+  replayPrefix,
+  validateAppend,
+  validateAppendAgainstStack,
+  type AppendRequest,
+  type IntentState,
+  type MergeIntent,
+  type RestackRequest,
+} from "./merge-intent.ts";
 import { executeActionsExecVerb, type ActionsExecEnv } from "./actions-exec.ts";
 import type { ActionsExecStore } from "./actions-exec-store.ts";
 
@@ -1676,6 +1695,7 @@ function emptyTaskRow(fields: Partial<TaskRow> & { queue: string }): Omit<TaskRo
     claim_model: null,
     claim_variant: null,
     claim_session_id: null,
+    resume_session_id: null,
     progress: {},
     result: {},
     last_error: null,
@@ -1692,6 +1712,13 @@ function emptyTaskRow(fields: Partial<TaskRow> & { queue: string }): Omit<TaskRo
     dep_next_recheck_at: null,
     dep_blocked_until: null,
     dep_recheck_seconds: null,
+    resolution: null,
+    resolution_category: null,
+    resolution_substatus: null,
+    resolution_reason: null,
+    resolution_ref: null,
+    resolved_by: null,
+    resolved_at: null,
     ...fields,
   };
 }
@@ -4800,13 +4827,128 @@ async function verbManualOnlyUpdate(store: QueueStore, env: QueueEnv, req: Req):
 }
 
 // ---------------------------------------------------------------------------
+// Resume update + resolution backfill (#18274, slice of #18230):
+// the update/recheck family's last two door slices, after repair
+// (#18272), manual-only-update (#18282) and reprioritize + the
+// recheck pair below. These two needed the store column extension
+// first (the #18257 pattern): the door's task row now models
+// resume_session_id and the resolution columns (queue-store.ts
+// TaskRow; TASK_EXTENSION_TEXT_COLS in libsql-queue-store.ts).
+//
+// Resume update is the door port of the native verb_resume_update
+// (turso_queue/lifecycle.rs, #9178 §1 criterion 2 update half):
+// set, replace, or clear a live task's resume_session_id after
+// enqueue. Authorization is the shared §1 path
+// (updateAuthorizedVia): creator, bound worker/session, or an
+// operator action with a reason. Every change is audit-logged as
+// a `resume_updated` event carrying actor, prior value, new
+// value, and reason; a refusal is logged as
+// `resume_update_refused`. Terminal tasks are refused. Validation
+// mirrors enqueue: a set value is trimmed and must be non-empty;
+// an explicit null (or `clear: true`) clears. The write is the
+// door's seam equivalent of the native updated_at +
+// resume_session_id guarded UPDATE: one conditionalUpdateTask
+// guarded on both, the event emitted only when the update landed.
+// ---------------------------------------------------------------------------
+
+async function verbResumeUpdate(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]) ?? intOrNull(req["id"]) ?? 0;
+  // Authenticated caller identity (#14100), exactly like the
+  // native lifecycle verbs.
+  const workerRaw = str(req["worker"]);
+  const actor =
+    (workerRaw !== undefined && workerRaw.trim() !== "" ? workerRaw : str(req["actor"])) ?? "fleet-queue-cli";
+  const reasonRaw = str(req["reason"]);
+  const reason = reasonRaw !== undefined && reasonRaw.trim() !== "" ? reasonRaw.trim() : null;
+  const operator = req["operator"] === true;
+  // The requested value: a present `resume_session_id` key sets
+  // (string) or clears (null); `clear: true` clears; neither is
+  // a usage error — there is nothing to update.
+  let requested: string | null;
+  if (req["resume_session_id"] !== undefined) {
+    const raw = req["resume_session_id"];
+    if (raw === null) {
+      requested = null;
+    } else if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed === "") {
+        fail(2, "resume_update: resume_session_id must be a non-empty string");
+      }
+      requested = trimmed;
+    } else {
+      fail(2, "resume_update: resume_session_id must be a string or null");
+    }
+  } else if (req["clear"] === true) {
+    requested = null;
+  } else {
+    fail(2, "resume_update: nothing to do — pass resume_session_id (a session id, or null to clear) or clear");
+  }
+  const row = await store.getTask(taskId);
+  if (row === null) fail(2, `resume_update: task ${taskId} does not exist`);
+  const status = row.status;
+  if (!["queued", "claimed", "parked", "blocked"].includes(status)) {
+    fail(2, `resume_update: task ${taskId} is terminal (${status})`);
+  }
+  const prior = row.resume_session_id ?? null;
+  const authorizedVia = await updateAuthorizedVia(store, row, actor, req, operator, reason !== null);
+  if (authorizedVia === null) {
+    await emitMarked(store, env, actor, row, "resume_update_refused", {
+      actor,
+      prior,
+      requested,
+      reason,
+      operator,
+      via: "resume_update",
+    });
+    fail(
+      2,
+      `resume_update: task ${taskId} resume hint may only be changed by its creator, its bound worker/session, or an operator action with a reason (actor ${actor})`,
+    );
+  }
+  if (prior === requested) {
+    return ok({ row, changed: false });
+  }
+  const updated = await store.conditionalUpdateTask(
+    taskId,
+    { updated_at: row.updated_at, resume_session_id: prior },
+    { resume_session_id: requested, updated_at: nowIso(env) },
+  );
+  if (!updated) {
+    fail(2, `resume_update: task ${taskId} changed concurrently; retry the update`);
+  }
+  await emitMarked(store, env, actor, row, "resume_updated", {
+    actor,
+    prior,
+    new: requested,
+    reason,
+    operator,
+    authorized_via: authorizedVia,
+    via: "resume_update",
+  });
+  const fresh = (await store.getTask(taskId)) as TaskRow;
+  return ok({ row: fresh, changed: true });
+}
+
+// ---------------------------------------------------------------------------
+// Resolution backfill (#18274, slice of #18230): the door port of
+// the native verb_resolution_backfill (turso_queue/admin.rs,
+// #14170 Q2) — infer only terminal resolutions that the stored
+// record proves (verified dispositions, already-solved triage
+// outcomes, uniquely identified duplicates), idempotently, and
+// return the census. The updates run in the store (the native
+// UPDATEs verbatim in the SQL stores; the same predicates in the
+// fixture store); ambiguous legacy rows stay NULL.
+// ---------------------------------------------------------------------------
+
+async function verbResolutionBackfill(store: QueueStore, _env: QueueEnv, _req: Req): Promise<Resp> {
+  const census = await store.resolutionBackfill();
+  return ok({ row: census });
+}
+
+// ---------------------------------------------------------------------------
 // Reprioritize + the recheck pair (#18274, slice of #18230): the
 // update/recheck family's remaining door slices, after repair
-// (#18272) and manual-only-update (#18282). resume-update and
-// resolution-backfill stay native-only: the door's task row does
-// not model resume_session_id or the resolution columns yet, so
-// those two need a store column extension first (the #18257
-// pattern), not just routes.
+// (#18272) and manual-only-update (#18282).
 //
 // Reprioritize is the door port of the native verb_reprioritize
 // (turso_queue/lifecycle.rs, #14100/#16857): resolve the target
@@ -4824,13 +4966,9 @@ async function verbManualOnlyUpdate(store: QueueStore, env: QueueEnv, req: Req):
 // seam every other door verb writes through).
 // ---------------------------------------------------------------------------
 
-/** The fleet.queue v1 profile (validate.rs PRIORITY_PROFILE):
- *  the design scale plus Drew's ratified 15/25 bands. */
-const PRIORITY_PROFILE = [10, 15, 20, 25, 30, 40, 50, 70, 90];
-
-/** Mirror of validate.rs resolve_priority: an integer on the
- *  profile (numeric strings accepted and parsed); anything else
- *  fails with the native profile errors. */
+/** Mirror of validate.rs resolve_priority: any integer in the free
+ *  priority range (numeric strings accepted and parsed) is returned
+ *  unchanged; values outside the range fail at the boundary. */
 function resolvePriorityOrFail(raw: Json | undefined): number {
   let n: number | null = null;
   if (typeof raw === "number" && Number.isInteger(raw)) {
@@ -4839,13 +4977,10 @@ function resolvePriorityOrFail(raw: Json | undefined): number {
     n = Number.parseInt(raw.trim(), 10);
   }
   if (n !== null) {
-    if (PRIORITY_PROFILE.includes(n)) return n;
-    fail(2, `priority: ${n} is not on the fleet.queue v1 profile [10, 15, 20, 25, 30, 40, 50, 70, 90]`);
+    if (n >= PRIORITY_MIN && n <= PRIORITY_MAX) return n;
+    fail(2, `priority: ${n} is out of range (priority must be an integer between ${PRIORITY_MIN} and ${PRIORITY_MAX})`);
   }
-  fail(
-    2,
-    "priority: must be an integer on the fleet.queue v1 profile [10, 15, 20, 25, 30, 40, 50, 70, 90] (10, 15, 20, 25, 30, 40, 50, 70, 90)",
-  );
+  fail(2, `priority: must be an integer between ${PRIORITY_MIN} and ${PRIORITY_MAX}`);
 }
 
 /** Mirror of validate.rs category_for_priority: ≤10 critical ·
@@ -5239,6 +5374,310 @@ async function verbTimeRecheck(store: QueueStore, env: QueueEnv, req: Req): Prom
 }
 
 // ---------------------------------------------------------------------------
+// Merge-intent stack family (#18276, slice of #18230): the door
+// port of the native stack verbs (turso_queue::stacks_outbox over
+// merge_intent.rs). The door's store now models the merge_intents
+// rows, so stack-record / stack-list / stack-transition /
+// stack-restack serve the same shapes the native verbs serve.
+// Every rule — append validation and planning, the transition
+// table, restack planning and taint — is the pure core's
+// (merge-intent.ts); these verbs only read rows, ask the core,
+// and write the planned row back, with the native CAS discipline
+// on both write verbs. No GitHub work happens here: the client
+// executor drives git/gh and reports each state change, so the
+// stack state stays fully visible from the database alone.
+// ---------------------------------------------------------------------------
+
+function stackRowJson(r: StackRow): JsonObject {
+  return {
+    id: r.id,
+    stack_id: r.stack_id,
+    position: r.position,
+    repo: r.repo,
+    branch: r.branch,
+    base_branch: r.base_branch,
+    head_sha: r.head_sha,
+    base_head_sha: r.base_head_sha,
+    issue_number: r.issue_number,
+    pr_number: r.pr_number,
+    owner_lane: r.owner_lane,
+    owner_worker: r.owner_worker,
+    owner_session: r.owner_session,
+    state: r.state,
+    conflict_detail: r.conflict_detail,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  };
+}
+
+/** The core shape of one stored row, or null when the row does
+ *  not parse (the native merge_intent_core filter_map). */
+function mergeIntentCore(r: StackRow): MergeIntent | null {
+  const state = parseIntentState(r.state);
+  if (state === null) return null;
+  return {
+    stack_id: r.stack_id,
+    position: r.position,
+    repo: r.repo,
+    branch: r.branch,
+    base_branch: r.base_branch,
+    head_sha: r.head_sha,
+    base_head_sha: r.base_head_sha,
+    issue_number: r.issue_number,
+    pr_number: r.pr_number,
+    owner_lane: r.owner_lane,
+    owner_worker: r.owner_worker,
+    owner_session: r.owner_session,
+    state,
+  };
+}
+
+function stackCores(rows: StackRow[]): MergeIntent[] {
+  const out: MergeIntent[] = [];
+  for (const r of rows) {
+    const c = mergeIntentCore(r);
+    if (c !== null) out.push(c);
+  }
+  return out;
+}
+
+/** The stack state the list endpoint answers: every recorded
+ *  intent in merge order, plus the core's derived view (the
+ *  replay walk, and where the next append lands) — all from the
+ *  database alone. */
+function stackStateJson(stackId: string, rows: StackRow[]): JsonObject {
+  const core = stackCores(rows);
+  const walk = replayPrefix(core, stackId).map((i) => ({
+    position: i.position,
+    branch: i.branch,
+    base_branch: i.base_branch,
+  }));
+  return {
+    stack_id: stackId,
+    intents: rows.map(stackRowJson),
+    replay_prefix: walk,
+    next_position: nextPosition(core, stackId),
+    next_base_branch: nextBaseBranch(core, stackId),
+  };
+}
+
+async function verbStackRecord(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const append: AppendRequest = {
+    stack_id: str(req["stack_id"]) ?? "",
+    repo: str(req["repo"]) ?? "",
+    branch: str(req["branch"]) ?? "",
+    base_branch: str(req["base_branch"]) ?? null,
+    head_sha: str(req["head_sha"]) ?? null,
+    issue_number: intOrNull(req["issue_number"]),
+    pr_number: intOrNull(req["pr_number"]),
+    owner_lane: str(req["owner_lane"]) ?? "",
+    owner_worker: str(req["owner_worker"]) ?? "",
+    owner_session: str(req["owner_session"]) ?? null,
+  };
+  const invalid = validateAppend(append);
+  if (invalid !== null) fail(2, invalid);
+  // Owner lane/worker pair validation against the lane registry:
+  // a recorded intent's conflict is routed to its owner pair, so
+  // the pair must be one the registry actually holds — an unknown
+  // lane, a lane owned by a different worker, or a disabled lane
+  // would strand that routing. Mirrors the native stack_record
+  // registry check (and the claim preamble's, minus the queue
+  // binding: stack recording is not a claim).
+  const lane = await store.getLane(append.owner_lane);
+  if (lane === null) {
+    fail(2, `stack_record: unknown owner lane_id ${append.owner_lane}`);
+  }
+  if ((lane as LaneRow).worker_id !== append.owner_worker) {
+    fail(
+      2,
+      `stack_record: lane ${append.owner_lane} belongs to worker ${(lane as LaneRow).worker_id ?? ""}, not ${append.owner_worker}`,
+    );
+  }
+  if ((lane as LaneRow).enabled === 0) {
+    fail(2, `stack_record: lane ${append.owner_lane} is disabled`);
+  }
+  // One stack, one repository: refuse a cross-repo append before
+  // planning — planAppend would otherwise base the new branch on
+  // a tip from the other repository.
+  const preExisting = stackCores(await store.stackIntents(append.stack_id));
+  const crossRepo = validateAppendAgainstStack(preExisting, append);
+  if (crossRepo !== null) fail(2, crossRepo);
+  // Concurrent lanes recording into the same stack can read the
+  // same rows and plan the same next position; the loser's INSERT
+  // then hits UNIQUE(stack_id, position). Retry the whole
+  // read/plan/insert cycle on that conflict so position AND base
+  // branch are recalculated from the winner's row. Other errors —
+  // including the UNIQUE(repo, branch) duplicate-branch refusal —
+  // return immediately.
+  for (let attempt = 1; ; attempt++) {
+    const existing = stackCores(await store.stackIntents(append.stack_id));
+    // Safety net for a cross-repo row landing between the
+    // pre-check above and this read: never plan on its tip.
+    const crossRepo2 = validateAppendAgainstStack(existing, append);
+    if (crossRepo2 !== null) fail(2, crossRepo2);
+    const planned = planAppend(existing, append);
+    const now = nowIso(env);
+    let inserted: StackRow;
+    try {
+      inserted = await store.insertStackIntent({
+        stack_id: planned.stack_id,
+        position: planned.position,
+        repo: planned.repo,
+        branch: planned.branch,
+        base_branch: planned.base_branch,
+        head_sha: planned.head_sha,
+        base_head_sha: planned.base_head_sha,
+        issue_number: planned.issue_number,
+        pr_number: planned.pr_number,
+        owner_lane: planned.owner_lane,
+        owner_worker: planned.owner_worker,
+        owner_session: planned.owner_session,
+        state: planned.state,
+        conflict_detail: null,
+        created_at: now,
+        updated_at: now,
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (attempt < 5 && msg.includes("UNIQUE constraint failed") && msg.includes("stack_id")) {
+        continue;
+      }
+      throw e;
+    }
+    const rows = await store.stackIntents(append.stack_id);
+    return ok({ row: { intent: stackRowJson(inserted), stack: stackStateJson(append.stack_id, rows) } });
+  }
+}
+
+async function verbStackList(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const stackId = str(req["stack_id"]);
+  if (stackId === undefined) fail(2, "stack_id is required");
+  const rows = await store.stackIntents(stackId as string);
+  return ok({ row: stackStateJson(stackId as string, rows) });
+}
+
+async function verbStackTransition(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const stackId = str(req["stack_id"]);
+  if (stackId === undefined) fail(2, "stack_id is required");
+  const position = intOrNull(req["position"]);
+  if (position === null) fail(2, "position is required");
+  const rawTo = str(req["to_state"]);
+  const to = rawTo !== undefined ? parseIntentState(rawTo) : null;
+  if (to === null) {
+    fail(2, `stack_transition: unknown to_state ${rawTo === undefined ? "None" : `Some(${JSON.stringify(rawTo)})`}`);
+  }
+  const rows = await store.stackIntents(stackId as string);
+  const row = rows.find((r) => r.position === position);
+  if (row === undefined) {
+    fail(2, `stack_transition: no intent at stack ${stackId} position ${position}`);
+  }
+  const current = mergeIntentCore(row as StackRow);
+  if (current === null) {
+    fail(2, "stack_transition: stored intent row is unparseable");
+  }
+  if (!canTransition((current as MergeIntent).state, to as IntentState)) {
+    fail(
+      2,
+      `stack_transition: illegal move ${(current as MergeIntent).state} -> ${to} for stack ${stackId} position ${position}`,
+    );
+  }
+  // A landing records the PR that landed it; an explicit number
+  // wins, otherwise the recorded one (if any) is kept.
+  const prNumber = intOrNull(req["pr_number"]) ?? (current as MergeIntent).pr_number;
+  // The conflict detail lives only while the intent is
+  // conflicted: a fresh detail replaces it, a move out of
+  // conflicted clears it.
+  const conflictDetail =
+    to === "conflicted" ? (str(req["conflict_detail"]) ?? (row as StackRow).conflict_detail) : null;
+  // Condition the write on the state that was validated above:
+  // the broker serves connections concurrently, so a second
+  // transition can land between this verb's read and its UPDATE
+  // — an unconditional write would let it overwrite a terminal
+  // state the core has already sealed. With the validated state
+  // in the predicate, a lost race affects 0 rows and is refused
+  // as a concurrent change.
+  const landed = await store.transitionStackIntent(
+    stackId as string,
+    position as number,
+    (current as MergeIntent).state,
+    {
+      state: to as string,
+      pr_number: prNumber,
+      conflict_detail: conflictDetail,
+      updated_at: nowIso(env),
+    },
+  );
+  if (!landed) {
+    fail(
+      2,
+      `stack_transition: intent at stack ${stackId} position ${position} changed concurrently (validated state ${(current as MergeIntent).state} is no longer current); re-read the stack and retry`,
+    );
+  }
+  const fresh = await store.stackIntents(stackId as string);
+  const updated = fresh.find((r) => r.position === position);
+  return ok({
+    row: {
+      intent: updated !== undefined ? stackRowJson(updated) : null,
+      stack: stackStateJson(stackId as string, fresh),
+    },
+  });
+}
+
+async function verbStackRestack(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const stackId = str(req["stack_id"]);
+  if (stackId === undefined) fail(2, "stack_id is required");
+  const position = intOrNull(req["position"]);
+  if (position === null) fail(2, "position is required");
+  const newBase = str(req["new_base_branch"]);
+  if (newBase === undefined) fail(2, "new_base_branch is required");
+  const rows = await store.stackIntents(stackId as string);
+  const core = stackCores(rows);
+  const restack: RestackRequest = {
+    stack_id: stackId as string,
+    position: position as number,
+    new_base_branch: newBase as string,
+    new_head_sha: str(req["head_sha"]) ?? null,
+  };
+  let planned: MergeIntent;
+  try {
+    planned = planRestack(core, restack);
+  } catch (e) {
+    fail(2, e instanceof Error ? e.message : String(e));
+  }
+  // planRestack found the intent; its validated base AND its
+  // validated lifecycle state are the CAS predicates for the
+  // write below. The state predicate matters: transitions do not
+  // change base_branch, so a base-only predicate would let a
+  // restack acknowledgement rewrite the recorded base/head of an
+  // intent that a concurrent transition just landed or abandoned
+  // — terminal records are sealed.
+  const currentIntent = core.find((i) => i.position === position);
+  const currentBase = (currentIntent as MergeIntent).base_branch;
+  const currentState = (currentIntent as MergeIntent).state;
+  const landed = await store.restackStackIntent(stackId as string, position as number, currentBase, currentState, {
+    base_branch: (planned as MergeIntent).base_branch,
+    head_sha: (planned as MergeIntent).head_sha,
+    base_head_sha: (planned as MergeIntent).base_head_sha,
+    updated_at: nowIso(env),
+  });
+  if (!landed) {
+    fail(
+      2,
+      `stack_restack: intent at stack ${stackId} position ${position} changed concurrently (validated base or lifecycle state is no longer current); re-read the stack and retry`,
+    );
+  }
+  const fresh = await store.stackIntents(stackId as string);
+  const updated = fresh.find((r) => r.position === position);
+  return ok({
+    row: {
+      intent: updated !== undefined ? stackRowJson(updated) : null,
+      stack: stackStateJson(stackId as string, fresh),
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Dispatch (the broker's pre-dispatch gates, then the verb)
 // ---------------------------------------------------------------------------
 
@@ -5327,12 +5766,15 @@ export const QUEUE_VERBS = [
   // second slice (slice of #18230).
   "manual-only-update",
   // #18274: reprioritize + the recheck pair — the update/recheck
-  // family's remaining door slices (slice of #18230);
-  // resume-update and resolution-backfill stay native-only
-  // pending their store column extensions.
+  // family's remaining door slices (slice of #18230).
   "reprioritize",
   "quarantine-recheck",
   "time-recheck",
+  // #18274: resume-update + resolution-backfill — the family's
+  // last two slices, on the store column extension above
+  // (resume_session_id + the resolution columns).
+  "resume-update",
+  "resolution-backfill",
   // #18230: the actions-exec seat family — the session verbs of
   // the fleet Actions exec engine (#13774), ported in
   // src/actions-exec.ts over the D1 session store. The agent verbs
@@ -5349,6 +5791,13 @@ export const QUEUE_VERBS = [
   "actions-exec-extend-request",
   "actions-exec-extend-decide",
   "actions-exec-close",
+  // #18276: the merge-intent stack family — stack-record,
+  // stack-list, stack-transition, stack-restack over the door's
+  // merge_intents store extension (slice of #18230).
+  "stack-record",
+  "stack-list",
+  "stack-transition",
+  "stack-restack",
 ] as const;
 
 export type QueueVerb = (typeof QUEUE_VERBS)[number];
@@ -5448,6 +5897,10 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         return await verbRepair(store, env, req);
       case "manual-only-update":
         return await verbManualOnlyUpdate(store, env, req);
+      case "resume-update":
+        return await verbResumeUpdate(store, env, req);
+      case "resolution-backfill":
+        return await verbResolutionBackfill(store, env, req);
       case "reprioritize":
         return await verbReprioritize(store, env, req);
       case "quarantine-recheck":
@@ -5474,6 +5927,14 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         delete clean["_oidc_jwt"];
         return await executeActionsExecVerb(env.actionsExec.store, env.actionsExec.env, verb, clean);
       }
+      case "stack-record":
+        return await verbStackRecord(store, env, req);
+      case "stack-list":
+        return await verbStackList(store, env, req);
+      case "stack-transition":
+        return await verbStackTransition(store, env, req);
+      case "stack-restack":
+        return await verbStackRestack(store, env, req);
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }

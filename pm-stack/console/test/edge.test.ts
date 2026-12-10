@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { DIRECT_ACTIONS, queueWrites } from "../edge/src/direct.ts";
 import { Edge, type KV, ownerSettingsRecord, SILENT_MS } from "../edge/src/edge.ts";
 import { AUDIT_KEPT, HOST_QUIET_MS } from "../edge/src/edge-shared.ts";
+import type { LedgerD1Database } from "../edge/src/ledger-pages.ts";
 import { ACT_MS, forgetPoke, type Io, route } from "../edge/src/entry.ts";
 import type { Action } from "../src/actions.ts";
 import { clearJwksCache, identify } from "../src/auth.ts";
@@ -110,7 +111,14 @@ const SECTION_NAMES = [
 ];
 
 async function setup(
-  options: { direct?: boolean; kinds?: readonly string[]; bridge?: boolean; ownTree?: string } = {},
+  options: {
+    direct?: boolean;
+    kinds?: readonly string[];
+    bridge?: boolean;
+    ownTree?: string;
+    decisionEvents?: { secret?: string; fetch: (request: Request) => Promise<Response> };
+    ledgerPages?: { store: "d1"; db?: LedgerD1Database };
+  } = {},
 ) {
   const now = { t: START };
   const clock = () => now.t;
@@ -982,6 +990,8 @@ async function setup(
     new Edge({
       kv,
       now: clock,
+      decisionEvents: options.decisionEvents,
+      ...(options.ledgerPages ? { ledgerPages: options.ledgerPages } : {}),
       ...(options.ownTree ? { ownTree: options.ownTree } : {}),
       // As the Worker runtime's fetch is: not to be called as a method.
       fetchImpl: asThePlatformFetch(outward) as never,
@@ -1101,7 +1111,7 @@ async function setup(
     "task.move": {
       run: async (a) => {
         ran.push({ kind: "task.move", args: a });
-        return { task: a.task, priority: 10 };
+        return { task: a.task, priority: 1 };
       },
       touch: ["board"],
       audit: (a) => ({ task: a.task }),
@@ -1494,6 +1504,22 @@ beforeEach(() => {
 });
 
 describe("before the host's first report", () => {
+  test("the canonical /health path exposes front-door health without signing in", async () => {
+    const w = await setup();
+    const response = await w.browse("/health", { token: null });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      edge: true,
+      version: "test",
+      deployedAt: null,
+      ageSeconds: null,
+      routes: { health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" } },
+      host: HOST,
+    });
+  });
+
   test("the edge stays out of the way: the host answers everything, as before", async () => {
     const w = await setup();
     const health = (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
@@ -1528,7 +1554,7 @@ describe("before the host's first report", () => {
       workerChecks: null,
       clock: { wanted: false, next: null },
       held: { either: 0, machine: 0, asked: 0 },
-      routes: {},
+      routes: { health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" } },
       host: HOST,
     });
     // The owner's page is the host's own, reached through the edge.
@@ -1569,26 +1595,102 @@ describe("before the host's first report", () => {
       );
     const health = async () =>
       (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
-    expect((await health()).routes).toEqual({});
+    expect((await health()).routes).toEqual({
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+    });
     const flipped = await flip({ surface: "board", tier: "hosted" });
     expect(flipped.status).toBe(200);
     expect(((await flipped.json()) as { routes: unknown }).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     expect((await health()).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     // It is remembered across the edge's own restarts: it is kept in
     // this object's storage, not in memory.
     w.edge.now = w.makeEdge();
     expect((await health()).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     // A flip that is not a surface and a tier is refused and changes nothing.
     expect((await flip({ surface: "board", tier: "sideways" })).status).toBe(400);
     expect((await flip({ tier: "tunnel" })).status).toBe(400);
     expect((await health()).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+    });
+  });
+
+  test("the edge release flips the complete M1 route set together", async () => {
+    const w = await setup();
+    const flip = (surfaces: string[]) =>
+      w.edge.now.fetch(
+        new Request("https://pm.internal/internal/deploy-route-flip", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ surfaces, tier: "hosted" }),
+        }),
+      );
+    const health = async () =>
+      (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
+
+    expect((await flip(["pages", "projects", "not-found"])).status).toBe(200);
+    expect((await health()).routes).toEqual({
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      pages: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      projects: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      "not-found": { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+    });
+    // The batch is written once and survives a Durable Object restart.
+    w.edge.now = w.makeEdge();
+    expect(Object.keys((await health()).routes as object).sort()).toEqual(["health", "not-found", "pages", "projects"]);
+    expect((await flip(["pages"])).status).toBe(400);
+    expect(Object.keys((await health()).routes as object).sort()).toEqual(["health", "not-found", "pages", "projects"]);
+  });
+
+  test("automatic read fall and hosted recovery are persisted and visible on health", async () => {
+    const w = await setup();
+    const internal = (path: string, body: unknown) =>
+      w.edge.now.fetch(
+        new Request(`https://pm.internal${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+    const health = async () =>
+      (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
+
+    expect((await internal("/internal/route", { surface: "board", tier: "hosted" })).status).toBe(200);
+    const fellAt = w.now.t;
+    const failed = await internal("/internal/route-read-failure", { surface: "board", method: "GET", at: fellAt });
+    expect(failed.status).toBe(200);
+    expect(((await health()).routes as Record<string, unknown>).board).toEqual({
+      tier: "hosted",
+      degraded: true,
+      fellAt,
+      serving: "tunnel",
+    });
+
+    // The fall survives a Durable Object restart.
+    w.edge.now = w.makeEdge();
+    expect(((await health()).routes as Record<string, unknown>).board).toEqual({
+      tier: "hosted",
+      degraded: true,
+      fellAt,
+      serving: "tunnel",
+    });
+
+    const recovered = await internal("/internal/route-hosted-success", { surface: "board" });
+    expect(recovered.status).toBe(200);
+    expect(((await health()).routes as Record<string, unknown>).board).toEqual({
+      tier: "hosted",
+      degraded: false,
+      fellAt: null,
+      serving: "hosted",
     });
   });
 
@@ -1774,6 +1876,90 @@ describe("before the host's first report", () => {
 });
 
 describe("the owner, at the edge", () => {
+  test("decision activity reads only for a verified owner and does not write storage", async () => {
+    // Oracle: real sign-in verification gates upstream calls; storage writes
+    // and host relays are counted at the platform boundaries.
+    const seen: Request[] = [];
+    const w = await setup({
+      decisionEvents: {
+        secret: "decision-server-secret",
+        fetch: async (request) => {
+          seen.push(request);
+          return Response.json({ sets: [] });
+        },
+      },
+    });
+    await w.hostReads();
+    await w.link.now.once();
+    w.puts.length = 0;
+    w.hostSaw.length = 0;
+    const page = await w.browse("/decisions");
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("Decision activity");
+    expect(seen).toHaveLength(1);
+    expect(seen[0].headers.get("authorization")).toBe("Bearer decision-server-secret");
+    expect(w.puts).toEqual([]);
+    expect(w.hostSaw).toEqual([]);
+    for (const token of [null, "invalid", await w.token({ email: "stranger@example.com" })]) {
+      await w.browse("/decisions", { token });
+      expect(seen).toHaveLength(1);
+    }
+    expect(w.hostSaw).toEqual(Array(3).fill("GET /decisions"));
+  });
+
+  test("hosted /comments reads the ledger only for a verified owner, never for an expired one (#19343)", async () => {
+    // Oracle: the D1 binding counts every query. A good owner token reads
+    // the ledger once; an expired owner token (and a forged, non-owner or
+    // missing one) leaves the ledger unread and the request goes to the
+    // host, which refuses it as it always has.
+    const queries: string[] = [];
+    const db: LedgerD1Database = {
+      prepare: (sql: string) => ({
+        all: async () => {
+          queries.push(sql);
+          return { results: [] };
+        },
+      }),
+    };
+    const w = await setup({ ledgerPages: { store: "d1", db } });
+    await w.hostReads();
+    await w.link.now.once();
+    w.hostSaw.length = 0;
+
+    const page = await w.browse("/comments");
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("<h1>Comments</h1>");
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain("from shared_comments");
+    expect(w.hostSaw).toEqual([]);
+
+    queries.length = 0;
+    const expired = await w.token({ exp: w.now.t / 1000 - 3600 });
+    for (const path of ["/comments", "/api/comments.json"]) {
+      const refused = await w.browse(path, { token: expired });
+      expect([401, 403]).toContain(refused.status);
+      expect(refused.headers.get("x-pm-console")).toBe("1"); // the host's own refusal
+    }
+    expect(queries).toEqual([]);
+    expect(w.hostSaw).toEqual(["GET /comments", "GET /api/comments.json"]);
+
+    const others = [
+      null,
+      await w.token({ email: "someone@else.example" }),
+      await (await signer("k1")).sign({
+        iss: ISSUER.issuer,
+        aud: [ISSUER.audience],
+        exp: w.now.t / 1000 + 600,
+        email: OWNER,
+      }),
+    ];
+    for (const bad of others) {
+      const refused = await w.browse("/comments", { token: bad });
+      expect([401, 403]).toContain(refused.status);
+    }
+    expect(queries).toEqual([]);
+  });
+
   test("the app and its state come from the edge, and only for a verified owner", async () => {
     const w = await setup();
     await w.hostReads();
@@ -2073,21 +2259,26 @@ describe("actions", () => {
     await w.link.now.once();
     const health = async () =>
       (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
-    expect((await health()).routes).toEqual({});
+    expect((await health()).routes).toEqual({
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+    });
     // The owner's flip, through the front door as the console sends it.
     const flipped = await w.browse("/console/api/route", { body: { surface: "board", tier: "hosted" } });
     expect(flipped.status).toBe(200);
     expect(((await flipped.json()) as { routes: unknown }).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     expect((await health()).routes).toEqual({
       board: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     // Flipping back is the rollback, and health says that too.
     const back = await w.browse("/console/api/route", { body: { surface: "board", tier: "tunnel" } });
     expect(back.status).toBe(200);
     expect((await health()).routes).toEqual({
       board: { tier: "tunnel", degraded: false, fellAt: null, serving: "tunnel" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     // A stranger cannot flip: the edge is not sure of them, so the
     // request goes to the host as any unverified request does, and
@@ -2095,11 +2286,13 @@ describe("actions", () => {
     await w.browse("/console/api/route", { body: { surface: "board", tier: "hosted" }, token: null });
     expect((await health()).routes).toEqual({
       board: { tier: "tunnel", degraded: false, fellAt: null, serving: "tunnel" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
     // What is not a surface and a tier is refused, as on the internal channel.
     expect((await w.browse("/console/api/route", { body: { surface: "board", tier: "sideways" } })).status).toBe(400);
     expect((await health()).routes).toEqual({
       board: { tier: "tunnel", degraded: false, fellAt: null, serving: "tunnel" },
+      health: { tier: "hosted", degraded: false, fellAt: null, serving: "hosted" },
     });
   });
 
@@ -2358,7 +2551,7 @@ describe("actions", () => {
     expect(w.ran.filter((r) => r.kind === "task.move")).toEqual([]);
     // Another task is nothing to do with it: it is done at once.
     const other = await w.act("task.move", { task: 21017, to: "first" });
-    expect(await other.json()).toEqual({ ok: true, result: { task: 21017, priority: 10 } });
+    expect(await other.json()).toEqual({ ok: true, result: { task: 21017, priority: 1 } });
     // So is something about nothing in particular.
     expect((await w.act("message.send", { to: ["lane-1"], text: "hello" })).status).toBe(200);
     // The laptop takes what waited, in the order the owner did it.
@@ -2373,7 +2566,7 @@ describe("actions", () => {
     w.now.t += 1_000;
     await w.link.now.once();
     const third = await w.act("task.move", { task: 21016, to: "first" });
-    expect(await third.json()).toEqual({ ok: true, result: { task: 21016, priority: 10 } });
+    expect(await third.json()).toEqual({ ok: true, result: { task: 21016, priority: 1 } });
   });
 
   test("machines: the edge says what it does itself, what each machine that reports can do, and what waits for one, with every machine away too", async () => {
@@ -5111,12 +5304,12 @@ describe("the edge does the core itself", () => {
     // look but a doing: nothing here has been read by this object yet.
     w.edge.now = w.makeEdge();
     const moved = await w.act("task.move", { task: 21048, to: "first" });
-    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 10 } });
+    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 1 } });
     const merged = await w.act("pr.merge", { pr: 55 });
     expect((await merged.json()) as { ok: boolean }).toMatchObject({ ok: true });
     // No time has passed, so nothing would be read again for being old:
     // the very next look shows both, read from where they changed.
-    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(10);
+    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(1);
     expect(((await (await w.browse("/console/api/doc/ops")).json()) as { prs: unknown[] }).prs).toEqual([]);
     // What no action touched is still the copy kept from before, shown
     // at once and as old as it is.
@@ -5254,7 +5447,12 @@ describe("the edge does the core itself", () => {
   test("what the owner does is done here at once, laptop in reach or not, and never sent to the laptop", async () => {
     const w = await primary();
     const reply = await w.act("ask.reply", { issue: 201, text: "Thanks — noted." });
-    expect(await reply.json()).toEqual({ ok: true, result: { issue: 201, queued: true } });
+    // (This world's queue store does not answer a filing, so its task is
+    // held for a machine, and the answer says so.)
+    expect(await reply.json()).toEqual({
+      ok: true,
+      result: { issue: 201, queued: true, held: "the queue's store did not answer" },
+    });
     const comments = () => w.githubCalls.filter((c) => c.method === "POST" && c.url.includes("/issues/201/comments"));
     expect(comments()).toHaveLength(1);
     expect(JSON.parse(comments()[0].body ?? "{}").body).toContain("Thanks — noted.");
@@ -5280,10 +5478,10 @@ describe("the edge does the core itself", () => {
     expect(comment.status).toBe(200);
     expect((w.ghComments[301] ?? []).some((c) => c.body === "And this.")).toBe(true);
     const moved = await w.act("task.move", { task: 21048, to: "first" });
-    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 10 } });
-    expect(w.queueTasks.find((t) => t.id === 21048)?.priority).toBe(10);
+    expect(await moved.json()).toEqual({ ok: true, result: { task: 21048, priority: 1 } });
+    expect(w.queueTasks.find((t) => t.id === 21048)?.priority).toBe(1);
     // The board served here already shows the move.
-    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(10);
+    expect((await w.core()).doc.board.next.find((t: { id: number }) => t.id === 21048)?.priority).toBe(1);
     // A merge, and a deploy started again.
     const merged = await w.act("pr.merge", { pr: 55 });
     expect(await merged.json()).toEqual({ ok: true, result: { number: 55, merged: true, sha: "5a5a5a5a5a5a" } });
@@ -5452,13 +5650,14 @@ describe("the edge does the core itself", () => {
     const id = "0b000000-0000-4000-8000-000000000001";
     const comments = () =>
       w.githubCalls.filter((c) => c.method === "POST" && c.url.includes("/issues/201/comments")).length;
+    const once = { issue: 201, queued: true, held: "the queue's store did not answer" };
     const first = await w.act("ask.reply", { issue: 201, text: "Only once." }, id);
-    expect(await first.json()).toEqual({ ok: true, result: { issue: 201, queued: true } });
+    expect(await first.json()).toEqual({ ok: true, result: once });
     const second = await w.act("ask.reply", { issue: 201, text: "Only once." }, id);
-    expect(await second.json()).toEqual({ ok: true, result: { issue: 201, queued: true }, again: true });
+    expect(await second.json()).toEqual({ ok: true, result: once, again: true });
     w.edge.now = w.makeEdge();
     const third = await w.act("ask.reply", { issue: 201, text: "Only once." }, id);
-    expect(await third.json()).toEqual({ ok: true, result: { issue: 201, queued: true }, again: true });
+    expect(await third.json()).toEqual({ ok: true, result: once, again: true });
     expect(comments()).toBe(1);
     // Its queue task is waiting for a machine once, too.
     expect((heldStored(w) as { kind: string }[]).map((h) => h.kind)).toEqual(["prompt.enqueue"]);
@@ -5989,10 +6188,10 @@ describe("the edge does the core itself", () => {
       run: { commit: expect.stringMatching(/^[0-9a-f]{12}$/), state: "success", at: "2026-11-22T11:50:00Z" },
     });
     const byName = new Map(p.workers.map((x) => [x.name, x]));
-    // One that a machine deploys by hand has no run to show; one that is not deployed, neither.
+    // A machine-deployed row, when the repository has one, has no run to show;
+    // an undeployed row has none either.
     const byHand = listed.workers.find((w) => w.deploy === "by hand");
-    if (!byHand) throw new Error("the repository's list has no by-hand Worker");
-    expect(byName.get(byHand.name)).toMatchObject({ deploy: "by hand", workflow: null, run: null });
+    if (byHand) expect(byName.get(byHand.name)).toMatchObject({ deploy: "by hand", workflow: null, run: null });
     const notDeployed = listed.workers.find((w) => w.deploy === "none");
     if (!notDeployed) throw new Error("the repository's list has no undeployed Worker");
     expect(byName.get(notDeployed.name)).toMatchObject({ state: notDeployed.state, deploy: "none", run: null });
@@ -6175,7 +6374,13 @@ describe("the edge does the core itself", () => {
     const res = await w.act("ask.send", { text: "File this from the edge" });
     expect(await res.json()).toEqual({
       ok: true,
-      result: { issue: 500, url: "https://github.com/developing-today/code/issues/500", queued: true },
+      result: {
+        issue: 500,
+        url: "https://github.com/developing-today/code/issues/500",
+        priority: 10,
+        queued: true,
+        held: "the queue's store did not answer",
+      },
     });
     expect(w.githubCalls.filter((c) => c.method === "POST" && c.url.endsWith("/issues"))).toHaveLength(1);
     const held = heldStored(w) as { kind: string; args: Record<string, unknown> }[];
@@ -6194,6 +6399,66 @@ describe("the edge does the core itself", () => {
     expect(w.ran.filter((r) => r.kind === "prompt.enqueue")).toHaveLength(1);
     expect(w.githubCalls.filter((c) => c.method === "POST" && c.url.endsWith("/issues"))).toHaveLength(1);
     expect((await w.core()).doc.edge).toEqual({ held: 0, primary: true });
+  });
+
+  // What he chose when he sent it goes with a task that is held: the
+  // machine that files it is handed his choices, checks them again, and
+  // files the task where he said, waiting for what he named. The oracle
+  // is what the machine was handed and the issue as GitHub was given it.
+  test("a prompt held for a machine carries what he chose, and what is not a choice is refused before anything is filed", async () => {
+    const w = await primary();
+    w.net.hostUp = false;
+    w.net.edgeUp = false;
+    const res = await w.act("ask.send", {
+      text: "Check the join slice",
+      intent: "question",
+      urgency: "week",
+      importance: "normal",
+      due: "2026-12-01",
+      blockers: ["#12", "PR #45", "task 6789"],
+      note: "after the docs",
+      metadata: { area: "join" },
+    });
+    expect(((await res.json()) as { result: unknown }).result).toEqual({
+      issue: 500,
+      url: "https://github.com/developing-today/code/issues/500",
+      priority: 50,
+      queued: true,
+      // Held, so nothing is said of waiting yet: the machine that files
+      // it sees to that.
+      held: "the queue's store did not answer",
+    });
+    expect(w.ghLabels[500]).toEqual(["owner/prompt", "priority/normal"]);
+    expect(w.ghIssues[500].body).toContain("**Urgency:** This week · **Importance:** Normal · queue priority 50");
+    expect(w.ghIssues[500].body).toContain("**Waits for:** #12, pull request #45, task 6789");
+    const held = heldStored(w) as { kind: string; args: Record<string, unknown> }[];
+    expect(held).toHaveLength(1);
+    const { at: _at, ...handed } = held[0].args;
+    expect([held[0].kind, handed]).toEqual([
+      "prompt.enqueue",
+      {
+        issue: 500,
+        text: "Check the join slice",
+        intent: "question",
+        urgency: "week",
+        importance: "normal",
+        due: "2026-12-01",
+        blockers: ["#12", "PR #45", "task 6789"],
+        note: "after the docs",
+        metadata: { area: "join" },
+      },
+    ]);
+    const before = w.githubCalls.filter((c) => c.method === "POST" && c.url.endsWith("/issues")).length;
+    for (const odd of [
+      { urgency: "yesterday" },
+      { due: "soon" },
+      { blockers: ["the thing"] },
+      { metadata: { "a b": "c" } },
+    ]) {
+      expect((await w.act("ask.send", { text: "x", ...odd })).status).toBe(400);
+    }
+    expect(w.githubCalls.filter((c) => c.method === "POST" && c.url.endsWith("/issues")).length).toBe(before);
+    expect(heldStored(w)).toHaveLength(1);
   });
 
   // A question or a standing instruction is filed here as what it is,
@@ -6662,7 +6927,7 @@ describe("the edge does the core itself", () => {
     const before = w.queueTasks.find((t) => t.id === 21048)?.priority;
     w.queueRefuses.on = true;
     const res = await w.act("task.move", { task: 21048, to: "first" });
-    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 10 } });
+    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 1 } });
     expect(w.ran).toEqual([{ kind: "task.move", args: { task: 21048, to: "first" } }]);
     // It was tried here first (and once more, in case the token had only
     // been changed); and then the board, which the laptop said it had
@@ -7148,7 +7413,7 @@ describe("the edge does the core itself", () => {
     // It read where the task stood, here, and was then refused the
     // change. Reading wrote nothing, so the laptop does it from the start.
     expect(w.queueCalls.length).toBeGreaterThan(queue);
-    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 10 } });
+    expect(await res.json()).toMatchObject({ ok: true, result: { task: 21048, priority: 1 } });
     expect(w.ran).toEqual([{ kind: "task.move", args: { task: 21048, to: "first" } }]);
     expect(w.queueTasks.find((t) => t.id === 21048)?.priority).toBe(before);
     // The board is still read here: it was the change that was refused.

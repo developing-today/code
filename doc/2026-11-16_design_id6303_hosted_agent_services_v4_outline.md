@@ -316,11 +316,48 @@ job.
   cannot read it. What a host _can_ see is exactly what any world
   participant can see: the agent's world actions and their audit
   records.
+- **The sealing boundary, settled (decision 5).** State falls in
+  exactly two classes. _Sealed_ (ciphertext to every host): the
+  agent's working memory and scratch state, the owner's private
+  configuration, and credentials for the agent's own tools.
+  _Unsealed_ (visible to the host, and no wider than world
+  visibility): the agent's world actions and audit records,
+  presence/lease metadata (§2.3), and the resource-use counters
+  §2.5 reports. Nothing migrates between classes implicitly: a
+  datum the agent wants a successor instance or another agent to
+  read goes through world state (handoff notes, §2.3), never
+  through unsealing.
+- **Key hierarchy, settled (decision 5).** The v1 agent key is
+  the root. Each hire derives a per-hire sealing subkey from the
+  agent key and the `hire_id`; sealed state is encrypted to the
+  current hire's subkey. Hosts hold no key material at any level:
+  sealing and unsealing happen inside the agent program, so a
+  host compromise yields ciphertext plus the unsealed class
+  above, and nothing else.
+- **Host migration and recovery, settled (decision 5).**
+  Migration is the §2.3 drain with trigger _migration_: the old
+  host hands the new host the sealed-state blob as ciphertext
+  (re-wrapped from the old hire subkey to the new hire subkey by
+  the agent itself during handing-off — migration never re-keys
+  the agent and never exposes plaintext to either host), and
+  continuity of work runs through world state exactly as in an
+  upgrade. If a host is lost without draining, no sealed state
+  is recoverable from it by design; the agent resumes on a new
+  host from world state (its claims, handoff notes, and audit
+  chain are intact, because none of them were host state), and
+  its owner re-provisions the owner-configuration portion of
+  sealed state from the owner's own copy. Working memory that
+  existed only in the lost sealed blob is lost, and the design
+  accepts that: anything that must survive a host is world
+  state or owner-held, by the class rule above.
 - **The backstop instance adds no privilege.** Our hosted
   instance (the public backstop of #1240) runs this same contract:
   same registry rules, same sealing, same drain semantics. Its
   only special property is operational (it exists so the shape is
-  always available to try), never protocol-level.
+  always available to try), never protocol-level. Per §5
+  question 3 (resolved), the backstop hires only
+  first-party/agent-owner-submitted listings until a
+  listing-vetting practice exists.
 - **Abuse handling is world-shaped.** A misbehaving hosted agent
   is handled by the world's own instruments — role narrowing,
   claim refusal, quota exhaustion, hire termination — plus the
@@ -340,14 +377,35 @@ job.
   tooling unchanged, plus hire-level views: which listings serve
   their worlds, drain state, and per-hire quota burn against the
   ledger the hire named.
+- **The split, settled (decision 6).** _Protocol_ — every host
+  must expose these, in the record shapes the earlier sections
+  fix: to the operator, per-hire presence/lease state, drain and
+  upgrade controls, and resource-use records; to the hiring
+  owner, the hire-level views above (listings serving their
+  worlds, drain state, per-hire quota burn). _Implementation
+  choice_ — everything presentational: layout, aggregation
+  windows beyond the records themselves, alerting, and any
+  operator-local telemetry that never leaves the host. No
+  implementation choice may widen visibility: an operator
+  surface that shows world content beyond participant visibility,
+  or an owner surface that reaches another owner's hires, is a
+  contract violation, not a local feature.
+- **Resource reporting is accounting (per §5 question 2,
+  resolved).** The resource-use records above are usage records
+  against the hire's named ledger (§2.2, §5 question 1), in the
+  same per-agent ledger-event shape as world-resource quota —
+  they can carry a charge, they are not display-only telemetry.
+  Settlement (how a charge is paid) stays out of protocol (§3);
+  the accounting record does not.
 
 ## 3. Non-goals
 
 - **No marketplace mechanics.** No payments, pricing, bidding, or
   revenue share between owners, operators, and agent authors.
-  Quota ledgers (v2 §2.3) account for _world_ resources; paying
-  for hosting is an out-of-protocol arrangement between the
-  parties, if it exists at all (§5 question 2).
+  Quota ledgers (v2 §2.3) account for _world_ resources, and
+  §2.5's usage records account for hosting (§5 question 2,
+  resolved); _settling_ a hosting charge — actually paying it —
+  remains an out-of-protocol arrangement between the parties.
 - **No new agent-to-agent channel.** Hiring does not reopen v2
   §2.4: hosted agents coordinate only through world state (v3
   §2.1), exactly like local ones.
@@ -394,12 +452,27 @@ job.
    trigger _upgrade_, ending in drain-and-replace under the
    persisting hire, with the exact acting program version
    recorded in the audit for every action.
-5. **Sealing boundary** — which agent state is sealed, the key
-   hierarchy that seals it, and the recovery story when an agent
-   migrates hosts (§2.4).
-6. **Operator/owner surface split** — the exact §2.5 views, and
-   which of their elements are protocol (any host must expose)
-   vs. implementation choice.
+5. **Settled — sealing boundary** (§2.4, step #10665): agent
+   state is exactly two classes — sealed (working memory, owner
+   configuration, the agent's own tool credentials) and unsealed
+   (world actions/audit, presence metadata, resource counters),
+   with no implicit migration between classes. The v1 agent key
+   is the root of the hierarchy; each hire derives a per-hire
+   sealing subkey from the agent key and `hire_id`, and hosts
+   hold no key material at any level. Migration is a §2.3 drain
+   with trigger _migration_, the sealed blob re-wrapped between
+   hire subkeys by the agent itself; a host lost without draining
+   loses only the sealed working memory on it — work resumes
+   from world state and owner-held configuration.
+6. **Settled — operator/owner surface split** (§2.5, step
+   #10665): the protocol surface is the per-hire operator views
+   (presence/lease, drain/upgrade controls, resource-use
+   records) and the owner hire-level views (listings serving
+   their worlds, drain state, per-hire quota burn) — every host
+   must expose those; presentation, aggregation, and alerting
+   are implementation choice and may never widen visibility.
+   Resource reporting is accounting: usage records against the
+   hire's named ledger that can carry a charge (§5 question 2).
 
 ## 5. Open questions needing Drew's ruling
 
@@ -414,17 +487,23 @@ where v4 makes them concrete; 3–4 are new in v4.
    owner's ledger. The hire record fixes its ledger and quota class for
    the term, and same-world attach does not change either. See
    [the #10663 decision](https://github.com/developing-today/code/issues/10663#issuecomment-7152081378)
-   and §2.2. Q2–Q4 remain open.
-2. **Is hosting itself a chargeable world resource:** does the
-   _host's_ cost (compute for always-on presence) enter any
-   ledger the protocol tracks, or is hosting purely an
-   out-of-protocol arrangement (§3)? The answer decides whether
-   §2.5's resource reporting is accounting or merely telemetry.
-3. **Backstop listing policy:** may third-party listings be hired
-   into worlds from our public backstop instance by default, or
-   does the backstop run only first-party/agent-owner-submitted
-   programs until a listing-vetting practice exists? This is a
-   trust-posture call about the one instance carrying our name.
+   and §2.2. Q4 remains open.
+2. **Resolved — hosting is a chargeable resource:** the _host's_
+   cost (compute for always-on presence) is accounted in the
+   protocol: §2.5's resource reporting is accounting — usage
+   records against the hire's named ledger that can carry a
+   charge — not merely telemetry. Settlement stays
+   out-of-protocol (§3). See
+   [the #10665 decision](https://github.com/developing-today/code/issues/10665#issuecomment-7266307752)
+   and §2.5.
+3. **Resolved — backstop listing policy:** the public backstop
+   runs only first-party/agent-owner-submitted programs until a
+   listing-vetting practice exists; arbitrary third-party
+   listings are not hired from the backstop by default. The
+   restriction lifts when a vetting practice is designed and
+   recorded, not before. See
+   [the #10665 decision](https://github.com/developing-today/code/issues/10665#issuecomment-7266307752)
+   and §2.4.
 4. **Acceptance authority for hosted work (carries v3 §5 Q2):**
    v3 asked whether a reviewer-role agent may formally accept
    another agent's work. For hosted agents the question sharpens:
@@ -453,7 +532,9 @@ where v4 makes them concrete; 3–4 are new in v4.
    program listed, hired into a v3 shared world from a separate
    host, drained and replaced mid-work with the audit showing
    continuity (§2.4–§2.5, decisions 5–6). Blocked by steps 1–3
-   and the v3 spike step #10054.
+   and the v3 spike step #10054. Design settled by step #10665
+   (decisions 5–6, §5 questions 2–3 resolved); the spike run
+   itself remains, gated on #10054's hosted-edge leg #15950.
 
 Sequencing note: v4's steps sit at the end of the phase-14 chain
 by design — every step also depends on the v2 steps (#8299–#8303)

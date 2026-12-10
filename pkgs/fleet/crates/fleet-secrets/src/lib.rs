@@ -586,6 +586,31 @@ impl Default for RetryPolicy {
     }
 }
 
+/// The broker retry budget for a caller that runs behind its own
+/// short deadline: the `fleet gh` token cache (#20484, #16826
+/// design section 5). Interactive callers keep
+/// [`BROKER_RETRY_BUDGET`].
+pub const CACHE_BROKER_RETRY_BUDGET: Duration = Duration::from_secs(5);
+
+/// The retry policy for the broker leg that owns the chain's retry
+/// budget, given that budget. The full [`BROKER_RETRY_BUDGET`]
+/// yields exactly [`RetryPolicy::default`]. A shorter budget also
+/// caps the per-attempt exchange timeout at the budget, so one
+/// silent attempt cannot outlast the whole budget; a zero budget
+/// keeps the single-attempt shape and its standard attempt ceiling.
+fn owning_broker_policy(budget: Duration) -> RetryPolicy {
+    let attempt_timeout = if budget.is_zero() {
+        BROKER_ATTEMPT_TIMEOUT
+    } else {
+        budget.min(BROKER_ATTEMPT_TIMEOUT)
+    };
+    RetryPolicy {
+        budget,
+        attempt_timeout,
+        ..RetryPolicy::default()
+    }
+}
+
 /// `delay` plus up to +50% jitter, derived from the wall clock —
 /// enough to decorrelate clients that hit the same restart
 /// window; this crate takes no RNG dependency for it.
@@ -722,6 +747,23 @@ impl Resolver {
     /// #14151) that vault, and on a 1Password-provisioned seat with
     /// no vault named, the discovered single vault (#17140).
     pub fn default_chain(config: &fleet_config::Config) -> Resolver {
+        Resolver::default_chain_with_broker_budget(config, BROKER_RETRY_BUDGET)
+    }
+
+    /// [`Resolver::default_chain`] with the owning broker leg's
+    /// retry budget set to `budget` instead of
+    /// [`BROKER_RETRY_BUDGET`] (#20484). A caller that sits behind
+    /// its own deadline -- the `fleet gh` token cache, whose mint
+    /// must answer inside a client's budget -- passes
+    /// [`CACHE_BROKER_RETRY_BUDGET`], so a broker that keeps
+    /// answering `Unavailable` hands over to the fallback legs in
+    /// seconds rather than after two minutes. Interactive callers
+    /// keep [`Resolver::default_chain`] and its full budget.
+    pub fn default_chain_with_broker_budget(
+        config: &fleet_config::Config,
+        budget: Duration,
+    ) -> Resolver {
+        let owning = owning_broker_policy(budget);
         let mut sources: Vec<Box<dyn SecretSource>> = Vec::new();
         // Exactly one broker leg owns the retry budget: the first
         // one. On the laptop that is the direct leg; the
@@ -731,9 +773,9 @@ impl Resolver {
         // delay the `bws` fallback by a second budget. On the
         // sandbox there is no direct leg, and the session-broker
         // leg owns the budget.
-        let mut broker_retry = RetryPolicy::default();
+        let mut broker_retry = owning;
         if let Some(direct) = DirectBrokerSource::from_config(config) {
-            sources.push(Box::new(direct));
+            sources.push(Box::new(direct.with_retry_policy(owning)));
             broker_retry = RetryPolicy::NONE;
         }
         // The Cloudflare door (#17181): local broker → Cloudflare
@@ -945,10 +987,24 @@ impl BrokerSource {
         path: &str,
         name: &str,
     ) -> Result<Response, SecretError> {
+        self.request_with_body(method, path, name, None)
+    }
+
+    /// One framed request carrying a JSON body (#18693): the S5
+    /// put escalation is the first body-carrying framed request;
+    /// the value inside the body rides the same framed, token-named
+    /// exchange as every other broker call and is never logged.
+    fn request_with_body(
+        &self,
+        method: &str,
+        path: &str,
+        name: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<Response, SecretError> {
         let request = Request {
             method: method.to_string(),
             path: path.to_string(),
-            body: None,
+            body,
             port: Some(fleet_config::PORT_SECRETS_BROKER),
             token_file: Some(self.token_file.to_string_lossy().into_owned()),
             trip: None,
@@ -1005,6 +1061,22 @@ impl BrokerSource {
     /// pseudo-name is the verb.
     pub fn post_refresh(&self) -> Result<Response, SecretError> {
         self.request_with_method("POST", "/refresh", "refresh")
+    }
+
+    /// Escalate a dual-write put to the broker (#18693, #13948 S5
+    /// §5.5): `POST /put` with `{name, value}` — the value travels
+    /// in the framed request body only. The broker (the dual-store
+    /// writer seat) commits the primary, writes the mirror, and
+    /// answers the name-only outcome the caller renders; a 401
+    /// means the broker refused before either store was touched.
+    pub fn post_put(&self, name: &str, value: &str) -> Result<Response, SecretError> {
+        validate_name(name)?;
+        self.request_with_body(
+            "POST",
+            "/put",
+            name,
+            Some(serde_json::json!({"name": name, "value": value})),
+        )
     }
 
     /// The broker's health record (`GET /health`), unauthenticated
@@ -1164,6 +1236,20 @@ impl DirectBrokerSource {
         path: &str,
         name: &str,
     ) -> Result<(u16, serde_json::Value), SecretError> {
+        self.exchange_with_body(method, path, name, None)
+    }
+
+    /// One raw exchange carrying a JSON body (#18693): the S5 put
+    /// escalation is the first body-carrying direct request; the
+    /// value inside the body rides the broker socket only and is
+    /// never logged.
+    fn exchange_with_body(
+        &self,
+        method: &str,
+        path: &str,
+        name: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<(u16, serde_json::Value), SecretError> {
         use std::io::{Read, Write};
         let unavailable = |detail: String| SecretError::Unavailable {
             source: "secrets-broker",
@@ -1194,8 +1280,17 @@ impl DirectBrokerSource {
         // #14188: the caller's FLEET_CTX_* record as X-Fleet-Ctx-*
         // headers (empty when there is no context).
         let ctx_headers = fleet_config::ctx::Ctx::from_env().header_lines();
+        let body_bytes = body.map(|b| b.to_string()).unwrap_or_default();
+        let body_headers = if body.is_some() {
+            format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body_bytes.len()
+            )
+        } else {
+            String::new()
+        };
         let req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {}\r\n{ctx_headers}Connection: close\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {}\r\n{ctx_headers}{body_headers}Connection: close\r\n\r\n{body_bytes}",
             token.trim()
         );
         stream
@@ -1250,6 +1345,26 @@ impl DirectBrokerSource {
     /// the pseudo-name is the verb.
     pub fn post_refresh(&self) -> Result<(u16, serde_json::Value), SecretError> {
         self.exchange("POST", "/refresh", "refresh")
+    }
+
+    /// Escalate a dual-write put to the broker (#18693, #13948 S5
+    /// §5.5): `POST /put` with `{name, value}` — the value travels
+    /// in the request body only. The broker (the dual-store writer
+    /// seat) commits the primary, writes the mirror, and answers
+    /// the name-only outcome the caller renders; a 401 means the
+    /// broker refused before either store was touched.
+    pub fn post_put(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(u16, serde_json::Value), SecretError> {
+        validate_name(name)?;
+        self.exchange_with_body(
+            "POST",
+            "/put",
+            name,
+            Some(&serde_json::json!({"name": name, "value": value})),
+        )
     }
 
     /// The broker's health record (`GET /health`), unauthenticated
@@ -1630,12 +1745,21 @@ impl CommandRunner for BwsTokenRunner {
     }
 }
 
-/// Per-attempt ceiling on a single Cloudflare-door exchange
-/// (connect + write + read). The door leg is a fast cache leg
-/// ahead of the laptop broker leg: a dead door must fail over in
-/// seconds, never wedge the chain — the same discipline as
-/// [`BROKER_ATTEMPT_TIMEOUT`], with no retry budget of its own.
-pub const DOOR_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Fallback per-attempt ceiling on a single Cloudflare-door
+/// exchange (connect + write + read), used when no configured
+/// value reaches the source. The configured value
+/// (`[secrets] cloudflare_door_timeout_secs` /
+/// `FLEET_SECRETS_DOOR_TIMEOUT_SECS`, resolved by
+/// `fleet_config::Config::secrets_cloudflare_door_timeout_secs`)
+/// is what [`CloudflareDoorSource::from_config`] passes; this
+/// constant is only the compiled last resort, and it matches the
+/// config default (#19391): the historical 10s sat below measured
+/// seat-to-Cloudflare latency (14-25s+, 2026-12-02), so the door
+/// leg could never answer in time. The door leg is a fast cache
+/// leg ahead of the laptop broker leg: a dead door must fail over
+/// in bounded time, never wedge the chain — the same discipline
+/// as [`BROKER_ATTEMPT_TIMEOUT`], with no retry budget of its own.
+pub const DOOR_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Source: the Cloudflare secrets door (#17181; the door itself
 /// is #17180, a slice of #17141). An HTTPS `GET
@@ -1666,18 +1790,32 @@ pub struct CloudflareDoorSource {
     /// Path of the door-scoped service-token file. Read per
     /// resolve; never logged, never persisted by this crate.
     pub token_file: PathBuf,
+    /// The per-attempt ceiling the agent was built with (#19391).
+    pub timeout: Duration,
     agent: ureq::Agent,
 }
 
 impl CloudflareDoorSource {
     pub fn new(base_url: String, token_file: PathBuf) -> CloudflareDoorSource {
+        CloudflareDoorSource::with_timeout(base_url, token_file, DOOR_ATTEMPT_TIMEOUT)
+    }
+
+    /// The door source with a caller-chosen per-attempt ceiling
+    /// (#19391) — the shape [`CloudflareDoorSource::from_config`]
+    /// uses to carry the operator's configured value, and tests
+    /// use to prove the configured value is the effective one.
+    pub fn with_timeout(
+        base_url: String,
+        token_file: PathBuf,
+        timeout: Duration,
+    ) -> CloudflareDoorSource {
         // Platform root store, not webpki-roots alone, for the
         // same reason as fleet-queue's HTTPS legs (#13122): a seat
         // behind a TLS-intercepting egress proxy presents the
         // proxy's CA, which only the platform store carries.
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .timeout_global(Some(DOOR_ATTEMPT_TIMEOUT))
+            .timeout_global(Some(timeout))
             .tls_config(
                 ureq::tls::TlsConfig::builder()
                     .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -1688,6 +1826,7 @@ impl CloudflareDoorSource {
         CloudflareDoorSource {
             base_url: base_url.trim_end_matches('/').to_string(),
             token_file,
+            timeout,
             agent,
         }
     }
@@ -1699,9 +1838,10 @@ impl CloudflareDoorSource {
     /// Worker URL.
     pub fn from_config(config: &fleet_config::Config) -> Option<CloudflareDoorSource> {
         let token_file = config.secrets_cloudflare_door_token_file()?;
-        Some(CloudflareDoorSource::new(
+        Some(CloudflareDoorSource::with_timeout(
             config.secrets_cloudflare_door_url(),
             token_file,
+            Duration::from_secs(config.secrets_cloudflare_door_timeout_secs()),
         ))
     }
 
@@ -2108,6 +2248,7 @@ impl BwsStore {
     }
 }
 
+pub mod capabilities;
 pub mod model;
 mod op;
 pub mod provider;
@@ -2291,6 +2432,36 @@ pub fn dual_put(
 
 #[cfg(test)]
 mod tests {
+
+    // Oracle (#20484): the full budget leaves the interactive
+    // policy exactly as before.
+    #[test]
+    fn the_full_broker_budget_is_the_default_policy() {
+        assert_eq!(
+            super::owning_broker_policy(BROKER_RETRY_BUDGET),
+            RetryPolicy::default()
+        );
+    }
+
+    // Oracle (#20484): the cache budget caps both the retry loop
+    // and a single attempt at 5s, and keeps the backoff shape.
+    #[test]
+    fn the_cache_broker_budget_caps_retries_and_each_attempt() {
+        let policy = super::owning_broker_policy(CACHE_BROKER_RETRY_BUDGET);
+        assert_eq!(policy.budget, Duration::from_secs(5));
+        assert_eq!(policy.attempt_timeout, Duration::from_secs(5));
+        assert_eq!(policy.initial_delay, BROKER_RETRY_INITIAL_DELAY);
+        assert_eq!(policy.max_delay, BROKER_RETRY_MAX_DELAY);
+    }
+
+    // Oracle (#20484): a zero budget is still one attempt with the
+    // standard ceiling, not a zero-length attempt.
+    #[test]
+    fn a_zero_broker_budget_keeps_the_attempt_ceiling() {
+        let policy = super::owning_broker_policy(Duration::ZERO);
+        assert_eq!(policy.budget, Duration::ZERO);
+        assert_eq!(policy.attempt_timeout, BROKER_ATTEMPT_TIMEOUT);
+    }
     use super::*;
 
     // ---- Scope (#10358 S1, design record §6) ----
@@ -2894,6 +3065,34 @@ mod tests {
             }
             other => panic!("expected door Unavailable, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn door_timeout_comes_from_config_not_the_compiled_constant() {
+        // Oracle (#19391 acceptance): changing the config value
+        // changes the effective door attempt timeout without
+        // recompiling — from_config carries the configured value
+        // into the source, and the unset default is the documented
+        // 30s, not the historical 10s that measured latency
+        // (14-25s+) made unreachable.
+        let mut config = fleet_config::Config::default();
+        config.secrets.cloudflare_door_token_file = Some("tools/door-token".to_string());
+        let door = CloudflareDoorSource::from_config(&config).unwrap();
+        assert_eq!(
+            door.timeout,
+            Duration::from_secs(fleet_config::DEFAULT_SECRETS_DOOR_TIMEOUT_SECS)
+        );
+        assert_eq!(door.timeout, Duration::from_secs(30));
+        config.secrets.cloudflare_door_timeout_secs = Some(45);
+        let door = CloudflareDoorSource::from_config(&config).unwrap();
+        assert_eq!(door.timeout, Duration::from_secs(45));
+        // The bare constructor keeps the compiled fallback, which
+        // is the same 30s.
+        let door = CloudflareDoorSource::new(
+            "https://door.example".to_string(),
+            door_token_file("door-token-test\n"),
+        );
+        assert_eq!(door.timeout, DOOR_ATTEMPT_TIMEOUT);
     }
 
     #[test]

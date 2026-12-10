@@ -1,0 +1,1 @@
+package [Consumer] { puzzle: "../package.roc" }

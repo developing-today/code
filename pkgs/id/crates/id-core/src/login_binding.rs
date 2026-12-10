@@ -811,12 +811,17 @@ pub enum ChallengePurpose {
         /// The requested scope entries (worlds × capabilities, #5889).
         scope: Vec<String>,
     },
+    /// Replace the account's OPAQUE password file and wrapped ID key
+    /// ciphertext (a password change). It never touches the binding:
+    /// the bound ID key itself is what authorises the change.
+    PasswordReplacement,
 }
 
 impl ChallengePurpose {
     fn to_value(&self) -> Value {
         match self {
             Self::LoginAcceptance => map(vec![("kind", text("login"))]),
+            Self::PasswordReplacement => map(vec![("kind", text("password-replacement"))]),
             Self::DeviceEnrolment { device_key, scope } => map(vec![
                 ("kind", text("device-enrolment")),
                 ("device_key", Value::Bytes(device_key.to_vec())),
@@ -876,7 +881,15 @@ impl Challenge {
     ///
     /// [`BindingError::Cbor`] if the encoder rejects the value.
     pub fn signing_preimage(&self) -> Result<Vec<u8>, BindingError> {
-        let value = map(vec![
+        let mut out = Vec::new();
+        out.extend_from_slice(CHALLENGE_DOMAIN.as_bytes());
+        out.push(0);
+        out.extend_from_slice(&encode_canonical(&self.to_value())?);
+        Ok(out)
+    }
+
+    fn to_value(&self) -> Value {
+        map(vec![
             ("v", Value::UInt(STATEMENT_VERSION)),
             ("nonce", Value::Bytes(self.nonce.to_vec())),
             ("audience", text(&self.audience)),
@@ -884,12 +897,7 @@ impl Challenge {
             ("purpose", self.purpose.to_value()),
             ("issued_at", Value::UInt(self.issued_at)),
             ("expires_at", Value::UInt(self.expires_at)),
-        ]);
-        let mut out = Vec::new();
-        out.extend_from_slice(CHALLENGE_DOMAIN.as_bytes());
-        out.push(0);
-        out.extend_from_slice(&encode_canonical(&value)?);
-        Ok(out)
+        ])
     }
 
     /// Client side: signs the challenge with the held ID key.
@@ -1026,6 +1034,246 @@ impl ChallengeIssuer {
     /// How many challenges are outstanding.
     pub fn outstanding(&self) -> usize {
         self.outstanding.len()
+    }
+}
+
+// Wire encodings. The authorizer's transports (see `id-store`'s
+// `login_wire`) carry these records as canonical CBOR, in the same
+// value shapes the signatures and the persisted history already use,
+// so a challenge decoded by a client re-encodes to exactly the bytes
+// the server signs over. Every decoder refuses unknown fields.
+
+impl AuthAccount {
+    /// The account as a wire value.
+    pub fn to_wire(&self) -> Value {
+        self.to_value()
+    }
+
+    /// Decodes an account from a wire value.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Field`] for a malformed account.
+    pub fn from_wire(value: &Value) -> Result<Self, BindingError> {
+        Self::from_value(value)
+    }
+}
+
+impl ChallengePurpose {
+    /// The purpose as a wire value.
+    pub fn to_wire(&self) -> Value {
+        self.to_value()
+    }
+
+    /// Decodes a purpose from a wire value, applying the same checks
+    /// as issuing one (a valid device key and a bounded, non-empty
+    /// scope for a device enrolment).
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError`] for a malformed purpose.
+    pub fn from_wire(value: &Value) -> Result<Self, BindingError> {
+        let fields = Fields::new(value, &["kind", "device_key", "scope"])?;
+        let purpose = match fields.text("kind")? {
+            "login" => {
+                fields.only(&["kind"])?;
+                Self::LoginAcceptance
+            }
+            "password-replacement" => {
+                fields.only(&["kind"])?;
+                Self::PasswordReplacement
+            }
+            "device-enrolment" => {
+                let Value::Array(entries) = fields.get("scope")? else {
+                    return Err(BindingError::Field {
+                        field: "scope",
+                        problem: "is not an array",
+                    });
+                };
+                if entries.len() > MAX_SCOPE_ENTRIES {
+                    return Err(BindingError::Field {
+                        field: "scope",
+                        problem: "has too many entries",
+                    });
+                }
+                let scope = entries
+                    .iter()
+                    .map(|entry| match entry {
+                        Value::Text(entry) => Ok(entry.clone()),
+                        _ => Err(BindingError::Field {
+                            field: "scope",
+                            problem: "has an entry that is not text",
+                        }),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Self::DeviceEnrolment {
+                    device_key: fields.bytes32("device_key")?,
+                    scope,
+                }
+            }
+            _ => {
+                return Err(BindingError::Field {
+                    field: "kind",
+                    problem: "is not a known challenge purpose",
+                });
+            }
+        };
+        purpose.check()?;
+        Ok(purpose)
+    }
+}
+
+impl SignedBinding {
+    /// The signed binding as a wire value.
+    pub fn to_wire(&self) -> Value {
+        self.to_value()
+    }
+
+    /// Decodes a signed binding from a wire value. Signatures are not
+    /// checked here; the registry checks them when it admits one.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError`] for a malformed binding.
+    pub fn from_wire(value: &Value) -> Result<Self, BindingError> {
+        Self::from_value(value)
+    }
+}
+
+impl StoredBinding {
+    /// The stored binding as a wire value.
+    pub fn to_wire(&self) -> Value {
+        let mut entries = vec![
+            ("statement", self.statement.to_value()),
+            ("statement_hash", Value::Bytes(self.statement_hash.to_vec())),
+            ("self_signature", Value::Bytes(self.self_signature.to_vec())),
+        ];
+        if let Some(authority) = &self.authority {
+            entries.push(("authority", authority.to_value()));
+        }
+        map(entries)
+    }
+
+    /// Decodes a stored binding from a wire value. The statement hash
+    /// must be the statement's own.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError`] for a malformed binding or a hash that does
+    /// not match the statement.
+    pub fn from_wire(value: &Value) -> Result<Self, BindingError> {
+        let fields = Fields::new(
+            value,
+            &["statement", "statement_hash", "self_signature", "authority"],
+        )?;
+        let statement = BindingStatement::from_value(fields.get("statement")?)?;
+        let statement_hash = fields.bytes32("statement_hash")?;
+        if statement_hash != statement.hash()? {
+            return Err(BindingError::Field {
+                field: "statement_hash",
+                problem: "is not the statement's hash",
+            });
+        }
+        Ok(Self {
+            statement,
+            statement_hash,
+            self_signature: bytes64(fields.get("self_signature")?, "self_signature")?,
+            authority: if fields.has("authority") {
+                Some(BindingAuthority::from_value(fields.get("authority")?)?)
+            } else {
+                None
+            },
+        })
+    }
+}
+
+impl Challenge {
+    /// The challenge as a wire value: the same value its signing
+    /// preimage encodes.
+    pub fn to_wire(&self) -> Value {
+        self.to_value()
+    }
+
+    /// Decodes a challenge from a wire value.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError`] for a malformed challenge.
+    pub fn from_wire(value: &Value) -> Result<Self, BindingError> {
+        let fields = Fields::new(
+            value,
+            &[
+                "v",
+                "nonce",
+                "audience",
+                "account",
+                "purpose",
+                "issued_at",
+                "expires_at",
+            ],
+        )?;
+        if fields.uint("v")? != STATEMENT_VERSION {
+            return Err(BindingError::Field {
+                field: "v",
+                problem: "is not a supported version",
+            });
+        }
+        let audience = fields.text("audience")?;
+        check_text("audience", audience)?;
+        Ok(Self {
+            nonce: fields.bytes32("nonce")?,
+            audience: audience.to_owned(),
+            account: AuthAccount::from_value(fields.get("account")?)?,
+            purpose: ChallengePurpose::from_wire(fields.get("purpose")?)?,
+            issued_at: fields.uint("issued_at")?,
+            expires_at: fields.uint("expires_at")?,
+        })
+    }
+}
+
+impl ChallengeResponse {
+    /// The response as a wire value.
+    pub fn to_wire(&self) -> Value {
+        map(vec![
+            ("nonce", Value::Bytes(self.nonce.to_vec())),
+            ("signature", Value::Bytes(self.signature.to_vec())),
+        ])
+    }
+
+    /// Decodes a response from a wire value.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError::Field`] for a malformed response.
+    pub fn from_wire(value: &Value) -> Result<Self, BindingError> {
+        let fields = Fields::new(value, &["nonce", "signature"])?;
+        Ok(Self {
+            nonce: fields.bytes32("nonce")?,
+            signature: bytes64(fields.get("signature")?, "signature")?,
+        })
+    }
+}
+
+impl VerifiedChallenge {
+    /// The verified challenge as a wire value.
+    pub fn to_wire(&self) -> Value {
+        map(vec![
+            ("challenge", self.challenge.to_value()),
+            ("signer", Value::Bytes(self.signer.to_vec())),
+        ])
+    }
+
+    /// Decodes a verified challenge from a wire value.
+    ///
+    /// # Errors
+    ///
+    /// [`BindingError`] for a malformed record.
+    pub fn from_wire(value: &Value) -> Result<Self, BindingError> {
+        let fields = Fields::new(value, &["challenge", "signer"])?;
+        Ok(Self {
+            challenge: Challenge::from_wire(fields.get("challenge")?)?,
+            signer: fields.bytes32("signer")?,
+        })
     }
 }
 
@@ -1515,6 +1763,35 @@ mod tests {
     }
 
     #[test]
+    fn password_replacement_purpose_is_signed_apart_from_login() {
+        let (registry, k) = enrolled(1);
+        let mut issuer = ChallengeIssuer::new("https://id.example", 60).unwrap();
+        let replacement = issuer
+            .issue(
+                &registry,
+                &account(),
+                ChallengePurpose::PasswordReplacement,
+                NOW,
+            )
+            .unwrap();
+        let mut as_login = replacement.clone();
+        as_login.purpose = ChallengePurpose::LoginAcceptance;
+        // The purpose is inside the signed bytes, so a login signature
+        // can never stand in for a password replacement.
+        assert_ne!(
+            replacement.signing_preimage().unwrap(),
+            as_login.signing_preimage().unwrap()
+        );
+        let verified = issuer
+            .verify(&registry, &replacement.sign(&k).unwrap(), NOW)
+            .unwrap();
+        assert_eq!(
+            verified.challenge.purpose,
+            ChallengePurpose::PasswordReplacement
+        );
+    }
+
+    #[test]
     fn invariant_6_enrolment_challenge_names_scope_and_mints_no_delegation() {
         let (registry, k) = enrolled(1);
         let mut issuer = ChallengeIssuer::new("https://id.example", 60).unwrap();
@@ -1589,5 +1866,130 @@ mod tests {
             )
             .unwrap();
         assert_eq!(issuer.outstanding(), 1);
+    }
+
+    #[test]
+    fn test_wire_records_round_trip_through_canonical_bytes() {
+        fn through(value: &Value) -> Value {
+            decode_canonical(&encode_canonical(value).unwrap()).unwrap()
+        }
+        let (mut registry, k) = enrolled(1);
+        let stored = registry.binding(&account()).unwrap().clone();
+        assert_eq!(
+            StoredBinding::from_wire(&through(&stored.to_wire())).unwrap(),
+            stored
+        );
+        let signed = SignedBinding::update(next(&stored, &key(2)), &key(2), &k).unwrap();
+        assert_eq!(
+            SignedBinding::from_wire(&through(&signed.to_wire())).unwrap(),
+            signed
+        );
+        let updated = registry
+            .update(signed, &NoRecoveryThreshold)
+            .unwrap()
+            .clone();
+        assert_eq!(
+            StoredBinding::from_wire(&through(&updated.to_wire())).unwrap(),
+            updated
+        );
+
+        let opaque = AuthAccount::opaque("alice").unwrap();
+        assert_eq!(
+            AuthAccount::from_wire(&through(&opaque.to_wire())).unwrap(),
+            opaque
+        );
+
+        let mut issuer = ChallengeIssuer::new("https://id.example", 60).unwrap();
+        for purpose in [
+            ChallengePurpose::LoginAcceptance,
+            ChallengePurpose::PasswordReplacement,
+            ChallengePurpose::DeviceEnrolment {
+                device_key: key(7).verifying_key().to_bytes(),
+                scope: vec!["world-a:read".to_owned(), "world-b:post".to_owned()],
+            },
+        ] {
+            assert_eq!(
+                ChallengePurpose::from_wire(&through(&purpose.to_wire())).unwrap(),
+                purpose
+            );
+            let challenge = issuer.issue(&registry, &account(), purpose, NOW).unwrap();
+            let decoded = Challenge::from_wire(&through(&challenge.to_wire())).unwrap();
+            assert_eq!(decoded, challenge);
+            // A client signing what it decoded signs the server's bytes.
+            let response = decoded.sign(&key(2)).unwrap();
+            let response = ChallengeResponse::from_wire(&through(&response.to_wire())).unwrap();
+            let verified = issuer.verify(&registry, &response, NOW + 1).unwrap();
+            assert_eq!(
+                VerifiedChallenge::from_wire(&through(&verified.to_wire())).unwrap(),
+                verified
+            );
+        }
+    }
+
+    #[test]
+    fn test_wire_decoders_refuse_malformed_records() {
+        let (registry, _) = enrolled(1);
+        let stored = registry.binding(&account()).unwrap();
+
+        // A stored binding whose hash is not its statement's.
+        let mut forged = stored.clone();
+        forged.statement_hash = [0; 32];
+        assert!(StoredBinding::from_wire(&forged.to_wire()).is_err());
+
+        // Unknown fields are refused on every record.
+        let Value::Map(mut entries) = stored.to_wire() else {
+            unreachable!()
+        };
+        entries.push((text("zzz_extra"), Value::Null));
+        assert!(StoredBinding::from_wire(&Value::Map(entries)).is_err());
+        let Value::Map(mut entries) = ChallengeResponse {
+            nonce: [1; NONCE_LEN],
+            signature: [2; 64],
+        }
+        .to_wire() else {
+            unreachable!()
+        };
+        entries.push((text("zzz_extra"), Value::Null));
+        assert!(ChallengeResponse::from_wire(&Value::Map(entries)).is_err());
+
+        // A device enrolment must name a scope and a valid key.
+        let empty = map(vec![
+            ("kind", text("device-enrolment")),
+            (
+                "device_key",
+                Value::Bytes(key(7).verifying_key().to_bytes().to_vec()),
+            ),
+            ("scope", Value::Array(Vec::new())),
+        ]);
+        assert!(ChallengePurpose::from_wire(&empty).is_err());
+        let wide = map(vec![
+            ("kind", text("device-enrolment")),
+            (
+                "device_key",
+                Value::Bytes(key(7).verifying_key().to_bytes().to_vec()),
+            ),
+            (
+                "scope",
+                Value::Array(
+                    (0..=MAX_SCOPE_ENTRIES)
+                        .map(|n| text(&n.to_string()))
+                        .collect(),
+                ),
+            ),
+        ]);
+        assert!(ChallengePurpose::from_wire(&wide).is_err());
+        let login_with_scope = map(vec![
+            ("kind", text("login")),
+            ("scope", Value::Array(vec![text("x")])),
+        ]);
+        assert!(ChallengePurpose::from_wire(&login_with_scope).is_err());
+        assert!(ChallengePurpose::from_wire(&map(vec![("kind", text("nope"))])).is_err());
+
+        // A short signature is refused.
+        let short = map(vec![
+            ("nonce", Value::Bytes(vec![1; NONCE_LEN])),
+            ("signature", Value::Bytes(vec![2; 63])),
+        ]);
+        assert!(ChallengeResponse::from_wire(&short).is_err());
     }
 }

@@ -73,18 +73,35 @@
 //! the commit half the local producers that write an event and its
 //! body in one call (the talk-page and thread writers) need.
 //!
-//! # What this slice does not do
+//! # Batch and shared-store admission
 //!
-//! The production callers (`EventStore::ingest` from the sync
-//! receiver, the batch path, and the `LocalEvents` local
-//! producers) still take raw event bytes: routing a caller
-//! through this adapter needs it to own a configured pipeline
-//! (gate policy, tenant context, reauthorizer) and to mint the
-//! carrier envelope for its own writes, which is the remaining
-//! follow-on slice. The inventory
-//! (`tests/operation-path-inventory.md`, P-WR-02) records the
-//! pipeline-backed entry point and keeps the row `partial` until
-//! the callers migrate.
+//! [`EventsAdmission::admit_batch`] admits a slice of
+//! [`BatchAdmissionItem`] entries in order through the same fixed
+//! pipeline and carrier gate, returning one `Result` per input item
+//! in order. A carrier, gate, replay, prepare, or reauthorization
+//! refusal fails only its own entry in place: no hook runs and
+//! nothing reaches the store for that entry, while valid sibling
+//! entries before and after it still commit in causal order.
+//!
+//! [`EventsAdmission::admit_shared`] and
+//! [`EventsAdmission::admit_batch_shared`] provide the same
+//! pipeline-backed admission over a [`SharedEventStore`]: the
+//! carrier check, gate, prepare hooks, and commit-time
+//! reauthorization run without holding the store write lock, and
+//! only the commit step acquires the lock via
+//! [`SharedEventStore::ingest`].
+//!
+//! # What remains
+//!
+//! The local `LocalEvents` producers now mint a signed carrier and
+//! use this adapter before their store commit, live LogSync ingress
+//! uses `SyncAdmission` (P-SY-01), and batch/shared callers can now
+//! route through [`EventsAdmission::admit_batch`] and
+//! [`EventsAdmission::admit_batch_shared`]. The raw
+//! [`EventStore::ingest_batch`] compatibility worker/API remains for
+//! legacy V1 and fixture callers, so the operation-path inventory
+//! (`tests/operation-path-inventory.md`, P-WR-02) remains `partial`
+//! until every raw batch caller retires.
 //!
 //! [`FileOperationLedger`]: id_store::admission::FileOperationLedger
 //! [`FileOutboxJournal`]: id_store::admission::FileOutboxJournal
@@ -96,13 +113,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use id_core::admission_gate::{AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
 use id_core::signed_envelope::{Envelope, EnvelopeError};
 use id_store::admission::{
     AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
     LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
 };
 use id_store::chain::{self, Event};
+use id_store::store_traits::{EventStoreBackend, SharedEventStore};
 
 use crate::event_store::{EventStore, Ingest};
 
@@ -195,7 +215,7 @@ impl EventsAdmission {
         context: &AdmissionContext,
         now_ms: u64,
     ) -> Result<EventsAdmissionOutcome, LifecycleRejection> {
-        self.admit_inner(store, operation_id, envelope, None, context, now_ms)
+        self.admit_with_body(store, operation_id, envelope, None, context, now_ms)
     }
 
     /// Admits one retained event together with the body its
@@ -221,17 +241,99 @@ impl EventsAdmission {
         context: &AdmissionContext,
         now_ms: u64,
     ) -> Result<EventsAdmissionOutcome, LifecycleRejection> {
-        self.admit_inner(store, operation_id, envelope, body, context, now_ms)
+        self.admit_with_commit(operation_id, envelope, context, |payload| {
+            let result = match body {
+                Some(body) => store.ingest_with_body(payload, Some(body), now_ms),
+                None => store.ingest(payload, now_ms),
+            };
+            result.map_err(|err| format!("event store ingest failed: {err}"))
+        })
     }
 
-    fn admit_inner(
+    /// Admits one retained event (with an optional committed body)
+    /// into a shared generic store. The carrier gate, envelope gate,
+    /// replay check, prepare hooks, and commit-time reauthorization
+    /// run without holding the store write lock; only the commit step
+    /// calls [`SharedEventStore::ingest`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::admit`].
+    pub fn admit_shared<S: EventStoreBackend>(
         &self,
-        store: &mut EventStore,
+        store: &SharedEventStore<S>,
         operation_id: OperationId,
         envelope: &Envelope,
         body: Option<&[u8]>,
         context: &AdmissionContext,
         now_ms: u64,
+    ) -> Result<EventsAdmissionOutcome, LifecycleRejection> {
+        self.admit_with_commit(operation_id, envelope, context, |payload| {
+            store
+                .ingest(payload, body, now_ms)
+                .map_err(|err| format!("event store ingest failed: {err}"))
+        })
+    }
+
+    /// Admits a batch of retained events in order through the fixed
+    /// pipeline, returning one outcome per input item in order.
+    ///
+    /// Every item runs through the full carrier gate, envelope gate,
+    /// replay ledger, prepare hooks, commit-time reauthorization,
+    /// store ingest, and outbox delivery. A refusal on one item fails
+    /// only that item in place — no hook runs and nothing reaches the
+    /// store for it — while valid sibling items before and after it
+    /// still commit in causal order.
+    pub fn admit_batch(
+        &self,
+        store: &mut EventStore,
+        items: &[BatchAdmissionItem<'_>],
+        now_ms: u64,
+    ) -> Vec<Result<EventsAdmissionOutcome, LifecycleRejection>> {
+        let mut outcomes = Vec::with_capacity(items.len());
+        for item in items {
+            outcomes.push(self.admit_with_body(
+                store,
+                item.operation_id.clone(),
+                item.envelope,
+                item.body,
+                item.context,
+                now_ms,
+            ));
+        }
+        outcomes
+    }
+
+    /// Admits a batch of retained events in order into a shared
+    /// generic store, acquiring the store write lock only for each
+    /// admitted item's commit step. Refusal isolation and ordering
+    /// match [`Self::admit_batch`].
+    pub fn admit_batch_shared<S: EventStoreBackend>(
+        &self,
+        store: &SharedEventStore<S>,
+        items: &[BatchAdmissionItem<'_>],
+        now_ms: u64,
+    ) -> Vec<Result<EventsAdmissionOutcome, LifecycleRejection>> {
+        let mut outcomes = Vec::with_capacity(items.len());
+        for item in items {
+            outcomes.push(self.admit_shared(
+                store,
+                item.operation_id.clone(),
+                item.envelope,
+                item.body,
+                item.context,
+                now_ms,
+            ));
+        }
+        outcomes
+    }
+
+    fn admit_with_commit(
+        &self,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+        commit: impl FnOnce(&[u8]) -> Result<Ingest, String>,
     ) -> Result<EventsAdmissionOutcome, LifecycleRejection> {
         // Carrier gate, part of the fixed gate: the carried
         // object's semantics, checked before any hook runs.
@@ -241,17 +343,9 @@ impl EventsAdmission {
         let outcome = self
             .pipeline
             .run(operation_id, envelope, context, |_commit| {
-                let result = match body {
-                    Some(body) => store.ingest_with_body(&envelope.payload, Some(body), now_ms),
-                    None => store.ingest(&envelope.payload, now_ms),
-                };
-                match result {
-                    Ok(ingest) => {
-                        ingest_slot = Some(ingest);
-                        Ok(())
-                    }
-                    Err(err) => Err(format!("event store ingest failed: {err}")),
-                }
+                let ingest = commit(&envelope.payload)?;
+                ingest_slot = Some(ingest);
+                Ok(())
             })?;
 
         match outcome {
@@ -277,6 +371,53 @@ impl EventsAdmission {
             PipelineOutcome::AlreadyCommitted { receipt } => {
                 Ok(EventsAdmissionOutcome::AlreadyCommitted { receipt })
             }
+        }
+    }
+}
+
+/// One carrier item presented to [`EventsAdmission::admit_batch`] or
+/// [`EventsAdmission::admit_batch_shared`].
+#[derive(Debug, Clone)]
+pub struct BatchAdmissionItem<'a> {
+    /// Stable operation identity for replay/idempotency tracking.
+    pub operation_id: OperationId,
+    /// Signed [`EVENTS_DOMAIN`] carrier envelope for one chain event.
+    pub envelope: &'a Envelope,
+    /// Optional body bytes committed by the carried event's header.
+    pub body: Option<&'a [u8]>,
+    /// Authenticated tenant and authorization context for the item.
+    pub context: &'a AdmissionContext,
+}
+
+impl<'a> BatchAdmissionItem<'a> {
+    /// Builds a bodyless batch admission item.
+    #[must_use]
+    pub fn new(
+        operation_id: OperationId,
+        envelope: &'a Envelope,
+        context: &'a AdmissionContext,
+    ) -> Self {
+        Self {
+            operation_id,
+            envelope,
+            body: None,
+            context,
+        }
+    }
+
+    /// Builds a batch admission item carrying the body its header commits to.
+    #[must_use]
+    pub fn with_body(
+        operation_id: OperationId,
+        envelope: &'a Envelope,
+        body: &'a [u8],
+        context: &'a AdmissionContext,
+    ) -> Self {
+        Self {
+            operation_id,
+            envelope,
+            body: Some(body),
+            context,
         }
     }
 }
@@ -433,5 +574,23 @@ mod tests {
         let err = check_carrier(&envelope).unwrap_err();
         assert_eq!(err.stage(), "gate");
         assert_eq!(err.class(), "signer_binding");
+    }
+
+    #[test]
+    fn batch_admission_item_builders_preserve_optional_body() {
+        let event = chain_event(11);
+        let key = SigningKey::from_bytes(&[11; 32]);
+        let envelope = carrier_envelope(&event, EVENTS_DOMAIN, *key.verifying_key().as_bytes());
+        let ctx = AdmissionContext::new("alice", TENANT, "admission:write").unwrap();
+        let op_plain = OperationId::new("op-plain").unwrap();
+        let plain = BatchAdmissionItem::new(op_plain.clone(), &envelope, &ctx);
+        assert_eq!(plain.operation_id, op_plain);
+        assert!(plain.body.is_none());
+
+        let op_body = OperationId::new("op-body").unwrap();
+        let body = b"payload-body";
+        let with_body = BatchAdmissionItem::with_body(op_body.clone(), &envelope, body, &ctx);
+        assert_eq!(with_body.operation_id, op_body);
+        assert_eq!(with_body.body, Some(body.as_slice()));
     }
 }

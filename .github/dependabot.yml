@@ -30,7 +30,6 @@ updates:
       - "/pkgs/d1-gateway/worker"
       - "/pkgs/desktop-commander/worker"
       - "/pkgs/dot-bridge/site"
-      - "/pkgs/fleet/conductor-hosted"
       - "/pkgs/fleet/hosted-worker"
       - "/pkgs/github-ci/worker"
       - "/pkgs/hosted-primitives"
@@ -117,6 +116,27 @@ updates:
     open-pull-requests-limit: 0
     ignore:
       - dependency-name: "decode-uri-component"
+  # pkgs/desktop-commander needs its own entry for one ignore (#20537):
+  # it is exclude-paths'd out of the shared npm entry above
+  # (tarball-built, vendored lock + npmDepsHash), so no entry's ignore
+  # reaches its security-update jobs, and Dependabot keeps failing
+  # security_update_not_possible for glob there (alert #1016). The
+  # vulnerable glob 7.x is transitive only, through exceljs@4.4.0
+  # (archiver-utils glob@^7.1.4/^7.2.3, rimraf@2.7.1 glob@^7.1.3); there
+  # is no patched glob 7.x — the fix is the major jump to 14.0.6, outside
+  # every blocking range, and Dependabot's only update path would
+  # downgrade exceljs 4.4.0 to 0.3.0. The manifest's direct glob is
+  # already ^14.0.7. open-pull-requests-limit: 0 keeps this entry from
+  # opening version-update PRs for the tarball-built directory — it
+  # exists only to carry the ignore to security updates, same shape as
+  # the pkgs/grok-cli entry above (#15492).
+  - package-ecosystem: "npm"
+    directory: "/pkgs/desktop-commander"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "glob"
   # atlas-search/worker is split out of the shared npm entry: its test
   # pool (@cloudflare/vitest-pool-workers 0.23, the latest release)
   # requires vitest ^4.1.0, and the grouped bump has twice proposed
@@ -132,9 +152,23 @@ updates:
     groups:
       npm-atlas-search-worker:
         patterns: ["*"]
+  # The id e2e suite runs Playwright against nixpkgs' playwright-driver
+  # browsers, so @playwright/test must stay on the nixpkgs driver version
+  # (1.63.0 today). A bump past it looks for browser revisions the Nix
+  # link farm doesn't have and fails every e2e spec (#13843). Move it
+  # with the flake's nixpkgs, not on its own.
+  - package-ecosystem: "bun"
+    directory: "/pkgs/id/e2e"
+    schedule:
+      interval: "weekly"
+    groups:
+      bun:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "@playwright/test"
   - package-ecosystem: "bun"
     directories:
-      - "/pkgs/id/e2e"
+      - "/pkgs/fleet/conductor-hosted"
       - "/pkgs/id/web"
       - "/pkgs/mcpx/plugin/opencode"
       - "/pm-stack/aggregator"
@@ -167,6 +201,50 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+    ignore:
+      # bevy and bevy_ecs must move together: id-bevy-bridge pins bevy_ecs
+      # while the presenter and native shell take it through bevy. A grouped
+      # bump that moves one and not the other splits bevy_ecs in the lock and
+      # breaks the presenter (#13843). Bevy 0.x minors are breaking, so they
+      # are bumped by hand, together, behind `just test-bevy-bridge`.
+      - dependency-name: "bevy"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "bevy_*"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # jni 0.x minors change the JNIEnv API that id-android-remote's
+      # android_jni.rs calls, and nothing in PR CI compiles that file for an
+      # Android target. Bump it by hand and check it with the id shell
+      # release's Android leg (id-shell-release.yml, platform android).
+      - dependency-name: "jni"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # iroh-blobs and iroh-gossip must move with iroh-docs, which pins
+      # them: a grouped bump that moves them alone puts two iroh-blobs
+      # versions in the lock and id-store stops compiling (#18039, #19398).
+      # They are bumped by hand, together, once iroh-docs moves.
+      - dependency-name: "iroh-blobs"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "iroh-gossip"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # n0-mainline must move with iroh-mainline-address-lookup, which pins
+      # it for tests/dht_testnet.rs. The same grouped bump (#19398) moved the
+      # plain dev-dependency to 0.8, the version the renamed n0-mainline-08
+      # already names, and cargo metadata refused the workspace ("depends on
+      # crate n0-mainline v0.8.0 multiple times with different names").
+      - dependency-name: "n0-mainline"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # bao-tree must match the version iroh-blobs uses: id-core's
+      # swarm_live test passes bao-tree ChunkNum ranges into iroh-blobs, and
+      # a grouped bump to 0.17 alone made them different types, so the test
+      # target stopped compiling. It moves with iroh-blobs, by hand.
+      - dependency-name: "bao-tree"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: "pip"
     directory: "/"
     schedule:

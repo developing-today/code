@@ -219,12 +219,14 @@ describe("buildWeeklyReview + renderWeeklyReview (oracle: design §7 report cont
       weekEndMs: WEEK_END,
       generatedAt: iso(WEEK_END),
       reweight: run,
-      proposalPrs: [{
-        key: proposal().key,
-        branch: "quota-proposal/caution-margin/NEAR_PCT/80-to-85",
-        url: "https://example.invalid/pr/1",
-        disposition: "opened",
-      }],
+      proposalPrs: [
+        {
+          key: proposal().key,
+          branch: "quota-proposal/caution-margin/NEAR_PCT/80-to-85",
+          url: "https://example.invalid/pr/1",
+          disposition: "opened",
+        },
+      ],
     });
     expect(review.noChangeFinding).toBeNull();
     const md = renderWeeklyReview(review);
@@ -248,12 +250,14 @@ describe("buildWeeklyReview + renderWeeklyReview (oracle: design §7 report cont
       weekEndMs: WEEK_END,
       generatedAt: iso(WEEK_END),
       reweight: run,
-      proposalPrs: [{
-        key: proposal().key,
-        branch: "quota-proposal/caution-margin/NEAR_PCT/80-to-85",
-        url: closedUrl,
-        disposition: "closed_unmerged",
-      }],
+      proposalPrs: [
+        {
+          key: proposal().key,
+          branch: "quota-proposal/caution-margin/NEAR_PCT/80-to-85",
+          url: closedUrl,
+          disposition: "closed_unmerged",
+        },
+      ],
     });
 
     expect(review.proposals[0]).toMatchObject({ prUrl: closedUrl, prDisposition: "closed_unmerged" });

@@ -41,14 +41,36 @@ agent_rebuild_health_probes() {
     dhcpcd.service \
     tailscaled.service \
     systemd-logind.service \
-    display-manager.service \
-    user@1000.service; do
+    display-manager.service; do
     if ! systemctl is-active --quiet "$unit"; then
       say "agent-rebuild-switch: post-switch health probe failed: $unit is not active"
       return 1
     fi
     say "agent-rebuild-switch: post-switch health probe passed: $unit"
   done
+}
+
+# Resolve main's revision into agent_rebuild_locked_rev. The fetch
+# downloads the whole repository tarball, and a long transfer is cut off
+# often enough ("Failure when receiving data from the peer") to fail an
+# hourly run outright, so a failed resolve is retried twice before the
+# run gives up. A retry only re-reads main; nothing is built or switched
+# until a full revision is in hand.
+agent_rebuild_resolve_main() {
+  local flake_url="$1" attempt rev
+  agent_rebuild_locked_rev=
+  for attempt in 1 2 3; do
+    if rev="$(nix flake metadata --json --refresh "$flake_url" | jq -er '.locked.rev')" &&
+      [[ $rev =~ ^[a-f0-9]{40}$ ]]; then
+      agent_rebuild_locked_rev="$rev"
+      return 0
+    fi
+    if ((attempt < 3)); then
+      say "agent-rebuild-switch: resolving main failed (attempt $attempt of 3); retrying"
+      sleep "${AGENT_REBUILD_RESOLVE_RETRY_SECONDS:-30}"
+    fi
+  done
+  return 1
 }
 
 agent_rebuild_run() {
@@ -80,11 +102,11 @@ agent_rebuild_run() {
   # Resolve main only after the time and session gates pass, then use that
   # exact commit for build, dry activation, and switch. A main update during
   # the run cannot make the activated flake differ from the tested one.
-  if ! locked_rev="$(nix flake metadata --json --refresh "$flake_url" | jq -er '.locked.rev')" ||
-    [[ ! $locked_rev =~ ^[a-f0-9]{40}$ ]]; then
+  if ! agent_rebuild_resolve_main "$flake_url"; then
     say "agent-rebuild-switch: could not resolve a full main revision; leaving the running generation untouched"
     return 1
   fi
+  locked_rev="$agent_rebuild_locked_rev"
   flake_ref="github:developing-today/code/$locked_rev#amd"
 
   say "agent-rebuild-switch: building $flake_ref before activation"

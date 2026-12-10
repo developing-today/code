@@ -28,7 +28,7 @@ import { isValidRef } from "./model.ts";
 import { programRefs } from "./program.ts";
 import { renderBoard, deriveOverview, renderOverview, buildRoadmapDrill } from "./render.ts";
 import { buildBriefs } from "./brief.ts";
-import { RULING_CLASS_ID, type ConflictRuling } from "./conflict-rulings.ts";
+import { KANEO_RULING_CLASS_ID, RULING_CLASS_ID, type ConflictRuling } from "./conflict-rulings.ts";
 import { buildDigest, type Digest, type DigestKind } from "./digest.ts";
 import { registrySearchRefs, searchWork } from "./search-view.ts";
 import { createTtlCache, searchCacheKey, searchCacheTtlMs } from "./search-cache.ts";
@@ -65,6 +65,13 @@ import { requireHome } from "./home.ts";
 export const projectRulingCache = new TodayCache<ConflictRuling | null>(TODAY_CACHE_TTL_MS);
 export async function projectTrustRuling(): Promise<ConflictRuling | null> {
   return projectRulingCache.get(() => conflictRulingsStore.getForClass(RULING_CLASS_ID).catch(() => null));
+}
+
+// #1282 slice 3: the standing Kaneo-vs-GitHub ruling, which the Today
+// view's Kaneo status notes honor (derive.ts todayStatusNote).
+export const kaneoRulingCache = new TodayCache<ConflictRuling | null>(TODAY_CACHE_TTL_MS);
+export async function kaneoTrustRuling(): Promise<ConflictRuling | null> {
+  return kaneoRulingCache.get(() => conflictRulingsStore.getForClass(KANEO_RULING_CLASS_ID).catch(() => null));
 }
 
 export async function loadBoardContext() {
@@ -569,7 +576,7 @@ export async function loadTodayContext() {
   const diagnosis = source.diagnostics?.().orchestration;
   const queue = buildQueueView({ board, pool, items, orchestration, ruling: await projectTrustRuling() });
   return {
-    today: deriveToday(board, rows, items, orchestration, new Date(), diagnosis, pool),
+    today: deriveToday(board, rows, items, orchestration, new Date(), diagnosis, pool, await kaneoTrustRuling()),
     view,
     coverage,
     ...signals,
@@ -638,6 +645,7 @@ export async function overviewContext(): Promise<Awaited<ReturnType<typeof loadO
 
 export function invalidateConflictRulingViews(): void {
   projectRulingCache.invalidate();
+  kaneoRulingCache.invalidate();
   todayContextCache.invalidate();
   overviewContextCache.invalidate();
 }

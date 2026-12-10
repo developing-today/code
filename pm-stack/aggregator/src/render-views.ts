@@ -109,14 +109,14 @@ ${groups || '<p class="muted">No sessions recorded yet.</p>'}`;
 
 // --- All pages (the manifest as a page) ---------------------------------------
 
-// --- Source-conflict inbox (#1282, slices 1-2) --------------------------------
+// --- Source-conflict inbox (#1282, slices 1-3) --------------------------------
 
 /**
  * /conflicts — the source-conflict inbox. Every live disagreement the
  * facets already report, in one queue, grouped by conflict class, each
  * entry naming the item, both sources, both values and how long the pair
- * has been on record. Slice 2 adds per-class trust rulings for the
- * Project-vs-derived class: a standing ruling suppresses that class's
+ * has been on record. Slices 2-3 add per-class trust rulings for the
+ * Project-vs-derived and Kaneo-vs-GitHub classes: a standing ruling suppresses that class's
  * entries (listed below with their suppressed count) and renders apply
  * the trusted value; revoking re-surfaces the current disagreements.
  */
@@ -125,7 +125,8 @@ export function renderConflicts(inbox: ConflictInbox, provenance: Provenance, de
   const ageCell = (entry: ConflictEntry): string => {
     if (entry.ageDays === null) return `<span class="muted">undated</span>`;
     const days = `<strong>${entry.ageDays}</strong> day${entry.ageDays === 1 ? "" : "s"}`;
-    const floor = entry.ageBasis === "project-item-updated-at" ? " (floor)" : "";
+    const floor =
+      entry.ageBasis === "project-item-updated-at" || entry.ageBasis === "kaneo-card-updated-at" ? " (floor)" : "";
     return `at least ${days}${floor}<br><span class="muted">${esc(fmtDate(entry.observedAt ?? ""))}${entry.ageBasis === "undated" ? "" : ` · ${esc(entry.ageBasis)}`}</span>`;
   };
   const itemCell = (entry: ConflictEntry): string => {
@@ -153,33 +154,56 @@ export function renderConflicts(inbox: ConflictInbox, provenance: Provenance, de
   const suppressed = inbox.suppressed ?? [];
   const suppressedByClass = inbox.suppressedByClass ?? [];
   const rulingFor = (classId: string) => rulings.find((r) => r.classId === classId) ?? null;
-  const projectRuling = rulingFor("project-vs-derived");
+  const suppressedCount = (classId: string) => suppressed.filter((e) => e.classId === classId).length;
+  const entriesWord = (n: number) => `entr${n === 1 ? "y" : "ies"}`;
+  // #1282 slices 2-3: the classes with a ruling path, and what each trusts.
+  const ruledClasses = [
+    { classId: "project-vs-derived", label: "Project Status vs derived state", choices: '"project"|"derived"' },
+    { classId: "kaneo-vs-github", label: "Kaneo card vs GitHub state", choices: '"kaneo"|"github"' },
+  ];
+  const rulingCards = ruledClasses
+    .map((cls) => {
+      const r = rulingFor(cls.classId);
+      const n = suppressedCount(cls.classId);
+      return `<div class="card"><strong>${esc(cls.label)}</strong><br>${
+        r
+          ? `trusts <strong>${esc(r.trusted)}</strong> since ${esc(fmtDate(r.createdAt))} · suppresses <strong>${n}</strong> ${entriesWord(n)}`
+          : "no ruling — disagreements show as ⚠"
+      }${r?.reason ? `<br><span class="muted">${esc(r.reason)}</span>` : ""}</div>`;
+    })
+    .join("\n");
   const rulingsHtml = `<h2>Trust rulings</h2>
-<p class="muted">One ruling per class, stored as data and applied to renders. Slice 2 rules only the Project-vs-derived class; revoking re-surfaces that class's current disagreements.</p>
+<p class="muted">One ruling per class, stored as data and applied to renders. Project-vs-derived and Kaneo-vs-GitHub each take a ruling; revoking re-surfaces that class's current disagreements.</p>
 <div class="board">
-<div class="card"><strong>Project Status vs derived state</strong><br>${
-    projectRuling
-      ? `trusts <strong>${esc(projectRuling.trusted)}</strong> since ${esc(fmtDate(projectRuling.createdAt))} · suppresses <strong>${suppressed.length}</strong> entr${suppressed.length === 1 ? "y" : "ies"}`
-      : "no ruling — disagreements show as ⚠"
-  }${projectRuling?.reason ? `<br><span class="muted">${esc(projectRuling.reason)}</span>` : ""}</div>
+${rulingCards}
 <div class="card"><strong>Quota records vs recorded reads</strong><br>no ruling path — always listed</div>
 </div>
-<div class="card"><strong>Record a ruling</strong><br><span class="muted">Owner-verified (Drew) write: POST /api/conflicts/rulings with <code>{"classId":"project-vs-derived","trusted":"project"|"derived"}</code>. Revoke with DELETE /api/conflicts/rulings with <code>{"classId":"project-vs-derived"}</code>.</span></div>`;
-  const suppressedNote = projectRuling
-    ? `<p class="muted">A trust ruling stands for Project Status vs derived state (trusts <strong>${esc(projectRuling.trusted)}</strong>): <strong>${suppressed.length}</strong> current disagreement${suppressed.length === 1 ? "" : "s"} suppressed from this queue while renders apply the trusted value. Revoking re-surfaces them.</p>`
-    : "";
+<div class="card"><strong>Record a ruling</strong><br><span class="muted">Owner-verified (Drew) write: POST /api/conflicts/rulings with ${ruledClasses
+    .map((c) => `<code>{"classId":"${c.classId}","trusted":${esc(c.choices)}}</code>`)
+    .join(
+      " or ",
+    )}. Revoke with DELETE /api/conflicts/rulings with <code>{"classId":"…"}</code> naming the class.</span></div>`;
+  const suppressedNote = ruledClasses
+    .map((cls) => {
+      const r = rulingFor(cls.classId);
+      if (!r) return "";
+      const n = suppressedCount(cls.classId);
+      return `<p class="muted">A trust ruling stands for ${esc(cls.label)} (trusts <strong>${esc(r.trusted)}</strong>): <strong>${n}</strong> current disagreement${n === 1 ? "" : "s"} suppressed from this queue while renders apply the trusted value. Revoking re-surfaces them.</p>`;
+    })
+    .join("");
+  const anyRuling = rulings.length > 0;
   const suppressedLine = suppressedByClass
     .filter((c) => c.count > 0)
     .map((c) => ` · ${esc(c.label)}: ${c.count} suppressed`)
     .join("");
   const body = `<h1>Source conflicts</h1>
-<p class="muted">Every live disagreement the facets already report, in one queue: <strong>${inbox.total}</strong> entr${inbox.total === 1 ? "y" : "ies"} across ${inbox.byClass.filter((c) => c.count > 0).length} class${inbox.byClass.filter((c) => c.count > 0).length === 1 ? "" : "es"} · oldest ${oldest} · assembled ${esc(fmtDate(inbox.generatedAt))}${suppressedLine}. Machine-first: <a href="/api/conflicts.json">/api/conflicts.json</a>.${projectRuling ? "" : " No trust ruling stands, so nothing is suppressed."}</p>${suppressedNote}${rulingsHtml}
+<p class="muted">Every live disagreement the facets already report, in one queue: <strong>${inbox.total}</strong> entr${inbox.total === 1 ? "y" : "ies"} across ${inbox.byClass.filter((c) => c.count > 0).length} class${inbox.byClass.filter((c) => c.count > 0).length === 1 ? "" : "es"} · oldest ${oldest} · assembled ${esc(fmtDate(inbox.generatedAt))}${suppressedLine}. Machine-first: <a href="/api/conflicts.json">/api/conflicts.json</a>.${anyRuling ? "" : " No trust ruling stands, so nothing is suppressed."}</p>${suppressedNote}${rulingsHtml}
 <div class="board">
 <div class="card"><strong>Conflicts</strong><br>${inbox.total} live</div>
 ${inbox.byClass.map((c) => `<div class="card"><strong>${esc(c.label)}</strong><br>${c.count} live</div>`).join("")}
 <div class="card"><strong>Oldest disagreement</strong><br>${oldest}</div>
 </div>
-<p class="muted">Age is a <strong>floor</strong>, not an exact birthday: it is measured from the newest timestamp the source carries for the pair (a Project item's <code>updatedAt</code>, a service's <code>measuredAt</code>), so the values have disagreed for <em>at least</em> that long — an item edited yesterday for another reason can carry a much older clash.</p>
+<p class="muted">Age is a <strong>floor</strong>, not an exact birthday: it is measured from the newest timestamp the source carries for the pair (a Project item's <code>updatedAt</code>, a service's <code>measuredAt</code>, a Kaneo card's <code>updatedAt</code>), so the values have disagreed for <em>at least</em> that long — an item edited yesterday for another reason can carry a much older clash.</p>
 ${inbox.total ? groups : `<div class="banner">No live source disagreements in this projection — every facet that reports a disagreement agrees with its counterpart right now. An empty inbox here is a real empty, not an unread one: the page and /api/conflicts.json are built from the same projection.</div>`}`;
   return layout("Source conflicts", body, provenance, "/conflicts", "", chips);
 }

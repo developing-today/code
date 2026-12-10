@@ -32,10 +32,25 @@
 //! effective sensitivity. The schema value stays
 //! `atlas-query-trace/v1`: filling a null in is not a field
 //! redefinition.
+//!
+//! Query-as-data additions (#18607, G1 of the #9099 design,
+//! `doc/2026-12-02T22-57-34Z_design_atlas_query_as_data_9099/note.md`
+//! sections 2, 5, 6.3): every record now also carries
+//! `disclosure_context`, `parameters_hash`, `served_set_hash`, a
+//! `provenance` block (one entry per tool in section 5),
+//! `query_embed` (the G2 query-embed store's outcome, #18608;
+//! null when the search ran no vector branch or no store was
+//! attached) and `archive` (`written: false` until G3 lands the
+//! query-archive writer). All keys are additive; the schema value stays
+//! `atlas-query-trace/v1`. The search response envelope gains the
+//! `versions` short form (section 6.3) built from the same
+//! provenance, so a caller can cite versions without fetching the
+//! record.
 
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -45,6 +60,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{Error, Result};
 use crate::filters::Filters;
 use crate::fusion::FusedEntry;
+use crate::query_embed::QueryEmbedOutcome;
 use crate::search::SearchOptions;
 use crate::types::{BranchPools, ChunkDetail, round6};
 
@@ -210,6 +226,282 @@ pub fn query_text_hash(query: &str) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// SHA-256 hex of a byte string.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Canonical JSON: object keys sorted recursively, no whitespace.
+/// Two values that differ only in key order canonicalise to the
+/// same string (design section 2: `parameters_hash` is the hash of
+/// the canonical JSON of `parameters`).
+pub fn canonical_json(value: &Json) -> String {
+    match value {
+        Json::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let inner: Vec<String> = keys
+                .iter()
+                .map(|k| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(k).expect("string key serialises"),
+                        canonical_json(&map[*k])
+                    )
+                })
+                .collect();
+            format!("{{{}}}", inner.join(","))
+        }
+        Json::Array(items) => {
+            let inner: Vec<String> = items.iter().map(canonical_json).collect();
+            format!("[{}]", inner.join(","))
+        }
+        scalar => serde_json::to_string(scalar).expect("scalar serialises"),
+    }
+}
+
+/// `parameters_hash` (design section 2): SHA-256 of the canonical
+/// JSON of the record's `parameters` object. With
+/// `query_text_hash` it is the series key.
+pub fn parameters_hash(parameters: &Json) -> String {
+    sha256_hex(canonical_json(parameters).as_bytes())
+}
+
+/// `served_set_hash` (design section 2): SHA-256 over the ordered
+/// served list `(rank, chunk_id, embed_content_hash or chunk_id
+/// when null)`, canonicalised as a JSON array of triples.
+fn served_set_hash(results: &[Json], served: &[i64]) -> String {
+    let triples: Vec<Json> = served
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            let hash = results
+                .iter()
+                .find(|r| r.get("chunk_id").and_then(Json::as_i64) == Some(*id))
+                .and_then(|r| r.get("embed_content_hash"))
+                .and_then(Json::as_str)
+                .map_or_else(|| Json::from(*id), |h| Json::String(h.to_string()));
+            json!([i + 1, id, hash])
+        })
+        .collect();
+    sha256_hex(canonical_json(&Json::Array(triples)).as_bytes())
+}
+
+/// One tool's provenance entry (design section 5):
+/// `{version, hash, source}`. A value that cannot be read is null
+/// and `source` says where it would have been read from, so the
+/// null is explainable rather than silent; a missing value never
+/// fails the search.
+#[derive(Debug, Clone)]
+pub struct ToolProvenance {
+    pub version: Option<String>,
+    pub hash: Option<String>,
+    pub source: String,
+}
+
+impl ToolProvenance {
+    fn readable(version: Option<String>, hash: Option<String>, source: &str) -> ToolProvenance {
+        ToolProvenance {
+            version,
+            hash,
+            source: source.to_string(),
+        }
+    }
+
+    fn to_json(&self) -> Json {
+        json!({
+            "version": self.version,
+            "hash": self.hash,
+            "source": self.source,
+        })
+    }
+}
+
+/// SHA-256 of the running executable, computed once per process
+/// (design section 5: hashes are computed once, never per query).
+/// Null where the executable cannot be read (non-Linux hosts, a
+/// deleted binary); the caller records the null with its source.
+///
+/// The hash is computed OFF the search path (#18718): reading and
+/// hashing `/proc/self/exe` — a large debug/test binary — inside a
+/// `OnceLock::get_or_init` blocked every concurrent first search
+/// behind it, blowing the server tests' job-completion window (and
+/// stalling the first searches of every fresh serve process). The
+/// first caller spawns one background thread that fills the cell;
+/// until it lands, callers record a null hash with its source, as
+/// the design allows — a search never waits on this hash.
+fn executable_hash() -> Option<String> {
+    static HASH: OnceLock<Option<String>> = OnceLock::new();
+    static SPAWNED: OnceLock<()> = OnceLock::new();
+    if let Some(hash) = HASH.get() {
+        return hash.clone();
+    }
+    SPAWNED.get_or_init(|| {
+        // A failed spawn leaves the hash null for the process;
+        // that is an explainable null (source is recorded), never
+        // a reason to block or fail a search.
+        let _ = std::thread::Builder::new()
+            .name("atlas-exe-hash".to_string())
+            .spawn(|| {
+                let computed = std::fs::read("/proc/self/exe")
+                    .ok()
+                    .map(|bytes| sha256_hex(&bytes));
+                let _ = HASH.set(computed);
+            });
+    });
+    HASH.get().cloned().flatten()
+}
+
+/// The `provenance` block (design section 5): one entry per tool
+/// involved in producing an answer. Gathered once per search from
+/// what the search itself knows; tools whose values live outside
+/// atlas-core record null with the source they will be read from
+/// when their owning slice lands.
+#[derive(Debug, Clone)]
+pub struct Provenance {
+    pub search_build: ToolProvenance,
+    pub worker: ToolProvenance,
+    pub embedder: ToolProvenance,
+    pub corpus: ToolProvenance,
+    pub query_parameters: ToolProvenance,
+    pub metadata_schema: ToolProvenance,
+    pub store_schemas: ToolProvenance,
+    /// The corpus watermark (#18630, design #9092 section 5.1):
+    /// the monotonic promotion count the fan-out read from the
+    /// stage registry, reported in the `versions` short form as
+    /// the integer `corpus_watermark`. Kept beside — not inside —
+    /// the corpus tool record: that record's `version` is a string
+    /// slot, while the watermark contract with the Worker is a
+    /// JSON number. `None` when the fan-out had no stage registry
+    /// attached; the short form then reports null (absence is not
+    /// an observation).
+    pub corpus_watermark: Option<i64>,
+}
+
+impl Provenance {
+    pub fn gather(opts: &SearchOptions, pools: &BranchPools) -> Provenance {
+        // search_build: crate version plus the build-time commit
+        // stamp where the build provides one (ATLAS_BUILD_COMMIT);
+        // the executable hash is computed once per process.
+        let build_version = match option_env!("ATLAS_BUILD_COMMIT") {
+            Some(commit) => format!("{}+{commit}", env!("CARGO_PKG_VERSION")),
+            None => env!("CARGO_PKG_VERSION").to_string(),
+        };
+        // corpus: the distinct candidate corpora recorded at
+        // fan-out (#16880), hashed over the sorted list. The
+        // monotonic watermark itself is section A's (#9092),
+        // landed by #18630: it rides on the pools from the stage
+        // registry and is reported beside this record (see
+        // `corpus_watermark` below), so `version` stays null.
+        let mut corpora: Vec<&String> = pools.candidate_corpora.values().collect();
+        corpora.sort();
+        corpora.dedup();
+        let corpus_hash = if corpora.is_empty() {
+            None
+        } else {
+            Some(sha256_hex(canonical_json(&json!(corpora)).as_bytes()))
+        };
+        // query_parameters: the versioned contract as compiled in;
+        // its serialised form is the contract's canonical content.
+        let params_json = serde_json::to_value(&opts.parameters)
+            .expect("SearchParametersV1 serializes to a JSON value");
+        let params_version = params_json.get("parameters_version").map(|v| v.to_string());
+        let params_hash = sha256_hex(canonical_json(&params_json).as_bytes());
+        Provenance {
+            search_build: ToolProvenance::readable(
+                Some(build_version),
+                executable_hash(),
+                "build stamp; /proc/self/exe (hashed off the search path, #18718; null until the background hash lands)",
+            ),
+            worker: ToolProvenance::readable(
+                None,
+                None,
+                "Worker bindings (CF_VERSION_METADATA) — atlas-core executes outside the Worker; G4 (#18610) wires the binding",
+            ),
+            embedder: ToolProvenance::readable(
+                Some(opts.model.clone()),
+                None,
+                "model directory — file hashes are computed at model load, not exposed to the trace builder",
+            ),
+            corpus: ToolProvenance::readable(
+                None,
+                corpus_hash,
+                "atlas_manifest rows — candidate corpora recorded at fan-out (#16880); the section A watermark rides on the pools from the stage registry (#18630)",
+            ),
+            query_parameters: ToolProvenance::readable(
+                params_version,
+                Some(params_hash),
+                "build — query-parameters contract as compiled in (SearchParametersV1)",
+            ),
+            metadata_schema: ToolProvenance::readable(
+                None,
+                None,
+                "row metadata — the section C schema version is not carried on chunk detail rows",
+            ),
+            store_schemas: ToolProvenance::readable(
+                None,
+                None,
+                "registry — the atlas_versions digest (G5, #18611) has not landed",
+            ),
+            corpus_watermark: pools.corpus_watermark,
+        }
+    }
+
+    pub fn to_json(&self) -> Json {
+        json!({
+            "search_build": self.search_build.to_json(),
+            "worker": self.worker.to_json(),
+            "embedder": self.embedder.to_json(),
+            "corpus": self.corpus.to_json(),
+            "query_parameters": self.query_parameters.to_json(),
+            "metadata_schema": self.metadata_schema.to_json(),
+            "store_schemas": self.store_schemas.to_json(),
+        })
+    }
+
+    /// The `versions` short form (design section 6.3) carried by
+    /// every search response envelope next to `query_id`:
+    /// `{search_build, worker?, embedder, corpus_watermark,
+    /// registry_digest}`. `worker` appears only when a Worker
+    /// version is known.
+    pub fn versions_short_form(&self) -> Json {
+        let mut out = Map::new();
+        out.insert(
+            "search_build".into(),
+            self.search_build
+                .version
+                .clone()
+                .map_or(Json::Null, Json::String),
+        );
+        if let Some(w) = &self.worker.version {
+            out.insert("worker".into(), Json::String(w.clone()));
+        }
+        out.insert(
+            "embedder".into(),
+            self.embedder
+                .version
+                .clone()
+                .map_or(Json::Null, Json::String),
+        );
+        out.insert(
+            "corpus_watermark".into(),
+            // The §5.1 contract is a JSON number (the Worker's
+            // keeper validates a safe integer, #18630) — never the
+            // corpus record's string version slot.
+            self.corpus_watermark.map_or(Json::Null, Json::from),
+        );
+        out.insert(
+            "registry_digest".into(),
+            self.store_schemas
+                .hash
+                .clone()
+                .map_or(Json::Null, Json::String),
+        );
+        Json::Object(out)
+    }
+}
+
 /// RFC3339 UTC for a unix-ms instant (`YYYY-MM-DDTHH:MM:SSZ`).
 pub fn rfc3339_utc(ms: u64) -> String {
     let secs = (ms / 1000) as i64;
@@ -238,8 +530,22 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// What the Jaccard rescore did to the fused pool, for the trace.
+///
+/// `fused` is the pool in fusion order with fusion scores, taken
+/// before the rescore reordered it; `depth` is how many of its
+/// leading entries were rescored.
+#[derive(Debug, Clone)]
+pub struct RescoreTrace {
+    /// The fused pool before the rescore, in fusion order.
+    pub fused: Vec<FusedEntry>,
+    /// The number of leading fused entries the rescore touched.
+    pub depth: usize,
+}
+
 /// Assemble one `atlas-query-trace/v1` record. `ranked` is the
-/// full fused pool (every entrant, in fusion order); `served`
+/// full pool in its final order (every entrant); `rescore` carries
+/// the pre-rescore fusion order when a rescore ran; `served`
 /// lists the chunk ids actually rendered, in rendered order —
 /// entrants not in `served` are recorded with `served: false`
 /// and no final rank. `shard_id` names the single logical shard
@@ -255,10 +561,23 @@ pub fn build_trace_record(
     shard_id: &str,
     pools: &BranchPools,
     ranked: &[FusedEntry],
+    rescore: Option<&RescoreTrace>,
     vec_dist: &HashMap<i64, Option<f64>>,
     details: &HashMap<i64, ChunkDetail>,
     served: &[i64],
+    provenance: &Provenance,
+    query_embed: Option<&QueryEmbedOutcome>,
 ) -> Json {
+    // Fusion rank and score per entrant. Without a rescore the
+    // final order is the fusion order; with one, the snapshot
+    // taken before the rescore is the fusion record.
+    let fusion: HashMap<i64, (usize, f64)> = rescore
+        .map_or(ranked, |r| r.fused.as_slice())
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.chunk_id, (i + 1, e.score)))
+        .collect();
+    let rescore_depth = rescore.map_or(0, |r| r.depth);
     let fts_rank: HashMap<i64, usize> = pools
         .fts
         .iter()
@@ -311,20 +630,30 @@ pub fn build_trace_record(
                 "score": shard_score.map(Json::from).unwrap_or(Json::Null),
             }),
         );
+        let (fusion_rank, fusion_score) =
+            fusion.get(&e.chunk_id).copied().unwrap_or((i + 1, e.score));
         stages.insert(
             "merge".into(),
             json!({
-                "rank_after_fusion": i + 1,
-                "fusion_score": round6(e.score),
+                "rank_after_fusion": fusion_rank,
+                "fusion_score": round6(fusion_score),
                 "rank_sources": e.rank_sources_json(),
             }),
         );
-        // No rescore stage exists in the pipeline yet (design
-        // weights.rescore is "none"); recorded explicitly.
-        stages.insert(
-            "rescore".into(),
-            json!({"applied": false, "kind": "none", "score": Json::Null}),
-        );
+        // The Jaccard rescore (#5733) touches only the first
+        // `depth` fused entrants; its final score is >= 1.0 exactly
+        // when the entrant landed in the near-exact tier.
+        let rescore_stage = if fusion_rank <= rescore_depth {
+            json!({
+                "applied": true,
+                "kind": "jaccard",
+                "score": round6(e.score),
+                "near_exact": e.score >= 1.0,
+            })
+        } else {
+            json!({"applied": false, "kind": "none", "score": Json::Null})
+        };
+        stages.insert("rescore".into(), rescore_stage);
         let final_rank = served_rank.get(&e.chunk_id);
         stages.insert(
             "final".into(),
@@ -395,7 +724,7 @@ pub fn build_trace_record(
         json!({
             "fts": opts.parameters.fts_weight,
             "vector": opts.parameters.vector_weight,
-            "rescore": "none",
+            "rescore": if opts.parameters.jaccard_depth > 0 { "jaccard" } else { "none" },
         }),
     );
     parameters.insert(
@@ -441,7 +770,41 @@ pub fn build_trace_record(
             Json::Null
         },
     );
-    rec.insert("parameters".into(), Json::Object(parameters));
+    let parameters = Json::Object(parameters);
+    // Query-as-data additions (#18607, design sections 2 and 5):
+    // additive keys, schema value unchanged. `parameters_hash` is
+    // taken over the parameters object exactly as recorded;
+    // `served_set_hash` over the served list in rendered order.
+    rec.insert(
+        "disclosure_context".into(),
+        Json::String(opts.context.name().to_string()),
+    );
+    rec.insert(
+        "parameters_hash".into(),
+        Json::String(parameters_hash(&parameters)),
+    );
+    rec.insert("parameters".into(), parameters);
+    rec.insert("provenance".into(), provenance.to_json());
+    // The G2 query-embed store's outcome (#18608, design
+    // section 2): {embed_id, model, dims, stored} when the
+    // vector branch ran with a store attached — including the
+    // retention gate's `stored: false` — and null when it did
+    // not (FTS-only searches are filled later by the section
+    // 3.2 async path as a separate record, never an edit).
+    rec.insert(
+        "query_embed".into(),
+        query_embed.map_or(Json::Null, QueryEmbedOutcome::trace_ref),
+    );
+    rec.insert(
+        "served_set_hash".into(),
+        Json::String(served_set_hash(&results, served)),
+    );
+    // The query-archive class is G3 (#18609); until its writer
+    // lands, no answer is archived and the record says so.
+    rec.insert(
+        "archive".into(),
+        json!({"class": "query-archive", "written": false}),
+    );
     // M5 head provenance (#7647): the query's embedding model
     // once, the distinct candidate models, and the M1-breach flag
     // (two or more distinct candidate models in one trace).
@@ -461,7 +824,7 @@ pub fn build_trace_record(
         json!({
             "per_shard": Json::Object(per_shard),
             "merged": ranked.len(),
-            "rescored": 0,
+            "rescored": rescore_depth,
             "served": served.len(),
         }),
     );
@@ -505,6 +868,7 @@ mod tests {
             ],
             candidate_models,
             candidate_corpora: Default::default(),
+            corpus_watermark: None,
         };
         let ranked = vec![
             crate::fusion::FusedEntry {
@@ -521,6 +885,7 @@ mod tests {
             },
         ];
         let ctx = TraceContext::new("cli", "agent", "test");
+        let provenance = Provenance::gather(&opts, &pools);
         build_trace_record(
             "qid-test",
             &ctx,
@@ -531,9 +896,12 @@ mod tests {
             "turso",
             &pools,
             &ranked,
+            None,
             &HashMap::new(),
             &HashMap::new(),
             &[1, 2],
+            &provenance,
+            None,
         )
     }
 
@@ -583,6 +951,135 @@ mod tests {
         let results = rec["results"].as_array().expect("results array");
         for r in results {
             assert_eq!(r["embedding_model"], Json::Null);
+        }
+    }
+
+    #[test]
+    fn trace_carries_query_as_data_keys() {
+        // Oracle (#18607 acceptance 1): every section 2 key is
+        // present on a new record, with the shapes the design
+        // fixes, and the schema value is unchanged.
+        let rec = trace_fixture(std::collections::HashMap::new());
+        assert_eq!(rec["schema"], json!(TRACE_SCHEMA));
+        assert_eq!(rec["disclosure_context"], json!("public-surface"));
+        let ph = rec["parameters_hash"].as_str().expect("parameters_hash");
+        assert_eq!(ph.len(), 64);
+        assert_eq!(ph, parameters_hash(&rec["parameters"]));
+        let sh = rec["served_set_hash"].as_str().expect("served_set_hash");
+        assert_eq!(sh.len(), 64);
+        assert_eq!(rec["query_embed"], Json::Null);
+        assert_eq!(
+            rec["archive"],
+            json!({"class": "query-archive", "written": false})
+        );
+        let prov = &rec["provenance"];
+        for tool in [
+            "search_build",
+            "worker",
+            "embedder",
+            "corpus",
+            "query_parameters",
+            "metadata_schema",
+            "store_schemas",
+        ] {
+            let entry = &prov[tool];
+            assert!(entry.is_object(), "provenance.{tool} present");
+            assert!(entry["source"].as_str().is_some_and(|s| !s.is_empty()));
+        }
+        assert_eq!(prov["embedder"]["version"], json!("model-query-v1"));
+        // Oracle (#18607 acceptance 3): an unreadable tool value
+        // records null with its source, and the record is still
+        // written — the Worker entry is exactly that case here.
+        assert_eq!(prov["worker"]["version"], Json::Null);
+        assert_eq!(prov["worker"]["hash"], Json::Null);
+    }
+
+    #[test]
+    fn parameters_hash_is_stable_across_key_order() {
+        // Oracle (#18607 acceptance 2): canonical JSON sorts keys
+        // recursively, so insertion order cannot change the hash.
+        let a = json!({"b": 1, "a": {"y": [1, 2], "x": true}});
+        let b = json!({"a": {"x": true, "y": [1, 2]}, "b": 1});
+        assert_eq!(canonical_json(&a), canonical_json(&b));
+        assert_eq!(parameters_hash(&a), parameters_hash(&b));
+        let c = json!({"a": {"x": false, "y": [1, 2]}, "b": 1});
+        assert_ne!(parameters_hash(&a), parameters_hash(&c));
+    }
+
+    #[test]
+    fn versions_short_form_cites_provenance() {
+        // Oracle (#18607, design section 6.3): the envelope's
+        // versions short form is derived from the record's
+        // provenance block; worker is omitted while unknown.
+        let rec = trace_fixture(std::collections::HashMap::new());
+        let opts = SearchOptions::new("provenance query");
+        let pools = BranchPools {
+            fts: Vec::new(),
+            vector: Vec::new(),
+            candidate_models: Default::default(),
+            candidate_corpora: Default::default(),
+            corpus_watermark: None,
+        };
+        let v = Provenance::gather(&opts, &pools).versions_short_form();
+        assert_eq!(rec["schema"], json!(TRACE_SCHEMA));
+        assert_eq!(v["embedder"], json!(opts.model));
+        assert!(v.get("worker").is_none());
+        assert_eq!(v["corpus_watermark"], Json::Null);
+        assert_eq!(v["registry_digest"], Json::Null);
+        assert!(v["search_build"].as_str().is_some_and(|s| !s.is_empty()));
+    }
+
+    #[test]
+    fn versions_short_form_reports_the_watermark_as_a_number() {
+        // Oracle (#18630, design #9092 section 5.1): when the
+        // fan-out read a watermark from the stage registry, the
+        // short form carries it as a JSON number — the Worker's
+        // keeper validates a safe integer and would reject a
+        // string. Without a registry (the test above) it is null.
+        let opts = SearchOptions::new("watermark query");
+        let pools = BranchPools {
+            fts: Vec::new(),
+            vector: Vec::new(),
+            candidate_models: Default::default(),
+            candidate_corpora: Default::default(),
+            corpus_watermark: Some(7),
+        };
+        let v = Provenance::gather(&opts, &pools).versions_short_form();
+        assert_eq!(v["corpus_watermark"], json!(7));
+        assert!(v["corpus_watermark"].is_number());
+    }
+
+    #[test]
+    fn executable_hash_never_blocks_the_search_path() {
+        // Oracle (#18718): gathering provenance must return
+        // without waiting for the /proc/self/exe hash — the first
+        // call kicks off the background computation and records
+        // either a null hash (not ready yet) or a full SHA-256
+        // hex digest, never a partial value; the recorded source
+        // explains the null case.
+        let started = std::time::Instant::now();
+        let hash = executable_hash();
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "executable_hash blocked the caller: {:?}",
+            started.elapsed()
+        );
+        if let Some(h) = &hash {
+            assert_eq!(h.len(), 64);
+            assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+        let opts = SearchOptions::new("provenance query");
+        let pools = BranchPools {
+            fts: Vec::new(),
+            vector: Vec::new(),
+            candidate_models: Default::default(),
+            candidate_corpora: Default::default(),
+            corpus_watermark: None,
+        };
+        let prov = Provenance::gather(&opts, &pools);
+        assert!(prov.search_build.source.contains("/proc/self/exe"));
+        if let Some(h) = &prov.search_build.hash {
+            assert_eq!(h.len(), 64);
         }
     }
 

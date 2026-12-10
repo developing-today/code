@@ -34,6 +34,7 @@
 //      detail flows must render their references with no horizontal
 //      overflow at that zoom (MOB-03 acceptance).
 import { expect, test, type Page } from "@playwright/test";
+import { uiConfirmDialog, uiOperationForm, uiStatusRegion } from "../../src/render.ts";
 
 const ORIGIN = "http://127.0.0.1:4797";
 
@@ -160,4 +161,109 @@ test("pmo_mob_03/04_mobile_queue_keyboard_and_viewport_contract", async ({ page,
   } finally {
     await zoomContext.close();
   }
+});
+
+test("pmo_mob_04_interaction_geometry_and_keyboard", async ({ page, request }) => {
+  const apiRes = await request.get(`${ORIGIN}/api/queue.json`);
+  expect(apiRes.ok()).toBe(true);
+  const queue = (await apiRes.json()) as { inProgress: { id: string; title: string }[] };
+  const item = queue.inProgress[0];
+  expect(item, "fixture queue must contain an in-progress item").toBeTruthy();
+
+  for (const route of ["/queue", `/item/${encodeURIComponent(item.id)}`]) {
+    await page.goto(route);
+    for (const width of [360, 640, 768, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expectNoHorizontalOverflow(page);
+      const undersized = await page
+        .locator("button, a[href], input:not([type=hidden]), select, textarea, summary")
+        .evaluateAll((nodes) =>
+          nodes.flatMap((node) => {
+            if (!(node instanceof HTMLElement) || node.getClientRects().length === 0) return [];
+            const style = getComputedStyle(node);
+            if (node instanceof HTMLAnchorElement && style.display === "inline") return [];
+            const target =
+              node instanceof HTMLInputElement && (node.type === "checkbox" || node.type === "radio")
+                ? (node.labels?.[0] ?? node)
+                : node;
+            const rect = target.getBoundingClientRect();
+            const detail = node instanceof HTMLInputElement ? ` type=${node.type} name=${node.name}` : "";
+            return rect.width < 24 || rect.height < 24
+              ? [
+                  `${node.tagName.toLowerCase()}.${node.className}${detail} ${rect.width}x${rect.height} min=${style.minHeight}`,
+                ]
+              : [];
+          }),
+        );
+      expect(undersized, `${route} at ${width}px has minimum interactive targets`).toEqual([]);
+    }
+  }
+
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/queue");
+  const skip = page.locator("a.ui-skip-link");
+  await page.keyboard.press("Tab");
+  await expect(skip).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("main#main")).toBeFocused();
+  const focusedOutline = await page.evaluate(() => {
+    const style = getComputedStyle(document.activeElement!);
+    return { style: style.outlineStyle, width: style.outlineWidth };
+  });
+  expect(focusedOutline.style).not.toBe("none");
+  expect(Number.parseFloat(focusedOutline.width)).toBeGreaterThan(0);
+
+  const dialogHtml = uiConfirmDialog({
+    id: "mob04-confirm-test",
+    triggerLabel: "Review key removal",
+    confirmHref: "/work/keys/public-7/confirm",
+    action: "/api/mobile-accessibility-operation",
+    operationKey: "remove-public-7",
+    target: "Project key public-7",
+    effect: "Remove this key from the project",
+    confirmLabel: "Remove key",
+  });
+  await page.evaluate((html) => document.body.insertAdjacentHTML("beforeend", html), dialogHtml);
+  const trigger = page.locator('[data-ui-dialog-open="mob04-confirm-test"]');
+  const dialog = page.locator("#mob04-confirm-test");
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("[data-ui-dialog-heading]")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.locator("[data-ui-dialog-cancel]")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Remove key" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.locator("[data-ui-dialog-cancel]")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  await expect(trigger).toBeFocused();
+
+  let posts = 0;
+  await page.route(`${ORIGIN}/api/mobile-accessibility-operation`, async (route) => {
+    posts += 1;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: '<!doctype html><main><div role="status" aria-live="polite">Update delivered</div></main>',
+    });
+  });
+  const operationHtml = uiOperationForm({
+    action: "/api/mobile-accessibility-operation",
+    operationKey: "send-update-1",
+    buttonLabel: "Send update",
+    primary: true,
+  });
+  await page.evaluate(
+    (html) => document.body.insertAdjacentHTML("beforeend", html),
+    `${operationHtml}${uiStatusRegion()}`,
+  );
+  const send = page.getByRole("button", { name: "Send update" });
+  await send.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status")).toHaveText("Update delivered");
+  expect(posts).toBe(1);
 });

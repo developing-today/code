@@ -15,9 +15,42 @@
 }
 
 /* --- Legacy component rules (verbatim from the former inline CSS) --- */
-:root { color-scheme: light dark; }
+:root {
+  color-scheme: light dark;
+  --bg: #0e1117;
+  --surface: #161b22;
+  --border: #6e7681;
+  --text: #e6edf3;
+  --text-muted: #8b949e;
+  --link: #58a6ff;
+  --accent: #1f6feb;
+  --ok: #3fb950;
+  --warn: #e3b341;
+  --danger: #f85149;
+  --focus: #58a6ff;
+}
+html[data-theme="light"] {
+  --bg: #ffffff;
+  --surface: #f6f8fa;
+  --border: #7d8590;
+  --text: #1f2328;
+  --text-muted: #59636e;
+  --link: #0969da;
+  --accent: #0969da;
+  --ok: #1a7f37;
+  --warn: #9a6700;
+  --danger: #cf222e;
+  --focus: #0969da;
+}
 * { box-sizing: border-box; }
-body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: #0e1117; color: #e6edf3; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:where(button, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), select, textarea, summary) { min-width: 24px; min-height: 24px; }
+input[type="checkbox"], input[type="radio"] { min-width: 24px; min-height: 24px; }
+label:has(input[type="checkbox"]), label:has(input[type="radio"]) { display: inline-flex; align-items: center; min-height: 24px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
 [id] { scroll-margin-top: 96px; }
 nav { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 8px 16px; border-bottom: 1px solid #30363d; background: #161b22; position: sticky; top: 0; }
 .navsearch { display: flex; align-items: center; gap: 4px; margin-left: auto; }
@@ -27,16 +60,44 @@ nav { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; paddin
 .search-page-form input { flex: 1; }
 .navgroup { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .navgroup + .navgroup { border-left: 1px solid #30363d; padding-left: 12px; }
-.navlabel { color: #8b949e; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; margin-right: 4px; }
-nav a { color: #58a6ff; text-decoration: none; padding: 5px 9px; border-radius: 6px; white-space: nowrap; display: inline-flex; align-items: center; min-height: 40px; }
+.navlabel { color: var(--text-muted); font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; margin-right: 4px; }
+nav a { color: var(--link); text-decoration: none; padding: 5px 9px; border-radius: 6px; white-space: nowrap; display: inline-flex; align-items: center; min-height: 40px; }
 nav a.active, nav a:hover { background: #21262d; }
 nav a.active { background: #1f6feb33; color: #fff; box-shadow: inset 0 -2px 0 #1f6feb; }
 .navgroup[data-current="true"] .navlabel { color: #58a6ff; }
 main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 80px; }
 h1 { font-size: 18px; } h2 { font-size: 15px; }
-a { color: #58a6ff; }
-.card { border: 1px solid #30363d; border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: #161b22; overflow-wrap: anywhere; }
-.muted { color: #8b949e; font-size: 12px; }
+a { color: var(--link); }
+.card { border: 1px solid #30363d; border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: var(--surface); overflow-wrap: anywhere; }
+.muted { color: var(--text-muted); font-size: 12px; }
+/* MOB-04: shared accessible components used by mobile work views. */
+.ui-skip-link { position: absolute; inset-inline-start: 8px; top: -100px; z-index: 100; border-radius: 6px; background: var(--surface); color: var(--text); padding: 8px 12px; }
+.ui-skip-link:focus { top: 8px; }
+.ui-card { min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--surface); }
+.ui-card h2 { margin: 0 0 8px; }
+.ui-card-title { display: inline-flex; align-items: center; min-height: 24px; overflow-wrap: anywhere; }
+.ui-inline-link { display: inline; min-width: 0; min-height: 0; }
+.ui-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0; }
+.ui-filter label { display: grid; gap: 4px; min-width: 0; }
+.ui-filter select { min-width: 44px; min-height: 40px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); padding: 6px 9px; font: inherit; }
+.ui-button { display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-width: 40px; min-height: 40px; border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.ui-button-primary { min-height: 44px; min-width: 44px; border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
+.ui-button:disabled { cursor: not-allowed; opacity: .7; }
+.ui-disabled-reason { display: block; color: var(--text-muted); font-size: 12px; }
+.ui-operation-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.ui-operation-form[aria-busy="true"] { opacity: .8; }
+.ui-status { min-height: 24px; overflow-wrap: anywhere; }
+.ui-alert { min-height: 24px; overflow-wrap: anywhere; color: var(--danger); }
+.ui-result { display: grid; gap: 6px; margin: 8px 0; padding-inline-start: 24px; }
+.ui-result-stage { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; overflow-wrap: anywhere; }
+.ui-confirm-trigger { display: inline-flex; align-items: center; min-width: 24px; min-height: 24px; }
+.ui-confirm-dialog { width: min(32rem, calc(100vw - 2rem)); max-width: calc(100vw - 2rem); max-height: calc(100dvh - 2rem); overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); padding: 16px; }
+.ui-confirm-dialog::backdrop { background: rgb(0 0 0 / .62); }
+.ui-confirm-dialog h2 { overflow-wrap: anywhere; }
+.ui-confirm-actions { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 8px; margin-top: 16px; }
+.ui-confirm-actions form { margin: 0; }
+.ui-confirm-actions [data-ui-dialog-cancel] { min-width: 44px; min-height: 44px; }
+a.badge { display: inline-flex; align-items: center; min-width: 24px; min-height: 24px; }
 @media (max-width: 480px) {
   .attention-card-header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; margin-bottom: 4px; }
   .attention-card-header > strong { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }

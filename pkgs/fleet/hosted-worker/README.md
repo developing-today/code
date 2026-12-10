@@ -161,8 +161,9 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   result shapes unchanged. Not ported: the claim-flow composite
   (a client-side composite of claim+lane+bind), the sweep /
   quarantine-recheck background verbs (dep-recheck is ported),
-  and the merge-intent stack, creation-outbox, signal-count and
-  coverage verbs of other stacks.
+  and the creation-outbox write, signal-count and coverage verbs
+  of other stacks. The merge-intent stack family is ported
+  (#18276).
 - **Ingestion door** (`src/routes/ingestion.ts`, `src/ingestion.ts`,
   #12590; design §7.3, #9060 §16): the hosted half of dual ingestion
   — the native ingestion of #9076 remains a peer, and both editions
@@ -247,6 +248,17 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   `KV_GROUP_LIBSQL_URLS` + `KV_GROUP_LIBSQL_AUTH_TOKENS`; a database
   not wired there → 503 `group_db_unprovisioned`. Runbook:
   `pkgs/fleet/book/operations/kv-central.md`.
+  Group grant admission also requires the namespace owner to be the
+  authenticated caller. Group grant admission and group-door requests
+  require the separate authoritative `TENANCY_D1` binding. `POST
+/v1/kv/memberships` appends kv-admin membership add/remove events;
+  `POST /v1/kv/namespace-owners` appends namespace-owner assignments
+  and revocations. Both require `mutation_id` and `expected_revision`;
+  records retain the actor binding, target, operation, revision, and
+  UTC time. Without `TENANCY_D1`, mutations, grant admission, and
+  membership-dependent group access fail closed with 503. Fixture
+  membership never enables production access. The binding is kept
+  separate from `QUEUE_D1`, `FLEET_CONFIG_D1`, and the KV primary.
 - **Bridge door** (#14373, `src/routes/bridge.ts`, `src/bridge.ts`):
   the PM stack's hosted path to the message bridge, over the same
   service binding and PM credential the console's edge Worker uses.

@@ -22,10 +22,20 @@
 //!    mode connects only through that relay and never opens a direct
 //!    connection; a world that publishes no relay cannot be joined in
 //!    that mode, and the plan says so rather than falling back (§7).
+//! 4. **What the world states about itself.** The announcement may
+//!    bind a pre-join facts record by hash (#18843 step 3a, #18908).
+//!    The plan states the facts outcome for the record the caller
+//!    supplies — verified against the bound hash, present but not
+//!    verifying, or absent — with the disclosure the client shows,
+//!    including the explicit warning for a join without facts. A
+//!    client that requires facts joins only on a verified record;
+//!    fetching the record itself is step 3b's transport, not this
+//!    module's.
 
 use anyhow::{Result, bail};
+use id_caps::world_facts::SignedWorldFacts;
 
-use crate::announcement::{SignedAnnouncement, Subject};
+use crate::announcement::{Announcement, SignedAnnouncement, Subject};
 use crate::announcement_relay::RelaySinks;
 use crate::bridge_http::BridgeHttp;
 use crate::discovery_client::{
@@ -74,6 +84,78 @@ impl JoinRoute {
 /// The UI disclosure for a route that may connect directly (design §7).
 pub const DIRECT_DISCLOSURE: &str = "Direct connections are on: the world's host can see your IP. Turn on relay-required to connect only via relay.";
 
+/// The UI disclosure for a join whose facts record verified against
+/// the announcement's bound hash (#18843 step 3a).
+pub const FACTS_VERIFIED_DISCLOSURE: &str = "This world's pre-join facts record verified against its announcement: operator, ruleset, exercised capabilities and persistence policy are as stated in the record.";
+
+/// The UI disclosure for a join offered a facts record that does not
+/// verify against the announcement (#18843 step 3a): the digest does
+/// not equal the bound `facts_hash`, or the operator signature does
+/// not verify. The record must not be trusted as this world's facts.
+pub const FACTS_MISMATCH_DISCLOSURE: &str = "Warning: the facts record supplied for this world does not verify against its announcement, so it cannot be trusted as this world's facts.";
+
+/// The UI disclosure for a join with no verified facts record
+/// (#18843 step 3a): the explicit no-facts warning. The world has
+/// stated nothing checkable about its operator, ruleset, exercised
+/// capabilities or persistence policy before the join.
+pub const FACTS_ABSENT_DISCLOSURE: &str = "Warning: this world publishes no verified pre-join facts. Nothing checkable is known about its operator, ruleset, exercised capabilities or persistence policy before you join.";
+
+/// The pre-join facts outcome of a planned join (#18843 step 3a):
+/// what the client can state about the world before connecting,
+/// checked against the `facts_hash` the announcement binds (#18908).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FactsState {
+    /// A record was supplied, its operator signature verifies, and
+    /// its digest equals the announcement's `facts_hash`.
+    Verified(SignedWorldFacts),
+    /// A record was supplied but does not verify against the
+    /// announcement: the digest differs from the bound `facts_hash`
+    /// (or the announcement binds no hash), or the operator
+    /// signature does not verify.
+    Mismatched(SignedWorldFacts),
+    /// No record was supplied, so nothing about the world is
+    /// verified — whether or not the announcement binds a hash.
+    Absent,
+}
+
+impl FactsState {
+    /// Whether the join carries a verified facts record.
+    #[must_use]
+    pub const fn is_verified(&self) -> bool {
+        matches!(self, Self::Verified(_))
+    }
+
+    /// The disclosure the client shows for this facts outcome: the
+    /// verified statement, or the mismatch / no-facts warning.
+    #[must_use]
+    pub const fn disclosure(&self) -> &'static str {
+        match self {
+            Self::Verified(_) => FACTS_VERIFIED_DISCLOSURE,
+            Self::Mismatched(_) => FACTS_MISMATCH_DISCLOSURE,
+            Self::Absent => FACTS_ABSENT_DISCLOSURE,
+        }
+    }
+}
+
+/// The facts outcome for `announcement` and the record a caller
+/// supplies for it, if any (#18843 step 3a). Pure: the record arrives
+/// as an input, exactly as [`plan_join`] takes a fetched
+/// [`SignedAnnouncement`] invite; how the record travels is step
+/// 3b's transport decision, not this function's.
+#[must_use]
+pub fn facts_state(announcement: &Announcement, facts: Option<&SignedWorldFacts>) -> FactsState {
+    let Some(record) = facts else {
+        return FactsState::Absent;
+    };
+    let verified = announcement.facts_hash == Some(record.facts.digest_bytes())
+        && record.verify_signature().is_ok();
+    if verified {
+        FactsState::Verified(record.clone())
+    } else {
+        FactsState::Mismatched(record.clone())
+    }
+}
+
 /// Where a join goes: the resolved announcement, the host's node, and
 /// the route the client's settings allow.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +166,9 @@ pub struct JoinPlan {
     pub node_id: [u8; 32],
     /// How to reach it.
     pub route: JoinRoute,
+    /// The pre-join facts outcome for the resolved announcement
+    /// (#18843 step 3a).
+    pub facts: FactsState,
 }
 
 /// The resolver a client's settings allow: `pkarr` relays (none skips
@@ -138,13 +223,15 @@ pub fn route_for(config: &ClientDiscoveryConfig, relay: Option<&str>) -> Result<
 ///
 /// Resolves through [`client_resolver`] (the invite link's
 /// announcement first, if the client holds one), then picks the route
-/// with [`route_for`].
+/// with [`route_for`] and the facts outcome with [`facts_state`] for
+/// the `facts` record the caller supplies, if any.
 ///
 /// # Errors
 ///
 /// Fails when no allowed layer served a valid announcement, when the
-/// announcement names a program rather than a world endpoint, or when
-/// relay-required mode leaves no route.
+/// announcement names a program rather than a world endpoint, when
+/// relay-required mode leaves no route, or when the client requires
+/// facts and the supplied record does not verify.
 pub async fn plan_join<H: BridgeHttp>(
     config: &ClientDiscoveryConfig,
     pkarr: Option<RelaySinks>,
@@ -152,6 +239,7 @@ pub async fn plan_join<H: BridgeHttp>(
     http: &mut H,
     world_id: &[u8; 32],
     invite: Option<SignedAnnouncement>,
+    facts: Option<SignedWorldFacts>,
     now: u64,
 ) -> Result<JoinPlan> {
     let resolver = client_resolver(config, pkarr, fetched);
@@ -162,10 +250,18 @@ pub async fn plan_join<H: BridgeHttp>(
             bail!("the announcement names a program, not a world to join")
         }
     };
+    let facts = facts_state(&resolution.announcement.announcement, facts.as_ref());
+    if config.facts_required && !facts.is_verified() {
+        bail!(
+            "facts-required is on and this world has no verified pre-join facts record: {}",
+            facts.disclosure()
+        );
+    }
     Ok(JoinPlan {
         resolution,
         node_id,
         route,
+        facts,
     })
 }
 
@@ -209,6 +305,7 @@ mod tests {
                 issued_at: NOW - 60,
                 expires_at: NOW + 3_600,
                 seq,
+                facts_hash: None,
             },
         )
         .unwrap()
@@ -256,6 +353,15 @@ mod tests {
         fetched: Vec<SignedRegistryList>,
         invite: Option<SignedAnnouncement>,
     ) -> Result<JoinPlan> {
+        plan_with_facts(config, fetched, invite, None)
+    }
+
+    fn plan_with_facts(
+        config: &ClientDiscoveryConfig,
+        fetched: Vec<SignedRegistryList>,
+        invite: Option<SignedAnnouncement>,
+        facts: Option<SignedWorldFacts>,
+    ) -> Result<JoinPlan> {
         block_on(plan_join(
             config,
             Some(relays()),
@@ -263,8 +369,54 @@ mod tests {
             &mut EmptyRelays,
             &world_id(),
             invite,
+            facts,
             NOW,
         ))
+    }
+
+    fn operator_key() -> SigningKey {
+        SigningKey::from_bytes(&[11; 32])
+    }
+
+    /// A fabricated facts record for the test world, signed by its
+    /// operator. Only signature + digest matter to the facts state;
+    /// full record validation against a platform declaration is
+    /// id-caps' own check, not the join plan's.
+    fn facts_record(world: &str) -> SignedWorldFacts {
+        use id_caps::declaration::ProviderIdentity;
+        use id_caps::world_facts::{
+            FACTS_HASH_ALGORITHM, PersistencePolicy, WORLD_FACTS_FORMAT_VERSION, WorldFacts,
+        };
+
+        let key = operator_key();
+        SignedWorldFacts::sign(
+            WorldFacts {
+                format_version: WORLD_FACTS_FORMAT_VERSION,
+                hash_algorithm: FACTS_HASH_ALGORITHM.to_owned(),
+                world: world.to_owned(),
+                operator: ProviderIdentity::from_verifying_key(&key.verifying_key()),
+                epoch: 1,
+                ruleset: "harbor-rules".to_owned(),
+                exercised_capabilities: vec!["chat".to_owned()],
+                persistence_policy: PersistencePolicy::LocalDurable,
+                platform_digest: "00".repeat(32),
+                issued_at: NOW - 60,
+                expires_at: None,
+            },
+            &key,
+        )
+    }
+
+    fn announced_with_facts_hash(facts_hash: Option<[u8; 32]>) -> SignedAnnouncement {
+        let key = world_key();
+        SignedAnnouncement::sign(
+            &key,
+            Announcement {
+                facts_hash,
+                ..announced(1, Visibility::Unlisted, Some(RELAY)).announcement
+            },
+        )
+        .unwrap()
     }
 
     #[test]
@@ -392,6 +544,99 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("program"), "{error:#}");
+    }
+
+    #[test]
+    fn a_facts_record_matching_the_announced_hash_verifies() {
+        let record = facts_record("Harbor");
+        let invite = announced_with_facts_hash(Some(record.facts.digest_bytes()));
+        let joined = plan_with_facts(
+            &ClientDiscoveryConfig::fresh_self_host(),
+            Vec::new(),
+            Some(invite),
+            Some(record.clone()),
+        )
+        .unwrap();
+        assert_eq!(joined.facts, FactsState::Verified(record));
+        assert!(joined.facts.is_verified());
+        assert_eq!(joined.facts.disclosure(), FACTS_VERIFIED_DISCLOSURE);
+    }
+
+    #[test]
+    fn a_facts_record_that_does_not_match_the_announced_hash_is_mismatched() {
+        let record = facts_record("Harbor");
+        let other = facts_record("Other");
+        let invite = announced_with_facts_hash(Some(other.facts.digest_bytes()));
+        let joined = plan_with_facts(
+            &ClientDiscoveryConfig::fresh_self_host(),
+            Vec::new(),
+            Some(invite),
+            Some(record.clone()),
+        )
+        .unwrap();
+        assert_eq!(joined.facts, FactsState::Mismatched(record));
+        assert!(!joined.facts.is_verified());
+        assert_eq!(joined.facts.disclosure(), FACTS_MISMATCH_DISCLOSURE);
+
+        // A record whose operator signature does not verify is a
+        // mismatch too, even when its digest matches the hash.
+        let mut forged = facts_record("Harbor");
+        forged.signature = [0; 64];
+        let invite = announced_with_facts_hash(Some(forged.facts.digest_bytes()));
+        let joined = plan_with_facts(
+            &ClientDiscoveryConfig::fresh_self_host(),
+            Vec::new(),
+            Some(invite),
+            Some(forged.clone()),
+        )
+        .unwrap();
+        assert_eq!(joined.facts, FactsState::Mismatched(forged));
+    }
+
+    #[test]
+    fn no_facts_record_is_absent_and_carries_the_no_facts_warning() {
+        let invite = announced_with_facts_hash(Some(facts_record("Harbor").facts.digest_bytes()));
+        let joined = plan(
+            &ClientDiscoveryConfig::fresh_self_host(),
+            Vec::new(),
+            Some(invite),
+        )
+        .unwrap();
+        assert_eq!(joined.facts, FactsState::Absent);
+        assert!(
+            joined
+                .facts
+                .disclosure()
+                .contains("no verified pre-join facts")
+        );
+    }
+
+    #[test]
+    fn facts_required_joins_only_on_a_verified_record() {
+        let mut config = ClientDiscoveryConfig::fresh_self_host();
+        config.facts_required = true;
+
+        // Absent: refused, not warned-and-allowed.
+        let invite = announced_with_facts_hash(Some(facts_record("Harbor").facts.digest_bytes()));
+        let error = plan(&config, Vec::new(), Some(invite.clone())).unwrap_err();
+        assert!(error.to_string().contains("facts-required"), "{error:#}");
+
+        // Mismatched: refused too.
+        let invite = announced_with_facts_hash(Some(facts_record("Harbor").facts.digest_bytes()));
+        let error = plan_with_facts(
+            &config,
+            Vec::new(),
+            Some(invite),
+            Some(facts_record("Other")),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("facts-required"), "{error:#}");
+
+        // Verified: the join plans.
+        let record = facts_record("Harbor");
+        let invite = announced_with_facts_hash(Some(record.facts.digest_bytes()));
+        let joined = plan_with_facts(&config, Vec::new(), Some(invite), Some(record)).unwrap();
+        assert!(joined.facts.is_verified());
     }
 
     #[test]

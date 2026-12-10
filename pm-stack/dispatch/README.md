@@ -20,6 +20,21 @@ public tunnel hostname (see Public reachability).
 Unauthenticated. `{ ok: true, status: "ok", version: <build version> }`
 (the source commit of the deployed checkout).
 
+### `POST /v1/driver/cycle` — one laptop fallback probe
+
+Loopback/tailnet only. Requires the dedicated laptop driver token in
+`~/.config/fleet/pm-dispatch-laptop-driver-token` (or the path named by
+`PM_DISPATCH_HOSTED_DRIVER_TOKEN_FILE`) as the bearer token. This token is
+separate from `DISPATCH_API_TOKEN` and is scoped to the hosted door's
+`driver:read` and `driver:write` routes.
+
+The request body must be `{}`. The process reads the hosted lease, stands
+down with `409` while another driver holds it, then conditionally claims
+the `laptop` lease, records one zero-count control-plane cycle, and releases
+the lease. It does not read, evaluate, or launch jobs. The response is
+`201` after both the cycle write and release succeed; an uncertain write or
+release returns `502` with the cycle id and observed outcomes.
+
 ### `POST /v1/sessions` — launch now
 
 Launches an OpenCode session on the laptop's standing server
@@ -38,7 +53,7 @@ Body:
   // inside it — anything else is rejected (400) before any side effect
   // (issues #2903, #2664).
   // Bearer callers are scoped by the same containment rule (issue #2664).
-  "priority": "high", // optional: integer 10-90 (number or decimal string), or critical|high|normal|low → 10/20/40/70
+  "priority": "high", // optional: integer 1..=999 (number or decimal string), or critical|high|normal|low → customary anchors 10/20/40/70
   "issue": true, // optional; default true
   "wait": true, // optional; default true
 }
@@ -262,7 +277,10 @@ thin in-CI wrapper over that entry point:
 
 - `.github/actions/pm-dispatch-start` ("the starter") — POSTs to
   `/v1/sessions`; outputs `task_id`, `session_id`, `issue_number`
-  and `issue_url`.
+  and `issue_url`. A `409` that names a task (a fleet worker claimed
+  it before the launch could) is not a failure: the step succeeds with
+  that `task_id` and an empty `session_id`, since the work runs under
+  the worker that claimed it.
 - `.github/actions/pm-dispatch-queue` ("the queuer") — POSTs to
   `/v1/tasks`, including the `issue` / `issue_number` inputs;
   outputs `task_id`, `issue_number` and `issue_url`.

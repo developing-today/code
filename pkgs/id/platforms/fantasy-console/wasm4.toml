@@ -1,0 +1,105 @@
+# WASM-4 platform declaration — ID's first fantasy-console platform
+# declaration (IDEA-0491, issue #18846).
+#
+# Written in the provider declaration format family (IDEA-0524): the
+# field set generalises the provider manifest (id-caps/src/declaration.rs,
+# format version 1) from a provider to a platform — components, the
+# capability expressions the platform satisfies, its optional
+# specializations, its companion processes and their lifecycles, and
+# its performance class for ECS-shaped workloads.
+#
+# Provenance: filed as a built-in catalogue declaration — the
+# host-attested degenerate case of the format (D1 projection), the
+# same way built-in providers are filed. Version and epoch are
+# forward-only: a changed contract is a new version under the same
+# identity, never an edit in place.
+#
+# The contract stated is the public WASM-4 specification (wasm4.org):
+# a fixed, tiny capability set, small enough to check by hand.
+
+format_version = 1
+kind = "platform"
+name = "wasm-4"
+display_name = "WASM-4 fantasy console"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+# Companion processes: none. The console is one runtime; there is no
+# host program, protocol bridge, or converter process in its shape.
+companions = []
+
+[components.display]
+kind = "framebuffer"
+width = 160
+height = 160
+bits_per_pixel = 2
+palette_colors = 4
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "wasm"
+max_bytes = 65536
+
+[components.memory]
+kind = "linear-memory"
+bytes = 65536
+
+# Four gamepads by design: each is a direction pad plus two action
+# buttons. A shared pointer (mouse / touch) is the one optional
+# specialization.
+[components.input]
+kind = "gamepad"
+players = 4
+buttons_per_pad = 6
+button_names = ["button-1", "button-2", "left", "right", "up", "down"]
+
+[components.audio]
+kind = "tone"
+channels = 4
+channel_kinds = ["pulse", "pulse", "triangle", "noise"]
+
+[components.storage]
+kind = "disk"
+bytes = 1024
+
+[components.netplay]
+kind = "rollback-session"
+max_players = 4
+
+# Capability expressions this platform satisfies, in the
+# required/optional vocabulary of install-time pre-flight: a
+# requirement marked required refuses the app when absent; optional
+# degrades it. Everything a WASM-4 cartridge may reach is listed;
+# anything not listed is refused — there is no host filesystem, no
+# network socket, no wall clock, no entropy source beyond the
+# deterministic frame stream.
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "audio.tone",
+  "storage.disk",
+  "program.cartridge",
+]
+optional = [
+  "input.pointer",
+  "netplay.rollback",
+]
+
+# Declared optional specializations (IDEA-0526): a cartridge that
+# uses the pointer or netplay integrates with a declared optional
+# component and degrades — single-player, no pointer — where the
+# host does not offer it.
+[specializations]
+optional = ["input.pointer", "netplay.rollback"]
+
+# Performance class for ECS-shaped workloads: the console is a
+# frame-locked workload — every system runs once per 60 Hz frame
+# over a bounded entity set that fits the 64 KiB linear memory, so
+# the declaration promises frame-budget iteration, not throughput.
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+iteration = "full-entity-set-per-frame"

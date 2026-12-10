@@ -69,6 +69,8 @@ mod gh_closure;
 #[cfg(feature = "gh")]
 mod gh_content_ledger;
 #[cfg(feature = "gh")]
+mod gh_content_throttle;
+#[cfg(feature = "gh")]
 mod gh_guard;
 #[cfg(feature = "gh")]
 mod gh_metadata;
@@ -93,9 +95,15 @@ mod invocation_ledger;
 mod kv;
 #[cfg(feature = "laptop")]
 mod laptop;
+#[cfg(feature = "mcp-serve")]
+mod mcp;
+#[cfg(feature = "remote")]
+mod remote;
 mod session_state;
 #[cfg(feature = "ssh")]
 mod ssh;
+#[cfg(feature = "tools")]
+mod tools;
 
 #[allow(dead_code)]
 // the derivation runs in build.rs (which includes this module by path); the binary itself consumes only the baked FLEET_DERIVED_VERSION value, plus these unit tests
@@ -146,6 +154,12 @@ fn compiled_capabilities() -> CapabilitySet {
     if cfg!(feature = "kv") {
         caps.insert(Capability::Kv);
     }
+    if cfg!(feature = "mcp-serve") {
+        caps.insert(Capability::McpServe);
+    }
+    if cfg!(feature = "remote") {
+        caps.insert(Capability::Remote);
+    }
     if cfg!(feature = "dispatch-test") {
         caps.insert(Capability::DispatchTest);
     }
@@ -184,6 +198,9 @@ fn compiled_capabilities() -> CapabilitySet {
     }
     if cfg!(feature = "id") {
         caps.insert(Capability::Id);
+    }
+    if cfg!(feature = "tools") {
+        caps.insert(Capability::Tools);
     }
     caps
 }
@@ -482,6 +499,9 @@ fn print_domain_help(surface: &Surface, d: &Domain) {
             "agent" => "included in this build (options: fleet agent --help)",
             "shell" => "included in this build (options: fleet shell --help)",
             "gh" => "included in this build",
+            "opencode" | "openchamber" | "mcpx" => {
+                "included in this build (options: fleet <tool> endpoint --help)"
+            }
             "laptop-agent" => "included in this build",
             "serve" => {
                 "included in this build (queue-broker, secrets-broker, search and proxy roles)"
@@ -552,6 +572,14 @@ fn required_capability(d: &Domain, args: &[String]) -> Result<Capability, i32> {
                     "'fleet proxy' needs a command: serve, connect, init, ssh, splice, get, put, or copy",
                 )),
             }
+        }
+        // #10390 S1: the shared pass-1 adapter verbs on the existing
+        // id domain need the tools capability, not the iroh key surface.
+        "id" if args
+            .first()
+            .is_some_and(|a| matches!(a.as_str(), "endpoint" | "raw")) =>
+        {
+            Ok(Capability::Tools)
         }
         _ => Ok(d.primary),
     }
@@ -1122,6 +1150,28 @@ fn run_domain_with_initializer(
             if d.name == "kv" {
                 return kv::run(args);
             }
+            // Design #10405 D1, slice S1: fleet itself as a stdio MCP
+            // server over this invocation's effective domain set; its
+            // default mode registers into mcpx (#10393 D1, slice S1).
+            #[cfg(feature = "mcp-serve")]
+            if d.name == "mcp" {
+                let tools = mcp::tools_for(
+                    fleet_registry::DOMAINS
+                        .iter()
+                        .filter(|domain| surface.domain_state(domain) == CapState::Available),
+                );
+                return mcp::run(
+                    args,
+                    tools,
+                    invoked_as,
+                    surface.config.mcpx.endpoint.as_deref(),
+                );
+            }
+            // Design #10393 D3, slice S2: named remotes.
+            #[cfg(feature = "remote")]
+            if d.name == "remote" {
+                return remote::run(&surface.config, args);
+            }
             // code#15430 (design #10391 §4.1): the id domain runs
             // for real — session key lifecycle + stamping. Slice 2
             // (#15434, design §4.2) adds the `fleet id proxy` entry
@@ -1129,6 +1179,15 @@ fn run_domain_with_initializer(
             // Slice 5 (#15399, design §4.5) adds the `fleet id
             // serve-ws` conversion + WebSocket serving socket.
             // Every other id verb remains on the slice-1 key surface.
+            // #10390 S1: the pass-1 tool adapters — `fleet opencode`,
+            // `openchamber`, `mcpx`, and the `endpoint`/`raw` verbs on
+            // `fleet id` — share one endpoint/raw surface.
+            #[cfg(feature = "tools")]
+            if let Some(tool) = tools::tool_for_domain(d.name)
+                && (d.name != "id" || args.first().is_some_and(|a| tools::is_adapter_verb(a)))
+            {
+                return tools::run(&surface.config, tool, args);
+            }
             #[cfg(feature = "id")]
             if d.name == "id" {
                 return match args.first().map(|s| s.as_str()) {
@@ -1724,6 +1783,19 @@ fn run_root(surface: &Surface, args: &[String], invoked_as: &str) -> i32 {
                 args.get(1).map(|s| s.as_str()).unwrap_or("")
             )),
         },
+        // Design #10393 D4, slice S3: run a subcommand on remotes.
+        Some(flag) if flag == "--on" || flag.starts_with("--on=") => {
+            let d = domain("remote").expect("the remote domain is registered");
+            let state = surface.domain_state(d);
+            if state != CapState::Available {
+                return stub(surface, "remote", &state, invoked_as);
+            }
+            #[cfg(feature = "remote")]
+            let code = remote::run_on(&surface.config, args);
+            #[cfg(not(feature = "remote"))]
+            let code = EXIT_UNAVAILABLE;
+            code
+        }
         Some("--version") | Some("-V") => {
             if let Some(code) = reject_extra_args(args) {
                 return code;

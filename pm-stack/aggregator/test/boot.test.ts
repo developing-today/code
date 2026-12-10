@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type Subprocess } from "bun";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,13 +8,36 @@ import { join } from "node:path";
 // app serves all four views and its health/JSON endpoints.
 let proc: Subprocess<"ignore", "pipe", "inherit"> | null = null;
 let port = 0;
+let projectorPort = 0;
 const reportRecordsFile = join(tmpdir(), `pm-agg-report-review-${crypto.randomUUID()}.jsonl`);
+const projectorStateDir = mkdtempSync(join(tmpdir(), "pm-agg-projector-"));
+const projectorDbPath = join(projectorStateDir, "projector.db");
+const projectorSecret = "pm-core-projector-test-secret";
+
+async function signProjectorBody(body: Uint8Array): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(projectorSecret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = new Uint8Array(
+    await crypto.subtle.sign(
+      "HMAC",
+      key,
+      body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer,
+    ),
+  );
+  return Array.from(signature, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 // #10467: starting the aggregator subprocess can take longer than bun's
 // default 5 s hook budget on a loaded machine; give the hook room to
 // reach its own readiness deadline and fail with that message instead.
 beforeAll(async () => {
   port = 4100 + Math.floor(Math.random() * 1000);
+  projectorPort = port + 2000;
   proc = spawn({
     cmd: ["bun", "run", "src/server.ts"],
     cwd: import.meta.dir + "/..",
@@ -29,6 +53,10 @@ beforeAll(async () => {
       PM_AGG_SOURCE: "fixtures",
       PM_AGG_STORE_BACKEND: "file",
       PM_AGG_REPORT_RECORDS_FILE: reportRecordsFile,
+      PM_CORE_PROJECTOR_PORT: String(projectorPort),
+      PM_CORE_PROJECTOR_DATABASE_URL: `file:${projectorDbPath}`,
+      GITHUB_WEBHOOK_SECRET: projectorSecret,
+      PM_REPOS: "developing-today/code",
     },
     stdout: "pipe",
     stderr: "inherit",
@@ -50,9 +78,16 @@ beforeAll(async () => {
   expect(ready).toBe(true);
 }, 60_000);
 
-afterAll(() => {
-  proc?.kill();
-});
+afterAll(async () => {
+  if (proc) {
+    proc.kill();
+    await proc.exited;
+  }
+  if (projectorPort) {
+    await expect(fetch(`http://127.0.0.1:${projectorPort}/health`)).rejects.toThrow();
+  }
+  rmSync(projectorStateDir, { recursive: true, force: true });
+}, 15_000);
 
 describe("server boots from fixtures", () => {
   test("health reports ok", async () => {
@@ -62,6 +97,56 @@ describe("server boots from fixtures", () => {
     expect(body.status).toBe("ok");
     expect(body.source.board).toBe("fixtures");
   });
+
+  test("optional in-process projector serves health and stores a signed webhook", async () => {
+    // Oracle: the projector's existing HMAC-verified issue handler writes to
+    // the configured projector database; this request reaches it through the
+    // listener started by the aggregator process.
+    const baseUrl = `http://127.0.0.1:${projectorPort}`;
+    let healthy = false;
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      try {
+        const response = await fetch(`${baseUrl}/health`);
+        if (response.ok) {
+          healthy = true;
+          break;
+        }
+      } catch {
+        /* the opt-in listener is still starting */
+      }
+      await Bun.sleep(100);
+    }
+    expect(healthy).toBe(true);
+
+    const body = readFileSync(join(import.meta.dir, "../../projector/fixtures/02-issue-opened.json"));
+    const signature = await signProjectorBody(body);
+    const response = await fetch(`${baseUrl}/github/webhook`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "issues",
+        "x-github-delivery": crypto.randomUUID(),
+        "x-hub-signature-256": `sha256=${signature}`,
+      },
+      body,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "applied", refs: ["developing-today/code#754"] });
+
+    const refs = new URLSearchParams({ refs: "developing-today/code#754" });
+    const stored = await fetch(`${baseUrl}/items?${refs}`);
+    expect(stored.status).toBe(200);
+    expect(await stored.json()).toMatchObject({
+      items: [
+        {
+          ref: "developing-today/code#754",
+          title: "Kaneo sync trial issue (kept closed/in-Done)",
+          state: "open",
+        },
+      ],
+    });
+  }, 15_000);
 
   test("search routes expose in-process stage timings", async () => {
     // Oracle: each named timing is recorded by the search path while it runs

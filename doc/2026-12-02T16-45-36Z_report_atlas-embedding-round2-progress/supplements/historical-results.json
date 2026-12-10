@@ -1,0 +1,77 @@
+{
+  "format": "atlas-bakeoff-progress/v1",
+  "captured_at": "2026-12-02T16:45:36Z",
+  "frozen_corpus": {
+    "expected_chunks": 101471,
+    "expected_sample_sha256": "07b3e17b88c07e8b46e466feb58f0da64c9e1f4213b0292eb253ff6f8c214075",
+    "golden_query_file": "~/atlas/v3/golden-queries-v3.json",
+    "golden_query_sha256": "b64bc1905384405c9127c744d3874ffd149a9429b6710b0664c2198505bf291c",
+    "golden_queries": 311,
+    "repo_fixture_sha256": "f01ccef875442af396b1dfa41119dff2985f0df645ff4a211ffc7823b80cd190",
+    "repo_fixture_rows_equal_after_json_parse": true
+  },
+  "historical_runs": [
+    {
+      "model_id": "Qwen/Qwen3-Embedding-0.6B",
+      "model_revision": null,
+      "license_current_model_card": "apache-2.0",
+      "table": "vec_qwen3_06b_1024_f32",
+      "dimensions": 1024,
+      "truncation": 0,
+      "queries": 311,
+      "recall_at_5_count": 128,
+      "recall_at_10_count": 156,
+      "mrr": 0.2833,
+      "eval_seconds": 78.1,
+      "run_started_at": "2026-10-31T15:31:56-05:00",
+      "result_saved_at": "2026-10-31T15:33:15-05:00",
+      "log_all_done_at": "2026-10-31T15:33:27-05:00",
+      "summary_file": "~/atlas/v3/res-qwen3-1024.json",
+      "summary_sha256": "a66d7350c22ba37193831b318c14dfd38f7534bb318cdd9725676e1b14c68b18",
+      "eval_log": "~/atlas/v3/eval-qwen3.log",
+      "eval_log_sha256": "5aa9b33791717f2bcb119bf3fd0bcb92cb8a6a0d91939c33b8cf621356011dd8",
+      "vector_db_available_now": false,
+      "index_build_seconds": null,
+      "index_size_bytes": null
+    },
+    {
+      "model_id": "Snowflake/snowflake-arctic-embed-m-v2.0",
+      "model_revision": null,
+      "license_current_model_card": "apache-2.0",
+      "table": "vec_snowflake_m_v2_768_f32",
+      "dimensions": 768,
+      "truncation": 0,
+      "queries": 311,
+      "recall_at_5_count": 150,
+      "recall_at_10_count": 176,
+      "mrr": 0.3618,
+      "eval_seconds": 164.9,
+      "run_started_at": "2026-10-31T10:50:34-05:00",
+      "result_saved_at": "2026-10-31T10:53:20-05:00",
+      "log_all_done_at": "2026-10-31T10:54:35-05:00",
+      "summary_file": "~/atlas/v3/res-snowflake-768.json",
+      "summary_sha256": "8ba58dc29e97bfb50521da9be2cac7feedeb9d739f8df4d6444b439734866db3",
+      "eval_log": "~/atlas/v3/eval-snowflake.log",
+      "eval_log_sha256": "dc1712be9045c6f468c13089da0af8b730e18a43295032851d76833a9cd5f7f8",
+      "vector_db_file": "~/atlas/v3/vec-snowflake.db",
+      "vector_db_bytes": 416645120,
+      "index_build_seconds": 36010.8
+    }
+  ],
+  "available_corpus_now": {
+    "file": "~/atlas/v3/corpus.db",
+    "bytes": 1325187072,
+    "modified_at": "2026-11-22T20:48:44-06:00",
+    "chunks": 101276,
+    "sample_sha256": "07b3e17b88c07e8b46e466feb58f0da64c9e1f4213b0292eb253ff6f8c214075",
+    "missing_golden_chunk_ids": 2,
+    "expected_chunks": 101471,
+    "guard_passes": false
+  },
+  "modal_volume_copy": {
+    "name": "atlas-bakeoff-18141-20261202",
+    "corpus_chunks": 101276,
+    "guard_passes": false
+  },
+  "round2_recommendation": null
+}

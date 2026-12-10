@@ -558,42 +558,68 @@ impl Sweeper<'_> {
         let Some(partition) = definition.placement.as_ref() else {
             return Ok(Staged::Wait("no_blob_placement"));
         };
-        let (digest, mut reader): (String, Box<dyn Read>) = match &working {
-            Some(reference) => {
-                let dir = store
-                    .working_dir
-                    .as_deref()
-                    .ok_or_else(|| KvError::WorkingFileMissing(reference.id.clone()))?;
-                let file = crate::working::open(dir, reference).map_err(KvError::from)?;
-                (reference.id.clone(), Box::new(file))
-            }
-            None => (
-                blake3::hash(&value).to_hex().to_string(),
-                Box::new(std::io::Cursor::new(value)),
-            ),
-        };
-        let scope_id = definition.scope_for(identity.owner_user_id, identity.context_id);
-        let upload = BlobUpload {
-            registry_id: &definition.registry_id,
-            namespace: &intent.namespace,
-            scope_id: &scope_id,
+        let reference = upload_value(
+            store,
+            identity,
+            plane,
+            definition,
             partition,
-            digest: &digest,
-            bytes_len: len,
-        };
-        let reference = plane.uploader.upload(&upload, &mut reader)?;
-        if reference.digest != digest
-            || reference.bytes_len != len
-            || &reference.partition != partition
-        {
-            return Err(CentralError::Store(format!(
-                "the upload door answered a reference to other bytes: {} {} in {}",
-                reference.digest, reference.bytes_len, reference.partition
-            ))
-            .into());
-        }
+            &intent.namespace,
+            value,
+            working.as_ref(),
+        )?;
         Ok(Staged::Blob(reference))
     }
+}
+
+/// Streams one value's bytes, inline or its working file, to the upload
+/// door in `partition`, and checks that the door answered a reference to
+/// exactly those bytes. Shared by the sweeper and the survival archive.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn upload_value(
+    store: &LocalStore,
+    identity: &Identity<'_>,
+    plane: &BlobPlane<'_>,
+    definition: &Namespace,
+    partition: &Partition,
+    namespace: &str,
+    value: Vec<u8>,
+    working: Option<&crate::working::WorkingRef>,
+) -> Result<KvBlobRefV1, SweepError> {
+    let len = working.map_or(value.len() as u64, |reference| reference.len);
+    let (digest, mut reader): (String, Box<dyn Read>) = match working {
+        Some(reference) => {
+            let dir = store
+                .working_dir
+                .as_deref()
+                .ok_or_else(|| KvError::WorkingFileMissing(reference.id.clone()))?;
+            let file = crate::working::open(dir, reference).map_err(KvError::from)?;
+            (reference.id.clone(), Box::new(file))
+        }
+        None => (
+            blake3::hash(&value).to_hex().to_string(),
+            Box::new(std::io::Cursor::new(value)),
+        ),
+    };
+    let scope_id = definition.scope_for(identity.owner_user_id, identity.context_id);
+    let upload = BlobUpload {
+        registry_id: &definition.registry_id,
+        namespace,
+        scope_id: &scope_id,
+        partition,
+        digest: &digest,
+        bytes_len: len,
+    };
+    let reference = plane.uploader.upload(&upload, &mut reader)?;
+    if reference.digest != digest || reference.bytes_len != len || &reference.partition != partition
+    {
+        return Err(CentralError::Store(format!(
+            "the upload door answered a reference to other bytes: {} {} in {}",
+            reference.digest, reference.bytes_len, reference.partition
+        ))
+        .into());
+    }
+    Ok(reference)
 }
 
 /// What [`rebase`] did.

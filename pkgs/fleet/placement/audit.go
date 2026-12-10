@@ -16,6 +16,7 @@ const (
 	FindingMissingException = "missing-exception-id"
 	FindingPoolReadAt       = "pool-read-at"
 	FindingPolicyVersion    = "policy-version-mismatch"
+	FindingMachineView      = "machine-view"
 )
 
 // Finding is one disagreement between an emitted placement record and
@@ -35,6 +36,8 @@ type ExceptionEntry struct {
 	Task        string `json:"task,omitempty"`
 	ExceptionID string `json:"exception_id"`
 	Option      string `json:"option"`
+	Machine     string `json:"machine,omitempty"`
+	MachineView string `json:"machine_view,omitempty"`
 }
 
 // AuditReport is the weekly audit sample's output (issue #2732,
@@ -53,9 +56,10 @@ type AuditReport struct {
 // AuditRecords re-checks emitted placement records against the policy
 // table: the named rule must select the recorded option, supervision
 // must be the option's own, exception records must carry their
-// exception id, pool_read_at must be a timestamp exactly for
-// pool-drawn options and "n/a" otherwise, and the record's policy
-// version must be the audited policy's. It does not re-run the
+// exception id, machine and machine_view must be complete together,
+// pool_read_at must be a timestamp exactly for pool-drawn options and
+// "n/a" otherwise, and the record's policy version must be the audited
+// policy's. It does not re-run the
 // decision procedure — the records do not carry the answers — it
 // verifies the records against the table's own declarations.
 //
@@ -131,6 +135,7 @@ func auditRecord(p *Policy, rec Record, idx int, report *AuditReport) bool {
 	if rec.Rule == "exception" {
 		report.Exceptions = append(report.Exceptions, ExceptionEntry{
 			Index: idx, Task: rec.Task, ExceptionID: rec.ExceptionID, Option: rec.Option,
+			Machine: rec.Machine, MachineView: rec.MachineView,
 		})
 		if rec.ExceptionID == "" {
 			add(FindingMissingException, "exception record names no exception_id")
@@ -139,6 +144,10 @@ func auditRecord(p *Policy, rec Record, idx int, report *AuditReport) bool {
 		add(FindingUnknownRule, "rule "+rec.Rule+" is not in the policy")
 	} else if knownOption && rule.Option != rec.Option {
 		add(FindingRuleOption, "rule "+rec.Rule+" selects option "+rule.Option+" in the table, record says "+rec.Option)
+	}
+	if (rec.Machine != "" && rec.Machine != "n/a" && rec.MachineView == "") ||
+		(rec.Machine == "" && rec.MachineView != "") {
+		add(FindingMachineView, "machine and machine_view must be supplied together for a pooled placement")
 	}
 	return agree
 }

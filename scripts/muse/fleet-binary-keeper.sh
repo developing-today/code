@@ -5,21 +5,33 @@
 #   scripts/muse/fleet-binary-keeper.sh [--target <path>]
 #                                        [--repo <owner/name>]
 #                                        [--log-file <path>]
+#                                        [--state-file <path>]
+#                                        [--health-command <cmd>]
 #                                        [--check-only]
 #
 # Compares the sha256 of the installed binary against the .sha256
 # asset published with the newest fleet-static-* release (the oracle:
 # the published sum is what the installed binary must hash to). On a
 # match it logs and exits 0. On drift it downloads the release asset,
-# verifies its sha256 against the published sum, and only then
-# replaces the target atomically — a corrupt or partial download never
-# touches the installed binary. --check-only reports drift (exit 3)
+# verifies its sha256 against the published sum, and only then swaps
+# the target — a corrupt or partial download never touches the
+# installed binary. Before a swap the installed binary is retained at
+# <target>.keeper-prev; after the swap a health check runs (default:
+# "<target> --version"; override with --health-command, which runs
+# under bash -c with KEEPER_TARGET set). A failed health check
+# restores the retained prior binary and exits 1, so the running
+# binary is left in place. --check-only reports drift (exit 3)
 # without restoring. Every run appends one timestamped line to the log
-# file, including no-op matches, so a silent keeper is detectable.
-# Run it on the alignment cadence (every 15 minutes) from cron or a
-# systemd timer; see scripts/muse/README.md.
+# file, including no-op matches, so a silent keeper is detectable,
+# and writes one census-readable state line to the state file:
+#   ts=<iso> binary=fleet target=<path> pin=<sha|unknown>
+#   running=<sha|none> pending=<tag|none> status=<status>
+# with status one of match | drift | restored | health-failed |
+# error. The drift census (#14134 / #18344) reads pin vs running vs
+# pending from that line. Run it on the alignment cadence (every 15
+# minutes) from cron or a systemd timer; see scripts/muse/README.md.
 #
-# Command line: the four options above, each at most once, in either
+# Command line: the options above, each at most once, in either
 # --opt value or --opt=value form; no positionals. Checked before any
 # subprocess (doc/agents/operator-script-argument-contract.md, #3352).
 set -euo pipefail
@@ -35,6 +47,8 @@ die_usage() {
 TARGET=""
 REPO=""
 LOG_FILE=""
+STATE_FILE=""
+HEALTH_COMMAND=""
 CHECK_ONLY=0
 while [ $# -gt 0 ]; do
   arg=$1
@@ -45,7 +59,7 @@ while [ $# -gt 0 ]; do
     usage
     exit 0
     ;;
-  --target | --repo | --log-file)
+  --target | --repo | --log-file | --state-file | --health-command)
     [ $# -ge 1 ] || die_usage "$arg requires a non-empty value"
     val=$1
     shift
@@ -63,9 +77,17 @@ while [ $# -gt 0 ]; do
       [ -z "$LOG_FILE" ] || die_usage "duplicate --log-file"
       LOG_FILE="$val"
       ;;
+    --state-file)
+      [ -z "$STATE_FILE" ] || die_usage "duplicate --state-file"
+      STATE_FILE="$val"
+      ;;
+    --health-command)
+      [ -z "$HEALTH_COMMAND" ] || die_usage "duplicate --health-command"
+      HEALTH_COMMAND="$val"
+      ;;
     esac
     ;;
-  --target=* | --repo=* | --log-file=*)
+  --target=* | --repo=* | --log-file=* | --state-file=* | --health-command=*)
     opt="${arg%%=*}"
     val="${arg#*=}"
     [ -n "$val" ] || die_usage "$opt requires a non-empty value"
@@ -81,6 +103,14 @@ while [ $# -gt 0 ]; do
     --log-file)
       [ -z "$LOG_FILE" ] || die_usage "duplicate --log-file"
       LOG_FILE="$val"
+      ;;
+    --state-file)
+      [ -z "$STATE_FILE" ] || die_usage "duplicate --state-file"
+      STATE_FILE="$val"
+      ;;
+    --health-command)
+      [ -z "$HEALTH_COMMAND" ] || die_usage "duplicate --health-command"
+      HEALTH_COMMAND="$val"
       ;;
     esac
     ;;
@@ -100,14 +130,44 @@ done
 TARGET="${TARGET:-$HOME/tools/fleet}"
 REPO="${REPO:-developing-today/code}"
 LOG_FILE="${LOG_FILE:-$HOME/.local/state/fleet/fleet-binary-keeper.log}"
+STATE_FILE="${STATE_FILE:-$(dirname "$LOG_FILE")/fleet-binary-keeper.state}"
 ASSET="fleet-x86_64-linux-musl"
+PREV="$TARGET.keeper-prev"
 
-mkdir -p "$(dirname "$LOG_FILE")"
+tag=""
+expected=""
+installed="none"
+
+mkdir -p "$(dirname "$LOG_FILE")" "$(dirname "$STATE_FILE")"
 log() {
   local line
   line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $1"
   echo "$line"
   echo "$line" >>"$LOG_FILE"
+}
+
+# One census-readable line, rewritten atomically on every exit path:
+# pin/running/pending + the run's terminal status (#18344 criterion:
+# the pin/running/pending state is visible to the drift census).
+write_state() {
+  local status=$1 pending=$2 tmp_state
+  tmp_state="$(mktemp "$(dirname "$STATE_FILE")/.fleet-binary-keeper-state.XXXXXX")"
+  printf 'ts=%s binary=fleet target=%s pin=%s running=%s pending=%s status=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$TARGET" "${expected:-unknown}" \
+    "$installed" "$pending" "$status" >"$tmp_state"
+  mv "$tmp_state" "$STATE_FILE"
+}
+
+run_health() {
+  # $1 = binary to probe. A custom --health-command runs under bash -c
+  # with KEEPER_TARGET pointing at the swapped-in binary.
+  if [ -n "$HEALTH_COMMAND" ]; then
+    KEEPER_TARGET="$1" bash -c "$HEALTH_COMMAND" >/dev/null 2>&1
+  elif command -v timeout >/dev/null 2>&1; then
+    timeout 30 "$1" --version >/dev/null 2>&1
+  else
+    "$1" --version >/dev/null 2>&1
+  fi
 }
 
 # The newest fleet-static-* release is the reference build of current
@@ -116,27 +176,30 @@ log() {
 tag="$(gh api "repos/$REPO/releases?per_page=100" --jq \
   '[.[] | select(.tag_name | startswith("fleet-static-"))] | sort_by(.published_at) | last | .tag_name // empty')"
 if [ -z "$tag" ]; then
+  write_state error none
   log "error: no fleet-static-* release found on $REPO; installed binary left untouched"
   exit 1
 fi
 
 expected="$(gh release download "$tag" -R "$REPO" -p "$ASSET.sha256" -O - | awk 'NR == 1 {print $1}')"
 if ! printf '%s' "$expected" | grep -qE '^[0-9a-f]{64}$'; then
+  write_state error none
   log "error: $tag published a malformed sha256 ($expected); installed binary left untouched"
   exit 1
 fi
 
-installed="none"
 if [ -f "$TARGET" ]; then
   installed="$(sha256sum "$TARGET" | awk '{print $1}')"
 fi
 
 if [ "$installed" = "$expected" ]; then
+  write_state match none
   log "match tag=$tag sha256=${expected:0:12} target=$TARGET"
   exit 0
 fi
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
+  write_state drift "$tag"
   log "drift tag=$tag installed=${installed:0:12} expected=${expected:0:12} target=$TARGET (check-only; not restored)"
   exit 3
 fi
@@ -145,13 +208,48 @@ target_dir="$(dirname "$TARGET")"
 mkdir -p "$target_dir"
 tmp="$(mktemp "$target_dir/.fleet-binary-keeper.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
-gh release download "$tag" -R "$REPO" -p "$ASSET" -O "$tmp"
+gh release download "$tag" -R "$REPO" -p "$ASSET" --clobber -O "$tmp"
 actual="$(sha256sum "$tmp" | awk '{print $1}')"
 if [ "$actual" != "$expected" ]; then
+  write_state error none
   log "error: downloaded $tag asset failed sha256 verification (got ${actual:0:12}, expected ${expected:0:12}); installed binary left untouched"
   exit 1
 fi
 chmod 755 "$tmp"
+
+# Retain the prior binary until the post-swap health check passes:
+# it is the rollback if the new build cannot run (#18344 criteria —
+# a health failure leaves the running binary in place).
+retained=0
+old_installed="$installed"
+if [ -f "$TARGET" ]; then
+  cp -p "$TARGET" "$PREV"
+  retained=1
+fi
+write_state swapping "$tag"
 mv "$tmp" "$TARGET"
 trap - EXIT
-log "restored tag=$tag from=${installed:0:12} to=${expected:0:12} target=$TARGET"
+
+if run_health "$TARGET"; then
+  installed="$expected"
+  write_state restored none
+  if [ "$retained" -eq 1 ]; then
+    log "restored tag=$tag from=${old_installed:0:12} to=${expected:0:12} target=$TARGET health=ok prior_retained=$PREV"
+  else
+    log "restored tag=$tag from=none to=${expected:0:12} target=$TARGET health=ok prior_retained=none"
+  fi
+  exit 0
+fi
+
+# Health failed: put the retained prior back (or remove the new
+# binary when there was no prior) and report the failure.
+if [ "$retained" -eq 1 ]; then
+  mv "$PREV" "$TARGET"
+  installed="$(sha256sum "$TARGET" | awk '{print $1}')"
+else
+  rm -f "$TARGET"
+  installed="none"
+fi
+write_state health-failed none
+log "error: $tag binary failed its post-swap health check; prior binary restored target=$TARGET"
+exit 1

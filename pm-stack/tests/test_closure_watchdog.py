@@ -73,13 +73,26 @@ class FakeGh:
     def open_sub_issue_count(self, repo, number):
         return self._subs.get((repo, number), 0)
 
+    # failures: {method name: how many more calls of it should raise}
+    failures = None
+
+    def _maybe_fail(self, name):
+        left = (self.failures or {}).get(name, 0)
+        if left:
+            self.failures[name] = left - 1
+            self.calls.append((name + "_failed",))
+            raise RuntimeError(f"{name} failed (test)")
+
     def reopen(self, repo, number):
+        self._maybe_fail("reopen")
         self.calls.append(("reopen", repo, number))
 
     def remove_label(self, repo, number, label):
+        self._maybe_fail("remove_label")
         self.calls.append(("remove_label", repo, number, label))
 
     def comment(self, repo, number, body):
+        self._maybe_fail("comment")
         self.calls.append(("comment", repo, number, body))
 
 
@@ -345,6 +358,44 @@ class PerRepoStateSaveTests(unittest.TestCase):
         self.assertNotIn("developing-today-forks/opencode", saved)
 
 
+class StateSaveAtomicityTests(unittest.TestCase):
+    """#19279: save_state must be atomic — a kill between truncate
+    and flush of the old write_text() left state.json empty or
+    half-written and load_state then raised, losing the crash-resume
+    property #18151 added the per-repo saves for.
+
+    Oracle: after every save_state call the target holds exactly the
+    saved JSON, no .tmp sibling remains, and a stale .tmp left by a
+    crashed earlier save neither corrupts load_state nor survives
+    the next save.
+    """
+
+    def test_save_writes_exact_json_and_leaves_no_tmp(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            state_path = str(Path(td) / "state.json")
+            wd.save_state(state_path, {"developing-today/code": "2026-12-01T00:00:00Z"})
+            self.assertEqual(
+                wd.load_state(state_path),
+                {"developing-today/code": "2026-12-01T00:00:00Z"},
+            )
+            self.assertFalse(Path(state_path + ".tmp").exists())
+
+    def test_stale_tmp_is_ignored_by_load_and_cleared_by_save(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            state_path = Path(td) / "state.json"
+            wd.save_state(str(state_path), {"a": 1})
+            # Simulate a crashed later save: torn temp file on disk.
+            Path(str(state_path) + ".tmp").write_text('{"a": 2, "b": ')
+            self.assertEqual(wd.load_state(str(state_path)), {"a": 1})
+            wd.save_state(str(state_path), {"a": 2})
+            self.assertEqual(wd.load_state(str(state_path)), {"a": 2})
+            self.assertFalse(Path(str(state_path) + ".tmp").exists())
+
+
 class FlakyGh(FakeGh):
     """FakeGh whose timeline read fails for the given issue numbers
     (always, or only on the first attempt when fail_once is set)."""
@@ -453,6 +504,129 @@ class RecentlyClosedIssuesUrlTests(unittest.TestCase):
         params = urllib.parse.parse_qs(query)
         self.assertEqual(params["since"], ["2026-11-25T10:25:59+00:00"])
         self.assertNotIn("+", query)
+
+
+class PartialRepairTests(unittest.TestCase):
+    """#21327: the repair is reopen, then remove status:done, then the
+    evidence comment. A reopened issue leaves the closed-issue scan,
+    so a later step that fails must be kept and retried on the next
+    run, not lost.
+
+    Oracle: when reopen succeeds and remove_label fails (twice, past
+    the one immediate retry), the run records a pending repair owing
+    remove_label and comment; the next run, with gh healthy, removes
+    the label and posts the comment, and clears the pending entry. A
+    failed reopen is not pending: the close is re-examined instead.
+    """
+
+    def _bot_close(self, failures=None):
+        gh = FakeGh(
+            issues={REPO: [9106]},
+            timelines={
+                (REPO, 9106): [
+                    xref_event(
+                        9184, "note (#9106)", "Refs #9106", "2026-11-13T03:03:53Z"
+                    ),
+                    close_event(BOT, "2026-11-13T03:04:00Z"),
+                ]
+            },
+            sub_issues={},
+        )
+        gh.failures = dict(failures or {})
+        return gh
+
+    def test_reopen_ok_remove_label_fails_then_next_run_heals(self):
+        import tempfile
+
+        gh = self._bot_close({"remove_label": 2})
+        real_client = wd.GhClient
+        wd.GhClient = lambda: gh
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                state_path = str(Path(td) / "state.json")
+                self.assertEqual(wd.main(["--state", state_path, "--repo", REPO]), 0)
+                saved = wd.load_state(state_path)
+                pending = saved[wd.PENDING_KEY]
+                self.assertEqual(len(pending), 1)
+                self.assertEqual(pending[0]["issue"], 9106)
+                self.assertEqual(pending[0]["steps"], ["remove_label", "comment"])
+                self.assertIn("#9184", pending[0]["body"])
+                self.assertNotIn("comment", [c[0] for c in gh.calls])
+
+                # Next run: gh is healthy, and the issue is no longer in
+                # the closed scan (it was reopened).
+                gh._issues = {}
+                gh.calls = []
+                self.assertEqual(wd.main(["--state", state_path, "--repo", REPO]), 0)
+                kinds = [c[0] for c in gh.calls]
+                self.assertEqual(kinds, ["remove_label", "comment"])
+                self.assertIn("#9184", gh.calls[1][3])
+                self.assertNotIn(wd.PENDING_KEY, wd.load_state(state_path))
+        finally:
+            wd.GhClient = real_client
+
+    def test_single_transient_failure_is_retried_in_place(self):
+        gh = self._bot_close({"comment": 1})
+        actions, _ = wd.process_repo(gh, REPO, None)
+        self.assertEqual(len(actions), 1)
+        self.assertNotIn("pending_repair", actions[0])
+        self.assertEqual(
+            [c[0] for c in gh.calls],
+            ["reopen", "remove_label", "comment_failed", "comment"],
+        )
+
+    def test_comment_failure_keeps_only_the_comment_owed(self):
+        gh = self._bot_close({"comment": 2})
+        actions, _ = wd.process_repo(gh, REPO, None)
+        self.assertEqual(actions[0]["pending_repair"]["steps"], ["comment"])
+
+    def test_failed_reopen_is_reexamined_not_pending(self):
+        gh = self._bot_close({"reopen": 2})
+        actions, watermark = wd.process_repo(gh, REPO, None)
+        self.assertEqual(actions, [])
+        self.assertIsNone(watermark)
+        self.assertNotIn("remove_label", [c[0] for c in gh.calls])
+
+    def test_still_failing_pending_repair_stays_owed(self):
+        gh = self._bot_close({"remove_label": 2})
+        pending = [
+            {
+                "repo": REPO,
+                "issue": 7,
+                "body": "b",
+                "steps": ["remove_label", "comment"],
+            }
+        ]
+        left = wd.retry_pending_repairs(gh, pending)
+        self.assertEqual(left, pending)
+
+
+class RemoveLabelTests(unittest.TestCase):
+    """#21327: remove_label used check=False and swallowed every
+    failure. A 404 (label already gone) is still fine; anything else
+    must raise so the repair is retried."""
+
+    class _Out:
+        def __init__(self, rc, stderr):
+            self.returncode = rc
+            self.stderr = stderr
+            self.stdout = ""
+
+    def _client(self, rc, stderr):
+        c = wd.GhClient()
+        c.run = lambda args, check=True: self._Out(rc, stderr)
+        return c
+
+    def test_404_is_tolerated(self):
+        self._client(1, "gh: Label does not exist (HTTP 404)").remove_label(
+            REPO, 1, wd.DONE_LABEL
+        )
+
+    def test_other_failure_raises(self):
+        with self.assertRaises(RuntimeError):
+            self._client(1, "gh: Server Error (HTTP 502)").remove_label(
+                REPO, 1, wd.DONE_LABEL
+            )
 
 
 if __name__ == "__main__":

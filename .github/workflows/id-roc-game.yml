@@ -31,6 +31,18 @@ on:
       - "pkgs/id/apps/space-invaders/**"
       - "pkgs/id/apps/checkers/**"
       - "pkgs/id/apps/chess/**"
+      - "pkgs/id/apps/connect-four/**"
+      - "pkgs/id/apps/reversi/**"
+      - "pkgs/id/apps/mancala/**"
+      - "pkgs/id/apps/go/**"
+      - "pkgs/id/apps/yacht/**"
+      - "pkgs/id/apps/farkle/**"
+      - "pkgs/id/apps/craps/**"
+      - "pkgs/id/apps/backgammon/**"
+      - "pkgs/id/apps/paddle-ball/**"
+      - "pkgs/id/apps/bricks/**"
+      - "pkgs/id/apps/light-trails/**"
+      - "pkgs/id/apps/trio-drop/**"
       - "pkgs/id/examples/roc-world/**"
       - "pkgs/id/examples/roc-web-wasm/**"
       - "pkgs/id/examples/roc-cap-demo/**"
@@ -89,7 +101,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test source validation and compile-free consumer graph
         run: |
           python3 -m venv "$RUNNER_TEMP/artifact-contract"
@@ -103,7 +115,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -157,7 +169,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -177,11 +189,83 @@ jobs:
       - name: Chess tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/chess/program/main.roc
 
+      - name: Connect Four tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/program/main.roc
+
+      - name: Reversi tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/reversi/program/main.roc
+
+      - name: Mancala tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/mancala/program/main.roc
+
+      - name: Go tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/go/program/main.roc
+
+      - name: Yacht tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/yacht/program/main.roc
+
+      - name: Farkle tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/farkle/program/main.roc
+
+      - name: Craps tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/craps/program/main.roc
+
+      - name: Paddle Ball tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/paddle-ball/program/main.roc
+
+      - name: Bricks tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/bricks/program/main.roc
+
+      - name: Light Trails tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/light-trails/program/main.roc
+
+      - name: Backgammon tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/backgammon/program/main.roc
+
+      - name: Trio Drop tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/trio-drop/program/main.roc
+
       - name: Build checkers to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/program/build.sh
 
       - name: Build chess to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/chess/program/build.sh
+
+      - name: Build Connect Four to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/connect-four/program/build.sh
+
+      - name: Build Reversi to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/reversi/program/build.sh
+
+      - name: Build Mancala to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/mancala/program/build.sh
+
+      - name: Build Go to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/go/program/build.sh
+
+      - name: Build Yacht to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/yacht/program/build.sh
+
+      - name: Build Farkle to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/farkle/program/build.sh
+
+      - name: Build Craps to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/craps/program/build.sh
+
+      - name: Build Paddle Ball to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/paddle-ball/program/build.sh
+
+      - name: Build Bricks to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/bricks/program/build.sh
+
+      - name: Build Light Trails to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/light-trails/program/build.sh
+
+      - name: Build Backgammon to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/backgammon/program/build.sh
+
+      - name: Build Trio Drop to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/trio-drop/program/build.sh
 
       - name: Record the modules in the job summary
         run: |
@@ -252,7 +336,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:

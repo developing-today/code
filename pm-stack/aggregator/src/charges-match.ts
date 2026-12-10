@@ -42,7 +42,7 @@
 // validity, never gated on an unrelated section (the collector's
 // and the live source's side of the contract).
 
-import type { ChargeRow } from "./model.ts";
+import type { ChargeBillingType, ChargeRow } from "./model.ts";
 
 export type ChargeSourceKind = "plaid" | "gmail";
 
@@ -57,6 +57,51 @@ export interface ChargeCandidate {
   amountUsd: number;
   /** Payment method as recorded, e.g. "Visa •7535", when known. */
   method?: string;
+}
+
+// Billing type (#19406): a matched service is not evidence of how a
+// charge is billed ("ChatGPT Subscription" matches OpenAI and is
+// still a flat plan), so the type is read from the source descriptor
+// before matching replaces it with the service name, and defaults to
+// "unknown".
+export type { ChargeBillingType };
+
+/** Descriptor tokens that evidence a flat subscription/plan charge. */
+const SUBSCRIPTION_MARKERS = new Set([
+  "SUB",
+  "SUBS",
+  "SUBSCR",
+  "SUBSCRIPT",
+  "SUBSCRIPTION",
+  "SUBSCRIPTIONS",
+  "RENEWAL",
+  "MEMBERSHIP",
+  "MONTHLY",
+  "ANNUAL",
+  "YEARLY",
+  "PLUS",
+  "PRO",
+  "MAX",
+  "TEAM",
+]);
+
+/** Descriptor tokens that evidence a usage-billed (PAYG) charge. */
+const PAYG_MARKERS = new Set(["API", "USAGE", "PAYG", "METERED", "CREDIT", "CREDITS", "TOPUP", "PREPAID"]);
+
+/**
+ * Billing type from a normalized merchant descriptor, at token
+ * boundaries. Explicit evidence only: a descriptor with subscription
+ * markers and no PAYG marker is "subscription", the reverse is
+ * "payg", and anything else (no marker, or markers of both kinds) is
+ * "unknown" — never guessed from the service it matched.
+ */
+export function classifyBillingType(normalized: string): ChargeBillingType {
+  const tokens = normalized.split(" ").filter(Boolean);
+  const subscription = tokens.some((t) => SUBSCRIPTION_MARKERS.has(t));
+  const payg = tokens.some((t) => PAYG_MARKERS.has(t));
+  if (payg && !subscription) return "payg";
+  if (subscription && !payg) return "subscription";
+  return "unknown";
 }
 
 /** A hub service a charge can be matched to (name + known aliases). */
@@ -275,6 +320,9 @@ export function matchCharges(candidates: ChargeCandidate[], services: ChargeServ
       amountUsd: cluster.amountUsd,
       method: cluster.plaid?.method ?? cluster.gmail?.method ?? "card",
       source: cluster.plaid ? "Plaid" : "Gmail alert",
+      // Read from the descriptor before the label becomes the service
+      // name, which carries no billing evidence (#19406).
+      billingType: classifyBillingType(cluster.normalized),
     });
     if (!service && isSaasLooking(cluster.normalized)) {
       unmatchedSaas.push({

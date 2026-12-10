@@ -2353,6 +2353,8 @@ impl WorldClient {
     }
 }
 
+/// Admission lock and account tag calls (#21488).
+mod admission;
 /// Client-side coordinator for concurrent world sessions (split out, #16255).
 mod sessions;
 pub use sessions::{WorldSessionHandle, WorldSessions};
@@ -3711,7 +3713,7 @@ mod tests {
         assert!(report.ceiling.is_empty() && report.effective.is_empty());
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn roc_guest_updates_authoritative_state_over_iroh() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm");
@@ -3784,7 +3786,7 @@ mod tests {
     /// frames are served one operation per stream, so each operation runs
     /// on a fresh session; on a reused stream the install would write to a
     /// session the host already finished.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn apply_hash_path_sequences_fresh_sessions_on_one_connection() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm");
@@ -3852,7 +3854,7 @@ mod tests {
         router.shutdown().await.unwrap();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn peers_install_then_download_the_active_module_by_hash() {
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm");

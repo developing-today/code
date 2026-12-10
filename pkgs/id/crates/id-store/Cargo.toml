@@ -20,7 +20,12 @@ default = []
 
 [dependencies]
 anyhow = "1"
+# The H4 offline tier (vfs_snapshot): Parquet snapshot export and
+# reader. Arrow batch types are the writer/reader interchange.
+arrow-array = "60"
+arrow-schema = "60"
 base64 = "0.23"
+bytes = "1"
 blake3 = "1"
 cbor-core = { version = "=0.10.1", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
@@ -38,7 +43,7 @@ p2panda-core = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e
 # Store traits only. The default features would pull in SQLite.
 p2panda-store = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded", default-features = false }
 postcard = { version = "1", features = ["alloc"] }
-redb = "=5.0.0"
+redb = "=5.0.1"
 # The tenant DB store adapter (turso.rs, E6 of #9083): SQLite-over-HTTP
 # via the Turso pipeline endpoint. Same pin and TLS stack as id-sync and
 # id-worlds; blocking because the store traits are synchronous. No SQL
@@ -48,8 +53,10 @@ reqwest = { version = "0.13", default-features = false, features = [
   "rustls",
   "blocking",
 ] }
+parquet = { version = "60", features = ["arrow"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
@@ -65,6 +72,9 @@ iroh-gossip = { version = "0.101", features = ["net"] }
 # Property tests for the chat-anchor fold (#5872): permutation invariance and
 # duplicate-delivery idempotence over generated event logs.
 proptest = "1.12"
+# The OIDC relying-party tests (#13710) sign ES256 ID Tokens with an
+# in-process provider; ring is already in the tree through id-core.
+ring = "0.17"
 # The graph encoding bake-off (#10219) measures real SQLite JSONB and BLOB-row
 # candidates and hashes its fixture with SHA-256 for the Python validator.
 rusqlite = { version = "0.43", features = ["bundled"] }

@@ -41,6 +41,9 @@ machines:
     # Two names are file-held today, not broker-held: laptop-agent-token
     # (~/tools/laptop-agent-token) and ssh.operator-key (the operator's
     # ~/.ssh/id_ed25519).
+    # No iroh offer yet: one is added when this host joins the iroh
+    # pilot, publishing only its public NodeId under the custody
+    # contract in pkgs/deploy/iroh-nodeid.md (#14719).
     transports:
       - name: commander-door # Desktop Commander MCP door (#13404), tier T1
         kind: commander-door
@@ -95,34 +98,52 @@ machines:
       # scripts/fleet-machine-watchdog.py; never hand-edited (the
       # validator requires the earned checks record below).
       source: watchdog
-      last_seen: '2026-12-02T08:54:21Z'
-      status: degraded
+      last_seen: "2026-12-07T15:24:04Z"
+      status: unknown
       checks:
-        reported_at: '2026-12-02T08:54:21Z'
+        reported_at: "2026-12-07T15:54:09Z"
         reachable:
-          state: ok
-          ssh: true
-          opencode_server_http: 200
+          state: unknown
+          reason: "probe exited 2: error: unrecognized subcommand 'shell'
+
+
+            Usage: fleet <domain> [args...]
+
+
+            For the full domain registry, run: fleet --help"
         load_headroom:
-          state: ok
-          load15: 1.25
-          cpu_cores: 16
-          load15_per_core: 0.078
+          state: unknown
+          reason: "probe exited 2: error: unrecognized subcommand 'shell'
+
+
+            Usage: fleet <domain> [args...]
+
+
+            For the full domain registry, run: fleet --help"
         disk_headroom:
-          state: failed
-          volume: worktree (home)
-          total_gb: 3371
-          free_gb: 272
-          free_pct: 8.1
+          state: unknown
+          reason: "probe exited 2: error: unrecognized subcommand 'shell'
+
+
+            Usage: fleet <domain> [args...]
+
+
+            For the full domain registry, run: fleet --help"
         sessions:
-          state: ok
-          listed: 50
-          active_within_cadence: 0
-          max_sessions: 12
-          source: openchamber attach api
+          state: unknown
+          reason: "probe exited 2: error: unrecognized subcommand 'shell'
+
+
+            Usage: fleet <domain> [args...]
+
+
+            For the full domain registry, run: fleet --help"
         last_queue_job:
-          state: ok
-          task_id: '23885'
-          queue: repo-health-code-pilot
-          worker: repo-worker-code
-          completed_at: '2026-11-26T13:18:38Z'
+          state: unknown
+          reason: "probe exited 2: error: unrecognized subcommand 'shell'
+
+
+            Usage: fleet <domain> [args...]
+
+
+            For the full domain registry, run: fleet --help"

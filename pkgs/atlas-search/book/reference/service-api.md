@@ -135,7 +135,7 @@ Both search submissions — one-shot and job — take the same request body, the
 
 The `dimensions` map is carried by the wire type for manifest-defined filters. Nonempty maps currently receive HTTP 400 because the search query path does not apply them yet; an unsupported filter is never silently ignored.
 
-Flattened onto the same object are the versioned query parameters (`parameters_version`, `shard_top_k`, `global_top_k`, `fts_weight`, `vector_weight`, `fts_multiplier`, `vector_multiplier`, `jaccard_depth`, `jaccard_threshold`, `rrf_k`, `planner_enabled`, `spell_enabled`, `query_class_hint`, `variant`, `raw`, `no_cache`, `wait`, `hydrate`, `raw_mode`), whose defaults are the contract in `query-parameters-v1.json` — see [Configuration and environment](configuration.md). Two of them steer the protocol itself: `wait` (protocol default `false`; the one-shot CLI sets it unless told not to) and `no_cache` (bypass the service's result-cache reads; the fresh result still lands in the cache).
+Flattened onto the same object are the versioned query parameters (`parameters_version`, `shard_top_k`, `global_top_k`, `fts_weight`, `vector_weight`, `fts_multiplier`, `vector_multiplier`, `jaccard_depth`, `jaccard_threshold`, `rrf_k`, `planner_enabled`, `spell_enabled`, `query_class_hint`, `variant`, `raw`, `no_cache`, `realtime`, `wait`, `hydrate`, `raw_mode`), whose defaults are the contract in `query-parameters-v1.json` — see [Configuration and environment](configuration.md). Two of them steer the protocol itself: `wait` (protocol default `false`; the one-shot CLI sets it unless told not to) and `no_cache` (bypass the service's result-cache reads; the fresh result still lands in the cache), and `realtime` (serve only a fresh cache entry — a stale entry is never served, even inside the staleness window; the request runs and refreshes the entry. It is not cache-key material: the flag does not fragment the cache key).
 
 ## `POST /v1/search` — the one-shot
 
@@ -150,7 +150,7 @@ The one-shot submits the search, waits for the job to complete, and returns the 
   "job_id": "<job id>",
   "job_token": "<per-job capability token>",
   "status": "queued",
-  "effective_ceiling": "personal",
+  "effective_ceiling": "internal",
   "queue_depth": 1,
   "queue_position": 0,
   "submitted_at_ms": 1763832000000,
@@ -164,17 +164,17 @@ Keep both halves of the handle: `job_id` names the job in every later path, and 
 
 Job statuses are `queued`, `running`, `done`, `failed` and `expired`. The status response reports both branches separately — `branch_states` holds an `fts` and a `vector` state, each `pending`, `running`, `done`, `failed` or `skipped` — because a filtered vector scan is seconds of server-side work and the branches do not finish together.
 
-| Field                                                                  | Meaning                                                                                    |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `job_id`, `status`                                                     | The job and its lifecycle state.                                                           |
-| `branch_states`                                                        | `{ "fts": &lt;state&gt;, "vector": &lt;state&gt; }`.                                       |
-| `effective_ceiling`                                                    | The clamped ceiling the job runs under.                                                    |
-| `pool`                                                                 | The per-branch candidate depth in force.                                                   |
-| `queue_depth`, `queue_position`                                        | Backlog at the time of the call; `queue_position` is null once running.                    |
-| `notes`                                                                | Strings the service attached while running the job (fallbacks, cache notes, degradations). |
-| `error`                                                                | The failure message when `status` is `failed`; otherwise null.                             |
-| `result_count`                                                         | Total results in the fused ranking once known; otherwise null.                             |
-| `submitted_at_ms`, `started_at_ms`, `completed_at_ms`, `expires_at_ms` | Millisecond timestamps; start and completion are null until they happen.                   |
+| Field                                                                  | Meaning                                                                                                                                             |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `job_id`, `status`                                                     | The job and its lifecycle state.                                                                                                                    |
+| `branch_states`                                                        | `{ "fts": &lt;state&gt;, "vector": &lt;state&gt; }`.                                                                                                |
+| `effective_ceiling`                                                    | The clamped rung the job runs under, reported with its canonical name; clients may send or receive either spelling during the compatibility window. |
+| `pool`                                                                 | The per-branch candidate depth in force.                                                                                                            |
+| `queue_depth`, `queue_position`                                        | Backlog at the time of the call; `queue_position` is null once running.                                                                             |
+| `notes`                                                                | Strings the service attached while running the job (fallbacks, cache notes, degradations).                                                          |
+| `error`                                                                | The failure message when `status` is `failed`; otherwise null.                                                                                      |
+| `result_count`                                                         | Total results in the fused ranking once known; otherwise null.                                                                                      |
+| `submitted_at_ms`, `started_at_ms`, `completed_at_ms`, `expires_at_ms` | Millisecond timestamps; start and completion are null until they happen.                                                                            |
 
 ### Results: `GET /v1/search/jobs/&lt;job_id&gt;/results?cursor=&lt;cursor&gt;&amp;limit=&lt;n&gt;`
 
@@ -189,7 +189,7 @@ Results are pulled, not pushed — _pull-until-satisfied_. The ranking is comput
 {
   "job_id": "<job id>",
   "status": "done",
-  "effective_ceiling": "personal",
+  "effective_ceiling": "internal",
   "envelope": { "results": ["<this page's slice of the search envelope>"] },
   "results": ["<hit objects, in fused rank order>"],
   "next_cursor": "<opaque cursor>",
@@ -304,7 +304,7 @@ Content-Type: application/json
 { "query": "onnx build failure", "ceiling": "secret-bearing", "k": 10 }
 ```
 
-A `drew-cli` caller (cap `secret-bearing`) gets 202 with `effective_ceiling: "secret-bearing"`; the same body from `sandbox-scripts` (cap `personal`) gets 202 with `effective_ceiling: "personal"` — the clamp, visible on the handle, is the only difference. Then:
+A `drew-cli` caller (cap `secret-bearing`) gets 202 with `effective_ceiling: "sensitive"`; the same body from `sandbox-scripts` (cap `personal`) gets 202 with `effective_ceiling: "internal"` — the clamp, visible on the handle, is the only difference. Then:
 
 ```http
 GET /v1/search/jobs/<job_id>

@@ -26,6 +26,7 @@ in
       "services/pm-stack"
       "services/lab-tunnel"
       "services/sandbox-link-tunnel"
+      "services/iroh-pilot"
       "services/pm-apps"
       "services/power-guard"
       "services/openai-cred-watchdog"
@@ -69,6 +70,9 @@ in
         # so self.rev is exactly the commit the census compares against.
         system.configurationRevision = inputs.self.rev or inputs.self.dirtyRev or null;
       }
+      # U3 (#14134): source the laptop CLI, Fleet brokers, and their
+      # active user-service consumers from the root flake package.
+      ../home/fleet-runtime.nix
       {
         services.id-mail = {
           transport = "worker";
@@ -175,6 +179,15 @@ in
         home-manager.users.user = {
           imports = [ ../home/laptop-backups.nix ];
           services.laptop-backups.enable = true;
+        };
+      }
+      {
+        # Twice-weekly ID restore drills (#13744): run as the data owner,
+        # only after the host data root has been initialized.
+        home-manager.users.user = {
+          imports = [ ../home/id-host-drill.nix ];
+          services.id-host-drill.enable = true;
+          services.id-host-drill.package = inputs.self.packages.x86_64-linux.id-web;
         };
       }
       {

@@ -21,14 +21,21 @@ class MessageBridgeReleaseContractTest(unittest.TestCase):
         source = DEPLOY.read_text()
         self.assertIn("stagedDeploymentVersions(previousId, version.id)", source)
         self.assertIn("Cloudflare-Workers-Version-Overrides", source)
-        self.assertIn("verifyStagedCandidate({ commit, versionId, fingerprint, version, health })", source)
+        self.assertIn(
+            "verifyStagedCandidate({ commit, versionId, fingerprint, version, health })",
+            source,
+        )
         self.assertIn("expectedCommit: sha", source)
         self.assertIn("candidate was not promoted", source)
 
     def test_workflow_builds_then_deploys_verifies_and_records(self):
         workflow = WORKFLOW.read_text()
-        contract = workflow.index("python3 scripts/tests/test_message_bridge_release.py")
-        build = workflow.index("nix build --impure .#messageBridge .#messageBridgeDeploy")
+        contract = workflow.index(
+            "python3 scripts/tests/test_message_bridge_release.py"
+        )
+        build = workflow.index(
+            "nix build --impure .#messageBridge .#messageBridgeDeploy"
+        )
         deploy = workflow.index("      - name: Deploy\n")
         verify = workflow.index("      - name: Verify and expose deployed commit")
         record = workflow.index("run: bash .github/scripts/record-worker-deploy.sh")
@@ -36,7 +43,9 @@ class MessageBridgeReleaseContractTest(unittest.TestCase):
         self.assertLess(build, deploy)
         self.assertLess(deploy, verify)
         self.assertLess(verify, record)
-        self.assertIn("deployed_commit: ${{ steps.release.outputs.deployed_commit }}", workflow)
+        self.assertIn(
+            "deployed_commit: ${{ steps.release.outputs.deployed_commit }}", workflow
+        )
         self.assertIn("deployed_commit=$deployed", workflow)
         self.assertIn("WORKER: message-bridge", workflow)
         self.assertIn("WORKFLOW: message-bridge-deploy.yml", workflow)

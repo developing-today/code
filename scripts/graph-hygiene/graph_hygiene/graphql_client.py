@@ -8,6 +8,9 @@ Verified against GitHub's GraphQL schema (2026-11-30):
   and inner-connection `pageInfo` ambiguity.
 - Secondary per-issue pagination automatically runs whenever an inner connection
   (`labels`, `blockedBy`, `blocking`, `subIssues`) reports `pageInfo.hasNextPage == True`.
+- Relation-ref labels (needed to evaluate safety on CLOSED endpoints) are fetched via
+  targeted aliased label-only queries (`fetch_labels_for_numbers`), never nested in the
+  page query — nesting them exceeds GitHub's 500,000 possible-node limit.
 - Defensive null guards protect against nullable `parent`, `labels`, `comments.nodes[].author`,
   and `connection.nodes` entries.
 """
@@ -347,7 +350,7 @@ query ($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
     issue(number: $number) {
       blockedBy(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
-        nodes { id number state title closedAt }
+        nodes { id number state title closedAt labels(first: 100) { nodes { name } } }
       }
     }
   }
@@ -359,7 +362,7 @@ query ($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
     issue(number: $number) {
       blocking(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
-        nodes { id number state title closedAt }
+        nodes { id number state title closedAt labels(first: 100) { nodes { name } } }
       }
     }
   }
@@ -371,7 +374,7 @@ query ($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
     issue(number: $number) {
       subIssues(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
-        nodes { id number state title closedAt }
+        nodes { id number state title closedAt labels(first: 100) { nodes { name } } }
       }
     }
   }
@@ -508,12 +511,14 @@ def _has_valid_number(raw: Any) -> bool:
 
 
 def _parse_issue_ref(raw: dict[str, Any]) -> IssueRef:
+    label_nodes = _safe_nodes(raw.get("labels"))
     return IssueRef(
         id=str(raw.get("id") or ""),
         number=int(raw["number"]),
         state=str(raw.get("state") or "OPEN").upper(),
         title=str(raw.get("title") or ""),
         closed_at=raw.get("closedAt") or raw.get("closed_at"),
+        labels=[str(n["name"]) for n in label_nodes if n.get("name")],
     )
 
 
@@ -805,8 +810,59 @@ class GitHubGraphQLClient:
                 break
         return prs
 
-    def fetch_open_issues(self, include_pull_requests: bool = False) -> GraphSnapshot:
-        """Fetch ALL open issues + all repository labels with zero truncation."""
+    def fetch_labels_for_numbers(
+        self,
+        numbers: Sequence[int],
+        chunk_size: int = 50,
+    ) -> dict[int, list[str]]:
+        """Fetch ONLY the label names for specific issues via aliased batched queries.
+
+        Relation-ref labels are fetched this way — never inside the page query:
+        nesting `labels(first: 100)` under the page query's 100-issue x 100-ref
+        connections exceeds GitHub's 500,000 possible-node limit. One aliased
+        chunk here costs ~chunk_size x 100 possible nodes.
+        """
+        unique = sorted({int(n) for n in numbers})
+        fetched: dict[int, list[str]] = {}
+        for idx in range(0, len(unique), chunk_size):
+            batch = unique[idx : idx + chunk_size]
+            selections = [
+                f"i{n}: issue(number: {n}) {{ labels(first: 100) {{ nodes {{ name }} }} }}"
+                for n in batch
+            ]
+            query = (
+                "query ($owner: String!, $name: String!) {\n"
+                "  repository(owner: $owner, name: $name) {\n"
+                + "\n".join(selections)
+                + "\n  }\n}"
+            )
+            data = self.execute(query, {"owner": self.owner, "name": self.name})
+            repo_obj = data.get("repository") or {}
+            for n in batch:
+                raw = repo_obj.get(f"i{n}")
+                if isinstance(raw, dict):
+                    fetched[n] = [
+                        str(node["name"])
+                        for node in _safe_nodes(raw.get("labels"))
+                        if node.get("name")
+                    ]
+        return fetched
+
+    def fetch_open_issues(
+        self,
+        include_pull_requests: bool = False,
+        enrich_ref_labels: bool = True,
+    ) -> GraphSnapshot:
+        """Fetch ALL open issues + all repository labels with zero truncation.
+
+        With `enrich_ref_labels`, endpoints that appear only as relation refs
+        (typically CLOSED sub-issues / blockers / parents) get their labels via
+        targeted `fetch_labels_for_numbers` calls, so planners and the executor
+        can evaluate the safety guards on the SPECIFIC endpoint an action acts
+        on. A failure of the enrichment fetch propagates (fail-closed): planning
+        against unknown endpoint labels would silently treat protected endpoints
+        as unprotected.
+        """
         issues: dict[int, IssueNode] = {}
         seen_cursors: set[str] = set()
         cursor: str | None = None
@@ -836,13 +892,20 @@ class GitHubGraphQLClient:
 
         labels = self.fetch_all_labels()
         prs = self.fetch_open_pull_requests() if include_pull_requests else {}
-        return GraphSnapshot(
+        snapshot = GraphSnapshot(
             repo=self.repo,
             captured_at_utc=utc_now_iso(),
             issues=issues,
             labels_by_name=labels,
             pull_requests=prs,
         )
+        if enrich_ref_labels:
+            ref_only_numbers = snapshot.referenced_numbers_not_in_snapshot()
+            if ref_only_numbers:
+                snapshot.enrich_ref_labels(
+                    self.fetch_labels_for_numbers(ref_only_numbers)
+                )
+        return snapshot
 
     def fetch_issues_by_numbers(
         self,

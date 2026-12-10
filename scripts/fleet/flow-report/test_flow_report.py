@@ -274,6 +274,24 @@ class ReadyPrAgeTest(unittest.TestCase):
         # A day earlier only PR 30 (then exactly 24h old) qualifies.
         self.assertEqual(earlier["prs_open_ready_over_24h"], 1)
 
+    def test_naive_created_stamp_fails_closed(self):
+        # A timezone-naive stamp has no knowable age: the report must
+        # refuse (ToolError, exit 3) rather than crash with a TypeError
+        # or print a count built on a guessed zone. Oracle: parse_time's
+        # contract — every stamp it returns is timezone-aware.
+        rows = self.rows()
+        rows[0]["c"] = "2026-11-19T08:00:00"
+        with self.assertRaises(fr.ToolError):
+            fr.issue_section(rows, REPO, NOW)
+
+    def test_parse_time_rejects_a_naive_stamp(self):
+        with self.assertRaises(fr.ToolError):
+            fr.parse_time("2026-11-19T08:00:00")
+        self.assertEqual(
+            fr.parse_time("2026-11-19T08:00:00Z").utcoffset(),
+            dt.timedelta(0),
+        )
+
 
 class AreaTest(unittest.TestCase):
     def test_first_matching_prefix_wins(self):

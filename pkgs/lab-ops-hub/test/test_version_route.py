@@ -20,9 +20,8 @@ Worker bindings):
   D1 usage ledger (it touches no binding, so the gate rationale is
   untouched), and non-GET gets a 405,
 - the Env type declares the VERSION var,
-- both deploy paths stamp VERSION (deploy.mjs --var when the commit
-  is known, and the lab-ops-hub row of
-  cf-worker-versions-release.yml).
+- deploy.mjs, the shared staged-release helper, and the workflow's
+  first-deploy bootstrap all stamp VERSION with the commit.
 
 Run: npm test  (python3 -m unittest discover -s test -p "test_*.py")
 """
@@ -36,6 +35,9 @@ SRC = (PKG / "src" / "index.ts").read_text()
 DEPLOY = (PKG / "deploy.mjs").read_text()
 WORKFLOW = (
     PKG.parent.parent / ".github" / "workflows" / "cf-worker-versions-release.yml"
+).read_text()
+RELEASE_HELPER = (
+    PKG.parent.parent / ".github" / "scripts" / "cf-worker-version-release.sh"
 ).read_text()
 
 
@@ -75,13 +77,9 @@ class DeployPathsStampVersion(unittest.TestCase):
         self.assertIn("process.env.LOH_VERSION", DEPLOY)
         self.assertIn('["deploy", "--var", `VERSION:${versionSha}`]', DEPLOY)
 
-    def test_versions_release_workflow_stamps_lab_ops_hub(self):
-        m = re.search(
-            r'\[ "\$WORKER" = "lab-ops-hub" \]; then\s*'
-            r'var_args\+=\(--var "VERSION:\$\{GITHUB_SHA\}"\)',
-            WORKFLOW,
-        )
-        self.assertIsNotNone(m, "the versions-release stamp does not cover lab-ops-hub")
+    def test_staged_release_helper_and_bootstrap_stamp_version(self):
+        self.assertIn('--var "VERSION:$commit"', RELEASE_HELPER)
+        self.assertIn('deploy_args=(deploy --var "VERSION:${GITHUB_SHA}")', WORKFLOW)
 
 
 if __name__ == "__main__":

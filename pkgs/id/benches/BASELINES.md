@@ -595,7 +595,10 @@ default `./results.jsonl` in the working directory):
   harness measures) and the shell-contract transports `iroh`,
   `websocket`, `ssh-exec`; the configuration is #5894's
   `standard-default`, with the scale (`S1` for full runs, `smoke`
-  for `--quick`) recorded as provenance. A cell with no adapter in
+  for `--quick`) recorded as provenance. One extra configuration
+  exists: `session_roundtrip`'s `iroh` interface is also recorded
+  as `standard-relay-local`, the same session through an in-process
+  local relay with IP transports cleared (#18619). A cell with no adapter in
   this harness is `unsupported` with a reason — never omitted, never
   zero. A measured cell carries metric entries with metric,
   statistic, unit, value, sample count and the raw samples.
@@ -608,12 +611,14 @@ across machine classes, configurations, units, or workload/interface
 IDs. The legacy `bench` lines and `baseline.txt` remain the
 compatibility view for the `in_process` medians.
 
-Machine classes are #5894's canonical pair: `fleet-laptop` (this
+Machine classes include #5894's canonical pair: `fleet-laptop` (this
 file's reference class; the default when `ID_BENCH_MACHINE_CLASS`
 is unset) and `ci-runner` (relative-only; the `id bench` workflow
-sets it explicitly). The workflow uploads `results.jsonl` with the
-raw bench output in the `bench-output` artifact and links it from
-the job summary, which is an index, not the record.
+sets it explicitly). The #13088 feasibility run adds the design-defined
+`server-class` for the qualified 100x host; it is a separate comparison
+series. The workflow uploads `results.jsonl` with the raw bench output
+in the `bench-output` artifact and links it from the job summary, which
+is an index, not the record.
 
 `baseline.jsonl` beside this file is the committed fleet-laptop
 matrix baseline, produced by the same re-baseline procedure as
@@ -923,3 +928,374 @@ closes #557's latency criterion or a reference-machine confirmation
 run is still wanted is recorded on the issue; the number itself is
 this venue's, stated with its machine class like every other
 non-reference record in this file.
+
+## #557 reference-laptop confirmation (2026-12-03)
+
+Machine class: reference laptop — Framework Laptop 13, AMD Ryzen 7 7840U
+(16 logical CPUs), NixOS 26.11, Linux 6.18.60, rustc 1.99.0 and
+cargo 1.99.0. The benchmark's temporary world roots were on the home
+volume, not the `/tmp` tmpfs. Before the second full-size run, system
+load averages were 1.54 / 2.20 / 3.75 on 16 logical CPUs; five-second
+`vmstat` samples showed 68–76% CPU idle, and 95 GiB memory available.
+The bench binary was already built and no compiler was running during
+either measured run.
+
+The binary was generated from main `3af91617bcfbe3f1a9ef60844b9abc07b2a529aa`
+with `~/tools/fleet-build-lock cargo bench --bench world_bench -- --only
+many_worlds` from `pkgs/id`. The captured measurement command was run twice
+under the same lock:
+
+```sh
+TMPDIR=/home/user/bench557-0g4W7F /home/user/tools/fleet-build-lock \
+  /home/user/build-cache/broker-pool/id-test-rf38f621c.2/release/deps/world_bench-1075ac5f1a1324da \
+  --only many_worlds
+```
+
+Each run used the full configuration: 1,000 idle worlds, 100 active
+worlds, 20 events/s, 10 seconds, and 20,000 scheduled commands. The
+profile and result lines were:
+
+```text
+profile many_worlds journal_appends=20200 journal_append_mean_us=7479 journal_append_p50_us=10000 journal_append_p95_us=10000 journal_append_p99_us=50000 commands=20300 command_mean_us=7483 command_p50_us=10000 command_p95_us=10000 command_p99_us=50000 queue_depth_max=0 checkpoints_during_load=0
+bench many_worlds unit=ms_per_command median=8.498 min=4.877 reps=1 p50_ms=8.498 p95_ms=10.916 p99_ms=11.601 wake_p50_ms=0.996 wake_p95_ms=1.692 wake_p99_ms=1.794 input_ack_p50_ms=7.684 input_ack_p95_ms=9.955 input_ack_p99_ms=10.278 target_p99_ms=50 target_met=true idle_worlds=1000 active_worlds=100 events_per_second=20 duration_secs=10 commands=20000 load_elapsed_secs=10.010 completed_events_per_second=1997.9 checkpoint_triggers=100 checkpoints=100 evicted=100 reopened=100 max_open_worlds=256 max_sessions=1024
+profile many_worlds journal_appends=20200 journal_append_mean_us=7527 journal_append_p50_us=10000 journal_append_p95_us=10000 journal_append_p99_us=50000 commands=20300 command_mean_us=7533 command_p50_us=10000 command_p95_us=10000 command_p99_us=50000 queue_depth_max=0 checkpoints_during_load=0
+bench many_worlds unit=ms_per_command median=8.549 min=4.727 reps=1 p50_ms=8.549 p95_ms=11.029 p99_ms=11.904 wake_p50_ms=1.003 wake_p95_ms=1.690 wake_p99_ms=1.797 input_ack_p50_ms=7.722 input_ack_p95_ms=9.982 input_ack_p99_ms=10.840 target_p99_ms=50 target_met=true idle_worlds=1000 active_worlds=100 events_per_second=20 duration_secs=10 commands=20000 load_elapsed_secs=10.010 completed_events_per_second=1998.0 checkpoint_triggers=100 checkpoints=100 evicted=100 reopened=100 max_open_worlds=256 max_sessions=1024
+```
+
+Both reference-laptop runs meet the p99 target: 11.601 ms and 11.904 ms
+against 50 ms. Each completed all 20,000 scheduled inputs and passed the
+checkpoint, eviction, and reopen assertions for all 100 active worlds.
+This is the reference-machine confirmation requested after the 2026-11-30
+fleet-runner result; #557's latency criterion is now met on the reference
+laptop.
+
+## F12.10 fair-scheduler recheck (2026-12-03)
+
+Machine class: reference laptop `amd` — AMD Ryzen 7 7840U (16 logical
+CPUs), NixOS 26.11, Linux 6.18.60, rustc/cargo 1.99.1. The clean checkout
+was current `origin/main` at `c7ca26fd933f8b8fc552a733f94e606bc333ec11`.
+Before the first measured run, load averages were 1.14 / 3.16 / 3.79;
+there was no compiler running. The lane ran outside `opencode.service` and
+`openchamber.service`.
+
+The benchmark was built from `pkgs/id` under `fleet shell --target local
+--build` (the host's `fleet-build-lock`), then each workload was run five
+times under the same lock with a distinct home-volume `TMPDIR`:
+
+```sh
+rustup run 1.99.1 cargo bench --manifest-path Cargo.toml \
+  --bench world_bench --no-run
+TMPDIR=/home/user/bench15577-<unique> ~/tools/fleet-build-lock \
+  /home/user/build-cache/broker-pool/id-test-rf38f621c.2/release/deps/world_bench-7042176386624f48 \
+  --only fuel_spin_isolation
+TMPDIR=/home/user/bench15577-<unique> ~/tools/fleet-build-lock \
+  /home/user/build-cache/broker-pool/id-test-rf38f621c.2/release/deps/world_bench-7042176386624f48 \
+  --only fuel_spin_persistent
+```
+
+Each run paired 300 calm and 300 spinning victim samples at 100 offered
+commands/s with 15 spinner worlds and 20,000,000 fuel per spin. All ten
+runs completed all 300 spinning-phase samples. The median delivered victim
+throughput was 96.34 commands/s (range 96.28–96.43) for isolation and
+96.93 commands/s (range 96.90–96.93) for persistent spinning.
+
+Fleet verification used `cargo +1.99.1 test --manifest-path
+pkgs/id/Cargo.toml -p id-worlds --lib guest_burn`: [run 47112941143](https://github.com/dezren39/fleet/actions/runs/47112941143)
+passed 13, failed 0, ignored 0 (1,449 filtered out).
+
+| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs at or below 1.10x |
+| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | ---------------------: |
+| `fuel_spin_isolation`  |                 2.219 (1.494–2.413) |                    7.616 (6.188–12.217) |       3.432 (2.667–8.175) |                    0/5 |
+| `fuel_spin_persistent` |                 2.376 (1.856–2.944) |                     3.142 (2.225–3.580) |       1.067 (0.915–1.929) |                    3/5 |
+
+Per-run latency and completed throughput (300 spinning samples in every
+run):
+
+| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Commands/s |
+| ---------------------- | --: | -----------: | ---------------: | ----: | ---------: |
+| `fuel_spin_isolation`  |   1 |        2.092 |           10.494 | 5.017 |      96.28 |
+| `fuel_spin_isolation`  |   2 |        1.494 |           12.217 | 8.175 |      96.34 |
+| `fuel_spin_isolation`  |   3 |        2.219 |            7.616 | 3.432 |      96.37 |
+| `fuel_spin_isolation`  |   4 |        2.320 |            6.188 | 2.667 |      96.34 |
+| `fuel_spin_isolation`  |   5 |        2.413 |            7.178 | 2.975 |      96.43 |
+| `fuel_spin_persistent` |   1 |        2.376 |            2.225 | 0.936 |      96.93 |
+| `fuel_spin_persistent` |   2 |        1.856 |            3.580 | 1.929 |      96.93 |
+| `fuel_spin_persistent` |   3 |        2.069 |            3.276 | 1.584 |      96.90 |
+| `fuel_spin_persistent` |   4 |        2.582 |            2.362 | 0.915 |      96.93 |
+| `fuel_spin_persistent` |   5 |        2.944 |            3.142 | 1.067 |      96.90 |
+
+The isolation result remains above the F12.10 1.10x target in all five
+repetitions. Its profile attributes most of the added tail to victim input
+acknowledgement (median p99 5.981 ms spinning vs 0.267 ms calm); wake
+lateness also rose (4.187 ms vs 2.076 ms). Journal appends were zero and
+the victim queue depth stayed zero. Persistent spinning met 1.10x in three
+of five repetitions, but its 1.929x worst run means the median alone does
+not establish a stable pass. These are repeatable reference-host bounds
+for the current scheduler and workload, not a claim that the hardware is
+the sole limit; the F12.10 isolation target remains unmet.
+
+## F12.10 epoch-yield recheck (2026-12-05; slice 2 before-fix)
+
+The current scheduler branch `51237f7f0519ef9e90ef77d2405e7729ee9f19e4`
+was built by Fleet personal run [47525058300](https://github.com/dezren39/fleet/actions/runs/47525058300).
+The exact-head `guest_burn` suite passed 18 tests; the optimized
+`world_bench` binary was exported with SHA-256
+`14a04fd9cfce9fb29776b41096f35ae8c7da5b4e992f9fd6ce5ca974df736171`.
+The AMD Ryzen 7 7840U reference host was outside `opencode.service` and
+`openchamber.service`. The parsed 5-minute load was 2.79 before the
+isolation set and 2.69 before the persistent set (gate: <=4). Each
+workload ran five times, sequentially, with no quick mode:
+
+```sh
+/tmp/agent-next-22-local-27221-run-47525058300/world_bench --only fuel_spin_isolation
+/tmp/agent-next-22-local-27221-run-47525058300/world_bench --only fuel_spin_persistent
+```
+
+Every run acknowledged all 300 spinning-phase samples. The isolation
+result is substantially outside target; persistent spinning also remains
+above the median target:
+
+| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs <=1.10x | Throughput, commands/s (median; range) |
+| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | -----------: | -------------------------------------: |
+| `fuel_spin_isolation`  |                 1.314 (1.192–2.150) |                  62.196 (23.970–481.066) | 47.327 (14.389–403.733) |          0/5 |                     94.10 (82.44–94.43) |
+| `fuel_spin_persistent` |                 1.527 (1.451–1.690) |                    1.905 (1.487–2.120) |        1.231 (0.880–1.420) |          1/5 |                     96.93 (96.87–96.96) |
+
+| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Commands/s |
+| ---------------------- | --: | -----------: | ---------------: | ----: | ---------: |
+| `fuel_spin_isolation`  |   1 |        1.255 |           92.376 | 73.593 |      94.43 |
+| `fuel_spin_isolation`  |   2 |        1.314 |           62.196 | 47.327 |      93.63 |
+| `fuel_spin_isolation`  |   3 |        1.192 |          481.066 | 403.733 |      82.44 |
+| `fuel_spin_isolation`  |   4 |        2.150 |           30.938 | 14.389 |      94.10 |
+| `fuel_spin_isolation`  |   5 |        1.597 |           23.970 | 15.005 |      94.13 |
+| `fuel_spin_persistent` |   1 |        1.527 |            2.008 | 1.315 |      96.93 |
+| `fuel_spin_persistent` |   2 |        1.493 |            2.120 | 1.420 |      96.87 |
+| `fuel_spin_persistent` |   3 |        1.451 |            1.787 | 1.231 |      96.93 |
+| `fuel_spin_persistent` |   4 |        1.690 |            1.487 | 0.880 |      96.96 |
+| `fuel_spin_persistent` |   5 |        1.612 |            1.905 | 1.182 |      96.93 |
+
+The paired profiles report isolation spinning wake p99 median 52.196 ms
+(13.971–471.068), versus input-ack p99 median 17.070 ms
+(14.581–22.223); calm wake/input-ack medians were 1.193/0.221 ms.
+There were zero journal appends and `victim_queue_depth_max=0`. The
+budget recorded 900 victim waits, but zero spinner yields; the spinner
+max turn-fuel delta was 2 despite 35,433–40,472 turn checks. Persistent
+spinning recorded zero yields and `spinner_max_turn_fuel_spent=2,320,009`,
+below the 3,000,000 short-call classification threshold, so all 15 keys
+remained short. Both exit criteria remain unmet. Raw outputs were
+`/tmp/agent-next-22-local-27221-isolation-runs-20261205.txt` and
+`/tmp/agent-next-22-local-27221-persistent-runs-20261205.txt`.
+
+## F12.10 epoch-yield recheck (2026-12-05; slice 2 candidate)
+
+The candidate at `e4e20fce9773eb5dd6ab32806010d7cab97222d0` was built
+and tested by Fleet personal run
+[47536207415](https://github.com/dezren39/fleet/actions/runs/47536207415).
+The exact-head `guest_burn` suite passed 18 tests, including the runtime
+handoff regression. The exported optimized benchmark binary had SHA-256
+`72b528c2eda8e14ab984917dda245f879ac6e816a6ab52217d8d548b9c68e792`.
+The AMD Ryzen 7 7840U reference host was outside
+`opencode.service` and `openchamber.service`; the 5-minute load was 3.17
+before the isolation set and 3.44 before the persistent set (gate: <=4).
+The default shared guest-burn bound was 2. The full runs used no quick
+mode and each acknowledged all 300 spinning-phase victim samples.
+
+Exact invocations:
+
+```sh
+/tmp/agent-next-22-local-27221-run-47536207415/world_bench --only fuel_spin_isolation
+/tmp/agent-next-22-local-27221-run-47536207415/world_bench --only fuel_spin_persistent
+```
+
+| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs <=1.10x | Victim throughput, commands/s (median; range) | Spinner throughput (median; range) |
+| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | -----------: | --------------------------------------------: | ---------------------------------: |
+| `fuel_spin_isolation`  |                 1.507 (1.330–3.104) |                    1.946 (1.686–3.646) |        1.463 (0.551–2.722) |          2/5 |                              94.34 (94.25–94.82) |             158.7 spins/s (149.2–169.3) |
+| `fuel_spin_persistent` |                 1.293 (1.232–1.707) |                    1.760 (1.310–2.207) |        1.429 (0.784–1.765) |          2/5 |                              96.93 (96.56–96.96) | 8,204.8 updates/s (7,369.3–8,499.4) |
+
+Per-run latency, ratio, and delivered throughput:
+
+| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Victim commands/s | Spinner work/s |
+| ---------------------- | --: | -----------: | ---------------: | ----: | ----------------: | -------------: |
+| `fuel_spin_isolation`  |   1 |        1.507 |            2.274 | 1.509 |             94.28 |          165.3 spins |
+| `fuel_spin_isolation`  |   2 |        1.330 |            1.946 | 1.463 |             94.34 |          155.7 spins |
+| `fuel_spin_isolation`  |   3 |        1.339 |            3.646 | 2.722 |             94.25 |          149.2 spins |
+| `fuel_spin_isolation`  |   4 |        3.104 |            1.710 | 0.551 |             94.82 |          158.7 spins |
+| `fuel_spin_isolation`  |   5 |        1.869 |            1.686 | 0.902 |             94.43 |          169.3 spins |
+| `fuel_spin_persistent` |   1 |        1.251 |            2.207 | 1.765 |             96.56 |       7,806.6 updates |
+| `fuel_spin_persistent` |   2 |        1.232 |            1.760 | 1.429 |             96.93 |       8,337.0 updates |
+| `fuel_spin_persistent` |   3 |        1.707 |            1.339 | 0.784 |             96.96 |       8,499.4 updates |
+| `fuel_spin_persistent` |   4 |        1.342 |            1.310 | 0.976 |             96.93 |       8,204.8 updates |
+| `fuel_spin_persistent` |   5 |        1.293 |            1.975 | 1.528 |             96.93 |       7,369.3 updates |
+
+The default-bound profiles attribute the remaining tail mainly to input
+acknowledgement: isolation spinning wake-p99 median was 1.436 ms versus
+1.407 ms calm, while input-ack p99 was 0.435 ms versus 0.194 ms. Persistent
+spinning wake/input-ack p99 medians were 1.380/0.435 ms versus
+1.161/0.201 ms calm. Journal appends and victim queue depth remained zero.
+The spinner keys yielded during isolation, but the five-run isolation
+median remains above 1.10x; persistent work also exceeded 1.10x in three
+runs. The candidate improved the isolation median from the preceding
+3.432x recheck to 1.463x, but does not meet either stability requirement.
+
+An exploratory sizing set used the same binary with
+`ID_BENCH_GUEST_BURN_CONCURRENCY=4` for five runs of each workload. Its
+isolation ratio median/range was 1.139 (0.917–2.618), with 2/5 runs at or
+below 1.10x; persistent was 1.069 (0.568–2.196), with 3/5 at or below
+1.10x. This raises spinner throughput but does not establish a stable
+pass, so it does not justify changing the production default. A cap-1
+isolation probe stalled for 68 seconds waiting on a futex and was stopped
+without a result. A cap-3 comparison was not run because the host's
+5-minute load was 4.97 at its gate check. Raw output for the accepted
+default-bound runs is in `/tmp/agent-next-27-local-27221-isolation-20261205.txt`
+and `/tmp/agent-next-27-local-27221-persistent-20261205.txt`; cap-4
+exploration is in `/tmp/agent-next-27-local-27221-cap4-20261205.txt`.
+
+**Decision:** keep the production bound at 2. The new epoch-yield path
+substantially reduces the isolation p99 ratio but still misses the target,
+and raising the bound to 4 gives a noisy result with persistent outliers.
+The next slice must reduce victim input-ack tail and then pass five
+reference-host runs for both workloads at the production default; the
+slice-2 acceptance criterion remains open.
+
+An additional bound-5 sizing probe used the same binary. All five
+isolation runs passed the host gate (5-minute load 3.45–3.66), but their
+ratios were 2.477, 2.167, 1.162, 1.136, and 1.355; median 1.355, range
+1.136–2.477, with 0/5 at or below 1.10x. The persistent workload produced
+three gated runs (ratios 1.199, 0.937, 0.784; median 0.937, range
+0.784–1.199; 2/3 at or below 1.10x) before the next gate check found load
+4.07 and stopped the set. This exploratory probe does not support raising
+the production bound and is not a five-run persistent result. Raw output:
+`/tmp/agent-next-27-local-27221-cap5-20261205.txt`.
+
+## F12.10 current-scheduler recheck (2026-12-08; slice 2 candidate)
+
+The candidate is PR #20227, `fix(id): preserve scheduler oracles and
+correct spinner attribution`, head
+`1437aa98ef70ad6945def1d06331d4405b8e1214`, merged as
+`7365bcfc40ac238c14a5e979d8275ff00043d078` on 2026-12-05T18:26:32Z. The
+exact-head `guest_burn` suite passed 19 tests plus 1 runtime handoff
+(Fleet personal run
+[47553080625](https://github.com/dezren39/fleet/actions/runs/47553080625)).
+The optimized benchmark binary was exported by Fleet personal run
+[47555403514](https://github.com/dezren39/fleet/actions/runs/47555403514)
+(artifact `fleet-output` id 15948302420) with SHA-256
+`fd4797aea89e9b660222825ad1d2bf9c2e83af3d36f554c00733dcec8d2017ef`,
+independently verified against the run manifest after download. The
+AMD Ryzen 7 7840U reference host was outside `opencode.service` and
+`openchamber.service` (both inactive; executor cgroup
+`laptop-agent.service`); the 5-minute load was 2.43 before the
+isolation set and 2.72 before the persistent set (gate: <=4). The
+default shared guest-burn bound was 2. The full runs used no quick
+mode and each acknowledged all 300 spinning-phase victim samples.
+
+Exact invocations:
+
+```sh
+/tmp/27221-artifact-47555403514/world_bench --only fuel_spin_isolation
+/tmp/27221-artifact-47555403514/world_bench --only fuel_spin_persistent
+```
+
+| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs <=1.10x | Victim throughput, commands/s (median; range) | Spinner throughput (median; range) |
+| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | -----------: | --------------------------------------------: | ---------------------------------: |
+| `fuel_spin_isolation`  |                 2.184 (1.237–4.816) |                    1.813 (1.483–2.225) |        0.679 (0.425–1.640) |          3/5 |                              94.46 (94.04–94.70) |             163.1 spins/s (154.2–167.6) |
+| `fuel_spin_persistent` |                 1.514 (1.327–2.155) |                   1.627 (1.269–12.727) |        1.012 (0.755–9.593) |          3/5 |                              96.97 (96.68–97.00) | 8,674.3 updates/s (6,481.1–9,547.8) |
+
+Per-run latency, ratio, and delivered throughput:
+
+| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Victim commands/s | Spinner work/s |
+| ---------------------- | --: | -----------: | ---------------: | ----: | ----------------: | -------------: |
+| `fuel_spin_isolation`  |   1 |        1.237 |            1.493 | 1.208 |             94.19 |          161.1 spins |
+| `fuel_spin_isolation`  |   2 |        4.816 |            2.046 | 0.425 |             94.52 |          167.6 spins |
+| `fuel_spin_isolation`  |   3 |        1.357 |            2.225 | 1.640 |             94.04 |          154.2 spins |
+| `fuel_spin_isolation`  |   4 |        2.802 |            1.813 | 0.647 |             94.46 |          163.1 spins |
+| `fuel_spin_isolation`  |   5 |        2.184 |            1.483 | 0.679 |             94.70 |          163.8 spins |
+| `fuel_spin_persistent` |   1 |        1.528 |            6.832 | 4.472 |             96.84 |      7,413.0 updates |
+| `fuel_spin_persistent` |   2 |        1.481 |            1.499 | 1.012 |             96.97 |      9,547.8 updates |
+| `fuel_spin_persistent` |   3 |        1.514 |            1.269 | 0.838 |             97.00 |      8,674.3 updates |
+| `fuel_spin_persistent` |   4 |        1.327 |           12.727 | 9.593 |             96.68 |      6,481.1 updates |
+| `fuel_spin_persistent` |   5 |        2.155 |            1.627 | 0.755 |             96.97 |      8,723.1 updates |
+
+The profiles show the epoch-yield change working: isolation spinners
+yielded 1,922–2,187 times per run (median 2,084; the Dec 3 merged-main
+runs recorded zero yields) and their max turn-fuel delta was 2, while
+the victim's max turn-fuel spent was 4,117–5,141 ms of fuel against
+the 2,000-fuel yield threshold (`victim_long_call=true` in all five
+runs). Isolation spinning wake/input-ack p99 medians were 1.468/0.432
+ms versus 1.235/0.173 ms calm. Persistent spinning wake/input-ack p99
+medians were 1.455/0.285 ms versus 1.372/0.197 ms calm, but the
+medians hide two severe persistent outliers: runs 1 and 4 recorded
+spinning input-ack p99 of 5.107 ms and 11.263 ms (ratios 4.472 and
+9.593), while the other three runs stayed at or below 1.012. Journal
+appends and victim queue depth remained zero in both sets. Compared
+with the Dec 3 merged-main measurement (isolation ratio median 5.580,
+persistent 0.984) and the Dec 5 epoch-yield recheck (1.463 / 1.429),
+the current scheduler cuts the isolation median to 0.679 while the
+persistent median is flat at 1.012. Raw output is in
+`/tmp/27221-0936-R-AL-runs.txt` on the reference host.
+
+**Decision:** both medians now meet the 1.10x exit criterion, but
+only 3/5 runs in each set do, so the standing bar — five
+reference-host runs for both workloads at the production default —
+is not met and the slice-2 acceptance criterion remains open. The
+next slice must tame the persistent input-ack tail blowouts (runs 1
+and 4 above) and account for the isolation calm-phase outlier (run 2:
+calm p99 4.816 ms with calm input-ack p99 3.790 ms — a calm-phase
+anomaly, not spinner-caused). No production bound change is proposed.
+
+## F12.11 precise-ticker driver (2026-12-08; slice 2 advance)
+
+The slice-2 follow-up changes only how the fuel-spin victim ticks
+are driven: a dedicated ticker thread sleeps with
+`std::thread::sleep` (nanosleep) and sends absolute deadlines over an
+mpsc channel, so the async driver only awaits the channel handoff
+instead of a tokio `sleep_until` woken through the epoll timer.
+Branch `xaltha/0936-R-CE-15577-precise-driver`, commit `3b8468264`
+(the measurement below ran at `4e22aa752`; `3b8468264` adds only the
+`--only` registry entry for the new dispatch). The oracles live as
+`check_*` fns beside the ticker with thin `#[tokio::test]` wrappers
+and a `ticker_selfcheck` bench dispatch, following the
+`stress_selfcheck` pattern (`harness = false` never builds with
+`--test`).
+
+Measured on a GitHub-hosted runner (fleet-build image, 3 spinner
+worlds), Fleet run
+[48120154293](https://github.com/dezren39/fleet/actions/runs/48120154293)
+— **not** the AMD reference host, so these numbers are not
+comparable to the laptop baseline above; they are a same-host
+sanity check of the new driver:
+
+| Workload               | Calm victim p99, ms | Spinning victim p99, ms | p99 ratio | Calm wake p99, ms | Spinning wake p99, ms | Calm input-ack p99, ms | Spinning input-ack p99, ms |
+| ---------------------- | ------------------: | ----------------------: | --------: | -----------------: | ---------------------: | -----------------------: | ---------------------------: |
+| `fuel_spin_isolation`  |               0.942 |                   1.059 |     1.124 |              0.268 |                  0.108 |                    0.726 |                        0.804 |
+| `fuel_spin_persistent` |               0.964 |                   0.769 |     0.797 |              0.408 |                  0.316 |                    0.784 |                        0.588 |
+
+Same run, same host, the `many_worlds` driver — still on tokio
+`sleep_until` — recorded wake p50 1.191 ms / p95 1.946 ms / p99
+2.048 ms, against the fuel-spin victim's 0.108–0.408 ms wake p99
+under the precise ticker. That contrast is consistent with the
+diagnosis (the tail is the bench driver's own wake lateness, not
+guest scheduling), but it is one run on a different host class, not
+acceptance evidence.
+
+Verification of the change itself: `ticker_selfcheck` printed both
+oracles ok (Fleet run
+[48136855313](https://github.com/dezren39/fleet/actions/runs/48136855313));
+`cargo test --lib bench_only_filter` passed 4/4 (Fleet run
+[48136942983](https://github.com/dezren39/fleet/actions/runs/48136942983));
+scoped `rustfmt --check` on `benches/world_bench.rs` is clean
+(`cargo fmt --check` on the whole package still reports pre-existing
+drift in untouched files at this base). The release binary for the
+new head is cached as Actions cache key
+`world-bench-15577-3b8468264-v2` in `dezren39/fleet`
+(`nix-store` path
+`/nix/store/i10s4p1blq50ca8ds5x5fq0gfczpggh1-world_bench`).
+
+**Decision:** the driver change lands as a slice-2 advance; it does
+not close #15577. Slice-2 acceptance — five reference-host runs for
+both workloads at the production default — remains open pending the
+laptop 5+5 re-measure with the new binary. That re-measure is
+blocked on `fleet queue dispatch` placement (all surfaces 422 since
+2026-12-08 ~17:10 UTC), which is the only path that uploads a
+`fleet-output` artifact retrievable on the laptop; the raw
+`fleet-run.yml` fallback has no upload step, and an in-leg artifact
+upload is impossible (the leg container receives no
+`ACTIONS_RUNTIME_TOKEN`).

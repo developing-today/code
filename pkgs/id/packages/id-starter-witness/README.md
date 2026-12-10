@@ -1,0 +1,13 @@
+# ID starter public API witnesses
+
+One standalone importing Roc package compiles the existing public interfaces together. The thirteen named predicates in `Witness.roc` check the basic and programmer calculators, exact temperature and a typed refusal, Go's text scoring handoff, Reversi marks/score, seeded Snake, terminal Pong, the five-dice scorecard, folded UTF-8 iCalendar roundtrip, Pig audit and terminal refusal, and a two-brick Brick Breaker finish. They use emitted values and views, not source inspection or duplicated game algorithms.
+
+## Remote-only verification
+
+Push the commit and use the existing `developing-today/fleet` **fleet-command.yml** GitHub Actions workflow, with target repo `developing-today/code`, the full pushed SHA as `ref`, a unique dispatch ID and `runner=github`. In that job checkout, use the repository-pinned Roc toolchain (the version and artifact for the target ref, not a floating installation) to run:
+
+```sh
+roc test pkgs/id/packages/id-starter-witness/package.roc
+```
+
+Accept only an exact target SHA in the job log, exit zero, and actual witness execution (thirteen local `expect` predicates; imported modules can add more). A checkout, compiler version, or an empty test pass is not evidence. Do not run this on a laptop, sandbox or paid runner. No workflow, app registration, runtime, catalogue or deployment changes are part of this witness.

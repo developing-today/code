@@ -84,7 +84,7 @@ fn derivation_matches_the_documented_layout() {
     hasher.update(&0x0010_002Au32.to_le_bytes());
     hasher.update(&[5u8]); // holder
     let owner = "acct-alice";
-    hasher.update(&(owner.len() as u32).to_le_bytes());
+    hasher.update(&u32::try_from(owner.len()).unwrap().to_le_bytes());
     hasher.update(owner.as_bytes());
     hasher.update(&0u32.to_le_bytes()); // empty salt
     let digest = hasher.finalize();

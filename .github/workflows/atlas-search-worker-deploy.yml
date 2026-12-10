@@ -1,0 +1,139 @@
+name: Atlas Search automatic Worker release
+
+# Atlas remains owned by its programme (#14866); its releases therefore use
+# the Atlas cf configuration rather than the shared generic Worker workflow.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/atlas-search/worker/**"
+      - ".github/scripts/cf-worker-version-release.sh"
+      - ".github/scripts/record-worker-deploy.sh"
+      - ".github/workflows/atlas-search-worker-deploy.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: atlas-search-worker-production
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: atlas-search-production
+    outputs:
+      deployed_commit: ${{ steps.release.outputs.deployed_commit }}
+    defaults:
+      run:
+        working-directory: pkgs/atlas-search/worker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.0
+          cache: npm
+          cache-dependency-path: pkgs/atlas-search/worker/package-lock.json
+
+      - name: Install pinned Worker tools
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck and test the Atlas Worker
+        run: npm run typecheck && npm test
+
+      - name: Check the release contract and shared fail-closed gate
+        working-directory: .
+        run: |
+          set -euo pipefail
+          node pkgs/atlas-search/worker/scripts/release-contract.check.mjs
+          node pkgs/atlas-search/worker/scripts/record-deploy.check.mjs
+          python3 scripts/tests/test_atlas_search_auto_release.py
+          python3 scripts/tests/test_cf_worker_version_release.py
+
+      - name: Apply Atlas D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: ./node_modules/.bin/wrangler d1 migrations apply atlas-hot-cache --remote
+
+      - name: Upload, stage, health-gate, and promote the exact merge commit
+        id: release
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GATE_TOKEN: ${{ secrets.GATE_TOKEN }}
+          SERVICE_TOKEN: ${{ secrets.SERVICE_TOKEN }}
+          ACCESS_CLIENT_ID: ${{ secrets.ACCESS_CLIENT_ID }}
+          ACCESS_CLIENT_SECRET: ${{ secrets.ACCESS_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare API token}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          : "${GATE_TOKEN:?Missing Atlas gate token}"
+          : "${SERVICE_TOKEN:?Missing Atlas search service token}"
+          : "${ACCESS_CLIENT_ID:?Missing Atlas Access client ID}"
+          : "${ACCESS_CLIENT_SECRET:?Missing Atlas Access client secret}"
+
+          secrets_dir="$(mktemp -d "$RUNNER_TEMP/atlas-search-secrets.XXXXXX")"
+          chmod 700 "$secrets_dir"
+          secrets_file="$secrets_dir/secrets.json"
+          upload_output="$RUNNER_TEMP/atlas-search-cf-upload.jsonl"
+          trap 'rm -rf "$secrets_dir"; rm -f "$upload_output"' EXIT
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            writeFileSync(process.argv[1], JSON.stringify({
+              GATE_TOKEN: process.env.GATE_TOKEN,
+              SERVICE_TOKEN: process.env.SERVICE_TOKEN,
+              ACCESS_CLIENT_ID: process.env.ACCESS_CLIENT_ID,
+              ACCESS_CLIENT_SECRET: process.env.ACCESS_CLIENT_SECRET,
+            }), { mode: 0o600 });
+          ' "$secrets_file"
+
+          tag="git-${GITHUB_SHA:0:12}"
+          WRANGLER_OUTPUT_FILE_PATH="$upload_output" ./node_modules/.bin/cf -q workers versions create \
+            --tag "$tag" \
+            --message "Atlas U6 release $GITHUB_SHA" \
+            --secrets-file "$secrets_file" > /dev/null
+          version_id="$(node scripts/release-contract.mjs upload-id "$upload_output")"
+          node scripts/record-deploy.mjs --version-id "$version_id" \
+            --commit "$GITHUB_SHA" --event upload --tag "$tag" \
+            --wrangler-bin "$PWD/node_modules/.bin/wrangler"
+
+          bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" \
+            --worker atlas-search \
+            --commit "$GITHUB_SHA" \
+            --health-url https://atlas-search.developing-today.workers.dev/version \
+            --wrangler-bin "$PWD/node_modules/.bin/wrangler" \
+            --curl-bin "$(command -v curl)" \
+            --github-output "$GITHUB_OUTPUT" \
+            --version-id "$version_id" \
+            --version-checker "$PWD/scripts/release-contract.mjs"
+
+          node scripts/record-deploy.mjs --version-id "$version_id" \
+            --commit "$GITHUB_SHA" --event promotion \
+            --wrangler-bin "$PWD/node_modules/.bin/wrangler"
+          curl -fsS --max-time 15 https://atlas-search.developing-today.workers.dev/health \
+            | jq -e '.status == "ok" and .service == "atlas-search-worker"' > /dev/null
+          curl -fsS --max-time 15 https://atlas-search.developing-today.workers.dev/version \
+            | jq -e --arg sha "$GITHUB_SHA" '.version == $sha' > /dev/null
+          printf 'Atlas version %s passed the exact-SHA gate and is serving %s.\n' \
+            "$version_id" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  record:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Record the deployed commit in workers.json
+        env:
+          WORKER: atlas-search
+          DEPLOYED_COMMIT: ${{ needs.release.outputs.deployed_commit }}
+          WORKFLOW: atlas-search-worker-deploy.yml
+        run: bash .github/scripts/record-worker-deploy.sh

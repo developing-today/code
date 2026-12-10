@@ -82,8 +82,12 @@ export function executeResult(cols: string[], rows: Array<Array<string | number 
 export class StatefulGateway implements GatewayBinding {
   /** Job rows as value arrays aligned to JOB_COLUMNS. */
   jobs: Array<Array<string | number | null>> = [];
-  driver: { driver: string | null; lease_until: string | null; claimed_at: string | null; heartbeat_at: string | null } | null =
-    null;
+  driver: {
+    driver: string | null;
+    lease_until: string | null;
+    claimed_at: string | null;
+    heartbeat_at: string | null;
+  } | null = null;
   cycles: Array<Record<string, string | number | null>> = [];
   meta = new Map<string, string>();
   calls: RecordedCall[] = [];
@@ -188,7 +192,9 @@ export class StatefulGateway implements GatewayBinding {
     if (sql.includes("FROM dispatch_driver")) {
       const cols = ["id", "driver", "lease_until", "claimed_at", "heartbeat_at"];
       if (!this.driver) return this.result(cols, []);
-      return this.result(cols, [[1, this.driver.driver, this.driver.lease_until, this.driver.claimed_at, this.driver.heartbeat_at]]);
+      return this.result(cols, [
+        [1, this.driver.driver, this.driver.lease_until, this.driver.claimed_at, this.driver.heartbeat_at],
+      ]);
     }
 
     if (sql.includes("INSERT INTO dispatch_wake_cycles")) {
@@ -201,7 +207,17 @@ export class StatefulGateway implements GatewayBinding {
     }
 
     if (sql.includes("FROM dispatch_wake_cycles")) {
-      const cols = ["cycle_id", "driver", "started_at", "finished_at", "evaluated", "dispatch_due", "stale", "decisions", "notes"];
+      const cols = [
+        "cycle_id",
+        "driver",
+        "started_at",
+        "finished_at",
+        "evaluated",
+        "dispatch_due",
+        "stale",
+        "decisions",
+        "notes",
+      ];
       const rows = [...this.cycles]
         .sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))
         .slice(0, Number(args[0]))

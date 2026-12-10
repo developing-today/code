@@ -49,6 +49,10 @@ export interface TaskRow {
   claim_model: string | null;
   claim_variant: string | null;
   claim_session_id: string | null;
+  /** The resume hint (#18274 store extension): the native
+   *  resume_session_id column, ported so the door can serve
+   *  resume-update. */
+  resume_session_id: string | null;
   progress: Json;
   result: Json;
   last_error: string | null;
@@ -65,6 +69,28 @@ export interface TaskRow {
   dep_next_recheck_at: string | null;
   dep_blocked_until: string | null;
   dep_recheck_seconds: number | null;
+  /** The terminal-resolution columns (#18274 store extension):
+   *  the native resolution family, ported so the door can serve
+   *  resolution-backfill. */
+  resolution: string | null;
+  resolution_category: string | null;
+  resolution_substatus: string | null;
+  resolution_reason: string | null;
+  resolution_ref: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+}
+
+/** The resolution-backfill census (#18274): the native
+ *  verb_resolution_backfill result row — terminal rows counted,
+ *  the three proved classes filled, the rest left unresolved. */
+export interface ResolutionBackfillResult {
+  census: number;
+  proved: number;
+  verified: number;
+  already_solved: number;
+  duplicates: number;
+  unresolved: number;
 }
 
 export interface LedgerRow {
@@ -387,6 +413,33 @@ export interface OutboxSnapshot {
   circuitLastErrorClass: string | null;
 }
 
+/** One merge-intent stack row (#18276): the native merge_intents
+ *  columns (merge_intent.rs MERGE_INTENT_COLS) verbatim — a
+ *  recorded PR-stack entry the door now models so the stack
+ *  family (stack-record / stack-list / stack-transition /
+ *  stack-restack) can serve the same shapes the native verbs
+ *  serve. state stays the stored text; the pure core
+ *  (merge-intent.ts) parses it. */
+export interface StackRow {
+  id: number;
+  stack_id: string;
+  position: number;
+  repo: string;
+  branch: string;
+  base_branch: string;
+  head_sha: string | null;
+  base_head_sha: string | null;
+  issue_number: number | null;
+  pr_number: number | null;
+  owner_lane: string;
+  owner_worker: string;
+  owner_session: string | null;
+  state: string;
+  conflict_detail: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface QueueStore {
   /** Insert a task row; returns the stored row (id assigned). */
   insertTask(row: Omit<TaskRow, "id">): Promise<TaskRow>;
@@ -524,10 +577,47 @@ export interface QueueStore {
   listLinks(taskId: number, includeRemoved: boolean): Promise<LinkRow[]>;
   /** Conditional soft remove by row id; false when already removed. */
   removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean>;
+  // --- merge-intent stacks (#18276, the native merge_intents
+  // table ported to the door; same rows, same shapes) ---
+
+  /** One stack's intent rows, position ASC (merge order). */
+  stackIntents(stackId: string): Promise<StackRow[]>;
+  /** Insert one intent row; returns the stored row (id assigned).
+   *  Throws the store's UNIQUE-constraint error on a duplicate
+   *  (stack_id, position) or (repo, branch) — the record verb's
+   *  retry loop keys on the message, exactly like the native
+   *  broker's INSERT. */
+  insertStackIntent(row: Omit<StackRow, "id">): Promise<StackRow>;
+  /** Conditional lifecycle move: apply the set only while the
+   *  row's state still equals expectedState (the transition
+   *  verb's CAS); false when a concurrent write moved it. */
+  transitionStackIntent(
+    stackId: string,
+    position: number,
+    expectedState: string,
+    set: { state: string; pr_number: number | null; conflict_detail: string | null; updated_at: string },
+  ): Promise<boolean>;
+  /** Conditional base refresh: apply the set only while the
+   *  row's base_branch and state still equal the validated pair
+   *  (the restack verb's CAS); false on a concurrent change. */
+  restackStackIntent(
+    stackId: string,
+    position: number,
+    expectedBase: string,
+    expectedState: string,
+    set: { base_branch: string; head_sha: string | null; base_head_sha: string | null; updated_at: string },
+  ): Promise<boolean>;
 
   /** Record one reprioritize label-sync intent (#18274); the
    *  broker's sync worker fulfills it, the door never writes GitHub. */
   insertReprioritizeSync(row: Omit<ReprioritizeSyncRow, "id">): Promise<ReprioritizeSyncRow>;
+
+  /** The resolution backfill (#18274): infer only the terminal
+   *  resolutions the stored record proves (the native
+   *  verb_resolution_backfill updates, in its order — verified,
+   *  already-solved, duplicates), idempotently, and return the
+   *  census. Ambiguous legacy rows stay NULL. */
+  resolutionBackfill(): Promise<ResolutionBackfillResult>;
 
   /** What the health verb reports about this backend. */
   describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }>;
@@ -549,6 +639,8 @@ export class FixtureQueueStore implements QueueStore {
   private outboxCircuit: OutboxCircuitRow | null = null;
   private notes = new Map<number, NoteRow>();
   private links = new Map<number, LinkRow>();
+  private stackRows: StackRow[] = [];
+  private nextStackId = 1;
   private nextNoteId = 1;
   private nextLinkId = 1;
   private reprioritizeSync: ReprioritizeSyncRow[] = [];
@@ -898,6 +990,73 @@ export class FixtureQueueStore implements QueueStore {
     if (t) Object.assign(t, clone(set));
   }
 
+  /** The native verb_resolution_backfill updates, in JS over the
+   *  fixture rows (the SQL stores run the native UPDATEs verbatim):
+   *  same predicates, same field values, same order. */
+  async resolutionBackfill(): Promise<ResolutionBackfillResult> {
+    const terminal = (t: TaskRow) => t.status === "done" || t.status === "cancelled" || t.status === "failed";
+    const census = [...this.tasks.values()].filter(terminal).length;
+    const resultObj = (t: TaskRow): JsonObject => (isObj(t.result) ? (t.result as JsonObject) : {});
+    const stamp = (t: TaskRow) => {
+      t.resolved_by = t.worker_id ?? "resolution-backfill";
+      t.resolved_at = t.completed_at ?? t.updated_at ?? t.created_at;
+    };
+    let verified = 0;
+    for (const t of this.tasks.values()) {
+      const verdict = resultObj(t)["disposition"];
+      if (
+        t.status === "done" &&
+        t.resolution === null &&
+        isObj(verdict) &&
+        ((verdict as JsonObject)["verdict"] === "closed_verified" ||
+          (verdict as JsonObject)["verdict"] === "merged_verified")
+      ) {
+        t.resolution = "done";
+        t.resolution_category = "success";
+        t.resolution_substatus = "verified";
+        stamp(t);
+        verified++;
+      }
+    }
+    let alreadySolved = 0;
+    for (const t of this.tasks.values()) {
+      if (t.status === "done" && t.resolution === null && resultObj(t)["triage_outcome"] === "already_solved") {
+        t.resolution = "already_solved";
+        t.resolution_category = "success";
+        t.resolution_substatus = "premise_already_met";
+        stamp(t);
+        alreadySolved++;
+      }
+    }
+    let duplicates = 0;
+    const live = new Set(["queued", "claimed", "parked", "blocked", "done"]);
+    for (const t of this.tasks.values()) {
+      if (t.status !== "cancelled" || t.resolution !== null || t.dedupe_key === null) continue;
+      const cancelReason = resultObj(t)["cancel_reason"];
+      const lower = typeof cancelReason === "string" ? cancelReason.toLowerCase() : "";
+      if (!lower.includes("dedupe") && !lower.includes("duplicate")) continue;
+      const twins = [...this.tasks.values()].filter(
+        (o) => o.queue === t.queue && o.dedupe_key === t.dedupe_key && o.id !== t.id && live.has(o.status),
+      );
+      if (twins.length !== 1) continue;
+      t.resolution = "duplicate";
+      t.resolution_category = "redirection";
+      t.resolution_ref = `task:${(twins[0] as TaskRow).id}`;
+      t.resolution_reason = "Uniquely identified as a duplicate of the surviving task during Q2 backfill";
+      stamp(t);
+      duplicates++;
+    }
+    const resolved = [...this.tasks.values()].filter((t) => terminal(t) && t.resolution !== null).length;
+    return {
+      census,
+      proved: verified + alreadySolved + duplicates,
+      verified,
+      already_solved: alreadySolved,
+      duplicates,
+      unresolved: census - resolved,
+    };
+  }
+
   async getLedger(taskId: number): Promise<LedgerRow | null> {
     const l = this.ledgers.get(taskId);
     return l ? clone(l) : null;
@@ -1115,6 +1274,59 @@ export class FixtureQueueStore implements QueueStore {
     const stored: ReprioritizeSyncRow = { ...clone(row), id: this.nextReprioritizeSyncId++ };
     this.reprioritizeSync.push(stored);
     return clone(stored);
+  }
+
+  async stackIntents(stackId: string): Promise<StackRow[]> {
+    return this.stackRows
+      .filter((r) => r.stack_id === stackId)
+      .sort((a, b) => a.position - b.position)
+      .map((r) => clone(r));
+  }
+
+  async insertStackIntent(row: Omit<StackRow, "id">): Promise<StackRow> {
+    // The fixture spells the native table's UNIQUE constraints
+    // as thrown errors with SQLite's message shape, so the
+    // record verb's retry loop behaves identically here.
+    if (this.stackRows.some((r) => r.stack_id === row.stack_id && r.position === row.position)) {
+      throw new Error("UNIQUE constraint failed: merge_intents.stack_id, merge_intents.position");
+    }
+    if (this.stackRows.some((r) => r.repo === row.repo && r.branch === row.branch)) {
+      throw new Error("UNIQUE constraint failed: merge_intents.repo, merge_intents.branch");
+    }
+    const stored: StackRow = { ...clone(row), id: this.nextStackId++ };
+    this.stackRows.push(stored);
+    return clone(stored);
+  }
+
+  async transitionStackIntent(
+    stackId: string,
+    position: number,
+    expectedState: string,
+    set: { state: string; pr_number: number | null; conflict_detail: string | null; updated_at: string },
+  ): Promise<boolean> {
+    const r = this.stackRows.find((x) => x.stack_id === stackId && x.position === position);
+    if (!r || r.state !== expectedState) return false;
+    r.state = set.state;
+    r.pr_number = set.pr_number;
+    r.conflict_detail = set.conflict_detail;
+    r.updated_at = set.updated_at;
+    return true;
+  }
+
+  async restackStackIntent(
+    stackId: string,
+    position: number,
+    expectedBase: string,
+    expectedState: string,
+    set: { base_branch: string; head_sha: string | null; base_head_sha: string | null; updated_at: string },
+  ): Promise<boolean> {
+    const r = this.stackRows.find((x) => x.stack_id === stackId && x.position === position);
+    if (!r || r.base_branch !== expectedBase || r.state !== expectedState) return false;
+    r.base_branch = set.base_branch;
+    r.head_sha = set.head_sha;
+    r.base_head_sha = set.base_head_sha;
+    r.updated_at = set.updated_at;
+    return true;
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {

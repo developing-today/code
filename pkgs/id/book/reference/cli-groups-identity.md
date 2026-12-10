@@ -2,7 +2,7 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/crates/id-cli/src/cli/groups.rs`, `pkgs/id/crates/id-cli/src/cli/doc.rs`, `pkgs/id/crates/id-cli/src/cli/claim.rs`, `pkgs/id/crates/id-cli/src/cli/talk.rs`, `pkgs/id/crates/id-cli/src/cli/writer_sets.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/mod.rs — provenance only; this chapter is complete without following it.
 
-This chapter covers the event-backed identity surface of `id`: `group` with `delegate` and `revoke`; `doc`; `claim`; `talk`; `writer-sets`; and the identity commands `id`, `key`, `keyset` and `peers`. The concepts behind them are in [Identity, the directory and groups](../concepts/identity-directory.md) and [Events and the signed audit chain](../concepts/events.md). The event-backed claims here are a separate store from the file tags of [The tag family](cli-tags.md).
+This chapter covers the event-backed identity surface of `id`: `group` with `delegate` and `revoke`; `doc`; `claim`; `talk`; `writer-sets`; and the identity commands `id`, `key`, `keyset`, `setup` and `peers`. The concepts behind them are in [Identity, the directory and groups](../concepts/identity-directory.md) and [Events and the signed audit chain](../concepts/events.md). The event-backed claims here are a separate store from the file tags of [The tag family](cli-tags.md).
 
 Two global flags place the stores (see [The id command line](cli.md) and [Configuration and environment](configuration.md)):
 
@@ -894,6 +894,27 @@ $ id keyset show
 
 Failures: none specific to this subcommand beyond the common exit behaviour, apart from the first-use migration described above, which is not a failure.
 
+### `keyset explain`
+
+Explains the keyset in plain terms (#18852): who can act for this identity now, how that changed over time, and — with `--key` — what one key may do. Read-only: every answer is derived from the folded chain, and every line cites the record (hash and lamport position) it derives from. The `--key` answer is at role level only (admin / device / guardian); the fine-grained scopes live in other crates and are not keyed back to keyset keys, and the output says so rather than inventing a mapping.
+
+```
+id keyset explain [--key <HEX>] [--client]
+```
+
+| Flag       | Argument | Default | Meaning                                                           |
+| ---------- | -------- | ------- | ----------------------------------------------------------------- |
+| `--key`    | string   | none    | Also answer what this key (hex public key) may do, at role level. |
+| `--client` | switch   | off     | Explain the client identity's keyset instead of the server's.     |
+
+Example:
+
+```
+$ id keyset explain --key ab12…
+```
+
+Failures: none specific to this subcommand beyond the common exit behaviour, apart from the first-use migration described above, which is not a failure.
+
 ### `keyset enrol`
 
 Enrols another device key. The device's 32-byte key file is read to countersign the enrolment, proving the device holds the key. Prefer the `enrol-offer` / `enrol-accept` / `enrol-complete` pairing flow below when the secret must not travel: same record, but the new device only reveals a countersignature over a scanned offer.
@@ -945,10 +966,10 @@ Answers an enrolment offer on the joining device. Countersigns the scanned offer
 id keyset enrol-accept <OFFER> <DEVICE_KEY_FILE>
 ```
 
-| Flag                | Argument  | Default             | Meaning                                                                 |
-| ------------------- | --------- | ------------------- | ----------------------------------------------------------------------- |
+| Flag                | Argument  | Default             | Meaning                                                                              |
+| ------------------- | --------- | ------------------- | ------------------------------------------------------------------------------------ |
 | `<OFFER>`           | string    | required positional | The offer string, as printed by `id keyset enrol-offer` or scanned from its QR code. |
-| `<DEVICE_KEY_FILE>` | file path | required positional | This device's key file (the `.iroh-key` it was created with).           |
+| `<DEVICE_KEY_FILE>` | file path | required positional | This device's key file (the `.iroh-key` it was created with).                        |
 
 Example:
 
@@ -987,9 +1008,9 @@ Prints this identity's device payload for an admin to scan before `id keyset rev
 id keyset device-qr [--client]
 ```
 
-| Flag       | Argument | Default | Meaning                                                         |
-| ---------- | -------- | ------- | --------------------------------------------------------------- |
-| `--client` | switch   | off     | Show the client identity's payload instead of the server's.     |
+| Flag       | Argument | Default | Meaning                                                     |
+| ---------- | -------- | ------- | ----------------------------------------------------------- |
+| `--client` | switch   | off     | Show the client identity's payload instead of the server's. |
 
 Example:
 
@@ -1007,11 +1028,11 @@ Revokes a device key, given as its hex public key or its scanned `id:keyset-devi
 id keyset revoke <DEVICE_KEY> [--reason <TEXT>] [--client]
 ```
 
-| Flag           | Argument       | Default             | Meaning                                                      |
-| -------------- | -------------- | ------------------- | ------------------------------------------------------------ |
-| `<DEVICE_KEY>` | hex public key or scanned payload | required positional | The device's hex public key, as `id keyset show` prints it, or its scanned `id:keyset-device?…` payload.  |
-| `--reason`     | text           | `revoked`           | Why it was revoked, kept in the record.                      |
-| `--client`     | switch         | off                 | Change the client identity's keyset instead of the server's. |
+| Flag           | Argument                          | Default             | Meaning                                                                                                  |
+| -------------- | --------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
+| `<DEVICE_KEY>` | hex public key or scanned payload | required positional | The device's hex public key, as `id keyset show` prints it, or its scanned `id:keyset-device?…` payload. |
+| `--reason`     | text                              | `revoked`           | Why it was revoked, kept in the record.                                                                  |
+| `--client`     | switch                            | off                 | Change the client identity's keyset instead of the server's.                                             |
 
 Example:
 
@@ -1229,6 +1250,241 @@ $ id keyset recovery complete toy-request-id --relay ./toy-relay.json
 
 Failures: a request that is not ready — too few guardian approvals, or the recovery delay has not passed — fails the command, exit `1`. An unknown request ID fails the command, exit `1`.
 
+## `login`
+
+Talks to a login authorizer's login routes over HTTP (#13710): reads the ID key bound to a login account, proves possession of that key, sets up or replaces a password (OPAQUE) login, unlocks the key a password protects, and — with the `web` feature — runs an authorizer itself. The wire and the stores behind the routes are covered in [The data crates](../library/data-crates.md); the hosted deployment of the same routes is covered in [The hosted worker](hosted-worker.md).
+
+Every `login` subcommand accepts the family-level `--json` flag, defined on the `login` command itself: print JSON instead of lines.
+
+### `login binding`
+
+Read-only: sends `GET /login/bindings` to the authorizer and prints the ID key bound to the named account, or says the account is unbound. Nothing is signed and no session is opened.
+
+```
+id login binding --server <URL> (--opaque <ACCOUNT_ID> | --oidc-issuer <ISSUER> --oidc-subject <SUBJECT>) [--json]
+```
+
+| Flag             | Argument   | Default  | Meaning                                                       |
+| ---------------- | ---------- | -------- | ------------------------------------------------------------- |
+| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host. |
+| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                      |
+| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.     |
+| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.     |
+| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).          |
+
+One account form is required: `--opaque`, or the `--oidc-issuer` / `--oidc-subject` pair together.
+
+Example:
+
+```
+$ id login binding --server https://login.example --opaque alice
+$ id login binding --server https://login.example \
+    --oidc-issuer https://accounts.google.com --oidc-subject 1234 --json
+```
+
+Failures: an account with no binding is an answer, not an error — the command reports it as unbound.
+
+### `login enrol`
+
+Binds this node's ID key to a login account after a password or OIDC login, by signing the account's first `id/login-binding/v1` statement and enrolling it with the login's single-use session (`POST /login/session/bindings`). An account that is already bound is refused by the server: a login never replaces a binding.
+
+With `--opaque`, prompts for the password once and runs an OPAQUE login; the wrapped key the password opens must be this node's ID key, or the enrolment is refused. With `--oidc`, asks the authorizer to start a login with its OIDC provider (`POST /login/oidc/start`, authorization code with PKCE), prints the provider's URL, and reads back the URL the browser was sent to after the login. Its `state` must be the one this login started; any other is refused before the code is sent (`POST /login/oidc/finish`). The account is the `(iss, sub)` pointer the provider's ID Token names.
+
+```
+id login enrol --server <URL> (--opaque <ACCOUNT_ID> | --oidc) --recovery-commitment <HEX> [--custody <PROFILE>] [--client] [--json]
+```
+
+| Flag                    | Argument   | Default       | Meaning                                                                                 |
+| ----------------------- | ---------- | ------------- | --------------------------------------------------------------------------------------- |
+| `--server`              | URL        | required      | The authorizer's base URL: https, or http on a loopback host.                           |
+| `--opaque`              | account ID | none          | Log in with this OPAQUE (password) account identifier.                                  |
+| `--oidc`                | switch     | off           | Log in with the authorizer's OIDC provider instead of a password.                       |
+| `--recovery-commitment` | hex        | required      | SHA-256 of the identity's current recovery set, as 64 hex digits.                       |
+| `--custody`             | profile    | `b-user-held` | The custody profile the identity was set up under (`a-service-held`, `b-user-held`, …). |
+| `--client`              | switch     | off           | Enrol the client key instead of the server key.                                         |
+| `--json`                | switch     | off           | Print JSON instead of lines (the family-level flag).                                    |
+
+Exactly one of `--opaque` and `--oidc` is required.
+
+Examples:
+
+```
+$ id login enrol --server https://login.example --opaque alice \
+    --recovery-commitment 5f1c…e2 --custody b-user-held
+$ id login enrol --server https://login.example --oidc --recovery-commitment 5f1c…e2
+```
+
+Failures: a provider URL that is neither https nor loopback http, a returned URL whose `state` is another login's, a returned URL that carries an `error`, or an already-bound account fails the command, exit `1`.
+
+### `login prove`
+
+Proves to an authorizer that this node's ID key is the one bound to a login account. Asks for a fresh login challenge (`POST /login/challenges`), signs it with the local ID key and sends the answer back (`POST /login/challenges/verify`). The challenge is signed only if it is a login challenge for the named account and the `--audience` you expect, so a server cannot pass on another relying party's challenge. Nothing is enrolled or changed; the key never leaves this machine.
+
+With `--device-key` and `--scope`, the challenge is a new-device enrolment instead: the bound key signs a challenge naming the new device's public key and the pseudo-login scope it requests, and nothing else is signed. The proof does not itself grant the scope.
+
+```
+id login prove --server <URL> (--opaque <ACCOUNT_ID> | --oidc-issuer <ISSUER> --oidc-subject <SUBJECT>) --audience <AUDIENCE> [--device-key <HEX> --scope <ENTRY>...] [--client] [--json]
+```
+
+| Flag             | Argument   | Default  | Meaning                                                                                   |
+| ---------------- | ---------- | -------- | ----------------------------------------------------------------------------------------- |
+| `--server`       | URL        | required | The authorizer's base URL: https, or http on a loopback host.                             |
+| `--opaque`       | account ID | none     | An OPAQUE (password) account identifier.                                                  |
+| `--oidc-issuer`  | issuer     | none     | An OIDC account's issuer (`iss`); needs `--oidc-subject`.                                 |
+| `--oidc-subject` | subject    | none     | An OIDC account's subject (`sub`); only its hash is sent.                                 |
+| `--audience`     | string     | required | The relying party the challenge must name; any other is refused unsigned.                 |
+| `--device-key`   | hex        | none     | Prove a new-device enrolment for this device public key (64 hex digits); needs `--scope`. |
+| `--scope`        | entry      | none     | A pseudo-login scope entry the new device requests; repeat for several.                   |
+| `--client`       | switch     | off      | Sign with the client key instead of the server key.                                       |
+| `--json`         | switch     | off      | Print JSON instead of lines (the family-level flag).                                      |
+
+Example:
+
+```
+$ id login prove --server https://login.example --audience id-login --opaque alice
+$ id login prove --server https://login.example --audience id-login --opaque alice \
+    --device-key <64 hex digits> --scope world:alpha:read --scope world:alpha:post
+```
+
+Failures: a challenge that names another account, another audience or another purpose (a different device or scope) is refused unsigned.
+
+### `login register`
+
+Sets up (or changes) the password login for an OPAQUE account. Prompts for the password twice, runs OPAQUE registration with the authorizer and uploads this node's ID key wrapped under a key only the password can rebuild. The password and the unwrapped key never leave this machine. When the account is already bound to this node's key, the change is authorised by signing a password-replacement challenge, which must name the `--audience` you expect.
+
+```
+id login register --server <URL> --opaque <ACCOUNT_ID> [--audience <AUDIENCE>] [--client] [--json]
+```
+
+| Flag         | Argument   | Default  | Meaning                                                                                         |
+| ------------ | ---------- | -------- | ----------------------------------------------------------------------------------------------- |
+| `--server`   | URL        | required | The authorizer's base URL: https, or http on a loopback host.                                   |
+| `--opaque`   | account ID | required | The OPAQUE (password) account identifier.                                                       |
+| `--audience` | string     | none     | The relying party a password-replacement challenge must name; needed once the account is bound. |
+| `--client`   | switch     | off      | Wrap the client key instead of the server key.                                                  |
+| `--json`     | switch     | off      | Print JSON instead of lines (the family-level flag).                                            |
+
+Examples:
+
+```
+$ id login register --server https://login.example --opaque alice
+$ id login register --server https://login.example --opaque alice --audience id-login
+```
+
+Failures: none specific to this subcommand beyond the common exit behaviour.
+
+### `login unlock`
+
+Logs in with a password and saves the ID key the authorizer holds for the account. Prompts for the password once, runs an OPAQUE login and opens the wrapped ID key the server returns with a key only the password can rebuild. The password and the opened key never leave this machine. When the account is bound, the opened key must be the bound one. The key is written to the key file only if none exists; an existing different key is never replaced.
+
+```
+id login unlock --server <URL> --opaque <ACCOUNT_ID> [--client] [--json]
+```
+
+| Flag       | Argument   | Default  | Meaning                                                       |
+| ---------- | ---------- | -------- | ------------------------------------------------------------- |
+| `--server` | URL        | required | The authorizer's base URL: https, or http on a loopback host. |
+| `--opaque` | account ID | required | The OPAQUE (password) account identifier.                     |
+| `--client` | switch     | off      | Save to the client key file instead of the server key file.   |
+| `--json`   | switch     | off      | Print JSON instead of lines (the family-level flag).          |
+
+Examples:
+
+```
+$ id login unlock --server https://login.example --opaque alice
+$ id login unlock --server https://login.example --opaque alice --client --json
+```
+
+Failures: none specific to this subcommand beyond the common exit behaviour.
+
+### `login serve`
+
+Runs a login authorizer: serves the login routes for one audience over HTTP. Built only with the `web` feature. Keeps its binding and OPAQUE account database and its OPAQUE server secrets under `--dir`; the secrets file is created owner-only on first start and reused after, so passwords registered once keep working across restarts.
+
+With `--oidc-issuer`, it also takes OIDC logins (authorization code with PKCE) from that provider. Its authorization, token and JWKS endpoints are discovered from `<ISSUER>/.well-known/openid-configuration` at start, and the document must name the same issuer. Every provider URL must be https, or http on a loopback host. If the provider issued a client secret, it is read from `--oidc-client-secret-file` and sent to the token endpoint as HTTP Basic; it is never taken on the command line and never printed.
+
+The listener speaks plain HTTP: clients accept it only on a loopback address, so put an HTTPS proxy in front of any other bind.
+
+```
+id login serve --audience <AUDIENCE> [--bind <ADDR>] [--dir <DIR>] [--ttl <SECONDS>]
+    [--oidc-issuer <ISSUER> --oidc-client-id <CLIENT_ID> --oidc-redirect-uri <URI>
+     [--oidc-client-secret-file <FILE>] [--oidc-leeway <SECONDS>]] [--json]
+```
+
+| Flag                        | Argument  | Default          | Meaning                                                                         |
+| --------------------------- | --------- | ---------------- | ------------------------------------------------------------------------------- |
+| `--bind`                    | address   | `127.0.0.1:8787` | The address to listen on.                                                       |
+| `--audience`                | string    | required         | The relying-party name every challenge names; clients refuse to sign any other. |
+| `--dir`                     | path      | `.id-login`      | The directory holding the login database and the OPAQUE server secrets.         |
+| `--ttl`                     | seconds   | `300`            | Seconds a challenge, a pending login and a login session stay valid.            |
+| `--oidc-issuer`             | URL       | none             | Also take OIDC logins from this provider (its exact issuer).                    |
+| `--oidc-client-id`          | string    | none             | The client id registered with the provider; needed with `--oidc-issuer`.        |
+| `--oidc-redirect-uri`       | URL       | none             | The redirect URI registered with the provider; needed with `--oidc-issuer`.     |
+| `--oidc-client-secret-file` | file path | none             | A file holding the provider's client secret, for providers that issue one.      |
+| `--oidc-leeway`             | seconds   | `60`             | Clock skew allowed when checking an ID Token's times.                           |
+| `--json`                    | switch    | off              | Print JSON instead of lines (the family-level flag).                            |
+
+Examples:
+
+```
+$ id login serve --audience id-login
+$ id login serve --audience id-login --bind 127.0.0.1:8787 --dir /var/lib/id-login
+$ id login serve --audience id-login --oidc-issuer https://accounts.google.com \
+    --oidc-client-id 1234.apps.googleusercontent.com \
+    --oidc-redirect-uri https://login.example/callback \
+    --oidc-client-secret-file /etc/id-login/oidc-secret
+```
+
+Failures: with `--oidc-issuer`, a provider that cannot be discovered, a discovery document for another issuer, an endpoint that is neither https nor loopback http, or an unreadable or empty secret file stops the start, exit `1`.
+
+## `setup`
+
+Creates a native ID through the setup ceremony (#5884 §7, #20411). It generates a fresh Ed25519 key into its own key file (32 secret bytes, owner-only), records the custody variant you chose, shows the ten recovery codes once under the #5888 §7.1 disclosure, asks you to type one of them back, then signs and publishes the genesis record. The ID is not presented as created until that record is published.
+
+```
+id setup --variant <b|c|d-ready> [--key-file PATH] [--journal DIR] [--resume]
+id setup --abort [--key-file PATH] [--journal DIR]
+```
+
+| Flag         | Argument | Default          | Meaning                                                                                                  |
+| ------------ | -------- | ---------------- | -------------------------------------------------------------------------------------------------------- |
+| `--variant`  | variant  | none             | Custody variant to attest: `b`, `c` or `d-ready`. Needed unless aborting. `a` is refused.                |
+| `--key-file` | path     | `.id-native-key` | The native ID key file. Separate from the node keys `.iroh-key` and `.iroh-key-client`.                  |
+| `--journal`  | dir      | `.id-genesis`    | Directory the public genesis record is written to, as `<identity hex>.genesis`.                          |
+| `--resume`   | switch   | off              | Finish an incomplete setup with the key it already holds. New codes are shown.                           |
+| `--abort`    | switch   | off              | Delete the key file of an incomplete setup. Refused once the ID is published. Conflicts with `--resume`. |
+
+Variant `a`, service custody, starts only through a service's own enrolment, so a local setup refuses it at parse time.
+
+Example (codes elided: they are secret values, and only their shape is documented here):
+
+```
+$ id setup --variant c
+Keep these ten codes: they can get you back in if you lose access to your current key.
+...
+  Code 1 of 10   XXXX-XXXX-XXXX-XXXX-XXXX
+  ...
+  Code 10 of 10  XXXX-XXXX-XXXX-XXXX-XXXX
+
+Print or write these down. ...
+
+To check you can read them back, type Code 8 of 10: (typed code)
+Your ID is created: <64 hex characters>
+```
+
+The typed code may be in any case, with or without dashes and spaces. A wrong code may be retried three times.
+
+States and resumption:
+
+- No key file: setup generates a key, then runs the ceremony.
+- A key file whose ID has a published genesis: setup prints `This ID already exists` and changes nothing.
+- A key file with no published genesis is an incomplete setup. Plain `id setup` refuses to continue and names `--resume` and `--abort`. Setup never generates a second key over it.
+- If setup stops before publication (input ends, three wrong codes, a publication failure), the key file stays and nothing is published. Codes shown in that run are never used: `--resume` shows a new set.
+
+Limitations: the key file needs a Unix filesystem with owner-only permissions; on other platforms custody refuses. The journal is a local directory; publishing it to a replicated store is later work.
+
+Failures: a missing `--variant`, an incomplete setup without `--resume` or `--abort`, `--resume` or `--abort` with no key file, `--abort` after publication, a typed code that does not match after three tries, or a publication error fail the command, exit `1`.
+
 ## `peers`
 
 Discovers and lists known peers. It discovers other `id` servers via gossip-based networking, RPC queries to a running serve instance, or both, and supports depth-based recursive crawling to find peers-of-peers.
@@ -1275,7 +1531,30 @@ Lists the petnames one owner gave, read-only, from a `petnames.jsonl` journal. P
 id petname list --file <PATH> --owner <ACCOUNT>
 ```
 
-| Flag      | Argument          | Default    | Meaning                                     |
-| --------- | ----------------- | ---------- | ------------------------------------------- |
-| `--file`  | path              | — (required) | The `petnames.jsonl` journal to read.     |
-| `--owner` | 64 hex characters | — (required) | The owner whose petnames to list.         |
+| Flag      | Argument          | Default      | Meaning                               |
+| --------- | ----------------- | ------------ | ------------------------------------- |
+| `--file`  | path              | — (required) | The `petnames.jsonl` journal to read. |
+| `--owner` | 64 hex characters | — (required) | The owner whose petnames to list.     |
+
+## `moderation`
+
+Signs, inspects and resolves `id.label/1` moderation labels from local files (#21550). A label is a labeler's signed, advisory statement about one `id://` object, such as `spam` or `!hide`. Each user decides which labelers to follow and what each value means to them. These commands read and write only the files they are given: nothing is published, sent to peers, hidden or deleted.
+
+```
+id moderation sign --key <PATH> --target <URI> --value <VALUE> --out <PATH> [--hash <HEX>] [--retract] [--reason <CATEGORY>] [--created <SECS>] [--expires <SECS>]
+id moderation inspect <FILE>
+id moderation resolve --subscriptions <PATH> --target <URI> [--hash <HEX>] [--now <SECS>] <LABEL>...
+```
+
+`sign` signs with an existing raw 32-byte key file and refuses to replace an existing `--out` file. `--retract` writes a label that withdraws the labeler's earlier label with the same target and value. `inspect` verifies one envelope and prints its fields. `resolve` verifies each label file, reports any that do not verify, and prints the action the subscriptions give the target, with the labeler and value behind it. `--json` prints JSON instead of lines.
+
+The subscriptions file is JSON. Each action is one of `allow`, `warn`, `collapse`, `blur` or `hide`; the most severe one wins, the newest label per labeler and value counts, and a retraction wins a tie. `clock_skew_secs` (default 300) is how far into the future a label's creation time may be.
+
+```json
+{
+  "clock_skew_secs": 300,
+  "labelers": {
+    "<64 hex labeler key>": { "spam": "hide", "nsfw": "blur" }
+  }
+}
+```

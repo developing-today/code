@@ -119,3 +119,25 @@ export type { AlertsPageView, NotificationPreferencesView, NotificationsPageView
 export { UNAVAILABLE_COMMENTS_CAUSE, commentsMissingCause, commentsUnavailable } from "./render-board.ts";
 export { renderChat } from "./render-views.ts";
 export { unavailableSinceText } from "./render-core.ts";
+export {
+  UI_INTERACTION_SCRIPT,
+  uiAlertRegion,
+  uiButton,
+  uiCard,
+  uiConfirmDialog,
+  uiFilter,
+  uiOperationForm,
+  uiResult,
+  uiSkipLink,
+  uiStatusRegion,
+} from "./render-core.ts";
+export type {
+  UiButtonOptions,
+  UiCardOptions,
+  UiConfirmDialogOptions,
+  UiFilterOptions,
+  UiFilterOption,
+  UiOperationFormOptions,
+  UiResultOptions,
+  UiResultStage,
+} from "./render-core.ts";

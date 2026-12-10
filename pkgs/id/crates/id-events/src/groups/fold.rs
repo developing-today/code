@@ -942,8 +942,7 @@ impl Engine {
         // event is in the past of, leaves the checks below in force — a manager's unilateral
         // removal of an Admin is still refused. Friendships keep their own path: a removal
         // there dissolves, and the dissolve machinery owns the verdict.
-        let entangled =
-            !is_friendship && self.removal_entangled(by_id, group, event, op);
+        let entangled = !is_friendship && self.removal_entangled(by_id, group, event, op);
         let (author, author_role) = match self.effective_author(by_id, group, event) {
             Some(found) => found,
             None if entangled => (event.author, Role::Pull),

@@ -4,7 +4,9 @@ import {
   createPmMetadataStore,
   getPmMetadata,
   parsePmMetadata,
+  PM_METADATA_COERCIONS,
   PM_METADATA_STORE_DDL,
+  projectPmMetadata,
   upsertPmMetadata,
 } from "../src/metadata-store.ts";
 
@@ -274,5 +276,178 @@ describe("PM Metadata schema v1 adapter", () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe("PM Metadata canonical projection (design §3.2, #19510)", () => {
+  // Oracle: the `expected_projection` fixtures in the #9095 conformance
+  // set (doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/
+  // fixtures/pm-metadata-v1.json), asserted identically by the fleet
+  // crate's projection test. The two cases below are those fixtures'
+  // blocks and expected projections, verbatim.
+  test("projects unknown keys into extras (pm-v1-unknown-keys fixture)", () => {
+    const source = {
+      pm_meta: 1,
+      direct_parent: null,
+      links: [],
+      lineage: { design: null, roadmap_item: null, priority: null },
+      provenance: {},
+      extras: {},
+      sprint: "2026-W47",
+      review: { round: 2, verdict: "accept" },
+    };
+    const result = projectPmMetadata(source);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.metadata).toEqual({
+      pm_meta: 1,
+      direct_parent: null,
+      links: [],
+      lineage: { design: null, roadmap_item: null, priority: null },
+      provenance: {},
+      extras: { sprint: "2026-W47", review: { round: 2, verdict: "accept" } },
+    });
+    expect(result.value.extras).toEqual({ sprint: "2026-W47", review: { round: 2, verdict: "accept" } });
+    expect(result.value.relocations).toEqual([
+      { path: "sprint", value: "2026-W47", reason: "unknown-field" },
+      { path: "review", value: { round: 2, verdict: "accept" }, reason: "unknown-field" },
+    ]);
+    // The source object (and therefore its exact-byte artifact ID) is
+    // untouched by projection.
+    expect(source).toEqual({
+      pm_meta: 1,
+      direct_parent: null,
+      links: [],
+      lineage: { design: null, roadmap_item: null, priority: null },
+      provenance: {},
+      extras: {},
+      sprint: "2026-W47",
+      review: { round: 2, verdict: "accept" },
+    });
+  });
+
+  test("projects a type-mismatched links value into extras and defaults the view to [] (pm-v1-type-mismatch fixture)", () => {
+    const mismatched = { relation: "parent", target: { repo: "developing-today/code", number: 9060 } };
+    const result = projectPmMetadata({ pm_meta: 1, links: mismatched });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.metadata).toEqual({ pm_meta: 1, links: [], extras: { links: mismatched } });
+    expect(result.value.extras).toEqual({ links: mismatched });
+    expect(result.value.relocations).toEqual([{ path: "links", value: mismatched, reason: "type-mismatch" }]);
+    expect(result.value.indexes.links).toEqual([]);
+  });
+
+  test("flattens existing extras without overwriting them; collisions append to $relocated", () => {
+    const result = projectPmMetadata({
+      pm_meta: 1,
+      extras: { legacy_tool: "metadata-sweeper", links: "already-relocated" },
+      legacy_tool: "other-writer",
+      links: { relation: "parent" },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // Pre-existing extras entries win their keys (§3.2).
+    expect(result.value.extras.legacy_tool).toBe("metadata-sweeper");
+    expect(result.value.extras.links).toBe("already-relocated");
+    // Both colliding values survive, with their paths, in $relocated.
+    expect(result.value.extras["$relocated"]).toEqual([
+      { path: "links", value: { relation: "parent" }, reason: "type-mismatch" },
+      { path: "legacy_tool", value: "other-writer", reason: "unknown-field" },
+    ]);
+    expect(result.value.metadata.links).toEqual([]);
+  });
+
+  test("relocates source keys beginning with $ into $relocated", () => {
+    const result = projectPmMetadata({ pm_meta: 1, $custom: 1 });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.metadata).toEqual({
+      pm_meta: 1,
+      extras: { $relocated: [{ path: "$custom", value: 1, reason: "unknown-field" }] },
+    });
+  });
+
+  // Named test profile for the generic array coercions: it binds a real
+  // (known, unindexed) provenance field, never a PM core field, and never
+  // coerces `links` from an object into an array.
+  const TEST_PROFILE = { coercions: { "provenance.lane_start_issues": "int-array-to-string-array" } };
+
+  test("applies a registered lossless coercion and reports it", () => {
+    const source = { pm_meta: 1, provenance: { lane_start_issues: [9060, 9073] } };
+    const result = projectPmMetadata(source, TEST_PROFILE);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.metadata.provenance).toEqual({ lane_start_issues: ["9060", "9073"] });
+    expect(result.value.coercions).toEqual([
+      { path: "provenance.lane_start_issues", coercion: "int-array-to-string-array" },
+    ]);
+    expect(result.value.extras).toEqual({});
+    expect(source.provenance.lane_start_issues).toEqual([9060, 9073]);
+  });
+
+  test("a partly convertible value moves whole to extras as unconvertible", () => {
+    const profile = { coercions: { "provenance.lane_start_issues": "string-array-to-int-array" } };
+    for (const bad of [["12", "x7"], ["12", "07"], ["12", 12], ["9007199254740993"]]) {
+      const result = projectPmMetadata({ pm_meta: 1, provenance: { lane_start_issues: bad } }, profile);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.metadata.provenance).toEqual({});
+      expect(result.value.extras).toEqual({ "provenance.lane_start_issues": bad });
+      expect(result.value.relocations).toEqual([
+        { path: "provenance.lane_start_issues", value: bad, reason: "unconvertible" },
+      ]);
+      expect(result.value.coercions).toEqual([]);
+    }
+    // And the fully convertible case succeeds.
+    const good = projectPmMetadata({ pm_meta: 1, provenance: { lane_start_issues: ["12", "-3", "0"] } }, profile);
+    expect(good.ok).toBe(true);
+    if (!good.ok) return;
+    expect(good.value.metadata.provenance).toEqual({ lane_start_issues: [12, -3, 0] });
+  });
+
+  test("coercion totality + source immutability over generated values (property)", () => {
+    // Deterministic generator (seeded LCG): arrays mixing integers,
+    // canonical and non-canonical integer strings, floats, and objects.
+    let state = 0x19510;
+    const next = () => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      return state;
+    };
+    const atoms: unknown[] = [0, 1, -7, 42, "0", "-3", "42", "07", "+1", "1.5", 1.5, "x", {}, null, true];
+    const profile = { coercions: { "provenance.lane_start_issues": "string-array-to-int-array" } };
+    const coercion = PM_METADATA_COERCIONS["string-array-to-int-array"];
+    for (let trial = 0; trial < 200; trial++) {
+      const length = next() % 5;
+      const value = Array.from({ length }, () => atoms[next() % atoms.length]);
+      const source = { pm_meta: 1, provenance: { lane_start_issues: value } };
+      const before = JSON.stringify(source);
+      const result = projectPmMetadata(source, profile);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      // Totality: the value is either coerced losslessly (the registered
+      // inverse reproduces it exactly) or preserved whole in extras as
+      // unconvertible. There is no third outcome.
+      if (result.value.coercions.length === 1) {
+        const projected = (result.value.metadata.provenance as Record<string, unknown>).lane_start_issues;
+        const roundTrip = coercion.revert(projected);
+        expect(roundTrip.ok).toBe(true);
+        if (roundTrip.ok) expect(roundTrip.value).toEqual(value);
+        expect(result.value.extras).toEqual({});
+      } else {
+        expect(result.value.coercions).toEqual([]);
+        expect(result.value.extras).toEqual({ "provenance.lane_start_issues": value });
+        expect(result.value.relocations).toEqual([
+          { path: "provenance.lane_start_issues", value, reason: "unconvertible" },
+        ]);
+      }
+      // Immutability: projection never rewrites the source object.
+      expect(JSON.stringify(source)).toBe(before);
+    }
+  });
+
+  test("rejects non-objects and unsupported versions like the parser", () => {
+    expect(projectPmMetadata([1, 2])).toMatchObject({ ok: false });
+    expect(projectPmMetadata({ pm_meta: 2 })).toMatchObject({ ok: false });
+    expect(projectPmMetadata({ links: [] })).toMatchObject({ ok: false });
   });
 });

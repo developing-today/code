@@ -345,7 +345,9 @@ fn esc(s: &str) -> String {
 }
 
 fn unesc(s: &str) -> String {
-    s.replace("%3A", ":").replace("%0A", "\n").replace("%25", "%")
+    s.replace("%3A", ":")
+        .replace("%0A", "\n")
+        .replace("%25", "%")
 }
 
 fn parse_base(bytes: &[u8]) -> Result<VerifiedItemBase, PortError> {
@@ -493,7 +495,8 @@ impl ItemBaseStore {
     }
 
     fn artifact_path(&self, item: &LogicalId) -> PathBuf {
-        self.root.join(format!("{}.artifact", Self::file_stem(item)))
+        self.root
+            .join(format!("{}.artifact", Self::file_stem(item)))
     }
 
     fn checkpoint_path(&self, item: &LogicalId) -> PathBuf {
@@ -503,11 +506,7 @@ impl ItemBaseStore {
 
     /// Stage a base into a temporary artifact and flush it to
     /// disk. A staged artifact is not authority.
-    pub fn write_temp(
-        &self,
-        base: &VerifiedItemBase,
-        nonce: u64,
-    ) -> Result<PathBuf, PortError> {
+    pub fn write_temp(&self, base: &VerifiedItemBase, nonce: u64) -> Result<PathBuf, PortError> {
         use std::io::Write;
         let path = self.temp_path(&base.logical_id, nonce);
         let bytes = base_canonical_bytes(base);
@@ -559,9 +558,10 @@ impl ItemBaseStore {
             digest,
             base.event_prefix_len
         );
-        let tmp = self
-            .root
-            .join(format!("{}.checkpoint.tmp", Self::file_stem(&base.logical_id)));
+        let tmp = self.root.join(format!(
+            "{}.checkpoint.tmp",
+            Self::file_stem(&base.logical_id)
+        ));
         let mut file = std::fs::File::create(&tmp)
             .map_err(|e| PortError(format!("cannot stage checkpoint: {e}")))?;
         file.write_all(content.as_bytes())
@@ -608,8 +608,8 @@ impl ItemBaseStore {
                 prefix = Some(parse_u64(v, "prefix")?);
             }
         }
-        let digest = digest
-            .ok_or_else(|| PortError("checkpoint carries no artifact digest".to_string()))?;
+        let digest =
+            digest.ok_or_else(|| PortError("checkpoint carries no artifact digest".to_string()))?;
         let prefix =
             prefix.ok_or_else(|| PortError("checkpoint carries no event prefix".to_string()))?;
         let bytes = std::fs::read(self.artifact_path(item))

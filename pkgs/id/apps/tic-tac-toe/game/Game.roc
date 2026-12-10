@@ -5,8 +5,9 @@ import lib.RocJson
 # State is a 9-character board string, the ply count, and the winner. The
 # turn is the ply parity, so `update` is a pure function of (model, event)
 # and any host replays it identically. Players send the cell they want
-# (a digit 0-8 as a string) or "reset"; occupied cells, moves after a win,
-# and moves outside the board are ignored.
+# (a digit 0-8 as a string), click it (a pointer click on the rendered
+# board, #18751), or send "reset"; occupied cells, moves after a win, and
+# moves outside the board are ignored.
 
 Model : {
     board : Str,
@@ -39,7 +40,7 @@ update = |model, _pid, ev| {
     if trimmed == "reset" or trimmed == "RESET" {
         init(0)
     } else {
-        cell = parse_cell(trimmed)
+        cell = move_of(trimmed)
         if model.winner != "" or cell > 8 {
             model
         } else {
@@ -194,6 +195,64 @@ parse_cell = |ev| {
     }
 }
 
+## The cell an input names: a digit "0".."8", or a pointer click on the
+## board. 255 means "not a move".
+move_of : Str -> U64
+move_of = |ev| {
+    digit = parse_cell(ev)
+    if digit <= 8 digit else click_cell(ev)
+}
+
+## A primary click on the rendered board plays the cell under it (#18751).
+## `view` draws the nine cells as columns 0-8 of row 0, and pointer
+## coordinates are surface cells, so column x of row 0 is cell x. Only the
+## click-classified primary `release` counts: the press before it, drags,
+## long presses, other buttons, and clicks off the board are not moves.
+click_cell : Str -> U64
+click_cell = |ev| match RocJson.decode(ev) {
+    Ok(doc) => {
+        is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
+        is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+        x = u64_field(doc, "x")
+        y = u64_field(doc, "y")
+        if is_click and y == 0 and x <= 8 x else 255
+    }
+    Err(_) => 255
+}
+
+field = |value, key|
+    match RocJson.get(value, key) {
+        Ok(found) => found
+        Err(_) => RocJson.Null
+    }
+
+string_field : RocJson, Str -> Str
+string_field = |value, key|
+    match RocJson.as_string(field(value, key)) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+
+bool_field : RocJson, Str -> Bool
+bool_field = |value, key|
+    match RocJson.as_bool(field(value, key)) {
+        Ok(b) => b
+        Err(_) => Bool.False
+    }
+
+## A non-negative integer field; 255 when absent or not a U64.
+u64_field : RocJson, Str -> U64
+u64_field = |value, key|
+    match RocJson.as_number(field(value, key)) {
+        Ok(text) =>
+            match U64.from_str(text) {
+                Ok(n) => n
+                Err(_) => 255
+            }
+
+        Err(_) => 255
+    }
+
 cell_at = |cells, index|
     match List.get(cells, index) {
         Ok(byte) => byte
@@ -233,3 +292,34 @@ expect update(win_seq, 1, "reset") == init(0)
 expect restore("<<<malformed-not-json-snapshot>>>") == init(0)
 expect Str.contains(records(win_seq), "\"result_kind\":\"match\"")
 expect Str.contains(records(win_seq), "\"outcome\":\"X\"")
+
+## Pointer clicks (#18751): the click release on a board cell plays it, the
+## press before it and any click off the board leave the game unchanged.
+click_release = |x, y| "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":100,\"is_click\":true,\"pointer_id\":0,\"type\":\"pointer\",\"x\":${x},\"y\":${y}}"
+press_at = "{\"environment\":\"android\",\"event\":\"press\",\"pointer_id\":0,\"type\":\"pointer\",\"x\":4,\"y\":0}"
+slow_release = "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":300,\"is_click\":false,\"pointer_id\":0,\"type\":\"pointer\",\"x\":4,\"y\":0}"
+
+expect update(init(0), 1, click_release("4", "0")).board == "----X----"
+expect update(update(init(0), 1, click_release("4", "0")), 2, click_release("0", "0")).board == "O---X----"
+expect update(init(0), 1, press_at) == init(0)
+expect update(init(0), 1, slow_release) == init(0)
+expect update(init(0), 1, click_release("1", "1")) == init(0)
+expect update(init(0), 1, click_release("9", "0")) == init(0)
+expect update(init(0), 1, "{not json") == init(0)
+
+# Resume the turn-taking starter from a two-ply checkpoint and mix
+# keyboard/pointer events. Replaying an occupied cell cannot spend a turn.
+expect {
+    first = update(init(0), 11, "0")
+    checkpoint = update(first, 22, click_release("3", "0"))
+    restored = restore(snapshot(checkpoint))
+    rejected = update(restored, 11, click_release("3", "0"))
+    third = update(rejected, 11, "1")
+    fourth = update(third, 22, "4")
+    finished = update(fourth, 11, click_release("2", "0"))
+    view(restored) == "X--O-----  plays=2 next=X"
+    and rejected == restored
+    and finished.board == "XXXOO----"
+    and finished.plays == 5
+    and records(finished) == records(win_seq)
+}

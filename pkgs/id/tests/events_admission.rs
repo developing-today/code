@@ -47,7 +47,10 @@ use id::admission_gate::{
 };
 use id::chain::{ChainExt, Event, sign};
 use id::event_store::{EventStore, Ingest};
-use id::events_admission::{EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome};
+use id::events_admission::{
+    BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
+};
+use id::store_traits::SharedEventStore;
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -568,4 +571,282 @@ fn decided_store_outcomes_are_recorded_not_failed() {
         "the store reported the duplicate: {ingest:?}"
     );
     assert!(rig.store.event_applied(&first.id).unwrap());
+}
+
+fn signed_event_with_body(seed: u8, seq: SeqNum, backlink: Option<Hash>, body: &[u8]) -> Event {
+    let key = chain_key(seed);
+    let ext = ChainExt {
+        kind: "message".to_owned(),
+        group: None,
+        after: Vec::new(),
+        tag: None,
+        document: None,
+        removes: None,
+        note: None,
+        link: None,
+        checkpoint: None,
+        rotation: None,
+        chat: None,
+        anchor: None,
+        thread: None,
+    };
+    sign(&key, seq, backlink, Some(body), ext).unwrap()
+}
+
+/// A mixed batch admits valid events in causal order and isolates
+/// carrier/gate refusals in place: refused entries produce no hook
+/// trace, no ledger entry, and no store state, while valid sibling
+/// entries before and after them still commit cleanly.
+#[test]
+fn batch_admits_valid_chain_and_isolates_gate_refusals_in_place() {
+    let mut rig = rig();
+    let ev0 = signed_event(11, 0, None);
+    let ev1 = signed_event(11, 1, Some(ev0.id));
+
+    let env0 = alice_envelope(&ev0);
+    let env1 = alice_envelope(&ev1);
+
+    let mut forged = alice_envelope(&signed_event(11, 2, Some(ev1.id)));
+    forged.signature[0] ^= 0xff;
+
+    let wrong_tenant_ev = signed_event(11, 3, Some(ev1.id));
+    let wrong_tenant = carrier_envelope("alice", 11, TENANT_B, wrong_tenant_ev.bytes.clone());
+
+    let author_mismatch_ev = signed_event(11, 4, Some(ev1.id));
+    let author_mismatch = carrier_envelope("alice", 22, TENANT_A, author_mismatch_ev.bytes.clone());
+
+    let ctx = context("alice", TENANT_A);
+    let items = [
+        BatchAdmissionItem::new(op("op-batch-0"), &env0, &ctx),
+        BatchAdmissionItem::new(op("op-batch-forged"), &forged, &ctx),
+        BatchAdmissionItem::new(op("op-batch-tenant"), &wrong_tenant, &ctx),
+        BatchAdmissionItem::new(op("op-batch-mismatch"), &author_mismatch, &ctx),
+        BatchAdmissionItem::new(op("op-batch-1"), &env1, &ctx),
+    ];
+
+    let outcomes = rig.admission.admit_batch(&mut rig.store, &items, 0);
+    assert_eq!(outcomes.len(), 5);
+
+    assert!(matches!(
+        &outcomes[0],
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { id, .. },
+            ..
+        }) if *id == ev0.id
+    ));
+    let err_forged = outcomes[1].as_ref().unwrap_err();
+    assert_eq!(err_forged.stage(), "gate");
+    assert_eq!(err_forged.class(), "bad_signature");
+
+    let err_tenant = outcomes[2].as_ref().unwrap_err();
+    assert_eq!(err_tenant.stage(), "gate");
+    assert_eq!(err_tenant.class(), "unauthorized");
+
+    let err_mismatch = outcomes[3].as_ref().unwrap_err();
+    assert_eq!(err_mismatch.stage(), "gate");
+    assert_eq!(err_mismatch.class(), "signer_binding");
+
+    assert!(matches!(
+        &outcomes[4],
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { id, .. },
+            ..
+        }) if *id == ev1.id
+    ));
+
+    // Only the two valid items ran through hooks and committed.
+    assert_eq!(
+        *rig.trace.lock().unwrap(),
+        [
+            "prepare:a",
+            "reauthorize",
+            "outbox:deliver",
+            "prepare:a",
+            "reauthorize",
+            "outbox:deliver",
+        ]
+    );
+    assert!(rig.store.event_applied(&ev0.id).unwrap());
+    assert!(rig.store.event_applied(&ev1.id).unwrap());
+    assert!(
+        rig.store
+            .event_by_id(&wrong_tenant_ev.id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        rig.store
+            .event_by_id(&author_mismatch_ev.id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(rig.ledger.entry(&op("op-batch-forged")).is_none());
+    assert!(rig.ledger.entry(&op("op-batch-tenant")).is_none());
+    assert!(rig.ledger.entry(&op("op-batch-mismatch")).is_none());
+}
+
+/// When an ancestor in a batch is refused at the gate, its dependent
+/// still passes admission and is held as waiting by the store rather
+/// than accepting an unverified ancestor.
+#[test]
+fn batch_refusal_of_ancestor_leaves_dependent_waiting() {
+    let mut rig = rig();
+    let ev0 = signed_event(11, 0, None);
+    let ev1 = signed_event(11, 1, Some(ev0.id));
+
+    let mut forged0 = alice_envelope(&ev0);
+    forged0.signature[0] ^= 0xff;
+    let env1 = alice_envelope(&ev1);
+
+    let ctx = context("alice", TENANT_A);
+    let items = [
+        BatchAdmissionItem::new(op("op-ancestor-forged"), &forged0, &ctx),
+        BatchAdmissionItem::new(op("op-dependent"), &env1, &ctx),
+    ];
+
+    let outcomes = rig.admission.admit_batch(&mut rig.store, &items, 0);
+    assert_eq!(outcomes.len(), 2);
+    assert_eq!(outcomes[0].as_ref().unwrap_err().class(), "bad_signature");
+    assert!(matches!(
+        &outcomes[1],
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Waiting { id, .. },
+            ..
+        }) if *id == ev1.id
+    ));
+    assert!(rig.store.event_by_id(&ev0.id).unwrap().is_none());
+    assert!(rig.store.is_waiting(&ev1.id));
+}
+
+/// Within a single batch, re-presenting the same `(operation_id,
+/// envelope)` resolves as already committed without re-running hooks,
+/// while rebinding the same `operation_id` to a different envelope is
+/// rejected as a replay conflict.
+#[test]
+fn batch_handles_intra_batch_replay_and_rebind() {
+    let mut rig = rig();
+    let ev0 = signed_event(11, 0, None);
+    let ev1 = signed_event(11, 1, Some(ev0.id));
+    let env0 = alice_envelope(&ev0);
+    let env1 = alice_envelope(&ev1);
+    let ctx = context("alice", TENANT_A);
+
+    let items = [
+        BatchAdmissionItem::new(op("op-same"), &env0, &ctx),
+        BatchAdmissionItem::new(op("op-same"), &env0, &ctx),
+        BatchAdmissionItem::new(op("op-same"), &env1, &ctx),
+    ];
+
+    let outcomes = rig.admission.admit_batch(&mut rig.store, &items, 0);
+    assert_eq!(outcomes.len(), 3);
+    assert!(matches!(
+        &outcomes[0],
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { id, .. },
+            ..
+        }) if *id == ev0.id
+    ));
+    assert!(matches!(
+        &outcomes[1],
+        Ok(EventsAdmissionOutcome::AlreadyCommitted { .. })
+    ));
+    assert_eq!(outcomes[2].as_ref().unwrap_err().class(), "replay");
+    assert_eq!(
+        *rig.trace.lock().unwrap(),
+        ["prepare:a", "reauthorize", "outbox:deliver"],
+        "only the initial commit ran hooks"
+    );
+    assert!(rig.store.event_by_id(&ev1.id).unwrap().is_none());
+}
+
+/// Revoked policy blocks every item in a batch at reauthorization and
+/// leaves the store untouched; once policy is restored, re-running
+/// the same batch commits every item cleanly.
+#[test]
+fn batch_respects_revoked_policy_and_recovers_on_retry() {
+    let mut rig = rig();
+    *rig.reauthorizer.revoked.lock().unwrap() = true;
+
+    let ev0 = signed_event(11, 0, None);
+    let ev1 = signed_event(11, 1, Some(ev0.id));
+    let env0 = alice_envelope(&ev0);
+    let env1 = alice_envelope(&ev1);
+    let ctx = context("alice", TENANT_A);
+    let items = [
+        BatchAdmissionItem::new(op("op-rev-0"), &env0, &ctx),
+        BatchAdmissionItem::new(op("op-rev-1"), &env1, &ctx),
+    ];
+
+    let refused = rig.admission.admit_batch(&mut rig.store, &items, 0);
+    for (idx, res) in refused.iter().enumerate() {
+        let err = res.as_ref().unwrap_err();
+        assert_eq!(err.stage(), "reauthorize", "item {idx}");
+        assert_eq!(err.class(), "policy", "item {idx}");
+    }
+    assert!(rig.store.event_by_id(&ev0.id).unwrap().is_none());
+    assert!(rig.store.event_by_id(&ev1.id).unwrap().is_none());
+
+    *rig.reauthorizer.revoked.lock().unwrap() = false;
+    let admitted = rig.admission.admit_batch(&mut rig.store, &items, 0);
+    assert!(matches!(
+        &admitted[0],
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { id, .. },
+            ..
+        }) if *id == ev0.id
+    ));
+    assert!(matches!(
+        &admitted[1],
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { id, .. },
+            ..
+        }) if *id == ev1.id
+    ));
+}
+
+/// Shared-store batch admission runs the full pipeline without
+/// holding the store write lock across hooks, supports body-carrying
+/// items, and isolates gate refusals identically to `admit_batch`.
+#[test]
+fn batch_shared_store_admits_bodies_and_isolates_refusals() {
+    let rig = rig();
+    let shared = SharedEventStore::new(rig.store);
+
+    let body0 = b"batch body zero";
+    let ev0 = signed_event_with_body(11, 0, None, body0);
+    let ev1 = signed_event(11, 1, Some(ev0.id));
+    let env0 = alice_envelope(&ev0);
+    let env1 = alice_envelope(&ev1);
+
+    let mut forged = alice_envelope(&signed_event(11, 2, Some(ev1.id)));
+    forged.signature[0] ^= 0xff;
+
+    let ctx = context("alice", TENANT_A);
+    let items = [
+        BatchAdmissionItem::with_body(op("op-shared-0"), &env0, body0, &ctx),
+        BatchAdmissionItem::new(op("op-shared-forged"), &forged, &ctx),
+        BatchAdmissionItem::new(op("op-shared-1"), &env1, &ctx),
+    ];
+
+    let outcomes = rig.admission.admit_batch_shared(&shared, &items, 0);
+    assert_eq!(outcomes.len(), 3);
+    assert!(matches!(
+        &outcomes[0],
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { id, .. },
+            ..
+        }) if *id == ev0.id
+    ));
+    assert_eq!(outcomes[1].as_ref().unwrap_err().class(), "bad_signature");
+    assert!(matches!(
+        &outcomes[2],
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { id, .. },
+            ..
+        }) if *id == ev1.id
+    ));
+
+    assert!(shared.read(|s| Ok(s.event_applied(&ev0.id)?)).unwrap());
+    assert_eq!(shared.read(|s| Ok(s.event_body(&ev0.id)?)).unwrap(), body0);
+    assert!(shared.read(|s| Ok(s.event_applied(&ev1.id)?)).unwrap());
 }

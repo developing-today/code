@@ -224,10 +224,7 @@ test("each credential routes only to its own binding and jurisdiction", async ()
   assert.deepEqual(seen.names, [B]);
   assert.deepEqual(seen.jurisdictions, ["eu"]);
   // B's credential cannot be widened to A by a header, either.
-  const widened = await worker.fetch(
-    req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-binding-id": A }),
-    env,
-  );
+  const widened = await worker.fetch(req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-binding-id": A }), env);
   assert.equal(widened.status, 403);
   assert.deepEqual(seen.names, [B], "no further namespace access happened");
 });
@@ -235,16 +232,10 @@ test("each credential routes only to its own binding and jurisdiction", async ()
 test("the ID key is forwarded only from the caller record; a client-supplied key is dropped", async () => {
   const { env, seen } = recordingEnv(CALLERS_AB);
   const forgedKey = "22".repeat(32);
-  await worker.fetch(
-    req("/v1/state", { authorization: `Bearer ${TOKEN_A}`, "x-iroh-id": forgedKey }),
-    env,
-  );
+  await worker.fetch(req("/v1/state", { authorization: `Bearer ${TOKEN_A}`, "x-iroh-id": forgedKey }), env);
   assert.equal(seen.requests[0].headers.get(HDR_IROH), IROH_A, "the record's key, not the client's");
   // Caller B's record names no key: a client-supplied key stays dropped.
-  await worker.fetch(
-    req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-iroh-id": forgedKey }),
-    env,
-  );
+  await worker.fetch(req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-iroh-id": forgedKey }), env);
   assert.equal(seen.requests[1].headers.get(HDR_IROH), null);
   assert.equal(seen.requests[1].headers.get("x-iroh-id"), null);
 });
@@ -264,10 +255,7 @@ test("the CSE choice is forwarded only from the caller record; a client header n
   await worker.fetch(req("/v1/state", { authorization: `Bearer ${TOKEN_A}` }), env);
   assert.equal(seen.requests[0].headers.get(HDR_CSE), "1", "the record's choice");
   // Caller B's record names no choice: a client header stays dropped.
-  await worker.fetch(
-    req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-client-side-encryption": "1" }),
-    env,
-  );
+  await worker.fetch(req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-client-side-encryption": "1" }), env);
   assert.equal(seen.requests[1].headers.get(HDR_CSE), null);
   assert.equal(seen.requests[1].headers.get("x-client-side-encryption"), null);
 });

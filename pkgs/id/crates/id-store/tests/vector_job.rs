@@ -20,11 +20,11 @@
 #[allow(dead_code, unreachable_pub)]
 mod vector_job;
 
+use std::collections::BTreeSet;
 use vector_job::{
     ArtifactSignature, ArtifactVerifier, DerivedArtifact, EnqueueOutcome, IndexOutcome, JobKey,
     JobPhase, PipelineIdentity, VectorJobError, VectorJobQueue,
 };
-use std::collections::BTreeSet;
 
 /// Independent fixture verifier: an artifact verifies iff it carries
 /// a signature whose digest equals the fixture digest derived from
@@ -313,8 +313,11 @@ fn queue_agrees_with_independent_model_under_interleaving() {
                 if !keys.is_empty() {
                     let key = keys[next() % keys.len()].clone();
                     if queue.phase(&key) == Some(JobPhase::Claimed) {
-                        let artifact =
-                            signed_artifact(key.content_id, key.source_version, key.pipeline.clone());
+                        let artifact = signed_artifact(
+                            key.content_id,
+                            key.source_version,
+                            key.pipeline.clone(),
+                        );
                         queue.complete(&key, &artifact, &FixtureVerifier).unwrap();
                         model.insert((key.content_id, key.pipeline.clone()));
                     }

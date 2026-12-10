@@ -55,6 +55,10 @@ use crate::boundary::{ClassificationSegment, split_by_boundaries};
 use crate::classification::{ClassificationProvenance, ClassificationRecord};
 use crate::error::{Error, Result};
 use crate::filters::Sensitivity;
+use crate::metadata::{
+    ItemMetadataV1Input, canonical_sensitivity_for_tier, compatibility_extras,
+    write_item_metadata_v1,
+};
 use crate::shards::{EMBEDDING_MODEL_ID, Tier};
 
 /// The staging schema version this build knows how to provision and
@@ -136,6 +140,99 @@ pub struct StagingUnit {
     /// the mandated one, and the re-embed job updates it when it
     /// rebuilds the corpus under a new model.
     pub embedding_model: String,
+}
+
+/// The failure code the stale-census check reports (#18768,
+/// design #9097 section 5): the runbook name a failed check points
+/// at, so an operator (or the drain sweep's report) can name the
+/// remedy from the failure alone.
+pub const CENSUS_STALE_CODE: &str = "runbook/census-stale";
+
+/// How old the newest census row may be, in seconds, before a leg
+/// that advanced after it makes the census stale: 7 days (#18768).
+pub const CENSUS_STALE_AFTER_SECS: i64 = 7 * 86_400;
+
+/// One shard's census counts (#18768): sessions and messages are
+/// `items` rows of those kinds in the shard's staging DB; chunks
+/// are its `chunks_raw` rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ShardCounts {
+    pub sessions: i64,
+    pub messages: i64,
+    pub chunks: i64,
+}
+
+/// What wrote a census row (#18768).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CensusKind {
+    /// Written by [`Registry::promote`] in the watermark transaction.
+    Promote,
+    /// Written by a manual recount ([`Registry::record_manual_census`]).
+    Manual,
+}
+
+impl CensusKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            CensusKind::Promote => "promote",
+            CensusKind::Manual => "manual",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<CensusKind> {
+        match s {
+            "promote" => Some(CensusKind::Promote),
+            "manual" => Some(CensusKind::Manual),
+            _ => None,
+        }
+    }
+}
+
+/// One census row (#18768): a measurement of the served corpus at
+/// a moment in time. `per_shard` maps each merged unit (shard) id
+/// to its counts; `sessions` / `messages` / `chunks` are the corpus
+/// totals across those shards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CensusRow {
+    pub id: i64,
+    pub corpus_watermark: i64,
+    pub measured_at: String,
+    pub kind: CensusKind,
+    pub sessions: i64,
+    pub messages: i64,
+    pub chunks: i64,
+    pub per_shard: std::collections::BTreeMap<String, ShardCounts>,
+}
+
+impl CensusRow {
+    /// The row's corpus totals as a [`ShardCounts`].
+    pub fn totals(&self) -> ShardCounts {
+        ShardCounts {
+            sessions: self.sessions,
+            messages: self.messages,
+            chunks: self.chunks,
+        }
+    }
+}
+
+/// One leg's last source-cursor advance, as the stale-census check
+/// consumes it (#18768): the leg's name and the ISO-8601 UTC time
+/// its cursor last advanced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegAdvance {
+    pub leg: String,
+    pub advanced_at: String,
+}
+
+/// A publish pair for the stale-census check's repeated-counts leg
+/// (#18768): the previous publish's counts and when it happened,
+/// and the counts the new publish is about to report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepeatedPublish {
+    pub previous: ShardCounts,
+    pub previous_published_at: String,
+    pub current: ShardCounts,
+    pub published_at: String,
 }
 
 /// Immutable audit record written as part of a successful promotion.
@@ -395,7 +492,8 @@ pub fn stage_artifact(
     } else {
         "declaration"
     };
-    let meta = serde_json::json!({
+    let source = artifact_source(entry);
+    let legacy_metadata = serde_json::json!({
         "repo": entry.repo,
         "path": entry.path,
         "commit_sha": entry.commit_sha,
@@ -404,15 +502,28 @@ pub fn stage_artifact(
         "unit": unit,
         "embedded_at": now,
         "chunks": chunks.len(),
-    })
-    .to_string();
+    });
+    let meta = write_item_metadata_v1(
+        ItemMetadataV1Input {
+            unit_id,
+            source: &source,
+            text: &entry.text,
+            kind: &entry.kind,
+            sensitivity: canonical_sensitivity_for_tier(entry.sensitivity),
+            chunking_strategy: unit,
+            chunk_count: chunks.len(),
+            producer: "stage_artifact",
+            staged_at: now,
+        },
+        &legacy_metadata,
+    )?;
     conn.execute(
         "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             unit_id,
             entry.kind,
-            artifact_source(entry),
+            source,
             entry.text,
             entry.sensitivity.name(),
             now,
@@ -479,13 +590,40 @@ pub fn stage_sweep_item(
             return Ok(false);
         }
         let chunks = chunk_artifact_text(text);
-        let meta = serde_json::json!({
+        // The caller's tier is an explicit sensitivity decision for the
+        // whole sweep item (the adapters delegate classification to the
+        // caller), so each chunk carries a classification record at that
+        // tier. Without records, promotion fails closed to
+        // `secret-bearing` and the item is invisible below the
+        // full-trust ceiling (#21438).
+        let classification = caller_tier_classification(
+            source_ref,
+            &chunks,
+            sensitivity,
+            now,
+            SWEEP_CLASSIFICATION_METHOD,
+        );
+        let legacy_metadata = serde_json::json!({
             "source_class": source_class,
             "source_ref": source_ref,
             "content_address": content_address,
             "chunks": chunks.len(),
-        })
-        .to_string();
+            "classification": classification,
+        });
+        let meta = write_item_metadata_v1(
+            ItemMetadataV1Input {
+                unit_id,
+                source: source_ref,
+                text,
+                kind: "prose",
+                sensitivity: canonical_sensitivity_for_tier(sensitivity),
+                chunking_strategy: "boundary-safe",
+                chunk_count: chunks.len(),
+                producer: "stage_sweep_item",
+                staged_at: now,
+            },
+            &legacy_metadata,
+        )?;
         conn.execute(
             "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -569,6 +707,48 @@ pub const CLASSIFICATION_ACTOR: &str = "atlas-stage";
 /// through the boundary splitter (#12403).
 pub const CLASSIFICATION_METHOD: &str = "boundary-split";
 
+/// The decision method recorded on classification records written by
+/// [`stage_sweep_item`]: every chunk takes the tier the sweep caller
+/// assigned to the whole item.
+pub const SWEEP_CLASSIFICATION_METHOD: &str = "sweep-caller-tier";
+
+/// The chunk sensitivity for an item staged at `tier`, in the same
+/// vocabulary promotion writes for classified chunks.
+fn tier_chunk_sensitivity(tier: Tier) -> Sensitivity {
+    match tier {
+        Tier::Public => Sensitivity::Public,
+        Tier::Internal => Sensitivity::Internal,
+        Tier::Secret => Sensitivity::Sensitive,
+    }
+}
+
+/// Classification records for a producer whose tier is an explicit
+/// decision for the whole item (#21438): one certain #12408 record
+/// per chunk at that tier, ranges covering `chunks` end to end, with
+/// `method` in the provenance. `chunks` must partition the item text
+/// in order, as [`chunk_artifact_text`] does.
+pub(crate) fn caller_tier_classification(
+    source: &str,
+    chunks: &[String],
+    tier: Tier,
+    now: &str,
+    method: &str,
+) -> Vec<serde_json::Value> {
+    let sensitivity = tier_chunk_sensitivity(tier);
+    let mut start = 0usize;
+    chunks
+        .iter()
+        .enumerate()
+        .map(|(idx, chunk)| {
+            let end = start + chunk.len();
+            let record =
+                record_json_with_method(source, idx, start, end, sensitivity, false, now, method);
+            start = end;
+            record
+        })
+        .collect()
+}
+
 /// Build the #12408 classification record for one staged chunk, as
 /// JSON. The chunk's exact byte range and uncertainty ride as record
 /// extras (`start` / `end` / `uncertain`), which
@@ -583,6 +763,29 @@ fn classification_record_json(
     uncertain: bool,
     now: &str,
 ) -> serde_json::Value {
+    record_json_with_method(
+        source,
+        idx,
+        start,
+        end,
+        sensitivity,
+        uncertain,
+        now,
+        CLASSIFICATION_METHOD,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_json_with_method(
+    source: &str,
+    idx: usize,
+    start: usize,
+    end: usize,
+    sensitivity: Sensitivity,
+    uncertain: bool,
+    now: &str,
+    method: &str,
+) -> serde_json::Value {
     let mut extras = serde_json::Map::new();
     extras.insert("start".into(), serde_json::json!(start));
     extras.insert("end".into(), serde_json::json!(end));
@@ -595,7 +798,7 @@ fn classification_record_json(
         provenance: ClassificationProvenance {
             actor: CLASSIFICATION_ACTOR.to_string(),
             decided_at: now.to_string(),
-            method: CLASSIFICATION_METHOD.to_string(),
+            method: method.to_string(),
             method_version: "1".to_string(),
             config_version: "1".to_string(),
             evidence_refs: vec![source.to_string()],
@@ -617,7 +820,7 @@ fn chunk_classification_from_json(value: &serde_json::Value) -> ChunkClassificat
         return ChunkClassification {
             start: 0,
             end: 0,
-            sensitivity: Sensitivity::SecretBearing,
+            sensitivity: Sensitivity::Sensitive,
             uncertain: true,
             embed_id: String::new(),
         };
@@ -645,9 +848,9 @@ fn chunk_classification_from_json(value: &serde_json::Value) -> ChunkClassificat
 
 /// The persisted per-chunk classifications of one staged item, in
 /// chunk order: `None` for an item staged without classification
-/// (the legacy [`stage_artifact`] path — promotion falls back to the
-/// item's recorded tier for those), `Some` for an item staged by
-/// [`stage_classified_artifact`]. Malformed records fail closed per
+/// (the legacy [`stage_artifact`] path — promotion fails closed to
+/// `secret-bearing` for those), `Some` for an item staged by
+/// [`stage_classified_artifact`] or [`stage_sweep_item`]. Malformed records fail closed per
 /// record (see [`chunk_classification_from_json`]).
 pub fn chunk_classifications(
     conn: &Connection,
@@ -665,9 +868,12 @@ pub fn chunk_classifications(
     let Some(meta) = meta else {
         return Ok(None);
     };
-    let meta: serde_json::Value = serde_json::from_str(&meta)
-        .map_err(|e| Error::backend(format!("staging: item {item_id} meta is not JSON: {e}")))?;
-    let Some(records) = meta.get("classification").and_then(|v| v.as_array()) else {
+    let Some(extras) = compatibility_extras(meta.as_bytes()) else {
+        return Err(Error::fatal(format!(
+            "staging: item {item_id} metadata cannot be safely projected"
+        )));
+    };
+    let Some(records) = extras.get("classification").and_then(|v| v.as_array()) else {
         return Ok(None);
     };
     Ok(Some(
@@ -743,7 +949,7 @@ pub fn stage_classified_artifact(
             classification_record_json(&source, idx, start, end, sensitivity, uncertain, now)
         })
         .collect();
-    let meta = serde_json::json!({
+    let legacy_metadata = serde_json::json!({
         "repo": entry.repo,
         "path": entry.path,
         "commit_sha": entry.commit_sha,
@@ -753,8 +959,21 @@ pub fn stage_classified_artifact(
         "embedded_at": now,
         "chunks": ranges.len(),
         "classification": records,
-    })
-    .to_string();
+    });
+    let meta = write_item_metadata_v1(
+        ItemMetadataV1Input {
+            unit_id,
+            source: &source,
+            text: &entry.text,
+            kind: &entry.kind,
+            sensitivity: canonical_sensitivity_for_tier(entry.sensitivity),
+            chunking_strategy: "classification-boundary",
+            chunk_count: ranges.len(),
+            producer: "stage_classified_artifact",
+            staged_at: now,
+        },
+        &legacy_metadata,
+    )?;
     conn.execute(
         "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -1052,6 +1271,179 @@ impl Registry {
         Ok(())
     }
 
+    /// The corpus watermark (#18630, design #9092 section 5.1):
+    /// how many chunk-landing promotions this registry has
+    /// recorded. Monotonic — it never decreases and is never
+    /// rewritten, only incremented by [`Registry::promote`].
+    pub fn corpus_watermark(&self) -> Result<i64> {
+        corpus_watermark_value(&self.conn)
+    }
+
+    /// The newest census row (#18768), if the corpus has ever been
+    /// measured — by a promotion or by a manual recount.
+    pub fn latest_census(&self) -> Result<Option<CensusRow>> {
+        let rows = self.census_rows()?;
+        Ok(rows.into_iter().next_back())
+    }
+
+    /// Every census row (#18768), oldest first.
+    pub fn census_rows(&self) -> Result<Vec<CensusRow>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, corpus_watermark, measured_at, kind, sessions, messages, chunks, per_shard \
+                 FROM corpus_census ORDER BY id",
+            )
+            .map_err(|e| Error::backend(format!("registry: listing census rows: {e}")))?;
+        let rows = stmt
+            .query_map([], row_to_census)
+            .map_err(|e| Error::backend(format!("registry: listing census rows: {e}")))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(
+                row.map_err(|e| Error::backend(format!("registry: listing census rows: {e}")))?,
+            );
+        }
+        Ok(out)
+    }
+
+    /// A manual recount (#18768, runbook step 11): measure the
+    /// served corpus now — every merged unit's sessions, messages
+    /// and chunks — and write the measurement as a `kind = 'manual'`
+    /// census row at the current watermark. This is the reset the
+    /// stale-census check names: after it, the newest census row is
+    /// this measurement, so cursor advances from before it no longer
+    /// make the census stale.
+    pub fn record_manual_census(&self, now: &str) -> Result<CensusRow> {
+        let per_shard = self.measure_corpus_counts(None)?;
+        let totals = census_totals(&per_shard);
+        let watermark = self.corpus_watermark()?;
+        self.conn
+            .execute(
+                "INSERT INTO corpus_census (corpus_watermark, measured_at, kind, sessions, messages, chunks, per_shard) \
+                 VALUES (?1, ?2, 'manual', ?3, ?4, ?5, ?6)",
+                params![
+                    watermark,
+                    now,
+                    totals.sessions,
+                    totals.messages,
+                    totals.chunks,
+                    census_per_shard_json(&per_shard)
+                ],
+            )
+            .map_err(|e| Error::backend(format!("registry: writing manual census row: {e}")))?;
+        self.latest_census()?.ok_or_else(|| {
+            Error::backend("registry: manual census row missing after insert".to_string())
+        })
+    }
+
+    /// The stale-census check (#18768, design #9097 section 5; the
+    /// drain sweep's report step runs this). Fails with an error
+    /// carrying [`CENSUS_STALE_CODE`] when:
+    ///
+    /// * any leg's source cursor advanced after the newest census
+    ///   row was measured and that row is older than 7 days at
+    ///   `now` (or no census row exists at all while a leg has
+    ///   advanced — an unmeasured corpus cannot be fresh); or
+    /// * `publish` names a publish whose counts repeat the previous
+    ///   publish's counts and no census row newer than that previous
+    ///   publish exists — a repeated number with no re-measurement
+    ///   behind it is a frozen count, not a steady state.
+    ///
+    /// `leg_advances` is the caller's record of when each leg's
+    /// source cursor last advanced (leg name, ISO-8601 UTC time);
+    /// legs that have never advanced are simply absent.
+    pub fn check_census_freshness(
+        &self,
+        now: &str,
+        leg_advances: &[LegAdvance],
+        publish: Option<&RepeatedPublish>,
+    ) -> Result<()> {
+        let now_epoch = parse_iso8601_utc(now).ok_or_else(|| {
+            Error::fatal(format!(
+                "registry: census check: unparseable timestamp {now:?} (want ISO-8601 UTC)"
+            ))
+        })?;
+        let rows = self.census_rows()?;
+        let latest = rows.last();
+        if let Some(advance) = leg_advances
+            .iter()
+            .max_by(|a, b| a.advanced_at.cmp(&b.advanced_at))
+        {
+            let advance_epoch = parse_iso8601_utc(&advance.advanced_at).ok_or_else(|| {
+                Error::fatal(format!(
+                    "registry: census check: unparseable cursor-advance timestamp {:?} for leg {}",
+                    advance.advanced_at, advance.leg
+                ))
+            })?;
+            match latest {
+                None => {
+                    return Err(Error::fatal(format!(
+                        "{CENSUS_STALE_CODE}: leg {} advanced at {} but no census row exists — the corpus has never been measured; run the recount runbook (its step 11 writes a kind=manual census row)",
+                        advance.leg, advance.advanced_at
+                    )));
+                }
+                Some(row) => {
+                    let measured_epoch = parse_iso8601_utc(&row.measured_at).ok_or_else(|| {
+                        Error::fatal(format!(
+                            "registry: census check: unparseable census measured_at {:?}",
+                            row.measured_at
+                        ))
+                    })?;
+                    if advance_epoch > measured_epoch
+                        && now_epoch - measured_epoch > CENSUS_STALE_AFTER_SECS
+                    {
+                        return Err(Error::fatal(format!(
+                            "{CENSUS_STALE_CODE}: leg {} advanced at {} after the newest census row (measured {}, watermark {}) and that row is older than 7 days at {now}; run the recount runbook (its step 11 writes a kind=manual census row)",
+                            advance.leg, advance.advanced_at, row.measured_at, row.corpus_watermark
+                        )));
+                    }
+                }
+            }
+        }
+        if let Some(publish) = publish
+            && publish.current == publish.previous
+        {
+            let newer = rows
+                .iter()
+                .any(|row| row.measured_at > publish.previous_published_at);
+            if !newer {
+                return Err(Error::fatal(format!(
+                    "{CENSUS_STALE_CODE}: the publish at {} repeats the previous publish's counts ({} sessions / {} messages / {} chunks, previous publish {}) with no newer census row; a repeated number with no re-measurement behind it is a frozen count — run the recount runbook",
+                    publish.published_at,
+                    publish.current.sessions,
+                    publish.current.messages,
+                    publish.current.chunks,
+                    publish.previous_published_at
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Measure the served corpus: per merged unit (shard), the
+    /// sessions / messages / chunks its staging DB holds. `extra`,
+    /// when given, is a unit whose promotion is in flight — counted
+    /// as served even though its registry row has not moved to
+    /// `merged` yet, so a promotion's census row describes the
+    /// corpus *after* that promotion.
+    fn measure_corpus_counts(
+        &self,
+        extra: Option<&StagingUnit>,
+    ) -> Result<std::collections::BTreeMap<String, ShardCounts>> {
+        let mut units = self.units_in_state(UnitState::Merged)?;
+        if let Some(extra) = extra
+            && !units.iter().any(|u| u.unit_id == extra.unit_id)
+        {
+            units.push(extra.clone());
+        }
+        let mut out = std::collections::BTreeMap::new();
+        for unit in &units {
+            out.insert(unit.unit_id.clone(), count_shard(&unit.db_uri)?);
+        }
+        Ok(out)
+    }
+
     /// Return the durable promotion record for a unit, if it has been promoted.
     pub fn merge_manifest(&self, unit_id: &str) -> Result<Option<MergeManifest>> {
         self.conn.query_row(
@@ -1096,7 +1488,16 @@ impl Registry {
     ///    moves to `merged` in one transaction — the unit is no longer
     ///    returned by any active-state query
     ///    ([`Registry::units_in_state`]), while its manifest and
-    ///    archive remain the durable record.
+    ///    archive remain the durable record;
+    /// 3. the corpus watermark (#18630, design #9092 section 5.1)
+    ///    increments by one in that same transaction — this promotion
+    ///    lands new chunks in the served corpus, and the watermark is
+    ///    the serving path's monotonic record of that fact;
+    /// 4. a census row (#18768, design #9097 section 5) is written in
+    ///    that same transaction, measuring the served corpus the
+    ///    promotion leaves behind (per-shard sessions / messages /
+    ///    chunks plus totals), so a published corpus number always
+    ///    carries the time it was measured.
     ///
     /// The archive is written before the registry transition commits;
     /// if that commit fails the unit stays active and the promotion
@@ -1119,6 +1520,13 @@ impl Registry {
         assert_unit_embedding_model(&unit)?;
         let staged = build_merge_manifest(&unit, now)?;
         branch_staging_db_as_archive(&unit)?;
+        // E10 (#18768, design #9097 section 5): measure the corpus
+        // this promotion leaves behind — every already-merged unit
+        // plus this one — before the transaction opens, so the
+        // census row the transaction writes describes the corpus
+        // after the promotion, not before it.
+        let census_per_shard = self.measure_corpus_counts(Some(&unit))?;
+        let census_sums = census_totals(&census_per_shard);
         let tx = self.conn.unchecked_transaction().map_err(|e| {
             Error::backend(format!("registry: beginning promotion for {unit_id}: {e}"))
         })?;
@@ -1127,6 +1535,55 @@ impl Registry {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![staged.unit_id, staged.rows_in, staged.rows_promoted, staged.content_hash, staged.embedding_model, staged.promoted_at],
         ).map_err(|e| Error::backend(format!("registry: writing merge manifest for {unit_id}: {e}")))?;
+        // A4 (#18630, design #9092 section 5.1): the corpus
+        // watermark increments exactly once, in this same
+        // transaction, because this promotion lands the unit's
+        // chunks in the served corpus. `build_merge_manifest` has
+        // already refused an empty unit, so every promotion that
+        // reaches this point lands new chunks; a refused promotion
+        // never reaches the transaction and never increments.
+        tx.execute(
+            "INSERT INTO corpus_watermark (id, value) VALUES (1, 1) \
+             ON CONFLICT(id) DO UPDATE SET value = value + 1",
+            [],
+        )
+        .map_err(|e| {
+            Error::backend(format!(
+                "registry: incrementing corpus watermark for {unit_id}: {e}"
+            ))
+        })?;
+        // E10 (#18768, design #9097 section 5): the census row for
+        // this promotion, in the same transaction as the watermark
+        // bump above — a published corpus number is always a census
+        // row, so it always carries the time it was measured. The
+        // watermark value recorded is the post-increment value read
+        // back inside this transaction.
+        let new_watermark: i64 = tx
+            .query_row("SELECT value FROM corpus_watermark WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .map_err(|e| {
+                Error::backend(format!(
+                    "registry: reading incremented corpus watermark for {unit_id}: {e}"
+                ))
+            })?;
+        tx.execute(
+            "INSERT INTO corpus_census (corpus_watermark, measured_at, kind, sessions, messages, chunks, per_shard) \
+             VALUES (?1, ?2, 'promote', ?3, ?4, ?5, ?6)",
+            params![
+                new_watermark,
+                now,
+                census_sums.sessions,
+                census_sums.messages,
+                census_sums.chunks,
+                census_per_shard_json(&census_per_shard)
+            ],
+        )
+        .map_err(|e| {
+            Error::backend(format!(
+                "registry: writing census row for {unit_id}: {e}"
+            ))
+        })?;
         let changed = tx.execute(
             "UPDATE staging_units SET state = 'merged', updated_at = ?2 WHERE unit_id = ?1 AND state != 'merged'",
             params![unit_id, now],
@@ -1434,7 +1891,227 @@ fn ensure_registry(conn: &Connection) -> Result<()> {
         ))
         .map_err(|e| Error::backend(format!("registry: adding embedding_model column: {e}")))?;
     }
+    // A4 migration (#18630, design #9092 section 5.1): the corpus
+    // watermark counter. One row (id = 1) holding a monotonic
+    // integer; fresh databases and pre-A4 databases alike gain the
+    // table here, and the row itself is created by the first
+    // increment in `promote` — a registry that has never promoted
+    // reads 0 (see `corpus_watermark_value`).
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS corpus_watermark (
+           id INTEGER PRIMARY KEY CHECK (id = 1),
+           value INTEGER NOT NULL
+         )",
+    )
+    .map_err(|e| Error::backend(format!("registry: creating corpus_watermark table: {e}")))?;
+    // E10 migration (#18768, design #9097 section 5): the corpus
+    // census. One row per measurement of the served corpus — written
+    // by `promote` in the same transaction as the watermark bump
+    // (kind = 'promote'), or by a manual recount through
+    // `Registry::record_manual_census` (kind = 'manual'). A published
+    // corpus number is always one of these rows, so it always
+    // carries the time it was measured. `per_shard` is a JSON object
+    // mapping each merged unit (shard) id to its
+    // {sessions, messages, chunks} counts; the three INTEGER columns
+    // are the corpus totals.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS corpus_census (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           corpus_watermark INTEGER NOT NULL,
+           measured_at TEXT NOT NULL,
+           kind TEXT NOT NULL CHECK (kind IN ('promote', 'manual')),
+           sessions INTEGER NOT NULL,
+           messages INTEGER NOT NULL,
+           chunks INTEGER NOT NULL,
+           per_shard TEXT NOT NULL
+         )",
+    )
+    .map_err(|e| Error::backend(format!("registry: creating corpus_census table: {e}")))?;
     Ok(())
+}
+
+/// Open a staging registry database as a bare connection for
+/// read-side consumers (the serving path's watermark reads,
+/// #18630): applies the registry DDL/migrations so the counter
+/// table exists, exactly as [`Registry::open`] does, but hands
+/// back the connection the shard fan-out attaches.
+pub fn open_stage_registry(path: &Path) -> Result<Connection> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| Error::backend(format!("registry: creating {}: {e}", parent.display())))?;
+    }
+    let conn = open(path)?;
+    ensure_registry(&conn)?;
+    Ok(conn)
+}
+
+/// The corpus watermark recorded in a registry database (#18630,
+/// design #9092 section 5.1): a monotonic integer the promote gate
+/// increments exactly once per successful promotion (see
+/// [`Registry::promote`]). The serving path reads it through here
+/// at shard-set refresh and returns it as
+/// `versions.corpus_watermark`.
+///
+/// Tolerant by design: a database whose counter table or row does
+/// not exist yet (a registry written before A4, or one that has
+/// never promoted) reads 0 — no promotion has ever landed, so 0 is
+/// the true value, not a fallback.
+pub fn corpus_watermark_value(conn: &Connection) -> Result<i64> {
+    let has_table: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'corpus_watermark')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::backend(format!("registry: reading corpus watermark: {e}")))?;
+    if !has_table {
+        return Ok(0);
+    }
+    let value: Option<i64> = conn
+        .query_row("SELECT value FROM corpus_watermark WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(|e| Error::backend(format!("registry: reading corpus watermark: {e}")))?;
+    Ok(value.unwrap_or(0))
+}
+
+/// Count one shard (a merged unit's staging DB) for a census row
+/// (#18768): items of kind `session` and `message`, and every
+/// `chunks_raw` row. The staging DB is per-unit, so whole-database
+/// counts are that unit's counts.
+fn count_shard(db_uri: &str) -> Result<ShardCounts> {
+    let conn = open(Path::new(db_uri))?;
+    let count = |sql: &str| -> Result<i64> {
+        conn.query_row(sql, [], |r| r.get(0))
+            .map_err(|e| Error::backend(format!("census: counting {db_uri}: {e}")))
+    };
+    Ok(ShardCounts {
+        sessions: count("SELECT COUNT(*) FROM items WHERE kind = 'session'")?,
+        messages: count("SELECT COUNT(*) FROM items WHERE kind = 'message'")?,
+        chunks: count("SELECT COUNT(*) FROM chunks_raw")?,
+    })
+}
+
+/// Sum per-shard census counts into corpus totals (#18768).
+fn census_totals(per_shard: &std::collections::BTreeMap<String, ShardCounts>) -> ShardCounts {
+    per_shard
+        .values()
+        .fold(ShardCounts::default(), |acc, c| ShardCounts {
+            sessions: acc.sessions + c.sessions,
+            messages: acc.messages + c.messages,
+            chunks: acc.chunks + c.chunks,
+        })
+}
+
+/// Encode per-shard census counts as the JSON object the
+/// `corpus_census.per_shard` column stores (#18768).
+fn census_per_shard_json(per_shard: &std::collections::BTreeMap<String, ShardCounts>) -> String {
+    let map: serde_json::Map<String, serde_json::Value> = per_shard
+        .iter()
+        .map(|(unit, c)| {
+            (
+                unit.clone(),
+                serde_json::json!({
+                    "sessions": c.sessions,
+                    "messages": c.messages,
+                    "chunks": c.chunks,
+                }),
+            )
+        })
+        .collect();
+    serde_json::Value::Object(map).to_string()
+}
+
+fn row_to_census(row: &rusqlite::Row<'_>) -> rusqlite::Result<CensusRow> {
+    let kind_s: String = row.get(3)?;
+    let kind = CensusKind::parse(&kind_s).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            3,
+            rusqlite::types::Type::Text,
+            format!("unknown census kind {kind_s:?}").into(),
+        )
+    })?;
+    let per_shard_s: String = row.get(7)?;
+    let parsed: serde_json::Value = serde_json::from_str(&per_shard_s).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(
+            7,
+            rusqlite::types::Type::Text,
+            format!("unparseable census per_shard JSON: {e}").into(),
+        )
+    })?;
+    let mut per_shard = std::collections::BTreeMap::new();
+    if let Some(object) = parsed.as_object() {
+        for (unit, counts) in object {
+            let get = |key: &str| {
+                counts
+                    .get(key)
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0)
+            };
+            per_shard.insert(
+                unit.clone(),
+                ShardCounts {
+                    sessions: get("sessions"),
+                    messages: get("messages"),
+                    chunks: get("chunks"),
+                },
+            );
+        }
+    }
+    Ok(CensusRow {
+        id: row.get(0)?,
+        corpus_watermark: row.get(1)?,
+        measured_at: row.get(2)?,
+        kind,
+        sessions: row.get(4)?,
+        messages: row.get(5)?,
+        chunks: row.get(6)?,
+        per_shard,
+    })
+}
+
+/// Parse an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SS`, optional
+/// fractional seconds, `Z` or `+00:00` suffix) into epoch seconds.
+/// Returns `None` for anything else — census timestamps are written
+/// by this module's callers in that shape, and a shape this parser
+/// cannot read must fail the check loudly rather than compare as
+/// strings. Days-from-civil is Howard Hinnant's algorithm, the same
+/// one `classify.rs` uses.
+fn parse_iso8601_utc(s: &str) -> Option<i64> {
+    let s = s
+        .strip_suffix('Z')
+        .or_else(|| s.strip_suffix("+00:00"))
+        .unwrap_or(s);
+    let (date, time) = s.split_once('T')?;
+    let mut d = date.split('-');
+    let year: i64 = d.next()?.parse().ok()?;
+    let month: i64 = d.next()?.parse().ok()?;
+    let day: i64 = d.next()?.parse().ok()?;
+    if d.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (time, _fraction) = match time.split_once('.') {
+        Some((t, f)) if f.chars().all(|c| c.is_ascii_digit()) && !f.is_empty() => (t, f),
+        _ => (time, ""),
+    };
+    let mut t = time.split(':');
+    let hour: i64 = t.next()?.parse().ok()?;
+    let minute: i64 = t.next()?.parse().ok()?;
+    let second: i64 = t.next()?.parse().ok()?;
+    if t.next().is_some() || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
 pub(crate) fn open(path: &Path) -> Result<Connection> {
@@ -1522,6 +2199,292 @@ mod tests {
         )
         .expect("provision unit");
         db
+    }
+
+    /// Oracle: the #18630 acceptance criterion 1 (design #9092
+    /// section 5.1). The corpus watermark starts at 0; each
+    /// successful promotion increments it exactly once (two
+    /// promotions read 2, never 3); a refused promotion (here: a
+    /// non-mandated embedding model) and a refused re-promotion of
+    /// an already-merged unit increment nothing; the value is
+    /// durable — a registry reopened from the same file reads the
+    /// same watermark.
+    #[test]
+    fn promote_increments_the_corpus_watermark_exactly_once() {
+        let dir =
+            std::env::temp_dir().join(format!("atlas-stage-unit-{}-watermark", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg_path = dir.join("registry.db");
+        let reg = Registry::open(&reg_path).expect("registry");
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 0);
+
+        let stage_and_promote = |reg: &Registry, unit_id: &str, payload: &str| {
+            let db = provision_unit(&dir, reg, unit_id);
+            stamp_embedding_model(&db, EMBEDDING_MODEL_ID);
+            Connection::open(&db)
+                .expect("open staged unit")
+                .execute(
+                    "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES (?1, 'test', ?2, 'internal', 'now')",
+                    params![unit_id, payload],
+                )
+                .expect("stage test item");
+            reg.promote(unit_id, "2026-11-10T01:00:00Z")
+        };
+
+        stage_and_promote(&reg, "unit-one", "payload one").expect("first promote");
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 1);
+        stage_and_promote(&reg, "unit-two", "payload two").expect("second promote");
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 2);
+
+        // A refused promotion lands no chunks and increments nothing.
+        let db = provision_unit(&dir, &reg, "unit-refused");
+        stamp_embedding_model(&db, "some-other-model");
+        Connection::open(&db)
+            .expect("open staged unit")
+            .execute(
+                "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES ('unit-refused', 'test', 'payload', 'internal', 'now')",
+                [],
+            )
+            .expect("stage test item");
+        assert!(reg.promote("unit-refused", "2026-11-10T02:00:00Z").is_err());
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 2);
+
+        // Re-promoting a merged unit is refused and increments nothing.
+        assert!(reg.promote("unit-one", "2026-11-10T03:00:00Z").is_err());
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 2);
+
+        // Durable: a fresh Registry over the same file reads 2.
+        let reopened = Registry::open(&reg_path).expect("reopen registry");
+        assert_eq!(reopened.corpus_watermark().expect("watermark read"), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn stage_census_unit(dir: &Path, reg: &Registry, unit_id: &str, sessions: i64, messages: i64) {
+        let db = provision_unit(dir, reg, unit_id);
+        stamp_embedding_model(&db, EMBEDDING_MODEL_ID);
+        let conn = Connection::open(&db).expect("open staged unit");
+        let mut item_id = 0i64;
+        for (kind, n) in [("session", sessions), ("message", messages)] {
+            for i in 0..n {
+                conn.execute(
+                    "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES (?1, ?2, ?3, 'internal', 'now')",
+                    params![unit_id, kind, format!("{kind} {i}")],
+                )
+                .expect("stage census item");
+                item_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO chunks_raw (item_id, idx, text, content_hash, created_at) VALUES (?1, 0, 'chunk', 'hash', 'now')",
+                    params![item_id],
+                )
+                .expect("stage census chunk");
+            }
+        }
+        let _ = item_id;
+    }
+
+    /// Oracle: the #18768 acceptance criterion 1 (design #9097
+    /// section 5). Each promotion writes a census row in the same
+    /// transaction as the watermark bump: the row carries the
+    /// post-increment watermark, the promotion's timestamp, and the
+    /// per-shard sessions / messages / chunks of the corpus the
+    /// promotion leaves behind (the second row counts both shards).
+    /// A refused promotion writes no census row.
+    #[test]
+    fn promote_writes_a_census_row_with_the_watermark_bump() {
+        let dir =
+            std::env::temp_dir().join(format!("atlas-stage-unit-{}-census", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg = Registry::in_memory().expect("registry");
+
+        stage_census_unit(&dir, &reg, "unit-one", 1, 2);
+        reg.promote("unit-one", "2026-12-03T00:00:00Z")
+            .expect("first promote");
+        let rows = reg.census_rows().expect("census rows");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, CensusKind::Promote);
+        assert_eq!(rows[0].corpus_watermark, 1);
+        assert_eq!(rows[0].measured_at, "2026-12-03T00:00:00Z");
+        assert_eq!(
+            rows[0].totals(),
+            ShardCounts {
+                sessions: 1,
+                messages: 2,
+                chunks: 3
+            }
+        );
+        assert_eq!(
+            rows[0].per_shard["unit-one"],
+            ShardCounts {
+                sessions: 1,
+                messages: 2,
+                chunks: 3
+            }
+        );
+
+        stage_census_unit(&dir, &reg, "unit-two", 2, 0);
+        reg.promote("unit-two", "2026-12-03T01:00:00Z")
+            .expect("second promote");
+        let rows = reg.census_rows().expect("census rows");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].corpus_watermark, 2);
+        assert_eq!(
+            rows[1].totals(),
+            ShardCounts {
+                sessions: 3,
+                messages: 2,
+                chunks: 5
+            }
+        );
+        assert_eq!(rows[1].per_shard.len(), 2);
+
+        // A refused promotion (non-mandated model) writes no row.
+        let db = provision_unit(&dir, &reg, "unit-refused");
+        stamp_embedding_model(&db, "some-other-model");
+        Connection::open(&db)
+            .expect("open staged unit")
+            .execute(
+                "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES ('unit-refused', 'session', 'payload', 'internal', 'now')",
+                [],
+            )
+            .expect("stage test item");
+        assert!(reg.promote("unit-refused", "2026-12-03T02:00:00Z").is_err());
+        assert_eq!(reg.census_rows().expect("census rows").len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: the #18768 acceptance criterion 2, both legs. The
+    /// stale-census check fails with `runbook/census-stale` when a
+    /// leg's cursor advanced after the newest census row and that
+    /// row is older than 7 days; it also fails when a publish
+    /// repeats the previous publish's counts with no newer census
+    /// row. Inside 7 days, and for a publish backed by a newer
+    /// census, it passes.
+    #[test]
+    fn census_freshness_check_fails_on_stale_and_repeated_counts() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-unit-{}-census-stale",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg = Registry::in_memory().expect("registry");
+        stage_census_unit(&dir, &reg, "unit-one", 1, 1);
+        reg.promote("unit-one", "2026-12-01T00:00:00Z")
+            .expect("promote");
+        let advance = vec![LegAdvance {
+            leg: "queue".to_string(),
+            advanced_at: "2026-12-02T00:00:00Z".to_string(),
+        }];
+
+        // Cursor advanced after the census, but the row is < 7 days
+        // old: fresh.
+        reg.check_census_freshness("2026-12-07T00:00:00Z", &advance, None)
+            .expect("census under 7 days old is fresh");
+        // Same advance, row now older than 7 days: stale.
+        let err = reg
+            .check_census_freshness("2026-12-09T00:00:01Z", &advance, None)
+            .expect_err("census older than 7 days with a later advance is stale");
+        assert!(
+            err.to_string().contains(CENSUS_STALE_CODE),
+            "unexpected error: {err}"
+        );
+        // A cursor that advanced *before* the census never makes it
+        // stale, however old the row is.
+        let old_advance = vec![LegAdvance {
+            leg: "queue".to_string(),
+            advanced_at: "2026-11-30T00:00:00Z".to_string(),
+        }];
+        reg.check_census_freshness("2026-12-20T00:00:00Z", &old_advance, None)
+            .expect("advance before the census is covered by it");
+
+        // Repeated publish counts with no newer census: stale.
+        let totals = reg
+            .latest_census()
+            .expect("census read")
+            .expect("census row")
+            .totals();
+        let publish = RepeatedPublish {
+            previous: totals,
+            previous_published_at: "2026-12-02T00:00:00Z".to_string(),
+            current: totals,
+            published_at: "2026-12-03T00:00:00Z".to_string(),
+        };
+        let err = reg
+            .check_census_freshness("2026-12-03T00:00:00Z", &[], Some(&publish))
+            .expect_err("repeated counts with no newer census are stale");
+        assert!(
+            err.to_string().contains(CENSUS_STALE_CODE),
+            "unexpected error: {err}"
+        );
+        // Changed counts are not a repeat: the leg passes.
+        let changed = RepeatedPublish {
+            current: ShardCounts {
+                sessions: 9,
+                ..totals
+            },
+            ..publish.clone()
+        };
+        reg.check_census_freshness("2026-12-03T00:00:00Z", &[], Some(&changed))
+            .expect("changed counts are not a repeat");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: the #18768 acceptance criterion 3. A manual recount
+    /// writes a `kind = 'manual'` census row that clears the
+    /// stale-census check: a leg advance that made the promote-time
+    /// census stale no longer fails once the recount — measured
+    /// after that advance — is the newest row, and a repeated
+    /// publish backed by the recount passes too.
+    #[test]
+    fn manual_census_row_clears_the_stale_check() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-unit-{}-census-manual",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg = Registry::in_memory().expect("registry");
+        stage_census_unit(&dir, &reg, "unit-one", 1, 1);
+        reg.promote("unit-one", "2026-12-01T00:00:00Z")
+            .expect("promote");
+        let advance = vec![LegAdvance {
+            leg: "queue".to_string(),
+            advanced_at: "2026-12-02T00:00:00Z".to_string(),
+        }];
+        assert!(
+            reg.check_census_freshness("2026-12-09T00:00:01Z", &advance, None)
+                .is_err()
+        );
+
+        let manual = reg
+            .record_manual_census("2026-12-09T01:00:00Z")
+            .expect("manual census");
+        assert_eq!(manual.kind, CensusKind::Manual);
+        assert_eq!(manual.corpus_watermark, 1);
+        assert_eq!(
+            manual.totals(),
+            ShardCounts {
+                sessions: 1,
+                messages: 1,
+                chunks: 2
+            }
+        );
+        reg.check_census_freshness("2026-12-09T02:00:00Z", &advance, None)
+            .expect("manual census clears the stale leg advance");
+
+        // And a repeated publish whose previous publish predates
+        // the manual recount is backed by a newer census: it passes.
+        let publish = RepeatedPublish {
+            previous: manual.totals(),
+            previous_published_at: "2026-12-05T00:00:00Z".to_string(),
+            current: manual.totals(),
+            published_at: "2026-12-09T03:00:00Z".to_string(),
+        };
+        reg.check_census_freshness("2026-12-09T03:00:00Z", &[], Some(&publish))
+            .expect("manual census backs the repeated publish");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Oracle: the #7648 acceptance, both directions. A unit whose
@@ -1849,6 +2812,78 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Oracle (#21438): a staged sweep item carries one classification
+    /// record per chunk at the caller's tier, covering the item's text
+    /// end to end, so promotion does not fail it closed to
+    /// `secret-bearing`.
+    #[test]
+    fn sweep_stage_records_the_caller_tier_for_every_chunk() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-sweep-classified-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let conn = provisioned_conn(&dir);
+        // Over the whole-file ceiling, with a top-level `section_N:`
+        // line every ~1 KiB, so the item stages as many chunks.
+        let mut text = String::new();
+        let mut i = 0;
+        while text.len() <= WHOLE_FILE_MAX_BYTES + 4096 {
+            text.push_str(&format!("section_{i}:\n"));
+            for _ in 0..16 {
+                text.push_str(&format!("  {}\n", "x".repeat(60)));
+            }
+            i += 1;
+        }
+        for (tier, expected) in [
+            (Tier::Internal, Sensitivity::Internal),
+            (Tier::Public, Sensitivity::Public),
+        ] {
+            let address = format!("addr-{}", tier.name());
+            assert!(
+                stage_sweep_item(
+                    &conn,
+                    "unit-sweep",
+                    "reports",
+                    &address,
+                    &address,
+                    &text,
+                    tier,
+                    "2026-12-09T00:00:00Z",
+                )
+                .expect("stage sweep item")
+            );
+            let item_id: i64 = conn
+                .query_row("SELECT id FROM items WHERE source = ?1", [&address], |r| {
+                    r.get(0)
+                })
+                .expect("staged item");
+            let chunk_count: usize = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM chunks_raw WHERE item_id = ?1",
+                    [item_id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .expect("chunk count") as usize;
+            let records = chunk_classifications(&conn, item_id)
+                .expect("read classifications")
+                .expect("sweep items are classified");
+            assert!(chunk_count > 1, "fixture spans several chunks");
+            assert_eq!(records.len(), chunk_count);
+            assert_eq!(records[0].start, 0);
+            assert_eq!(records.last().unwrap().end, text.len());
+            for pair in records.windows(2) {
+                assert_eq!(pair[0].end, pair[1].start);
+            }
+            for record in &records {
+                assert_eq!(record.sensitivity, expected);
+                assert!(!record.uncertain);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Oracle: an injected chunk failure leaves all three tables
     /// empty; a subsequent write on the same connection succeeds.
     #[test]
@@ -1928,12 +2963,15 @@ mod tests {
         assert_eq!(item.chunk_count, 1);
         let meta: serde_json::Value =
             serde_json::from_str(item.meta.as_deref().expect("meta")).expect("meta json");
-        assert_eq!(meta["repo"], "developing-today/code");
-        assert_eq!(meta["path"], "infra/dns/dns_config.yaml");
-        assert_eq!(meta["commit_sha"], "abc1234");
-        assert_eq!(meta["kind"], "config");
-        assert_eq!(meta["language"], "yaml");
-        assert_eq!(meta["unit"], "whole-file");
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["fields"]["kind"], "config");
+        assert_eq!(meta["fields"]["source"], item.source.as_deref().unwrap());
+        assert_eq!(meta["extras"]["repo"], "developing-today/code");
+        assert_eq!(meta["extras"]["path"], "infra/dns/dns_config.yaml");
+        assert_eq!(meta["extras"]["commit_sha"], "abc1234");
+        assert_eq!(meta["extras"]["kind"], "config");
+        assert_eq!(meta["extras"]["language"], "yaml");
+        assert_eq!(meta["extras"]["unit"], "whole-file");
         // The single chunk is the whole text, hash-verified.
         let (chunk_text, chunk_hash): (String, String) = conn
             .query_row(
@@ -1979,7 +3017,8 @@ mod tests {
         assert_eq!(items[0].chunk_count, 200, "one chunk per top-level record");
         let meta: serde_json::Value =
             serde_json::from_str(items[0].meta.as_deref().expect("meta")).expect("meta json");
-        assert_eq!(meta["unit"], "declaration");
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["extras"]["unit"], "declaration");
         // Lossless partition oracle: chunks in idx order rejoin to
         // the exact artifact bytes, and each chunk opens at a
         // top-level record line.
@@ -2061,8 +3100,8 @@ mod tests {
         let deploy = "Deploy: roll out the new queue worker tonight.\n";
         let text = format!("{trip}{deploy}");
         let segments = [
-            ClassificationSegment::certain(0, trip.len(), Sensitivity::Personal),
-            ClassificationSegment::certain(trip.len(), text.len(), Sensitivity::Shareable),
+            ClassificationSegment::certain(0, trip.len(), Sensitivity::Internal),
+            ClassificationSegment::certain(trip.len(), text.len(), Sensitivity::Public),
         ];
         let item_id = stage_classified_artifact(
             &conn,
@@ -2082,8 +3121,8 @@ mod tests {
             .expect("read records")
             .expect("classified item carries records");
         assert_eq!(records.len(), 2);
-        assert_eq!(records[0].sensitivity, Sensitivity::Personal);
-        assert_eq!(records[1].sensitivity, Sensitivity::Shareable);
+        assert_eq!(records[0].sensitivity, Sensitivity::Internal);
+        assert_eq!(records[1].sensitivity, Sensitivity::Public);
         assert_eq!((records[0].start, records[0].end), (0, trip.len()));
         assert_eq!((records[1].start, records[1].end), (trip.len(), text.len()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2103,9 +3142,9 @@ mod tests {
         let secret_start = before.len();
         let secret_end = secret_start + secret.len();
         let segments = [
-            ClassificationSegment::certain(0, secret_start, Sensitivity::Shareable),
-            ClassificationSegment::certain(secret_start, secret_end, Sensitivity::SecretBearing),
-            ClassificationSegment::certain(secret_end, text.len(), Sensitivity::Shareable),
+            ClassificationSegment::certain(0, secret_start, Sensitivity::Public),
+            ClassificationSegment::certain(secret_start, secret_end, Sensitivity::Sensitive),
+            ClassificationSegment::certain(secret_end, text.len(), Sensitivity::Public),
         ];
         let item_id = stage_classified_artifact(
             &conn,
@@ -2128,7 +3167,7 @@ mod tests {
         let records = chunk_classifications(&conn, item_id)
             .expect("read records")
             .expect("classified item carries records");
-        assert_eq!(records[1].sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(records[1].sensitivity, Sensitivity::Sensitive);
         assert!(!records[1].uncertain);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2142,8 +3181,8 @@ mod tests {
         let conn = provisioned_conn(&dir);
         let code = "fn alpha() {}\nfn beta() {}\n";
         let segments = [
-            ClassificationSegment::certain(0, 14, Sensitivity::Shareable),
-            ClassificationSegment::certain(14, code.len(), Sensitivity::Personal),
+            ClassificationSegment::certain(0, 14, Sensitivity::Public),
+            ClassificationSegment::certain(14, code.len(), Sensitivity::Internal),
         ];
         let item_id = stage_classified_artifact(
             &conn,
@@ -2161,8 +3200,8 @@ mod tests {
         let logs = "2026-11-22T09:00:00Z INFO started\n2026-11-22T09:01:00Z ERROR boom\n";
         let first_len = "2026-11-22T09:00:00Z INFO started\n".len();
         let segments = [
-            ClassificationSegment::certain(0, first_len, Sensitivity::Shareable),
-            ClassificationSegment::certain(first_len, logs.len(), Sensitivity::LocalOnly),
+            ClassificationSegment::certain(0, first_len, Sensitivity::Public),
+            ClassificationSegment::certain(first_len, logs.len(), Sensitivity::Private),
         ];
         let item_id = stage_classified_artifact(
             &conn,
@@ -2179,7 +3218,7 @@ mod tests {
         let records = chunk_classifications(&conn, item_id)
             .expect("read records")
             .expect("classified item carries records");
-        assert_eq!(records[1].sensitivity, Sensitivity::LocalOnly);
+        assert_eq!(records[1].sensitivity, Sensitivity::Private);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2197,9 +3236,9 @@ mod tests {
         let conn = provisioned_conn(&dir);
         let text = "aaaaBBBBcccc";
         let segments = [
-            ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-            ClassificationSegment::certain(4, 8, Sensitivity::Personal),
-            ClassificationSegment::certain(8, 12, Sensitivity::Shareable),
+            ClassificationSegment::certain(0, 4, Sensitivity::Public),
+            ClassificationSegment::certain(4, 8, Sensitivity::Internal),
+            ClassificationSegment::certain(8, 12, Sensitivity::Public),
         ];
         let first = stage_classified_artifact(
             &conn,
@@ -2244,9 +3283,9 @@ mod tests {
         // Revise the middle boundary: only the overlapped chunk
         // changes; neighbours keep exact bytes and hashes.
         let revised = [
-            ClassificationSegment::certain(0, 4, Sensitivity::Shareable),
-            ClassificationSegment::certain(4, 8, Sensitivity::LocalOnly),
-            ClassificationSegment::certain(8, 12, Sensitivity::Shareable),
+            ClassificationSegment::certain(0, 4, Sensitivity::Public),
+            ClassificationSegment::certain(4, 8, Sensitivity::Private),
+            ClassificationSegment::certain(8, 12, Sensitivity::Public),
         ];
         let third = stage_classified_artifact(
             &conn,
@@ -2265,7 +3304,7 @@ mod tests {
         let third_records = chunk_classifications(&conn, third)
             .expect("records")
             .expect("records present");
-        assert_eq!(third_records[1].sensitivity, Sensitivity::LocalOnly);
+        assert_eq!(third_records[1].sensitivity, Sensitivity::Private);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

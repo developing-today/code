@@ -54,7 +54,11 @@ pkgs/lab-ops-hub) crawler image recipe is what the probe runs.
 
 ## Tests
 
+The Python suite imports the production crawler validator from
+`pkgs/lab-ops-hub`; install its pinned runtime dependency before running:
+
 ```
+python3 -m pip install -r ../lab-ops-hub/container/requirements.txt
 npm test   # python3 -m unittest discover -s test -p "test_*.py"
 ```
 

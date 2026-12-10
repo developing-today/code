@@ -133,7 +133,28 @@ Schema readers must expose version and compatibility status, preserve unknowns, 
 5. **Compatibility and reclassification:** add version adapters, affected-section selection, bounded section-by-section model review, provenance manifests, retry/failure states, and no-restamp tests for unchanged sections.
 6. **Conformance and safety:** property/model tests for exact-byte IDs, parse/serialize preservation, unknown fields/enums, enum fallback, lossless-only coercion, previous-version reads, multi-subject/multi-predicate links, signature companions, and batch/migration completeness. Use a reference parser/projection and byte-hash vectors as explicit oracles.
 
-These are design slices, not new queue issues. #9095 owns the design record; #9060 §12, #9073, and #9074 consume the contract in their existing scopes. No schema implementation is included here.
+These were enumerated as design slices, not filed queue issues, in the original record. #9095 owns the design record and breaking-change parking lot; #9060 §12, #9073, and #9074 consume the contract in their existing scopes. No schema implementation is included here.
+
+### 7.1 Filing amendment (2026-12-04, #9091)
+
+The original enumeration is not a prohibition on filing the remaining Atlas work. #9091 requires granular implementation issues under each workstream; keeping an unimplemented reader only in this parking-lot issue does not satisfy that requirement. The mill therefore files only the independently verified, still-unowned Atlas reader/conformance and producer-adoption gaps, with acceptance criteria and named oracles. Existing PM and VFS implementations remain in their existing issues; they are not refiled. The issue-to-slice mapping and duplicate-search evidence are recorded in the [mill's Metadata gap audit](../2026-11-13T00-20-00Z_design_atlas_v1_program/metadata-gap-audit.md).
+
+Filed Metadata follow-through (2026-12-04), all native children of #9095:
+
+| Slice                                                      | Issue / pilot task | Hard prerequisites |
+| ---------------------------------------------------------- | ------------------ | ------------------ |
+| C-META-01: field registry and historical byte boundary     | #19497 / 27335     | none               |
+| C-META-04: exact-byte identity helper                      | #19502 / 27336     | #19497             |
+| C-META-02: bounded corpus-envelope reader                  | #19503 / 27338     | #19497, #19502     |
+| C-META-03: executable projection fixtures and drift guard  | #19505 / 27339     | #19503, #19502     |
+| C-META-05: shared writer and eight writer-path adapters    | #19506 / 27340     | #19497, #19503     |
+| C-META-06: residual PM projection fixtures/coercion parity | #19510 / 27342     | none               |
+
+The [ticket specs](../2026-11-13T00-20-00Z_design_atlas_v1_program/metadata-implementation-issues.md) and [filing receipts](../2026-11-13T00-20-00Z_design_atlas_v1_program/metadata-issue-receipts.json) carry acceptance, owned paths and named oracles. Queue hard-edge verification is tracked separately from native GitHub edges; a queued task with `blocked_deps:null` is not safely dependency-gated. Producer adoption must preserve change detection across legacy/envelope shapes for all four mutable adapters, including repo_docs; no representation-only rewrite or chunk delete/reinsert of unchanged rows.
+
+Slice 5 is folded into existing owners, not refiled: #12405 / `classify::review_schema_change` already select changed sections, skip unchanged sections and record review provenance. #19503 owns permanent published-version reads. The first actual v2 candidate on #9095 must include its adapter and any demonstrably missing dependency/provenance input contract; this routing amendment does not invent a v2 event or duplicate a planner. C06 only completes the unasserted PM projection/parity tail; it does not reopen the landed store/stamp implementation.
+
+This is a work-routing amendment, not a schema revision: the envelope, exact-byte identity, optionality, extras/coercion rules, enum policies and evolution doctrine above are unchanged. Implementation completeness is separate from completion of #9091's design-and-ticketing deliverable.
 
 ## Sources and change record
 

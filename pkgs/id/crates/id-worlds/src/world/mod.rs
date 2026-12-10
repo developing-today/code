@@ -43,6 +43,7 @@ mod http_fetch;
 mod journal;
 mod metrics;
 pub mod native_handoff;
+pub mod overload;
 mod provider_broker;
 mod replica;
 mod replication;
@@ -57,6 +58,14 @@ mod util;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod admission_lock_tests;
+#[cfg(test)]
+mod governance_grant_tests;
+
+#[cfg(test)]
+mod membership_tests;
+
 pub(crate) use actor::{
     AUDIT_TRACE_TARGET, AuditRecord, WorldActor, WorldCommand, emit_audit_record,
     next_audit_correlation_id,
@@ -69,8 +78,8 @@ pub use audit::{GrantsState, WorldAuditLog, export_otlp_json, replay_grants};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use coordinator::{
     ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner, ExportReceipt,
-    HandoffCompletion, HandoffStage, ImportReceipt, ObserveOutcome, ReconcileOutcome,
-    STUCK_THRESHOLD_MS, TransitStage,
+    HandoffCompletion, HandoffStage, ImportReceipt, ObserveOutcome, OwnerAssignment,
+    ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
 };
 pub(crate) use core::AdminHistoryByteLedger;
 pub use core::WorldCore;
@@ -84,30 +93,38 @@ pub use hotness::{FiredSignal, HotnessBand, HotnessReport, HotnessSignal};
 /// handle/hub portal surface names the same types the kernel checks.
 pub use id_caps::portal::{PortalGrantState, PortalGrants, PortalRefusal};
 pub use journal::{
-    CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB,
+    CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS,
+    JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB, JOURNAL_VERSION_CHAT_REFUSAL,
     JOURNAL_VERSION_CHECKPOINT_PARTS, JOURNAL_VERSION_EXECUTION_PROFILE,
-    JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV, JOURNAL_VERSION_LEASE_POSITION,
+    JOURNAL_VERSION_GOVERNANCE_GRANTS, JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
+    JOURNAL_VERSION_HTTP_FETCH_SOURCES, JOURNAL_VERSION_INSTALL_POLICY, JOURNAL_VERSION_JOIN_TIMES,
+    JOURNAL_VERSION_KV, JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MEMBERSHIP,
     JOURNAL_VERSION_MIRROR_RECEIPT, JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE,
-    JOURNAL_VERSION_PORTALS,
-    JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
-    JOURNAL_VERSION_REGION_HANDOFF, JOURNAL_VERSION_SCHEDULE_RECURRENCE,
+    JOURNAL_VERSION_PORTALS, JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
+    JOURNAL_VERSION_PROGRAM_UPGRADE, JOURNAL_VERSION_REGION_HANDOFF,
+    JOURNAL_VERSION_SAFETY_RECORDS, JOURNAL_VERSION_SCHEDULE_RECURRENCE,
     JOURNAL_VERSION_SIGNED_PLAY, JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET,
     JOURNAL_VERSION_WRITE_LEASE, JournalAckMode, JournalAdminHistory, JournalEntry,
     JournalSignedMove, JournalSnapshot, JournalSnapshotSource, MAX_JOURNAL_VERSION, TrustBasis,
     TrustDecision, WorldJournal, journal_version_required_by,
+};
+pub use metrics::{
+    HistogramSnapshot, HostCapacitySnapshot, MetricsSnapshot, OutboundSnapshot, RegionWrites,
+    SendTicket, SessionQueueMetrics, WorldMetrics, WriteLocalitySnapshot,
 };
 pub use native_handoff::{
     HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
     NativeTransportError, bind_native_endpoint, initiate_native_handoff, native_socket_path,
     serve_native_peer,
 };
-pub use metrics::{
-    HistogramSnapshot, MetricsSnapshot, RegionWrites, WorldMetrics, WriteLocalitySnapshot,
+pub use overload::{
+    OVERLOAD_POLICY_VERSION, OverloadActions, OverloadController, OverloadLevel, OverloadReport,
+    OverloadSignal,
 };
 pub(crate) use provider_broker::{BeginRequest, ProviderBroker};
 pub use replica::{
-    ReplicaCursor, ReplicaRestore, parse_replica_journal, restore_replica_entries,
-    restore_replica_entries_with_runtime, restore_replica_journal,
+    ReplicaCursor, ReplicaFreshness, ReplicaRestore, parse_replica_journal,
+    restore_replica_entries, restore_replica_entries_with_runtime, restore_replica_journal,
     restore_replica_journal_with_runtime, serve_replica,
 };
 pub use replication::{
@@ -144,7 +161,13 @@ impl SessionId {
 }
 
 /// A chat participant may send at most this many lines during the rolling window.
+///
+/// The runtime reads the cap from `id_caps::abuse_terms::AbuseTerms`
+/// (#18853); these names stay for the tests that exercise it, and a
+/// test pins them to the terms' defaults.
+#[cfg(test)]
 pub(crate) const CHAT_RATE_BURST: u8 = 50;
+#[cfg(test)]
 pub(crate) const CHAT_RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 /// Maximum host-authorized event history kept for fixture export.
 pub(crate) const MAX_ADMIN_HISTORY_EVENTS: usize = 4096;
@@ -354,6 +377,9 @@ pub enum WorldEventKind {
         module_hash: String,
         /// Seed passed to the program's `init`; with the module and the
         /// inputs after this event it reproduces the program state exactly.
+        /// After an upgrade that carried state (#8546), replay starts from
+        /// the carried snapshot instead of `init(seed)`, then applies the
+        /// inputs after this event.
         /// Journal/admin only: join projections redact it to zero (#240).
         #[serde(default)]
         seed: u64,
@@ -444,6 +470,19 @@ pub struct BundleProvenance {
     pub licence: Option<String>,
     /// The verified bundle signature, lower-case hex.
     pub bundle_signature: String,
+    /// Exact signed manifest bytes needed by a client-side release verifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_manifest: Option<String>,
+    /// Browser-verifiable signature over the manifest and SHA-256 of the
+    /// installed module bytes. Absent on legacy bundles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_proof_signature: Option<String>,
+    /// Signature that proves the installed module bytes came from the author.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module_signature: Option<String>,
+    /// The server trust-list decision that admitted this installed bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher_trust: Option<TrustDecision>,
     /// How this install follows later versions.
     #[serde(default)]
     pub policy: InstallPolicy,
@@ -561,6 +600,72 @@ pub enum Authority {
     Admin,
     /// A signed request made with this public key, as lower-case hex.
     Signed(String),
+}
+
+impl Authority {
+    /// The governance actions the process admin token carries: every
+    /// recognized action except `SUCCEED`. The governance design record
+    /// (`pkgs/id/book/design/governance-capabilities.md`, #18842) says
+    /// succession is granted explicitly or not at all, so an operator
+    /// token does not carry it implicitly.
+    pub const OPERATOR_GOVERNANCE: id_caps::governance::GovernanceScopes =
+        id_caps::governance::GovernanceScopes::MODERATION
+            .union(id_caps::governance::GovernanceScopes::ADMIT)
+            .union(id_caps::governance::GovernanceScopes::EXPEL)
+            .union(id_caps::governance::GovernanceScopes::DELEGATE);
+
+    /// The governance actions this authority may take in a world with
+    /// this directory (#18842). The admin token carries
+    /// [`Self::OPERATOR_GOVERNANCE`]. A signed key carries the
+    /// transitional moderator preset
+    /// ([`GovernanceScopes::MODERATION`](id_caps::governance::GovernanceScopes::MODERATION))
+    /// when the directory marks its account a moderator, and nothing
+    /// otherwise.
+    #[must_use]
+    pub fn governance_scopes(
+        &self,
+        directory: &crate::directory::Directory,
+    ) -> id_caps::governance::GovernanceScopes {
+        match self {
+            Self::Admin => Self::OPERATOR_GOVERNANCE,
+            Self::Signed(key) => {
+                if directory
+                    .account_for_key(key)
+                    .is_some_and(|account| directory.is_moderator(&account))
+                {
+                    id_caps::governance::GovernanceScopes::MODERATION
+                } else {
+                    id_caps::governance::GovernanceScopes::EMPTY
+                }
+            }
+        }
+    }
+
+    /// The world powers this authority holds (#21488, design §5). The
+    /// process admin holds every power. A directory moderator holds what
+    /// the `MODERATOR` preset implies (`REVOKE`, `BOOT`, `MUTE`); powers
+    /// granted through role definitions are not wired to worlds yet, so
+    /// any other signer holds none.
+    #[must_use]
+    pub fn world_powers(
+        &self,
+        directory: &crate::directory::Directory,
+    ) -> id_caps::world_powers::WorldPowers {
+        use id_caps::world_powers::WorldPowers;
+        match self {
+            Self::Admin => WorldPowers::all_recognized(),
+            Self::Signed(key) => {
+                if directory
+                    .account_for_key(key)
+                    .is_some_and(|account| directory.is_moderator(&account))
+                {
+                    WorldPowers::implied_by(WorldScopes::MODERATOR)
+                } else {
+                    WorldPowers::EMPTY
+                }
+            }
+        }
+    }
 }
 
 /// Which side of a region-seam handoff a [`HandoffTransferState`] records
@@ -1933,6 +2038,16 @@ pub trait WorldProgram: Send + 'static {
         Ok(())
     }
 
+    /// Project the view supplied to one user's mapped function for the
+    /// next world tick. The actor asks for this only when its optional
+    /// function-tick driver has a bound (user, binding); worlds without
+    /// a function mapping receive the empty view by default. Implementors
+    /// must return only data visible to `user` and must not mutate state.
+    #[cfg(feature = "sandbox-exec")]
+    fn function_view(&mut self, _user: &str, _binding: &str) -> Vec<u8> {
+        Vec::new()
+    }
+
     /// Purely validate and prepare one side of an application-owned entity
     /// transfer. Implementations return the complete entity snapshot and a
     /// deterministic removal event for [`EntityTransferRequest::Export`], or
@@ -1981,6 +2096,14 @@ pub trait WorldProgram: Send + 'static {
         Ok(None)
     }
 
+    /// Replace this program's state with `snapshot`, text another program's
+    /// [`Self::snapshot`] produced, so an upgraded program carries on from the
+    /// state its predecessor left (#8546). A program that cannot start from a
+    /// carried state refuses, and the upgrade is refused with it.
+    fn restore_state(&mut self, _snapshot: &str) -> Result<()> {
+        bail!("program cannot start from a carried state")
+    }
+
     /// What the program wants from the server right now (see
     /// [`crate::world_caps`]), or `None` if it makes no use of capabilities.
     /// Must be a pure function of state: the host re-reads it after every
@@ -2015,6 +2138,10 @@ pub struct WorldSnapshot {
     pub events: Vec<WorldEvent>,
     /// Public participant list.
     pub participants: Vec<Participant>,
+    /// Present only when a read-only replica served this snapshot: the
+    /// replica's staleness contract (#20628). Omitted for a writer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replica: Option<ReplicaFreshness>,
 }
 
 /// One actor-consistent snapshot for an admin-authorized fixture export.
@@ -2077,6 +2204,41 @@ pub struct CapabilityBounds {
     /// Committed chat and input actions the capability may take. Enforced by
     /// the host alone, from its own journal.
     pub uses: Option<u32>,
+}
+
+/// One of the world's admission locks (#21488), as a holder of the
+/// `SEE_LOCKS` power reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldLockInfo {
+    /// The verb the lock narrows.
+    pub verb: id_caps::admission_lock::Verb,
+    /// The lock expression.
+    pub lock: id_caps::admission_lock::LockExpr,
+    /// The lock's version: 1 at create, one more per edit.
+    pub version: u64,
+}
+
+/// What a world's admission lock would decide for one account (#21488
+/// slice 4b), as a holder of the `SEE_LOCKS` power dry-runs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockTest {
+    /// Whether the verb has a lock at all; a verb with none admits.
+    pub locked: bool,
+    /// Whether the lock admits the account.
+    pub admitted: bool,
+    /// The atom that decided the outcome, when the lock names one.
+    pub deciding: Option<id_caps::admission_lock::LockExpr>,
+}
+
+/// An account the world has expelled (#18842, the governance action
+/// **expel**): who expelled it and when, kept so a checkpoint re-emits the
+/// same [`JournalEntry::Expelled`] the world journaled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Expulsion {
+    /// The signing key that expelled the account; `None` for the admin.
+    pub(crate) by: Option<String>,
+    /// World-clock milliseconds of the expulsion, when recorded.
+    pub(crate) at_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug)]

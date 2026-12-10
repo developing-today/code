@@ -2,51 +2,56 @@
 
 Source: primary sources are [pkgs/id/src/lib.rs](https://github.com/developing-today/code/blob/main/pkgs/id/src/lib.rs), [pkgs/id/Cargo.toml](https://github.com/developing-today/code/blob/main/pkgs/id/Cargo.toml), and [pkgs/id/src/main.rs](https://github.com/developing-today/code/blob/main/pkgs/id/src/main.rs). This chapter is complete without following those links; they record provenance only.
 
-The root package `id` (version 0.1.0, edition 2024, rust-version 1.96) is the facade for the workspace described in [The crates](crates.md). It is not a thin re-export shim. `pkgs/id/src/` owns 35 modules of first-party code, and `src/lib.rs` re-exports about 90 modules from ten sub-crates at `id::` paths, plus a curated set of individual types, functions, and constants. A Rust consumer depends on this one package and writes `id::` paths for the whole split family: files, tags, events, sync, directory, worlds, the command layer, and — under the `web` feature — the web server.
+The root package `id` (version 0.1.0, edition 2024, rust-version 1.96) is the facade for the workspace described in [The crates](crates.md). It is not a thin re-export shim. `pkgs/id/src/` owns 40 modules of first-party code, and `src/lib.rs` re-exports about 90 modules from ten sub-crates at `id::` paths, plus a curated set of individual types, functions, and constants. A Rust consumer depends on this one package and writes `id::` paths for the whole split family: files, tags, events, sync, directory, worlds, the command layer, and — under the `web` feature — the web server.
 
 One scope note belongs at the front. The crate's self-description once lagged the split: the root `Cargo.toml` description and the `src/lib.rs` title both read "A peer-to-peer file sharing CLI built with Iroh" while the compiled surface also includes a sandboxed world runtime, a home-server directory, group encryption, and a currency registry (disagreement LIB-13), and the `src/lib.rs` doc header presented the pre-split single-crate architecture (disagreement LIB-3). Both are resolved in the source: the description now reads "Peer-to-peer platform and Rust facade built with Iroh", the title is "ID — peer-to-peer platform and Rust facade", and the header's Facade modules section names the workspace crates the facade re-exports and states that the `cli`, `commands` and `repl` paths are provided by `id-cli`. This chapter documents the code as it stands. The header does carry one load-bearing piece of current documentation: the family-wide signing contract ("sign only what receipt would accept", design #6487, audit #6488) with its four decidability classes — (a) intrinsic, (b) signer-relative, (c) seam-extended, (d) receiver-state.
 
-## The facade's own 35 modules
+## The facade's own 40 modules
 
 These are `pub mod` declarations with code in `pkgs/id/src/`. Feature gates are noted; unmarked modules are unconditional.
 
-| Module               | Gate    | Content                                                                                                                     |
-| -------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `artifact`           | `world` | Shim over the split artifact owners                                                                                         |
-| `backup`             | —       | Backup and restore                                                                                                          |
-| `bench_ack_mode`     | —       | Benchmark-only journal ack mode selector (#557); the production default stays `JournalAckMode::Sync`                        |
-| `blob_gate`          | —       | Blob gate at its historical path, over `id-store` / `id-groups` / `id-worlds` owners                                        |
-| `boards`             | `world` | Game posts; runs guest packages through `id::sandbox`                                                                       |
-| `conversion`         | —       | Format conversion                                                                                                           |
-| `currency`           | —       | Currency surface; composes `id-currency-registry`                                                                           |
-| `currency_poc`       | —       | TigerBeetle proof-of-concept harness for #2289                                                                              |
-| `device_bridge`      | —       | Device bridge                                                                                                               |
-| `didit`              | —       | The did-it counted view                                                                                                     |
-| `encryption`         | `world` | Encryption at its historical path                                                                                           |
-| `envelope_net`       | `world` | Envelope networking, over `id-sync` owners                                                                                  |
-| `envelope_outbox`    | `world` | Envelope outbox, over `id-sync` owners                                                                                      |
-| `fileops`            | —       | File operations at their historical path, over `id-sync`                                                                    |
-| `foreign_libsql`     | —       | Foreign libSQL access                                                                                                       |
-| `grant_service`      | —       | Grant service                                                                                                               |
-| `grants`             | —       | Grants                                                                                                                      |
-| `groups`             | —       | Group facade: `src/groups/mod.rs` re-exports from `id_events::groups`, `id_groups::groups`, and `id_worlds::groups::worlds` |
-| `hosted_binding`     | —       | Hosted-edition binding ceremony                                                                                             |
-| `hosted_export`      | —       | Hosted export                                                                                                               |
-| `hosted_freeze`      | —       | Source freeze acknowledgement gate: the #3404 write fence — no export without the source's freeze acknowledgement           |
-| `hosted_ingest`      | —       | Hosted ingest                                                                                                               |
-| `hosted_migration`   | —       | Fenced jurisdiction migration control plane: the pure phase state machine behind the #3404 runbook                          |
-| `hosted_transfer`    | —       | Verified resumable user-store transfer and safe source cleanup over the migration control plane (#3402)                     |
-| `hosted_world_partition` | —   | Partition-scoped world routing guard: `(jurisdiction, name)` lookup with no cross-partition existence oracle (#3898)       |
-| `pull_policy`        | —       | Pull policy at its historical path, over `id-events`                                                                        |
-| `references`         | —       | References                                                                                                                  |
-| `serve_proxy`        | —       | Serve proxy                                                                                                                 |
-| `serve_proxy_keepalive` | —    | Serve-proxy keepalive and idle timeouts: pure timing state machines over an injected clock (#14918)                         |
-| `serve_proxy_leg`    | —       | Serve-proxy transport leg establishment (#14918)                                                                            |
-| `serve_proxy_mux`    | —       | Serve-proxy mux: per-leg credit accounting over the codec's `CreditWindow` primitive (#8970, #14918)                        |
-| `serve_proxy_route`  | —       | Live per-leg routing joining mux credit accounting to frame scheduling                                                      |
-| `serve_proxy_scheduler` | —    | Priority and round-robin scheduling for serve-proxy DATA frames (#14918)                                                    |
-| `store_traits`       | —       | Store traits at their historical path, over `id-store`                                                                      |
-| `structured_logging` | —       | Structured logging configuration                                                                                            |
+| Module                   | Gate    | Content                                                                                                                                                                                                                    |
+| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `artifact`               | `world` | Shim over the split artifact owners                                                                                                                                                                                        |
+| `backup`                 | —       | Backup and restore                                                                                                                                                                                                         |
+| `bench_ack_mode`         | —       | Benchmark-only journal ack mode selector (#557); the production default stays `JournalAckMode::Sync`                                                                                                                       |
+| `bench_only_filter`      | —       | Benchmark-only `--only` selector validation for `world_bench` (#20444): an unknown name is rejected with exit 2 and the list of valid names; nothing outside the bench calls it |
+| `blob_gate`              | —       | Blob gate at its historical path, over `id-store` / `id-groups` / `id-worlds` owners                                                                                                                                       |
+| `boards`                 | `world` | Game posts; runs guest packages through `id::sandbox`                                                                                                                                                                      |
+| `composition`            | —       | Feature-composition catalogue parsing, canonical CBOR + BLAKE3 identity computation, and `--version` stamping (#14056) |
+| `conversion`             | —       | Format conversion                                                                                                                                                                                                          |
+| `currency`               | —       | Currency surface; composes `id-currency-registry`                                                                                                                                                                          |
+| `currency_poc`           | —       | TigerBeetle proof-of-concept harness for #2289                                                                                                                                                                             |
+| `device_bridge`          | —       | Device bridge                                                                                                                                                                                                              |
+| `didit`                  | —       | The did-it counted view                                                                                                                                                                                                    |
+| `encryption`             | `world` | Encryption at its historical path                                                                                                                                                                                          |
+| `envelope_net`           | `world` | Envelope networking, over `id-sync` owners                                                                                                                                                                                 |
+| `envelope_outbox`        | `world` | Envelope outbox, over `id-sync` owners                                                                                                                                                                                     |
+| `fileops`                | —       | File operations at their historical path, over `id-sync`                                                                                                                                                                   |
+| `foreign_libsql`         | —       | Foreign libSQL access                                                                                                                                                                                                      |
+| `grant_service`          | —       | Grant service                                                                                                                                                                                                              |
+| `grants`                 | —       | Grants                                                                                                                                                                                                                     |
+| `groups`                 | —       | Group facade: `src/groups/mod.rs` re-exports from `id_events::groups`, `id_groups::groups`, and `id_worlds::groups::worlds`                                                                                                |
+| `hosted_binding`         | —       | Hosted-edition binding ceremony                                                                                                                                                                                            |
+| `hosted_export`          | —       | Hosted export                                                                                                                                                                                                              |
+| `hosted_freeze`          | —       | Source freeze acknowledgement gate: the #3404 write fence — no export without the source's freeze acknowledgement                                                                                                          |
+| `hosted_ingest`          | —       | Hosted ingest                                                                                                                                                                                                              |
+| `hosted_migration`       | —       | Fenced jurisdiction migration control plane: the pure phase state machine behind the #3404 runbook                                                                                                                         |
+| `hosted_transfer`        | —       | Verified resumable user-store transfer and safe source cleanup over the migration control plane (#3402)                                                                                                                    |
+| `hosted_world_partition` | —       | Partition-scoped world routing guard: `(jurisdiction, name)` lookup with no cross-partition existence oracle (#3898)                                                                                                       |
+| `pull_policy`            | —       | Pull policy at its historical path, over `id-events`                                                                                                                                                                       |
+| `references`             | —       | References                                                                                                                                                                                                                 |
+| `serve_proxy`            | —       | Serve proxy                                                                                                                                                                                                                |
+| `serve_proxy_broker`     | —       | Runtime frame handling for an authenticated serve-proxy broker leg: the connection acceptor supplies the leg's identity (a RESUME frame never supplies or overrides it), and restored streams replay through the same credit accounting and scheduling path as new DATA |
+| `serve_proxy_keepalive`  | —       | Serve-proxy keepalive and idle timeouts: pure timing state machines over an injected clock (#14918)                                                                                                                        |
+| `serve_proxy_leg`        | —       | Serve-proxy transport leg establishment (#14918)                                                                                                                                                                           |
+| `serve_proxy_mux`        | —       | Serve-proxy mux: per-leg credit accounting over the codec's `CreditWindow` primitive (#8970, #14918)                                                                                                                       |
+| `serve_proxy_route`      | —       | Live per-leg routing joining mux credit accounting to frame scheduling                                                                                                                                                     |
+| `serve_proxy_resume`     | —       | Serve-proxy DATA replay state: opaque frames retained per stream until the peer reports its highest contiguous delivered sequence, bounded by the per-stream and per-connection credit windows (#14918, decision #5792 §5) |
+| `serve_proxy_scheduler`  | —       | Priority and round-robin scheduling for serve-proxy DATA frames (#14918)                                                                                                                                                   |
+| `serve_proxy_session`    | —       | Serve-proxy session tokens and signed RESUME validation: an all-or-nothing check binding the token, the leg's authenticated identity and an Ed25519 signature over the delivered-up-to vector (#14918, decision #5792 §5)  |
+| `store_traits`           | —       | Store traits at their historical path, over `id-store`                                                                                                                                                                     |
+| `structured_logging`     | —       | Structured logging configuration                                                                                                                                                                                           |
 
 The binary entry point `src/main.rs` also stays in this package and consumes the library through `id::` paths exactly like an external consumer.
 
@@ -123,14 +128,13 @@ The same file calls `id::cli::normalize_args(std::env::args_os())` at line 202, 
 
 The documented quick-start in the `src/lib.rs` header is the embedding form for the store: `open_store(false).await?`, then `store.as_store().blobs().add_bytes(…)` and `store.as_store().tags().set(…)`. All three entry points — `open_store`, `StoreType`, and `load_or_create_keypair` — reach the consumer through the facade's re-exports from `id_store::store`.
 
-A world example comes from the facade's own game-post path. `pkgs/id/src/boards.rs:1592-1594` compiles and runs a guest package through the facade's `id::sandbox` re-export of `id_worlds::sandbox`:
+A world example comes from the facade's own game-post path. `pkgs/id/src/boards.rs:1597-1600` compiles and runs a guest package through the facade's `id::sandbox` re-export of `id_worlds::sandbox`:
 
 ```rust
-let sandbox = crate::sandbox::Sandbox::compile(package_bytes,
-    crate::sandbox::SandboxLimits::default())?;
-let mut instance = sandbox.instantiate(0)?;
-let genesis_bytes = instance.snapshot()?;
-instance.restore(&genesis_bytes)?;
+let sandbox = crate::sandbox::Sandbox::compile(
+    package_bytes,
+    crate::sandbox::SandboxLimits::default(),
+)?;
 ```
 
-The integration test `pkgs/id/tests/first_app_poc.rs:33-45` composes three crates through facade paths in one import block — `id::{chain::{sign, ChainExt, Event}, documents::{DocumentRef, DOCUMENT_KIND}, event_store::{EventStore, Ingest}, idset::…, tag_claims::{TagOp, SET_KIND}, waiting::…}` — and builds the counted did-it view from `id-events` and `id-store` parts with no new protocol code. In total, `use id::` occurs 165 times under `pkgs/id/tests/`, which is the strongest evidence that the re-export list above is the real public API.
+The integration test `pkgs/id/tests/first_app_poc.rs:33-45` composes three crates through facade paths in one import block — `id::{chain::{sign, ChainExt, Event}, documents::{DocumentRef, DOCUMENT_KIND}, event_store::{EventStore, Ingest}, idset::…, tag_claims::{TagOp, SET_KIND}, waiting::…}` — and builds the counted did-it view from `id-events` and `id-store` parts with no new protocol code. In total, `use id::` occurs 1608 times under `pkgs/id/tests/`, which is the strongest evidence that the re-export list above is the real public API.

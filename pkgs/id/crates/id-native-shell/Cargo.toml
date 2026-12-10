@@ -38,6 +38,9 @@ bevy = { version = "0.19", default-features = false, features = [
   "system_clipboard",
 ] }
 id = { path = "../..", default-features = false, features = ["world"] }
+# #10235: the optional graph viewer reads the authorized query API and
+# its bounded view model directly.
+id-core = { path = "../id-core", default-features = false }
 iroh = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }

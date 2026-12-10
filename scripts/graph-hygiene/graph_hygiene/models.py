@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -89,13 +89,20 @@ class LabelRef:
 
 @dataclass(frozen=True)
 class IssueRef:
-    """Lightweight reference to a related issue (blocker, dependent, parent, child)."""
+    """Lightweight reference to a related issue (blocker, dependent, parent, child).
+
+    Carries the endpoint's `labels` so planners and the executor can evaluate the
+    hard safety-stop / review guards on the SPECIFIC endpoint an action acts on —
+    including CLOSED endpoints (closed sub-issues, closed blockers) that never
+    appear as full `IssueNode`s in an open-issues snapshot.
+    """
 
     id: str
     number: int
     state: str
     title: str = ""
     closed_at: str | None = None
+    labels: list[str] = field(default_factory=list)
 
     @property
     def is_open(self) -> bool:
@@ -105,6 +112,10 @@ class IssueRef:
     def is_closed(self) -> bool:
         return self.state.upper() == "CLOSED"
 
+    @property
+    def label_set(self) -> frozenset[str]:
+        return frozenset(self.labels)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
@@ -112,6 +123,7 @@ class IssueRef:
             "state": self.state,
             "title": self.title,
             "closed_at": self.closed_at,
+            "labels": list(self.labels),
         }
 
     @classmethod
@@ -124,6 +136,9 @@ class IssueRef:
             state=str(obj.get("state") or "OPEN").upper(),
             title=str(obj.get("title") or ""),
             closed_at=obj.get("closed_at") or obj.get("closedAt"),
+            labels=[
+                str(x) for x in _require_list(obj.get("labels"), "IssueRef.labels")
+            ],
         )
 
 
@@ -342,6 +357,46 @@ class GraphSnapshot:
     issues: dict[int, IssueNode] = field(default_factory=dict)
     labels_by_name: dict[str, LabelRef] = field(default_factory=dict)
     pull_requests: dict[int, dict[str, Any]] = field(default_factory=dict)
+
+    def referenced_numbers_not_in_snapshot(self) -> list[int]:
+        """Numbers appearing only as relation refs (blockedBy/blocking/parent/subIssues).
+
+        These endpoints — typically CLOSED issues — have no `IssueNode` of their own,
+        so their labels can only travel on their `IssueRef`s.
+        """
+        nums: set[int] = set()
+        for node in self.issues.values():
+            for ref in (*node.blocked_by, *node.blocking, *node.sub_issues):
+                if ref.number not in self.issues:
+                    nums.add(ref.number)
+            if node.parent is not None and node.parent.number not in self.issues:
+                nums.add(node.parent.number)
+        return sorted(nums)
+
+    def enrich_ref_labels(self, labels_by_number: dict[int, list[str]]) -> int:
+        """Fill relation-ref labels from a targeted fetch; returns refs enriched.
+
+        Only refs whose endpoint is absent as a full `IssueNode` are touched —
+        node-backed endpoints are evaluated from their node, never from a ref copy.
+        """
+        if not labels_by_number:
+            return 0
+        enriched = 0
+
+        def _fill(ref: IssueRef) -> IssueRef:
+            nonlocal enriched
+            if ref.number in self.issues or ref.number not in labels_by_number:
+                return ref
+            enriched += 1
+            return replace(ref, labels=list(labels_by_number[ref.number]))
+
+        for node in self.issues.values():
+            node.blocked_by = [_fill(r) for r in node.blocked_by]
+            node.blocking = [_fill(r) for r in node.blocking]
+            node.sub_issues = [_fill(r) for r in node.sub_issues]
+            if node.parent is not None:
+                node.parent = _fill(node.parent)
+        return enriched
 
     def open_issues(self) -> list[IssueNode]:
         return [self.issues[n] for n in sorted(self.issues) if self.issues[n].is_open]

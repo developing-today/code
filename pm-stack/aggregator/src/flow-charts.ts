@@ -14,16 +14,8 @@
 // - A complete week with zero completions renders as a zero bar with
 //   a visible 0 — preserved by the twin, never dropped here.
 
+import { esc } from "./esc.ts";
 import type { FlowAnalytics, FlowGroup, FlowWindow } from "./flow-analytics.ts";
-
-function esc(s: unknown): string {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
 
 /** Days as the twin states them: integers plain, fractions to 2dp. */
 function fmtDays(v: number): string {

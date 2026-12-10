@@ -32,6 +32,9 @@ use iroh_base::EndpointId;
 pub(crate) mod file_handlers;
 use file_handlers::*;
 
+pub(crate) mod talk_threads;
+use talk_threads::*;
+
 /// Default number of files per page.
 const DEFAULT_PER_PAGE: usize = 50;
 
@@ -62,6 +65,13 @@ pub(crate) const UPLOAD_BODY_LIMIT: usize = MAX_IMAGE_SIZE + UPLOAD_MULTIPART_AL
 
 /// Request-body limit for the router as a whole (all non-upload routes).
 pub(crate) const DEFAULT_BODY_LIMIT: usize = 10 * 1024 * 1024;
+
+/// Largest message a JSON WebSocket route takes from a client (#21546):
+/// the `/v1/sessions/{id}/socket` input frames and `/ws/stream` posts carry
+/// the same JSON bodies as their HTTP routes, so a socket takes no more than
+/// [`DEFAULT_BODY_LIMIT`] would let through. Without it, axum's own 64 MiB
+/// default applied, so one message could buffer 64 MiB before any check.
+pub(crate) const MAX_JSON_WS_MESSAGE_BYTES: usize = DEFAULT_BODY_LIMIT;
 
 /// Image MIME types allowed for upload.
 const ALLOWED_IMAGE_TYPES: &[&str] = &[
@@ -555,6 +565,7 @@ pub fn create_program_router(
     let world_state = super::world_ws::WorldWebState {
         hub: state.world.as_ref().map(|hub| hub.pinned_to(world_name)),
         cookie_secure: state.cookie_secure,
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
     };
     let router = Router::new()
         .route("/", get(program_page_handler))
@@ -597,6 +608,20 @@ fn create_router_inner(state: AppState) -> Router {
             get(blocks_partial_handler).post(block_create_handler),
         )
         .route("/api/blocks/remove", post(block_remove_handler))
+        .route(
+            "/api/talk/threads",
+            get(talk_threads_handler).post(talk_thread_step_handler),
+        )
+        .route(
+            "/talk/threads",
+            get(talk_threads_page_handler).post(talk_thread_step_page_handler),
+        )
+        .route("/api/talk/threads/accept", post(talk_thread_accept_handler))
+        .route("/api/talk/object", get(talk_object_handler))
+        .route(
+            "/talk/threads/accept",
+            post(talk_thread_accept_page_handler),
+        )
         // File management API routes
         .route("/api/save", post(save_handler))
         .route("/api/new", post(new_file_handler))
@@ -656,6 +681,7 @@ fn create_router_inner(state: AppState) -> Router {
     let world_state = super::world_ws::WorldWebState {
         hub: state.world.clone(),
         cookie_secure: state.cookie_secure,
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
     };
     let router = match &world_socket {
         Some(socket) => {
@@ -666,6 +692,10 @@ fn create_router_inner(state: AppState) -> Router {
     // The program gallery's read surface (#10003): 404 on every route
     // unless the serving process wired a gallery in.
     let router = router.merge(super::gallery::gallery_routes().with_state(state.gallery.clone()));
+    // The public registry endpoint's read surface (#18467): 404 on every
+    // route unless the serving process wired registry lists in.
+    let router =
+        router.merge(super::registry::registry_routes().with_state(state.registry.clone()));
     // #10392 §6.1 (#14224): `POST /v1/runs` runs one subcommand of this
     // binary with argv parity, for loopback clients only, checking app
     // runs against the state's app manifests (#14226; see `super::runs`).
@@ -810,11 +840,12 @@ async fn index_handler(
         Html(render_main_page_wrapper(&content))
     } else {
         let view = super::default_home::normalize_default_view(query.view.as_deref());
-        let zero_js_only = query.mode.as_deref() == Some("zero-js");
-        Html(super::default_home::render_default_home_html(
+        let zero_js_only = query.mode.as_deref() == Some("zero-js") || query.view.is_some();
+        Html(super::default_home::render_default_home_html_with_doc(
             &state.default_home,
             view,
             zero_js_only,
+            query.doc_id.as_deref(),
         ))
     }
 }
@@ -2294,7 +2325,304 @@ mod save_publication_tests {
         )
         .await
         .unwrap();
+        // The events store's durable admission ledger (#17179) appends
+        // by path lazily at save-commit time, under a sibling of the
+        // identity file inside this tempdir. Dropping `dir` here would
+        // delete that tree before any save runs (the fail-closed
+        // ledger panic diagnosed on #15142), so keep the directory
+        // alive for the rest of the test process.
+        std::mem::forget(dir);
         (state, endpoint, docs)
+    }
+
+    #[tokio::test]
+    async fn talk_threads_refuses_a_malformed_group_and_a_group_this_node_is_not_in() {
+        let (state, _endpoint, _docs) = state().await;
+
+        let bad = talk_threads_handler(
+            State(state.clone()),
+            Query(TalkThreadsQuery {
+                group: "not-hex".to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad).await["error"].is_string());
+
+        let stranger = talk_threads_handler(
+            State(state),
+            Query(TalkThreadsQuery {
+                group: p2panda_core::Hash::digest(b"someone else's group").to_hex(),
+            }),
+        )
+        .await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["lines"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_threads_page_asks_for_a_group_and_shows_the_same_refusals() {
+        let (state, _endpoint, _docs) = state().await;
+        let page = |group: Option<&str>| {
+            talk_threads_page_handler(
+                State(state.clone()),
+                Query(TalkThreadsPageQuery {
+                    group: group.map(str::to_owned),
+                    object: None,
+                }),
+            )
+        };
+        let text = |response: Response| async move {
+            String::from_utf8(
+                to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        };
+
+        let empty = page(None).await;
+        assert_eq!(empty.status(), StatusCode::OK);
+        let body = text(empty).await;
+        assert!(body.contains("action=\"/talk/threads\""));
+        assert!(!body.contains("class=\"error\""));
+
+        let bad = page(Some("<b>nope</b>")).await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let body = text(bad).await;
+        assert!(body.contains("class=\"error\""));
+        assert!(!body.contains("<b>nope</b>"));
+
+        let group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let stranger = page(Some(&group)).await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(text(stranger).await.contains("not a member"));
+    }
+
+    #[tokio::test]
+    async fn talk_object_answers_by_the_object_and_never_confirms_an_unseen_one() {
+        let (state, _endpoint, _docs) = state().await;
+        let lookup = |object: &str| {
+            talk_object_handler(
+                State(state.clone()),
+                Query(TalkObjectQuery {
+                    object: object.to_owned(),
+                }),
+            )
+        };
+
+        let bad = lookup("not-hex").await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad).await["error"].is_string());
+
+        // An object this node has never seen gets the talk page's refusal, as a 404.
+        let unknown = lookup(&p2panda_core::Hash::digest(b"no such object").to_hex()).await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response_json(unknown).await["error"],
+            id_events::local_events::OBJECT_NOT_VISIBLE
+        );
+
+        // A note this node wrote, with no conversation bound to it, is unbound.
+        let note = state
+            .local_events
+            .lock()
+            .await
+            .create_note("text/plain", b"the object")
+            .unwrap();
+        let unbound = lookup(&note.to_hex()).await;
+        assert_eq!(unbound.status(), StatusCode::OK);
+        let body = response_json(unbound).await;
+        assert_eq!(body["state"], "unbound");
+        assert_eq!(body["object"], note.to_hex());
+        assert!(body["conversation"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_threads_page_by_object_opens_no_conversation_without_a_canonical_binding() {
+        let (state, _endpoint, _docs) = state().await;
+        let page = |object: &str| {
+            talk_threads_page_handler(
+                State(state.clone()),
+                Query(TalkThreadsPageQuery {
+                    group: None,
+                    object: Some(object.to_owned()),
+                }),
+            )
+        };
+        let text = |response: Response| async move {
+            String::from_utf8(
+                to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        };
+
+        let bad = page("<b>nope</b>").await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let body = text(bad).await;
+        assert!(body.contains("class=\"error\""));
+        assert!(!body.contains("<b>nope</b>"));
+
+        let unknown = page(&p2panda_core::Hash::digest(b"no such object").to_hex()).await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert!(text(unknown).await.contains("not visible"));
+
+        let note = state
+            .local_events
+            .lock()
+            .await
+            .create_note("text/plain", b"the object")
+            .unwrap();
+        let unbound = page(&note.to_hex()).await;
+        assert_eq!(unbound.status(), StatusCode::NOT_FOUND);
+        let body = text(unbound).await;
+        assert!(body.contains("No conversation this node can read is the talk page"));
+        // No conversation is opened: the page is the plain group form, without the
+        // step and accept forms a named group brings.
+        assert!(body.contains("action=\"/talk/threads\""));
+        assert!(!body.contains("action=\"/talk/threads/accept\""));
+    }
+
+    #[tokio::test]
+    async fn talk_thread_step_refuses_a_bad_group_a_bad_line_an_accept_and_a_stranger() {
+        let (state, _endpoint, _docs) = state().await;
+        let thread = p2panda_core::Hash::digest(b"a thread").to_hex();
+        let stranger_group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let step = |group: &str, line: &str| {
+            talk_thread_step_handler(
+                State(state.clone()),
+                Json(TalkThreadStepForm {
+                    group: group.to_owned(),
+                    line: line.to_owned(),
+                }),
+            )
+        };
+
+        let resolve = format!("resolve {thread} no-action");
+        let bad_group = step("not-hex", &resolve).await;
+        assert_eq!(bad_group.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad_group).await["error"].is_string());
+
+        let bad_line = step(&stranger_group, "resolve nonsense").await;
+        assert_eq!(bad_line.status(), StatusCode::BAD_REQUEST);
+
+        let accept = step(&stranger_group, &format!("accept {thread}")).await;
+        assert_eq!(accept.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(accept).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("id talk accept")
+        );
+
+        let stranger = step(&stranger_group, &resolve).await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["event"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_thread_accept_refuses_a_bad_group_a_bad_proposal_and_a_stranger() {
+        let (state, _endpoint, _docs) = state().await;
+        let stranger_group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let proposal = p2panda_core::Hash::digest(b"a proposal").to_hex();
+        let accept = |group: &str, proposal: &str| {
+            talk_thread_accept_handler(
+                State(state.clone()),
+                Json(TalkThreadAcceptForm {
+                    group: group.to_owned(),
+                    proposal: proposal.to_owned(),
+                    media_type: None,
+                    content: "new text".to_owned(),
+                }),
+            )
+        };
+
+        let bad_group = accept("not-hex", &proposal).await;
+        assert_eq!(bad_group.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(bad_group).await["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("group:")
+        );
+
+        let bad_proposal = accept(&stranger_group, "nope").await;
+        assert_eq!(bad_proposal.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            response_json(bad_proposal).await["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("proposal:")
+        );
+
+        let stranger = accept(&stranger_group, &proposal).await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
+        assert!(response_json(stranger).await["revision"].is_null());
+
+        let page = talk_thread_accept_page_handler(
+            State(state.clone()),
+            Form(TalkThreadAcceptForm {
+                group: stranger_group,
+                proposal: proposal.clone(),
+                media_type: Some(String::new()),
+                content: "<i>kept</i>".to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(page.status(), StatusCode::FORBIDDEN);
+        let body = String::from_utf8(
+            to_bytes(page.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains("action=\"/talk/threads/accept\""));
+        assert!(body.contains(&proposal));
+        assert!(body.contains("&lt;i&gt;kept&lt;/i&gt;"));
+        assert!(body.contains("value=\"text/markdown\""));
+    }
+
+    #[tokio::test]
+    async fn talk_thread_step_page_keeps_a_refused_line_in_the_form() {
+        let (state, _endpoint, _docs) = state().await;
+        let group = p2panda_core::Hash::digest(b"someone else's group").to_hex();
+        let line = "withdraw <b>x</b>";
+        let response = talk_thread_step_page_handler(
+            State(state.clone()),
+            Form(TalkThreadStepForm {
+                group: group.clone(),
+                line: line.to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains("class=\"error\""));
+        assert!(body.contains("method=\"post\" action=\"/talk/threads\""));
+        assert!(body.contains("withdraw &lt;b&gt;x&lt;/b&gt;"));
+        assert!(!body.contains("<b>x</b>"));
+
+        let thread = p2panda_core::Hash::digest(b"a thread").to_hex();
+        let stranger = talk_thread_step_page_handler(
+            State(state),
+            Form(TalkThreadStepForm {
+                group,
+                line: format!("resolve {thread} no-action"),
+            }),
+        )
+        .await;
+        assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
@@ -5996,7 +6324,7 @@ mod hash_redirect_tests {
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let tag_store = Arc::new(
-            id_store::tags::TagStore::init_in(&docs, "hash-redirect-test", dir.path().join("meta"))
+            TagStore::init_in(&docs, "hash-redirect-test", dir.path().join("meta"))
                 .await
                 .unwrap(),
         );
@@ -6017,7 +6345,12 @@ mod hash_redirect_tests {
     async fn hash_redirect_resolves_deterministically_and_skips_scoped_tags() {
         let (state, _dir) = test_state().await;
         let payload = b"shared content for #176 deterministic hash resolution";
-        let added = state.store.blobs().add_bytes(payload.as_slice()).await.unwrap();
+        let added = state
+            .store
+            .blobs()
+            .add_bytes(payload.as_slice())
+            .await
+            .unwrap();
         let hash_str = added.hash.to_string();
 
         // Insert a hidden/scoped tag and two primary tags in reverse order.
@@ -6080,7 +6413,9 @@ mod hash_redirect_tests {
             .await
             .unwrap();
         assert_eq!(r1.status(), StatusCode::CREATED);
-        let b1 = axum::body::to_bytes(r1.into_body(), 16 * 1024).await.unwrap();
+        let b1 = axum::body::to_bytes(r1.into_body(), 16 * 1024)
+            .await
+            .unwrap();
         let j1: serde_json::Value = serde_json::from_slice(&b1).unwrap();
         let hash = j1["hash"].as_str().unwrap();
 

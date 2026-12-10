@@ -21,8 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Run guard fixtures
@@ -50,9 +50,20 @@ jobs:
         run: node --test bin/check-pool-ordering.test.mjs
       - name: Check canonical pool ordering
         run: node bin/check-pool-ordering.mjs .opencode/opencode.jsonc
+      # #18542: the four sampling agents carry their temperature/maxTokens
+      # on opencode-route model variants for OpenCode 2; the pairing and
+      # the values must not drift from the V1 agent fields.
+      - name: Run agent-variant guard fixtures
+        run: node --test bin/check-opencode-agent-variants.test.mjs
+      - name: Check canonical agent variants
+        run: node bin/check-opencode-agent-variants.mjs .opencode/opencode.jsonc
       # The profile uses the pinned v2 SDK and an isolated config directory;
-      # the v1 plugin mirror is checked separately by the mcpx workflow.
+      # the mcpx-v2-cli test also asserts the V1 plugin mirrors are absent.
       - name: Install the pinned OpenCode v2 CLI and plugin SDK
         run: npm ci --prefix .opencode --ignore-scripts --no-audit --no-fund
       - name: Load the mcpx adapter with OpenCode v2
         run: node --test .opencode/scripts/mcpx-v2-cli.test.mjs
+      # #730: the repo's own agents, commands and skills load under the
+      # pinned v2 CLI from the repository root (the real .opencode tree).
+      - name: Load the repo's agents, commands and skills with OpenCode v2
+        run: node --test .opencode/scripts/opencode-v2-load.test.mjs

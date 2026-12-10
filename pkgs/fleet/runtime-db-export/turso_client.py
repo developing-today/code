@@ -7,9 +7,12 @@ code#6619).
 Decision + evidence: developing-today/code#5691 (repoint, not retire).
 
 Target access:
-- HTTP pipeline (libsql /v2/pipeline) at the fleet-mirror host. The
-  sandbox reaches it through the AMBIENT proxy environment (urllib's
-  default opener honors it); do not override proxy settings.
+- By default, an HTTP libSQL pipeline at the Turso fleet-mirror host.
+  The client also accepts RDE_D1GW_URL to target the fleet-mirror D1
+  Gateway endpoint. The Gateway path sends one atomic Hrana batch and
+  does not use session batons or TEMP tables.
+- The host environment's proxy settings are honored by urllib's default
+  opener; do not override proxy settings.
 - Token by NAME only: `turso.fleet-mirror-rw-token`, resolved via
   `fleet secrets get` (laptop broker first). If the DB rejects that
   value ("auth role not found" — the broker served a stale cached
@@ -19,7 +22,9 @@ Target access:
 
 Staging mode: RDE_TURSO_URL=file:/path/to.db runs the identical SQL
 generation path against a local SQLite file, no token involved.
-RDE_PRINT_SQL=1 prints the generated statements instead of executing.
+Set RDE_D1GW_URL to a D1 Gateway /v2/pipeline URL to run each write as
+one atomic Hrana batch; this path has no session baton or TEMP tables.
+RDE_PRINT_SQL=1 prints generated statements instead of executing.
 """
 
 import base64
@@ -295,11 +300,15 @@ class Turso:
     """Executes batches of (sql, [python values]) against fleet-mirror.
 
     A batch runs as one pipeline request sequence; statements in a batch
-    share a session (temp tables work inside a batch)."""
+    share a session on Turso. D1 Gateway mode uses one atomic Hrana batch
+    instead because D1 has no cross-request batons or TEMP-table support."""
 
     def __init__(self):
         self.url = os.environ.get("RDE_TURSO_URL", "")
         self.file_mode = self.url.startswith("file:")
+        self.d1_gateway_url = os.environ.get("RDE_D1GW_URL", "").strip()
+        self.remote_url = self.d1_gateway_url or DB_HTTP_URL
+        self.d1_gateway = bool(self.d1_gateway_url) and not self.file_mode
         self.print_only = os.environ.get("RDE_PRINT_SQL") == "1"
         self._token = None
         self._token_source = None
@@ -326,7 +335,7 @@ class Turso:
             payload["baton"] = self._baton
         body = json.dumps(payload).encode()
         r = urllib.request.Request(
-            DB_HTTP_URL,
+            self.remote_url,
             data=body,
             headers={
                 "Authorization": f"Bearer {self._token}",
@@ -353,6 +362,69 @@ class Turso:
             if res is not None:
                 results.append(res)
         return results
+
+    def _d1_batch(self, statements):
+        """Run one atomic transaction at the D1 Gateway; no baton is used."""
+        steps = [{"stmt": {"sql": "BEGIN IMMEDIATE"}}]
+        steps.extend(
+            {
+                "stmt": {
+                    "sql": sql,
+                    **({"args": [_typed(v) for v in args]} if args else {}),
+                }
+            }
+            for sql, args in statements
+        )
+        steps.append({"stmt": {"sql": "COMMIT"}})
+        if len(steps) > 100:
+            raise RuntimeError(
+                f"D1 Gateway transaction has {len(steps)} steps; maximum is 100"
+            )
+        payload = {
+            "requests": [
+                {"type": "batch", "batch": {"steps": steps}},
+                {"type": "close"},
+            ]
+        }
+        request = urllib.request.Request(
+            self.remote_url,
+            data=json.dumps(payload).encode(),
+            headers={
+                "Authorization": f"Bearer {self._token}",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=180) as response:
+                data = json.load(response)
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode(errors="replace")[:300]
+            if error.code in (401, 404) and "auth" in detail.lower():
+                raise AuthError(f"HTTP {error.code}: {detail}") from error
+            raise RuntimeError(
+                f"D1 Gateway batch HTTP {error.code}: {detail}"
+            ) from error
+        for item in data.get("results", []):
+            if item.get("type") == "error":
+                raise RuntimeError(f"D1 Gateway pipeline error: {item.get('error')}")
+            response = item.get("response", {})
+            if response.get("type") != "batch":
+                continue
+            result = response.get("result", {})
+            error = next(
+                (entry for entry in result.get("step_errors", []) if entry), None
+            )
+            if error:
+                raise RuntimeError(
+                    f"D1 Gateway batch statement failed: {error.get('message', error)}"
+                )
+            step_results = result.get("step_results", [])
+            if len(step_results) != len(steps):
+                raise RuntimeError(
+                    f"D1 Gateway batch returned {len(step_results)} results for {len(steps)} steps"
+                )
+            return step_results[1:-1]
+        raise RuntimeError("D1 Gateway returned no batch result")
 
     def _drop_session(self):
         """Best-effort close of a session left open by a failed batch,
@@ -394,52 +466,75 @@ class Turso:
             return []
         if self.file_mode:
             return self._file_exec(statements)
-        # Chunk into pipeline calls of at most 100 statements, but keep
-        # ONE session across the chunks of a batch (code#8545): each
-        # chunk carries the baton of the previous one and only the
-        # final chunk closes. Before this, every chunk opened a fresh
-        # session, so a batch that staged rows in a TEMP table
-        # (load_rows' rde_incoming) lost the table at the first chunk
-        # boundary and the archive/merge statements failed.
+        if not statements:
+            return []
         out = []
-        for i in range(0, len(statements), 100):
-            chunk = statements[i : i + 100]
-            final = i + 100 >= len(statements)
+        if self.d1_gateway:
             if self._token is None:
                 self._token_source = "fleet"
                 self._token = self._get_token("fleet")
             try:
-                raw = self._pipeline(chunk, close=final)
+                out = self._d1_batch(statements)
             except AuthError:
                 if self._token_source == "bws":
                     raise
-                # broker value rejected: rotate to the direct BWS read
                 self._token_source = "bws"
                 self._token = self._get_token("bws")
-                raw = self._pipeline(chunk, close=final)
-            except Exception:
-                # A failed batch must not hand its session (and its
-                # temp tables) to the next batch.
-                self._drop_session()
-                raise
-            for res in raw:
-                cols = [c.get("name") for c in res.get("cols", [])]
-                rows = []
-                for row in res.get("rows", []):
-                    rows.append(
-                        {
-                            c: (cell.get("value") if isinstance(cell, dict) else cell)
-                            for c, cell in zip(cols, row)
-                        }
-                    )
-                out.append(
+                out = self._d1_batch(statements)
+        else:
+            # Chunk Turso pipelines at 100 statements while carrying one
+            # baton between chunks so Turso TEMP tables survive the batch.
+            for i in range(0, len(statements), 100):
+                chunk = statements[i : i + 100]
+                final = i + 100 >= len(statements)
+                if self._token is None:
+                    self._token_source = "fleet"
+                    self._token = self._get_token("fleet")
+                try:
+                    raw = self._pipeline(chunk, close=final)
+                except AuthError:
+                    if self._token_source == "bws":
+                        raise
+                    # broker value rejected: rotate to the direct BWS read
+                    self._token_source = "bws"
+                    self._token = self._get_token("bws")
+                    raw = self._pipeline(chunk, close=final)
+                except Exception:
+                    self._drop_session()
+                    raise
+                out.extend(raw)
+
+        normalized = []
+        for res in out:
+            if res is None:
+                continue
+            if isinstance(res, dict) and "response" in res:
+                res = res["response"].get("result", {})
+            if not isinstance(res, dict):
+                continue
+            if "result" in res and "cols" not in res:
+                res = res["result"]
+            if not isinstance(res, dict):
+                continue
+            if "cols" not in res and "rows" not in res:
+                continue
+            cols = [c.get("name") for c in res.get("cols", [])]
+            rows = []
+            for row in res.get("rows", []):
+                rows.append(
                     {
-                        "cols": cols,
-                        "rows": rows,
-                        "rows_affected": res.get("affected_row_count"),
+                        c: (cell.get("value") if isinstance(cell, dict) else cell)
+                        for c, cell in zip(cols, row)
                     }
                 )
-        return out
+            normalized.append(
+                {
+                    "cols": cols,
+                    "rows": rows,
+                    "rows_affected": res.get("affected_row_count"),
+                }
+            )
+        return normalized
 
     def note_token_source(self):
         return self._token_source

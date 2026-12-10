@@ -4,7 +4,7 @@ Source: `pkgs/id/crates/id-cli/src/cli/world.rs` under https://github.com/develo
 
 Every `id world` subcommand is a client. No `world` subcommand hosts a world: hosting is `id serve --world`, covered in [serve and publications](cli-serve.md). The commands in this chapter are the participant and authoring side: minting an invite, installing and compiling a program, reading records, joining and chatting, mirroring and downloading, and the local-only commands that scaffold, fork and inspect world directories on disk. The operator side — changing capabilities and profiles, drift, fixtures, replicas and journal files — is in [World commands: administering and verifying](cli-worlds-admin.md). The runtime model behind these commands is in [Worlds and the Roc guest runtime](../concepts/worlds.md) and [Capabilities, ceilings and providers](../concepts/capabilities.md).
 
-Feature gating follows one rule: everything parses, and a missing feature fails at dispatch (disagreement CLI-10, resolved — gating was once inconsistent). The whole `world` tree parses in every build: in a build without the `world` feature, `id world --help` prints the full tree, but every `id world` invocation fails at runtime with `this build has no world support`, exit `1`. The four sandbox commands — `id world dev`, `id world measure`, `id world replay`, `id world verify` — likewise parse in every build and fail at dispatch in a build without `sandbox` with `this build has no sandbox support`, exit `1`; `id match-audit` follows the same pattern. The default build (`default = [sandbox, world]`) and both Nix packages (`id-web`, `id-lib`) include both features.
+Feature gating keeps the command tree discoverable. The `world` parser remains present in every build; without `world-state`, `id world --help` still prints the tree and invocation reports `this build has no world-state support`, exit `1`. A `world-state`-only build keeps journal and rendering operations. Program execution commands — `dev`, `measure`, `replay`, `verify`, `template-create`, `template-resume` and `program` — plus `id match-audit` remain visible but report the missing `sandbox-exec` capability. The default build enables both `world-state` and `sandbox-exec`; the Cargo feature names `world` and `sandbox` are compatibility aliases.
 
 Exit behaviour, all `world` commands unless a command states otherwise: success exits `0`; a handler error prints `Error: <message>` to stderr and exits `1`; a clap parse error (unknown subcommand or flag, missing required argument, conflicting flags, bad value) prints the error and usage to stderr and exits `2`. There is no per-command exit-code table in the binary.
 
@@ -154,19 +154,23 @@ Failures: a world with no installed module fails with `world has no installed mo
 
 Joins a world and chats. Stdin lines are chat; `/input <hex>` sends opaque input. Server frames print as JSON lines on stdout.
 
+A host with an active module admits only joins that name it. Over iroh the command first asks the host which module the world runs and checks that module's signed release: the publisher must be on the host's trust list, the bundle and release proof signatures must verify, and the manifest must name the module the host runs. The join then names the module hash and the release identity, and the host rechecks both. Over SSH the gateway binds the join to its active module itself.
+
 ```
 id world join <NODE> --capability <CAP> [OPTIONS]
 ```
 
-| Flag             | Argument                                             | Default                              | Meaning                                                                                                                                                            |
-| ---------------- | ---------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `<NODE>`         | 64 hex characters, or an SSH target with `--via ssh` | required                             | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                  |
-| `--capability`   | capability string                                    | required (env `ID_WORLD_CAPABILITY`) | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                           |
-| `--after`        | integer (sequence)                                   | — (none)                             | Replay events after this sequence instead of receiving a full snapshot.                                                                                            |
-| `--command-mode` | switch                                               | off                                  | Parse stdin lines as commands (`/chat`, `/records`, `/stats`, `/caps`, `/quit`, and the rest of the in-session command set) instead of sending every line as chat. |
-| `--json`         | switch                                               | off                                  | Emit local command responses as JSONL records on stdout. Requires `--command-mode`; giving it alone is a clap error, exit `2`.                                     |
-| `--via`          | `iroh\|ssh`                                          | `iroh`                               | How to reach the host: an iroh QUIC stream to the node ID, or an exec channel on the host's world SSH server, for networks and jump hosts that only pass SSH.      |
-| `--ssh-host-key` | fingerprint, `SHA256:...`                            | — (none)                             | With `--via ssh`: the host key fingerprint `id serve` prints. Without it, the key must be in `~/.ssh/known_hosts`.                                                 |
+| Flag                 | Argument                                             | Default                              | Meaning                                                                                                                                                                 |
+| -------------------- | ---------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<NODE>`             | 64 hex characters, or an SSH target with `--via ssh` | required                             | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                       |
+| `--capability`       | capability string                                    | required (env `ID_WORLD_CAPABILITY`) | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                                |
+| `--after`            | integer (sequence)                                   | — (none)                             | Replay events after this sequence instead of receiving a full snapshot.                                                                                                 |
+| `--command-mode`     | switch                                               | off                                  | Parse stdin lines as commands (`/chat`, `/records`, `/stats`, `/caps`, `/quit`, and the rest of the in-session command set) instead of sending every line as chat.      |
+| `--json`             | switch                                               | off                                  | Emit local command responses as JSONL records on stdout. Requires `--command-mode`; giving it alone is a clap error, exit `2`.                                          |
+| `--via`              | `iroh\|ssh`                                          | `iroh`                               | How to reach the host: an iroh QUIC stream to the node ID, or an exec channel on the host's world SSH server, for networks and jump hosts that only pass SSH.           |
+| `--ssh-host-key`     | fingerprint, `SHA256:...`                            | — (none)                             | With `--via ssh`: the host key fingerprint `id serve` prints. Without it, the key must be in `~/.ssh/known_hosts`.                                                      |
+| `--module-hash`      | module hash                                          | — (none)                             | Bind the join to this module instead of verifying the world's signed release first. For a module you trust some other way, such as a raw module you installed yourself. |
+| `--release-identity` | SHA-256 of the signed manifest, hex                  | — (none)                             | With `--module-hash`: the release identity to bind the join to as well.                                                                                                 |
 
 Example — join in command mode with JSONL responses, over SSH:
 
@@ -182,7 +186,7 @@ $ id world join 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     --capability toy-cap-0001 --after 40
 ```
 
-Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`.
+Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash` is a clap error, exit `2`.
 
 ## `ssh-tunnel`
 
@@ -251,7 +255,7 @@ Failures: a Roc compile error on the host fails the command, exit `1`. `--native
 
 The offline authoring loop. It compiles a Roc world app locally and launches it in a disposable in-memory scratch world. It is fully offline: no host is contacted, nothing is installed into a named world, and the scratch world is discarded when the session ends. It prints one JSON report: the compiled module's provenance, the initial view, and the view after each `--input`.
 
-This command exists only in `sandbox` builds; see the gating note at the top of this chapter.
+This command requires `sandbox-exec`; a state-only build keeps it in help and reports execution unavailable when invoked.
 
 ```
 id world dev <DIR> [OPTIONS]
@@ -284,7 +288,7 @@ Example — run a toy fuzz campaign instead of a session:
 $ id world dev ./toy-app --fuzz ./toy-fuzz.json --fuzz-seed 42 --fuzz-cases 32
 ```
 
-Failures: a compile error fails the command, exit `1`, and no scratch world is launched. A fixture mismatch fails the command, exit `1`, and the candidate is not launched. In a build without the `sandbox` feature the subcommand does not exist: clap error, exit `2`.
+Failures: a compile error fails the command, exit `1`, and no scratch world is launched. A fixture mismatch fails the command, exit `1`, and the candidate is not launched. Without `sandbox-exec`, the subcommand remains visible and returns an execution-unavailable error, exit `1`.
 
 ## `caps` (read form)
 
@@ -393,12 +397,12 @@ Exports a durable world on disk as a template bundle (#8282). Local only; no hos
 id world template-export <DIR> <OUT> [OPTIONS]
 ```
 
-| Flag           | Argument       | Default  | Meaning                                                                 |
-| -------------- | -------------- | -------- | ----------------------------------------------------------------------- |
-| `<DIR>`        | directory path | required | Directory of the world to export (the one holding `journal.jsonl`).     |
-| `<OUT>`        | file path      | required | File to write the template to. It must not exist yet.                   |
-| `--keep-state` | `kv` key       | none     | A `kv` key to carry as template state. Repeatable.                      |
-| `--json`       | switch         | off      | Print one JSON object instead of text lines.                            |
+| Flag           | Argument       | Default  | Meaning                                                             |
+| -------------- | -------------- | -------- | ------------------------------------------------------------------- |
+| `<DIR>`        | directory path | required | Directory of the world to export (the one holding `journal.jsonl`). |
+| `<OUT>`        | file path      | required | File to write the template to. It must not exist yet.               |
+| `--keep-state` | `kv` key       | none     | A `kv` key to carry as template state. Repeatable.                  |
+| `--json`       | switch         | off      | Print one JSON object instead of text lines.                        |
 
 Behaviour: writes the template as JSON: the active program as a bundle reference and the `kv` entries named with `--keep-state`. Capabilities, author keys and grants are stripped and only counted.
 
@@ -418,15 +422,15 @@ Creates a new durable world on disk from a template (#8282). Local only; no host
 id world template-create <TEMPLATE> <DIR> [OPTIONS]
 ```
 
-| Flag          | Argument                        | Default                      | Meaning                                                                                              |
-| ------------- | ------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `<TEMPLATE>`  | file path                       | required                     | Template file written by `id world template-export`.                                                 |
-| `<DIR>`       | directory path                  | required                     | Directory to create the world in. It must be absent or empty.                                        |
-| `--name`      | string (`a-z`, `0-9`, `-`, `_`) | directory's name             | The new world's ID.                                                                                  |
-| `--bundle`    | file path                       | none                         | A program bundle file the template may name. Repeatable.                                             |
-| `--trust-key` | hex (64 characters)             | none                         | An author key whose bundles the new world trusts. Repeatable. With none, the world keeps no trust list. |
-| `--seed`      | integer                         | `1`                          | Deterministic seed supplied to the program's initializer.                                            |
-| `--json`      | switch                          | off                          | Print one JSON object instead of text lines.                                                         |
+| Flag          | Argument                        | Default          | Meaning                                                                                                 |
+| ------------- | ------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------- |
+| `<TEMPLATE>`  | file path                       | required         | Template file written by `id world template-export`.                                                    |
+| `<DIR>`       | directory path                  | required         | Directory to create the world in. It must be absent or empty.                                           |
+| `--name`      | string (`a-z`, `0-9`, `-`, `_`) | directory's name | The new world's ID.                                                                                     |
+| `--bundle`    | file path                       | none             | A program bundle file the template may name. Repeatable.                                                |
+| `--trust-key` | hex (64 characters)             | none             | An author key whose bundles the new world trusts. Repeatable. With none, the world keeps no trust list. |
+| `--seed`      | integer                         | `1`              | Deterministic seed supplied to the program's initializer.                                               |
+| `--json`      | switch                          | off              | Print one JSON object instead of text lines.                                                            |
 
 Behaviour: the world gets a fresh id and starts with the template's state. Each program the template names installs from a bundle file given with `--bundle`, through the same verification as a sideloaded bundle. A program with no matching bundle is recorded in the world's `template-gaps.json` instead; `template-resume` below fills those gaps later.
 
@@ -446,13 +450,13 @@ Installs the programs a template-created world is still missing (#8282). Local o
 id world template-resume <DIR> [OPTIONS]
 ```
 
-| Flag          | Argument            | Default  | Meaning                                                                                              |
-| ------------- | ------------------- | -------- | ---------------------------------------------------------------------------------------------------- |
-| `<DIR>`       | directory path      | required | Directory of the template-created world.                                                             |
-| `--bundle`    | file path           | none     | A program bundle file that may fill a gap. Repeatable.                                               |
-| `--trust-key` | hex (64 characters) | none     | An author key whose bundles the world trusts. Repeatable. With none, the world keeps no trust list.  |
-| `--seed`      | integer             | `1`      | Deterministic seed supplied to the program's initializer.                                            |
-| `--json`      | switch              | off      | Print one JSON object instead of text lines.                                                         |
+| Flag          | Argument            | Default  | Meaning                                                                                             |
+| ------------- | ------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| `<DIR>`       | directory path      | required | Directory of the template-created world.                                                            |
+| `--bundle`    | file path           | none     | A program bundle file that may fill a gap. Repeatable.                                              |
+| `--trust-key` | hex (64 characters) | none     | An author key whose bundles the world trusts. Repeatable. With none, the world keeps no trust list. |
+| `--seed`      | integer             | `1`      | Deterministic seed supplied to the program's initializer.                                           |
+| `--json`      | switch              | off      | Print one JSON object instead of text lines.                                                        |
 
 Behaviour: reads the world's `template-gaps.json` and installs each recorded program whose exact bundle is given with `--bundle`, through the same verification as a sideloaded bundle. Programs still missing stay recorded.
 

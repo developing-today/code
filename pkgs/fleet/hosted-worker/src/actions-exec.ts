@@ -252,7 +252,12 @@ async function requireSessionSettled(
  * `extendS` the same ask clamped to the per-approval bound: an
  * oversized ask is manual (tier 3) even though its grant would be
  * clamped. Pure — the tier tests name this as oracle. */
-export function evaluateExtensionTier(extCount: number, extTotalS: number, rawExtendS: number, extendS: number): number {
+export function evaluateExtensionTier(
+  extCount: number,
+  extTotalS: number,
+  rawExtendS: number,
+  extendS: number,
+): number {
   if (rawExtendS > EXT_AUTO_SIZE_CAP_S || extendS > EXT_AUTO_SIZE_CAP_S) return 3;
   if (extCount >= EXT_TIER2_MAX_COUNT) return 3;
   if (extTotalS + extendS > EXT_AUTO_TOTAL_CAP_S) return 3;
@@ -374,12 +379,7 @@ async function checkSignedEnvelope(req: Req, key: Uint8Array, now: number): Prom
   const hmacKey = await crypto.subtle.importKey("raw", key as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, [
     "verify",
   ]);
-  const verified = await crypto.subtle.verify(
-    "HMAC",
-    hmacKey,
-    sig as BufferSource,
-    new TextEncoder().encode(msg),
-  );
+  const verified = await crypto.subtle.verify("HMAC", hmacKey, sig as BufferSource, new TextEncoder().encode(msg));
   if (!verified) return fail(4, "signed decide envelope signature does not verify");
   return null;
 }
@@ -432,13 +432,9 @@ async function verifyOidc(jwt: string, env: ActionsExecEnv): Promise<AeOidcClaim
   const verifyWith = async (keys: Jwk[]): Promise<void> => {
     const jwk = keys.find((k) => k.kid === kid);
     if (!jwk) throw new Error(`no JWKS key for kid ${kid}`);
-    const key = await crypto.subtle.importKey(
-      "jwk",
-      jwk,
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-      false,
-      ["verify"],
-    );
+    const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, [
+      "verify",
+    ]);
     const verified = await crypto.subtle.verify(
       { name: "RSASSA-PKCS1-v1_5" },
       key,
@@ -738,12 +734,18 @@ async function verbExtendRequest(store: ActionsExecStore, env: ActionsExecEnv, r
   };
   try {
     if (tier === 1) {
-      const applied = await applyExtension(store, env, row, {
-        extendS,
-        tier,
-        reason,
-        outcome: "auto-approved",
-      }, false);
+      const applied = await applyExtension(
+        store,
+        env,
+        row,
+        {
+          extendS,
+          tier,
+          reason,
+          outcome: "auto-approved",
+        },
+        false,
+      );
       if (applied === null) return ok({ requested: false });
       out["outcome"] = "auto-approved";
       out["max_until"] = applied.maxUntil;
@@ -773,7 +775,9 @@ async function verbExtendRequest(store: ActionsExecStore, env: ActionsExecEnv, r
     out["lease_until"] = row.lease_until;
     out["decide_after"] = decideAfter;
     out["grace_until"] =
-      tier === 2 ? iso(Math.max(leaseUnix, now + EXT_DENY_WINDOW_S) + EXTENSION_GRACE_S) : iso(leaseUnix + EXTENSION_GRACE_S);
+      tier === 2
+        ? iso(Math.max(leaseUnix, now + EXT_DENY_WINDOW_S) + EXTENSION_GRACE_S)
+        : iso(leaseUnix + EXTENSION_GRACE_S);
     return ok(out);
   } catch (e) {
     return terr(e);

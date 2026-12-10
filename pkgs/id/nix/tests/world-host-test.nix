@@ -30,6 +30,19 @@
             host = true;
           };
         };
+        instances.secondary = {
+          enable = true;
+          web = false;
+          noRelay = true;
+          noGossip = true;
+          noMdns = true;
+          environmentFile = "/etc/id-world.env";
+          extraArgs = [ "--world-name" "spare" ];
+          world = {
+            enable = true;
+            host = true;
+          };
+        };
       };
 
       environment.systemPackages = [ idPackage ];
@@ -42,17 +55,21 @@
     import json
 
     ROOT = "/var/lib/id-primary/.id-worlds"
+    SECONDARY_ROOT = "/var/lib/id-secondary/.id-worlds"
 
-    def state(world):
-        seen = json.loads(server.succeed(f"id host inspect {ROOT} {world} --json"))
+    def state(world, root=ROOT):
+        seen = json.loads(server.succeed(f"id host inspect {root} {world} --json"))
         return seen["state"]
 
-    def wait_for_node():
-        server.wait_for_unit("id-primary.service")
-        server.wait_until_succeeds(f"test -S {ROOT}/host.sock", timeout=120)
+    def wait_for_node(root=ROOT, unit="id-primary.service"):
+        server.wait_for_unit(unit)
+        server.wait_until_succeeds(f"test -S {root}/host.sock", timeout=120)
 
     start_all()
     wait_for_node()
+    # Keep the second root available as a real NixOS service, but stop it
+    # while primary-only power-cut recovery is under test.
+    server.systemctl("stop", "id-secondary.service")
 
     # The default world opens at startup and is recorded live.
     census = json.loads(server.succeed(f"id host list {ROOT} --json"))
@@ -100,26 +117,6 @@
     server.succeed(f"id host start {ROOT} lobby")
     assert state("lobby") == "live"
 
-    # Copy-in while asleep (#10697): a world directory copied into the
-    # data root is not a world until the operator adopts it; then it
-    # lists, starts, serves and stops by the runbook's steps alone.
-    server.succeed(f"id host stop {ROOT} lobby")
-    server.succeed(f"cp -a {ROOT}/lobby {ROOT}/arrived")
-    census = json.loads(server.succeed(f"id host list {ROOT} --json"))
-    assert [w["name"] for w in census["worlds"]] == ["lobby"], census
-    server.succeed(f"id host adopt {ROOT} arrived --actor vm-operator")
-    census = json.loads(server.succeed(f"id host list {ROOT} --json"))
-    assert [w["name"] for w in census["worlds"]] == ["arrived", "lobby"], census
-    assert state("arrived") == "asleep"
-    seen = json.loads(server.succeed(f"id host inspect {ROOT} arrived --json"))
-    assert seen["history"][-1]["actor"] == "vm-operator", seen
-    server.succeed(f"id host start {ROOT} arrived --actor vm-operator")
-    assert state("arrived") == "live"
-    server.succeed(f"id host stop {ROOT} arrived")
-    assert state("arrived") == "asleep"
-    server.succeed(f"id host start {ROOT} lobby")
-    assert state("lobby") == "live"
-
     # The public/private split (#10697): the operator plane is the
     # filesystem socket alone — the node opens no TCP listener at all,
     # so nothing behind the public endpoint is reachable over the
@@ -129,18 +126,50 @@
     )
     assert int(listeners.strip()) == 0, listeners
 
-    # Simulated power cut (#10697, design §5): kill the node uncleanly;
-    # on the next boot the world recorded live comes back live by
-    # replay, the asleep world stays asleep untouched, and the operator
-    # path still works end to end.
+    # Simulated power cut (#10697, design §5): a live world returns live.
+    # Flush acknowledged journal and node-store writes before cutting power;
+    # the recovery oracle concerns completed writes, not an in-flight device
+    # cache flush.
+    server.succeed("sync")
     server.crash()
     server.start()
     wait_for_node()
+    server.systemctl("stop", "id-secondary.service")
     assert state("lobby") == "live"
-    assert state("arrived") == "asleep"
-    server.succeed(f"id host start {ROOT} arrived")
-    assert state("arrived") == "live"
-    server.succeed(f"id host stop {ROOT} arrived")
-    assert state("arrived") == "asleep"
+
+    # An asleep world remains asleep across an unclean termination; the
+    # operator path still works after the host returns.
+    server.succeed(f"id host stop {ROOT} lobby")
+    assert state("lobby") == "asleep"
+    server.succeed("sync")
+    server.crash()
+    server.start()
+    wait_for_node()
+    assert state("lobby") == "asleep"
+    server.succeed(f"id host start {ROOT} lobby")
+    assert state("lobby") == "live"
+    server.succeed(f"id host stop {ROOT} lobby")
+    assert state("lobby") == "asleep"
+
+    # Copy-in while asleep (#10697): preserve the world name encoded in
+    # its journal while copying it to a separate host root. The copied
+    # directory is not a world until the destination operator adopts it;
+    # then it lists, starts, serves and stops by the runbook steps.
+    server.systemctl("stop", "id-primary.service")
+    server.systemctl("start", "id-secondary.service")
+    wait_for_node(SECONDARY_ROOT, "id-secondary.service")
+    census = json.loads(server.succeed(f"id host list {SECONDARY_ROOT} --json"))
+    assert [w["name"] for w in census["worlds"]] == ["spare"], census
+    server.succeed(f"cp -a {ROOT}/lobby {SECONDARY_ROOT}/lobby")
+    server.succeed(f"id host adopt {SECONDARY_ROOT} lobby --actor vm-operator")
+    census = json.loads(server.succeed(f"id host list {SECONDARY_ROOT} --json"))
+    assert [w["name"] for w in census["worlds"]] == ["lobby", "spare"], census
+    assert state("lobby", SECONDARY_ROOT) == "asleep"
+    seen = json.loads(server.succeed(f"id host inspect {SECONDARY_ROOT} lobby --json"))
+    assert seen["history"][-1]["actor"] == "vm-operator", seen
+    server.succeed(f"id host start {SECONDARY_ROOT} lobby --actor vm-operator")
+    assert state("lobby", SECONDARY_ROOT) == "live"
+    server.succeed(f"id host stop {SECONDARY_ROOT} lobby")
+    assert state("lobby", SECONDARY_ROOT) == "asleep"
   '';
 }

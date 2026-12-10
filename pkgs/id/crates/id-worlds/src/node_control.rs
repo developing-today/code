@@ -138,6 +138,25 @@ impl NodeControl {
             ControlRequest::Snapshots { world } => {
                 snapshot_settings_body(self.host.root(), &self.host.snapshot(), world.as_deref())
             }
+            ControlRequest::SetDiskLimit { world, bytes } => {
+                self.host.set_disk_limit(&world, bytes)?;
+                settings_body(&self.host.snapshot(), &world)
+            }
+            ControlRequest::BindJurisdiction {
+                world,
+                jurisdiction,
+            } => {
+                self.host.bind_jurisdiction(&world, &jurisdiction)?;
+                settings_body(&self.host.snapshot(), &world)
+            }
+            ControlRequest::BindRegion {
+                world,
+                region,
+                shard,
+            } => {
+                self.host.bind_region(&world, &region, &shard)?;
+                settings_body(&self.host.snapshot(), &world)
+            }
             ControlRequest::Export { world, path } => {
                 let service = self.hub.open_service(&world).with_context(|| {
                     format!("world {world:?} is not live: start it before exporting")
@@ -157,6 +176,15 @@ impl NodeControl {
                 let source = parse_source(&source)?;
                 let manifest = self.host.import(&path, source, &actor).await?;
                 export_body(&manifest, &path)
+            }
+            // A serving node holds its worlds in the hub, not a supervisor;
+            // migration runs on `id host run` for now (#20627). The fence
+            // itself is enforced here too: a restore of a migrated-out world
+            // is refused by the lifecycle transition.
+            ControlRequest::MigrateOut { .. } | ControlRequest::AbortMigration { .. } => {
+                bail!(
+                    "migration is not served by `id serve --world-host` yet: stop the node and run it under `id host run`"
+                )
             }
         }
     }

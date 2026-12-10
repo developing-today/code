@@ -130,10 +130,10 @@ Plain vars (`[vars]`):
 
 Bindings:
 
-| Binding name  | Kind           | Target                                                                                                                                                                                                                                         | Purpose                                                            |
-| ------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `QUERY_CACHE` | Durable Object | Class `QueryCache` in this Worker (SQLite-backed; migration tag `v1`, `new_sqlite_classes = ["QueryCache"]`)                                                                                                                                   | The per-query cache object namespace — one instance per cache key. |
-| `HOT_CACHE`   | D1 database    | Database name `atlas-hot-cache`; the id committed in both config files is a local placeholder (`00000000-0000-0000-0000-000000000001`), replaced with the real id when the database is created at deploy time; `migrations_dir = "migrations"` | The D1 tenant hot cache.                                           |
+| Binding name  | Kind           | Target                                                                                                                           | Purpose                                                            |
+| ------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `QUERY_CACHE` | Durable Object | Class `QueryCache` in this Worker (SQLite-backed; migration tag `v1`, `new_sqlite_classes = ["QueryCache"]`)                     | The per-query cache object namespace — one instance per cache key. |
+| `HOT_CACHE`   | D1 database    | Database name `atlas-hot-cache`; id `38a3e95d-163b-49f9-abf4-eeea4cf77cbb` in both config files; `migrations_dir = "migrations"` | The D1 tenant hot cache and Atlas Worker version registry.         |
 
 Secrets (names only; set via `wrangler secret put` or the `cf` versions secrets file):
 
@@ -172,7 +172,7 @@ One file is the single source for every search-parameter default shared by the C
   "fts_multiplier": 1.0,
   "vector_multiplier": 1.0,
   "jaccard_depth": 0,
-  "jaccard_threshold": 0.0,
+  "jaccard_threshold": 0.6,
   "rrf_k": 10,
   "planner_enabled": false,
   "spell_enabled": false,
@@ -180,13 +180,14 @@ One file is the single source for every search-parameter default shared by the C
   "variant": "raw",
   "raw": false,
   "no_cache": false,
+  "realtime": false,
   "wait": false,
   "hydrate": 0,
   "raw_mode": "off"
 }
 ```
 
-Read it as the contract, not as a sample: `k` 10 and `pool` 100 are the depths every surface starts from; `rrf_k` 10 is the shipped reciprocal-rank-fusion constant (the Python eval harness lineage uses 60 — a different system, not this contract); `jaccard_depth` 0 keeps Jaccard rescoring off; `planner_enabled` and `spell_enabled` false are not merely defaults but the only legal state — setting either is a validation error, as is a non-null `query_class_hint` or a `variant` other than `raw`. `wait` false is the protocol default — the one-shot CLI sets it unless `--no-wait` is given. Validation bounds that travel with these defaults: `parameters_version` must be 1, `shard_top_k` and `global_top_k` in 1–400, `rrf_k` in 1–10000, weights finite and non-negative with at least one positive, the per-signal multipliers (`fts_multiplier`, `vector_multiplier`) likewise finite and non-negative and not both zero, `jaccard_threshold` in [0, 1], `hydrate` at most 1000.
+Read it as the contract, not as a sample: `k` 10 and `pool` 100 are the depths every surface starts from; `rrf_k` 10 is the shipped reciprocal-rank-fusion constant (the Python eval harness lineage uses 60 — a different system, not this contract); `jaccard_depth` 0 keeps Jaccard rescoring off, and `jaccard_threshold` 0.6 is the near-exact cut-off it uses when a caller turns it on; `planner_enabled` and `spell_enabled` false are not merely defaults but the only legal state — setting either is a validation error, as is a non-null `query_class_hint` or a `variant` other than `raw`. `wait` false is the protocol default — the one-shot CLI sets it unless `--no-wait` is given. Validation bounds that travel with these defaults: `parameters_version` must be 1, `shard_top_k` and `global_top_k` in 1–400, `jaccard_depth` at most 4000, `rrf_k` in 1–10000, weights finite and non-negative with at least one positive, the per-signal multipliers (`fts_multiplier`, `vector_multiplier`) likewise finite and non-negative and not both zero, `jaccard_threshold` in [0, 1], `hydrate` at most 1000.
 
 ## Default directories (env-independent, HOME-rooted)
 

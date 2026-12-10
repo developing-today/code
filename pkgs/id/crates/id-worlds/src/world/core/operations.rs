@@ -291,14 +291,83 @@ impl WorldCore {
         Ok(())
     }
 
+    /// Set the world's declared `http.fetch` source set (#18746),
+    /// taken from the program's signed bundle manifest at install
+    /// time. `None` clears the declaration (the allowlist alone
+    /// decides); `Some` binds the intersection rule in
+    /// [`check_http_fetch`](Self::check_http_fetch), including an
+    /// empty set, which declares that the program fetches nothing.
+    /// Every entry is validated and canonicalized here, so a stored
+    /// set is always in the allowlist's exact-match form.
+    ///
+    /// # Errors
+    ///
+    /// A source entry that is not a host with an optional port, or
+    /// a set over
+    /// [`MAX_HTTP_FETCH_SOURCES`](crate::world_caps::MAX_HTTP_FETCH_SOURCES).
+    pub(crate) fn set_http_fetch_sources(
+        &mut self,
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    ) -> Result<()> {
+        let canonical = Self::canonical_http_fetch_sources(sources)?;
+        if canonical != self.http_fetch_sources {
+            // The standing captures (#18993) were recorded under the
+            // previous declaration; a changed declaration retires
+            // them, which is also the recovery path from an expired
+            // capture (#18888): re-declare, and the URL may be
+            // fetched — and captured — afresh.
+            self.http_fetch_captures.clear();
+            self.http_fetch_sources = canonical;
+        }
+        Ok(())
+    }
+
+    /// Validate and canonicalize a declared `http.fetch` source set
+    /// (#18746) without storing it: the form
+    /// [`set_http_fetch_sources`](Self::set_http_fetch_sources) stores,
+    /// so a caller can tell whether a new declaration changes the
+    /// stored one before journaling it (#18887).
+    ///
+    /// # Errors
+    ///
+    /// As [`set_http_fetch_sources`](Self::set_http_fetch_sources).
+    pub(crate) fn canonical_http_fetch_sources(
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    ) -> Result<Option<Vec<crate::world_caps::HttpFetchSource>>> {
+        let Some(mut sources) = sources else {
+            return Ok(None);
+        };
+        ensure!(
+            sources.len() <= crate::world_caps::MAX_HTTP_FETCH_SOURCES,
+            "http fetch source set has {} entries; the limit is {}",
+            sources.len(),
+            crate::world_caps::MAX_HTTP_FETCH_SOURCES
+        );
+        for source in &mut sources {
+            source.entry = crate::world_caps::validate_http_fetch_entry(&source.entry)?;
+        }
+        Ok(Some(sources))
+    }
+
     /// Whether an `http.fetch` of `url` may be attempted (#1062),
     /// and the normalized host it would connect to. The error says
-    /// why; the program sees only `bad_args`. Three refusals, in
+    /// why; the program sees only `bad_args`. The refusals, in
     /// order: the URL's form (the `id-caps` rule), the admin
     /// allowlist (`limits.http_fetch_hosts`, exact match on the
     /// normalized host — no wildcards, no implied subdomains — and
     /// on the port: a bare host admits only the scheme's default
-    /// port, `host:port` admits that port), and
+    /// port, `host:port` admits that port; refusal code
+    /// `http_fetch_not_allowlisted`), the app's declared source set
+    /// when it declared one (#18746; refusal code
+    /// `http_fetch_undeclared_source`, distinct from the allowlist
+    /// code so the two refusals are tellable apart), the standing
+    /// capture's declared lifetime (#18888: a fetch of a URL whose
+    /// latest capture (#18993) is past
+    /// `captured_at_ms + capture_lifetime_ms` at the world clock is
+    /// refused with `http_fetch_capture_expired`, a third distinct
+    /// code; a capture with no declared lifetime never expires, and
+    /// each successful fetch renews the capture, so expiry bites
+    /// only a capture left unused past its lifetime), and
     /// the rolling rate window. Checking spends nothing: the
     /// executor records the attempt with
     /// [`note_http_fetch_attempt`](Self::note_http_fetch_attempt)
@@ -307,8 +376,9 @@ impl WorldCore {
     ///
     /// # Errors
     ///
-    /// A malformed URL, a host outside the allowlist, or a rate
-    /// window already holding `MAX_HTTP_FETCH_BURST` attempts.
+    /// A malformed URL, a host outside the allowlist, a host the
+    /// app did not declare, or a rate window already holding
+    /// `MAX_HTTP_FETCH_BURST` attempts.
     pub(crate) fn check_http_fetch(&self, url: &str) -> Result<String> {
         let host = crate::world_caps::validate_http_fetch_url(url)?;
         ensure!(
@@ -316,8 +386,44 @@ impl WorldCore {
                 .http_fetch_hosts
                 .iter()
                 .any(|listed| crate::world_caps::http_fetch_entry_admits(listed, url)),
-            "http fetch host {host} at this port is not in the allowlist"
+            "http_fetch_not_allowlisted: http fetch host {host} at this port is not in the allowlist"
         );
+        // The app's declared source set (#18746), when the program
+        // declared one: the intersection rule. The refusal carries
+        // its own stable reason code, distinct from the allowlist
+        // refusal above, so an operator can tell "I never granted
+        // this origin" from "the app never said it would fetch
+        // this origin" without reading the sets.
+        if let Some(declared) = &self.http_fetch_sources {
+            ensure!(
+                declared
+                    .iter()
+                    .any(|source| crate::world_caps::http_fetch_source_admits(source, url)),
+                "http_fetch_undeclared_source: http fetch host {host} at this port is not in the app's declared source set"
+            );
+        }
+        // The standing capture's declared lifetime (#18888), the
+        // enforcement leg the capture record (#18993) was journaled
+        // for: the latest capture of this exact URL, when it carries
+        // a lifetime, bounds how long the world may keep fetching
+        // under it. Past the bound the capture may no longer be
+        // used — replayed from the journal or relied on for a fresh
+        // fetch — until the source set is re-declared (which retires
+        // standing captures) and the URL is captured afresh.
+        if let Some(capture) = self
+            .http_fetch_captures
+            .iter()
+            .rev()
+            .find(|capture| capture.url == url)
+            && let Some(lifetime_ms) = capture.capture_lifetime_ms
+        {
+            let now = self.clock.now_ms();
+            ensure!(
+                now <= capture.captured_at_ms.saturating_add(lifetime_ms),
+                "http_fetch_capture_expired: the standing capture of {url} was taken at {} and its declared lifetime of {lifetime_ms} ms has elapsed at {now}",
+                capture.captured_at_ms
+            );
+        }
         let now = self.clock.now_ms();
         let window_start = now.saturating_sub(crate::world_caps::HTTP_FETCH_RATE_WINDOW_MS);
         let recent = self
@@ -332,6 +438,38 @@ impl WorldCore {
             crate::world_caps::HTTP_FETCH_RATE_WINDOW_MS
         );
         Ok(host)
+    }
+
+    /// The declared capture lifetime in force for `url` (#18993): the
+    /// `capture_lifetime_ms` of the declared source that admits it, or
+    /// `None` when no source set is declared or the admitting source
+    /// states no lifetime. The executor reads this after
+    /// [`check_http_fetch`](Self::check_http_fetch) has passed, so an
+    /// admitting source exists whenever a set is declared.
+    pub(crate) fn http_fetch_capture_lifetime(&self, url: &str) -> Option<u64> {
+        self.http_fetch_sources.as_ref()?.iter().find_map(|source| {
+            crate::world_caps::http_fetch_source_admits(source, url)
+                .then_some(source.capture_lifetime_ms)
+                .flatten()
+        })
+    }
+
+    /// Record one successful `http.fetch` capture (#18993) in core
+    /// state. Called by the executor after the matching
+    /// `JournalEntry::HttpFetchCapture` is durable, in the
+    /// journaled-before-delivery discipline, so state and journal
+    /// never disagree about a delivered capture.
+    pub(crate) fn record_http_fetch_capture(
+        &mut self,
+        url: &str,
+        captured_at_ms: u64,
+        capture_lifetime_ms: Option<u64>,
+    ) {
+        self.http_fetch_captures.push(HttpFetchCapture {
+            url: url.to_owned(),
+            captured_at_ms,
+            capture_lifetime_ms,
+        });
     }
 
     /// Record one `http.fetch` attempt against the rate window,
@@ -938,6 +1076,12 @@ impl WorldCore {
             EnforcementPoint::WorldMembership,
             subject.as_deref().unwrap_or("guest"),
         )?;
+        if let Some(subject) = subject.as_deref() {
+            ensure!(
+                !self.expelled.contains_key(subject),
+                "this account is expelled from the world"
+            );
+        }
         let active = self
             .capabilities
             .values()
@@ -1004,6 +1148,68 @@ impl WorldCore {
             .and_then(|record| record.subject.as_deref())
             .unwrap_or("guest");
         self.check_world_boundary(EnforcementPoint::BlobStorage, subject)
+    }
+
+    /// Whether `subject` is expelled from the world (#18842).
+    #[must_use]
+    pub fn is_expelled(&self, subject: &str) -> bool {
+        self.expelled.contains_key(subject)
+    }
+
+    /// The live capabilities acting for `subject`, lowest participant id
+    /// first: what an expulsion revokes.
+    pub(crate) fn live_capabilities_for(&self, subject: &str) -> Vec<u64> {
+        let mut ids: Vec<u64> = self
+            .capabilities
+            .iter()
+            .filter(|(_, record)| !record.revoked && record.subject.as_deref() == Some(subject))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Replay an [`JournalEntry::Expelled`] entry. The writer journals the
+    /// revocations of the account's live capabilities before the
+    /// expulsion, so a journal that expels an account still holding one,
+    /// or expels it twice, is inconsistent and refused.
+    pub(crate) fn restore_expulsion(
+        &mut self,
+        subject: String,
+        expulsion: Expulsion,
+    ) -> Result<()> {
+        ensure!(!subject.is_empty(), "journal expels an empty account");
+        ensure!(
+            self.live_capabilities_for(&subject).is_empty(),
+            "journal expels an account that still holds a live capability"
+        );
+        ensure!(
+            self.expelled.insert(subject, expulsion).is_none(),
+            "journal expels an account that is already expelled"
+        );
+        Ok(())
+    }
+
+    /// Replay an [`JournalEntry::Admitted`] entry: it must lift a standing
+    /// expulsion.
+    pub(crate) fn restore_admission(&mut self, subject: &str) -> Result<()> {
+        ensure!(
+            self.expelled.remove(subject).is_some(),
+            "journal admits an account that is not expelled"
+        );
+        Ok(())
+    }
+
+    /// The expulsions a checkpoint re-emits, so compaction keeps them.
+    pub(crate) fn expulsion_entries(&self) -> Vec<JournalEntry> {
+        self.expelled
+            .iter()
+            .map(|(subject, expulsion)| JournalEntry::Expelled {
+                subject: subject.clone(),
+                by: expulsion.by.clone(),
+                at_ms: expulsion.at_ms,
+            })
+            .collect()
     }
 
     /// Revoke a capability and every capability delegated from it. Returns
@@ -1147,9 +1353,14 @@ impl WorldCore {
         .unwrap_or(u64::MAX);
         self.chat_abuse.prune_idle_endpoints(now_ms);
         self.chat_abuse.prune_counters(now_ms, 60 * 60 * 1_000);
-        self.chat_abuse
-            .check_frame(chat_endpoint(participant_id), true, now_ms)
-            .map_err(crate::abuse::RefusalError::from)?;
+        if let Err(refusal) =
+            self.chat_abuse
+                .check_frame(chat_endpoint(participant_id), true, now_ms)
+        {
+            let refusal = crate::abuse::RefusalError::from(refusal);
+            self.note_chat_refusal(participant_id, &refusal);
+            return Err(refusal.into());
+        }
         // Prepare only: the caller journals the event and commit_prepared
         // applies it (chat() above does exactly that). Main's version of this
         // body ended in self.commit(...); merged into prepare_chat that
@@ -1162,6 +1373,38 @@ impl WorldCore {
             participant_id,
             kind: WorldEventKind::Chat(text),
         })
+    }
+
+    /// Record a chat abuse refusal for journaling (#18853): stashes a
+    /// [`JournalEntry::ChatRefused`] for the caller to persist via
+    /// [`WorldCore::take_chat_refusal_entry`], coalesced to at most one
+    /// entry per participant per chat refill window so a flooding
+    /// sender cannot bloat the journal with the traffic being refused.
+    /// The window is the abuse terms' chat window — the same window
+    /// the evaluator's bucket refills over.
+    fn note_chat_refusal(&mut self, participant_id: u64, refusal: &crate::abuse::RefusalError) {
+        let at_ms = self.clock().now_ms();
+        let window_ms = u64::from(id_caps::abuse_terms::DEFAULT_CHAT_WINDOW_SECS) * 1_000;
+        if let Some(last) = self.chat_refusal_journaled.get(&participant_id)
+            && at_ms.saturating_sub(*last) < window_ms
+        {
+            return;
+        }
+        self.chat_refusal_journaled.insert(participant_id, at_ms);
+        self.pending_chat_refusal = Some(JournalEntry::ChatRefused {
+            participant_id,
+            reason: format!("{:?}", refusal.0.reason),
+            retry_after_ms: refusal.0.retry_after_ms,
+            at_ms,
+        });
+    }
+
+    /// Take the pending chat-refusal audit entry, if `prepare_chat`
+    /// produced one since the last take (#18853). The actor persists
+    /// it through the journal funnel; a caller that never takes it
+    /// leaves the refusal unjournaled.
+    pub(crate) fn take_chat_refusal_entry(&mut self) -> Option<JournalEntry> {
+        self.pending_chat_refusal.take()
     }
 
     /// Commit an opaque game input after validating capability and bounds.
@@ -1832,17 +2075,19 @@ impl WorldCore {
         // `effective_scopes_seeded` only removes bits, so a required
         // authority bit survives only when every record in the chain
         // actually carries it.
-        if !(!record.revoked
-            && self
-                .effective_scopes_seeded(participant_id, WorldScopes::all_recognized())
-                .is_some_and(|scopes| scopes.contains(required)))
-        {
+        let scopes = self
+            .effective_scopes_seeded(participant_id, WorldScopes::all_recognized())
+            .filter(|scopes| !record.revoked && scopes.contains(required));
+        let Some(scopes) = scopes else {
             return Err(CapabilityDenied::new(
                 "invalid, revoked, or insufficient world capability",
             )
             .into());
-        }
+        };
         self.ensure_not_expired(participant_id)?;
+        // The admission locks run after the scope check and only narrow it
+        // (#21488, design §4.1).
+        self.check_admission_locks(participant_id, required, scopes)?;
         Ok(participant_id)
     }
 
@@ -1890,6 +2135,11 @@ impl WorldCore {
             oldest_retained_sequence,
             events: events.into_iter().collect(),
             participants,
+            // A replica refuses every local mutation, so its current
+            // sequence is the verified cursor it serves from (#20628).
+            replica: self.replica_mode.then_some(ReplicaFreshness {
+                verified_through_sequence: self.sequence,
+            }),
         }
     }
 }

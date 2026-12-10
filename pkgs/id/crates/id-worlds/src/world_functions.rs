@@ -40,9 +40,11 @@
 //! under the `sandbox` feature), which owns a registry and drives it with
 //! real outcomes.
 //!
-//! Not here, and arriving with later slices: the per-function budgets
-//! inside the world's per-tick budget (§4), draining in-flight calls on the
-//! old instance, and persistence of this state.
+//! The call path, crash recovery from the last good snapshot, and the
+//! world's per-tick fuel ceiling over per-function budgets (§4) are host
+//! concerns too and live in `world_function_host`; a crash never changes
+//! this mapping. The registry serializes whole, and `world_function_host`
+//! carries it in its checkpoint (`FunctionHostCheckpoint`).
 
 use std::collections::BTreeMap;
 
@@ -59,7 +61,7 @@ pub type Version = u64;
 ///
 /// A world that wants a new interface publishes a new expectation first;
 /// each one carries its own version so the mapping change is auditable.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BindingExpectation {
     /// Expectation version, monotonic per (user, name).
     pub version: Version,
@@ -70,7 +72,7 @@ pub struct BindingExpectation {
 /// A published function version's coordinates (design #5964 §1.2).
 ///
 /// Immutable once recorded; an edit is a new version.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PublishedVersion {
     /// Version, monotonic per (user, name).
     pub version: Version,
@@ -114,7 +116,7 @@ pub enum RestoreOutcome {
 ///
 /// Every reason means the same to the live world: the active version keeps
 /// running with its state, and nothing else changed.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum RejectionReason {
     /// The binding has no expectation yet, so nothing can activate on it.
     #[error(
@@ -168,7 +170,7 @@ pub enum RejectionReason {
 ///
 /// A rejected publish has no version (only a successful publish consumes
 /// one); a rejected swap names the version it discarded.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rejection {
     /// The discarded version, when one was assigned.
     pub version: Option<Version>,
@@ -224,7 +226,7 @@ pub enum BoundaryOutcome {
 }
 
 /// Everything recorded for one (user, binding name).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Slot {
     expectations: Vec<BindingExpectation>,
     published: Vec<PublishedVersion>,
@@ -260,7 +262,7 @@ impl Slot {
 ///
 /// Pure and deterministic: iteration order is the key order, and nothing
 /// reads a clock or does IO.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionRegistry {
     slots: BTreeMap<String, BTreeMap<String, Slot>>,
 }

@@ -419,6 +419,8 @@ func TestAcquireRetriesTransientAlreadyAttachedSupervisor(t *testing.T) {
 		}
 	}()
 
+	// Oracle: acquisition succeeds after the predecessor releases its attach slot,
+	// rather than recording a transient refusal as a pool-wide start failure.
 	// A predecessor can still hold the supervisor's single attach slot
 	// briefly after the pool has retired its instance. Releasing it while
 	// this acquire retries must let the same scope start without earning a

@@ -9,11 +9,106 @@
 // 2026-11-03; see the parity test in test/aa-batches.test.ts) with only that
 // CTE replaced by the selected batch. The maths is untouched.
 //
-// A null batch keeps the default latest behaviour by substituting the same
-// `v_latest_import_batch` subselect the collector used before this module.
-// A uuid is emitted as a validated SQL literal, never as user text.
+// Registry selection happens through the authenticated fleet-config D1 door;
+// payload SQL must always be pinned to an explicit registry batch.
+import { parseBatchIndex, type AaBatchIndexRow } from "./aa-batches.ts";
 
 const BATCH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface AinventorySourceRow {
+  id: number;
+  importBatch: string;
+  name: string | null;
+  importedAt: string | null;
+  driveModifiedAt: string | null;
+}
+
+export const AINVENTORY_SOURCES_PATH = "/v1/feed/ainventory-sources";
+type FetchImpl = (url: string, init: RequestInit) => Promise<Response>;
+
+function isAinventorySourceRow(value: unknown): value is AinventorySourceRow {
+  if (typeof value !== "object" || value === null) return false;
+  const row = value as Record<string, unknown>;
+  return (
+    Number.isSafeInteger(row.id) &&
+    isBatchUuid(row.importBatch) &&
+    (row.name === null || typeof row.name === "string") &&
+    (row.importedAt === null || typeof row.importedAt === "string") &&
+    (row.driveModifiedAt === null || typeof row.driveModifiedAt === "string")
+  );
+}
+
+export async function fetchAinventorySources(deps: {
+  token: string;
+  baseUrl: string;
+  fetchImpl?: FetchImpl;
+}): Promise<AinventorySourceRow[]> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const baseUrl = deps.baseUrl.replace(/\/+$/, "");
+  const response = await fetchImpl(`${baseUrl}${AINVENTORY_SOURCES_PATH}`, {
+    method: "GET",
+    headers: { authorization: `Bearer ${deps.token}` },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error(`fleet-config source read failed (HTTP ${response.status})`);
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error("fleet-config source read returned malformed JSON");
+  }
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    (body as Record<string, unknown>).route !== "fleet-config-ainventory-sources" ||
+    !Array.isArray((body as Record<string, unknown>).batches) ||
+    !(body as { batches: unknown[] }).batches.every(isAinventorySourceRow)
+  ) {
+    throw new Error("fleet-config source read returned a malformed batch list");
+  }
+  return (body as { batches: AinventorySourceRow[] }).batches;
+}
+
+export function mergeAinventoryBatchIndex(sources: unknown, ingestMetadata: unknown): AaBatchIndexRow[] {
+  if (!Array.isArray(sources)) throw new Error("fleet-config returned a malformed ainventory source list");
+  if (!Array.isArray(ingestMetadata)) throw new Error("Turso returned malformed AA ingest metadata");
+  const metadataByBatch = new Map<string, Record<string, unknown>>();
+  for (const entry of ingestMetadata) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.importBatch === "string" ? row.importBatch : "";
+    if (!isBatchUuid(id)) continue;
+    let insertedCounts: unknown = row.insertedCounts;
+    if (typeof insertedCounts === "string") {
+      try {
+        insertedCounts = JSON.parse(insertedCounts);
+      } catch {
+        insertedCounts = null;
+      }
+    }
+    metadataByBatch.set(id, { ranAt: row.ranAt, insertedCounts });
+  }
+  return parseBatchIndex(
+    sources.map((entry) => {
+      if (typeof entry !== "object" || entry === null) return entry;
+      const row = entry as Record<string, unknown>;
+      const id = typeof row.importBatch === "string" ? row.importBatch : "";
+      return { ranAt: null, insertedCounts: null, ...row, ...(metadataByBatch.get(id) ?? {}) };
+    }),
+  );
+}
+
+export function aaSourceRowsForBatch(sources: readonly AinventorySourceRow[], batch: string): unknown[] {
+  return sources
+    .filter((row) => row.importBatch === batch)
+    .sort((left, right) => left.id - right.id)
+    .map((row) => ({
+      name: row.name,
+      kind: "drive-workbook",
+      importedAt: row.importedAt,
+      driveModifiedAt: row.driveModifiedAt,
+    }));
+}
 
 export function isBatchUuid(value: unknown): value is string {
   return typeof value === "string" && BATCH_UUID_RE.test(value);
@@ -21,8 +116,7 @@ export function isBatchUuid(value: unknown): value is string {
 
 /** The batch expression the payload is scoped to: latest when null. */
 export function batchExpression(batch: string | null): string {
-  if (batch === null)
-    return "(select import_batch from (select import_batch from ainventory_sources where kind = 'drive-workbook' order by imported_at desc limit 1))";
+  if (batch === null) throw new Error("aa payload: select a batch from fleet-config D1 before querying Turso");
   if (!isBatchUuid(batch)) throw new Error("aa payload: invalid batch uuid");
   return `'${batch}'`;
 }
@@ -512,24 +606,10 @@ WITH batch AS (SELECT {{BATCH}} AS import_batch), rm AS (
         END AS speed_30_70
    FROM normed`;
 
-/**
- * The workbook batch index. `sources` is the complete register: every
- * workbook import row carries its batch id and timestamps. `ingest_batches`
- * is left-joined only for optional metadata — recent workbook rows have no
- * matching row and must not disappear from the list.
- */
-export const AA_BATCH_INDEX_SQL = `
-select coalesce(json_group_array(json_object(
-  'importBatch', s.import_batch,
-  'name', s.name,
-  'importedAt', s.imported_at,
-  'driveModifiedAt', s.drive_modified_at,
-  'ranAt', ib.ran_at,
-  'insertedCounts', json(ib.inserted_counts)
-) order by s.imported_at desc nulls last), json('[]')) as batches
-from ainventory_sources s
-left join ainventory_ingest_batches ib on ib.id = s.import_batch
-where s.kind = 'drive-workbook'
+/** Optional run metadata only; the authoritative source index comes from D1. */
+export const AA_INGEST_BATCH_METADATA_SQL = `
+select id as importBatch, ran_at as ranAt, inserted_counts as insertedCounts
+from ainventory_ingest_batches
 `;
 
 /** The current-price overlay alone, in exactly the shape and order
@@ -557,7 +637,18 @@ const CURRENT_MEASUREMENTS = `(select * from (
   from ainventory_measurement_events
 ) where measurement_rank = 1)`;
 
-const CONFIGS_SELECT = (events: string, batch: string | null, current = false) => `
+function sourceBatchList(batchIds: string[]): string {
+  const valid = batchIds.filter(isBatchUuid);
+  if (valid.length !== batchIds.length) throw new Error("aa payload: invalid source batch uuid");
+  return valid.length ? valid.map((id) => `'${id}'`).join(", ") : "''";
+}
+
+const CONFIGS_SELECT = (
+  events: string,
+  batch: string | null,
+  current = false,
+  sourceBatches: string[] = batch === null ? [] : [batch],
+) => `
     select json_group_array(json_object(
       'modelName', model_name, 'benchmark', benchmark, 'effort', effort,
       'intelligence', value_num, 'costPerTaskUsd', cost_per_task_usd, 'speedTps', output_tps
@@ -568,17 +659,19 @@ const CONFIGS_SELECT = (events: string, batch: string | null, current = false) =
         ? "1=1"
         : `br.ingest_batch_id = (select me.ingest_batch_id from ainventory_measurement_events me
       where me.source_kind = 'workbook-import'
-        and me.ingest_batch_id in (select s.import_batch from ainventory_sources s
-          where s.kind = 'drive-workbook'
-            and s.imported_at <= (select max(s2.imported_at) from ainventory_sources s2
-              where s2.import_batch = ${batchExpression(batch)} and s2.kind = 'drive-workbook'))
+        and me.ingest_batch_id in (${sourceBatchList(sourceBatches)})
       order by me.ingested_at desc limit 1)`
     }
       and br.benchmark like 'AA Intelligence Index%'
       and br.metric = 'intelligence_index'
       and br.benchmark_version is null`;
 
-const CAI_SELECT = (events: string, batch: string | null, current = false) => `
+const CAI_SELECT = (
+  events: string,
+  batch: string | null,
+  current = false,
+  sourceBatches: string[] = batch === null ? [] : [batch],
+) => `
     select json_group_array(json_object(
       'modelName', model_name, 'effort', effort, 'version', raw->>'benchmark_version',
       'score', value_num, 'cost', cost_per_task_usd,
@@ -597,10 +690,7 @@ const CAI_SELECT = (events: string, batch: string | null, current = false) => `
         ? "1=1"
         : `br.ingest_batch_id = (select me.ingest_batch_id from ainventory_measurement_events me
       where me.source_kind = 'workbook-import'
-        and me.ingest_batch_id in (select s.import_batch from ainventory_sources s
-          where s.kind = 'drive-workbook'
-            and s.imported_at <= (select max(s2.imported_at) from ainventory_sources s2
-              where s2.import_batch = ${batchExpression(batch)} and s2.kind = 'drive-workbook'))
+        and me.ingest_batch_id in (${sourceBatchList(sourceBatches)})
       order by me.ingested_at desc limit 1)`
     }
       and br.benchmark like 'Artificial Analysis Coding Agent Index%'
@@ -626,7 +716,7 @@ export const AA_MEASUREMENTS_SQL = `select
  * measurement_events is the one canonical read path for benchmark facts.
  *
  * Historical payloads (#8817): measurement events ARE keyed by workbook import —
- * ingest_batch_id is the importing batch's ainventory_sources.import_batch
+ * ingest_batch_id is the importing batch's source-registry import_batch
  * (verified live 2026-11-12) — but not every workbook import produces
  * benchmark events (the imports after 2026-10-26 have none yet). The two
  * sections therefore scope AS-OF an explicit batch: the newest workbook-import
@@ -641,9 +731,13 @@ export const AA_MEASUREMENTS_SQL = `select
  * SQL carry no revision (read as 0) and are rebuilt, never served as
  * current, once the payload semantics move. Bump when a change alters
  * what a cached payload means. (#8817 AS-OF history; #10042 current latest.) */
-export const AA_PAYLOAD_SQL_REVISION = 3;
+export const AA_PAYLOAD_SQL_REVISION = 4;
 
-export function aaPayloadSql(batch: string | null, currentMeasurements = false): string {
+export function aaPayloadSql(
+  batch: string | null,
+  currentMeasurements = false,
+  sourceBatches: string[] = batch === null ? [] : [batch],
+): string {
   const b = batchExpression(batch);
   const rankings = RANKINGS_BODY.replace("{{BATCH}}", b);
   const thresholds = THRESHOLD_BODY.replace("{{BATCH}}", b);
@@ -651,18 +745,12 @@ export function aaPayloadSql(batch: string | null, currentMeasurements = false):
   // boundary. Re-parse each array there so json_object embeds it as an array,
   // not as a quoted JSON string.
   const measurementEvents = currentMeasurements ? CURRENT_MEASUREMENTS : "ainventory_measurement_events";
-  const configs = CONFIGS_SELECT(measurementEvents, batch, currentMeasurements);
-  const cai = CAI_SELECT(measurementEvents, batch, currentMeasurements);
+  const configs = CONFIGS_SELECT(measurementEvents, batch, currentMeasurements, sourceBatches);
+  const cai = CAI_SELECT(measurementEvents, batch, currentMeasurements, sourceBatches);
   return `
 select json_object(
   'batch', ${b},
-  'sources', json(coalesce((
-    select json_group_array(json_object(
-      'name', name, 'kind', kind, 'importedAt', imported_at, 'driveModifiedAt', drive_modified_at
-    ) order by id)
-    from ainventory_sources
-    where import_batch = ${b}
-  ), json('[]'))),
+  'sources', json('[]'),
   'rankings', json(coalesce((
     select json_group_array(json_object(
       'rowIndex', row_index, 'testRunKey', test_run_key, 'modelVariantKey', model_variant_key,
@@ -736,8 +824,12 @@ export function assertAaNumericInputs(rows: readonly { cell: unknown }[]): void 
 /** Execute sections separately on Turso MVCC: one giant nested JSON query
  * can exceed its planner/runtime limits (HTTP502). Split ONLY this module's
  * generated SQL at top-level argument boundaries; never parse external SQL. */
-export function aaSectionQueries(batch: string, currentMeasurements = false): Record<string, string> {
-  const sql = aaPayloadSql(batch, currentMeasurements);
+export function aaSectionQueries(
+  batch: string,
+  currentMeasurements = false,
+  sourceBatches: string[] = [batch],
+): Record<string, string> {
+  const sql = aaPayloadSql(batch, currentMeasurements, sourceBatches);
   const start = sql.indexOf("json_object(") + "json_object(".length;
   const end = sql.lastIndexOf(") as aa");
   const body = sql.slice(start, end);

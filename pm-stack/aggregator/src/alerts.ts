@@ -62,6 +62,7 @@ import { postCostAnomalyTick, type CostEvidence } from "./cost-anomaly.ts";
 import { runPushSentinelTick } from "./push-sentinel.ts";
 import { getNeedsUser } from "./needs-drew.ts";
 import { getDecisionSet } from "./decisions.ts";
+import { hostedDecisionPageUrl } from "./decision-links.ts";
 import {
   notifyRelayIncidentEventCursor,
   requestNotifyRelayCandidatesMirror,
@@ -528,6 +529,40 @@ export function readSubscriptionRow(row: Record<string, unknown>): PushSubscript
   };
 }
 
+export type AlertsLedgerBackend = "legacy" | "shared";
+
+interface AlertsLedgerTables {
+  incidents: string;
+  events: string;
+  sends: string;
+}
+
+const ALERTS_LEDGER_TABLES: Readonly<Record<AlertsLedgerBackend, AlertsLedgerTables>> = {
+  legacy: {
+    incidents: "alerts.incidents",
+    events: "alerts.incident_events",
+    sends: "alerts.notification_sends",
+  },
+  shared: {
+    incidents: "public.agg_alerts_incidents",
+    events: "public.agg_alerts_incident_events",
+    sends: "public.agg_alerts_notification_sends",
+  },
+};
+
+/** The alert ledger is a separate migration slice from the shared
+ * PM_AGG_STORE_BACKEND flag. Its prior source is the alerts.* Turso
+ * ledger rather than a JSON file, so it must remain on that source until
+ * its own backfill and restore gate is completed. */
+export function parseAlertsLedgerBackend(env: Record<string, string | undefined> = process.env): AlertsLedgerBackend {
+  const raw = (env.PM_AGG_ALERTS_BACKEND ?? "").trim();
+  if (raw === "" || raw === "legacy") return "legacy";
+  if (raw === "shared") return "shared";
+  throw new Error(
+    `Invalid PM_AGG_ALERTS_BACKEND=${JSON.stringify(env.PM_AGG_ALERTS_BACKEND)}; expected "legacy" or "shared"`,
+  );
+}
+
 export class AlertsStore {
   // Each queue advances independently, even when a send fails and leaves
   // the incident eligible. The keyset cursor lives for this store's lifetime.
@@ -535,16 +570,20 @@ export class AlertsStore {
   private readonly escalationCursor: { last: PendingIncidentCursor | null } = { last: null };
 
   private stages: ItemStageStore | null = null;
+  private readonly ledgerTables: AlertsLedgerTables;
 
   constructor(
     private readonly db: SqlClient,
     private readonly registryDb?: SqlClient,
-  ) {}
+    ledgerBackend: AlertsLedgerBackend = "legacy",
+  ) {
+    this.ledgerTables = ALERTS_LEDGER_TABLES[ledgerBackend];
+  }
 
   /** The push registry connection (CF-5e #15561): the D1 copy when the
    * backend switch names it, otherwise the ledger connection. Every
-   * push_* table access goes through here; the alerts_* ledger tables
-   * below keep using `db` directly. */
+   * push_* table access goes through here; the incident/event/send ledger
+   * uses `db` and the independently selected `ledgerTables` set. */
   private registry(): SqlClient {
     return this.registryDb ?? this.db;
   }
@@ -573,7 +612,7 @@ export class AlertsStore {
         ? `and (${orderColumn}, id) ${wrap ? "<=" : ">"} (${sqlStr(previous.timestamp)}, ${sqlStr(previous.id)})`
         : "";
       return this.db.query<Incident>(
-        `select * from alerts.incidents
+        `select * from ${this.ledgerTables.incidents}
          where ${eligibility} ${cursorFilter}
          order by ${orderColumn}, id limit ${sqlInt(pageLimit)}`,
       );
@@ -597,7 +636,7 @@ export class AlertsStore {
 
   private async addEvent(incidentId: string, kind: IncidentEvent["kind"], detail?: Record<string, unknown>) {
     await this.db.query(
-      `insert into alerts.incident_events (incident_id, kind, detail) values (${sqlStr(incidentId)}, ${sqlStr(kind)}, ${sqlJson(detail ?? null)})`,
+      `insert into ${this.ledgerTables.events} (incident_id, kind, detail) values (${sqlStr(incidentId)}, ${sqlStr(kind)}, ${sqlJson(detail ?? null)})`,
     );
   }
 
@@ -726,7 +765,7 @@ export class AlertsStore {
     openedEventDetail?: Record<string, unknown>,
   ): Promise<{ incident: Incident; created: boolean }> {
     const inserted = await this.db.query<Incident>(
-      `insert into alerts.incidents (source, incident_key, severity, title, body)
+      `insert into ${this.ledgerTables.incidents} (source, incident_key, severity, title, body)
        values (${sqlStr(input.source)}, ${sqlStr(input.key)}, ${sqlStr(input.severity)}, ${sqlStr(input.title)}, ${
          input.body ? sqlStr(input.body) : "null"
        })
@@ -743,7 +782,7 @@ export class AlertsStore {
       return { incident: inserted[0], created: true };
     }
     const bumped = await this.db.query<Incident>(
-      `update alerts.incidents set occurrences = occurrences + 1, last_seen_at = now()
+      `update ${this.ledgerTables.incidents} set occurrences = occurrences + 1, last_seen_at = now()
        where source = ${sqlStr(input.source)} and incident_key = ${sqlStr(input.key)} and status <> 'closed'
        returning *`,
     );
@@ -756,20 +795,20 @@ export class AlertsStore {
   }
 
   async getIncident(id: string): Promise<Incident | null> {
-    const rows = await this.db.query<Incident>(`select * from alerts.incidents where id = ${sqlStr(id)}`);
+    const rows = await this.db.query<Incident>(`select * from ${this.ledgerTables.incidents} where id = ${sqlStr(id)}`);
     return rows[0] ?? null;
   }
 
   async listIncidents(limit = 100): Promise<Incident[]> {
     return this.db.query<Incident>(
-      `select * from alerts.incidents order by (status = 'closed'), first_seen_at desc limit ${sqlInt(limit)}`,
+      `select * from ${this.ledgerTables.incidents} order by (status = 'closed'), first_seen_at desc limit ${sqlInt(limit)}`,
     );
   }
 
   async recentEvents(limit = 100): Promise<IncidentEvent[]> {
     return this.db.query<IncidentEvent>(
       `select e.*, i.source, i.incident_key, i.title
-       from alerts.incident_events e join alerts.incidents i on i.id = e.incident_id
+       from ${this.ledgerTables.events} e join ${this.ledgerTables.incidents} i on i.id = e.incident_id
        order by e.id desc limit ${sqlInt(limit)}`,
     );
   }
@@ -778,13 +817,13 @@ export class AlertsStore {
   async incidentEventsAfter(cursor: number, limit = 100): Promise<IncidentMirrorRow[]> {
     return this.db.query<IncidentMirrorRow>(
       `select e.id as mirror_event_id, e.at as mirror_event_at, e.kind as mirror_event_kind, i.*
-       from alerts.incident_events e join alerts.incidents i on i.id = e.incident_id
+       from ${this.ledgerTables.events} e join ${this.ledgerTables.incidents} i on i.id = e.incident_id
        where e.id > ${sqlInt(cursor)} order by e.id limit ${sqlInt(limit)}`,
     );
   }
 
   async latestIncidentEventId(): Promise<number> {
-    const rows = await this.db.query<{ id: number | null }>("select max(id) as id from alerts.incident_events");
+    const rows = await this.db.query<{ id: number | null }>(`select max(id) as id from ${this.ledgerTables.events}`);
     return rows[0]?.id ?? 0;
   }
 
@@ -792,13 +831,13 @@ export class AlertsStore {
    * event; a repeat ack returns the current state unchanged. */
   async ackIncident(id: string): Promise<{ incident: Incident | null; transitioned: boolean }> {
     const rows = await this.db.query<Incident>(
-      `update alerts.incidents set status = 'acked', acked_at = now()
+      `update ${this.ledgerTables.incidents} set status = 'acked', acked_at = now()
        where id = ${sqlStr(id)} and status = 'open' returning *`,
     );
     if (rows[0]) {
       await this.addEvent(id, "acked", {});
       await this.db.query(
-        `update alerts.notification_sends set acted_on_at = now() where incident_id = ${sqlStr(id)} and acted_on_at is null`,
+        `update ${this.ledgerTables.sends} set acted_on_at = now() where incident_id = ${sqlStr(id)} and acted_on_at is null`,
       );
       // #14084 S2: the unified ledger's acted_on_at rides the same
       // exactly-once transition.
@@ -819,7 +858,7 @@ export class AlertsStore {
     closedEventDetail?: Record<string, unknown>,
   ): Promise<{ incident: Incident | null; transitioned: boolean }> {
     const rows = await this.db.query<Incident>(
-      `select * from alerts.incidents where source = ${sqlStr(source)} and incident_key = ${sqlStr(key)} and status <> 'closed' order by first_seen_at limit 1`,
+      `select * from ${this.ledgerTables.incidents} where source = ${sqlStr(source)} and incident_key = ${sqlStr(key)} and status <> 'closed' order by first_seen_at limit 1`,
     );
     const open = rows[0];
     if (!open) return { incident: null, transitioned: false };
@@ -831,7 +870,7 @@ export class AlertsStore {
     closedEventDetail?: Record<string, unknown>,
   ): Promise<{ incident: Incident | null; transitioned: boolean }> {
     const rows = await this.db.query<Incident>(
-      `update alerts.incidents set status = 'closed', closed_at = now()
+      `update ${this.ledgerTables.incidents} set status = 'closed', closed_at = now()
        where id = ${sqlStr(id)} and status <> 'closed' returning *`,
     );
     if (rows[0]) {
@@ -846,7 +885,7 @@ export class AlertsStore {
    * for health-hook incident records (#12602). */
   async listIncidentEvents(incidentId: string): Promise<IncidentEvent[]> {
     return this.db.query<IncidentEvent>(
-      `select * from alerts.incident_events where incident_id = ${sqlStr(incidentId)} order by id`,
+      `select * from ${this.ledgerTables.events} where incident_id = ${sqlStr(incidentId)} order by id`,
     );
   }
 
@@ -872,7 +911,7 @@ export class AlertsStore {
 
   async markDelivered(id: string, detail: Record<string, unknown>): Promise<boolean> {
     const rows = await this.db.query<{ id: string }>(
-      `update alerts.incidents set delivered_at = now() where id = ${sqlStr(id)} and delivered_at is null returning id`,
+      `update ${this.ledgerTables.incidents} set delivered_at = now() where id = ${sqlStr(id)} and delivered_at is null returning id`,
     );
     if (rows.length) await this.addEvent(id, "delivered", detail);
     return rows.length > 0;
@@ -880,7 +919,7 @@ export class AlertsStore {
 
   async markEscalated(id: string, detail: Record<string, unknown>): Promise<boolean> {
     const rows = await this.db.query<{ id: string }>(
-      `update alerts.incidents set escalated_at = now() where id = ${sqlStr(id)} and escalated_at is null returning id`,
+      `update ${this.ledgerTables.incidents} set escalated_at = now() where id = ${sqlStr(id)} and escalated_at is null returning id`,
     );
     if (rows.length) await this.addEvent(id, "escalated", detail);
     return rows.length > 0;
@@ -907,7 +946,7 @@ export class AlertsStore {
     const sentAt = entry.sentAt ?? new Date().toISOString();
     const cls = canonicalClass(entry.class);
     await this.db.query(
-      `insert into alerts.notification_sends (class, object_ref, incident_id, outcome, sent_at)
+      `insert into ${this.ledgerTables.sends} (class, object_ref, incident_id, outcome, sent_at)
        values (${sqlStr(cls)}, ${sqlStr(entry.objectRef)}, ${
          entry.incidentId ? sqlStr(entry.incidentId) : "null"
        }, ${sqlStr(entry.outcome)}, ${sqlStr(sentAt)})`,
@@ -946,7 +985,7 @@ export class AlertsStore {
   /** Open incidents for the dead-push sentinel (status + delivery state). */
   async listOpenIncidents(): Promise<{ status: string; delivered_at: string | null }[]> {
     return this.db.query<{ status: string; delivered_at: string | null }>(
-      `select status, delivered_at from alerts.incidents where status = ${sqlStr("open")}`,
+      `select status, delivered_at from ${this.ledgerTables.incidents} where status = ${sqlStr("open")}`,
     );
   }
 
@@ -954,7 +993,7 @@ export class AlertsStore {
    * row per attempt, so a full read stays small; the rolling window
    * is applied by the pure roll-up in src/notifications.ts. */
   async listSends(): Promise<NotificationSendRow[]> {
-    return this.db.query<NotificationSendRow>(`select * from alerts.notification_sends`);
+    return this.db.query<NotificationSendRow>(`select * from ${this.ledgerTables.sends}`);
   }
 }
 
@@ -1131,14 +1170,15 @@ export function createAlertsStoreGetter(
   return function getAlertsStore(): Promise<AlertsStore | null> {
     if (!storePromise) {
       const pending = (async () => {
+        const ledgerBackend = parseAlertsLedgerBackend(env);
         const db = await getClient();
         if (!db) return null;
         if (pushRegistryBackend(env) === "d1") {
           const registry = await getRegistryClient();
           if (!registry) throw new Error("D1 push registry unavailable");
-          return new AlertsStore(db, registry);
+          return new AlertsStore(db, registry, ledgerBackend);
         }
-        return new AlertsStore(db);
+        return new AlertsStore(db, undefined, ledgerBackend);
       })();
       storePromise = pending;
       void pending.then(
@@ -1425,7 +1465,7 @@ async function runDashboardNotificationTick(
         try {
           const set = await getDecisionSet(cfg.decisionsFile, candidate.decisionSet.setId);
           if (set) {
-            payload.url = `${cfg.publicOrigin}/decisions/${encodeURIComponent(set.setId)}?t=${set.token}`;
+            payload.url = hostedDecisionPageUrl(set.setId);
           }
         } catch (err) {
           console.error(

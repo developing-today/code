@@ -13,6 +13,8 @@
   lib,
   stdenv,
   callPackage,
+  bash,
+  coreutils,
   python3,
   makeWrapper,
   runCommand,
@@ -34,6 +36,7 @@ let
   readyForAgentSupported = lib.meta.availableOn stdenv.hostPlatform readyForAgent;
   allDefinitions = import ./services.nix {
     inherit (fleetPkgs) fleet;
+    inherit bash coreutils;
     laptopAgent = callPackage ../laptop-agent/package.nix { };
     mcpx = callPackage ../mcpx/package.nix { };
     routeProxy = callPackage ./route-proxy.nix { };
@@ -68,6 +71,10 @@ let
     # package is nixpkgs cloudflared, as in the module.
     pmAggregator = callPackage ../pm-aggregator/package.nix { };
     pmProjector = callPackage ../pm-projector/package.nix { };
+    sigtermWitness = callPackage ../../pkgs/sigterm-witness/package.nix { };
+    pmAggregatorBackendReady = writeText "pm-aggregator-backend-ready.sh" (
+      builtins.readFile ../../nixos/services/pm-stack/pm-aggregator-backend-ready.sh
+    );
     pmTunnel = cloudflared;
     # Issue #14719, slice 1: the self-hosted iroh relay for the
     # fleet-transport pilot, tunnel mode. nixpkgs carries the binary

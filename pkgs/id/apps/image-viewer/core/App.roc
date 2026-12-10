@@ -179,7 +179,7 @@ update = |model, _pid, raw_ev| {
                 } else {
                     "auto"
                 }
-                next_ladder = if next_mode == "text" and (model.ladder == "kitty" or model.ladder == "sixel") {
+                next_ladder = if next_mode == "text" {
                     "ascii"
                 } else {
                     model.ladder
@@ -259,7 +259,11 @@ apply_ladder = |model, req| {
             { ladder: "sixel", msg: "LADDER: sixel" }
         }
     } else if req == "halfblock" {
-        { ladder: "halfblock", msg: "LADDER: halfblock \u(2580)\u(2584)\u(2588) [unicode]" }
+        if model.display_mode == "text" {
+            { ladder: "ascii", msg: "LADDER: ascii (forced by ID_DISPLAY=text)" }
+        } else {
+            { ladder: "halfblock", msg: "LADDER: halfblock \u(2580)\u(2584)\u(2588) [unicode]" }
+        }
     } else {
         { ladder: "ascii", msg: "LADDER: ascii" }
     }
@@ -597,6 +601,9 @@ restore = |raw| {
             } else {
                 z_raw = json_u64_or(obj, "zoom_pct", 100)
                 z = if z_raw < 25 { 25 } else if z_raw > 800 { 800 } else { z_raw }
+                mode = json_str_or(obj, "display_mode", "auto")
+                requested = json_str_or(obj, "ladder", "ascii")
+                clamped = mode == "text" and requested != "ascii"
                 {
                     title: json_str_or(obj, "title", "sample.png"),
                     format: fmt,
@@ -610,12 +617,12 @@ restore = |raw| {
                     zoom_pct: z,
                     pan_x: json_i64_or(obj, "pan_x", 0.I64),
                     pan_y: json_i64_or(obj, "pan_y", 0.I64),
-                    ladder: json_str_or(obj, "ladder", "ascii"),
-                    display_mode: json_str_or(obj, "display_mode", "auto"),
+                    ladder: if clamped { "ascii" } else { requested },
+                    display_mode: mode,
                     inspect_ok: json_bool_or(obj, "inspect_ok", Bool.True),
                     inspect_error: json_str_or(obj, "inspect_error", ""),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "RESTORED"),
+                    last_msg: if clamped { "LADDER: ascii (forced by ID_DISPLAY=text)" } else { json_str_or(obj, "last_msg", "RESTORED") },
                 }
             }
         }
@@ -949,4 +956,20 @@ expect {
     and records(rt) == records(m1)
     and bad.zoom_pct == 100
     and bad.pan_x == 0.I64
+}
+
+expect {
+    auto_half = update(init(0), 1, "ladder halfblock")
+    text = update(auto_half, 1, "display text")
+    forced = update(text, 1, "ladder halfblock")
+    legacy = restore(snapshot({ ..auto_half, display_mode: "text" }))
+    auto_again = update(update(text, 1, "display auto"), 1, "ladder halfblock")
+    auto_half.ladder == "halfblock"
+    and text.ladder == "ascii"
+    and forced.ladder == "ascii"
+    and !Str.contains(stdio_view(forced), "\u(2588)")
+    and legacy.display_mode == "text"
+    and legacy.ladder == "ascii"
+    and !Str.contains(stdio_view(legacy), "\u(2588)")
+    and auto_again.ladder == "halfblock"
 }

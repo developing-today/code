@@ -25,6 +25,7 @@ import {
   REFUSAL_HTTP_STATUS,
   REFUSAL_KINDS,
   admit,
+  admitTwoPlane,
   advanceManifest,
   checkContractVersion,
   checkPlacementGeneration,
@@ -36,6 +37,8 @@ import {
   missingCapabilities,
   opAllowed,
   parseWatermark,
+  twoPlaneStep,
+  type TwoPlaneUsage,
   validThresholds,
   validateManifest,
   worstStep,
@@ -47,6 +50,7 @@ import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const STORE = { store: A, backend: "do_sqlite" as const };
@@ -512,7 +516,9 @@ function makeDO(env: Record<string, unknown> = {}, sql = fakeSql()) {
     storage: { sql },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
-  return { doA: new UserDO(state as never, { BLOBS: fakeBucket(), ...env } as never), sql };
+  const doA = new UserDO(state as never, { BLOBS: fakeBucket(), ...env } as never);
+  installEmptyB02Snapshot(sql, A);
+  return { doA, sql };
 }
 
 function routed(path: string, init: RequestInit = {}, irohHex: string | null = null): Request {
@@ -746,4 +752,63 @@ test("DO: the store records and serves its backend manifest, refusing stale or i
   const brokenBody = (await broken.json()) as RefusalBody;
   assert.equal(brokenBody.error, "placement_unknown");
   assert.equal(brokenBody.refusal.kind === "unavailable" && brokenBody.refusal.reason, "placement_unknown");
+});
+
+// #15538: "The budget ladder meters usage from both tenant D1 and
+// UserDO planes." Each plane has its own ceiling; the tenant's step is
+// the worse of the two, and only the plane a write lands on can be
+// overrun.
+function planes(doUsed: number, d1Used: number, ceiling = 100): TwoPlaneUsage {
+  return {
+    do: { used: doUsed, ceiling, store: "user-do", backend: "do_sqlite" },
+    d1: { used: d1Used, ceiling, store: "tenant-d1", backend: "d1" },
+  };
+}
+
+test("two planes: the tenant's step is the worse plane's, each plane keeps its own", () => {
+  assert.deepEqual(twoPlaneStep(planes(10, 10)), { step: "normal", planes: { do: "normal", d1: "normal" } });
+  assert.deepEqual(twoPlaneStep(planes(10, 80)), { step: "degraded", planes: { do: "normal", d1: "degraded" } });
+  assert.deepEqual(twoPlaneStep(planes(95, 60)), { step: "refused", planes: { do: "refused", d1: "warning" } });
+  // Hysteresis is per plane: D1 left degraded at 70 % stays degraded.
+  const held = planes(10, 70);
+  assert.equal(twoPlaneStep({ ...held, d1: { ...held.d1, previous: "degraded" } }).planes.d1, "degraded");
+  // An unconfigured plane never raises the tenant's step.
+  assert.equal(twoPlaneStep({ ...planes(10, 0), d1: { ...planes(10, 0).d1, ceiling: null } }).step, "normal");
+});
+
+test("two planes: a full D1 sheds work on the DO, naming the D1 plane", () => {
+  const r = admitTwoPlane({ op: "bulk_read", delta: 0, target: "do", planes: planes(10, 80) });
+  assert.equal(r.ok, false);
+  if (r.ok) return;
+  assert.equal(r.refusal.kind, "limit");
+  if (r.refusal.kind !== "limit") return;
+  assert.equal(r.refusal.backend, "d1");
+  assert.equal(r.refusal.store, "tenant-d1");
+  assert.equal(r.refusal.step, "degraded");
+  // Point reads and export are never shed.
+  assert.equal(admitTwoPlane({ op: "read", delta: 0, target: "do", planes: planes(10, 95) }).ok, true);
+  assert.equal(admitTwoPlane({ op: "export", delta: 0, target: "d1", planes: planes(95, 95) }).ok, true);
+});
+
+test("two planes: journal appends ride the reserve, and only their own plane's hard limit refuses them", () => {
+  // The DO is refused, but the append lands on D1 with room: allowed.
+  const ok = admitTwoPlane({ op: "journal_append", delta: 5, target: "d1", planes: planes(95, 50) });
+  assert.equal(ok.ok, true);
+  if (ok.ok) assert.equal(ok.value.step, "refused");
+  // An append that overruns D1 is refused at D1's hard limit.
+  const over = admitTwoPlane({ op: "journal_append", delta: 10, target: "d1", planes: planes(10, 95) });
+  assert.equal(over.ok, false);
+  if (!over.ok && over.refusal.kind === "limit") {
+    assert.equal(over.refusal.threshold, 1);
+    assert.equal(over.refusal.backend, "d1");
+  }
+  // A KV write that overruns the DO is refused there even with D1 empty.
+  const kv = admitTwoPlane({ op: "write", delta: 10, target: "do", planes: planes(95, 0) });
+  assert.equal(kv.ok, false);
+  if (!kv.ok && kv.refusal.kind === "limit") assert.equal(kv.refusal.backend, "do_sqlite");
+  // A non-journal write with room on its plane is still refused while
+  // the other plane is at the refused step.
+  const shed = admitTwoPlane({ op: "write", delta: 1, target: "do", planes: planes(10, 92) });
+  assert.equal(shed.ok, false);
+  if (!shed.ok && shed.refusal.kind === "limit") assert.equal(shed.refusal.backend, "d1");
 });

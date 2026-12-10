@@ -13,12 +13,19 @@
 //! `tests/android_dependency_boundary.rs` check enforces that boundary;
 //! keep it green when adding re-exports.
 //!
+//! Slice 3 adds [`journal`]: the local journal (the existing
+//! `LocalEvents` store, no second schema) and reconnect sync over the
+//! existing range-sync seam, with a save shown as synchronized only
+//! after a clean session confirms the peer holds it.
+//!
 //! No world hosting, remote-drive integration, recovery semantics,
 //! phone-provider surfaces, push service, or background-presence promise
 //! lives here — those are later slices.
 
 pub mod enrollment;
+pub mod journal;
 pub mod session;
 
 pub use enrollment::{SecretBuffer, StoragePosture, WrappingKeyLevel};
+pub use journal::{ClientJournal, SyncReport, SyncState};
 pub use session::{ClientIdentity, SessionError, TestWorld};

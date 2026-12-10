@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BOUNDED_DASHBOARD_PATHS, createDashboardResponseDeadline } from "../src/assembly-deadline.ts";
@@ -14,6 +14,32 @@ const routes = [
   "/quota",
   "/api/quota.json",
 ] as const;
+
+/**
+ * Resolves once a persisted last-good file in `dir` holds `value` as its
+ * `v`, then lets the shared run's settle callbacks clear the in-flight
+ * entry. The persist (write then rename) is the run's last await.
+ */
+async function untilPersisted(dir: string, value: string, limitMs = 5_000): Promise<void> {
+  const deadline = Date.now() + limitMs;
+  for (;;) {
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith(".json")) continue;
+      try {
+        const record = JSON.parse(readFileSync(join(dir, name), "utf8")) as { body: string };
+        const body = JSON.parse(Buffer.from(record.body, "base64").toString("utf8")) as { v?: string };
+        if (body.v === value) {
+          await Bun.sleep(5);
+          return;
+        }
+      } catch {
+        // A file mid-replace is skipped; the next poll reads it whole.
+      }
+    }
+    if (Date.now() > deadline) throw new Error(`no persisted last-good with v=${value} within ${limitMs} ms`);
+    await Bun.sleep(5);
+  }
+}
 
 describe("dashboard assembly deadline (#5664)", () => {
   it("covers only the eight routes whose complete assembly can outlive Bun's request window", () => {
@@ -342,8 +368,12 @@ describe("dashboard assembly deadline (#5664)", () => {
       expect(JSON.parse(await cold.text())).toMatchObject({ v: "old", stale: true });
       // The background assembly settles and seeds memory; the next
       // stalled request is served the late response as ordinary
-      // in-memory stale (no pre-restart wording).
-      await Bun.sleep(80);
+      // in-memory stale (no pre-restart wording). Wait for the run to
+      // finish its disk persist rather than a fixed sleep: under CI load
+      // the 60 ms assembly plus the persist can outlive any fixed pause,
+      // and a stalled call that arrives while the run is still in flight
+      // joins it (#7065) and gets "late" unmarked.
+      await untilPersisted(dir, "late");
       const stale = await after(new Request("http://localhost/api/program.json"), stalled);
       const body = JSON.parse(await stale.text());
       expect(body).toMatchObject({ v: "late", stale: true });

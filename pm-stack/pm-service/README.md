@@ -270,13 +270,18 @@ the synchronous path's behaviour:
 - `src/worker.ts` + `wrangler.toml` — the Worker entry. `/health`
   reports `{ ok, service, version, deployedAt, ageSeconds }` with
   the VERSION and DEPLOYED_AT vars the
-  deploy workflow stamps per deploy; until the
-  tenant D1 binding is configured (or the transitional
-  `PM_TENANT_DB_URL` / `PM_TENANT_DB_TOKEN` secrets are set), the API
-  routes answer a structured 503 (an unconfigured store is an honest
-  state, never invented data). A bound D1 database is the preferred
-  read source; the legacy Turso adapter remains for the data-copy
-  transition.
+  deploy workflow stamps per deploy. Authenticated API reads require a
+  live `TENANCY_DB` mapping from `binding_id` to an active `tenant_db`
+  row; only the matching `PM_TENANT_US_D1`, `PM_TENANT_EU_D1`, or
+  `PM_TENANT_FEDRAMP_D1` binding is selected. Missing mappings and
+  stores fail closed; a configured single-store fallback is never used.
+- Production Code+PKCE composition is built from `PM_AUTH_DB`,
+  `TENANCY_DB`, and the configured OAuth provider vars/secrets. The
+  D1 store holds pending PKCE state, opaque browser sessions, and an
+  append-only session audit; provider token values are not persisted.
+  Deployment still needs its real D1 bindings and provider settings;
+  this source tree intentionally contains no account-specific database
+  IDs or provider secret.
 - `.github/workflows/pm-service-deploy.yml` — the design §4
   versions standard: test, `wrangler versions upload` stamped
   with the full commit SHA and timestamp, health gate after
@@ -358,3 +363,53 @@ tenant store secrets are set.
 Not in this slice, each tracked separately: quota/usage data in the
 tenant store, the Kaneo/Pad/Grist embeds, dispatch intake, the console
 gate, push notifications and the AA extras.
+
+## Reconcile engine, verify-only (#19427)
+
+`src/reconcile/engine.ts` is the engine-first half of the hosted
+`ReconcileDO` (design §5, #12831). `reconcileBoard` takes one board
+snapshot: the pool rows, plus the parsed Metadata block from each
+item's body. It returns the findings and the mutation plan the
+reconcile would apply. It applies nothing (`applied` is always 0),
+reads no lease, and writes no row. `findingRow` gives the
+`pm_reconcile_findings` row a finding would be recorded as.
+
+The checks are ported from the laptop aggregator's implementations
+of the same rules:
+
+- **Primary parent (#9060 §3):** at most one `primary-parent/` label,
+  naming a known epic. It must agree with the native parent or name
+  one of its ancestors. Violations are reported and never resolved.
+- **Metadata mirroring (#9060 §12):**
+  - A missing or invalid block gets a planned write. Its parent is the
+    native parent, or a single resolvable `primary-parent/` or `epic/`
+    label.
+  - An unresolvable or ambiguous parent is a needs-triage finding.
+  - A valid block that disagrees with the native parent is a finding.
+- **Additive labels (#9060 §10; design §7 invariant 5):**
+  - A block-named epic parent that the native slot does not carry is
+    mirrored to `primary-parent/<slug>`, by adding it.
+  - Mirroring that would need a removal is a finding.
+  - The plan has no remove operation.
+- **Closure gates (#9060 §7):** a closed epic whose subtree still holds
+  open work is reported, with each blocker named under its gate
+  condition.
+
+Every planned mutation carries the writer, epoch and check it came
+from (design §7 invariant 2). Lease wiring and epoch re-checks are the
+sibling slice #19428.
+
+The conformance fixtures are `test/fixtures/reconcile-conformance.json`:
+board snapshots with the findings and plan the spec requires.
+`test/reconcile-engine.test.ts` runs every case. Over all of them it
+also checks that:
+
+- nothing is applied;
+- no label is removed;
+- every mutation carries its provenance;
+- every generated block passes `validateMetadataBlock`;
+- input order does not change the report.
+
+```sh
+cd pm-stack/pm-service && bun test test/reconcile-engine.test.ts
+```

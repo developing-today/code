@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  buildLivePrompt,
   buildProbePayload,
   classifyResult,
   createProbeBudget,
@@ -12,10 +13,15 @@ import {
   DIRECT_PROBE_MAX_OUTPUT_TOKENS,
   extractFreeLeaves,
   parseArgs,
+  parsePayloadBlocks,
   ProbeError,
+  PROBE_BLOCK,
+  PROBE_DEFAULT_BLOCKS,
+  PROBE_MAX_BLOCKS,
   PROBE_SENTINEL,
   resolveDirectAdapter,
   runDirectProbe,
+  runLiveProbe,
   tagContextSource,
   UsageError,
 } from './free-context-probe.mjs';
@@ -288,4 +294,130 @@ test('CLI live direct probe fails closed with no credential and writes no record
   assert.match(result.stderr, /missing-credentials/);
   assert.match(result.stderr, /GROQ_API_KEY/);
   assert.equal(result.stdout, '', 'oracle: a probe that never ran produces no record');
+});
+
+// ---------------------------------------------------------------------------
+// Slice 5 (task 26844): configurable live payload size. Oracles: the mock
+// adapter receives exactly the selected block count with the sentinel last;
+// invalid and over-budget sizes make zero fetch calls; the default request
+// body is byte-identical to the pre-slice 8-block request.
+// ---------------------------------------------------------------------------
+const KILO_LEAF = { provider: 'kilo', model: 'kilo-auto/free', plan: 'kilo-free-plan' };
+const PRE_SLICE_PROMPT = `Repeat the final sentinel exactly and nothing else. Input payload follows:\n${PROBE_BLOCK.repeat(8)}${PROBE_SENTINEL}\n`;
+
+function sentPrompt(call) {
+  return JSON.parse(call.init.body).messages[0].content;
+}
+
+function blockCount(prompt) {
+  return prompt.split(PROBE_BLOCK).length - 1;
+}
+
+test('payload-blocks parsing is strict with an explicit range and default 8', () => {
+  assert.equal(PROBE_DEFAULT_BLOCKS, 8);
+  assert.equal(PROBE_MAX_BLOCKS, 65536);
+  assert.equal(parsePayloadBlocks(undefined), 8, 'oracle: absent option keeps the 8-block default');
+  assert.equal(parsePayloadBlocks('1'), 1);
+  assert.equal(parsePayloadBlocks('2048'), 2048);
+  assert.equal(parsePayloadBlocks(String(PROBE_MAX_BLOCKS)), PROBE_MAX_BLOCKS);
+  for (const bad of ['0', '-1', '1.5', '08', '1e3', '0x10', ' 8', '8 ', 'eight', String(PROBE_MAX_BLOCKS + 1), '99999999999999999999']) {
+    assert.throws(() => parsePayloadBlocks(bad), UsageError, `oracle: ${JSON.stringify(bad)} is rejected`);
+  }
+  assert.deepEqual(parseArgs(['--live', '--payload-blocks=64']).options, { '--payload-blocks': '64' });
+  assert.throws(() => parseArgs(['--payload-blocks', '4', '--payload-blocks', '8']), UsageError);
+  assert.throws(() => parseArgs(['--live', '--payload-blocks']), UsageError);
+});
+
+test('live prompt size guard refuses over-budget payloads from lengths alone', () => {
+  const { prompt, payload, estimatedPromptTokens } = buildLivePrompt({ blocks: 8, maxInputTokens: 8000 });
+  assert.equal(prompt, PRE_SLICE_PROMPT, 'oracle: default prompt is byte-identical to the pre-slice request');
+  assert.equal(estimatedPromptTokens, Math.ceil(prompt.length / 4));
+  assert.equal(payload, buildProbePayload({ blocks: 8 }));
+  const big = buildLivePrompt({ blocks: 2048, maxInputTokens: 64000 });
+  assert.equal(big.estimatedPromptTokens, Math.ceil(big.prompt.length / 4), 'oracle: the length-only estimate equals chars/4 of the built prompt');
+  assert.throws(() => buildLivePrompt({ blocks: 2048, maxInputTokens: 8000 }), (err) => err instanceof UsageError && /exceeds --max-input-tokens 8000/.test(err.message));
+  assert.throws(() => buildLivePrompt({ blocks: PROBE_MAX_BLOCKS + 1, maxInputTokens: 1e9 }), UsageError);
+  assert.throws(() => buildLivePrompt({ blocks: 0, maxInputTokens: 8000 }), UsageError);
+});
+
+test('live probe sends the selected block count with the sentinel last to the direct adapter', async () => {
+  const { fetchImpl, calls } = mockJsonFetch({
+    model: 'openai/gpt-oss-120b',
+    usage: { prompt_tokens: 40000, completion_tokens: 12 },
+    choices: [{ message: { content: PROBE_SENTINEL }, finish_reason: 'stop' }],
+  });
+  const { record } = await runLiveProbe({
+    leaf: GROQ_LEAF,
+    leaves: WIRED_LEAVES,
+    blocks: 2048,
+    maxInputTokens: 64000,
+    timeoutMs: 5000,
+    env: { GROQ_API_KEY: 'test-only' },
+    fetchImpl,
+  });
+  assert.equal(calls.length, 1, 'oracle: one bounded live call');
+  const prompt = sentPrompt(calls[0]);
+  assert.equal(blockCount(prompt), 2048, 'oracle: the request carries exactly the selected block count');
+  assert.ok(prompt.endsWith(`${PROBE_SENTINEL}\n`), 'oracle: the end sentinel stays last');
+  assert.equal(JSON.parse(calls[0].init.body).max_tokens, DIRECT_PROBE_MAX_OUTPUT_TOKENS, 'oracle: the 64-token output cap is unchanged');
+  assert.equal(record.payloadBlocks, 2048);
+  assert.equal(record.outcome, 'pass-sentinel');
+  assert.match(record.note, /context-boundary probe at 2048 blocks/);
+  assert.ok(!JSON.stringify(record).includes('test-only'), 'oracle: no credential value in the record');
+});
+
+test('live probe default request is unchanged for keyless Kilo', async () => {
+  const { fetchImpl, calls } = mockJsonFetch({
+    model: 'kilo-auto/free',
+    usage: { prompt_tokens: 160, completion_tokens: 8 },
+    choices: [{ message: { content: PROBE_SENTINEL }, finish_reason: 'stop' }],
+  });
+  const { record } = await runLiveProbe({ leaf: KILO_LEAF, leaves: [KILO_LEAF], maxInputTokens: 8000, timeoutMs: 5000, env: {}, fetchImpl });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://ai-gateway.kilo.ai/api/v1/chat/completions');
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    model: 'kilo-auto/free',
+    messages: [{ role: 'user', content: PRE_SLICE_PROMPT }],
+    max_tokens: 64,
+    stream: false,
+  }, 'oracle: the default request body equals the pre-slice 8-block request');
+  assert.equal(record.payloadBlocks, 8);
+  assert.equal(record.adapter, 'kilo-keyless');
+  assert.match(record.note, /This is not a context-ceiling test/);
+});
+
+test('invalid and over-budget live payloads make zero network calls', async () => {
+  const { fetchImpl, calls } = mockJsonFetch({});
+  for (const leaf of [GROQ_LEAF, KILO_LEAF]) {
+    await assert.rejects(
+      runLiveProbe({ leaf, leaves: [...WIRED_LEAVES, KILO_LEAF], blocks: 2048, maxInputTokens: 8000, timeoutMs: 5000, env: { GROQ_API_KEY: 'test-only' }, fetchImpl }),
+      (err) => err instanceof UsageError && /exceeds --max-input-tokens/.test(err.message),
+    );
+    for (const blocks of [0, -3, 1.5, PROBE_MAX_BLOCKS + 1]) {
+      await assert.rejects(
+        runLiveProbe({ leaf, leaves: [...WIRED_LEAVES, KILO_LEAF], blocks, maxInputTokens: 1e9, timeoutMs: 5000, env: { GROQ_API_KEY: 'test-only' }, fetchImpl }),
+        UsageError,
+      );
+    }
+  }
+  const missingKey = await runLiveProbe({ leaf: GROQ_LEAF, leaves: WIRED_LEAVES, blocks: 64, maxInputTokens: 8000, timeoutMs: 5000, env: {}, fetchImpl });
+  assert.equal(missingKey.failedClosed.code, 'missing-credentials', 'oracle: the direct-adapter credential gate still applies at any size');
+  assert.equal(calls.length, 0, 'oracle: no invalid, over-budget or uncredentialed probe reaches fetch');
+});
+
+test('CLI rejects bad payload-blocks values and dry-run use with exit 2 and no record', () => {
+  const env = { ...process.env, GROQ_API_KEY: 'test-only-never-sent' };
+  const cases = [
+    ['--live', '--leaf', 'groq/openai/gpt-oss-120b', '--max-probes', '1', '--payload-blocks', '0'],
+    ['--live', '--leaf', 'groq/openai/gpt-oss-120b', '--max-probes', '1', '--payload-blocks', 'lots'],
+    ['--live', '--leaf', 'groq/openai/gpt-oss-120b', '--max-probes', '1', '--payload-blocks', String(PROBE_MAX_BLOCKS + 1)],
+    ['--live', '--leaf', 'groq/openai/gpt-oss-120b', '--max-probes', '1', '--payload-blocks', '4096'],
+    ['--payload-blocks', '16'],
+  ];
+  for (const args of cases) {
+    const result = spawnSync(process.execPath, [script, ...args], { cwd: root, encoding: 'utf8', env });
+    assert.equal(result.status, 2, `${args.join(' ')}: ${result.stderr}`);
+    assert.match(result.stderr, /payload-blocks|max-input-tokens/);
+    assert.equal(result.stdout, '', 'oracle: a refused probe produces no record');
+  }
 });

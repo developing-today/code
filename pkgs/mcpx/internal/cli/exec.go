@@ -185,6 +185,7 @@ func (a *App) localService(store *artifacts.Store, c *Client, cfg *config.Config
 	lim.ChunkBytes = set.Bytes("artifacts.chunkBytes")
 	lim.InterceptImages = set.Bool("artifacts.interceptImages")
 	lim.StdoutLimit = set.Bytes("exec.maxOutputBytes")
+	lim.ResultBudget = set.Bytes("script.resultBudget")
 	svc := &execsvc.Service{
 		Store: store,
 		// The script runs in this process's machine, and the daemon whose
@@ -222,6 +223,7 @@ func (a *App) localService(store *artifacts.Store, c *Client, cfg *config.Config
 	// The configured default model, for a prompt hook that names
 	// none of its own (see execsvc.Service.ModelDefault).
 	svc.ModelDefault = set.String("model.default")
+	svc.PromptModel = strings.TrimSpace(set.String("prompt.model"))
 	// Config-declared hooks apply to local runs exactly as they do
 	// to daemon runs: without this the service's Hooks stayed empty
 	// and a prompt (or script) entry in script.hooks was silently
@@ -783,6 +785,7 @@ func (a *App) execOnDaemon(ctx context.Context, c *Client, fs *flag.FlagSet, inl
 		DryRun:                 rf.dryRun,
 		Env:                    withInputReport(sh.env, a.stdoutOverride == nil),
 		TypeCheck:              sh.typecheck,
+		Compile:                sh.compile,
 		TypeCheckDefaulted:     sh.checkDefaulted,
 		TypeCheckOnError:       sh.checkOnError,
 		TypeCheckOnUnsupported: sh.checkOnUnsupported,

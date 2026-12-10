@@ -20,6 +20,7 @@ import { AppRotationGitHubWriter, FixtureGitHubWriter } from "./github.ts";
 import { LibSQLQueueStore, type SyncSqlDb } from "./libsql-queue-store.ts";
 import { openHranaQueueStore } from "./libsql-hrana-queue-store.ts";
 import { openD1QueueStore } from "./d1-queue-store.ts";
+import { D1AinventorySourcesStore } from "./ainventory-sources.ts";
 import { openD1BackfillRunStore, openD1MetadataStore } from "./d1-metadata-stores.ts";
 import { openD1SessionRegistry } from "./d1-session-registry.ts";
 import { r2KvBlobBucket } from "./kv-blobs.ts";
@@ -30,12 +31,17 @@ import { dispatch } from "./router.ts";
 import { openD1DecisionsStore } from "./d1-decisions-store.ts";
 import { MemoryActionsExecStore, type ActionsExecStore } from "./actions-exec-store.ts";
 import { openD1ActionsExecStore } from "./d1-actions-exec-store.ts";
+import { openD1KvTenancyStore } from "./d1-kv-tenancy.ts";
+import type { D1DatabaseLike } from "./d1-queue-store.ts";
+import type { KvTenancyAuthority } from "./membership.ts";
 import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
+import { runHostedFeedBuild } from "./feed-builder.ts";
 import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
 import { httpDecisionEventsPublisher, httpDecisionEventsPushNotifier } from "./decision-events-publish.ts";
 import { FixtureSessionRegistry, type SessionRegistry } from "./sessions.ts";
 import { FixtureMetadataStore, type MetadataStore } from "./stamping.ts";
+import { MembershipBackedTenancyDirectory } from "./tenancy.ts";
 
 // Session registry seam (#12584), behind the SessionRegistry
 // interface in src/sessions.ts. With the QUEUE_D1 binding present,
@@ -103,6 +109,19 @@ const feedStore = new FixtureFeedStore();
 // isolate-lifetime semantics of the other seams.
 const actionsExecStore = new MemoryActionsExecStore();
 
+// One D1 authority object per binding identity: buildDeps runs on every
+// fetch, while the D1 store caches its lazy schema check per instance.
+const kvTenancyStores = new WeakMap<D1DatabaseLike, KvTenancyAuthority>();
+
+function kvTenancyAuthorityFor(db: D1DatabaseLike): KvTenancyAuthority {
+  let store = kvTenancyStores.get(db);
+  if (!store) {
+    store = openD1KvTenancyStore(db);
+    kvTenancyStores.set(db, store);
+  }
+  return store;
+}
+
 /** The file → connection opener the libSQL queue door needs: it
  *  turns QUEUE_LIBSQL_FILE into the store's SyncSqlDb (tests and
  *  local dev inject node:sqlite here — the Worker bundle itself
@@ -158,7 +177,15 @@ function bindingFetch(binding: {
  * opener carries QUEUE_LIBSQL_FILE to a connection (local dev /
  * tests); without it the fixture store stands in. */
 export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
-  const config = configFromEnv(env);
+  const baseConfig = configFromEnv(env);
+  const kvTenancyAuthority = env.TENANCY_D1 ? kvTenancyAuthorityFor(env.TENANCY_D1) : undefined;
+  const config =
+    baseConfig.tenancy && kvTenancyAuthority
+      ? {
+          ...baseConfig,
+          tenancy: new MembershipBackedTenancyDirectory(baseConfig.tenancy, kvTenancyAuthority),
+        }
+      : baseConfig;
   // Queue backend selection (#14866): a bound D1 database wins over
   // the Turso/libSQL backends \u2014 the binding's presence is the
   // operator's explicit Cloudflare-first choice. wrangler.toml binds
@@ -228,12 +255,14 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     backfillRunStore: resolvedBackfillRuns,
     ...(bridge ? { bridge } : {}),
     ...(kvPrimary ? { kvPrimary } : {}),
+    ...(kvTenancyAuthority ? { kvTenancyAuthority } : {}),
     ...(kvGroupPrimaries.size > 0 ? { kvGroupPrimaries } : {}),
     ...(env.KV_BLOBS ? { kvBlobs: r2KvBlobBucket(env.KV_BLOBS) } : {}),
     ...(env.KV_BLOB_CAPABILITY_KEY ? { kvBlobCapabilityKey: env.KV_BLOB_CAPABILITY_KEY } : {}),
     secretsStore: resolvedSecretsStore,
     decisionsStore: resolvedDecisionsStore,
     feedStore: resolvedFeedStore,
+    ...(env.FLEET_CONFIG_D1 ? { ainventorySources: new D1AinventorySourcesStore(env.FLEET_CONFIG_D1) } : {}),
     actionsExecStore: resolvedActionsExecStore,
     ...(env.ACTIONS_EXEC_JWKS_URL ? { actionsExecJwksUri: env.ACTIONS_EXEC_JWKS_URL } : {}),
     ...(env.ACTIONS_EXEC_APPLY_KEY ? { actionsExecApplyKey: env.ACTIONS_EXEC_APPLY_KEY } : {}),
@@ -307,16 +336,58 @@ export function kvGroupPrimariesFor(config: Pick<HostedConfig, "kvGroupLibsql">)
   return primaries;
 }
 
+/** The cron trigger's controller and execution-context shapes,
+ * narrowed locally like the binding surfaces in src/config.ts —
+ * this package compiles without the Workers types package, and
+ * the scheduled handler needs only these two members. */
+export interface ScheduledControllerLike {
+  readonly cron: string;
+  readonly scheduledTime: number;
+}
+
+export interface ExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
 export default {
   async fetch(req: Request, env: HostedEnv): Promise<Response> {
     return dispatch(req, buildDeps(env));
   },
 
-  // No scheduled handler: the interval ingestion sweep that used
-  // to run here every 15 minutes is retired (C2-S4, #17079;
+  // The scheduled handler is the hosted feed builder (#20764):
+  // on the cron trigger (wrangler.toml, every 5 minutes) it
+  // regenerates the fleet feed's consumer projection from the
+  // decisions door's D1 store into the feed door's KV store
+  // (src/feed-builder.ts), so the feed's hosted-owned sections
+  // stay fresh with the laptop aggregator down. It runs only in
+  // the production binding shape (QUEUE_D1 + FEED_KV present);
+  // any other shape logs a skip — a local/dev isolate must never
+  // publish fixture state as the fleet feed. A failed build logs
+  // and leaves the stored projection untouched: readers label
+  // staleness from generatedAt, never a silent gap.
+  //
+  // This is not the retired ingestion sweep (C2-S4, #17079;
   // design D8 — inert: INGESTION_REPOS was never populated in
   // production and the sweep route was not adopted on a timer).
-  // The sweeper survives as the on-demand door,
-  // POST /v1/ingestion/sweep, and backfill covers whole-scope
-  // passes; wrangler.toml declares no cron trigger.
+  // That sweeper survives as the on-demand door,
+  // POST /v1/ingestion/sweep; it stays off the timer.
+  async scheduled(_controller: ScheduledControllerLike, env: HostedEnv, ctx: ExecutionContextLike): Promise<void> {
+    if (!env.QUEUE_D1 || !env.FEED_KV) {
+      console.log("feed-builder: skipped (production bindings QUEUE_D1 + FEED_KV not both present)");
+      return;
+    }
+    ctx.waitUntil(
+      runHostedFeedBuild(buildDeps(env))
+        .then((build) => {
+          console.log(
+            `feed-builder: published projection generated ${build.generatedAt} (${build.decisionResolutions} resolutions: ${build.doorResolutions} door + ${build.carriedResolutions} carried; ${build.answers} answers carried; ${build.doorSets} door sets)`,
+          );
+        })
+        .catch((err: unknown) => {
+          console.error(
+            `feed-builder: build failed (${err instanceof Error ? err.message : String(err)}); stored projection untouched`,
+          );
+        }),
+    );
+  },
 };

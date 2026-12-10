@@ -10,10 +10,16 @@ meta-reviewer (#1340) runs: given a ledger file and a list of config
 changes in a window, it reports which changes have no matching event
 and which events are malformed or incomplete.
 
-Ledger format: JSONL, one event per line, fields per #1339:
+Ledger formats:
+
+- JSONL, one event per line, fields per #1339:
   timestamp (ISO-8601), pool, change (PR link, "PR #N", or "commit <sha>"),
   rationale, expected_effect, window, before_snapshot (non-empty object).
   outcome (measured follow-up) is optional and appended later.
+- The steward's append-only Markdown ledger, headed by
+  `## <UTC ISO> — <change|no-change> — <summary>`, with `Pools before`,
+  `Change`, `Rationale`, `Expected effect`, and `Review-by` bullets.
+  `Change` references to a PR or commit are matched against config history.
 
 Changes file: JSON produced from the canonical config's history:
   {"config": ".opencode/opencode.jsonc",
@@ -35,7 +41,10 @@ event; 2 usage error or unreadable changes file.
 
 Usage:
   python3 -I scripts/change_ledger.py check \
-    --ledger ~/workspace/goals/keep-the-four-repos-healthy/hidden_files/change-event-ledger.jsonl \
+    --ledger ~/workspace/goals/keep-the-four-repos-healthy/hidden_files/pool-change-ledger.md \
+    --changes /tmp/config-changes.json
+  python3 -I scripts/change_ledger.py correlate \
+    --ledger ~/workspace/goals/keep-the-four-repos-healthy/hidden_files/pool-change-ledger.md \
     --changes /tmp/config-changes.json
 """
 
@@ -43,7 +52,7 @@ import argparse
 import json
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 REQUIRED_TEXT_FIELDS = (
     "timestamp",
@@ -55,6 +64,16 @@ REQUIRED_TEXT_FIELDS = (
 )
 PR_RE = re.compile(r"(?:pull/|#)(\d+)")
 SHA_RE = re.compile(r"\b[0-9a-f]{40}\b")
+MARKDOWN_HEADING_RE = re.compile(
+    r"^## (?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)"
+    r" — (?P<kind>change|no-change) — (?P<summary>.*)$"
+)
+MARKDOWN_FIELD_RE = re.compile(
+    r"^- (?:(?P<field>Pools before|Snapshot|Hub snapshot|Quota picture)"
+    r"(?: \([^\n]*\))?|"
+    r"(?P<other>Change|Rationale|Balance judgment|Expected effect|Review-by))"
+    r":\s*(?P<value>.*)$"
+)
 
 
 class Parser(argparse.ArgumentParser):
@@ -73,8 +92,20 @@ def build_parser():
     )
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check", help="check a ledger against a changes file")
-    check.add_argument("--ledger", required=True, help="path to the ledger JSONL file")
+    check.add_argument(
+        "--ledger", required=True, help="path to a JSONL or steward Markdown ledger"
+    )
     check.add_argument("--changes", required=True, help="path to the changes JSON file")
+    correlate = sub.add_parser(
+        "correlate",
+        help="find config changes bracketed by unique ledger observations",
+    )
+    correlate.add_argument(
+        "--ledger", required=True, help="path to a Markdown or JSONL ledger"
+    )
+    correlate.add_argument(
+        "--changes", required=True, help="path to the changes JSON file"
+    )
     return parser
 
 
@@ -88,8 +119,21 @@ def _valid_timestamp(value):
     return True
 
 
+def _parse_timestamp(value):
+    """Parse ISO-8601 values, treating a date-only value as UTC midnight."""
+    if not _valid_timestamp(value):
+        return None
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
 def _event_defects(line_no, event):
     """Defect dicts for one parsed event; [] when the event is complete."""
+    if event.get("format") == "markdown" and not event.get("match_requires_ref", False):
+        # Markdown no-change/process entries do not all use the JSONL schema.
+        # They cannot cover a config change, so validate the change-bearing
+        # entries against the fields needed for a trustworthy match.
+        return []
     defects = []
     for field in REQUIRED_TEXT_FIELDS:
         value = event.get(field)
@@ -122,7 +166,7 @@ def _event_defects(line_no, event):
             }
         )
     refs = extract_refs(event.get("change"))
-    if not refs:
+    if event.get("match_requires_ref", True) and not refs:
         defects.append(
             {
                 "line": line_no,
@@ -149,6 +193,205 @@ def load_changes(path):
     return doc
 
 
+def _markdown_events(lines):
+    """Normalize steward Markdown entries to the checker's event shape."""
+    events = []
+    current = None
+
+    def finish():
+        if current is None:
+            return
+        fields = current["fields"]
+        before = next(
+            (
+                fields[name].strip()
+                for name in (
+                    "Pools before",
+                    "Snapshot",
+                    "Hub snapshot",
+                    "Quota picture",
+                )
+                if fields.get(name, "").strip()
+            ),
+            "",
+        )
+        raw_change = current["fields"].get("Change", "").strip()
+        if current["kind"] == "no-change":
+            change = "none"
+            match_requires_ref = False
+        else:
+            ref_pattern = re.compile(
+                r"(?:\bPR\s*(?:#|/)\d+|pull/\d+|\b[0-9a-f]{40}\b)",
+                re.IGNORECASE,
+            )
+            reference_text = (
+                raw_change if ref_pattern.search(raw_change) else current["summary"]
+            )
+            references = [
+                match.group(0) for match in ref_pattern.finditer(reference_text)
+            ]
+            change = "; ".join(references) if references else "none"
+            match_requires_ref = bool(references)
+        rationale = fields.get("Rationale", fields.get("Balance judgment", "")).strip()
+        expected = fields.get("Expected effect", "").strip()
+        review_by = fields.get("Review-by", "").strip()
+        events.append(
+            (
+                current["line"],
+                {
+                    "timestamp": current["timestamp"],
+                    "pool": "recorded in ledger snapshot",
+                    "change": change,
+                    "rationale": rationale or current["summary"],
+                    "expected_effect": expected,
+                    "window": review_by,
+                    "before_snapshot": {"markdown": before} if before else {},
+                    "format": "markdown",
+                    "match_requires_ref": match_requires_ref,
+                },
+            )
+        )
+
+    for line_no, raw in enumerate(lines, start=1):
+        heading = MARKDOWN_HEADING_RE.match(raw.rstrip("\n"))
+        if heading:
+            finish()
+            current = {
+                "line": line_no,
+                "timestamp": heading.group("timestamp"),
+                "kind": heading.group("kind"),
+                "summary": heading.group("summary"),
+                "fields": {},
+            }
+            continue
+        if current is None:
+            continue
+        field = MARKDOWN_FIELD_RE.match(raw.rstrip("\n"))
+        if field:
+            name = field.group("field") or field.group("other")
+            current["fields"][name] = field.group("value")
+    finish()
+    return events
+
+
+def correlate(ledger_path, changes_path):
+    """Report changes bracketed by consecutive ledger observations.
+
+    A unique interval is a review candidate, not a ledger match: the
+    surrounding observations do not prove that the recorded snapshot was
+    captured for that change. The report preserves both source line numbers
+    so a reviewer can inspect the contemporaneous evidence before recording
+    an event.
+    """
+    doc = load_changes(changes_path)
+    with open(ledger_path, encoding="utf-8") as fh:
+        ledger_text = fh.read()
+    lines = ledger_text.splitlines()
+    if ledger_path.lower().endswith(".md") or ledger_text.lstrip().startswith(
+        "# Pool change-event ledger"
+    ):
+        events = _markdown_events(lines)
+        ledger_format = "markdown"
+    else:
+        events = []
+        invalid_events = []
+        ledger_format = "jsonl"
+        for line_no, raw in enumerate(lines, start=1):
+            if not raw.strip():
+                continue
+            try:
+                event = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                invalid_events.append({"line": line_no, "error": str(exc)})
+                continue
+            if isinstance(event, dict):
+                events.append((line_no, event))
+            else:
+                invalid_events.append(
+                    {"line": line_no, "error": "event must be a JSON object"}
+                )
+    if ledger_format == "markdown":
+        invalid_events = []
+
+    observations = []
+    for line_no, event in events:
+        stamp = event.get("timestamp")
+        if not _valid_timestamp(stamp):
+            continue
+        at = _parse_timestamp(stamp)
+        observations.append((at, line_no, event))
+    observations.sort(key=lambda item: (item[0], item[1]))
+
+    dated_changes = []
+    undated_changes = []
+    for entry in doc["changes"]:
+        if not isinstance(entry, dict):
+            undated_changes.append(entry)
+            continue
+        raw_date = entry.get("date") or entry.get("mergedAt")
+        if not _valid_timestamp(raw_date):
+            undated_changes.append(entry)
+            continue
+        dated_changes.append((_parse_timestamp(raw_date), entry))
+    dated_changes.sort(key=lambda item: item[0])
+
+    candidates = []
+    ambiguous = []
+    unbracketed = []
+    for change_at, change in dated_changes:
+        before = [o for o in observations if o[0] < change_at]
+        after = [o for o in observations if o[0] > change_at]
+        if not before or not after:
+            unbracketed.append(change)
+            continue
+        prior = before[-1]
+        following = after[0]
+        interval_changes = [
+            entry for at, entry in dated_changes if prior[0] < at < following[0]
+        ]
+        if len(interval_changes) != 1:
+            ambiguous.append(
+                {
+                    "change": change,
+                    "before_line": prior[1],
+                    "after_line": following[1],
+                    "changes_in_interval": len(interval_changes),
+                }
+            )
+            continue
+        snapshot = prior[2].get("before_snapshot")
+        if not isinstance(snapshot, dict) or not snapshot:
+            unbracketed.append(change)
+            continue
+        candidates.append(
+            {
+                "change": change,
+                "before_line": prior[1],
+                "before_at": prior[2]["timestamp"],
+                "before_snapshot": snapshot,
+                "after_line": following[1],
+                "after_at": following[2]["timestamp"],
+                "interval_change_count": 1,
+                "review_required": True,
+            }
+        )
+
+    return {
+        "config": doc.get("config", ""),
+        "window": doc.get("window", {}),
+        "ledger": {"path": ledger_path, "format": ledger_format},
+        "total_changes": len(doc["changes"]),
+        "dated_changes": len(dated_changes),
+        "unique_interval_candidates": candidates,
+        "unique_interval_count": len(candidates),
+        "ambiguous_intervals": ambiguous,
+        "unbracketed_changes": unbracketed,
+        "undated_changes": undated_changes,
+        "invalid_events": invalid_events,
+        "note": "Candidates need human source review and do not count as ledger matches.",
+    }
+
+
 def check(ledger_path, changes_path):
     """Check the ledger; return the report dict (includes exit_code)."""
     doc = load_changes(changes_path)
@@ -170,6 +413,7 @@ def check(ledger_path, changes_path):
         "ledger": {"path": ledger_path, "missing": False, "events": 0},
         "total_changes": len(changes),
         "matched": 0,
+        "matches": [],
         "unmatched": [],
         "defects": [],
         "outside_window_events": [],
@@ -177,37 +421,50 @@ def check(ledger_path, changes_path):
 
     try:
         with open(ledger_path, encoding="utf-8") as fh:
-            lines = fh.readlines()
+            ledger_text = fh.read()
     except FileNotFoundError:
         report["ledger"]["missing"] = True
         report["unmatched"] = list(changes)
         report["exit_code"] = 1 if changes else 0
         return report
 
+    lines = ledger_text.splitlines()
+    if ledger_path.lower().endswith(".md") or ledger_text.lstrip().startswith(
+        "# Pool change-event ledger"
+    ):
+        ledger_events = _markdown_events(lines)
+        report["ledger"]["format"] = "markdown"
+    else:
+        ledger_events = []
+        report["ledger"]["format"] = "jsonl"
+        for line_no, raw in enumerate(lines, start=1):
+            if not raw.strip():
+                continue
+            try:
+                event = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                report["defects"].append(
+                    {
+                        "line": line_no,
+                        "kind": "malformed_event",
+                        "detail": "not valid JSON: %s" % exc,
+                    }
+                )
+                continue
+            if not isinstance(event, dict):
+                report["defects"].append(
+                    {
+                        "line": line_no,
+                        "kind": "malformed_event",
+                        "detail": "event must be a JSON object",
+                    }
+                )
+                continue
+            ledger_events.append((line_no, event))
+
     matched_keys = set()
-    for line_no, raw in enumerate(lines, start=1):
-        if not raw.strip():
-            continue
-        try:
-            event = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            report["defects"].append(
-                {
-                    "line": line_no,
-                    "kind": "malformed_event",
-                    "detail": "not valid JSON: %s" % exc,
-                }
-            )
-            continue
-        if not isinstance(event, dict):
-            report["defects"].append(
-                {
-                    "line": line_no,
-                    "kind": "malformed_event",
-                    "detail": "event must be a JSON object",
-                }
-            )
-            continue
+    matches_by_change = {}
+    for line_no, event in ledger_events:
         report["ledger"]["events"] += 1
         defects = _event_defects(line_no, event)
         report["defects"].extend(defects)
@@ -215,21 +472,32 @@ def check(ledger_path, changes_path):
             # An incomplete event is not a ledger event for its change.
             continue
         prs, shas = extract_refs(event["change"])
-        hit = False
+        matched_indices = set()
         for pr in prs:
             if pr in by_pr:
-                matched_keys.add(by_pr[pr])
-                hit = True
+                matched_indices.add(by_pr[pr])
         for sha in shas:
             if sha in by_sha:
-                matched_keys.add(by_sha[sha])
-                hit = True
-        if not hit:
+                matched_indices.add(by_sha[sha])
+        if matched_indices:
+            evidence = {
+                "line": line_no,
+                "change": event["change"],
+                "before_snapshot": event["before_snapshot"],
+            }
+            for index in matched_indices:
+                matched_keys.add(index)
+                matches_by_change.setdefault(index, []).append(evidence)
+        elif prs or shas:
             report["outside_window_events"].append(
                 {"line": line_no, "change": event["change"]}
             )
 
     report["matched"] = len(matched_keys)
+    report["matches"] = [
+        {"change": changes[index], "ledger_events": matches_by_change[index]}
+        for index in sorted(matches_by_change)
+    ]
     report["unmatched"] = [c for i, c in enumerate(changes) if i not in matched_keys]
     report["exit_code"] = (
         0 if (not report["unmatched"] and not report["defects"]) else 1
@@ -239,6 +507,30 @@ def check(ledger_path, changes_path):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if args.command == "correlate":
+        try:
+            report = correlate(args.ledger, args.changes)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(
+                "change_ledger.py: error: cannot read correlation inputs: %s" % exc,
+                file=sys.stderr,
+            )
+            return 2
+        print(json.dumps(report, indent=2))
+        print(
+            (
+                "change-event correlation: %d unique interval candidate(s), "
+                "%d ambiguous, %d unbracketed, %d undated; candidates are not ledger matches"
+            )
+            % (
+                report["unique_interval_count"],
+                len(report["ambiguous_intervals"]),
+                len(report["unbracketed_changes"]),
+                len(report["undated_changes"]),
+            ),
+            file=sys.stderr,
+        )
+        return 0
     if args.command == "check":
         try:
             report = check(args.ledger, args.changes)

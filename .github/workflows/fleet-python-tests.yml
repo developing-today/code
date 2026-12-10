@@ -26,6 +26,7 @@ on:
         pkgs/fleet/crates/fleet-queue/src/turso_queue/**,
         pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py,
         pkgs/fleet/laptop-agent.py,
+        pkgs/fleet/speculative-verify.py,
         .github/workflows/fleet-python-tests.yml,
       ]
 permissions:
@@ -36,8 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13"
       - name: pkgs/fleet Python suites (#17753)

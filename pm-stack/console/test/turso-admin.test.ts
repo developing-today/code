@@ -23,6 +23,40 @@ import {
 const ROOT = join(import.meta.dir, "..", "..", "..");
 const WORKFLOW = readFileSync(join(ROOT, ".github", "workflows", TURSO_ADMIN_WORKFLOW), "utf8");
 
+function workflowRunScript(stepName: string): string {
+  const lines = WORKFLOW.split("\n");
+  const start = lines.findIndex((line) => line.trim() === `- name: ${stepName}`);
+  const nextStep = lines.findIndex((line, index) => index > start && /^      - name: /.test(line));
+  const end = nextStep < 0 ? lines.length : nextStep;
+  const run = lines.findIndex((line, index) => index > start && index < end && line.trim() === "run: |");
+  if (start < 0 || end < 0 || run < 0) throw new Error(`workflow step ${stepName} has no run block`);
+  return lines
+    .slice(run + 1, end)
+    .map((line) => (line.startsWith("          ") ? line.slice(10) : ""))
+    .join("\n");
+}
+
+const ADMIN_INPUTS = {
+  INPUT_OPERATION: "cleanup-test",
+  INPUT_DATABASE: "pm-acceptance-agent-next-20-14257-20261204",
+  INPUT_GROUP: TURSO_GROUP,
+  INPUT_EXPIRY: "1d",
+  INPUT_SECRET_NAME: "TURSO_ACCEPTANCE_AGENT_NEXT_20_14257",
+  INPUT_CONFIRM_DATABASE: "pm-acceptance-agent-next-20-14257-20261204",
+};
+
+function validateAdminInputs(overrides: Partial<typeof ADMIN_INPUTS> = {}) {
+  return Bun.spawnSync(["bash", "-c", workflowRunScript("Refuse a malformed request")], {
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      ...ADMIN_INPUTS,
+      ...overrides,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+}
+
 test("a request: what each operation must name, and what is refused", () => {
   expect(tursoAdminRequest({ operation: "create-db", database: "fleet-new" })).toEqual({
     operation: "create-db",
@@ -42,6 +76,7 @@ test("a request: what each operation must name, and what is refused", () => {
   });
   for (const bad of [
     { operation: "drop-db", database: "fleet-new" },
+    { operation: "cleanup-test", database: "pm-acceptance-fleet-new" },
     { operation: "create-db", database: "Fleet New" },
     { operation: "create-db", database: "../x" },
     { operation: "create-db", database: "fleet-new", group: "other-group" },
@@ -127,21 +162,49 @@ test("the workflow: born --tursodb in the named group, minted token straight int
   expect(WORKFLOW).toContain("REPO_AUTOMATION_TOKEN");
 });
 
-test("the organisation token is referenced by name only, in that one workflow", () => {
-  expect(WORKFLOW).toContain(`secrets.${TURSO_ORG_TOKEN_SECRET}`);
+test("cleanup-test accepts only a named throwaway database, its exact confirmation, and a temporary secret", () => {
+  expect(validateAdminInputs().exitCode).toBe(0);
+  for (const bad of [
+    { INPUT_DATABASE: "production-db" },
+    { INPUT_CONFIRM_DATABASE: "pm-acceptance-other" },
+    { INPUT_SECRET_NAME: "PRODUCTION_TOKEN" },
+    { INPUT_SECRET_NAME: "TURSO_ACCEPTANCE_" },
+    { INPUT_OPERATION: "drop-db" },
+  ]) {
+    expect(validateAdminInputs(bad).exitCode).not.toBe(0);
+  }
+
+  const cleanup = workflowRunScript("Destroy the test database and temporary secret");
+  expect(WORKFLOW).toContain("- cleanup-test");
+  expect(WORKFLOW).toContain("confirm_database:");
+  expect(WORKFLOW).toContain("INPUT_CONFIRM_DATABASE: ${{ inputs.confirm_database }}");
+  expect(WORKFLOW).toContain("if: inputs.operation == 'cleanup-test'");
+  expect(cleanup).toContain('turso db destroy "$INPUT_DATABASE" --yes');
+  expect(cleanup).toContain('gh secret delete "$INPUT_SECRET_NAME" --repo "$GITHUB_REPOSITORY"');
+  expect(cleanup).toContain('turso db list --group "$INPUT_GROUP"');
+  expect(cleanup).toContain("$1 == name");
+  expect(cleanup).not.toContain("gh secret list");
+  expect(cleanup).not.toMatch(/echo[^\n]*\$TURSO_API_TOKEN/);
+  expect(cleanup).not.toMatch(/cat[^\n]*token_file/);
+
+  // Cleanup remains a workflow-only action, never an app-dispatched operation.
+  expect(() => tursoAdminRequest({ operation: "cleanup-test", database: ADMIN_INPUTS.INPUT_DATABASE })).toThrow();
+});
+
+test("the organisation token comes from the scoped Fleet OIDC lookup", () => {
+  expect(WORKFLOW).toContain(TURSO_ORG_TOKEN_SECRET);
+  expect(WORKFLOW).toContain("id-token: write");
+  expect(WORKFLOW).toContain("fleet-secrets-turso-admin");
+  expect(WORKFLOW).not.toContain("secrets.TURSO_PLATFORM_API_TOKEN");
   const tracked = Bun.spawnSync(["git", "ls-files", "--", ".github/workflows", "pm-stack/console"], { cwd: ROOT })
     .stdout.toString()
     .split("\n")
     .filter(Boolean);
   const holders = tracked.filter((f) => readFileSync(join(ROOT, f), "utf8").includes(TURSO_ORG_TOKEN_SECRET));
   expect(holders.sort()).toEqual(
-    [
-      `.github/workflows/${TURSO_ADMIN_WORKFLOW}`,
-      "pm-stack/console/src/turso-admin.ts",
-      "pm-stack/console/test/turso-admin.test.ts",
-    ].sort(),
+    [`.github/workflows/${TURSO_ADMIN_WORKFLOW}`, "pm-stack/console/src/turso-admin.ts"].sort(),
   );
-  // The console names it (documentation of the split) but never reads a secret by it.
+  // The console names it (documentation of the split) but never reads a secret value.
   const consoleSrc = tracked
     .filter((f) => f.startsWith("pm-stack/console/src/"))
     .map((f) => readFileSync(join(ROOT, f), "utf8"))

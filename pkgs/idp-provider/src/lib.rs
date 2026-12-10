@@ -30,13 +30,14 @@
 //! repo or any config file, and there is no provider-local key
 //! generation, ever.
 //!
-//! The account session + pending-claim approval surface
-//! (#16655) hangs off `/account/pending`: completing a door login
-//! with an active identity establishes a short-lived,
-//! account-bound session (cookie scoped to `/account`), from
-//! which the holder lists pending claims against their account
-//! and approves or rejects them; the surface and session
-//! establishment are rate-limited per account / per identity.
+//! The account session surface includes `/account/links` (#13415),
+//! which lists the account's active doors, pending claims, and
+//! retained unlinked identity rows, and `/account/pending` (#16655),
+//! which lets the holder approve or reject pending claims. Completing
+//! a door login with an active identity establishes the short-lived,
+//! account-bound session (cookie scoped to `/account`) required for
+//! both; the surface and session establishment are rate-limited per
+//! account / per identity.
 //!
 //! The passkey store + WebAuthn ceremony core (#16731, slice 1
 //! of #13973) lives in `passkeys`: credentials stored against the
@@ -54,14 +55,23 @@
 //! passkey on its own, a path-bound passkey for exactly its
 //! attached providers.
 //!
+//! Account merge and profile repointing (#13975 slices 2b and 3b)
+//! hang off `/account/merge` and `/account/profile`: a two-key
+//! merge (the primary's session opens an offer, the secondary's
+//! session claims it, the primary's session confirms with an
+//! explicit keep or drop for every secondary-only role), and
+//! per-attribute profile repointing after the merge.
+//!
 //! Standing constraints: no pkgs/id keypair custody in the login
 //! path; SSO never rebinds an id key (#2060).
 
 pub mod account;
 pub mod audit;
 pub mod doors;
+pub mod factors;
 pub mod flow;
 pub mod identities;
+pub mod merge;
 pub mod passkeys;
 pub mod ratelimit;
 pub mod registry;
@@ -377,9 +387,11 @@ pub fn build_app_with_saml_metadata(
             "/saml/sso",
             get(saml::sso::get_sso).post(saml::sso::post_sso),
         )
+        .route("/saml/door/{name}/start", get(doors::saml_door_start))
         .route("/door/{name}/start", get(doors::door_start))
         .route("/door/{name}/callback", get(doors::door_callback))
         .route("/account/pending", get(account::pending_list))
+        .route("/account/links", get(account::links_list))
         .route(
             "/account/pending/approve",
             axum::routing::post(account::pending_approve),
@@ -424,6 +436,45 @@ pub fn build_app_with_saml_metadata(
         .route(
             "/account/passkeys/login/finish",
             axum::routing::post(account::passkeys_login_finish),
+        )
+        .route("/account/merge", get(merge::merge_list))
+        .route(
+            "/account/merge/offer",
+            axum::routing::post(merge::merge_offer),
+        )
+        .route(
+            "/account/merge/claim",
+            axum::routing::post(merge::merge_claim),
+        )
+        .route(
+            "/account/merge/confirm",
+            axum::routing::post(merge::merge_confirm),
+        )
+        .route(
+            "/account/merge/cancel",
+            axum::routing::post(merge::merge_cancel),
+        )
+        .route("/account/profile", get(merge::profile_get))
+        .route(
+            "/account/profile/repoint",
+            axum::routing::post(merge::profile_repoint),
+        )
+        .route("/account/factors", get(factors::factors_get))
+        .route(
+            "/account/factors/set",
+            axum::routing::post(factors::factors_set),
+        )
+        .route(
+            "/account/factors/clear",
+            axum::routing::post(factors::factors_clear),
+        )
+        .route(
+            "/factor/passkey/begin",
+            axum::routing::post(factors::passkey_step_begin),
+        )
+        .route(
+            "/factor/passkey/finish",
+            axum::routing::post(factors::passkey_step_finish),
         )
         .with_state(state)
 }

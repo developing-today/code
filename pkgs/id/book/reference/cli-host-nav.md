@@ -2,7 +2,7 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/host.rs`, `pkgs/id/crates/id-cli/src/cli/nav.rs`, and the `Host`/`Nav` variants in `pkgs/id/crates/id-cli/src/cli/mod.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
-Two top-level families sit outside the file/world/group families: `host`, which operates a data root of world directories, and `nav`, which walks a typed graph snapshot. The global flags from [The id command line](cli.md) apply as usual.
+Two top-level families sit outside the file/world/group families: `host`, which operates a data root of world directories, and `nav`, which walks a typed graph: a snapshot file, or the note graph of this node's event store. The global flags from [The id command line](cli.md) apply as usual.
 
 ## `id host` — host mode over a data root
 
@@ -13,7 +13,8 @@ The lifecycle verbs fall into three groups:
 - **Read-only** — `list`, `inspect`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
 - **Host-file editors** — `pin`, `wake-mode`, and `snapshots` act on the running host when one answers on `host.sock` in the data root; otherwise they edit the host file directly, which `id serve --world-host` and the next `id host run` pick up.
 - **Adoption** — `adopt` records a world directory copied into the data root as an asleep world. It reaches the running host when one answers; otherwise it records the world in the host file directly.
-- **Running-host verbs** — `start`, `stop`, `archive`, `restore`, `export`, and `drill` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
+- **Running-host verbs** — `start`, `stop`, `archive`, `restore`, `export`, `migrate-out`, and `abort-migration` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
+- **Offline verbs** — `drill` works on the data root directly, without the running host, so it can drill only a world no host holds live.
 
 Every verb takes the data root as its first positional argument. The transition verbs take `--actor` (default `operator`), recorded on the transition they make, and most take `--json` to print the host's answer as JSON instead of a line.
 
@@ -91,13 +92,47 @@ id host import <ROOT> <FILE> --source <KEY> [--actor <ACTOR>] [--json]
 - `export` — export a live world on the running host to a new file: its journal, directory facts, and active module as signed replication frames. The world keeps serving, and the file must not already exist. Start an asleep world first.
 - `import` — restore an export file as a new asleep world in a data root, verifying every frame against the signing key pinned with `--source` (the exporting host's `id host key` output). Goes through the running host when one answers; otherwise writes the world directory and the host file itself. A tampered, cut, or wrongly signed file restores nothing.
 
+### `id host migrate-out` / `abort-migration`
+
+```
+id host migrate-out <ROOT> <WORLD> <FILE> [--actor <ACTOR>] [--json]
+id host abort-migration <ROOT> <WORLD> [--actor <ACTOR>] [--json]
+```
+
+- `migrate-out` — hand a world on the running host (`id host run`) to another host (#20627). The host stops the world if it is live, records it archived so nothing wakes or writes it, exports it signed to `<FILE>` (which must not exist), and records the handoff head in the world's host-file record. It prints `migrated-out <world> entries=<n> source=<key> <file>` and the `id host import` line to run on the target. While the record stands, `restore` refuses the world. Running it again writes a fresh export of the same head to a new file, so a failed transfer is redone. A node run by `id serve --world-host` refuses this verb for now.
+- `abort-migration` — take back a migration on the running host: clear the handoff record and restore the world asleep, so this host serves it again. Only correct when the target host never imported the world: two hosts serving one world would fork it.
+
 ### `id host drill`
 
 ```
 id host drill <ROOT> <WORLD> [--json]
 ```
 
-Run a one-shot restore drill for a hosted world (#13744): replay the world, export its latest signed snapshot, restore the export into a fresh scratch world outside the data root, replay the scratch to the same journal head, and compare. The source world is never mutated and the scratch is never adopted; the attempt is appended to `.drills.jsonl` in the data root. Scheduling and the missing-success alarm are follow-ups, not part of this verb.
+Run a one-shot restore drill for a hosted world (#13744): replay the world, export its latest signed snapshot, restore the export into a fresh scratch world outside the data root, replay the scratch to the same journal head, and compare. The source world is never mutated and the scratch is never adopted; the attempt is appended to `.drills.jsonl` in the data root, and a failed drill exits non-zero after recording it. The drill opens the world itself rather than asking a running host, so drill an asleep or archived world: a live world's journal is locked by its host and the drill fails at its `open-source` stage. Scheduling is a follow-up, not part of this verb; `drill-status` is the missing-success alarm.
+
+### `id host drill-all`
+
+```
+id host drill-all <ROOT> [--json]
+```
+
+The host-wide restore-drill entrypoint for a timer (#13744): run a restore drill for every world the host file records in `<ROOT>`, in name order. Each attempt is appended to `.drills.jsonl` exactly as `drill` records it, and one line per world is printed in the `drill` format (or, with `--json`, the records as one JSON array). A world's failure never stops the later worlds; the command exits non-zero at the end naming every world whose drill failed, so a host timer can invoke this single command and alert on its exit code. Installing the timer and choosing its cadence are a separate slice; pair it with `drill-status` as the missing-success alarm.
+
+### `id host drill-status`
+
+```
+id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>] [--json]
+```
+
+The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale|deleted> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included) plus every world a deletion tombstone names. A world is fresh when its newest _passing_ drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. A deleted world reads `deleted` and never fails the alarm. It only reads and never runs a drill.
+
+### `id host delete-world`
+
+```
+id host delete-world <ROOT> <WORLD> [--json]
+```
+
+Delete a world everywhere the host holds it (#18856, world-archive contract §3): the one operation allowed to reach further than pruning. It first exports the live journal, signed by the host key, and appends the deletion tombstone (the world's identity, journal head and journal digest from that export's manifest) to `.drills.jsonl` — a deletion that cannot record its tombstone does not proceed. It then removes every snapshot set under the host's snapshot root, the world's live directory, and the host file's record of it, and prints `deleted <world> head=<n> sets-removed=<k> live-removed=<bool>` (or the report as JSON). Like the drills, it opens the data root itself rather than asking a running host: stop the host first.
 
 ### `id host snapshots`
 
@@ -130,11 +165,19 @@ The census shows `demo` asleep; `run` brings the host up and starts it; `pin` ke
 ## `id nav` — native graph navigation
 
 ```
-id nav <OP> <TARGET> --graph <FILE> [--edge <KIND>]... [--direction <DIR>]
+id nav <OP> <TARGET> [--graph <FILE>] [--edge <KIND>]... [--direction <DIR>]
        [--cursor <CURSOR>] [--page-size <N>] [--to <NODE>] [--max-depth <N>] [--json]
+       [--board-store <PATH> --board <HASH> [--hide <HASH>]... [--mute <KEY>]...]
 ```
 
-`nav` is the CLI surface of the native graph navigation API (#7612; API v1 as landed in #15469). It walks a **graph snapshot**: a JSON file of `nodes`, `edges`, and the viewer's `hidden` ids, given with `--graph`. The arguments map one-to-one onto the wire request (`id_core::graph::navigation_wire::WireRequest`), and the CLI runs the same executor as the script/API and agent surfaces, so answers match them item for item; only the printing differs.
+`nav` is the CLI surface of the native graph navigation API (#7612; API v1 as landed in #15469). It walks one of two graphs:
+
+- **A graph snapshot**, given with `--graph`: a JSON file of `nodes`, `edges`, and the viewer's `hidden` ids.
+- **This node's note graph**, when `--graph` is absent: the event store named by the global `--event-store` (or the default store) projected by `LocalEvents::note_navigation` (#7612 slice 3). It holds the notes this node's key may read under the #5678 read order (a note's recorded policy, else public; a group grant admits roster members), each note's versions and authors, and the `references` edges asserted by current head revisions, each link pinned to a version when it pins one. A node or edge is ordered by the first receipt time of the event that made it; events stored before receipt times were recorded sort after every timestamped one, by event ID. Note node IDs are the note's stable ID in hex; versions are `version:<revision hex>` and authors `actor:<key hex>`. A note the node may not read leaves no node, edge or link behind.
+
+With `--board-store`, one board joins the note graph (#19603). The path is a durable board receipt store (`BoardReceiptStore`, #19709): `id nav` rebuilds the verified board graph from it, composes the view of `--board` with your personal layer (`--hide` objects, `--mute` authors), and adds only what that view shows: the board, its visible posts (`post`) and replies (`reply`), their authors, `contains` edges along complete visible parent chains, and `shared-as` and exact-version `anchored-to` links only to notes already in the note graph. Board node IDs are the record's content hash; nodes are ordered by first durable receipt. A reply whose parent is hidden stays visible but gains no containment edge. A stored record whose references the store never received stays out and is logged. The store must already exist, and `--board-store` cannot be combined with `--graph`. `id mcp serve --nav` takes the same `--board-store`, `--board`, `--hide` and `--mute` flags, so the `id_nav` agent tool walks the same graph.
+
+The arguments map one-to-one onto the wire request (`id_core::graph::navigation_wire::WireRequest`), and the CLI runs the same executor as the script/API and agent surfaces, so answers match them item for item; only the printing differs. The agent surface is the read-only `id_nav` tool of `id mcp serve --nav` (see [MCP](mcp.md)): its arguments are the wire request (`op` takes the wire names `threads-for-object` and `history-for-object` for `threads` and `history`), and its result text is the JSON `id nav --json` prints over the same store.
 
 The five operations:
 
@@ -148,16 +191,20 @@ The five operations:
 
 Flags:
 
-| Flag          | Argument | Default          | Meaning                                                                                     |
-| ------------- | -------- | ---------------- | ------------------------------------------------------------------------------------------- |
-| `--graph`     | `FILE`   | — (required)     | The graph snapshot JSON file.                                                               |
-| `--edge`      | `KIND`   | all kinds        | Follow only this edge kind, by record name such as `references` or `shared-as`. Repeatable. |
-| `--direction` | `DIR`    | `both`           | `out`, `in`, or `both`.                                                                     |
-| `--cursor`    | `CURSOR` | none             | Resume after this cursor, from the `next:` line of an earlier page.                         |
-| `--page-size` | `N`      | executor default | Items per page.                                                                             |
-| `--to`        | `NODE`   | none             | For `path`: the node the path should reach.                                                 |
-| `--max-depth` | `N`      | none             | For `path`: the deepest walk to try.                                                        |
-| `--json`      | none     | off              | Print the answer as JSON, exactly as the API returns it.                                    |
+| Flag            | Argument | Default          | Meaning                                                                                     |
+| --------------- | -------- | ---------------- | ------------------------------------------------------------------------------------------- |
+| `--graph`       | `FILE`   | the event store  | The graph snapshot JSON file. Without it, the note graph of this node's event store.        |
+| `--edge`        | `KIND`   | all kinds        | Follow only this edge kind, by record name such as `references` or `shared-as`. Repeatable. |
+| `--direction`   | `DIR`    | `both`           | `out`, `in`, or `both`.                                                                     |
+| `--cursor`      | `CURSOR` | none             | Resume after this cursor, from the `next:` line of an earlier page.                         |
+| `--page-size`   | `N`      | executor default | Items per page.                                                                             |
+| `--to`          | `NODE`   | none             | For `path`: the node the path should reach.                                                 |
+| `--max-depth`   | `N`      | none             | For `path`: the deepest walk to try.                                                        |
+| `--json`        | none     | off              | Print the answer as JSON, exactly as the API returns it.                                    |
+| `--board-store` | `PATH`   | none             | A durable board receipt store; the view of `--board` joins the note graph. Needs `--board`. |
+| `--board`       | `HASH`   | none             | The board root hash whose view `--board-store` adds.                                        |
+| `--hide`        | `HASH`   | none             | Hide this board object from your view of `--board`. Repeatable.                             |
+| `--mute`        | `KEY`    | none             | Mute this author (public key hex) on `--board`. Repeatable.                                 |
 
 Paging is explicit: a page ends with a `next:` cursor line to pass back with `--cursor`, and a bound that cut a result is named in the output, never silent.
 
@@ -167,4 +214,5 @@ Worked example (toy data):
 $ id nav neighbors NOTE --graph graph.json
 $ id nav backlinks NOTE --graph graph.json --edge references
 $ id nav path NOTE --to REPLY --max-depth 4 --graph graph.json --json
+$ id nav backlinks NOTE_ID_HEX
 ```

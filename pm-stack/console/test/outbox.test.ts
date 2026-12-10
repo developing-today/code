@@ -138,6 +138,13 @@ test("each action is said in a line the owner will know it by", () => {
   );
   expect(said("ask.send", { text: "Do it", intent: "task" })).toBe("Prompt: “Do it”");
   expect(said("ask.send", { text: "Do it", intent: "something else" })).toBe("Prompt: “Do it”");
+  // His choices, where they are not the top of the queue.
+  expect(said("ask.send", { text: "Do it", urgency: "week", importance: "low", due: "2026-12-01" })).toBe(
+    "Prompt (this week, low importance, by 2026-12-01): “Do it”",
+  );
+  expect(said("ask.send", { text: "Why?", intent: "question", importance: "high" })).toBe(
+    "Question (high importance): “Why?”",
+  );
   expect(said("ask.reply", { issue: 201, text: "Yes" })).toBe("Reply on #201: “Yes”");
   expect(said("settings.set", { name: "promptLabel", value: "owner/x" })).toBe("Change the prompt label");
   expect(said("settings.set", { name: "needsRepos", value: ["a/b"] })).toBe("Change the repositories looked in");

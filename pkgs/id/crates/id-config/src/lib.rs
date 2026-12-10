@@ -36,6 +36,7 @@ pub mod links;
 pub mod namespaces;
 pub mod negotiation;
 pub mod peers;
+pub mod planes;
 pub mod remotes;
 pub mod resolve;
 pub mod rollout;
@@ -52,6 +53,7 @@ pub use namespaces::{
     ResolvedNamespaces,
 };
 pub use peers::{OperationOverride, PeerClass, PeerEntry, PeerOperation};
+pub use planes::{Denial, LinkKind, Plane, PlaneDecision, authorize, carrier, class_allows};
 pub use remotes::FanoutRemote;
 pub use resolve::{LayerOverride, ResolutionInput, ResolveError, ResolvedLayers, resolve};
 pub use rollout::{

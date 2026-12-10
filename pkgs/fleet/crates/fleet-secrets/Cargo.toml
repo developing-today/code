@@ -20,7 +20,7 @@ ureq = { version = "3", features = ["rustls", "json", "platform-verifier"] }
 # audited AEAD dependency (already in Cargo.lock for other fleet
 # crates); the reconcile contract pins it as a type so later REC
 # steps cannot invent a different backend.
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 
 [dev-dependencies]
 # REC-01a (#18363): property tests for the reconcile contract's

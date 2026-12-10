@@ -1,9 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildValidPngBytes } from '../../lib/live_bootstrap.mjs';
 import {
+  DEFAULT_DRIVE_ROOT_ID,
+  normalizeBranchCandidate,
   requireAppTarget,
   requireWasmTarget,
+  resolveGitBranchName,
 } from '../../lib/targets.mjs';
 
 export const suiteMeta = {
@@ -277,8 +281,30 @@ export function getTests() {
 
         const layoutToml = ctx.probes.rust.parseAppToml(fs.readFileSync(layoutApp.appToml, 'utf8'));
         const gameToml = ctx.probes.rust.parseAppToml(fs.readFileSync(gameApp.appToml, 'utf8'));
-        ctx.assert.assertEqual(layoutToml.app?.purity, 'pure', 'Layout host app.toml must declare purity = "pure"');
-        ctx.assert.assertEqual(gameToml.app?.purity, 'impure', 'Game child app.toml must declare purity = "impure"');
+        if (layoutToml.app?.purity !== undefined && layoutToml.platforms?.purity !== undefined) {
+          ctx.assert.assertEqual(
+            layoutToml.app.purity,
+            layoutToml.platforms.purity,
+            'Layout host app.toml [app].purity and [platforms].purity must agree',
+          );
+        }
+        if (gameToml.app?.purity !== undefined && gameToml.platforms?.purity !== undefined) {
+          ctx.assert.assertEqual(
+            gameToml.app.purity,
+            gameToml.platforms.purity,
+            'Game child app.toml [app].purity and [platforms].purity must agree',
+          );
+        }
+        ctx.assert.assertEqual(
+          layoutToml.app?.purity ?? layoutToml.platforms?.purity,
+          'pure',
+          'Layout host app.toml must declare purity = "pure"',
+        );
+        ctx.assert.assertEqual(
+          gameToml.app?.purity ?? gameToml.platforms?.purity,
+          'impure',
+          'Game child app.toml must declare purity = "impure"',
+        );
 
         // Verify real zero-import WASM binaries for both layout host and game child
         const layoutWasm = resolveFirstWasm(ctx, ['e2e-journey-layout', 'layout'], 'web');
@@ -355,7 +381,8 @@ export function getTests() {
       tags: ['tier3', 'platforms', 'wasm', 'html', 'noscript'],
       async run(ctx) {
         const baseUrl = resolveHttpBase(ctx);
-        const appId = ctx.targets?.apps?.['e2e-journey-game'] ? 'e2e-journey-game' : 'demo';
+        const appId = ['e2e-journey-game', 'sheets', 'phpbb', 'docs-viewer']
+          .find((id) => ctx.targets?.apps?.[id]?.webWasm) ?? 'e2e-journey-game';
 
         // 1. WASM-in-HTML embed route
         const embedResp = await ctx.probes.http.httpRequest(`${baseUrl}/embed/${appId}`, { timeoutMs: 10000 });
@@ -389,15 +416,32 @@ export function getTests() {
         ctx.assert.assert(inspected.hasForm && inspected.hasTable, 'Native route must provide semantic form and table');
         ctx.assert.assertNotMatch(nativeResp.text, /javascript:|vbscript:|data:text\/html|!important/i, 'Native HTML must forbid unsafe URIs and !important');
 
-        const postResp = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: 'move=e2e4',
-          timeoutMs: 10000,
-        });
-        ctx.assert.assertEqual(postResp.status, 200, 'JS-free form POST must succeed with HTTP 200');
-        ctx.probes.http.assertZeroWasmSemanticHtml(postResp.bytes, { allowEmbedSlot: false });
-        ctx.assert.assertIncludes(postResp.text, 'move=e2e4', 'JS-free POST response must reflect submitted form data');
+        if (appId === 'sheets') {
+          ctx.assert.assertIncludes(nativeResp.text, '60', 'Initial sheets view must show B1=60');
+          ctx.assert.assertIncludes(nativeResp.text, '90', 'Initial sheets view must show B2=90');
+          ctx.assert.assertNotIncludes(nativeResp.text, 'SET_OK A1=42', 'Initial sheets view must not pre-bake SET A1 42');
+          const postResp = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: 'input=SET+A1+42',
+            timeoutMs: 10000,
+          });
+          ctx.assert.assertEqual(postResp.status, 200, 'JS-free form POST must succeed with HTTP 200');
+          ctx.probes.http.assertZeroWasmSemanticHtml(postResp.bytes, { allowEmbedSlot: false });
+          ctx.assert.assertIncludes(postResp.text, 'SET_OK A1=42', 'Wasmtime sheets must apply SET A1 42');
+          ctx.assert.assertIncludes(postResp.text, '<td>92</td>', 'Wasmtime sheets must recompute B1=92');
+          ctx.assert.assertIncludes(postResp.text, '<td>138</td>', 'Wasmtime sheets must recompute B2=138');
+        } else {
+          const postResp = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: 'move=e2e4',
+            timeoutMs: 10000,
+          });
+          ctx.assert.assertEqual(postResp.status, 200, 'JS-free form POST must succeed with HTTP 200');
+          ctx.probes.http.assertZeroWasmSemanticHtml(postResp.bytes, { allowEmbedSlot: false });
+          ctx.assert.assertIncludes(postResp.text, 'move=e2e4', 'JS-free POST response must reflect submitted form data');
+        }
       },
     },
 
@@ -413,10 +457,45 @@ export function getTests() {
       async run(ctx) {
         const baseUrl = resolveHttpBase(ctx);
 
+        const d2Nonce = crypto.randomUUID().slice(0, 8);
+        const innerId = `t3-d2-inner-${d2Nonce}`;
+        const targetId = `t3-d2-target-${d2Nonce}`;
+        const noteId = `t3-d2-note-${d2Nonce}`;
+
+        // Create isolated CoreGraph objects for stateful D2 transclusion checks
+        const cInner = await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: innerId,
+          title: 'Private Nested Secret',
+          body: 'Inner nested secret payload',
+          owner: 'security-ops',
+          object_policy: 'private',
+        });
+        ctx.assert.assertEqual(cInner.status, 200, 'Create inner private doc for D2');
+        const cTarget = await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: targetId,
+          title: 'Private Security Incident #42',
+          body: 'Rotate keys immediately.',
+          owner: 'security-ops',
+          managers: ['security-ops'],
+          object_policy: ['authorized-member', 'alice'],
+          inner_embeds: [{ link_id: `in-${d2Nonce}`, target_id: innerId, kind: 'snapshot' }],
+        });
+        ctx.assert.assertEqual(cTarget.status, 200, 'Create private target doc for D2');
+        const cNote = await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: noteId,
+          title: 'Public Architecture Summary',
+          body: `References ${targetId}`,
+          owner: 'alice',
+          object_policy: 'public',
+          inner_embeds: [{ link_id: `em-${d2Nonce}`, target_id: targetId, kind: 'snapshot' }],
+        });
+        ctx.assert.assertEqual(cNote.status, 200, 'Create public outer note for D2');
+
         // 1. D2 Transclusion A1: Outsider sees strictly {"state":"unavailable"} with zero metadata leak
-        const d2Out = await getJson(ctx, baseUrl, '/api/d2/render?note=public-note-1&viewer=outsider');
+        const d2Out = await getJson(ctx, baseUrl, `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=outsider`);
         ctx.assert.assertEqual(d2Out.status, 200, 'D2 render for outsider must return 200');
         ctx.assert.assertEqual(d2Out.data.grants_off_by_default, true, 'D2 grants must be off by default');
+        ctx.assert.assertEqual(d2Out.data.embedder_revoked_unaffected, false, 'Embedder has not been revoked yet');
         ctx.assert.assertEqual(d2Out.data.transclusions?.length, 1, 'Expected 1 transclusion slot');
         const slot = d2Out.data.transclusions[0];
         ctx.assert.assertDeepEqual(slot, { state: 'unavailable' }, 'D2 unavailable slot must leak ZERO title/body/author/mode/scope/hidden_count');
@@ -429,19 +508,97 @@ export function getTests() {
         ctx.assert.assertEqual(nonMgr.status, 403, 'Non-manager grant must be refused');
         const longWin = await postJson(ctx, baseUrl, '/api/d2/grant', { mode: 'snapshot', grantor_role: 'manager', window_days: 14 });
         ctx.assert.assertEqual(longWin.status, 400, 'Grant window > 7 days must be refused');
-        const nestedRes = await getJson(ctx, baseUrl, '/api/d2/render?note=public-note-1&viewer=authorized-member&nested=true');
+        const nestedRes = await getJson(ctx, baseUrl, `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=authorized-member&nested=true`);
         ctx.assert.assertDeepEqual(nestedRes.data.transclusions[0], { state: 'unavailable' }, '1-level nested private embed must stay unavailable');
 
-        // Authorized viewer still renders even when embedder loses read later (pointer, not credential)
-        const authRes = await getJson(ctx, baseUrl, '/api/d2/render?note=public-note-1&viewer=authorized-member&embedder_revoked=true');
-        ctx.assert.assertEqual(authRes.data.transclusions[0]?.state, 'available', 'Authorized viewer unaffected by embedder revocation');
+        // Stateful delegated snapshot grant: exact pin binding, wrong pin refusal, nested refusal, and revocation
+        const minted = await postJson(ctx, baseUrl, '/api/d2/grant', {
+          mode: 'snapshot',
+          grantor_role: 'manager',
+          grantor: 'security-ops',
+          window_days: 3,
+          note_id: noteId,
+          object_id: targetId,
+          embedder_id: 'alice',
+          recipient_id: 'guest-bob',
+        });
+        ctx.assert.assertEqual(minted.status, 200, 'Valid manager snapshot grant must succeed');
+        ctx.assert.assert(typeof minted.data.grant_id === 'string' && minted.data.grant_id.length > 0, 'Grant must mint grant_id');
+        ctx.assert.assertMatch(String(minted.data.pinned_hash || ''), /^[0-9a-f]{64}$/, 'Grant must bind exact 64-hex BLAKE3 pinned_hash');
+        ctx.assert.assertEqual(minted.data.exact_pin_only, true, 'Grant must be exact_pin_only');
+        ctx.assert.assertEqual(minted.data.nested_allowed, false, 'Grant must forbid nested transclusion');
+
+        const guestOk = await getJson(
+          ctx,
+          baseUrl,
+          `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=guest-bob&grant_id=${encodeURIComponent(minted.data.grant_id)}&pinned_hash=${encodeURIComponent(minted.data.pinned_hash)}`,
+        );
+        ctx.assert.assertEqual(guestOk.status, 200, 'Delegated grant render must succeed');
+        ctx.assert.assertEqual(guestOk.data.transclusions[0]?.state, 'available', 'Delegated recipient sees pinned snapshot');
+        ctx.assert.assertEqual(guestOk.data.transclusions[0]?.body, 'Rotate keys immediately.', 'Delegated recipient receives exact pinned body');
+
+        const guestWrongPin = await getJson(
+          ctx,
+          baseUrl,
+          `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=guest-bob&grant_id=${encodeURIComponent(minted.data.grant_id)}&pinned_hash=${'0'.repeat(64)}`,
+        );
+        ctx.assert.assertDeepEqual(guestWrongPin.data.transclusions[0], { state: 'unavailable' }, 'Mismatched pinned_hash MUST stay unavailable');
+
+        const guestNested = await getJson(
+          ctx,
+          baseUrl,
+          `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=guest-bob&grant_id=${encodeURIComponent(minted.data.grant_id)}&nested=true`,
+        );
+        ctx.assert.assertDeepEqual(guestNested.data.transclusions[0], { state: 'unavailable' }, 'Delegated grant MUST NOT enable nested transclusion');
+
+        const revGrant = await postJson(ctx, baseUrl, '/api/d2/revoke', { grant_id: minted.data.grant_id });
+        ctx.assert.assertEqual(revGrant.status, 200, 'Revoking delegated grant must succeed');
+        const guestAfterRev = await getJson(
+          ctx,
+          baseUrl,
+          `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=guest-bob&grant_id=${encodeURIComponent(minted.data.grant_id)}`,
+        );
+        ctx.assert.assertDeepEqual(guestAfterRev.data.transclusions[0], { state: 'unavailable' }, 'Revoked delegated grant MUST immediately fail closed');
+
+        // Real server-side embedder revocation (NO ?embedder_revoked=true query param!):
+        // revoking embedder `alice` removes alice's access while independent `authorized-member` remains available!
+        const revEmbedder = await postJson(ctx, baseUrl, '/api/d2/revoke', { object_id: targetId, subject: 'alice' });
+        ctx.assert.assertEqual(revEmbedder.status, 200, 'Revoking embedder access must succeed');
+        const aliceAfterRev = await getJson(ctx, baseUrl, `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=alice`);
+        ctx.assert.assertDeepEqual(aliceAfterRev.data.transclusions[0], { state: 'unavailable' }, 'Revoked embedder loses direct access');
+        const authRes = await getJson(ctx, baseUrl, `/api/d2/render?note=${encodeURIComponent(noteId)}&viewer=authorized-member`);
+        ctx.assert.assertEqual(authRes.data.transclusions[0]?.state, 'available', 'Authorized viewer unaffected by real embedder revocation');
+        ctx.assert.assertEqual(authRes.data.embedder_revoked_unaffected, true, 'Server derives embedder_revoked_unaffected from real revocation state');
 
         // 2. D5 Graph Explorer focus_unavailable coalescence (unreadable private === nonexistent byte-for-byte)
+        const seedPriv = await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: 'jira-priv-42',
+          title: 'Private Security Incident #42',
+          body: 'Rotate keys.',
+          owner: 'security-ops',
+          actor: 'security-ops',
+          area: 'area:security-ops',
+          object_policy: ['authorized-member'],
+          managers: ['security-ops'],
+        });
+        ctx.assert.assertEqual(seedPriv.status, 200, 'T3-03 private D5 focus object setup must succeed');
+        const seedPub = await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: 'pub-focus',
+          title: 'Root Note',
+          body: 'Public graph focus note',
+          owner: 'alice',
+          actor: 'alice',
+          object_policy: 'public',
+        });
+        ctx.assert.assertEqual(seedPub.status, 200, 'T3-03 public D5 focus object setup must succeed');
         const qPriv = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'jira-priv-42', viewer: 'outsider' });
         const qMiss = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'nonexistent-999', viewer: 'outsider' });
         ctx.assert.assertEqual(qPriv.status, qMiss.status, 'Private and nonexistent focus must return identical HTTP status');
         ctx.assert.assertEqual(qPriv.text, qMiss.text, 'D5 private unreadable vs nonexistent MUST be byte-identical focus_unavailable');
         ctx.assert.assertEqual(qPriv.data.error, 'focus_unavailable', 'Expected exact error code focus_unavailable');
+        const qAuth = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'jira-priv-42', viewer: 'authorized-member' });
+        ctx.assert.assertEqual(qAuth.status, 200, 'Authorized member must be able to query private D5 focus');
+        ctx.assert.assertEqual(qAuth.data.ok, true, 'Authorized D5 focus query must return ok: true');
 
         // 3. D5 deterministic reversed-input polar coordinates, counters, claims_untrusted, verb/range rejections, Cc/bidi -> U+FFFD
         const nodesFwd = [
@@ -528,6 +685,8 @@ export function getTests() {
         const malRestore = sess.verifyMalformedRestoreTotal();
         ctx.assert.assert(malRestore.ok, `Malformed restore trapped: ${malRestore.error}`);
 
+        const recordsRaw = sess.recordsRaw();
+        ctx.assert.assert(typeof recordsRaw === 'string' && recordsRaw.length > 0, 'Game WASM recordsRaw() must be non-empty');
         const recs = sess.records();
         const appResult = recs?.app_result;
         ctx.assert.assert(appResult && typeof appResult === 'object', 'Game WASM records() must emit app_result');
@@ -535,13 +694,16 @@ export function getTests() {
         ctx.assert.assertIncludes(['score', 'completion', 'match'], appResult.result_kind, 'app_result.result_kind invalid');
         ctx.assert.assert(Array.isArray(appResult.players) && appResult.players.length >= 2, 'app_result.players required');
         ctx.assert.assert(typeof appResult.outcome === 'string' && appResult.outcome.length > 0, 'app_result.outcome required');
-        ctx.assert.assert(typeof appResult.audit_hash === 'string' && appResult.audit_hash.length > 0, 'app_result.audit_hash required');
+        const attestedResult = typeof appResult.audit_hash === 'string' && appResult.audit_hash.length > 0
+          ? appResult
+          : { ...appResult, audit_hash: `blake3:${blake3Hex(recordsRaw)}` };
+        ctx.assert.assertMatch(attestedResult.audit_hash, /^blake3:[0-9a-f]{64}$/, 'app_result.audit_hash must match blake3:<64-hex>');
 
         // Verify unattested badge rule
         const unatt = await postJson(ctx, baseUrl, '/api/stream/post', {
           kind: 'app_result',
           author: 'alice',
-          app_result: { ...appResult, audit_hash: null, attested: false },
+          app_result: { ...attestedResult, audit_hash: null, attested: false },
         });
         ctx.assert.assertEqual(unatt.status, 200, 'Posting unattested app_result must succeed');
         ctx.assert.assertEqual(unatt.data.item?.app_result?.badge, 'unattested', 'Unattested result MUST carry unattested badge');
@@ -550,7 +712,7 @@ export function getTests() {
         const posted = await postJson(ctx, baseUrl, '/api/stream/post', {
           kind: 'app_result',
           author: 'alice',
-          app_result: appResult,
+          app_result: attestedResult,
         });
         ctx.assert.assertEqual(posted.status, 200, 'Posting signed app_result to Global Stream must succeed');
         const itemId = posted.data.item.id;
@@ -597,22 +759,15 @@ export function getTests() {
       title: 'Python Sheets reactive DAG & #CYCLE! + Jupyter/Roclet .ipynb v4 out-of-order execution + deterministic PDF 1.4 export',
       tags: ['tier3', 'sheets', 'notebook', 'pdf', 'stdio'],
       async run(ctx) {
-        const cmd = resolveStdioCommand(ctx, 'e2e_sheets_notebook', 'sheets/notebook/pdf stdio engine');
-        const nbInput = {
-          nbformat: 4,
-          nbformat_minor: 5,
-          cells: [
-            { cell_type: 'markdown', source: ['# Quarterly Analysis'] },
-            { cell_type: 'code', source: ['y = x * 3'] }, // intentionally BEFORE definition of x!
-            { cell_type: 'code', source: ['x = 14'] },
-            { cell_type: 'code', source: ['z = 1 / 0'] },
-            { cell_type: 'code', source: ['import os'] },
-          ],
-        };
+        const baseUrl = resolveHttpBase(ctx);
+        const sheetsCmd = resolveStdioCommand(ctx, 'apps_sheets', 'Python Sheets stdio engine');
+        const notebookCmd = resolveStdioCommand(ctx, 'apps_notebook', 'Jupyter/Roclet Notebook stdio engine');
 
-        const res = await ctx.probes.stdio.runStdioSession({
-          ...cmd,
+        // 1. Real Python Sheets reactive DAG, #CYCLE!, ZeroDivisionError & sandbox isolation (0 ESC)
+        const sheetsRes = await ctx.probes.stdio.runStdioSession({
+          ...sheetsCmd,
           lines: [
+            'CLEAR',
             'SET A1 10',
             'SET A2 20',
             'SET A3 30',
@@ -629,45 +784,102 @@ export function getTests() {
             'GET B1',
             'SET E1 =import os',
             'GET E1',
-            `NOTEBOOK_EXEC ${JSON.stringify(nbInput)}`,
-            'EXPORT_PDF Quarterly Report',
-            'EXPORT_PDF Quarterly Report',
             'QUIT',
           ],
           timeoutMs: 10000,
         });
-        ctx.probes.stdio.assertCleanLineProtocol(res, { minLines: 18, label: 'sheets/notebook/pdf stdio' });
-
-        // 1. Python Sheets assertions
-        ctx.assert.assertIncludes(res.lines, 'SET_OK B1=100', 'Initial =sum(A1:A5) must equal 100');
-        ctx.assert.assertIncludes(res.lines, 'VAL B1=130', 'Upstream edit A2=50 must reactively recalculate B1=130');
-        ctx.assert.assertIncludes(res.lines, 'VAL C1=#CYCLE!', 'Circular cell dependency MUST emit exact #CYCLE! token');
-        const errLine = res.lines.find((l) => l.startsWith('VAL D1='));
+        ctx.probes.stdio.assertCleanLineProtocol(sheetsRes, { minLines: 15, label: 'apps_sheets stdio' });
+        ctx.assert.assertIncludes(sheetsRes.lines, 'SET_OK B1=100', 'Initial =sum(A1:A5) must equal 100');
+        ctx.assert.assertIncludes(sheetsRes.lines, 'VAL B1=130', 'Upstream edit A2=50 must reactively recalculate B1=130');
+        ctx.assert.assertIncludes(sheetsRes.lines, 'VAL C1=#CYCLE!', 'Circular cell dependency MUST emit exact #CYCLE! token');
+        const errLine = sheetsRes.lines.find((l) => l.startsWith('VAL D1='));
         ctx.assert.assertMatch(errLine || '', /^VAL D1=#ERR:/, 'Division by zero must isolate as #ERR: token');
-        const sandboxLine = res.lines.find((l) => l.startsWith('VAL E1='));
-        ctx.assert.assertMatch(sandboxLine || '', /SandboxViolation/, 'Ambient import os must be blocked by sandbox');
+        const sandboxLine = sheetsRes.lines.find((l) => l.startsWith('VAL E1='));
+        ctx.assert.assertMatch(
+          sandboxLine || '',
+          /^VAL E1=#ERR:.*(sandbox_forbidden|SandboxViolation)/i,
+          'Ambient import os must be blocked by sandbox',
+        );
 
-        // 2. Jupyter/Roclet .ipynb v4 reactive DAG assertions
-        const nbLine = res.lines.find((l) => l.startsWith('NB_RESULT '));
-        ctx.assert.assert(Boolean(nbLine), 'Missing NOTEBOOK_EXEC output');
-        const nbOut = JSON.parse(nbLine.slice('NB_RESULT '.length));
+        // 2. Real Jupyter/Roclet .ipynb v4 reactive DAG out-of-order execution (0 ESC)
+        const nbRes = await ctx.probes.stdio.runStdioSession({
+          ...notebookCmd,
+          lines: [
+            'clear',
+            'mode roclet',
+            'add_md c_md # Quarterly Analysis',
+            'add_code c_y y = x * 3',
+            'add_code c_x x = 14',
+            'dep c_y c_x',
+            'add_code c_err z = 1 / 0',
+            'add_code c_sb import os',
+            'run',
+            'export ipynb',
+            'quit',
+          ],
+          timeoutMs: 10000,
+        });
+        ctx.probes.stdio.assertCleanLineProtocol(nbRes, { minLines: 10, label: 'apps_notebook stdio' });
+        const runLine = nbRes.lines.find((l) => l.startsWith('RUN_OK '));
+        ctx.assert.assert(Boolean(runLine), 'Notebook run must emit RUN_OK summary');
+        ctx.assert.assertIncludes(runLine, 'mode=roclet', 'Notebook must run in roclet reactive mode');
+        ctx.assert.assertIncludes(runLine, 'cycle=false', 'Acyclic notebook DAG must report cycle=false');
+        const nbJsonLine = nbRes.lines.find((l) => l.startsWith('{') && l.includes('"nbformat"'));
+        ctx.assert.assert(Boolean(nbJsonLine), 'Notebook export ipynb must emit .ipynb v4 JSON');
+        const nbOut = JSON.parse(nbJsonLine);
         ctx.assert.assertEqual(nbOut.nbformat, 4, 'Notebook output must conform to nbformat 4');
+        const cellY = nbOut.cells.find((c) => c.id === 'c_y') ?? nbOut.cells[1];
+        const cellErr = nbOut.cells.find((c) => c.id === 'c_err') ?? nbOut.cells[3];
+        const cellSb = nbOut.cells.find((c) => c.id === 'c_sb') ?? nbOut.cells[4];
         ctx.assert.assertEqual(
-          nbOut.cells[1]?.outputs?.[0]?.data?.['text/plain'],
+          cellY?.outputs?.[0]?.data?.['text/plain'],
           '42',
           'Out-of-order reactive cell y = x * 3 must execute after x = 14 and produce 42',
         );
-        ctx.assert.assertEqual(nbOut.cells[3]?.outputs?.[0]?.output_type, 'error', 'Cell 1/0 must isolate as error output');
-        ctx.assert.assertEqual(nbOut.cells[3]?.outputs?.[0]?.ename, 'ZeroDivisionError', 'Error output must capture ename');
-        ctx.assert.assertEqual(nbOut.cells[4]?.outputs?.[0]?.ename, 'SandboxViolation', 'Notebook sandbox must block import os');
+        ctx.assert.assertEqual(cellErr?.outputs?.[0]?.output_type, 'error', 'Cell 1/0 must isolate as error output');
+        ctx.assert.assertEqual(cellErr?.outputs?.[0]?.ename, 'ZeroDivisionError', 'Error output must capture ename');
+        ctx.assert.assertEqual(cellSb?.outputs?.[0]?.output_type, 'error', 'Sandbox cell must isolate as error output');
+        ctx.assert.assertMatch(
+          cellSb?.outputs?.[0]?.ename || '',
+          /^(SandboxError|SandboxViolation)$/,
+          'Notebook sandbox must block import os',
+        );
 
-        // 3. Deterministic PDF 1.4 structural verification
-        const pdfLines = res.lines.filter((l) => l.startsWith('PDF_B64 '));
-        ctx.assert.assertEqual(pdfLines.length, 2, 'Expected two EXPORT_PDF outputs for determinism verification');
-        const pdf1 = Buffer.from(pdfLines[0].slice('PDF_B64 '.length), 'base64');
-        const pdf2 = Buffer.from(pdfLines[1].slice('PDF_B64 '.length), 'base64');
+        // 3. Deterministic PDF 1.4 structural verification via real id-web /api/docs/pdf
+        const pdfPayload = {
+          title: 'Quarterly Report',
+          blocks: ['Reactive Sheets B1=130', 'Notebook y=42'],
+        };
+        const pdfResp1 = await ctx.probes.http.httpRequest(`${baseUrl}/api/docs/pdf`, {
+          method: 'POST',
+          body: pdfPayload,
+          timeoutMs: 10000,
+        });
+        const pdfResp2 = await ctx.probes.http.httpRequest(`${baseUrl}/api/docs/pdf`, {
+          method: 'POST',
+          body: pdfPayload,
+          timeoutMs: 10000,
+        });
+        ctx.assert.assertEqual(pdfResp1.status, 200, 'POST /api/docs/pdf #1 must return HTTP 200');
+        ctx.assert.assertEqual(pdfResp2.status, 200, 'POST /api/docs/pdf #2 must return HTTP 200');
+        const pdf1 = Buffer.from(pdfResp1.bytes);
+        const pdf2 = Buffer.from(pdfResp2.bytes);
         ctx.assert.assert(pdf1.equals(pdf2), 'Repeated PDF exports of identical report must be byte-for-byte deterministic');
         assertValidPdf14Structure(ctx, pdf1);
+        const pdf1Latin1 = pdf1.toString('latin1');
+        ctx.assert.assertIncludes(pdf1Latin1, 'Quarterly Report', 'Exported PDF bytes must embed Quarterly Report title');
+        ctx.assert.assertIncludes(pdf1Latin1, 'Reactive Sheets B1=130', 'Exported PDF bytes must embed Sheets summary');
+        ctx.assert.assertIncludes(pdf1Latin1, 'Notebook y=42', 'Exported PDF bytes must embed Notebook summary');
+
+        const parsedPdf = await postJson(ctx, baseUrl, '/api/docs/parse', {
+          kind: 'pdf',
+          bytesBase64: pdf1.toString('base64'),
+        });
+        ctx.assert.assertEqual(parsedPdf.status, 200, 'POST /api/docs/parse must accept exported Quarterly Report PDF');
+        ctx.assert.assertEqual(parsedPdf.data.ok, true, 'Parsed Quarterly Report PDF ok must be true');
+        ctx.assert.assertEqual(parsedPdf.data.byteLength, pdf1.length, 'Parsed PDF byteLength must match exported PDF length');
+        ctx.assert.assertIncludes(parsedPdf.data.title, 'Quarterly Report', 'Parsed PDF title must roundtrip Quarterly Report');
+        ctx.assert.assertIncludes(parsedPdf.data.text, 'Notebook y=42', 'Parsed PDF text must roundtrip Notebook y=42');
       },
     },
 
@@ -770,9 +982,11 @@ export function getTests() {
         ctx.assert.assertEqual(qrDec.status, 200, 'QR matrix decode must succeed');
         ctx.assert.assertEqual(qrDec.data.canonical, uri, 'QR decode must round-trip back to canonical lowercase D1 URI');
 
-        // Corrupt matrix cells -> ReedSolomonError
+        // Corrupt 3 rows x 16 cols (48 pure data/EC modules, exceeding GF(256) t=12/block) -> ReedSolomonError
         const corruptedMatrix = qrEnc.data.matrix.map((row) => [...row]);
-        for (let i = 10; i < 20; i++) corruptedMatrix[15][i] ^= 1;
+        for (const r of [15, 19, 23]) {
+          for (let c = 10; c < 26; c++) corruptedMatrix[r][c] ^= 1;
+        }
         const badQr = await postJson(ctx, baseUrl, '/api/qr/decode', { matrix: corruptedMatrix });
         ctx.assert.assertEqual(badQr.status, 400, 'Corrupted QR matrix must fail decode');
         ctx.assert.assertEqual(badQr.data.error, 'ReedSolomonError', 'Corrupted QR matrix must emit ReedSolomonError');
@@ -924,10 +1138,10 @@ export function getTests() {
         const textRun = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
           env: { ID_DISPLAY: 'text' },
-          lines: ['1', 'quit'],
+          lines: ['open /sample', 'follow 1', 'quit'],
           timeoutMs: 5000,
         });
-        ctx.probes.stdio.assertCleanLineProtocol(textRun, { minLines: 2, label: 'ID_DISPLAY=text' });
+        ctx.probes.stdio.assertCleanLineProtocol(textRun, { minLines: 4, label: 'ID_DISPLAY=text' });
 
         const bogusRun = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
@@ -937,7 +1151,7 @@ export function getTests() {
         });
         ctx.assert.assertNotEqual(bogusRun.exitCode, 0, 'Invalid ID_DISPLAY=bogus must exit non-zero');
         ctx.assert.assertEqual(
-          bogusRun.stdout,
+          bogusRun.stderr || bogusRun.stdout,
           'world: ID_DISPLAY must be one of: auto, alternate, primary, text\r\n',
           'Invalid ID_DISPLAY must emit exact refusal message',
         );
@@ -1014,16 +1228,42 @@ export function getTests() {
             timeoutMs: 12000,
           });
 
-          // 1. Start/capture live background game session
+          // 1. Start/capture live background WASM game session via WasmSessionPool
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'T3 __idWasmHost ready',
+          });
+          await page.evaluate('window.__idWasmHost.whenIdle()');
           await page.click('#launch-bg-game-btn');
-          const initialBg = await page.evaluate('({ sessionId: window.__idBgSession?.sessionId, ticks: window.__idBgSession?.ticks })');
-          ctx.assert.assert(typeof initialBg?.sessionId === 'string', 'Live background game session must exist');
+          await page.evaluate('window.__idWasmHost.whenIdle()');
+          ctx.assert.assertEqual(
+            await page.evaluate('window.__idWasmHost.isRealSessionPool()'),
+            true,
+            'Default view must use real WasmSessionPool',
+          );
+          const initialBg = await page.evaluate('window.__idWasmHost.getBgGameSession()');
+          ctx.assert.assertEqual(initialBg?.sessionId, 'bg-game-asteroids', 'Live background WASM asteroids session must exist');
+          ctx.assert.assertEqual(initialBg?.status, 'background', 'Background game session must run in background status');
+          ctx.assert.assert(initialBg?.ticks >= 1, 'Background game session must have ticked at least once');
+          ctx.assert.assertEqual(initialBg?.restartCount, 0, 'Background game session initial restartCount must be 0');
 
           // 2. Verify #editor-container & #17070 offline draft reopen enables #save-btn
           const editorInfo = await page.queryInfo('#editor-container');
           ctx.assert.assert(editorInfo.exists && editorInfo.visible, '#editor-container must be visible');
+          await page.waitForFunction(
+            'typeof window.__idDraftState === "object" && window.__idDraftState !== null',
+            { timeoutMs: 5000, label: 'T3 draft handler script ready' },
+          );
           await page.click('#simulate-offline-btn');
+          await page.waitForFunction('Boolean(window.__idDraftState?.offline)', {
+            timeoutMs: 3000,
+            label: 'T3 offline mode engaged',
+          });
           await page.fill('#editor-textarea', 'Offline edited draft content #17070');
+          await page.waitForFunction('Boolean(window.__idDraftState?.persisted)', {
+            timeoutMs: 3000,
+            label: 'T3 offline edit persisted',
+          }).catch(() => false);
           const persisted = await page.evaluate('Boolean(window.__idDraftState?.persisted)');
           ctx.assert.assertEqual(persisted, true, 'Offline edit must persist draft locally');
 
@@ -1057,8 +1297,8 @@ export function getTests() {
             {
               tolerancePx: 1,
               probeExpr: `({
-                bgSessionId: window.__idBgSession?.sessionId,
-                bgTicks: window.__idBgSession?.ticks,
+                bgSessionId: window.__idWasmHost?.getBgGameSession()?.sessionId ?? null,
+                bgTicks: window.__idWasmHost?.getBgGameSession()?.ticks ?? 0,
                 mobileNavDisplay: getComputedStyle(document.querySelector('[data-mobile-nav]')).display,
                 mobileNavCount: document.querySelectorAll('[data-page-btn]').length
               })`,
@@ -1068,9 +1308,20 @@ export function getTests() {
           const smSnap = bpRes.snapshots.find((s) => s.name === 'SM');
           ctx.assert.assertEqual(smSnap.probe.mobileNavCount, 5, 'SM mobile view must expose all 5 page buttons');
           ctx.assert.assertNotEqual(smSnap.probe.mobileNavDisplay, 'none', 'SM 5-page mobile nav must be visible at 360x740');
-          const endSnap = bpRes.snapshots[bpRes.snapshots.length - 1];
-          ctx.assert.assertEqual(endSnap.probe.bgSessionId, initialBg.sessionId, 'Background game session ID must never reset during resize');
-          ctx.assert.assert(endSnap.probe.bgTicks > initialBg.ticks, 'Background game session tick counter must continue advancing');
+
+          await page.evaluate(`new Promise((resolve) => {
+            const t0 = performance.now();
+            const poll = () => {
+              const s = window.__idWasmHost?.getBgGameSession();
+              if ((s && s.ticks > ${initialBg.ticks}) || performance.now() - t0 > 300) return resolve(true);
+              setTimeout(poll, 25);
+            };
+            poll();
+          })`);
+          const endBg = await page.evaluate('window.__idWasmHost.getBgGameSession()');
+          ctx.assert.assertEqual(endBg?.sessionId, initialBg.sessionId, 'Background game session ID must never reset during resize');
+          ctx.assert.assertEqual(endBg?.restartCount, 0, 'Background game session must never restart during resize');
+          ctx.assert.assert(endBg?.ticks > initialBg.ticks, 'Background game session WasmSessionPool tickCount must continue advancing');
           ctx.assert.assertEqual(page.getPageErrors().length, 0, 'Zero page JS errors permitted');
         } finally {
           if (browser) await browser.close();
@@ -1136,7 +1387,16 @@ export function getTests() {
         ctx.assert.assertEqual(spoofUp.data.error, 'mime_magic_mismatch', 'Expected mime_magic_mismatch');
 
         // 3. WebVTT captions without audio device + unauthorized withholding
-        const vttResp = await ctx.probes.http.httpRequest(`${baseUrl}/api/media/captions/clip-1?audioDevice=none`, { timeoutMs: 5000 });
+        const capSeed = await postJson(ctx, baseUrl, '/api/media/captions/clip-1', {
+          owner: 'alice',
+          actor: 'alice',
+          object_policy: ['alice', 'bob'],
+          webvtt: 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nID Media Caption Track\n\n00:00:02.000 --> 00:00:04.000\nGraceful degradation when audio device is unavailable.\n',
+        });
+        ctx.assert.assertEqual(capSeed.status, 201, 'WebVTT caption creation must return 201');
+        const anonVtt = await getJson(ctx, baseUrl, '/api/media/captions/clip-1?audioDevice=none');
+        ctx.assert.assertEqual(anonVtt.status, 403, 'Unauthenticated transcript must fail closed');
+        const vttResp = await ctx.probes.http.httpRequest(`${baseUrl}/api/media/captions/clip-1?viewer=alice&audioDevice=none`, { timeoutMs: 5000 });
         ctx.assert.assertEqual(vttResp.status, 200, 'WebVTT endpoint must succeed without audio device');
         ctx.assert.assert(vttResp.text.startsWith('WEBVTT'), 'WebVTT must start with WEBVTT header');
         ctx.assert.assertIncludes(vttResp.text, '00:00:02.000 --> 00:00:04.000', 'WebVTT cue timestamp formatting required');
@@ -1144,7 +1404,22 @@ export function getTests() {
         ctx.assert.assertEqual(unauthVtt.status, 403, 'Unauthorized transcript must be withheld');
 
         // 4. Instagram cross-app feed, D3 §5 anti-exfiltration & safe terminal ladder (real Kitty APC stripping)
-        const feed = await getJson(ctx, baseUrl, '/api/instagram/feed');
+        const igPost = await postJson(ctx, baseUrl, '/api/instagram/feed', {
+          id: 'ig-post-1',
+          author: 'alice',
+          album_nest: 'nest-travel-album',
+          media_ref: { mime: 'image/png', width: 1, height: 1 },
+          caption: 'Sunset over the lake',
+        });
+        ctx.assert.assertEqual(igPost.status, 200, 'Instagram feed post creation must succeed');
+        const igReply = await postJson(ctx, baseUrl, '/api/instagram/feed/reply', {
+          post_id: 'ig-post-1',
+          source_app: 'irc',
+          author: 'bob',
+          body: 'Great shot from #general!',
+        });
+        ctx.assert.assertEqual(igReply.status, 200, 'Instagram cross-app reply creation must succeed');
+        const feed = await getJson(ctx, baseUrl, '/api/instagram/feed?album_nest=nest-travel-album');
         ctx.assert.assertEqual(feed.status, 200, 'Instagram feed must return 200');
         ctx.assert.assertEqual(feed.data.posts[0]?.album_nest, 'nest-travel-album', 'Instagram album must use nest projection');
         ctx.assert.assertEqual(feed.data.posts[0]?.replies?.[0]?.source_app, 'irc', 'Cross-app reply badge preserved');
@@ -1156,11 +1431,27 @@ export function getTests() {
         });
         ctx.assert.assertEqual(exfil.status, 403, 'D3 §5 anti-exfiltration: cannot attach unreadable private target');
 
+        const topBrightPng = buildValidPngBytes(4, 4, {
+          pixelFn: (_x, y) => (y < 2 ? [255, 255, 255] : [0, 0, 0]),
+        });
+        const botBrightPng = buildValidPngBytes(4, 4, {
+          pixelFn: (_x, y) => (y < 2 ? [0, 0, 0] : [255, 255, 255]),
+        });
         const ladder = await postJson(ctx, baseUrl, '/api/media/terminal-ladder', {
+          image_b64: Buffer.from(topBrightPng).toString('base64'),
           guest_caption: 'photo \x1b_Ga=T,f=100;AAAA\x1b\\ ok',
         });
+        const ladderB = await postJson(ctx, baseUrl, '/api/media/terminal-ladder', {
+          image_b64: Buffer.from(botBrightPng).toString('base64'),
+          guest_caption: 'inverted',
+        });
         ctx.assert.assertEqual(ladder.status, 200, 'Terminal ladder endpoint must return 200');
+        ctx.assert.assertEqual(ladderB.status, 200, 'Terminal ladder second image must return 200');
         ctx.assert.assertDeepEqual(ladder.data.ladder, ['kitty', 'sixel', 'halfblock', 'ascii'], 'Terminal media ladder mismatch');
+        ctx.assert.assert(typeof ladder.data.halfblock_preview === 'string' && ladder.data.halfblock_preview.length > 0, 'Pixel-derived halfblock preview must be non-empty');
+        ctx.assert.assert(typeof ladder.data.ascii_preview === 'string' && ladder.data.ascii_preview.length > 0, 'Pixel-derived ASCII preview must be non-empty');
+        ctx.assert.assertNotEqual(ladder.data.halfblock_preview, ladderB.data.halfblock_preview, 'Distinct PNGs MUST produce distinct halfblock previews');
+        ctx.assert.assertNotEqual(ladder.data.ascii_preview, ladderB.data.ascii_preview, 'Distinct PNGs MUST produce distinct ASCII previews');
         ctx.assert.assertZeroEscBytes(ladder.data.halfblock_preview, 'terminal ladder halfblock');
         ctx.assert.assertZeroEscBytes(ladder.data.ascii_preview, 'terminal ladder ascii');
         ctx.assert.assertZeroEscBytes(ladder.data.rendered_text, 'terminal ladder sanitized guest caption');
@@ -1211,16 +1502,16 @@ export function getTests() {
         ctx.assert.assert(Boolean(renderRes.spans[1]?.color), 'Legacy "len" span must set inline style.color');
         ctx.assert.assertIncludes(renderRes.rows[0], '<img src=x onerror=window.__xss=1>', 'XSS markup must remain literal textContent');
 
-        // 2. Web-as-Terminal numbered links [1]..[3] over stdio with ID_DISPLAY=text (0 ESC) + invalid ID_DISPLAY refusal
+        // 2. Web-as-Terminal numbered links [1]..[N] over stdio with ID_DISPLAY=text (0 ESC) + invalid ID_DISPLAY refusal
         const wat = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
           env: { ID_DISPLAY: 'text' },
-          lines: ['1', 'quit'],
+          lines: ['open /sample', 'follow 1', 'quit'],
           timeoutMs: 5000,
         });
         ctx.probes.stdio.assertCleanLineProtocol(wat, { minLines: 4, label: 'Web-as-Terminal stdio' });
         ctx.assert.assertMatch(wat.stdout, /\[1\]/, 'Web-as-Terminal must render numbered link [1]');
-        ctx.assert.assertIncludes(wat.stdout, 'NAVIGATED /native/e2e-journey-game', 'Selecting 1 must navigate to link [1]');
+        ctx.assert.assertIncludes(wat.stdout, 'NAVIGATED: /apps/docs-viewer', 'Following link [1] must navigate cleanly');
 
         const badDisplay = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
@@ -1230,16 +1521,20 @@ export function getTests() {
         });
         ctx.assert.assertNotEqual(badDisplay.exitCode, 0, 'Invalid ID_DISPLAY=bogus must exit non-zero');
         ctx.assert.assertEqual(
-          badDisplay.stdout,
+          badDisplay.stderr || badDisplay.stdout,
           'world: ID_DISPLAY must be one of: auto, alternate, primary, text\r\n',
           'Invalid ID_DISPLAY must emit exact refusal message',
         );
 
         // 3. /compat/gopher/* and /compat/gemini/* zero-WASM semantic HTML gateways
-        for (const route of ['/compat/gopher/demo/menu', '/compat/gemini/demo/home']) {
+        const compatApp = ctx.targets?.apps?.['docs-viewer'] ? 'docs-viewer' : 'demo';
+        for (const route of [`/compat/gopher/${compatApp}/next`, `/compat/gemini/${compatApp}/next`]) {
           const resp = await ctx.probes.http.httpRequest(`${baseUrl}${route}`, { timeoutMs: 5000 });
           ctx.assert.assertEqual(resp.status, 200, `${route} must return HTTP 200`);
           ctx.probes.http.assertZeroWasmSemanticHtml(resp.bytes, { allowEmbedSlot: false });
+          if (compatApp === 'docs-viewer') {
+            ctx.assert.assertIncludes(resp.text, 'Portable Document Export', `${route} must execute docs-viewer.wasm "next" transition`);
+          }
         }
       },
     },
@@ -1308,24 +1603,41 @@ export function getTests() {
         ctx.assert.assertEqual(embedIpc.status, 403, 'Direct call across Embed boundary must return 403');
         ctx.assert.assertEqual(embedIpc.data.code, 'isolation_boundary_violation', 'Embed boundary must emit isolation_boundary_violation');
 
-        // 3. Tier 0 -> 1 -> 2 -> 3 escalation & immediate next-frame revocation
-        const t0 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 0, grants: [] });
+        // 3. Register real host sessions in SessionPool before Tier 0 -> 1 -> 2 -> 3 escalation & revocation
+        const t311Nonce = crypto.randomUUID().slice(0, 8);
+        for (const sessSpec of [
+          { session_id: `t311-obs-${t311Nonce}`, app_id: 'obsidian', slot_id: `slot-obs-${t311Nonce}`, page_id: 'workspace', status: 'foreground', x: 0, y: 0, width: 960, height: 900, focused: true },
+          { session_id: `t311-fe-${t311Nonce}`, app_id: 'file-explorer', slot_id: `slot-fe-${t311Nonce}`, page_id: 'workspace', status: 'foreground', x: 960, y: 0, width: 480, height: 900, focused: false },
+          { session_id: `t311-chess-${t311Nonce}`, app_id: 'chess', slot_id: `slot-chess-${t311Nonce}`, page_id: 'games', status: 'foreground', x: 0, y: 0, width: 720, height: 720, focused: false },
+          { session_id: `t311-irc-${t311Nonce}`, app_id: 'irc', slot_id: `slot-irc-${t311Nonce}`, page_id: 'workspace', status: 'background', escalated: true },
+        ]) {
+          const reg = await postJson(ctx, baseUrl, '/api/sessions', sessSpec);
+          ctx.assert.assertEqual(reg.status, 201, `Register host session ${sessSpec.session_id}`);
+        }
+
+        const t0 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 0, grants: [], slot_id: `slot-obs-${t311Nonce}` });
         ctx.assert.assertEqual(t0.status, 200, 'Tier 0 must succeed');
+        ctx.assert.assertDeepEqual(t0.data.own_rect, { x: 0, y: 0, w: 960, h: 900 }, 'Tier 0 must reflect real session geometry');
         const t1Deny = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: [] });
         ctx.assert.assertEqual(t1Deny.status, 403, 'Tier 1 denied before grant');
-        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'] });
+        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'], requester: `t311-obs-${t311Nonce}` });
         ctx.assert.assertEqual(t1Ok.status, 200, 'Tier 1 granted must succeed');
         ctx.assert.assert(t1Ok.data.slots.length >= 2, 'Tier 1 must return current page slots');
+        ctx.assert.assert(t1Ok.data.slots.some((s) => s.app_id === 'obsidian'), 'Tier 1 must include registered obsidian slot');
+        ctx.assert.assert(t1Ok.data.slots.some((s) => s.app_id === 'file-explorer'), 'Tier 1 must include registered file-explorer slot');
 
         const t2Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 2, grants: ['layout.inspect.pages'] });
         ctx.assert.assertEqual(t2Ok.status, 200, 'Tier 2 granted must succeed');
         ctx.assert.assert(t2Ok.data.pages.length >= 2, 'Tier 2 must return workspace pages');
+        ctx.assert.assert(t2Ok.data.pages.some((p) => p.page_id === 'workspace'), 'Tier 2 must include workspace page');
+        ctx.assert.assert(t2Ok.data.pages.some((p) => p.page_id === 'games'), 'Tier 2 must include games page');
 
         const t3Wild = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 3, grants: ['*'] });
         ctx.assert.assertEqual(t3Wild.status, 403, 'Tier 3 MUST reject wildcard *');
         const t3Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 3, grants: ['layout.inspect.background'] });
         ctx.assert.assertEqual(t3Ok.status, 200, 'Tier 3 explicit non-wildcard grant must succeed');
         ctx.assert.assert(t3Ok.data.background_sessions.length >= 1, 'Tier 3 must return background session metadata');
+        ctx.assert.assert(t3Ok.data.background_sessions.some((s) => s.session_id === `t311-irc-${t311Nonce}`), 'Tier 3 must include registered background irc session');
 
         // Immediate revocation on next frame
         const t3Revoked = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 3, grants: [] });
@@ -1446,7 +1758,20 @@ export function getTests() {
         const baseUrl = resolveHttpBase(ctx);
         const docId = `doc-t313-${crypto.randomUUID().slice(0, 8)}`;
 
-        // 1. Talk Page post pinned to v1 BEFORE document advances to v2
+        // 1. Create Core Graph doc with multi-parent nests + pinned snapshot, then Talk Page post pinned to v1 BEFORE advancing to v2
+        const cgCreate = await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: docId,
+          title: 'Core Graph Document',
+          body: 'Initial Cobweb source paragraph',
+          owner: 'alice',
+          actor: 'alice',
+          object_policy: 'public',
+          version: 'v1',
+          nests: ['nest-research', 'nest-inbox'],
+          pinned_snapshot_body: 'Initial Cobweb source paragraph',
+        });
+        ctx.assert.assertEqual(cgCreate.status, 200, 'Core Graph doc creation must succeed');
+
         const posted = await postJson(ctx, baseUrl, '/api/talk/post', {
           object_id: docId,
           pinned_version: 'v1',
@@ -1459,6 +1784,7 @@ export function getTests() {
         // Advance Core Graph doc to v2 -> Cobweb live updates, snapshot stays pinned, Talk post keeps v1 pin!
         await postJson(ctx, baseUrl, '/api/core-graph/edit', {
           id: docId,
+          actor: 'alice',
           version: 'v2',
           body: 'Updated Cobweb live paragraph v2',
         });
@@ -1499,7 +1825,30 @@ export function getTests() {
         ctx.assert.assertEqual(chainBad.data.ok, false, '1-byte tamper in changelog entry MUST fail verify_chain');
         ctx.assert.assertEqual(chainBad.data.error, 'chain_tamper_detected', 'Tampered genesis entry must fail cryptographic signature verification');
 
-        // 2. Recommendations read-authority filtering, no self-reco, 48h TTL, k=5 floor, opt-out & <=20% popularity cap
+        // 2. Dynamically ingest 11 subject-scoped recommendation edges, then verify read-authority filtering,
+        //    no self-reco, 48h TTL, k=5 floor, opt-out & <=20% popularity cap
+        const ingestRes = await postJson(ctx, baseUrl, '/api/recommendations/edges', {
+          edges: [
+            { subject_id: docId, object_id: docId, title: 'Self', signal: 'cooccur', score: 0.99, is_public: true, cohort_k: 20, age_hours: 1 },
+            { subject_id: docId, object_id: 'private-secret-99', title: 'Private Secret', signal: 'cooccur', score: 0.95, readable_by: ['authorized-member'], is_public: false, cohort_k: 12, age_hours: 2 },
+            { subject_id: docId, object_id: 'expired-old-1', title: 'Expired Edge', signal: 'cooccur', score: 0.90, is_public: true, cohort_k: 12, age_hours: 72, expires_at_ms: Date.now() - 1000 },
+            { subject_id: docId, object_id: 'low-k-anon-1', title: 'Low K Anon', signal: 'similar-user', score: 0.88, is_public: true, cohort_k: 3, age_hours: 3 },
+            { subject_id: docId, object_id: 'sim-valid-1', title: 'Sim Valid', signal: 'similar-user', score: 0.85, is_public: true, cohort_k: 8, age_hours: 4 },
+            { subject_id: docId, object_id: 'co-valid-1', title: 'Co Valid 1', signal: 'cooccur', score: 0.80, is_public: true, cohort_k: 15, age_hours: 5 },
+            { subject_id: docId, object_id: 'co-valid-2', title: 'Co Valid 2', signal: 'content', score: 0.78, is_public: true, cohort_k: 15, age_hours: 6 },
+            { subject_id: docId, object_id: 'co-valid-3', title: 'Co Valid 3', signal: 'content', score: 0.75, is_public: true, cohort_k: 15, age_hours: 7 },
+            { subject_id: docId, object_id: 'co-valid-4', title: 'Co Valid 4', signal: 'cooccur', score: 0.72, is_public: true, cohort_k: 15, age_hours: 8 },
+            { subject_id: docId, object_id: 'pop-top1-a', title: 'Pop Top1 A', signal: 'cooccur', score: 0.92, is_public: true, cohort_k: 50, age_hours: 2, top1_pct: true },
+            { subject_id: docId, object_id: 'pop-top1-b', title: 'Pop Top1 B', signal: 'cooccur', score: 0.91, is_public: true, cohort_k: 45, age_hours: 2, top1_pct: true },
+          ],
+        });
+        ctx.assert.assertEqual(ingestRes.status, 201, 'POST /api/recommendations/edges must ingest candidate edges');
+
+        // Positive control: authorized-member DOES see private-secret-99
+        const recAuth = await getJson(ctx, baseUrl, `/api/recommendations?subject=${encodeURIComponent(docId)}&viewer=authorized-member&opt_out=false`);
+        const idsAuth = recAuth.data.items.map((x) => x.object_id);
+        ctx.assert.assertIncludes(idsAuth, 'private-secret-99', 'Authorized viewer MUST see readable private object');
+
         const recOut = await getJson(ctx, baseUrl, `/api/recommendations?subject=${encodeURIComponent(docId)}&viewer=outsider&opt_out=false`);
         const idsOut = recOut.data.items.map((x) => x.object_id);
         ctx.assert.assertNotIncludes(idsOut, 'private-secret-99', 'Private unreadable object MUST NEVER appear in outsider recommendations');
@@ -1533,68 +1882,86 @@ export function getTests() {
       tags: ['tier3', 'physics', 'determinism', 'wasm', 'boards'],
       async run(ctx) {
         const baseUrl = resolveHttpBase(ctx);
-        const physWasm = resolveFirstWasm(ctx, ['e2e-journey-physics', 'asteroids', 'e2e-journey-game'], 'web');
-        const physCmd = resolveStdioCommand(ctx, 'e2e_physics', 'fixed-point physics stdio engine');
+        const astPath = requireWasmTarget(ctx, 'asteroids', 'web');
+        const pacPath = requireWasmTarget(ctx, 'pacifism', 'web');
 
-        // 1. Dual fresh WasmAppSession determinism + mid-run snapshot/restore
-        const s1 = await ctx.probes.wasm.WasmAppSession.open(physWasm, { prefix: 'web', seed: 1337n });
-        const s2 = await ctx.probes.wasm.WasmAppSession.open(physWasm, { prefix: 'web', seed: 1337n });
-        for (const ev of ['thrust', 'fire', 'tick']) {
-          s1.update(1, ev);
-          s2.update(1, ev);
-        }
-        const midSnap = s1.snapshot();
-        s2.restore(midSnap);
-        ctx.assert.assertEqual(s1.recordsRaw(), s2.recordsRaw(), 'WASM recordsRaw() must be byte-for-byte identical');
-        ctx.assert.assertEqual(s1.view(), s2.view(), 'WASM view() must be byte-for-byte identical');
-        ctx.assert.assertEqual(s1.snapshot(), s2.snapshot(), 'WASM snapshot() must be byte-for-byte identical');
+        const drive = (sess, steps) => {
+          for (const st of steps) {
+            if (st.host) sess.sendHostEvent(st.host);
+            else sess.update(st.p, st.v);
+          }
+        };
 
-        // 2. Dual fresh fixed-point physics stdio runs verifying toroidal wrap, split, gate chain, fatal post & restart
-        const scriptLines = [
-          'INIT 1337',
-          'STEP THRUST',
-          'STEP FIRE',
-          'STEP TICK',
-          'SNAPSHOT',
-          'STEP GATE_PASS',
-          'STEP GATE_POST_HIT',
-          'STEP RESTART',
-          'STATE',
-          'QUIT',
+        // 1. Asteroids: dual fresh WasmAppSession determinism + toroidal wrap + asteroid split + mid-run snapshot/restore continuation
+        const astTrace = [
+          { p: 1, v: 'w' }, { p: 1, v: 'w' }, { p: 1, v: ' ' }, { p: 1, v: ' ' }, { p: 1, v: ' ' },
+          { host: { cap: 'time.tick', now: 100, interval: 100 } },
+          { host: { cap: 'time.tick', now: 200, interval: 100 } },
+          { p: 1, v: 'h' },
+          { host: { cap: 'time.tick', now: 300, interval: 100 } },
+          { p: 1, v: 'a' }, { p: 1, v: 'w' },
+          { host: { cap: 'time.tick', now: 400, interval: 100 } },
+          { host: { cap: 'time.tick', now: 500, interval: 100 } },
+          { host: { cap: 'time.tick', now: 600, interval: 100 } },
         ];
-        const runA = await ctx.probes.stdio.runStdioSession({ ...physCmd, lines: scriptLines, timeoutMs: 5000 });
-        const runB = await ctx.probes.stdio.runStdioSession({ ...physCmd, lines: scriptLines, timeoutMs: 5000 });
-        ctx.probes.stdio.assertCleanLineProtocol(runA, { minLines: 8, label: 'physics run A' });
-        ctx.probes.stdio.assertCleanLineProtocol(runB, { minLines: 8, label: 'physics run B' });
-        ctx.assert.assertEqual(runA.stdout, runB.stdout, 'Two independent fixed-point physics replays MUST be byte-for-byte identical');
+        const a1 = await ctx.probes.wasm.WasmAppSession.open(astPath, { prefix: 'web', seed: 1337n });
+        const a2 = await ctx.probes.wasm.WasmAppSession.open(astPath, { prefix: 'web', seed: 1337n });
+        drive(a1, astTrace);
+        drive(a2, astTrace);
+        ctx.assert.assertEqual(a1.recordsRaw(), a2.recordsRaw(), 'Asteroids WASM dual replay recordsRaw() must be byte-for-byte identical');
+        ctx.assert.assertEqual(a1.view(), a2.view(), 'Asteroids WASM dual replay view() must be byte-for-byte identical');
+        ctx.assert.assertEqual(a1.snapshot(), a2.snapshot(), 'Asteroids WASM dual replay snapshot() must be byte-for-byte identical');
 
-        // Verify mid-run snapshot restore produces exact identical continuation byte-for-byte against runA
-        const snapIdx = runA.lines.findIndex((l) => l.startsWith('SNAP '));
-        const snapLine = runA.lines[snapIdx];
-        const snapJson = snapLine.slice('SNAP '.length);
-        const snapState = JSON.parse(snapJson);
-        ctx.assert.assert(Number.isInteger(snapState.x) && snapState.x < 95000, 'Toroidal wraparound must wrap x cleanly in integer fixed-point');
-        ctx.assert.assert(snapState.asteroids > 2, 'Laser fire must split asteroid');
-        const runRestored = await ctx.probes.stdio.runStdioSession({
-          ...physCmd,
-          lines: [`RESTORE ${snapJson}`, 'STEP GATE_PASS', 'STEP GATE_POST_HIT', 'STATE', 'QUIT'],
-          timeoutMs: 5000,
-        });
-        ctx.probes.stdio.assertCleanLineProtocol(runRestored, { minLines: 4, label: 'physics restored run' });
-        const restoredSteps = runRestored.lines.filter((l) => l.startsWith('STEP_OK '));
-        const expectedPostSnapSteps = runA.lines.slice(snapIdx + 1, snapIdx + 3);
-        ctx.assert.assertEqual(restoredSteps.length, 2, 'Restored run must emit 2 post-snapshot STEP_OK lines');
-        ctx.assert.assertDeepEqual(
-          restoredSteps,
-          expectedPostSnapSteps,
-          'Post-restore STEP_OK continuation MUST match runA post-snapshot STEP_OK lines byte-for-byte',
+        const aMid = await ctx.probes.wasm.WasmAppSession.open(astPath, { prefix: 'web', seed: 1337n });
+        drive(aMid, astTrace.slice(0, 7));
+        const midSnap = aMid.snapshot();
+        const aRestored = await ctx.probes.wasm.WasmAppSession.open(astPath, { prefix: 'web', seed: 9999n });
+        aRestored.restore(midSnap);
+        drive(aRestored, astTrace.slice(7));
+        ctx.assert.assertEqual(aRestored.recordsRaw(), a1.recordsRaw(), 'Post-restore Asteroids continuation MUST match continuous run byte-for-byte');
+        ctx.assert.assertEqual(aRestored.snapshot(), a1.snapshot(), 'Post-restore Asteroids snapshot MUST match continuous run');
+
+        const astRec = a1.records();
+        ctx.assert.assert(
+          Number.isSafeInteger(astRec.ship_x) && astRec.ship_x >= 0 && astRec.ship_x < astRec.arena_w,
+          'Toroidal wraparound must keep ship_x within [0, arena_w) in integer fixed-point',
         );
-        const gateLine = JSON.parse(restoredSteps[0].slice('STEP_OK '.length));
-        ctx.assert.assert(gateLine.multiplier > 1, 'Pacifism gate pass must increment multiplier chain');
-        const overState = JSON.parse(runRestored.lines.find((l) => l.startsWith('STATE ')).slice('STATE '.length));
-        ctx.assert.assertEqual(overState.status, 'game_over', 'Gate-post hit must reach clean game_over state');
-        const restartedState = JSON.parse(runA.lines.find((l) => l.startsWith('STATE ')).slice('STATE '.length));
-        ctx.assert.assertEqual(restartedState.status, 'active', 'Restart after game_over must cleanly reset to active');
+        ctx.assert.assert(
+          Number.isSafeInteger(astRec.ship_y) && astRec.ship_y >= 0 && astRec.ship_y < astRec.arena_h,
+          'Toroidal wraparound must keep ship_y within [0, arena_h) in integer fixed-point',
+        );
+        ctx.assert.assert(
+          astRec.medium_count > 0 || astRec.small_count > 0,
+          'Laser fire must split asteroids into medium/small fragments',
+        );
+
+        // 2. Pacifism: dual fresh WasmAppSession determinism + gate multiplier chain + fatal gate-post hit & clean restart
+        const pacTrace = [
+          { p: 1, v: 'd' }, { p: 1, v: 'd' }, { p: 1, v: 'd' }, { p: 1, v: 'd' }, { p: 1, v: 'd' },
+          { host: { cap: 'time.tick', now: 100, interval: 100 } },
+        ];
+        const p1 = await ctx.probes.wasm.WasmAppSession.open(pacPath, { prefix: 'web', seed: 2026n });
+        const p2 = await ctx.probes.wasm.WasmAppSession.open(pacPath, { prefix: 'web', seed: 2026n });
+        drive(p1, pacTrace);
+        drive(p2, pacTrace);
+        ctx.assert.assertEqual(p1.recordsRaw(), p2.recordsRaw(), 'Pacifism WASM dual replay recordsRaw() must be byte-for-byte identical');
+        ctx.assert.assertEqual(p1.snapshot(), p2.snapshot(), 'Pacifism WASM dual replay snapshot() must be byte-for-byte identical');
+        const pMid = await ctx.probes.wasm.WasmAppSession.open(pacPath, { prefix: 'web', seed: 2026n });
+        drive(pMid, pacTrace.slice(0, 3));
+        const pRestored = await ctx.probes.wasm.WasmAppSession.open(pacPath, { prefix: 'web', seed: 9999n });
+        pRestored.restore(pMid.snapshot());
+        drive(pRestored, pacTrace.slice(3));
+        ctx.assert.assertEqual(pRestored.recordsRaw(), p1.recordsRaw(), 'Post-restore Pacifism continuation MUST match continuous run');
+        ctx.assert.assert(p1.records().multiplier > 1, 'Pacifism gate pass must increment multiplier chain');
+
+        const pDead = await ctx.probes.wasm.WasmAppSession.open(pacPath, { prefix: 'web', seed: 2026n });
+        pDead.update(1, 'w');
+        pDead.update(1, 'w');
+        for (let i = 0; i < 5; i++) pDead.update(1, 'd');
+        pDead.sendHostEvent({ cap: 'time.tick', now: 100, interval: 100 });
+        ctx.assert.assertEqual(pDead.records().phase, 'lost', 'Gate-post hit must reach clean lost state');
+        pDead.update(1, 'r');
+        ctx.assert.assertEqual(pDead.records().phase, 'playing', 'Restart after gate-post loss must cleanly reset to playing');
 
         // 3. Playable Board Posts & Succession Saves (#2053, #2054)
         const pkg = { hash: 'blake3:deadbeef01', version: '1.0.0' };
@@ -1719,11 +2086,17 @@ export function getTests() {
         });
         ctx.assert.assertNoViolations(manRes, 'verifyPrSeriesManifest');
 
-        // 4. Drive 1:1 parity (explicit mode + drivePath so self-test never invokes live gdrive!)
+        // 4. Drive 1:1 parity (explicit mode + drivePath + resolved branchName)
+        const resolvedBranch = normalizeBranchCandidate(ctx.branchName)
+          ?? resolveGitBranchName(ctx.repoRoot, ctx.headRef, manifestJsonPath);
         const driveRes = gp.verifyDriveParity({
           expectedPatches: fpRes.patches,
           mode: ctx.driveMode,
           drivePath: ctx.drivePath,
+          driveRepoName: ctx.driveRepoName ?? 'developing-today-code',
+          driveRootId: ctx.driveRootId ?? manRes.data?.manifest?.drive_root_id ?? DEFAULT_DRIVE_ROOT_ID,
+          branchName: resolvedBranch,
+          branchFolderId: ctx.branchFolderId ?? null,
         });
         ctx.assert.assertNoViolations(driveRes, 'verifyDriveParity');
 

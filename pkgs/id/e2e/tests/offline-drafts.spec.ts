@@ -219,7 +219,9 @@ test.describe("Offline drafts", () => {
             const raw = await readDraft(page, filename);
             if (raw === null) return false;
             const record = JSON.parse(raw) as { name: string; baseHash: string; doc: unknown };
-            return record.name === filename && record.baseHash === baseHash && JSON.stringify(record.doc).includes(marker);
+            return (
+              record.name === filename && record.baseHash === baseHash && JSON.stringify(record.doc).includes(marker)
+            );
           },
           { timeout: 20_000 },
         )

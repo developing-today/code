@@ -19,3 +19,17 @@ line_mode = true
 wasm_bundle = "web/irc-web.wasm"
 purity = "impure"
 permissions = ["chat.say", "chat.history", "players", "layout.self"]
+
+# The bridge declaration (#18845): the channels the irc bridge reads from
+# and posts to, and the creation grant it asks for. Each channel line it
+# imports becomes one `irc-message` object, and a reply to a known line
+# also files one `irc-reply` link, in this namespace only, up to this many
+# creations per grant. Captures are kept for 30 days. The network, the
+# nick it speaks as and the nick-to-principal map are operator config,
+# not part of the app. See crates/id-bridge-irc/src/bridge.rs.
+[bridge]
+namespace = "irc/messages"
+kinds = ["irc-message", "irc-reply"]
+quota = 512
+channels = ["#id"]
+capture_ttl_seconds = 2592000

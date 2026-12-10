@@ -188,6 +188,13 @@ func (r *Registry) answerServer(ctx context.Context, server, key, method string,
 		// sampleLocally rather than a missing-broker error.
 		return r.sampleLocally(ctx, server, key, params)
 	}
+	if method == "elicitation/create" && r.consumer.ElicitationAnswerLocally {
+		if out, answered := r.elicitLocally(ctx, server, params); answered {
+			return out, nil
+		}
+		// Unsafe modes, unavailable providers, and invalid model output
+		// retain the existing broker/refusal path below.
+	}
 	if r.broker == nil {
 		// Nothing can answer, so say so rather than hang. Cancel is honest:
 		// nobody was asked, so nobody chose.

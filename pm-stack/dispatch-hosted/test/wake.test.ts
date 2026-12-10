@@ -167,7 +167,22 @@ function req(path: string, opts: { token?: string; method?: string; body?: unkno
 }
 
 function jobRow(id: string, status: string, created: string, updated: string): Array<string | number | null> {
-  return [id, created, "job", "developing-today/fleet", "main", "true", status, null, null, null, null, updated, null, "true"];
+  return [
+    id,
+    created,
+    "job",
+    "developing-today/fleet",
+    "main",
+    "true",
+    status,
+    null,
+    null,
+    null,
+    null,
+    updated,
+    null,
+    "true",
+  ];
 }
 
 describe("scheduled wake cycle", () => {
@@ -309,8 +324,12 @@ describe("driver door", () => {
     };
     expect((await handleFetch(req("/driver", { token: "read-only-token" }), readOnly)).status).toBe(401);
     expect(
-      (await handleFetch(req("/driver/claim", { token: "read-only-token", method: "POST", body: { driver: "x" } }), readOnly))
-        .status,
+      (
+        await handleFetch(
+          req("/driver/claim", { token: "read-only-token", method: "POST", body: { driver: "x" } }),
+          readOnly,
+        )
+      ).status,
     ).toBe(401);
   });
 

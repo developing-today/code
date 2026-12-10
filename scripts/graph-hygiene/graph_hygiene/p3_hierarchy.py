@@ -2,6 +2,9 @@
 
 - P3.1:
   - #1184 100-cap cleanup: detaches ONLY CLOSED sub-issues (never OPEN sub-issues!) to unblock #9060.
+    Each child's OWN labels are evaluated before it is planned for detachment; a protected
+    child (hard safety-stop or `user/review`) is excluded from the plan with the exclusion
+    recorded as an audit record.
   - Closed-parent audit/reparenting (Appendix F): detects open children of CLOSED parents and
     plans `addSubIssue(..., replaceParent=True)` when an active open target parent is configured,
     or emits structured triage audit records otherwise.
@@ -28,6 +31,7 @@ from .safety import (
     LEGACY_STATUS_NORMALIZATION_MAP,
     combine_safety_decisions,
     evaluate_issue_safety,
+    evaluate_ref_safety,
 )
 
 # Lifecycle precedence for reconciling multi-status collisions when native blockers are clear.
@@ -94,7 +98,15 @@ def plan_p3_1_1184_cap(
     now_utc: datetime,
     cooldown_minutes: int = 15,
 ) -> list[PlannedAction]:
-    """Detach CLOSED sub-issues from #1184 (NEVER detaching OPEN sub-issues) to unblock #9060."""
+    """Detach CLOSED sub-issues from #1184 (NEVER detaching OPEN sub-issues) to unblock #9060.
+
+    Safety is evaluated PER CHILD on the child's own labels (carried on its
+    `IssueRef`, plus its full `IssueNode` when the snapshot has one): a CLOSED
+    child carrying a hard safety-stop label (`held`, `user/owned`, `do-not-merge`,
+    `do-not-auto-edit`, `user/escalated`) or the `user/review` guard is NEVER
+    detached — it is excluded from the plan and the exclusion is recorded as an
+    `audit_only` plan record naming the protecting labels.
+    """
     p3_1 = manifest.get("p3_1") or {}
     cap_num = int(p3_1.get("sub_issue_cap_issue", 1184))
     unblocks_num = int(p3_1.get("sub_issue_cap_unblocks", 9060))
@@ -123,7 +135,7 @@ def plan_p3_1_1184_cap(
             )
         ]
 
-    safety = evaluate_issue_safety(
+    parent_safety = evaluate_issue_safety(
         parent,
         "remove_sub_issue",
         now_utc=now_utc,
@@ -131,6 +143,47 @@ def plan_p3_1_1184_cap(
     )
     actions: list[PlannedAction] = []
     for child in closed_children:
+        child_safety = evaluate_ref_safety(child, "remove_sub_issue")
+        child_node = snapshot.get_issue(child.number)
+        if child_node is not None:
+            child_safety = combine_safety_decisions(
+                child_safety,
+                evaluate_issue_safety(
+                    child_node,
+                    "remove_sub_issue",
+                    now_utc=now_utc,
+                    cooldown_minutes=cooldown_minutes,
+                ),
+            )
+        if not child_safety.allowed:
+            actions.append(
+                PlannedAction(
+                    playbook_id="P3.1",
+                    action_type="audit_only",
+                    issue_number=cap_num,
+                    issue_id=parent.id,
+                    summary=(
+                        f"P3.1: EXCLUDED CLOSED sub-issue #{child.number} from #{cap_num} "
+                        f"detachment — protected by {child_safety.stop_labels} "
+                        f"({child_safety.reason}); protected endpoints are never detached"
+                    ),
+                    params={
+                        "parent_issue": cap_num,
+                        "parent_issue_id": parent.id,
+                        "sub_issue": child.number,
+                        "sub_issue_id": child.id,
+                        "sub_issue_state": child.state,
+                        "excluded_from_plan": True,
+                        "exclusion_reason": child_safety.reason,
+                        "exclusion_violated_rules": child_safety.violated_rules,
+                        "exclusion_stop_labels": child_safety.stop_labels,
+                        "unblocks": unblocks_num,
+                    },
+                    mutates=False,
+                    phase=50,
+                )
+            )
+            continue
         actions.append(
             PlannedAction(
                 playbook_id="P3.1",
@@ -150,7 +203,7 @@ def plan_p3_1_1184_cap(
                     "unblocks": unblocks_num,
                 },
                 mutates=True,
-                safety=safety,
+                safety=combine_safety_decisions(parent_safety, child_safety),
                 phase=40,
             )
         )
@@ -182,7 +235,9 @@ def plan_p3_1_closed_parents(
         )
 
         if target_parent is not None and target_parent.is_open:
-            safety = combine_safety_decisions(
+            # replaceParent=True also detaches the child from its CLOSED parent, so
+            # the closed parent's own labels (on its IssueRef) are evaluated too.
+            safety_decisions = [
                 evaluate_issue_safety(
                     issue,
                     "add_sub_issue",
@@ -195,7 +250,12 @@ def plan_p3_1_closed_parents(
                     now_utc=now_utc,
                     cooldown_minutes=cooldown_minutes,
                 ),
-            )
+            ]
+            if issue.parent is not None:
+                safety_decisions.append(
+                    evaluate_ref_safety(issue.parent, "add_sub_issue")
+                )
+            safety = combine_safety_decisions(*safety_decisions)
             actions.append(
                 PlannedAction(
                     playbook_id="P3.1",
@@ -290,6 +350,11 @@ def plan_p3_1_design_mill(
                     cooldown_minutes=cooldown_minutes,
                 )
             )
+        elif child.parent is not None:
+            # Old parent is CLOSED or absent as a full node: evaluate the labels
+            # carried on the child's parent IssueRef so a protected old parent
+            # still blocks the detachment half of the reparent.
+            safety_decisions.append(evaluate_ref_safety(child.parent, "add_sub_issue"))
         safety = combine_safety_decisions(*safety_decisions)
         actions.append(
             PlannedAction(

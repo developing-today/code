@@ -51,7 +51,7 @@ the ID book at commit `1ccb4a19457` on 2026-11-23.
 
 ## Where its detail lives
 
-- Book: the [ID book](https://developing-today.github.io/code/id/) — 107
+- Book: the [ID book](https://developing-today.github.io/code/id/) — 124
   chapters, sources at `pkgs/id/book/`.
 - Canonical issue map: the ID book's [current issue
   map](https://developing-today.github.io/code/id/research/current-issue-map.html)

@@ -6,7 +6,10 @@
 // (test/fixtures/hosted-export-sets.json) that the Rust suite in
 // pkgs/id/src/hosted_export.rs feeds through build_export +
 // verify_import: the two suites pin the same mapping from both
-// ends. Regenerate the fixture with UPDATE_EXPORT_FIXTURE=1.
+// ends. The whole two-source body (sets, watermarks, kv state) is
+// pinned to test/fixtures/hosted-export-two-source.json, which the
+// Rust ingest suite replays into a fresh node. Regenerate both
+// fixtures with UPDATE_EXPORT_FIXTURE=1.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -18,6 +21,7 @@ import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
 import type { CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const BINDING = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const FIXTURE_PATH = new URL("./fixtures/hosted-export-sets.json", import.meta.url);
@@ -83,7 +87,9 @@ function makeDO(sql: Sql, bucket: Bucket, env: Record<string, unknown> = {}) {
     storage: { sql },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
-  return new UserDO(state as never, { BLOBS_US: bucket, ...env } as never);
+  const doA = new UserDO(state as never, { BLOBS_US: bucket, ...env } as never);
+  installEmptyB02Snapshot(sql, BINDING);
+  return doA;
 }
 
 function routed(path: string, irohHex: string | null, init: RequestInit = {}): Request {
@@ -213,11 +219,98 @@ interface WireSets {
   objects_digest: string;
 }
 
+interface WireState {
+  format: string;
+  watermark: number;
+  kv: { key: string; value: string }[];
+}
+
+type ExportBody = WireSets & { watermarks: { state: number }; state: WireState };
+
+async function putKv(doA: UserDO, key: string, value: string): Promise<void> {
+  const res = await doA.fetch(routed(`/v1/kv/${key}`, null, { method: "PUT", body: value }));
+  assert.equal(res.status, 200);
+}
+
+/** The DO's current head and kv rows, through the unsigned export. */
+async function currentState(doA: UserDO): Promise<{ watermark: number; kv: Record<string, string> }> {
+  const res = await doA.fetch(routed("/v1/export", null));
+  assert.equal(res.status, 200);
+  return (await res.json()) as { watermark: number; kv: Record<string, string> };
+}
+
+test("the state half carries every kv row, sorted by key bytes, at the signed head", async () => {
+  const { doA, key } = await seedStore();
+  // Inserted out of order; uppercase sorts before lowercase by bytes.
+  for (const [k, v] of [
+    ["zeta", "last"],
+    ["Alpha", "A"],
+    ["a-b", ""],
+    ["prefs.theme", "dark"],
+  ] as const) {
+    await putKv(doA, k, v);
+  }
+  const before = await currentState(doA);
+  const res = await callExport(doA, key);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as ExportBody;
+  assert.equal(body.state.format, "hosted-state/v1");
+  assert.equal(body.state.watermark, body.watermarks.state);
+  assert.equal(body.state.watermark, before.watermark);
+  assert.deepEqual(
+    body.state.kv.map((e) => e.key),
+    ["Alpha", "a-b", "prefs.theme", "zeta"],
+  );
+  assert.deepEqual(Object.fromEntries(body.state.kv.map((e) => [e.key, e.value])), before.kv);
+  // Only kv travels: no meta key, no bookkeeping column.
+  for (const entry of body.state.kv) assert.deepEqual(Object.keys(entry).sort(), ["key", "value"]);
+  assert.deepEqual(Object.keys(body.state).sort(), ["format", "kv", "watermark"]);
+});
+
+test("a kv write racing the export lands in the state half with its head, or neither does", async () => {
+  // Oracle (state-payload design §9): the exported rows match
+  // watermarks.state exactly. Both orders of issuing the two requests.
+  for (const exportFirst of [true, false]) {
+    const { doA, key } = await seedStore();
+    await putKv(doA, "existing", "1");
+    const start = await currentState(doA);
+    const exporting = exportFirst ? callExport(doA, key) : null;
+    const writing = putKv(doA, "raced", "2");
+    const res = await (exporting ?? callExport(doA, key));
+    await writing;
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as ExportBody;
+    const end = await currentState(doA);
+    assert.ok(end.watermark > start.watermark, "the racing write advanced the head");
+    const rows = Object.fromEntries(body.state.kv.map((e) => [e.key, e.value]));
+    assert.equal(body.state.watermark, body.watermarks.state);
+    if ("raced" in rows) {
+      assert.equal(body.state.watermark, end.watermark, "the write is in the export, so is its head");
+      assert.deepEqual(rows, end.kv);
+    } else {
+      assert.equal(body.state.watermark, start.watermark, "the write is not in the export, nor its head");
+      assert.deepEqual(rows, start.kv);
+    }
+  }
+});
+
 test("export production: seeded DO yields the §6 sets, pinned to the fixture", async () => {
   const { doA, key, events, blobHashes } = await seedStore();
   const res = await callExport(doA, key);
   assert.equal(res.status, 200);
-  const wire = (await res.json()) as WireSets;
+  const { watermarks, state, ...wire } = (await res.json()) as WireSets & {
+    watermarks: { events: { residency: string; watermark: number }; state: number };
+    state: WireState;
+  };
+
+  // Two-source export (#15538): the event watermark (a DO-resident
+  // log's applied events) and the DO state watermark, stamped beside
+  // the sets. The sets alone are the cross-language fixture.
+  assert.deepEqual(watermarks.events, { residency: "do", watermark: 4 });
+  assert.ok(Number.isSafeInteger(watermarks.state) && watermarks.state >= 1, "the DO head the export read at");
+  // The state half (#15538): read at the same head; this store holds
+  // no kv rows, so it carries an empty, signed-able table.
+  assert.deepEqual(state, { format: "hosted-state/v1", watermark: watermarks.state, kv: [] });
 
   assert.equal(wire.object_count, 4);
   assert.equal(wire.blob_count, 2);
@@ -268,6 +361,40 @@ test("export production: seeded DO yields the §6 sets, pinned to the fixture", 
   } else {
     const fixture = JSON.parse(readFileSync(FIXTURE_PATH, "utf8")) as WireSets;
     assert.deepEqual(wire, fixture);
+  }
+});
+
+const TWO_SOURCE_FIXTURE_PATH = new URL("./fixtures/hosted-export-two-source.json", import.meta.url);
+
+test("the whole two-source export body, state half included, is pinned to its fixture", async () => {
+  // The cross-language round trip (#15538): the Rust suite in
+  // pkgs/id/src/hosted_ingest.rs assembles this exact body (sets,
+  // both watermarks and the kv rows) into a signed export, verifies
+  // it and ingests it into a fresh node, events, blobs and state.
+  const { doA, key } = await seedStore();
+  for (const [k, v] of [
+    ["prefs.theme", "dark"],
+    ["Alpha", "A"],
+    ["counter", "3"],
+  ] as const) {
+    await putKv(doA, k, v);
+  }
+  const res = await callExport(doA, key);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as ExportBody & {
+    watermarks: { events: { residency: string; watermark: number }; state: number };
+  };
+  assert.deepEqual(body.watermarks.events, { residency: "do", watermark: 4 });
+  assert.equal(body.state.watermark, body.watermarks.state);
+  assert.deepEqual(
+    body.state.kv.map((e) => e.key),
+    ["Alpha", "counter", "prefs.theme"],
+  );
+  if (process.env.UPDATE_EXPORT_FIXTURE) {
+    writeFileSync(TWO_SOURCE_FIXTURE_PATH, JSON.stringify(body, null, 2) + "\n");
+  } else {
+    const fixture = JSON.parse(readFileSync(TWO_SOURCE_FIXTURE_PATH, "utf8")) as unknown;
+    assert.deepEqual(body, fixture);
   }
 });
 

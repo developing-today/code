@@ -9,6 +9,7 @@
 
 pub mod append_list;
 pub mod attribute;
+pub mod blob_object;
 pub mod board_view;
 pub mod comment_projection;
 pub mod cross_signing;
@@ -16,10 +17,17 @@ pub mod cursor;
 pub mod delegation;
 pub mod delete_policy;
 pub mod deletion;
+pub mod federated_delete;
 pub mod feed_cursor;
+pub mod journal;
+pub mod journal_batch;
+pub mod link_display;
+pub mod live_sub;
+pub mod moderation_label;
 pub mod navigation;
 pub mod navigation_wire;
 pub mod query;
+pub mod reach;
 pub mod record;
 pub mod social;
 pub mod social_envelope;
@@ -27,6 +35,7 @@ pub mod social_paging;
 pub mod space_binding;
 pub mod term;
 pub mod version;
+pub mod view;
 
 /// Name of this module root, for registry/coverage tooling.
 pub const ROOT_NAME: &str = "graph";

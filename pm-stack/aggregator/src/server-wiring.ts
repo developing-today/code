@@ -6,7 +6,9 @@ import { ActionsStore, type NewAction } from "./actions.ts";
 import { effectiveStandingAuto } from "./tier-items.ts";
 import { CommentsStore } from "./comments.ts";
 import { PromptsStore } from "./prompts.ts";
+import { fleetPromptEnqueuer } from "./prompt-queue.ts";
 import { ViewsStore } from "./views.ts";
+import { esc } from "./esc.ts";
 import { EventsStore, emitEvent } from "./events.ts";
 import { FreshnessStore, type FreshnessInput } from "./freshness.ts";
 import { fleetFeedRevisionReader, FreshnessReconciler } from "./freshness-reconcile.ts";
@@ -42,10 +44,11 @@ import { createTursoRemotes } from "./remote-stores.ts";
 import { conflictInbox, type ConflictInbox } from "./conflicts.ts";
 import { ConflictRulingsStore } from "./conflict-rulings.ts";
 import { watchdogTierItems } from "./watchdog.ts";
-import { buildAttention } from "./derive.ts";
+import { allRefs, buildAttention } from "./derive.ts";
 import type { Comment, GhItem, ProjectPoolItem, QuotaView, RefKey, UsageView } from "./model.ts";
 import { SpendRollupStore } from "./spend-rollups.ts";
-import { productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
+import { costAnomalyCensusSeams, productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
+import { CostAnomalyCensusStore } from "./cost-anomaly-census-store.ts";
 import { productionSpendIngestion } from "./spend-ingestion.ts";
 import { buildSpendCards, type SpendCardsView } from "./spend-cards.ts";
 import { identitiesFromRecords, type AuthorIdentity } from "./registry.ts";
@@ -81,7 +84,10 @@ export const cfg = loadConfig();
 export const dashboardResponseWithinDeadline = createDashboardResponseDeadline({ persistDir: cfg.lastGoodDir });
 export const promptsStore = new PromptsStore(cfg.promptsFile);
 export const promptAttachmentsStore = new PromptAttachmentsStore(cfg.promptAttachmentsDir);
-export const roadmapAnnotationsStore = new RoadmapAnnotationsStore(cfg.roadmapAnnotationsFile);
+/** #10032 S1: null leaves submissions stored only (PM_AGG_PROMPT_QUEUE unset). */
+export const promptEnqueuer = cfg.promptQueue
+  ? fleetPromptEnqueuer({ fleetBin: process.env.FLEET_BIN ?? "fleet", queue: cfg.promptQueue })
+  : null;
 export const coverageStore = new CoverageSnapshotStore(cfg.coverageSnapshotFile);
 export const itemHistoryStore = new ItemHistoryStore(cfg.itemHistoryFile);
 export const sloJournal = new SloJournal(cfg.sloJournalFile);
@@ -102,11 +108,14 @@ export const loadSpendCards = async (): Promise<SpendCardsView | null> => {
  * engine — built only when the operator opts in via
  * PM_COST_ANOMALY_ENABLED (cost-anomaly-activation.ts); undefined =
  * the detector stays dormant. It reads the same rollup store as the
- * spend cards. The auxiliary certified seams are not supplied until
- * production ingestion lands, so the classes that need them stay
- * suppressed — never fabricated (see COST-ANOMALY.md). */
+ * spend cards, and the busiest-root, source-total and closure-count
+ * seams read the censuses spend ingestion records each tick
+ * (costAnomalyCensus). Charge activity is not supplied yet, so that
+ * class stays suppressed — never fabricated (see COST-ANOMALY.md). */
+export const costAnomalyCensus = new CostAnomalyCensusStore();
 export const costAnomalyEvidence = productionCostAnomalyEvidence(process.env, {
   readRollups: () => spendRollupStore.readAll(),
+  ...costAnomalyCensusSeams(costAnomalyCensus),
 });
 
 /** #18127: the production rollup-ingestion tick for the same store —
@@ -116,7 +125,12 @@ export const costAnomalyEvidence = productionCostAnomalyEvidence(process.env, {
  * bindings + pool exports on the alert tick's cadence (server.ts) and
  * appends the attribution → rollups pipeline's output; any missing,
  * stale, or not-ok export suppresses the tick's append entirely. */
-export const spendRollupIngestion = productionSpendIngestion(process.env, spendRollupStore);
+export const spendRollupIngestion = productionSpendIngestion(
+  process.env,
+  spendRollupStore,
+  undefined,
+  costAnomalyCensus,
+);
 
 export async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {
   const targets = [...items.values()].filter(
@@ -187,16 +201,23 @@ export async function coverageSnapshot(
   }
   return next;
 }
-// #6815: the four formerly laptop-local stores (actions, activity
-// ingestion, usage snapshots, aa-last-good) live in Turso when
-// PM_AGG_STORE_BACKEND=turso. Exactly one backend is active: with
-// "file" (the default) no remote exists and no database call is made.
+// #6815 / #1744 Move 1: the stores that support Turso use the single
+// explicit backend switch. Exactly one backend is active: with "file"
+// (the default) no remote exists and no database call is made.
 export const storeRemotes = cfg.storeBackend === "turso" ? createTursoRemotes(getTursoStoreClient) : null;
 export const actionsStore = new ActionsStore(cfg.actionsFile, undefined, storeRemotes?.actions);
 // #1744 (Move 1, step 2): dashboard comments join the same switch —
 // canonical in public.shared_comments under the turso backend.
 export const commentsStore = new CommentsStore(cfg.commentsFile, undefined, storeRemotes?.comments);
-export const viewsStore = new ViewsStore(cfg.viewsFile);
+// #1744 Move 1, step 2: the file remains the rollback backend; Turso
+// mode reads/writes only the append-only annotation and alias tables.
+export const roadmapAnnotationsStore = new RoadmapAnnotationsStore(
+  cfg.roadmapAnnotationsFile,
+  storeRemotes?.roadmapAnnotations,
+);
+// #1744 (Move 1, step 2): saved views use agg_views only under the
+// Turso switch; file mode remains the development and rollback backend.
+export const viewsStore = new ViewsStore(cfg.viewsFile, storeRemotes?.views);
 export const conflictRulingsStore = new ConflictRulingsStore(cfg.conflictRulingsFile);
 export const eventsStore = new EventsStore(cfg.eventsFile);
 export const reportRecordsLocation = storeRemotes?.aaLastGood ?? defaultReportRecordsFile();
@@ -272,13 +293,11 @@ export function activitySourceStatusHtml(status: ActivitySourceStatus): string {
   const checkpointText = status.checkpointCursor === null ? "not checkpointed" : String(status.checkpointCursor);
   const highWaterText = status.highWater === null ? "unknown" : String(status.highWater);
   const lagText = cursorDistance === null ? "unknown" : String(cursorDistance);
-  const escapeHtml = (value: string) =>
-    value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  const error = status.error ? `; detail: ${escapeHtml(status.error)}` : "";
+  const error = status.error ? `; detail: ${esc(status.error)}` : "";
   return (
     `<p>GitHub hot-list consumer: <strong>${status.state}</strong>; processed cursor ${cursorText}; ` +
     `acknowledged cursor ${checkpointText}; high-water ${highWaterText}; unacknowledged cursor distance ${lagText}; ` +
-    `last successful sweep ${escapeHtml(status.lastSuccessAt ?? "never")}${error}. ` +
+    `last successful sweep ${esc(status.lastSuccessAt ?? "never")}${error}. ` +
     `Current means caught up to the hot-list high-water, not complete GitHub history.</p>`
   );
 }
@@ -391,13 +410,17 @@ export const briefCommentsFor = async (refs: RefKey[]): Promise<Comment[]> =>
  * facets already report, and no render changes because of it.
  */
 export async function assembleConflicts(): Promise<ConflictInbox> {
-  const [pool, orchestration, usage, rulings] = await Promise.all([
+  const [pool, orchestration, usage, rulings, board] = await Promise.all([
     source.projects().catch(() => []),
     source.orchestration().catch(() => null),
     source.usage().catch(() => emptyUsageView()),
     conflictRulingsStore.all().catch(() => []),
+    source.board().catch(() => []),
   ]);
-  return conflictInbox({ pool, orchestration, services: usage.services, rulings });
+  // #1282 slice 3: the Kaneo-vs-GitHub facet reads each Kaneo card's
+  // linked GitHub items, the same read the Today view's status note uses.
+  const items = await source.items(allRefs(board)).catch(() => new Map<RefKey, GhItem>());
+  return conflictInbox({ pool, orchestration, services: usage.services, rulings, board, items });
 }
 
 /** The identities half of the comment form options, behind a

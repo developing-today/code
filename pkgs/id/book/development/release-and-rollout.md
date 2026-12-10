@@ -2,16 +2,18 @@
 
 Source: `pkgs/id/flake.nix` (the `packages` set), `.github/workflows/id-check.yml`, `pkgs/id/hosted-worker/wrangler.toml` and `pkgs/id/hosted-worker/README.md` in https://github.com/developing-today/code/blob/main/pkgs/id/flake.nix — provenance only; this chapter is complete without following it.
 
-ID has no versioned release process of its own: no release workflow, no tag-and-publish step and no changelog gate exists for the `id` binary in the repository's workflow set. What ships is the Nix package set, built from `main`, and verified by the checks that run on `main` after each merge. This chapter states what is packaged, how a build reaches a node, and what the hosted edition's rollout status is. The book's own deployment is a separate subject, covered in [Deploying this book](../operations/deploying-this-book.md); this chapter does not repeat it.
+The `id` server binary has no tag-and-publish release process of its own. Native shell snapshots do have a manual workflow: it gates, builds, and uploads one app/platform artifact without tagging or publishing. The ordinary Nix package set is built from `main` and verified by the checks that run after each merge. This chapter states what is packaged, how a build reaches a node, and what the hosted edition's rollout status is. The book's own deployment is a separate subject, covered in [Deploying this book](../operations/deploying-this-book.md); this chapter does not repeat it.
 
 ## How the `id` binary is packaged
 
-The packages live in the `packages` set of `pkgs/id/flake.nix`. Both are `pkgs.rustPlatform.buildRustPackage` derivations over the whole `pkgs/id` source tree, both are version `0.1.0`, and both install the same single binary as `bin/id`.
+The server packages and native shell executables live in the `packages` set of `pkgs/id/flake.nix`. The server packages are version `0.1.0`; the two native shells are separate outputs so the default `id` package does not acquire their UI dependencies.
 
-| Package  | Flake name         | Feature set                                                             | Notes                                                                                                                                                                                                                                       |
-| -------- | ------------------ | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id-web` | `pname = "id"`     | `buildFeatures = ["web", "sandbox", "ssh", "world"]`                    | The primary product and the flake's `default` package. Its build installs the web dependencies offline through the bun2nix hook (`bunRoot = "web"`), builds the web assets in its `preBuild` step, and builds the Roc platform's Wasm host. |
-| `id-lib` | `pname = "id-lib"` | `buildNoDefaultFeatures = true`, `buildFeatures = ["sandbox", "world"]` | The library variant: no web UI, no Bun in its build inputs, no `ssh`. Its feature set is the Cargo default set; the split between the two builds is explained in [Building and testing](building.md).                                       |
+| Package           | Executable        | Notes                                                                                                       |
+| ----------------- | ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `id-web`          | `id`              | The primary product and the flake's `default` package. It builds the web assets and Roc platform Wasm host. |
+| `id-lib`          | `id`              | Library variant with no web UI, Bun, or `ssh`; see [Building and testing](building.md).                     |
+| `id-native-shell` | `id-native-shell` | Separate Linux Bevy shell package; not part of the default `id` package.                                    |
+| `id-tui-shell`    | `id-tui-shell`    | Separate Linux terminal shell package; not part of the default `id` package.                                |
 
 Build either package from `pkgs/id/`:
 
@@ -22,15 +24,19 @@ nix build .#id-lib
 
 From the repository root, the same packages are reachable through the root flake's sub-flake wiring in `lib/default.nix`, which inherits the sub-flake's packages unchanged. The flake also generates one app per public justfile recipe from `just-recipes.json`; its `default` app runs the default package's `bin/id`.
 
+## Shell snapshots
+
+The manual `.github/workflows/id-shell-release.yml` workflow calls `.github/scripts/id-shell-release.sh` for one app/platform pair and uploads a snapshot artifact. Each pair runs its shell-specific gate and the shared shell conformance suite before building and packaging. The current pairs are `id-native-shell/linux-x86_64`, `id-tui-shell/linux-x86_64`, `id-web-shell/web` (the `id-web` package that serves the browser shell), and `id-android-shell/android`. The workflow does not create tags or publish GitHub releases; those stay disabled under `.github/ci-policy.md`.
+
 Both packages run their test phase under the `ci-check` profile, with the `serve_tests` tests skipped — those tests bind and listen on sockets, which the Nix sandbox forbids — and with a CA bundle file supplied for the check phase through `SSL_CERT_FILE`.
 
 ## Verification on `main`
 
-Merges land on `main` first and are verified there. The workflow `.github/workflows/id-check.yml` (workflow name `id`) is the gate:
+Merges land on `main` first and are verified there. The workflow `.github/workflows/id-check.yml` (workflow name `id`) is the gate. It runs on its nightly schedule and on manual dispatch; the repository's CI policy (`.github/ci-policy.md`) has no push or pull-request triggers.
 
-- On a push to `main`, it runs the fast checks as a parallel matrix, one job per check listed in `.github/scripts/id-pr-checks.txt`. A guard job checks that list against the flake first: a new flake check that is neither listed nor explicitly excluded fails the guard by name. The matrix is aggregated by a job that keeps the historical required status name `nix flake check`.
-- On its schedule (nightly) and on manual dispatch, it runs the full `nix flake check` for `pkgs/id` instead: the complete check set in [Building and testing](building.md), in the Nix sandbox.
-- The Playwright browser tests and the NixOS VM tests are not in the push matrix. They run in `.github/workflows/id-e2e-nightly.yml`, nightly and on manual dispatch.
+- A guard job checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake first: a new flake check that is neither listed nor explicitly excluded fails the guard by name.
+- The full `nix flake check` for `pkgs/id` then runs: the complete check set in [Building and testing](building.md), in the Nix sandbox.
+- The Playwright browser tests and the NixOS VM tests run in `.github/workflows/id-e2e-nightly.yml`, nightly and on manual dispatch.
 
 A build that is red on `main` is not a release candidate. There is no second channel — no beta or stable branch — between `main` and a deployed node.
 

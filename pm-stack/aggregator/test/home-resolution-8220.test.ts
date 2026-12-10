@@ -20,6 +20,11 @@ const HOME_DEFAULTS: [string, string, string][] = [
   ["activityFile", "PM_AGG_ACTIVITY_FILE", ".local/state/pm-aggregator/activity-ingestion.json"],
   ["outcomeFile", "PM_AGG_OUTCOME_FILE", ".local/state/pm-aggregator/outcome-facts.jsonl"],
   ["outcomeBindingsFile", "PM_AGG_OUTCOME_BINDINGS_FILE", ".local/state/pm-aggregator/outcome-bindings.jsonl"],
+  [
+    "outcomeQualityLinksFile",
+    "PM_AGG_OUTCOME_QUALITY_LINKS_FILE",
+    ".local/state/pm-aggregator/outcome-quality-links.jsonl",
+  ],
   ["notificationsFile", "PM_AGG_NOTIFICATIONS_FILE", ".local/state/pm-aggregator/notifications.jsonl"],
   ["needsDrewFile", "PM_AGG_NEEDS_USER_FILE", ".local/state/pm-aggregator/needs-user.json"],
   ["actionsExecApplyFile", "PM_AGG_ACTIONS_EXEC_APPLY_FILE", ".local/state/pm-aggregator/actions-exec-apply.json"],

@@ -16,8 +16,9 @@ import {
 import baseSql from "../migrations/0003_retained_objects.sql?raw";
 import retirementSql from "../migrations/0004_retained_objects_retirement.sql?raw";
 import modesSql from "../migrations/0005_retention_modes_and_reports.sql?raw";
+import archiveSql from "../migrations/0006_query_archive_class.sql?raw";
 
-const schemaSql = [baseSql, retirementSql, modesSql].join(";\n");
+const schemaSql = [baseSql, retirementSql, modesSql, archiveSql].join(";\n");
 
 const db = (env as unknown as { HOT_CACHE: D1Database }).HOT_CACHE;
 let clock = 1_700_000_000_000;
@@ -90,7 +91,11 @@ describe("retention classes", () => {
       const base = DEFAULT_CLASSES[name];
       expect(code(() => checkClass(base))).toBeUndefined();
       for (const more of [0, 1, 1000]) {
-        expect(code(() => checkClass({ ...base, windowMs: base.windowMs + more }))).toBeUndefined();
+        // query-archive's default is no window (#9099 §4.2): a finite
+        // window narrows it, so only the +0 leg is at the default.
+        if (name !== "query-archive" || more === 0) {
+          expect(code(() => checkClass({ ...base, windowMs: base.windowMs + more }))).toBeUndefined();
+        }
         expect(code(() => checkClass({ ...base, keepNewest: base.keepNewest + more }))).toBeUndefined();
       }
     }
@@ -155,7 +160,10 @@ describe("envelope", () => {
     for (const family of FAMILIES) {
       for (const name of CLASS_NAMES) {
         const outcome = code(() => checkDraft({ ...draft("o", family), class: name }));
-        const fits = name === "snapshot-audit" || name === HOME[family];
+        const fits =
+          name === "snapshot-audit" ||
+          name === HOME[family] ||
+          (family === "search_history" && name === "query-archive");
         expect(outcome, `${family} in ${name}`).toBe(fits ? undefined : "family_class_mismatch");
       }
     }

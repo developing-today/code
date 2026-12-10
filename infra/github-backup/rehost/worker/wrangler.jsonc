@@ -1,8 +1,7 @@
 {
   // fleet-git-rehost: read-only git smart-HTTP server for the #8584
-  // Cloudflare rehost copy. Deployment is a plain wrangler deploy via
-  // pkgs/cf/wrangler-authed.py (see deploy.sh); the account token comes
-  // from the vault by name and never lands in this file or on disk.
+  // Cloudflare rehost copy. Production deployments use the shared
+  // staged versions release workflow; deploy.sh is local dry-run only.
   "name": "fleet-git-rehost",
   "main": "src/index.js",
   "compatibility_date": "2026-10-25",

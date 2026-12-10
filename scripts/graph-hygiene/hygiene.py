@@ -584,7 +584,13 @@ def main(
             active_client = client
         else:
             active_client = client or GitHubGraphQLClient(repo=args.repo)
-            snapshot = active_client.fetch_open_issues(include_pull_requests=needs_prs)
+            snapshot = active_client.fetch_open_issues(
+                include_pull_requests=needs_prs,
+                # Ref-label enrichment feeds the per-endpoint safety evaluation of
+                # the P1/P3 planners and the executor's co-endpoint re-check; the
+                # read-only / P0 commands plan no co-endpoint mutations.
+                enrich_ref_labels=args.command in {"p1-edges", "p3-hierarchy"},
+            )
     except PermissionBlockedError as exc:
         err_payload = {
             "command": args.command,

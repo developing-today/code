@@ -51,13 +51,33 @@
 //! # Persistence
 //!
 //! A state encodes as one canonical CBOR map (A-9114.3): `v` (state
-//! version, 1), `registry_kind` (`server` or `handle`), `registry`,
+//! version, 2), `registry_kind` (`server` or `handle`), `registry`,
 //! `generation`, `definitions` (record values, as the record slice
-//! encodes them) and `audit`. Every key is critical: an unknown key,
-//! a missing key or another version rejects. Decoding re-validates
-//! every definition through the record layer. Persisting the bytes
-//! is the caller's store concern; resolving through the last
-//! verified generation is the rollback path.
+//! encodes them), `audit` and `leases`. Every key is critical: an
+//! unknown key, a missing key or another version rejects — except
+//! version 1, the pre-lease encoding, which is read with every
+//! registration permanent. Decoding re-validates every definition
+//! through the record layer. Persisting the bytes is the caller's
+//! store concern; resolving through the last verified generation is
+//! the rollback path.
+//!
+//! # Leases (IDEA-0476, issue #18841)
+//!
+//! A registration may carry a *lease*: a term after which the entry
+//! stops appearing in directory reads unless the lease is renewed —
+//! the Jini leasing lesson, mirroring the expiring delegation
+//! grants in `id_caps`. Granting and renewing are ordinary
+//! mutations (authorized, generation-checked, audited) through
+//! [`RegistryState::grant_lease`] and
+//! [`RegistryState::renew_lease`]. Time is a caller-supplied logical
+//! timestamp in seconds (`now`): the state machine never reads a
+//! clock, so expiry is deterministic and testable. A namespace with
+//! no lease is permanent. [`RegistryState::resolve_live`] and
+//! [`RegistryState::live_definitions`] are the directory reads: an
+//! entry whose lease has expired at `now` is absent from them,
+//! exactly as if it had been revoked, while the generation reads
+//! ([`RegistryState::resolve`], [`RegistryState::definitions`])
+//! still show the record until it is revoked or re-granted.
 //!
 //! This state is the *local configuration* registry only. The
 //! existing Iroh namespace registries are a different mechanism and
@@ -71,13 +91,28 @@ use id_core::namespace_definition::{
     CoreKind, LocalRegistry, NamespaceDefinition, NamespaceError, NamespaceId, RegistryId,
 };
 
-/// The state version this module reads and writes.
-pub const STATE_VERSION: u64 = 1;
+/// The state version this module writes. Version 1 states (no
+/// `leases` field) are still read, with every registration
+/// permanent; see [`LEGACY_STATE_VERSION`].
+pub const STATE_VERSION: u64 = 2;
+
+/// The pre-lease state version, read-only.
+pub const LEGACY_STATE_VERSION: u64 = 1;
 
 /// Longest principal or scope text in a [`MutationContext`].
 pub const MAX_CONTEXT_LEN: usize = 255;
 
-const STATE_FIELDS: [&str; 6] = [
+const STATE_FIELDS: [&str; 7] = [
+    "v",
+    "registry_kind",
+    "registry",
+    "generation",
+    "definitions",
+    "audit",
+    "leases",
+];
+
+const LEGACY_STATE_FIELDS: [&str; 6] = [
     "v",
     "registry_kind",
     "registry",
@@ -85,6 +120,8 @@ const STATE_FIELDS: [&str; 6] = [
     "definitions",
     "audit",
 ];
+
+const LEASE_FIELDS: [&str; 2] = ["namespace", "expires_at"];
 
 const AUDIT_FIELDS: [&str; 6] = [
     "generation",
@@ -104,6 +141,10 @@ pub enum MutationKind {
     Update,
     /// Remove a namespace's definition.
     Revoke,
+    /// Grant a lease on an existing namespace.
+    Lease,
+    /// Renew (extend) an existing live lease.
+    Renew,
 }
 
 impl MutationKind {
@@ -114,6 +155,8 @@ impl MutationKind {
             Self::Create => "create",
             Self::Update => "update",
             Self::Revoke => "revoke",
+            Self::Lease => "lease",
+            Self::Renew => "renew",
         }
     }
 
@@ -127,9 +170,11 @@ impl MutationKind {
             "create" => Ok(Self::Create),
             "update" => Ok(Self::Update),
             "revoke" => Ok(Self::Revoke),
+            "lease" => Ok(Self::Lease),
+            "renew" => Ok(Self::Renew),
             _ => Err(RegistryStateError::Invalid {
                 field: "mutation",
-                problem: "is not create, update or revoke",
+                problem: "is not create, update, revoke, lease or renew",
             }),
         }
     }
@@ -303,6 +348,40 @@ pub enum RegistryStateError {
         /// The core the update named.
         found: CoreKind,
     },
+    /// An update tried to change a namespace's store profile. The
+    /// profile binding is create-time only (#18871): changing engine
+    /// is revoke + re-create, never an update.
+    StoreProfileChange {
+        /// The namespace.
+        namespace: NamespaceId,
+        /// The profile it is bound to.
+        expected: String,
+        /// The profile the update named.
+        found: String,
+    },
+    /// A lease was granted or renewed on a namespace that already
+    /// holds a live lease; renew it instead.
+    LeaseLive {
+        /// The namespace.
+        namespace: NamespaceId,
+        /// When the live lease expires.
+        expires_at: u64,
+    },
+    /// A renewal named a namespace that holds no lease.
+    NoLease {
+        /// The namespace.
+        namespace: NamespaceId,
+    },
+    /// A lease has expired at the read's `now` (or, for a renewal,
+    /// before it): the entry is absent from directory reads.
+    LeaseExpired {
+        /// The namespace.
+        namespace: NamespaceId,
+        /// When the lease expired.
+        expires_at: u64,
+        /// The timestamp the operation judged expiry at.
+        now: u64,
+    },
     /// A mutation context text is not well formed.
     InvalidContext {
         /// Which field.
@@ -367,6 +446,33 @@ impl fmt::Display for RegistryStateError {
                 f,
                 "namespace {namespace} is defined on core {expected}; an update cannot move it to {found}"
             ),
+            Self::StoreProfileChange {
+                namespace,
+                expected,
+                found,
+            } => write!(
+                f,
+                "namespace {namespace} is bound to store profile {expected}; \
+                 an update cannot change it to {found} (revoke and re-create instead)"
+            ),
+            Self::LeaseLive {
+                namespace,
+                expires_at,
+            } => write!(
+                f,
+                "namespace {namespace} already holds a live lease expiring at {expires_at}; renew it instead"
+            ),
+            Self::NoLease { namespace } => {
+                write!(f, "namespace {namespace} holds no lease to renew")
+            }
+            Self::LeaseExpired {
+                namespace,
+                expires_at,
+                now,
+            } => write!(
+                f,
+                "lease on namespace {namespace} expired at {expires_at} (now {now})"
+            ),
             Self::InvalidContext { field, problem } => {
                 write!(f, "context field {field} {problem}")
             }
@@ -425,6 +531,44 @@ impl AuditEntry {
             tenant_scope: string_field(&fields, "tenant")?.to_owned(),
             authorization_scope: string_field(&fields, "scope")?.to_owned(),
         })
+    }
+}
+
+/// One registration's lease: the logical timestamp (seconds, on
+/// the caller's clock) at which the entry stops appearing in
+/// directory reads unless renewed. A namespace with no lease record
+/// is permanent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeaseRecord {
+    /// When the lease expires: the entry is live for
+    /// `now < expires_at` and expired for `now >= expires_at`.
+    pub expires_at: u64,
+}
+
+impl LeaseRecord {
+    /// Whether the lease is live at `now`.
+    #[must_use]
+    pub const fn is_live(self, now: u64) -> bool {
+        now < self.expires_at
+    }
+
+    fn to_value(self, namespace: &NamespaceId) -> Value {
+        let mut entries = vec![
+            (text("namespace"), text(namespace.as_str())),
+            (text("expires_at"), Value::UInt(self.expires_at)),
+        ];
+        entries.sort_by_cached_key(|(key, _)| encode_canonical(key).unwrap_or_default());
+        Value::Map(entries)
+    }
+
+    fn from_value(value: &Value) -> Result<(NamespaceId, Self), RegistryStateError> {
+        let fields = field_map(value, &LEASE_FIELDS)?;
+        Ok((
+            NamespaceId::new(string_field(&fields, "namespace")?)?,
+            Self {
+                expires_at: uint_field(&fields, "expires_at")?,
+            },
+        ))
     }
 }
 
@@ -500,6 +644,7 @@ pub struct RegistryState {
     registry: LocalRegistry,
     generation: u64,
     audit: Vec<AuditEntry>,
+    leases: std::collections::BTreeMap<NamespaceId, LeaseRecord>,
 }
 
 impl RegistryState {
@@ -510,6 +655,7 @@ impl RegistryState {
             registry: LocalRegistry::new(registry_id),
             generation: 0,
             audit: Vec::new(),
+            leases: std::collections::BTreeMap::new(),
         }
     }
 
@@ -550,11 +696,76 @@ impl RegistryState {
         self.registry.definitions()
     }
 
+    /// The registry as a listing at the current generation:
+    /// resolved definitions plus any records the reader holds
+    /// unresolved under the reader contract (IDEA-0507, in
+    /// `id_core::namespace_definition`). Unresolved records are
+    /// reader state, not registry state: they are not definitions,
+    /// they do not move the generation, and the state encoding
+    /// does not carry them.
+    pub fn listings(&self) -> Vec<id_core::namespace_definition::Listing<'_>> {
+        self.registry.listings()
+    }
+
     /// The audit log, oldest first. One entry per successful
     /// mutation, in generation order.
     #[must_use]
     pub fn audit_log(&self) -> &[AuditEntry] {
         &self.audit
+    }
+
+    /// The lease held by `namespace`, if any. A namespace with no
+    /// lease is permanent.
+    #[must_use]
+    pub fn lease(&self, namespace: &NamespaceId) -> Option<LeaseRecord> {
+        self.leases.get(namespace).copied()
+    }
+
+    /// Whether `namespace` appears in directory reads at `now`:
+    /// defined, and either permanent or holding a lease live at
+    /// `now`.
+    #[must_use]
+    pub fn is_live(&self, namespace: &NamespaceId, now: u64) -> bool {
+        self.registry.resolve(namespace).is_ok()
+            && self
+                .leases
+                .get(namespace)
+                .is_none_or(|lease| lease.is_live(now))
+    }
+
+    /// The definition of `namespace` as a directory read at `now`:
+    /// an entry whose lease has expired at `now` is absent, exactly
+    /// as if it had been revoked.
+    ///
+    /// # Errors
+    ///
+    /// The record's `UnknownNamespace` when this registry does not
+    /// define the name, or [`RegistryStateError::LeaseExpired`]
+    /// when it defines the name under a lease expired at `now`.
+    pub fn resolve_live(
+        &self,
+        namespace: &NamespaceId,
+        now: u64,
+    ) -> Result<&NamespaceDefinition, RegistryStateError> {
+        let definition = self.registry.resolve(namespace)?;
+        if let Some(lease) = self.leases.get(namespace) {
+            if !lease.is_live(now) {
+                return Err(RegistryStateError::LeaseExpired {
+                    namespace: namespace.clone(),
+                    expires_at: lease.expires_at,
+                    now,
+                });
+            }
+        }
+        Ok(definition)
+    }
+
+    /// Every definition visible in directory reads at `now`, by
+    /// name: permanent entries plus entries under a lease live at
+    /// `now`.
+    pub fn live_definitions(&self, now: u64) -> impl Iterator<Item = &NamespaceDefinition> {
+        self.definitions()
+            .filter(move |definition| self.is_live(&definition.namespace, now))
     }
 
     /// Creates a namespace definition.
@@ -577,7 +788,7 @@ impl RegistryState {
             context,
             expected_generation,
             MutationKind::Create,
-            move |registry| {
+            move |registry, _leases| {
                 registry.define(definition)?;
                 Ok(namespace)
             },
@@ -607,13 +818,20 @@ impl RegistryState {
             context,
             expected_generation,
             MutationKind::Update,
-            move |registry| {
+            move |registry, _leases| {
                 let existing = registry.resolve(&namespace)?;
                 if existing.core != definition.core {
                     return Err(RegistryStateError::CoreChange {
                         namespace: namespace.clone(),
                         expected: existing.core,
                         found: definition.core,
+                    });
+                }
+                if existing.store_profile != definition.store_profile {
+                    return Err(RegistryStateError::StoreProfileChange {
+                        namespace: namespace.clone(),
+                        expected: existing.store_profile.as_str().to_owned(),
+                        found: definition.store_profile.as_str().to_owned(),
                     });
                 }
                 *registry = rebuilt(registry, Some(&definition), None)?;
@@ -642,9 +860,127 @@ impl RegistryState {
             context,
             expected_generation,
             MutationKind::Revoke,
-            move |registry| {
+            move |registry, leases| {
                 registry.resolve(&namespace)?;
                 *registry = rebuilt(registry, None, Some(&namespace))?;
+                leases.remove(&namespace);
+                Ok(namespace)
+            },
+        )
+    }
+
+    /// Grants a lease on an existing namespace: the entry stays in
+    /// directory reads until `now + term_seconds`, then expires
+    /// unless renewed. Granting on a namespace that already holds a
+    /// *live* lease is refused — renew that lease instead; granting
+    /// on one whose lease has expired starts a fresh term at `now`.
+    ///
+    /// # Errors
+    ///
+    /// [`RegistryStateError::Unauthorized`], then
+    /// [`RegistryStateError::GenerationConflict`], then the record's
+    /// `UnknownNamespace` when the name is not defined, then
+    /// [`RegistryStateError::LeaseLive`] when a live lease is held,
+    /// or [`RegistryStateError::Invalid`] when the term is zero or
+    /// the expiry overflows.
+    pub fn grant_lease(
+        &mut self,
+        authorizer: &dyn RegistryAuthorizer,
+        context: &MutationContext,
+        expected_generation: u64,
+        namespace: &NamespaceId,
+        now: u64,
+        term_seconds: u64,
+    ) -> Result<u64, RegistryStateError> {
+        let namespace = namespace.clone();
+        self.mutate(
+            authorizer,
+            context,
+            expected_generation,
+            MutationKind::Lease,
+            move |registry, leases| {
+                registry.resolve(&namespace)?;
+                if term_seconds == 0 {
+                    return Err(RegistryStateError::Invalid {
+                        field: "lease_term",
+                        problem: "is zero",
+                    });
+                }
+                if let Some(lease) = leases.get(&namespace) {
+                    if lease.is_live(now) {
+                        return Err(RegistryStateError::LeaseLive {
+                            namespace: namespace.clone(),
+                            expires_at: lease.expires_at,
+                        });
+                    }
+                }
+                let expires_at =
+                    now.checked_add(term_seconds)
+                        .ok_or(RegistryStateError::Invalid {
+                            field: "lease_term",
+                            problem: "overflows the expiry timestamp",
+                        })?;
+                leases.insert(namespace.clone(), LeaseRecord { expires_at });
+                Ok(namespace)
+            },
+        )
+    }
+
+    /// Renews a live lease: its expiry extends by `term_seconds`
+    /// from the current expiry (not from `now`), so renewing early
+    /// never shortens the term. A lease that has already expired at
+    /// `now` cannot be renewed — grant a fresh lease instead.
+    ///
+    /// # Errors
+    ///
+    /// [`RegistryStateError::Unauthorized`], then
+    /// [`RegistryStateError::GenerationConflict`], then the record's
+    /// `UnknownNamespace` when the name is not defined, then
+    /// [`RegistryStateError::NoLease`] when no lease is held,
+    /// [`RegistryStateError::LeaseExpired`] when it has expired at
+    /// `now`, or [`RegistryStateError::Invalid`] when the term is
+    /// zero or the extended expiry overflows.
+    pub fn renew_lease(
+        &mut self,
+        authorizer: &dyn RegistryAuthorizer,
+        context: &MutationContext,
+        expected_generation: u64,
+        namespace: &NamespaceId,
+        now: u64,
+        term_seconds: u64,
+    ) -> Result<u64, RegistryStateError> {
+        let namespace = namespace.clone();
+        self.mutate(
+            authorizer,
+            context,
+            expected_generation,
+            MutationKind::Renew,
+            move |registry, leases| {
+                registry.resolve(&namespace)?;
+                if term_seconds == 0 {
+                    return Err(RegistryStateError::Invalid {
+                        field: "lease_term",
+                        problem: "is zero",
+                    });
+                }
+                let Some(lease) = leases.get_mut(&namespace) else {
+                    return Err(RegistryStateError::NoLease {
+                        namespace: namespace.clone(),
+                    });
+                };
+                if !lease.is_live(now) {
+                    return Err(RegistryStateError::LeaseExpired {
+                        namespace: namespace.clone(),
+                        expires_at: lease.expires_at,
+                        now,
+                    });
+                }
+                lease.expires_at = lease.expires_at.checked_add(term_seconds).ok_or(
+                    RegistryStateError::Invalid {
+                        field: "lease_term",
+                        problem: "overflows the expiry timestamp",
+                    },
+                )?;
                 Ok(namespace)
             },
         )
@@ -659,7 +995,10 @@ impl RegistryState {
         context: &MutationContext,
         expected_generation: u64,
         mutation: MutationKind,
-        apply: impl FnOnce(&mut LocalRegistry) -> Result<NamespaceId, RegistryStateError>,
+        apply: impl FnOnce(
+            &mut LocalRegistry,
+            &mut std::collections::BTreeMap<NamespaceId, LeaseRecord>,
+        ) -> Result<NamespaceId, RegistryStateError>,
     ) -> Result<u64, RegistryStateError> {
         authorizer.authorize(context, self.registry.id(), mutation)?;
         if expected_generation != self.generation {
@@ -668,7 +1007,7 @@ impl RegistryState {
                 actual: self.generation,
             });
         }
-        let namespace = apply(&mut self.registry)?;
+        let namespace = apply(&mut self.registry, &mut self.leases)?;
         self.generation += 1;
         self.audit.push(AuditEntry {
             generation: self.generation,
@@ -705,6 +1044,15 @@ impl RegistryState {
                 text("audit"),
                 Value::Array(self.audit.iter().map(AuditEntry::to_value).collect()),
             ),
+            (
+                text("leases"),
+                Value::Array(
+                    self.leases
+                        .iter()
+                        .map(|(namespace, lease)| lease.to_value(namespace))
+                        .collect(),
+                ),
+            ),
         ];
         entries.sort_by_cached_key(|(key, _)| encode_canonical(key).unwrap_or_default());
         Value::Map(entries)
@@ -736,10 +1084,38 @@ impl RegistryState {
     ///
     /// As [`RegistryState::decode`].
     pub fn from_value(value: &Value) -> Result<Self, RegistryStateError> {
-        let fields = field_map(value, &STATE_FIELDS)?;
-        let version = uint_field(&fields, "v")?;
-        if version != STATE_VERSION {
-            return Err(RegistryStateError::UnsupportedVersion { version });
+        // Peek at `v` before the strict field check: the known key
+        // set differs by version (v1 has no `leases` field).
+        let version = match value {
+            Value::Map(entries) => entries
+                .iter()
+                .find(|(key, _)| *key == text("v"))
+                .and_then(|(_, version)| match version {
+                    Value::UInt(version) => Some(*version),
+                    _ => None,
+                })
+                .ok_or(RegistryStateError::Invalid {
+                    field: "v",
+                    problem: "is missing or is not an unsigned integer",
+                })?,
+            _ => {
+                return Err(RegistryStateError::Invalid {
+                    field: "record",
+                    problem: "is not a map",
+                });
+            }
+        };
+        let known_fields: &[&'static str] = match version {
+            STATE_VERSION => &STATE_FIELDS,
+            LEGACY_STATE_VERSION => &LEGACY_STATE_FIELDS,
+            _ => return Err(RegistryStateError::UnsupportedVersion { version }),
+        };
+        let fields = field_map(value, known_fields)?;
+        if uint_field(&fields, "v")? != version {
+            return Err(RegistryStateError::Invalid {
+                field: "v",
+                problem: "disagrees with itself",
+            });
         }
         let registry_id = match string_field(&fields, "registry_kind")? {
             "server" => RegistryId::server(string_field(&fields, "registry")?)?,
@@ -779,10 +1155,39 @@ impl RegistryState {
                 });
             }
         }
+        let mut leases = std::collections::BTreeMap::new();
+        if version == STATE_VERSION {
+            match fields.get("leases") {
+                Some(Value::Array(entries)) => {
+                    for entry in entries {
+                        let (namespace, lease) = LeaseRecord::from_value(entry)?;
+                        if registry.resolve(&namespace).is_err() {
+                            return Err(RegistryStateError::Invalid {
+                                field: "leases",
+                                problem: "names a namespace the state does not define",
+                            });
+                        }
+                        if leases.insert(namespace, lease).is_some() {
+                            return Err(RegistryStateError::Invalid {
+                                field: "leases",
+                                problem: "names a namespace twice",
+                            });
+                        }
+                    }
+                }
+                _ => {
+                    return Err(RegistryStateError::Invalid {
+                        field: "leases",
+                        problem: "is not an array",
+                    });
+                }
+            }
+        }
         Ok(Self {
             registry,
             generation: uint_field(&fields, "generation")?,
             audit,
+            leases,
         })
     }
 }

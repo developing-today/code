@@ -1,0 +1,51 @@
+# Accessibility: the cross-shell gate and the per-app declaration
+
+For [IDEA-0511](https://github.com/developing-today/code/issues/18854),
+from the ID research fan-out (#18437, Track I §4 in
+`book/research/research-gaps.md`). Two gaps that chapter names:
+
+- **No conformance gate.** The clients record
+  (`book/research/research-clients.md`) specifies the acceptance
+  fixtures; nothing ran them as a gate.
+- **No accessibility statement per app.** The capability catalogue
+  discloses what an app _may do_; nothing disclosed what an app
+  _requires_ — input modality, timing pressure, colour dependence —
+  before a participant joins.
+
+## The gate
+
+`fixtures.json` formalises the record's acceptance fixtures —
+focus preserved by logical control identity across a view refresh,
+a stale pointer sequence admitting zero actions, announcements
+once per accepted operation and never for animation, a labelled
+button with an icon carrying one accessible name and one action.
+Expected end states are transcribed from the record's text: the
+record is the oracle, and no renderer generates its own expected
+rows.
+
+`gate.py` executes the corpus against two shell models — a native
+semantic-tree shell and a web DOM shell — so the fixtures now run
+as a release gate shared by shells:
+
+```sh
+python3 pkgs/id/accessibility/gate.py
+```
+
+## The per-app declaration
+
+Beside the capability declaration in an app's `app.toml`, an
+`[accessibility]` section states what the app requires of its
+participant:
+
+| Field               | Meaning                                                                                |
+| ------------------- | -------------------------------------------------------------------------------------- |
+| `input_modalities`  | The input kinds the app needs (e.g. `["keypad"]`, `["pointer", "text"]`).              |
+| `timing_pressure`   | `none`, `blocking-wait` (input waits; nothing expires), or `timed` (input can expire). |
+| `colour_dependence` | `none` (no information carried by colour) or `required`.                               |
+| `text_alternatives` | `full` (every state reachable as text), `partial`, or `none`.                          |
+
+The first carrier is `apps/chip8`, audited by the gate against the
+app's own sources: its keypad commands (`KeyDown`/`KeyUp`), its
+Fx0A blocking key wait (retry at `pc - 2`; no input expires), its
+monochrome framebuffer, and its stdio surface plus Screen JSON
+rendering. A declaration that drifts from the app fails the gate.

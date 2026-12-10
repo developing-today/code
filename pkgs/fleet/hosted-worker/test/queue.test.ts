@@ -128,10 +128,6 @@ test("validator accepts a well-formed packet and refuses malformed ones with the
     ),
   );
 
-  const offScale = fixPacket(4242, {}, { priority: 15 });
-  const priErrors = (await verb(store, nativeEnv(), "validate", { packet: offScale }))["errors"] as string[];
-  assert.ok(priErrors.includes("packet.priority: 15 is not on the design scale [10, 20, 30, 40, 50, 70, 90]"));
-
   const farFuture = fixPacket(4242, {}, { not_before: "2030-01-01T00:00:00Z" });
   const nbErrors = (await verb(store, nativeEnv(), "validate", { packet: farFuture }))["errors"] as string[];
   assert.ok(nbErrors.some((e) => e.includes("more than 366 days in the future")));
@@ -139,6 +135,22 @@ test("validator accepts a well-formed packet and refuses malformed ones with the
   const badDate = fixPacket(4242, {}, { not_before: "2026-02-30T00:00:00Z" });
   const dateErrors = (await verb(store, nativeEnv(), "validate", { packet: badDate }))["errors"] as string[];
   assert.ok(dateErrors.some((e) => e.includes("is not a valid RFC 3339 timestamp")));
+});
+
+test("validator accepts every priority integer from 1 through 999 and rejects the adjacent out-of-range values", () => {
+  // Oracle: the #19177 free-integer contract; every in-range value is
+  // accepted unchanged, while 0 and 1000 are outside the range.
+  for (let priority = 1; priority <= 999; priority += 1) {
+    const [errors] = validatePacket(fixPacket(4242, {}, { priority }), T0);
+    assert.deepEqual(errors, [], `priority ${priority}`);
+  }
+  for (const priority of [0, 1000]) {
+    const [errors] = validatePacket(fixPacket(4242, {}, { priority }), T0);
+    assert.ok(
+      errors.includes(`packet.priority: ${priority} is out of range (integer 1..=999)`),
+      `priority ${priority}: ${errors.join("; ")}`,
+    );
+  }
 });
 
 test("prompt validator accepts canonical IDs and rejects missing, malformed, or mismatched identities", () => {
@@ -353,6 +365,13 @@ test("label enrichment mirrors the issue's labels and the band re-prioritises", 
   assert.deepEqual((row["payload"] as JsonObject)["labels"], ["next-up", "area/fleet"]);
   // The next-up band (25) outranks the packet's stated 30.
   assert.equal(row["priority"], 25);
+});
+
+test("label enrichment preserves the expedite band at priority 15", async () => {
+  const { store } = setup();
+  store.seedMirrorLabels("developing-today/code", 4242, ["expedite"]);
+  const res = await enqueue(store, hostedEnv(), fixPacket(4242, {}, { priority: 40 }));
+  assert.equal((res["row"] as JsonObject)["priority"], 15);
 });
 
 // ---------------------------------------------------------------------------
@@ -575,6 +594,7 @@ test("the claim guard quarantines a stored packet that no longer validates (#544
     claim_model: null,
     claim_variant: null,
     claim_session_id: null,
+    resume_session_id: null,
     progress: {},
     result: {},
     last_error: null,
@@ -591,6 +611,13 @@ test("the claim guard quarantines a stored packet that no longer validates (#544
     dep_next_recheck_at: null,
     dep_blocked_until: null,
     dep_recheck_seconds: null,
+    resolution: null,
+    resolution_category: null,
+    resolution_substatus: null,
+    resolution_reason: null,
+    resolution_ref: null,
+    resolved_by: null,
+    resolved_at: null,
   });
   const res = await claim(store, nativeEnv(), {});
   assert.equal(res["row"], null);
@@ -1615,6 +1642,204 @@ test("manual-only-update: bound worker path, terminal refusal, usage errors (#18
 });
 
 // ---------------------------------------------------------------------------
+// Resume update + resolution backfill (#18274, slice of #18230):
+// the door ports of the native verb_resume_update
+// (turso_queue/lifecycle.rs, #9178 §1) and
+// verb_resolution_backfill (turso_queue/admin.rs, #14170 Q2),
+// over the store column extension (resume_session_id + the
+// resolution columns). Oracles mirror the native contracts: the
+// §1 authorization paths in order, refusal logged as
+// resume_update_refused, change logged as resume_updated, no-op
+// reports changed:false, and the backfill proves only the three
+// recorded classes, idempotently.
+// ---------------------------------------------------------------------------
+
+test("resume-update: creator sets and clears the hint, audit event carries the path (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7730));
+  const seeded = (enq["row"] as JsonObject)["id"] as number;
+  const seededRow = await store.getTask(seeded);
+  const created = await store.insertTask({
+    ...seededRow!,
+    id: undefined as unknown as number,
+    dedupe_key: "repo-health:v1:fix:developing-today/code:issue:7730-b",
+  });
+  const id = created.id;
+  await store.appendEvent("alice", id, "enqueued", {}, iso(clock));
+  const res = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "alice",
+    resume_session_id: "  sess-123  ",
+  });
+  assert.equal(res["ok"], true, JSON.stringify(res));
+  assert.equal(res["changed"], true);
+  assert.equal((res["row"] as JsonObject)["resume_session_id"], "sess-123");
+  const events = await store.eventsForTask(id);
+  const updated = events.filter((e) => e.kind === "resume_updated");
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0]!.detail["authorized_via"], "creator");
+  assert.equal(updated[0]!.detail["prior"], null);
+  assert.equal(updated[0]!.detail["new"], "sess-123");
+  assert.equal(updated[0]!.detail["via"], "resume_update");
+
+  const again = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "alice",
+    resume_session_id: "sess-123",
+  });
+  assert.equal(again["ok"], true);
+  assert.equal(again["changed"], false);
+
+  const cleared = await verb(store, hostedEnv(), "resume-update", { task_id: id, worker: "alice", clear: true });
+  assert.equal(cleared["ok"], true, JSON.stringify(cleared));
+  assert.equal(cleared["changed"], true);
+  assert.equal((cleared["row"] as JsonObject)["resume_session_id"], null);
+});
+
+test("resume-update: refusal is logged and changes nothing; operator without reason refuses (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7731));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  const refused = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "mallory",
+    resume_session_id: "sess-x",
+  });
+  assert.equal(refused["ok"], false, JSON.stringify(refused));
+  assert.equal(refused["exit"], 2);
+  assert.ok(
+    String(refused["error"]).includes("resume hint may only be changed by its creator"),
+    String(refused["error"]),
+  );
+  const noReason = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "op",
+    resume_session_id: "sess-x",
+    operator: true,
+  });
+  assert.equal(noReason["ok"], false);
+  const events = await store.eventsForTask(id);
+  assert.equal(events.filter((e) => e.kind === "resume_update_refused").length, 2);
+  assert.equal(events.filter((e) => e.kind === "resume_updated").length, 0);
+  assert.equal((await store.getTask(id))?.resume_session_id, null);
+});
+
+test("resume-update: operator with reason, terminal refusal, usage errors (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7732));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  const set = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "op",
+    resume_session_id: "sess-op",
+    operator: true,
+    reason: "repoint at the live session",
+  });
+  assert.equal(set["ok"], true, JSON.stringify(set));
+  assert.equal(set["changed"], true);
+  const updated = (await store.eventsForTask(id)).filter((e) => e.kind === "resume_updated");
+  assert.equal(updated[0]!.detail["authorized_via"], "operator");
+
+  await store.updateTask(id, { status: "done" });
+  const terminal = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "op",
+    resume_session_id: null,
+    operator: true,
+    reason: "x",
+  });
+  assert.equal(terminal["ok"], false);
+  assert.ok(String(terminal["error"]).includes("is terminal (done)"), String(terminal["error"]));
+
+  const enq2 = await enqueue(store, nativeEnv(), fixPacket(7733));
+  const id2 = (enq2["row"] as JsonObject)["id"] as number;
+  const nothing = await verb(store, hostedEnv(), "resume-update", { task_id: id2, worker: "op" });
+  assert.equal(nothing["ok"], false);
+  assert.ok(String(nothing["error"]).includes("nothing to do"), String(nothing["error"]));
+  const empty = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id2,
+    worker: "op",
+    resume_session_id: "   ",
+  });
+  assert.equal(empty["ok"], false);
+  assert.ok(String(empty["error"]).includes("must be a non-empty string"), String(empty["error"]));
+  const badType = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id2,
+    worker: "op",
+    resume_session_id: 42,
+  });
+  assert.equal(badType["ok"], false);
+  assert.ok(String(badType["error"]).includes("must be a string or null"), String(badType["error"]));
+  const missing = await verb(store, hostedEnv(), "resume-update", {
+    task_id: 99999,
+    worker: "op",
+    resume_session_id: "sess-1",
+  });
+  assert.equal(missing["ok"], false);
+  assert.ok(String(missing["error"]).includes("does not exist"), String(missing["error"]));
+});
+
+test("resolution-backfill: proves the three recorded classes and is idempotent (#18274)", async () => {
+  const { store } = setup();
+  const base = async (n: number) => {
+    const enq = await enqueue(store, nativeEnv(), fixPacket(7740 + n));
+    return (enq["row"] as JsonObject)["id"] as number;
+  };
+  const verifiedId = await base(1);
+  await store.updateTask(verifiedId, {
+    status: "done",
+    worker_id: "worker-a",
+    completed_at: iso(clock),
+    result: { disposition: { verdict: "merged_verified" } },
+  });
+  const solvedId = await base(2);
+  await store.updateTask(solvedId, { status: "done", result: { triage_outcome: "already_solved" } });
+  const survivorId = await base(3);
+  const dupeId = await base(4);
+  const dupeKey = (await store.getTask(dupeId))?.dedupe_key;
+  await store.updateTask(survivorId, { dedupe_key: dupeKey });
+  await store.updateTask(dupeId, {
+    status: "cancelled",
+    result: { cancel_reason: "duplicate of the surviving task (dedupe)" },
+  });
+  const ambiguousId = await base(5);
+  await store.updateTask(ambiguousId, { status: "failed", result: {} });
+  const liveId = await base(6);
+  await store.updateTask(liveId, { result: { disposition: { verdict: "closed_verified" } } });
+
+  const res = await verb(store, hostedEnv(), "resolution-backfill", {});
+  assert.equal(res["ok"], true, JSON.stringify(res));
+  const row = res["row"] as JsonObject;
+  assert.equal(row["census"], 4);
+  assert.equal(row["verified"], 1);
+  assert.equal(row["already_solved"], 1);
+  assert.equal(row["duplicates"], 1);
+  assert.equal(row["proved"], 3);
+  assert.equal(row["unresolved"], 1);
+
+  const verified = await store.getTask(verifiedId);
+  assert.equal(verified?.resolution, "done");
+  assert.equal(verified?.resolution_category, "success");
+  assert.equal(verified?.resolution_substatus, "verified");
+  assert.equal(verified?.resolved_by, "worker-a");
+  assert.equal(verified?.resolved_at, iso(clock));
+  const solved = await store.getTask(solvedId);
+  assert.equal(solved?.resolution, "already_solved");
+  assert.equal(solved?.resolution_substatus, "premise_already_met");
+  const dupe = await store.getTask(dupeId);
+  assert.equal(dupe?.resolution, "duplicate");
+  assert.equal(dupe?.resolution_category, "redirection");
+  assert.equal(dupe?.resolution_ref, `task:${survivorId}`);
+  assert.equal((await store.getTask(ambiguousId))?.resolution, null);
+  assert.equal((await store.getTask(liveId))?.resolution, null);
+
+  const again = await verb(store, hostedEnv(), "resolution-backfill", {});
+  const row2 = again["row"] as JsonObject;
+  assert.equal(row2["proved"], 0);
+  assert.equal(row2["unresolved"], 1);
+});
+
+// ---------------------------------------------------------------------------
 // Reprioritize + the recheck pair (#18274, slice of #18230): the
 // door ports of the native verb_reprioritize
 // (turso_queue/lifecycle.rs), verb_quarantine_recheck and
@@ -1658,7 +1883,27 @@ test("reprioritize: change lands with marks, sync intent and pending flag (#1827
   assert.equal(ev[0]!.detail["reason"], "expedite it");
 });
 
-test("reprioritize: no-op, queue-only sync note, profile and terminal refusals (#18274)", async () => {
+test("reprioritize accepts every integer 1 through 999 unchanged and rejects 0 and 1000", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7800));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  // Keep this fixture queue-only so the full invariant loop tests the
+  // resolver without producing 999 unrelated GitHub sync intents.
+  await store.updateTask(id, { payload: { schema: "repo-task/v1" } });
+
+  for (let priority = 1; priority <= 999; priority += 1) {
+    const res = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority });
+    assert.equal(res["ok"], true, `priority ${priority}: ${JSON.stringify(res)}`);
+    assert.equal((res["row"] as JsonObject)["priority"], priority, `priority ${priority}`);
+  }
+  for (const priority of [0, 1000]) {
+    const res = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority });
+    assert.equal(res["ok"], false);
+    assert.equal(res["error"], `priority: ${priority} is out of range (priority must be an integer between 1 and 999)`);
+  }
+});
+
+test("reprioritize: no-op, queue-only sync note, invalid-type and terminal refusals (#18274)", async () => {
   const { store } = setup();
   const enq = await enqueue(store, nativeEnv(), fixPacket(7802));
   const id = (enq["row"] as JsonObject)["id"] as number;
@@ -1667,18 +1912,9 @@ test("reprioritize: no-op, queue-only sync note, profile and terminal refusals (
   assert.equal((await store.eventsForTask(id)).filter((e) => e.kind === "reprioritized").length, 0);
   assert.equal(store.reprioritizeSyncRows().length, 0);
 
-  const offProfile = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: 42 });
-  assert.equal(offProfile["ok"], false);
-  assert.ok(
-    String(offProfile["error"]).includes("42 is not on the fleet.queue v1 profile"),
-    String(offProfile["error"]),
-  );
   const notNumeric = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: "high" });
   assert.equal(notNumeric["ok"], false);
-  assert.ok(
-    String(notNumeric["error"]).includes("must be an integer on the fleet.queue v1 profile"),
-    String(notNumeric["error"]),
-  );
+  assert.equal(String(notNumeric["error"]), "priority: must be an integer between 1 and 999");
   const asString = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: "20" });
   assert.equal(asString["ok"], true, JSON.stringify(asString));
   assert.equal((asString["row"] as JsonObject)["priority"], 20);

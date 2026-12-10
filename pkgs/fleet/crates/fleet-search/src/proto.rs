@@ -29,30 +29,48 @@ use std::collections::BTreeMap;
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum Sensitivity {
-    Shareable,
+    #[serde(rename = "shareable")]
+    Public,
     #[default]
-    Personal,
-    LocalOnly,
-    SecretBearing,
+    #[serde(rename = "personal")]
+    Internal,
+    #[serde(rename = "local-only")]
+    Private,
+    #[serde(rename = "secret-bearing")]
+    Sensitive,
 }
 
 impl Sensitivity {
+    /// Parse a CLI ceiling spelling. Canonical names are the public
+    /// interface; retired spellings remain aliases for compatibility.
+    /// Stored labels and wire serialization continue to use `from_name`
+    /// and `name` below.
+    pub fn from_cli_name(name: &str) -> Option<Sensitivity> {
+        match name {
+            "public" | "shareable" => Some(Sensitivity::Public),
+            "internal" | "personal" => Some(Sensitivity::Internal),
+            "private" | "local-only" => Some(Sensitivity::Private),
+            "sensitive" | "secret-bearing" => Some(Sensitivity::Sensitive),
+            _ => None,
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Sensitivity> {
         match name {
-            "shareable" => Some(Sensitivity::Shareable),
-            "personal" => Some(Sensitivity::Personal),
-            "local-only" => Some(Sensitivity::LocalOnly),
-            "secret-bearing" => Some(Sensitivity::SecretBearing),
+            "shareable" => Some(Sensitivity::Public),
+            "personal" => Some(Sensitivity::Internal),
+            "local-only" => Some(Sensitivity::Private),
+            "secret-bearing" => Some(Sensitivity::Sensitive),
             _ => None,
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Sensitivity::Shareable => "shareable",
-            Sensitivity::Personal => "personal",
-            Sensitivity::LocalOnly => "local-only",
-            Sensitivity::SecretBearing => "secret-bearing",
+            Sensitivity::Public => "shareable",
+            Sensitivity::Internal => "personal",
+            Sensitivity::Private => "local-only",
+            Sensitivity::Sensitive => "secret-bearing",
         }
     }
 }
@@ -206,6 +224,16 @@ fn default_embedder() -> String {
     "auto".to_string()
 }
 
+fn default_shard_top_k() -> usize {
+    100
+}
+fn default_global_top_k() -> usize {
+    100
+}
+fn default_rrf_k() -> usize {
+    10
+}
+
 /// A search job submission — the complete one-shot CLI search
 /// surface translated to the wire (atlas-proto's `SearchRequest`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -231,6 +259,14 @@ pub struct SearchRequest {
     /// design maximum of 400 (the CLI validates before submitting).
     #[serde(default = "default_pool")]
     pub pool: usize,
+    /// #5774: supported retrieval controls, flattened with atlas-proto's names.
+    /// Defaults mirror query-parameters-v1.json; CLI parity tests pin the mirror.
+    #[serde(default = "default_shard_top_k")]
+    pub shard_top_k: usize,
+    #[serde(default = "default_global_top_k")]
+    pub global_top_k: usize,
+    #[serde(default = "default_rrf_k")]
+    pub rrf_k: usize,
     #[serde(default)]
     pub group_by_session: bool,
     #[serde(default)]
@@ -242,6 +278,12 @@ pub struct SearchRequest {
     /// server flattens into the request).
     #[serde(default)]
     pub no_cache: bool,
+    /// Serve only a fresh cache entry (#18628, design #9092 s5.3):
+    /// a stale entry is never served, even inside the staleness
+    /// window. Flattened like `no_cache`; omitted from the wire when
+    /// unset, so older services see the request unchanged (#18936).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub realtime: bool,
     #[serde(default = "default_wait")]
     pub wait: bool,
     #[serde(default)]
@@ -259,6 +301,12 @@ pub struct SearchRequest {
     /// One-shot endpoint only; job submissions leave this unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_limit: Option<usize>,
+    /// The disclosure context of the destination surface (#12404),
+    /// mirroring atlas-proto's request field: `fleet-internal`,
+    /// `hosted-per-user`, `public-surface` or `local-owner`. Absent
+    /// = the service's default (`fleet-internal`) (#18936).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 impl Default for SearchRequest {
@@ -271,10 +319,14 @@ impl Default for SearchRequest {
             corpora: Vec::new(),
             k: default_k(),
             pool: default_pool(),
+            shard_top_k: default_shard_top_k(),
+            global_top_k: default_global_top_k(),
+            rrf_k: default_rrf_k(),
             group_by_session: false,
             expand: 0,
             with_message: false,
             no_cache: false,
+            realtime: false,
             wait: true,
             hydrate: 0,
             raw_mode: RawMode::Off,
@@ -283,6 +335,7 @@ impl Default for SearchRequest {
             trunc: 0,
             vector_backend: VectorBackend::default(),
             page_limit: None,
+            context: None,
         }
     }
 }
@@ -385,10 +438,10 @@ mod tests {
     #[test]
     fn sensitivity_names_match_atlas_proto() {
         for (name, want) in [
-            ("shareable", Sensitivity::Shareable),
-            ("personal", Sensitivity::Personal),
-            ("local-only", Sensitivity::LocalOnly),
-            ("secret-bearing", Sensitivity::SecretBearing),
+            ("shareable", Sensitivity::Public),
+            ("personal", Sensitivity::Internal),
+            ("local-only", Sensitivity::Private),
+            ("secret-bearing", Sensitivity::Sensitive),
         ] {
             assert_eq!(Sensitivity::from_name(name), Some(want));
             assert_eq!(want.name(), name);
@@ -404,10 +457,30 @@ mod tests {
         // pool=100 / scan on the wire.
         let req: SearchRequest = serde_json::from_str("{\"query\":\"atlas\"}").unwrap();
         assert_eq!(req.mode, SearchMode::Hybrid);
-        assert_eq!(req.ceiling, Sensitivity::Personal);
+        assert_eq!(req.ceiling, Sensitivity::Internal);
         assert_eq!(req.k, 10);
         assert_eq!(req.pool, 100);
         assert_eq!(req.vector_backend, VectorBackend::Scan);
+    }
+
+    #[test]
+    fn realtime_and_context_are_omitted_until_set() {
+        // #18936: unset flags stay off the wire, so older services
+        // keep parsing the body; set flags round-trip.
+        let bare = serde_json::to_value(SearchRequest::new("atlas")).unwrap();
+        assert!(bare.get("realtime").is_none());
+        assert!(bare.get("context").is_none());
+        let set = SearchRequest {
+            realtime: true,
+            context: Some("public-surface".to_string()),
+            ..SearchRequest::new("atlas")
+        };
+        let value = serde_json::to_value(&set).unwrap();
+        assert_eq!(value["realtime"], serde_json::json!(true));
+        assert_eq!(value["context"], serde_json::json!("public-surface"));
+        let back: SearchRequest = serde_json::from_value(value).unwrap();
+        assert!(back.realtime);
+        assert_eq!(back.context.as_deref(), Some("public-surface"));
     }
 
     #[test]

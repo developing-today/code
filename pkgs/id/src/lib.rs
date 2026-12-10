@@ -205,15 +205,17 @@
 pub use id_core::abuse;
 pub use id_core::access;
 pub use id_core::admission_gate;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod artifact;
 pub use id_events::admission as events_admission;
 pub use id_events::attestation;
 pub mod backup;
 pub mod bench_ack_mode;
+pub mod bench_only_filter;
 pub mod blob_gate;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod boards;
+pub mod composition;
 pub use id_core::connectivity;
 pub use id_store::admission;
 pub use id_store::chain;
@@ -224,26 +226,28 @@ pub mod currency;
 pub mod currency_poc;
 pub mod device_bridge;
 pub use id_core::discovery;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::directory;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::directory_auth;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::directory_log;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::directory_mail;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::directory_view;
 pub use id_directory::keyset;
 pub use id_sync::dht;
+#[cfg(feature = "dht")]
+pub use id_sync::world_dht;
 pub mod didit;
 pub use id_store::documents;
 pub use id_store::media;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod encryption;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod envelope_net;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod envelope_outbox;
 pub use id_events::event_store;
 pub use id_events::event_sync;
@@ -271,14 +275,17 @@ pub use id_sync::chained_message;
 pub use id_sync::log_sync;
 pub use id_worlds::input_framing;
 pub mod serve_proxy;
+pub mod serve_proxy_broker;
 pub mod serve_proxy_keepalive;
 pub mod serve_proxy_leg;
 pub mod serve_proxy_mux;
+pub mod serve_proxy_resume;
 pub mod serve_proxy_route;
 pub mod serve_proxy_scheduler;
+pub mod serve_proxy_session;
 pub use id_core::membership;
 pub use id_core::migration_control;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_core::petname;
 pub use id_store::note_links;
 pub use id_store::notes;
@@ -286,24 +293,30 @@ pub mod pull_policy;
 pub use id_core::residency;
 pub mod references;
 pub use id_core::rejection;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_directory::seitan;
 pub use id_store::search;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_store::session_checkpoint;
 pub use id_store::store;
 pub use id_store::turso;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub use id_worlds::guest_burn;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "world-state")]
+pub use id_worlds::program_bundle;
+#[cfg(feature = "world-state")]
+pub use id_worlds::release_preflight;
+#[cfg(feature = "sandbox-exec")]
 pub use id_worlds::sandbox;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::shell_contract;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "world-state")]
+pub use id_worlds::shell_listing;
+#[cfg(feature = "sandbox-exec")]
 pub use id_worlds::world_dev;
 pub mod store_traits;
 pub mod structured_logging;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_caps::world_caps;
 pub(crate) use id_core::is_format_char;
 pub use id_core::sync_method;
@@ -316,39 +329,39 @@ pub use id_core::waiting;
 pub use id_store::tag_claims;
 pub use id_store::tag_index;
 pub use id_store::tags;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_cache;
 pub use id_worlds::world_compile;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_doctor;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_fixture;
 
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_caps::world_limits;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_caps::world_manifest;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_core::world_presentation;
 pub use id_worlds::world_hub;
 pub(crate) use id_worlds::world_line;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_native;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_net;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_records;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_replication_net;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_session;
 #[cfg(feature = "ssh")]
 pub use id_worlds::world_ssh;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub use id_worlds::world_store;
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub(crate) use id_worlds::world_terminal;
 
 #[cfg(feature = "web")]
@@ -377,8 +390,8 @@ pub use id_cli::commands::{
     ServeOptions, cmd_find, cmd_find_matches, cmd_get_local, cmd_get_multi, cmd_get_one,
     cmd_get_one_remote, cmd_gethash, cmd_id, cmd_list, cmd_list_remote, cmd_migrate_tags, cmd_peek,
     cmd_peers, cmd_put_hash, cmd_put_local_file, cmd_put_local_stdin, cmd_put_multi, cmd_put_one,
-    cmd_put_one_remote, cmd_search, cmd_send, cmd_serve, cmd_show, cmd_tag,
-    create_local_client_endpoint, create_serve_lock, get_serve_info, is_process_alive,
+    cmd_put_one_remote, cmd_search, cmd_send, cmd_serve, cmd_serve_with_protocol, cmd_show,
+    cmd_tag, create_local_client_endpoint, create_serve_lock, get_serve_info, is_process_alive,
     remove_serve_lock,
 };
 pub use id_cli::helpers::{

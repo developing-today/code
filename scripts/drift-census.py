@@ -56,6 +56,23 @@ DEFAULT_WINDOW_S = 24 * 60 * 60
 LAPTOP_SERVICES = ("system-generation",)
 SANDBOX_BINARIES = ("fleet", "tailscale", "bws", "op", "restic")
 
+# Version-probe arguments are per-binary: restic rejects --version and
+# uses the `version` subcommand (#21329). Every SANDBOX_BINARIES entry
+# must appear here explicitly, so a new binary cannot silently inherit
+# the wrong flag form.
+SANDBOX_VERSION_ARGS = {
+    "fleet": ("--version",),
+    "tailscale": ("--version",),
+    "bws": ("--version",),
+    "op": ("--version",),
+    "restic": ("version",),
+}
+
+
+def sandbox_version_argv(name: str) -> list[str]:
+    """Read-only version-probe argv for one sandbox binary."""
+    return [shutil.which(name) or name, *SANDBOX_VERSION_ARGS[name]]
+
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)*)")
 
 UPDATE_EXCEPTION_PROBES = {
@@ -279,7 +296,9 @@ def load_vendor_exceptions(root: Path) -> list[dict]:
             raise ValueError("update exception entry must be an object")
         service = entry.get("service")
         if service not in UPDATE_EXCEPTION_PROBES or service in seen:
-            raise ValueError(f"unsupported or duplicate update exception service: {service!r}")
+            raise ValueError(
+                f"unsupported or duplicate update exception service: {service!r}"
+            )
         seen.add(service)
         expected = UPDATE_EXCEPTION_PROBES[service]
         if (
@@ -292,13 +311,19 @@ def load_vendor_exceptions(root: Path) -> list[dict]:
             or entry.get("latest_probe") != expected["latest"]
             or entry.get("force_converge") is not False
             or not isinstance(entry.get("decision"), str)
-            or not entry["decision"].startswith("https://github.com/developing-today/code/issues/")
+            or not entry["decision"].startswith(
+                "https://github.com/developing-today/code/issues/"
+            )
         ):
-            raise ValueError(f"update exception {service!r} is missing its owned, read-only probe contract")
+            raise ValueError(
+                f"update exception {service!r} is missing its owned, read-only probe contract"
+            )
     return exceptions
 
 
-def _npm_cache_package_version(package: str, cache_dir: Path | None = None) -> str | None:
+def _npm_cache_package_version(
+    package: str, cache_dir: Path | None = None
+) -> str | None:
     """Read one unambiguous npx-cached package version without invoking npm."""
     if cache_dir is None:
         cache_dir = Path(os.environ.get("npm_config_cache", Path.home() / ".npm"))
@@ -348,12 +373,25 @@ def collect_vendor_exceptions(root: Path, fixture: dict | None = None) -> list[R
     for entry in exceptions:
         service = entry["service"]
         if fixture_mode:
-            observations = fixture_versions.get(service, {}) if isinstance(fixture_versions, dict) else {}
-            installed_text = observations.get("installed") if isinstance(observations, dict) else None
-            latest_text = observations.get("latest") if isinstance(observations, dict) else None
+            observations = (
+                fixture_versions.get(service, {})
+                if isinstance(fixture_versions, dict)
+                else {}
+            )
+            installed_text = (
+                observations.get("installed")
+                if isinstance(observations, dict)
+                else None
+            )
+            latest_text = (
+                observations.get("latest") if isinstance(observations, dict) else None
+            )
         else:
             installed_probe = entry["installed_probe"]
-            if isinstance(installed_probe, dict) and installed_probe.get("kind") == "npm-cache-package":
+            if (
+                isinstance(installed_probe, dict)
+                and installed_probe.get("kind") == "npm-cache-package"
+            ):
                 installed_text = _npm_cache_package_version(installed_probe["package"])
             else:
                 installed_text = _run(installed_probe)
@@ -379,17 +417,19 @@ def collect_vendor_exceptions(root: Path, fixture: dict | None = None) -> list[R
             f"{status}; {entry['reason']} "
             "No forced convergence."
         )
-        rows.append(Row("laptop", service, latest, running, None, state, [], [], reason))
+        rows.append(
+            Row("laptop", service, latest, running, None, state, [], [], reason)
+        )
     return rows
 
 
 def collect_sandbox(root: Path, window_s: int) -> list[Row]:
-    """Seat binaries vs the bootstrap pin (read-only --version probes)."""
+    """Seat binaries vs the bootstrap pin (read-only version probes)."""
     pinned = sandbox_pins(root)
     rows = []
     for name in SANDBOX_BINARIES:
         pin = pinned.get(name, "unreadable")
-        running = _version_of(_run([shutil.which(name) or name, "--version"]))
+        running = _version_of(_run(sandbox_version_argv(name)))
         rows.append(evaluate("sandbox", name, pin, running, None, window_s, [], []))
     return rows
 

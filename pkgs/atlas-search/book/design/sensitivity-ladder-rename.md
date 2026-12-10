@@ -1,6 +1,6 @@
 # Design: renaming the sensitivity ladder in code
 
-> **Stages 1–3 shipped.** Stage 1 accepts canonical names as ceiling input; stage 2 dual-reads explicitly rung-typed published labels; stage 3 ships the migration tooling (`atlas-stage migrate-labels`) — running it against the production databases remains an operator step. Stage 4 remains planned. The staging-tier distinction is settled by the decision on #13506. Tracking: #13506.
+> **Stages 1–3 shipped; stage 4 output cutover is in progress.** Stage 1 accepts canonical names as ceiling input; stage 2 dual-reads explicitly rung-typed published labels; stage 3 ships the migration tooling (`atlas-stage migrate-labels`) — running it against the production databases remains an operator step. The staging-tier distinction is settled by the decision on #13506. Tracking: #13506.
 
 The sensitivity ladder's canonical names are `public < internal < private < sensitive`. The code still spells the rungs `shareable`, `personal`, `local-only` and `secret-bearing`, and those spellings are not only identifiers: they are stored labels in the corpus and staging databases, values in service and user configuration, CLI arguments, and fields on the wire. A one-step rename of the enum variants and their serde spellings would make every existing database, config and script unreadable. The rename therefore moves through four stages, each safe to ship on its own.
 
@@ -43,7 +43,9 @@ The migration ships as `atlas_core::label_migration`, driven by `atlas-stage mig
 
 The first stage-4 slice switches search-envelope `filters_applied.max_sensitivity` to the canonical spelling in both atlas-core and the Python reference implementation. The legacy and canonical ceiling inputs remain accepted, and SQL bindings and stored-label parsing remain unchanged.
 
-Remaining stage-4 outputs are `effective_ceiling`, per-hit `sensitivity`, CLI help/default/display, and MCP tool-description ceiling strings. Each slice updates the Rust/Python parity fixtures and its book/reference literals. Keep accepting legacy input for at least one release after the full cutover, then retire it. The Rust enum variants can be renamed at this stage with no wire effect.
+The second stage-4 slice (2026-12-02) made every reader of the reported `effective_ceiling` (job handles, job status, result pages, job summaries) accept either spelling: the Rust proto deserializes both, and the atlas-search Worker's ceiling check accepts exactly the pinned rung in either spelling. On 2026-12-03, after the Atlas Search Worker release was verified live in [#18339](https://github.com/developing-today/code/issues/18339), the service switched those four response fields to `Sensitivity::canonical_name`. Request ceilings and all cache-key material keep the legacy names either way. The Python reference implementation has no job surface and emits no `effective_ceiling`.
+
+Remaining stage-4 outputs are per-hit `sensitivity`, CLI help/default/display, and MCP tool-description ceiling strings. Each slice updates the Rust/Python parity fixtures and its book/reference literals. Keep accepting legacy input for at least one release after the full cutover, then retire it. The Rust enum variants can be renamed at this stage with no wire effect.
 
 ## Decision: two vocabularies
 

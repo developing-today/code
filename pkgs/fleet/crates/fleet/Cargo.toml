@@ -42,6 +42,11 @@ fleet-pool = { workspace = true, optional = true }
 # fleet-secrets is linked only by builds whose domains resolve secrets;
 # the connect variant must not carry it (§2: "nothing else").
 fleet-secrets = { workspace = true, optional = true }
+# `fleet --on ... --select` (design #10393 D4, slice S3b): the jq
+# evaluator. Remote domain only, so never in connect (2 MiB gate).
+jaq-core = { version = "3", optional = true }
+jaq-std = { version = "3", optional = true }
+jaq-json = { version = "2", optional = true }
 # The laptop-agent client (developing-today/code#10796): the transport ladder
 # and the verbs over the laptop daemon; laptop builds only.
 fleet-laptop-agent = { workspace = true, optional = true }
@@ -150,7 +155,12 @@ full = [
   "orgs",
   "kv",
   "id",
+  "tools",
+  "mcp-serve",
+  "mcp-http",
+  "remote",
   "opencode-probe",
+  "generate",
 ]
 # The serve variant's set, as one feature for the nix build.
 serve = [
@@ -237,6 +247,19 @@ agent = ["dep:fleet-agent"]
 cert = ["dep:fleet-cert"]
 orgs = ["dep:fleet-orgs"]
 kv = ["dep:fleet-kv"]
+# The mcp domain (design #10405 D1, slice S1): fleet itself as a stdio
+# MCP server. Full only, never in connect (2 MiB gate). serde_json is
+# already an unconditional dependency, so the feature adds no crates.
+mcp-serve = []
+# `--attach-*` to an MCP server over Streamable HTTP (#10405): the
+# client rides the ureq pin the gh and commander domains already use.
+# Full only, like mcp-serve.
+mcp-http = ["mcp-serve", "dep:ureq"]
+# The remote domain (design #10393 D3, slice S2): named connections to
+# other fleet instances. It resolves each remote's auth route through
+# fleet-secrets when a connection opens; `--select` (slice S3b) adds the
+# jaq jq evaluator. Full only.
+remote = ["dep:fleet-secrets", "dep:jaq-core", "dep:jaq-std", "dep:jaq-json"]
 # The id domain (code#15430): iroh session key lifecycle + stamping
 # (design #10391 §4.1). A working-seat client surface, so full only;
 # later slices add the proxy/initiator verbs to this domain.
@@ -254,6 +277,16 @@ id = [
   "dep:sha1",
   "dep:base64",
 ]
+# The generation contract (GEN-01, code#18642): the typed, in-memory
+# generate() API and its entropy/signer seams, library only. No CLI
+# verb or registry capability yet, so it is in full alone and never in
+# serve or connect. zeroize and getrandom are the same pins the id
+# domain already links.
+generate = ["dep:zeroize", "dep:getrandom"]
+# The pass-1 tool adapters (design #10390 slice S1): `fleet opencode`,
+# `openchamber`, `mcpx` and the `endpoint`/`raw` verbs of `fleet id`.
+# A working-seat client surface, so full only.
+tools = ["dep:ureq", "dep:base64"]
 
 [dev-dependencies]
 # Property tests for the gh read classifier (AGENTS.md testing

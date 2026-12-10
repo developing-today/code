@@ -45,9 +45,12 @@ pub mod c8_fingerprint;
 pub mod c8_first_observed;
 pub mod c8_profile;
 pub mod c8_provenance;
+pub mod c8_report_sources;
 pub mod c8_unpushed;
 pub mod catalog;
 pub mod chatgpt;
+pub mod chats_sweep;
+pub mod ci_history;
 pub mod classification;
 pub mod classify;
 pub mod claude_code;
@@ -71,28 +74,41 @@ pub mod fusion;
 pub mod gate;
 pub mod gemini;
 pub mod github_comments;
+pub mod github_objects;
+pub mod id_leg;
 pub mod id_projection;
 pub mod join;
 pub mod label_migration;
+pub mod latency;
 pub mod local;
 pub mod manifest;
 pub mod memory;
+pub mod metadata;
+pub mod metadata_identity;
 pub mod muse;
 pub mod notes;
 pub mod occurrences;
 pub mod opencode;
+pub mod opencode_sweep;
 pub mod owner_inventory;
+pub mod pm_leg;
+pub mod query_embed;
+pub mod query_embed_fill;
+pub mod queue_leg;
 pub mod remediation;
 pub mod repo_docs;
 pub mod reports;
 pub mod search;
+pub mod series_diff;
 pub mod session_stage;
 pub mod shards;
 pub mod shingles;
+pub mod slack_leg;
 pub mod source_registry;
 pub mod stage;
 pub mod sweep;
 pub mod sweep_adapters;
+pub mod sweep_nudge;
 pub mod sweep_probe;
 pub mod trace;
 pub mod trace_ingest;
@@ -165,17 +181,22 @@ pub use join::{
 };
 pub use local::LocalBackend;
 pub use manifest::{
-    LoadedManifest, Manifest, ManifestRow, ManifestSource, builtin_manifest, load_manifest,
-    parse_manifest_rows,
+    GenericLabel, LoadedManifest, Manifest, ManifestRow, ManifestSource, builtin_manifest,
+    load_manifest, manifest_publish_stmts, parse_manifest_rows, publish_manifest_local,
 };
 pub use occurrences::{ChunkOccurrence, lookup_by_hash};
 pub use owner_inventory::{
     INVENTORY_FORMAT, OwnerInventory, OwnerInventoryFinding, PatternClass, SECRET_REFERENCE_ENV,
 };
+pub use query_embed::{
+    QUERY_EMBED_SCHEMA, QueryEmbedInput, QueryEmbedOutcome, QueryEmbedStore, embed_id_for,
+    query_embed_classification,
+};
 pub use search::{
     BackendBranchExecutor, BranchPoolExecutor, SearchMode, SearchOptions, TraceJob, run_get_chunk,
-    run_get_chunk_with_context, run_search, run_search_traced, run_search_with_executor,
-    run_search_with_executor_traced,
+    run_get_chunk_with_context, run_search, run_search_traced, run_search_traced_with_query_embeds,
+    run_search_with_executor, run_search_with_executor_traced,
+    run_search_with_executor_traced_with_query_embeds,
 };
 pub use source_registry::{
     LocatorRegistration, RootRegistration, SOURCE_REGISTRY_DDL, SourceResolution, SourceRoot,

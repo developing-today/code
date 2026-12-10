@@ -269,19 +269,30 @@ class ConductorSilenceTests(unittest.TestCase):
 
         orig = check_conductor.fetch_door_cycles
         check_conductor.fetch_door_cycles = boom
+        # Supply the caller token so the stubbed fetch is what fails: on a
+        # runner with no token file the probe would otherwise stop earlier,
+        # at the token read, and never reach the truncated response.
+        prior_token = os.environ.get("FLEET_CONDUCTOR_TOKEN")
+        os.environ["FLEET_CONDUCTOR_TOKEN"] = "test-token"
         try:
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 rc = check_conductor.main([])
         finally:
             check_conductor.fetch_door_cycles = orig
+            if prior_token is None:
+                os.environ.pop("FLEET_CONDUCTOR_TOKEN", None)
+            else:
+                os.environ["FLEET_CONDUCTOR_TOKEN"] = prior_token
         self.assertEqual(rc, 1)
         result = json.loads(out.getvalue())
         self.assertEqual(result["evaluation"]["status"], "error")
         self.assertIn("IncompleteRead", result["evaluation"]["reason"])
         self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
 
-    def run_door_cmd(self, extra_args: list[str], env: dict) -> subprocess.CompletedProcess:
+    def run_door_cmd(
+        self, extra_args: list[str], env: dict
+    ) -> subprocess.CompletedProcess:
         cmd = [sys.executable, str(SCRIPT), "--now", NOW] + extra_args
         return subprocess.run(cmd, capture_output=True, text=True, env=env)
 
