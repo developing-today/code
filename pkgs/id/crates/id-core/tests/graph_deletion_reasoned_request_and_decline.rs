@@ -75,6 +75,9 @@ fn reasoned_request_records_delivery_and_decline_allows_followup_request() {
         .unwrap(),
         TransitionOutcome::Applied
     );
-    assert_eq!(sm.state(), &DeletionState::DeleteRequested { request_id: 2 });
+    assert_eq!(
+        sm.state(),
+        &DeletionState::DeleteRequested { request_id: 2 }
+    );
     assert_eq!(sm.deliveries().len(), 2);
 }

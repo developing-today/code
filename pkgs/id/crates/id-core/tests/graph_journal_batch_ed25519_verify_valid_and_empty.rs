@@ -14,7 +14,9 @@ fn verify_ed25519_batch_accepts_empty_single_and_chunked_valid_batches() {
         .map(|i| SigningKey::from_bytes(&[i.wrapping_add(90); 32]))
         .collect();
     let pks: Vec<[u8; 32]> = keys.iter().map(|k| k.verifying_key().to_bytes()).collect();
-    let msgs: Vec<Vec<u8>> = (0..7).map(|i| format!("journal-msg-{i}").into_bytes()).collect();
+    let msgs: Vec<Vec<u8>> = (0..7)
+        .map(|i| format!("journal-msg-{i}").into_bytes())
+        .collect();
     let sigs: Vec<[u8; 64]> = keys
         .iter()
         .zip(msgs.iter())
