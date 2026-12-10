@@ -45,7 +45,13 @@ fn neighbors_respects_direction_edge_kinds_and_visibility() {
     let bounds = Bounds::default();
     let allow_all = |_id: &NodeId| true;
 
-    let both = neighbors(&g, &Request::new(NodeId::new("n1"), 10), &allow_all, &bounds).unwrap();
+    let both = neighbors(
+        &g,
+        &Request::new(NodeId::new("n1"), 10),
+        &allow_all,
+        &bounds,
+    )
+    .unwrap();
     let ids: Vec<&str> = both.items.iter().map(|s| s.node.id.as_str()).collect();
     assert_eq!(ids, vec!["n2", "n3", "a1"]);
 
@@ -57,7 +63,10 @@ fn neighbors_respects_direction_edge_kinds_and_visibility() {
     )
     .unwrap();
     assert_eq!(
-        out.items.iter().map(|s| s.node.id.as_str()).collect::<Vec<_>>(),
+        out.items
+            .iter()
+            .map(|s| s.node.id.as_str())
+            .collect::<Vec<_>>(),
         vec!["n2", "a1"]
     );
 
@@ -69,7 +78,11 @@ fn neighbors_respects_direction_edge_kinds_and_visibility() {
     )
     .unwrap();
     assert_eq!(
-        incoming.items.iter().map(|s| s.node.id.as_str()).collect::<Vec<_>>(),
+        incoming
+            .items
+            .iter()
+            .map(|s| s.node.id.as_str())
+            .collect::<Vec<_>>(),
         vec!["n3"]
     );
 
@@ -81,24 +94,42 @@ fn neighbors_respects_direction_edge_kinds_and_visibility() {
     )
     .unwrap();
     assert_eq!(
-        filtered.items.iter().map(|s| s.node.id.as_str()).collect::<Vec<_>>(),
+        filtered
+            .items
+            .iter()
+            .map(|s| s.node.id.as_str())
+            .collect::<Vec<_>>(),
         vec!["a1"]
     );
 
     let hide_n3 = |id: &NodeId| id.as_str() != "n3";
     let hidden = neighbors(&g, &Request::new(NodeId::new("n1"), 10), &hide_n3, &bounds).unwrap();
     assert_eq!(
-        hidden.items.iter().map(|s| s.node.id.as_str()).collect::<Vec<_>>(),
+        hidden
+            .items
+            .iter()
+            .map(|s| s.node.id.as_str())
+            .collect::<Vec<_>>(),
         vec!["n2", "a1"]
     );
 
     let hide_target = |id: &NodeId| id.as_str() != "n1";
     assert_eq!(
-        neighbors(&g, &Request::new(NodeId::new("n1"), 10), &hide_target, &bounds),
+        neighbors(
+            &g,
+            &Request::new(NodeId::new("n1"), 10),
+            &hide_target,
+            &bounds
+        ),
         Err(NavError::NotFound)
     );
     assert_eq!(
-        neighbors(&g, &Request::new(NodeId::new("unknown"), 10), &allow_all, &bounds),
+        neighbors(
+            &g,
+            &Request::new(NodeId::new("unknown"), 10),
+            &allow_all,
+            &bounds
+        ),
         Err(NavError::NotFound)
     );
 }
