@@ -33,6 +33,7 @@ pub mod social;
 pub mod social_envelope;
 pub mod social_paging;
 pub mod space_binding;
+pub mod subscription;
 pub mod term;
 pub mod version;
 pub mod view;

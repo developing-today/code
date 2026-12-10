@@ -749,3 +749,21 @@ the answer: `closed` says whether the closure was exhausted within it),
 `max_derived` and `max_steps` (both refuse rather than return a partial
 closure). General stratified rules, negation and compilation onto a
 GraphQueryIR remain open under #21524.
+
+## 2026-12-10T09-30-00Z Implementation: live query subscriptions first slice (#21460)
+
+The first slice of `IDEA-0505` (GraphSub v1) adds `graph::subscription`.
+A `Subscription` holds one conjunctive query open across snapshots: it
+sends the full result once as a `SubSnapshot` with a causal watermark
+(the policy-scoped visible frontier plus the policy epoch), then only
+support-counted deltas, so a row with two supporting matches losing one
+is an `Update`, never a `Retract`. Every event is sequenced and carries a
+BLAKE3 digest chained over the previous one; `LiveView` rejects forged,
+reordered or equivocating streams, and a `ResumeCursor` (seq + digest)
+replays retained batches after a reconnect. Delivery is credit-metered.
+The undelivered queue and the retained history are both bounded: a slow
+consumer, a resume from before the history, or a policy-epoch bump gets a
+`GapReset` with a fresh snapshot instead of unbounded buffering. Results
+come from `query::run` under the caller's read policy, so a subscription
+never sees more than a one-shot query. This slice re-evaluates and diffs
+on each update; shared incremental views and transport remain open.
