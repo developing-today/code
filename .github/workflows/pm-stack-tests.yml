@@ -86,7 +86,7 @@ jobs:
       # server.ts before import, while the main suite has shared fixtures.
       - name: Test dispatch session idempotency HTTP
         working-directory: pm-stack/dispatch
-        run: bun test test/session_idempotency_http.integration.ts
+        run: bun test ./test/session_idempotency_http.integration.ts
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
