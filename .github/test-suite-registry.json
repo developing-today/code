@@ -136,6 +136,7 @@
         "pkgs/id/crates/id-core/src/**",
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
+        "pkgs/id/crates/id-worlds/src/world/http_request.rs",
         "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
@@ -3402,6 +3403,7 @@
         "pkgs/id/crates/id-core/tests/delegation_model.rs",
         "pkgs/id/crates/id-core/tests/graph_non_interference.rs",
         "pkgs/id/crates/id-core/tests/graph_query_reference.rs",
+        "pkgs/id/crates/id-core/tests/graph_subscription_live_deltas.rs",
         "pkgs/id/crates/id-core/tests/graph_term_codec.rs",
         "pkgs/id/crates/id-core/tests/hash_profile.rs",
         "pkgs/id/crates/id-core/tests/id_uri_format.rs",
@@ -3572,7 +3574,8 @@
         "pkgs/id/crates/id-sync/tests/legacy_artifact_vectors.rs",
         "pkgs/id/crates/id-sync/tests/bridge_live.rs",
         "pkgs/id/crates/id-sync/tests/relay_poc.rs",
-        "pkgs/id/crates/id-sync/tests/forwarding_sink.rs"
+        "pkgs/id/crates/id-sync/tests/forwarding_sink.rs",
+        "pkgs/id/crates/id-sync/tests/id_env_v1.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
       "venue": {
