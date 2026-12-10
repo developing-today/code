@@ -315,12 +315,35 @@ fn per_queue_json(per_queue: &BTreeMap<String, Tally>) -> Value {
 /// The publishable `lane-share.json` document for one measurement
 /// run over the inclusive range `from`..=`through`: per-day tallies,
 /// the rolling `WINDOW_DAYS`-day shares, the below-floor alert fire
-/// dates, and the latest day's rolling share as the headline. Every
-/// tally in the document reconciles (see `Tally::reconciles`).
+/// dates with a per-alert miss breakdown, and the latest day's rolling
+/// share as the headline. Every tally in the document reconciles (see
+/// `Tally::reconciles`).
 pub fn report_json(rows: &[LedgerRow], from: &str, through: &str) -> Value {
     let days = tally_by_day(rows);
     let rolling = rolling_shares(rows);
     let alert_fire_dates = alert_fire_dates(&rolling);
+    let alerts = alert_fire_dates
+        .iter()
+        .filter_map(|date| {
+            rolling
+                .iter()
+                .find(|day| &day.date == date)
+                .map(|day| {
+                    json!({
+                        "date": day.date,
+                        "rolling_share": day.fleet_share(),
+                        "miss_breakdown": {
+                            "total": day.fleet.total,
+                            "opencode": day.fleet.opencode,
+                            "direct": day.fleet.direct,
+                            "excluded": day.fleet.excluded,
+                            "exclusions_by_reason": day.fleet.exclusions_by_reason,
+                            "fallbacks_by_reason": day.fleet.fallbacks_by_reason,
+                        }
+                    })
+                })
+        })
+        .collect::<Vec<_>>();
     let latest = rolling.last().map(|day| {
         json!({
             "date": day.date,
@@ -354,6 +377,7 @@ pub fn report_json(rows: &[LedgerRow], from: &str, through: &str) -> Value {
             })
             .collect::<Vec<_>>(),
         "alert_fire_dates": alert_fire_dates,
+        "alerts": alerts,
         "latest": latest,
     })
 }
@@ -635,8 +659,28 @@ mod tests {
         assert_eq!(report["latest"]["rolling_share"], json!(0.4));
 
         let mut rows = rows;
-        rows.push(direct("code", "2026-11-04"));
+        rows.push(direct("code", "2026-11-04").with_fallback("timeout"));
+        rows.push(LedgerRow::excluded(
+            "code",
+            "2026-11-04",
+            "terminal-cancelled",
+        ));
         let report = report_json(&rows, "2026-11-01", "2026-11-04");
         assert_eq!(report["alert_fire_dates"], json!(["2026-11-04"]));
+        assert_eq!(
+            report["alerts"],
+            json!([{
+                "date": "2026-11-04",
+                "rolling_share": 4.0 / 11.0,
+                "miss_breakdown": {
+                    "total": 12,
+                    "opencode": 4,
+                    "direct": 7,
+                    "excluded": 1,
+                    "exclusions_by_reason": {"terminal-cancelled": 1},
+                    "fallbacks_by_reason": {"timeout": 1},
+                }
+            }])
+        );
     }
 }
