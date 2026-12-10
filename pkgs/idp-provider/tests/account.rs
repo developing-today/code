@@ -781,13 +781,14 @@ async fn account_page_exposes_session_scoped_link_history_client() {
         .expect("account page");
     assert_eq!(page.status(), StatusCode::OK);
     assert_eq!(page.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
     let html = page.text().await.expect("account page html");
 
     // The UI delegates its rows to the existing, account-scoped API;
     // textContent is the rendering oracle for untrusted provider and
     // subject names (it cannot interpret a subject as markup).
     assert!(html.contains("fetch('/account/links'"));
-    assert!(html.contains("cell.textContent = value"));
+    assert!(html.contains("cell.textContent = value == null"));
     assert!(!html.contains("innerHTML"));
 }
 

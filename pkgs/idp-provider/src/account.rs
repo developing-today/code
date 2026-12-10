@@ -33,7 +33,7 @@ use axum::{
     Json,
     extract::{Form, State},
     http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
 };
 use serde::Deserialize;
 
@@ -206,6 +206,89 @@ pub async fn links_list(State(st): State<crate::AppState>, headers: HeaderMap) -
         })).collect::<Vec<_>>(),
     }))
     .into_response()
+}
+
+/// `GET /account`: small browser page for the authenticated account's
+/// linked-door history. The browser reads the same account-scoped JSON
+/// surface as API clients; dynamic values are inserted with `textContent`
+/// so provider subjects can never become markup.
+pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap) -> Response {
+    let flow = match flow_or_503(&st) {
+        Ok(f) => f,
+        Err(resp) => return resp,
+    };
+    let session = match require_session(flow, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = rate_limit(flow, &session) {
+        return resp;
+    }
+    if flow
+        .audit
+        .record(
+            "account",
+            "allowed",
+            "links_page_served",
+            "",
+            &session.identity_key,
+        )
+        .is_err()
+    {
+        return err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "audit write failed",
+        );
+    }
+
+    let page = r##"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Account sign-in doors — devtoday SSO</title>
+</head>
+<body>
+  <main>
+    <h1>Sign-in doors</h1>
+    <p>Current links and retained sign-in history for this account.</p>
+    <p id="account-status" role="status">Loading sign-in history…</p>
+    <table>
+      <thead><tr><th scope="col">Provider</th><th scope="col">Identity</th><th scope="col">Status</th><th scope="col">Linked at</th><th scope="col">Unlinked at</th></tr></thead>
+      <tbody id="account-links"></tbody>
+    </table>
+  </main>
+  <script>
+    const status = document.querySelector('#account-status');
+    const table = document.querySelector('#account-links');
+    fetch('/account/links', { credentials: 'same-origin' })
+      .then((response) => {
+        if (!response.ok) throw new Error('Sign-in history could not be loaded.');
+        return response.json();
+      })
+      .then((result) => {
+        for (const link of result.links) {
+          const row = document.createElement('tr');
+          for (const value of [link.provider, link.subject, link.status, link.linked_at, link.unlinked_at]) {
+            const cell = document.createElement('td');
+            cell.textContent = value == null ? '—' : String(value);
+            row.append(cell);
+          }
+          table.append(row);
+        }
+        status.textContent = result.links.length ? 'Sign-in history loaded.' : 'No sign-in history yet.';
+      })
+      .catch(() => { status.textContent = 'Sign-in history could not be loaded.'; });
+  </script>
+</body>
+</html>"##;
+    let mut response = Html(page).into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        "no-store".parse().expect("static cache header"),
+    );
+    response
 }
 
 #[derive(Debug, Default, Deserialize)]
