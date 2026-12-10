@@ -1108,7 +1108,7 @@ impl HostedBindingService {
             return Err(CeremonyError::IrohIdBoundElsewhere);
         }
 
-        let mut account = self
+        let account = self
             .accounts
             .get(session_sub)
             .cloned()
@@ -1154,7 +1154,6 @@ impl HostedBindingService {
             let result = registry
                 .register_initial_binding(&account_input, &binding_input)
                 .map_err(|_| CeremonyError::RegistryWrite)?;
-            account.account_id = result.account_id.clone();
             record.account_id = result.account_id;
             record.binding_id = result.binding_id;
         }

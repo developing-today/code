@@ -65,6 +65,14 @@ struct InitialBindingResponse {
     binding_status: String,
 }
 
+#[derive(Deserialize)]
+struct RebindResponse {
+    result: String,
+    binding_id: String,
+    iroh_id: String,
+    status: String,
+}
+
 /// A configured, TLS-verifying client for the hosted Worker registry routes.
 pub struct CentralRegistryClient {
     base_url: reqwest::Url,
@@ -195,6 +203,18 @@ impl CentralRegistryClient {
                 "rebind returned HTTP {}",
                 response.status().as_u16()
             )));
+        }
+        let body: RebindResponse = response
+            .json()
+            .map_err(|_| CentralRegistryError::WriteFailed("invalid response".to_owned()))?;
+        if body.result != "rebound"
+            || body.binding_id != record.binding_id
+            || body.iroh_id != record.new_iroh_id
+            || body.status != "active"
+        {
+            return Err(CentralRegistryError::WriteFailed(
+                "registry returned a conflicting rebind".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -384,7 +404,14 @@ mod tests {
     fn signed_rebind_is_posted_as_the_public_wire_record() {
         // Oracle: the rebind endpoint receives the exact signed record shape
         // and no private key material; its 2xx answer completes publication.
-        let (base, server) = start_server(r#"{"result":"rebound"}"#.to_owned());
+        let response = serde_json::json!({
+            "result": "rebound",
+            "binding_id": "binding-1",
+            "iroh_id": "22".repeat(32),
+            "status": "active"
+        })
+        .to_string();
+        let (base, server) = start_server(response);
         let client = CentralRegistryClient::new(&base, "registry-write-secret")
             .expect("configure loopback registry client");
         let record = RebindRecord {
