@@ -572,6 +572,80 @@ $ id world file-scope 0123456789abcdef0123456789abcdef0123456789abcdef0123456789
 
 Failures: a wrong admin token is refused, exit `1`. An invalid `--write-override` value is a clap error, exit `2`.
 
+## `lock`
+
+Sets, shows, clears or tests a world's admission locks: who may enter, use, speak, build or delegate. A lock narrows a scope a capability already carries; it never widens one.
+
+```
+id world lock <NODE> set --file <LOCKS.toml> --admin-token <TOKEN>
+id world lock <NODE> show --admin-token <TOKEN>
+id world lock <NODE> clear <VERB> --admin-token <TOKEN>
+id world lock <NODE> test <VERB> --subject <ACCOUNT> [--scope <SCOPE>]... --admin-token <TOKEN>
+```
+
+| Flag            | Argument                             | Default                               | Meaning                                                                                                                          |
+| --------------- | ------------------------------------ | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `<NODE>`        | 64 hex characters                    | required                              | The host's node ID.                                                                                                              |
+| `<ACTION>`      | `set\|show\|clear\|test`             | required positional                   | `set` the locks in `--file`, `show` the world's locks as one JSON line each, `clear` one verb's lock, or `test` one verb's lock. |
+| `<VERB>`        | `enter\|use\|speak\|build\|delegate` | required for `clear` and `test`       | The verb whose lock to clear or test.                                                                                            |
+| `--file`        | path                                 | required for `set`                    | A lock document of `[lock.<verb>]` tables. It is checked before anything reaches the host.                                       |
+| `--subject`     | account id                           | required for `test`                   | The account to test the lock against, by its directory id.                                                                       |
+| `--scope`       | scope name (repeatable)              | none                                  | For `test`: a scope the account's capability would carry, for `scope` atoms. With none, a `scope` atom fails.                    |
+| `--admin-token` | token                                | required (env `ID_WORLD_ADMIN_TOKEN`) | The host's admin secret.                                                                                                         |
+| `--world`       | name                                 | the host's default world              | World to change. Environment fallback: `ID_WORLD`.                                                                               |
+
+A lock document, with toy data:
+
+```toml
+[lock.speak]
+not = { tag = "muted" }
+
+[lock.enter]
+any-of = [ { role = "moderator" }, { tag = "vip" } ]
+```
+
+Example:
+
+```
+$ id world lock 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef     set --file locks.toml
+enter: version 1
+speak: version 1
+```
+
+`test` changes nothing. It prints one JSON line: `locked` says whether the verb has a lock, `admitted` whether that lock admits the account, and `deciding` the atom that decided it. It asks the lock alone; a capability still needs the verb's scope before any lock is asked.
+
+```
+$ id world lock 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef     test speak --subject ada
+{"admitted":false,"deciding":{"tag":"muted"},"locked":true,"subject":"ada","verb":"speak"}
+```
+
+Failures: a wrong admin token is refused, exit `1`. A document with an unknown verb or a bad lock fails before connecting, exit `1`. An unknown `--subject` account or `--scope` name is refused by the host, exit `1`. A missing `--file` for `set`, `<VERB>` for `clear` or `test`, or `--subject` for `test` is a clap error, exit `2`.
+
+## `tag`
+
+Puts a world-held tag on an account, or takes it off, for admission locks to test. The `muted` tag needs the mute power; every other tag needs the tag power. The admin token holds both.
+
+```
+id world tag <NODE> <add|remove> <SUBJECT> <TAG> --admin-token <TOKEN>
+```
+
+| Flag            | Argument          | Default                               | Meaning                            |
+| --------------- | ----------------- | ------------------------------------- | ---------------------------------- |
+| `<NODE>`        | 64 hex characters | required                              | The host's node ID.                |
+| `<ACTION>`      | `add\|remove`     | required positional                   | Add the tag or remove it.          |
+| `<SUBJECT>`     | account id        | required positional                   | The account, by its directory id.  |
+| `<TAG>`         | tag name          | required positional                   | The tag, such as `muted` or `vip`. |
+| `--admin-token` | token             | required (env `ID_WORLD_ADMIN_TOKEN`) | The host's admin secret.           |
+
+Example:
+
+```
+$ id world tag 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef     add ada muted
+ada: tagged
+```
+
+Failures: a wrong admin token or an unknown account is refused, exit `1`.
+
 ## `replica`
 
 Follows a pinned writer into a durable replica, opens it under the policy-B admission gate, and serves it.

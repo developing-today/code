@@ -650,6 +650,16 @@ mod tests {
         "tic-tac-toe",
         "connect-four",
         "reversi",
+        "mancala",
+        "go",
+        "yacht",
+        "farkle",
+        "craps",
+        "backgammon",
+        "paddle-ball",
+        "bricks",
+        "light-trails",
+        "trio-drop",
         "asteroids",
         "space-invaders",
         "pacifism",
@@ -695,12 +705,13 @@ mod tests {
     fn starter_expected(app: &str) -> Option<&'static str> {
         match app {
             "chess" | "checkers" => Some("players"),
-            "asteroids" | "space-invaders" | "pacifism" => Some("time.tick"),
+            "asteroids" | "space-invaders" | "pacifism" | "paddle-ball" | "bricks"
+            | "light-trails" | "trio-drop" => Some("time.tick"),
             _ => None,
         }
     }
 
-    // The starter-library fixture acceptance of #18877: the fourteen
+    // The starter-library fixture acceptance of #18877: the twenty-four
     // in-tree starter apps, scanned for real and checked three ways
     // against the one filed platform declaration (gemini, #18876).
     //
@@ -708,13 +719,13 @@ mod tests {
     // *is*: a presentation platform for pure Roc apps, offering only
     // the presentation family (`layout.self`, `embed.slot`,
     // `layout.inspect.page`). So the capability-free apps pass, and
-    // the five apps that reach a subscription capability are blocked
+    // the nine apps that reach a subscription capability are blocked
     // for exactly that one capability — `players` for the two-player
     // games, `time.tick` for the real-time games — and nothing else:
     // no manifest over- or under-declares, and no scan is uncertified.
-    // The companion fixture below runs the same fourteen apps against
+    // The companion fixture below runs the same twenty-four apps against
     // the roc-world declaration, the platform these apps are actually
-    // written for, under which all fourteen pass.
+    // written for, under which all twenty-four pass.
     #[test]
     fn starter_apps_fixture_acceptance() {
         use crate::declaration::ProviderIdentity;
@@ -768,7 +779,7 @@ mod tests {
         }
     }
 
-    // The roc-world half of the #18877 fixture acceptance: the fourteen
+    // The roc-world half of the #18877 fixture acceptance: the twenty-four
     // starter apps are roc-world programs (their `program/main.roc`
     // headers name `examples/roc-world/platform.roc` as their
     // platform, and their manifests list `roc-world` first among
