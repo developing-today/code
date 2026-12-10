@@ -264,8 +264,9 @@ fn policy_from(value: &Value) -> AuthorizationPolicy {
 
 /// The Rust mapping of the projector's forwarded envelope onto
 /// `operations::Command`. The actor is authenticated because the
-/// projector only forwards from the HMAC-verified payload. `args` has
-/// no slot on the Fleet side today (mismatch C1).
+/// projector only forwards from the HMAC-verified payload. `args` is
+/// carried as forwarded; the ledger refuses a non-empty value until
+/// REL-03's digest lands (§3.2 staged step, mismatches C1 and C2).
 fn to_operation(envelope: &Value) -> OpCommand {
     OpCommand {
         idempotency_key: str_of(envelope, "idempotencyKey").to_string(),
@@ -275,17 +276,14 @@ fn to_operation(envelope: &Value) -> OpCommand {
             repo: str_of(envelope, "repo").to_string(),
             number: envelope["issue"].as_u64().expect("issue is a number"),
         },
+        arguments: str_of(envelope, "args").to_string(),
         delivery_id: str_of(envelope, "deliveryId").to_string(),
+        arguments: Default::default(),
     }
 }
 
 fn authorization_code(err: AuthorizationError) -> &'static str {
-    match err {
-        AuthorizationError::Unauthenticated => "unauthenticated",
-        AuthorizationError::NoGrant => "no_grant",
-        AuthorizationError::VerbDenied => "verb_denied",
-        AuthorizationError::ResourceDenied => "resource_denied",
-    }
+    err.code()
 }
 
 /// Render the projector's key template with one forwarded envelope's

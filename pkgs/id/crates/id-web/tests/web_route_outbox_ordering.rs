@@ -123,7 +123,15 @@ fn web_route_delivers_four_outbox_hooks_in_registration_order() {
         }));
     }
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/o-ord"));
-    let _ = admission.admit_route(op("web-oord-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/o-ord"),
+    );
+    let _ = admission
+        .admit_route(op("web-oord-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
     assert_eq!(*log.lock().unwrap(), vec!["o1", "o2", "o3", "o4"]);
 }

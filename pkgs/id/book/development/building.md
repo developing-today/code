@@ -136,7 +136,7 @@ The flake's `checks` set in `pkgs/id/flake.nix` exposes the CI set as individual
 
 Two counts once circulated for this check set and disagreed — disagreement DES-4 in the book's research: `ARCHITECTURE.md` stated 11 CI checks in its build-system section and 27 checks in its testing section, and the justfile's `test-nix` comments also stated 27. All three were wrong. Measured on 2026-11-23 at `06450991e33`, `checks.x86_64-linux` has 50 attributes, from `nix eval '.#checks.x86_64-linux' --apply 'x: builtins.length (builtins.attrNames x)'` in `pkgs/id`; `ARCHITECTURE.md` now records that measurement and its method, and the justfile no longer states a fixed total.
 
-At the repository level, `.github/workflows/id-check.yml` (workflow name `id`) runs the fast checks on pushes to `main` as a parallel matrix, one job per check listed in `.github/scripts/id-pr-checks.txt`, and runs the full `nix flake check` on its schedule and on manual dispatch. The end-to-end browser and NixOS VM checks run in `.github/workflows/id-e2e-nightly.yml`.
+At the repository level, `.github/workflows/id-check.yml` (workflow name `id`) runs nightly and on manual dispatch only; the repository's CI policy has no push or pull-request triggers. Each run checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake and then runs the full `nix flake check`, which covers every check on that list. The end-to-end browser and NixOS VM checks run in `.github/workflows/id-e2e-nightly.yml`.
 
 ### Test counts are dated measurements
 
