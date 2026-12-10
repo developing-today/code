@@ -42,6 +42,7 @@ pub mod mcp_bridge;
 pub mod mcp_gateway;
 pub mod mcp_policy;
 pub mod owner_review;
+pub mod parcel;
 pub mod platform_declaration;
 pub mod portal;
 pub mod preflight;

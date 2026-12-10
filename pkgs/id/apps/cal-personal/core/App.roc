@@ -1,12 +1,15 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocCap
 
 ## cal-personal: a personal calendar with RFC 5545 iCalendar import and export.
 ##
-## Starter Conformance Library slice 2, first app (#21552). Pure and
-## deterministic: the app never reads a clock, and the same commands give the
-## same calendar on every platform.
+## Starter Conformance Library slice 2, first app (#21552). The calendar is
+## deterministic: the same commands give the same calendar on every platform.
+## Only alarms touch the outside world: they ask the host for `time.now` and
+## then for one `schedule.at` fire per event, and a platform without those
+## capabilities still stores and exports them.
 ##
 ## - Events with a start, a duration, a title and an optional recurrence.
 ## - RFC 5545 `.ics` import and export: `VEVENT` with `UID`, `DTSTART`
@@ -14,16 +17,23 @@ import lib.RocJson
 ##   `RRULE` (`FREQ` daily to yearly, `INTERVAL`, `COUNT`, `UNTIL`, weekly
 ##   `BYDAY`) and `EXDATE`. Lines are unfolded on import and folded at 75
 ##   octets on export; text escapes round-trip.
+## - Alarms: `alarm <uid> <minutes>` sets one reminder that many minutes
+##   before each instance, carried as a `VALARM` with a relative `TRIGGER`.
+##   Each alarmed event keeps its next fire within the host's 30 day horizon
+##   scheduled, and a fire schedules the instance after it.
 ## - Recurrence expansion: months without the start's day and February 29 in
 ##   common years are skipped and not counted, as RFC 5545 section 3.3.10
 ##   says, and `DTSTART` is always the first instance.
 ## - Month grid and agenda views.
 ##
-## This slice stores every time in UTC at minute resolution. A floating time
-## is read as UTC. An event whose times name a `TZID` other than UTC, or whose
-## `RRULE` uses a part this slice does not expand, is skipped on import and
-## counted with its reason, never guessed. The pinned tzdb dependency,
-## `schedule.at` alarms and the shared calendar are later slices of #21552.
+## Times are kept to the minute. A floating time is read as UTC. An event
+## whose `DTSTART` names a `TZID` keeps its wall-clock time in that zone and
+## repeats in it, so a 09:00 meeting stays at 09:00 across daylight saving.
+## Zones come from a pinned table of current IANA tzdb rules (`tzdb_version`)
+## with the year each rule set took effect. A zone outside the table, an
+## event before its zone's rules took effect, or an `RRULE` part this slice
+## does not expand is skipped on import and counted with its reason, never
+## guessed. A file's own `VTIMEZONE` is not read: the pinned rules win.
 
 Event : {
     uid : Str,
@@ -37,7 +47,14 @@ Event : {
     until : U64,
     byday : List(U64),
     exdates : List(U64),
+    has_alarm : Bool,
+    lead : U64,
+    tzid : Str,
 }
+
+## One alarm the host holds: schedule `sid`, asked for by request `req`, fires
+## at `at` (Unix ms) for the instance of `uid` that starts at minute `start`.
+Alarm : { sid : Str, req : Str, uid : Str, at : U64, start : U64 }
 
 Occurrence : {
     start : U64,
@@ -57,6 +74,13 @@ Model : {
     exported : Bool,
     steps : U64,
     last_msg : Str,
+    cap : RocCap,
+    has_now : Bool,
+    now_ms : U64,
+    next_sid : U64,
+    scheduled : List(Alarm),
+    fired : U64,
+    refused : U64,
 }
 
 Draft : {
@@ -72,6 +96,12 @@ Draft : {
     rrule : Str,
     exdates : List(U64),
     problem : Str,
+    in_alarm : Bool,
+    has_alarm : Bool,
+    lead : U64,
+    start_zone : Str,
+    end_zone : Str,
+    ex_raw : List({ minute : U64, zone : Str }),
 }
 
 Rule : {
@@ -84,7 +114,9 @@ Rule : {
     byday : List(U64),
 }
 
-Stamp : { ok : Bool, all_day : Bool, minute : U64, problem : Str }
+## `zone` is the canonical zone a date-time names, or `""` for UTC, a
+## floating time or a date.
+Stamp : { ok : Bool, all_day : Bool, minute : U64, problem : Str, zone : Str }
 
 Tally : { model : Model, added : U64, replaced : U64, skipped : U64, reasons : List(Str) }
 
@@ -133,10 +165,29 @@ init = |_seed| {
     exported: Bool.False,
     steps: 0,
     last_msg: "READY cal-personal month=2026-12 events=0",
+    cap: RocCap.empty,
+    has_now: Bool.False,
+    now_ms: 0,
+    next_sid: 1,
+    scheduled: [],
+    fired: 0,
+    refused: 0,
 }
 
+## The outstanding `time.now`, `schedule.at` and `schedule.cancel` requests.
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |model| {
+    requests = RocCap.requests(model.cap)
+    if List.is_empty(requests) {
+        "{}"
+    } else {
+        encode_json_safe(RocJson.Object([
+            { key: "v", value: RocJson.Number("1") },
+            { key: "subscribe", value: RocJson.Array([]) },
+            { key: "requests", value: RocJson.Array(requests) },
+        ]))
+    }
+}
 
 # --- Command dispatch ------------------------------------------------------
 
@@ -144,11 +195,13 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     raw_bytes = Str.to_utf8(raw_ev)
     head = first_word_upper(raw_bytes)
-    if head == "IMPORT" {
+    if byte_at(trim_bytes(raw_bytes), 0) == 123 {
+        handle_host_event(model, raw_ev)
+    } else if head == "IMPORT" {
         body = after_first_word(raw_bytes)
-        done(import_ics(model, body))
+        want_now(done(import_ics(model, body)))
     } else if head == "ICS" {
-        done(handle_ics_line(model, bytes_to_str(ics_payload(raw_bytes))))
+        want_now(done(handle_ics_line(model, bytes_to_str(ics_payload(raw_bytes)))))
     } else {
         cmd = Line.parse_line(bytes_to_str(raw_bytes))
         next = match cmd.command {
@@ -158,6 +211,8 @@ update = |model, _pid, raw_ev| {
             "repeat" => handle_repeat(model, cmd.args)
             "skip" => handle_skip(model, cmd.args)
             "remove" => handle_remove(model, cmd.args)
+            "alarm" => handle_alarm(model, cmd.args)
+            "zone" => handle_zone(model, cmd.args)
             "month" => handle_month(model, cmd.args)
             "next" => show_month(model, model.month + 1)
             "prev" => show_month(model, if model.month > 0 { model.month - 1 } else { 0 })
@@ -178,6 +233,8 @@ update = |model, _pid, raw_ev| {
             next
         } else if cmd.command == "export" {
             { ..next, steps: next.steps + 1 }
+        } else if List.any(["add", "allday", "repeat", "skip", "remove", "alarm", "zone"], |c| c == cmd.command) {
+            want_now(done(next))
         } else {
             done(next)
         }
@@ -185,7 +242,7 @@ update = |model, _pid, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit"
+help_text = "COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit"
 
 ## Count a step and drop the export listing from the next view.
 done : Model -> Model
@@ -241,6 +298,9 @@ add_event = |model, start, duration, all_day, title| {
         until: 0,
         byday: [],
         exdates: [],
+        has_alarm: Bool.False,
+        lead: 0,
+        tzid: "",
     }
     {
         ..model,
@@ -377,6 +437,562 @@ handle_agenda = |model, args| {
 has_event : Model, Str -> Bool
 has_event = |model, uid| uid != "" and List.any(model.events, |e| e.uid == uid)
 
+# --- Alarms ----------------------------------------------------------------
+
+## At most this many events carry an alarm, which keeps the scheduled fires
+## and the cancels in flight under the host's 64 pending schedules.
+max_alarms : U64
+max_alarms = 32
+
+## The longest lead an alarm takes: four weeks, inside the host's 30 day
+## scheduling horizon.
+max_lead : U64
+max_lead = 40320
+
+## How far ahead a fire is scheduled: the host's 30 day horizon.
+horizon_minutes : U64
+horizon_minutes = 30 * minutes_per_day
+
+## The Unix epoch, 1970-01-01T00:00Z, as a calendar minute.
+epoch_minute : U64
+epoch_minute = 719468 * minutes_per_day
+
+## `alarm <uid> <minutes>` reminds that many minutes before every instance;
+## `alarm <uid> off` drops the reminder.
+handle_alarm : Model, List(Str) -> Model
+handle_alarm = |model, args| {
+    uid = arg(args, 0)
+    value = arg(args, 1)
+    lead = parse_u64_or(value, max_lead + 1)
+    if !has_event(model, uid) {
+        { ..model, last_msg: "ERROR: unknown_event ${uid}" }
+    } else if value == "off" {
+        events = List.map(model.events, |e| if e.uid == uid { { ..e, has_alarm: Bool.False, lead: 0 } } else { e })
+        { ..model, events: events, last_msg: "ALARM_OFF ${uid}" }
+    } else if lead > max_lead {
+        { ..model, last_msg: "ERROR: invalid_minutes" }
+    } else if alarm_count(model.events, uid) >= max_alarms {
+        { ..model, last_msg: "ERROR: too_many_alarms" }
+    } else {
+        events = List.map(model.events, |e| if e.uid == uid { { ..e, has_alarm: Bool.True, lead: lead } } else { e })
+        { ..model, events: events, last_msg: "ALARM ${uid} ${U64.to_str(lead)}m before" }
+    }
+}
+
+## Alarmed events other than `uid`.
+alarm_count : List(Event), Str -> U64
+alarm_count = |events, uid| List.len(List.keep_if(events, |e| e.has_alarm and e.uid != uid))
+
+## Ask the host for the time when alarms may need scheduling or cancelling.
+## One `time.now` at a time: its answer reschedules everything.
+want_now : Model -> Model
+want_now = |model| {
+    needed = List.any(model.events, |e| e.has_alarm) or !List.is_empty(model.scheduled)
+    waiting = List.any(RocCap.requests(model.cap), |doc| RocCap.string_field(doc, "cap") == "time.now")
+    if !needed or waiting {
+        model
+    } else {
+        issued = RocCap.issue(model.cap, "time.now")
+        { ..model, cap: RocCap.attach(issued.session, issued.id, RocCap.now_request(issued.id)) }
+    }
+}
+
+## A host event: a capability result or a schedule fire.
+handle_host_event : Model, Str -> Model
+handle_host_event = |model, raw| match RocJson.decode(raw) {
+    Err(_) => model
+    Ok(event) => {
+        cap = json_str_or(event, "cap", "")
+        if cap == "result" {
+            id = json_str_or(event, "id", "")
+            answered = RocCap.answered(model.cap, id)
+            ok = json_bool_or(event, "ok", Bool.False)
+            after = { ..model, cap: RocCap.done(model.cap, id) }
+            if answered == "time.now" {
+                now = match RocJson.get(event, "value") {
+                    Ok(value) => json_u64_or(value, "now", 0)
+                    Err(_) => 0
+                }
+                if ok and now > 0 {
+                    reschedule({ ..after, has_now: Bool.True, now_ms: max_u64(now, model.now_ms) })
+                } else {
+                    after
+                }
+            } else if answered == "schedule.at" {
+                if ok {
+                    after
+                } else {
+                    { ..after, scheduled: List.keep_if(after.scheduled, |a| a.req != id), refused: after.refused + 1 }
+                }
+            } else if answered == "schedule.cancel" {
+                after
+            } else {
+                model
+            }
+        } else if cap == "schedule" and json_str_or(event, "event", "") == "fired" {
+            sid = json_str_or(event, "id", "")
+            match List.find_first(model.scheduled, |a| a.sid == sid) {
+                Err(_) => model
+                Ok(alarm) => {
+                    rest = List.keep_if(model.scheduled, |a| a.sid != sid)
+                    fired = {
+                        ..model,
+                        scheduled: rest,
+                        has_now: Bool.True,
+                        now_ms: max_u64(model.now_ms, alarm.at),
+                        fired: model.fired + 1,
+                        last_msg: alarm_message(model, alarm),
+                    }
+                    done(reschedule(fired))
+                }
+            }
+        } else {
+            model
+        }
+    }
+}
+
+alarm_message : Model, Alarm -> Str
+alarm_message = |model, alarm| {
+    summary = match List.find_first(model.events, |e| e.uid == alarm.uid) {
+        Ok(e) => e.summary
+        Err(_) => ""
+    }
+    when = "${fmt_date(alarm.start / minutes_per_day)} ${fmt_hhmm(alarm.start % minutes_per_day)}"
+    Line.format_line("ALARM ${alarm.uid} ${summary} at ${when}")
+}
+
+## The next fire of one alarmed event after `now_ms`, within the horizon.
+next_fire : Event, U64 -> List({ uid : Str, at : U64, start : U64 })
+next_fire = |e, now_ms| {
+    from = now_ms / 60000 + 1 + epoch_minute + e.lead
+    match List.first(occurrences(e, from, from + horizon_minutes)) {
+        Ok(start) => [{ uid: e.uid, at: (start - e.lead - epoch_minute) * 60000, start: start }]
+        Err(_) => []
+    }
+}
+
+## Bring the host's schedules in line with the next fire of every alarmed
+## event: cancel the ones no longer wanted, ask for the new ones, and leave
+## the ones already right alone.
+reschedule : Model -> Model
+reschedule = |model| {
+    alarmed = List.take_first(List.keep_if(model.events, |e| e.has_alarm), max_alarms)
+    desired = List.fold(alarmed, [], |acc, e| List.concat(acc, next_fire(e, model.now_ms)))
+    same = |a, d| a.uid == d.uid and a.at == d.at
+    keep = List.keep_if(model.scheduled, |a| List.any(desired, |d| same(a, d)))
+    stale = List.keep_if(model.scheduled, |a| !List.any(desired, |d| same(a, d)))
+    fresh = List.keep_if(desired, |d| !List.any(model.scheduled, |a| same(a, d)))
+    cancelled = List.fold(stale, model.cap, |session, a| {
+        issued = RocCap.issue(session, "schedule.cancel")
+        RocCap.attach(issued.session, issued.id, RocCap.schedule_cancel_request(issued.id, a.sid))
+    })
+    List.fold(fresh, { ..model, cap: cancelled, scheduled: keep }, |acc, d| {
+        sid = "alarm-${U64.to_str(acc.next_sid)}"
+        issued = RocCap.issue(acc.cap, "schedule.at")
+        {
+            ..acc,
+            cap: RocCap.attach(issued.session, issued.id, RocCap.schedule_at_request(issued.id, sid, d.at)),
+            next_sid: acc.next_sid + 1,
+            scheduled: List.append(acc.scheduled, { sid: sid, req: issued.id, uid: d.uid, at: d.at, start: d.start }),
+        }
+    })
+}
+
+# --- Time zones ------------------------------------------------------------
+
+## The IANA tzdb release the pinned rules were checked against.
+tzdb_version : Str
+tzdb_version = "2025b"
+
+## `zone <uid> <tzid>` keeps the event's wall-clock time and reads it in that
+## zone from now on; `zone <uid> utc` reads it as UTC again.
+handle_zone : Model, List(Str) -> Model
+handle_zone = |model, args| {
+    uid = arg(args, 0)
+    name = arg(args, 1)
+    zone = if utc_zone(name) { "" } else { canonical_zone(name) }
+    match List.find_first(model.events, |e| e.uid == uid) {
+        Err(_) => { ..model, last_msg: "ERROR: unknown_event ${uid}" }
+        Ok(e) =>
+            if e.all_day {
+                { ..model, last_msg: "ERROR: all_day_has_no_zone" }
+            } else if zone == "" and !utc_zone(name) {
+                { ..model, last_msg: "ERROR: unknown_zone ${Line.format_line(name)}" }
+            } else if zone != "" and civil_from_days(e.start / minutes_per_day).year < zone_since(zone) {
+                { ..model, last_msg: "ERROR: before_zone_rules ${zone}" }
+            } else {
+                events = List.map(model.events, |x| if x.uid == uid { { ..x, tzid: zone } } else { x })
+                shown = if zone == "" { "UTC" } else { zone }
+                { ..model, events: events, last_msg: "ZONE ${uid} ${shown}" }
+            }
+    }
+}
+
+## One zone's current rules: its standard offset (`east` of UTC or west),
+## the daylight saving it adds, and when that starts and ends. A transition
+## is the `week`th (5 = last) `day` (0 = Monday) of `mon`, at `time` minutes
+## of local wall-clock time, which may pass midnight (`1440` is the next
+## day's 00:00). The start is in standard time and the end in daylight time,
+## as in a POSIX TZ string. `since` is the first year these rules held.
+Zone : {
+    name : Str,
+    east : Bool,
+    std : U64,
+    save : U64,
+    smon : U64,
+    sweek : U64,
+    sday : U64,
+    stime : U64,
+    emon : U64,
+    eweek : U64,
+    eday : U64,
+    etime : U64,
+    since : U64,
+}
+
+DstRule : { save : U64, smon : U64, sweek : U64, sday : U64, stime : U64, emon : U64, eweek : U64, eday : U64, etime : U64 }
+
+no_dst : DstRule
+no_dst = { save: 0, smon: 0, sweek: 0, sday: 0, stime: 0, emon: 0, eweek: 0, eday: 0, etime: 0 }
+
+## United States and Canada since 2007: second Sunday of March 02:00 to first
+## Sunday of November 02:00.
+us_dst : DstRule
+us_dst = { save: 60, smon: 3, sweek: 2, sday: 6, stime: 120, emon: 11, eweek: 1, eday: 6, etime: 120 }
+
+## European Union and the UK since 1996: last Sunday of March to last Sunday
+## of October, both at 01:00 UTC, which `std_hours` turns into local time.
+eu_dst : U64 -> DstRule
+eu_dst = |std_hours| {
+    at = 60 + std_hours * 60
+    { save: 60, smon: 3, sweek: 5, sday: 6, stime: at, emon: 10, eweek: 5, eday: 6, etime: at + 60 }
+}
+
+## South-eastern Australia since 2008: first Sunday of October 02:00 to first
+## Sunday of April 03:00.
+au_dst : DstRule
+au_dst = { save: 60, smon: 10, sweek: 1, sday: 6, stime: 120, emon: 4, eweek: 1, eday: 6, etime: 180 }
+
+## New Zealand since 2008: last Sunday of September 02:00 to first Sunday of
+## April 03:00.
+nz_dst : DstRule
+nz_dst = { save: 60, smon: 9, sweek: 5, sday: 6, stime: 120, emon: 4, eweek: 1, eday: 6, etime: 180 }
+
+## Chile since 2023: from the first Saturday of September at 24:00 to the
+## first Saturday of April at 24:00.
+cl_dst : DstRule
+cl_dst = { save: 60, smon: 9, sweek: 1, sday: 5, stime: 1440, emon: 4, eweek: 1, eday: 5, etime: 1440 }
+
+## Israel since 2013: the Friday before the last Sunday of March at 02:00
+## (the fourth Thursday at 26:00) to the last Sunday of October 02:00.
+il_dst : DstRule
+il_dst = { save: 60, smon: 3, sweek: 4, sday: 3, stime: 1560, emon: 10, eweek: 5, eday: 6, etime: 120 }
+
+zone_of : Str, Bool, U64, U64, DstRule -> Zone
+zone_of = |name, east, std, since, rule| {
+    name: name,
+    east: east,
+    std: std,
+    save: rule.save,
+    smon: rule.smon,
+    sweek: rule.sweek,
+    sday: rule.sday,
+    stime: rule.stime,
+    emon: rule.emon,
+    eweek: rule.eweek,
+    eday: rule.eday,
+    etime: rule.etime,
+    since: since,
+}
+
+west : Str, U64, U64, DstRule -> Zone
+west = |name, std, since, rule| zone_of(name, Bool.False, std, since, rule)
+
+east : Str, U64, U64, DstRule -> Zone
+east = |name, std, since, rule| zone_of(name, Bool.True, std, since, rule)
+
+## The pinned zones: each one's current rules and the year they took effect.
+zones : List(Zone)
+zones = [
+    west("America/New_York", 300, 2007, us_dst),
+    west("America/Detroit", 300, 2007, us_dst),
+    west("America/Toronto", 300, 2007, us_dst),
+    west("America/Chicago", 360, 2007, us_dst),
+    west("America/Winnipeg", 360, 2007, us_dst),
+    west("America/Denver", 420, 2007, us_dst),
+    west("America/Edmonton", 420, 2007, us_dst),
+    west("America/Phoenix", 420, 1970, no_dst),
+    west("America/Los_Angeles", 480, 2007, us_dst),
+    west("America/Vancouver", 480, 2007, us_dst),
+    west("America/Anchorage", 540, 2007, us_dst),
+    west("Pacific/Honolulu", 600, 1970, no_dst),
+    west("America/Halifax", 240, 2007, us_dst),
+    west("America/St_Johns", 210, 2012, us_dst),
+    west("America/Puerto_Rico", 240, 1970, no_dst),
+    west("America/Mexico_City", 360, 2023, no_dst),
+    west("America/Bogota", 300, 1994, no_dst),
+    west("America/Lima", 300, 1995, no_dst),
+    west("America/Santiago", 240, 2023, cl_dst),
+    west("America/Sao_Paulo", 180, 2020, no_dst),
+    west("America/Argentina/Buenos_Aires", 180, 2010, no_dst),
+    east("Europe/London", 0, 1996, eu_dst(0)),
+    east("Europe/Dublin", 0, 1996, eu_dst(0)),
+    east("Europe/Lisbon", 0, 1996, eu_dst(0)),
+    east("Atlantic/Reykjavik", 0, 1970, no_dst),
+    east("Europe/Paris", 60, 1996, eu_dst(1)),
+    east("Europe/Berlin", 60, 1996, eu_dst(1)),
+    east("Europe/Madrid", 60, 1996, eu_dst(1)),
+    east("Europe/Rome", 60, 1996, eu_dst(1)),
+    east("Europe/Amsterdam", 60, 1996, eu_dst(1)),
+    east("Europe/Brussels", 60, 1996, eu_dst(1)),
+    east("Europe/Vienna", 60, 1996, eu_dst(1)),
+    east("Europe/Zurich", 60, 1996, eu_dst(1)),
+    east("Europe/Stockholm", 60, 1996, eu_dst(1)),
+    east("Europe/Oslo", 60, 1996, eu_dst(1)),
+    east("Europe/Copenhagen", 60, 1996, eu_dst(1)),
+    east("Europe/Warsaw", 60, 1996, eu_dst(1)),
+    east("Europe/Prague", 60, 1996, eu_dst(1)),
+    east("Europe/Budapest", 60, 1996, eu_dst(1)),
+    east("Europe/Athens", 120, 1996, eu_dst(2)),
+    east("Europe/Helsinki", 120, 1996, eu_dst(2)),
+    east("Europe/Bucharest", 120, 1997, eu_dst(2)),
+    east("Europe/Sofia", 120, 1997, eu_dst(2)),
+    east("Europe/Kyiv", 120, 1996, eu_dst(2)),
+    east("Europe/Istanbul", 180, 2017, no_dst),
+    east("Europe/Moscow", 180, 2015, no_dst),
+    east("Asia/Jerusalem", 120, 2013, il_dst),
+    east("Africa/Lagos", 60, 1970, no_dst),
+    east("Africa/Johannesburg", 120, 1970, no_dst),
+    east("Africa/Nairobi", 180, 1970, no_dst),
+    east("Asia/Dubai", 240, 1970, no_dst),
+    east("Asia/Karachi", 300, 2010, no_dst),
+    east("Asia/Kolkata", 330, 1970, no_dst),
+    east("Asia/Kathmandu", 345, 1987, no_dst),
+    east("Asia/Dhaka", 360, 2010, no_dst),
+    east("Asia/Bangkok", 420, 1970, no_dst),
+    east("Asia/Jakarta", 420, 1970, no_dst),
+    east("Asia/Shanghai", 480, 1992, no_dst),
+    east("Asia/Hong_Kong", 480, 1980, no_dst),
+    east("Asia/Singapore", 480, 1982, no_dst),
+    east("Asia/Taipei", 480, 1980, no_dst),
+    east("Asia/Manila", 480, 1979, no_dst),
+    east("Australia/Perth", 480, 2010, no_dst),
+    east("Asia/Tokyo", 540, 1970, no_dst),
+    east("Asia/Seoul", 540, 1989, no_dst),
+    east("Australia/Darwin", 570, 1970, no_dst),
+    east("Australia/Adelaide", 570, 2008, au_dst),
+    east("Australia/Brisbane", 600, 1993, no_dst),
+    east("Australia/Sydney", 600, 2008, au_dst),
+    east("Australia/Melbourne", 600, 2008, au_dst),
+    east("Australia/Hobart", 600, 2008, au_dst),
+    east("Pacific/Auckland", 720, 2008, nz_dst),
+]
+
+## Windows zone names that calendar clients write as a `TZID`, with the IANA
+## zone each one stands for in CLDR's windowsZones mapping.
+zone_aliases : List({ alias : Str, name : Str })
+zone_aliases = [
+    { alias: "Eastern Standard Time", name: "America/New_York" },
+    { alias: "Central Standard Time", name: "America/Chicago" },
+    { alias: "Mountain Standard Time", name: "America/Denver" },
+    { alias: "US Mountain Standard Time", name: "America/Phoenix" },
+    { alias: "Pacific Standard Time", name: "America/Los_Angeles" },
+    { alias: "Alaskan Standard Time", name: "America/Anchorage" },
+    { alias: "Hawaiian Standard Time", name: "Pacific/Honolulu" },
+    { alias: "Atlantic Standard Time", name: "America/Halifax" },
+    { alias: "Newfoundland Standard Time", name: "America/St_Johns" },
+    { alias: "GMT Standard Time", name: "Europe/London" },
+    { alias: "W. Europe Standard Time", name: "Europe/Berlin" },
+    { alias: "Romance Standard Time", name: "Europe/Paris" },
+    { alias: "Central Europe Standard Time", name: "Europe/Budapest" },
+    { alias: "Central European Standard Time", name: "Europe/Warsaw" },
+    { alias: "GTB Standard Time", name: "Europe/Bucharest" },
+    { alias: "FLE Standard Time", name: "Europe/Kyiv" },
+    { alias: "Russian Standard Time", name: "Europe/Moscow" },
+    { alias: "Israel Standard Time", name: "Asia/Jerusalem" },
+    { alias: "Arabian Standard Time", name: "Asia/Dubai" },
+    { alias: "India Standard Time", name: "Asia/Kolkata" },
+    { alias: "China Standard Time", name: "Asia/Shanghai" },
+    { alias: "Singapore Standard Time", name: "Asia/Singapore" },
+    { alias: "Tokyo Standard Time", name: "Asia/Tokyo" },
+    { alias: "Korea Standard Time", name: "Asia/Seoul" },
+    { alias: "AUS Eastern Standard Time", name: "Australia/Sydney" },
+    { alias: "E. Australia Standard Time", name: "Australia/Brisbane" },
+    { alias: "Cen. Australia Standard Time", name: "Australia/Adelaide" },
+    { alias: "W. Australia Standard Time", name: "Australia/Perth" },
+    { alias: "New Zealand Standard Time", name: "Pacific/Auckland" },
+    { alias: "South Africa Standard Time", name: "Africa/Johannesburg" },
+]
+
+## The pinned zone a `TZID` names, by IANA name or Windows alias, or `""`.
+canonical_zone : Str -> Str
+canonical_zone = |tzid| {
+    match List.find_first(zones, |z| z.name == tzid) {
+        Ok(z) => z.name
+        Err(_) => match List.find_first(zone_aliases, |a| a.alias == tzid) {
+            Ok(a) => a.name
+            Err(_) => ""
+        }
+    }
+}
+
+zone_named = |name| match List.find_first(zones, |z| z.name == name) {
+    Ok(z) => Ok(z)
+    Err(_) => Err(NotFound)
+}
+
+zone_since : Str -> U64
+zone_since = |name| match zone_named(name) {
+    Ok(z) => z.since
+    Err(_) => 0
+}
+
+## The day of the `week`th (5 = last) `wd` (0 = Monday) of a month.
+nth_weekday : U64, U64, U64, U64 -> U64
+nth_weekday = |year, month, week, wd| {
+    first = day_number(year, month, 1)
+    if week >= 5 {
+        last = first + days_in_month(year, month) - 1
+        last - (weekday(last) + 7 - wd) % 7
+    } else {
+        first + (wd + 7 - weekday(first)) % 7 + 7 * (week - 1)
+    }
+}
+
+## The year's daylight saving start (standard wall time) and end (daylight
+## wall time), as calendar minutes.
+dst_bounds : Zone, U64 -> { start : U64, end : U64 }
+dst_bounds = |z, year| {
+    start: nth_weekday(year, z.smon, z.sweek, z.sday) * minutes_per_day + z.stime,
+    end: nth_weekday(year, z.emon, z.eweek, z.eday) * minutes_per_day + z.etime,
+}
+
+## Whether daylight saving is on at standard wall time `std_minute`.
+dst_at_std : Zone, U64 -> Bool
+dst_at_std = |z, std_minute| {
+    if z.save == 0 {
+        Bool.False
+    } else {
+        bounds = dst_bounds(z, civil_from_days(std_minute / minutes_per_day).year)
+        end_std = bounds.end - z.save
+        if bounds.start < bounds.end {
+            std_minute >= bounds.start and std_minute < end_std
+        } else {
+            std_minute < end_std or std_minute >= bounds.start
+        }
+    }
+}
+
+## A wall-clock minute in `name` as UTC. A time the spring change skips is
+## read with the offset before the change, and a time the autumn change
+## repeats is read as its first, daylight instance (RFC 5545 section 3.3.5).
+to_utc : Str, U64 -> U64
+to_utc = |name, local| match zone_named(name) {
+    Err(_) => local
+    Ok(z) => {
+        dst = if z.save == 0 {
+            Bool.False
+        } else {
+            bounds = dst_bounds(z, civil_from_days(local / minutes_per_day).year)
+            if bounds.start < bounds.end {
+                local >= bounds.start + z.save and local < bounds.end
+            } else {
+                local < bounds.end or local >= bounds.start + z.save
+            }
+        }
+        std_minute = if dst { local - z.save } else { local }
+        if z.east { std_minute - z.std } else { std_minute + z.std }
+    }
+}
+
+## A UTC minute as wall-clock time in `name`.
+to_local : Str, U64 -> U64
+to_local = |name, utc| match zone_named(name) {
+    Err(_) => utc
+    Ok(z) => {
+        std_minute = if z.east { utc + z.std } else { utc - z.std }
+        if dst_at_std(z, std_minute) { std_minute + z.save } else { std_minute }
+    }
+}
+
+## `+HHMM` or `-HHMM`.
+fmt_offset : Bool, U64 -> Str
+fmt_offset = |ahead, minutes| {
+    sign = if ahead or minutes == 0 { "+" } else { "-" }
+    "${sign}${pad2(minutes / 60)}${pad2(minutes % 60)}"
+}
+
+## The zone's daylight offset as a direction and a size.
+dst_offset : Zone -> { ahead : Bool, minutes : U64 }
+dst_offset = |z| {
+    if z.east {
+        { ahead: Bool.True, minutes: z.std + z.save }
+    } else if z.std >= z.save {
+        { ahead: Bool.False, minutes: z.std - z.save }
+    } else {
+        { ahead: Bool.True, minutes: z.save - z.std }
+    }
+}
+
+## The `RRULE` for one yearly transition. A transition past midnight moves
+## to the next weekday and names its days of the month, which every pinned
+## zone keeps inside one month.
+transition_rule : U64, U64, U64, U64 -> Str
+transition_rule = |mon, week, wd, time| {
+    if time < minutes_per_day {
+        ordinal = if week >= 5 { "-1" } else { U64.to_str(week) }
+        "RRULE:FREQ=YEARLY;BYMONTH=${U64.to_str(mon)};BYDAY=${ordinal}${code_of(wd)}"
+    } else {
+        shift = time / minutes_per_day
+        first = 7 * (week - 1) + 1 + shift
+        days = List.map(List.map_with_index(List.repeat(0, 7), |_x, i| i), |i| U64.to_str(first + i))
+        "RRULE:FREQ=YEARLY;BYMONTH=${U64.to_str(mon)};BYDAY=${code_of((wd + shift) % 7)};BYMONTHDAY=${Str.join_with(days, ",")}"
+    }
+}
+
+## A `VTIMEZONE` for a pinned zone, written from the same rules the app reads.
+vtimezone_lines : Str -> List(Str)
+vtimezone_lines = |name| match zone_named(name) {
+    Err(_) => []
+    Ok(z) => {
+        std_offset = fmt_offset(z.east, z.std)
+        if z.save == 0 {
+            [
+                "BEGIN:VTIMEZONE",
+                "TZID:${z.name}",
+                "BEGIN:STANDARD",
+                "DTSTART:${fmt_local_stamp(day_number(z.since, 1, 1) * minutes_per_day)}",
+                "TZOFFSETFROM:${std_offset}",
+                "TZOFFSETTO:${std_offset}",
+                "END:STANDARD",
+                "END:VTIMEZONE",
+            ]
+        } else {
+            daylight = dst_offset(z)
+            dst_text = fmt_offset(daylight.ahead, daylight.minutes)
+            bounds = dst_bounds(z, z.since)
+            [
+                "BEGIN:VTIMEZONE",
+                "TZID:${z.name}",
+                "BEGIN:DAYLIGHT",
+                "DTSTART:${fmt_local_stamp(bounds.start)}",
+                "TZOFFSETFROM:${std_offset}",
+                "TZOFFSETTO:${dst_text}",
+                transition_rule(z.smon, z.sweek, z.sday, z.stime),
+                "END:DAYLIGHT",
+                "BEGIN:STANDARD",
+                "DTSTART:${fmt_local_stamp(bounds.end)}",
+                "TZOFFSETFROM:${dst_text}",
+                "TZOFFSETTO:${std_offset}",
+                transition_rule(z.emon, z.eweek, z.eday, z.etime),
+                "END:STANDARD",
+                "END:VTIMEZONE",
+            ]
+        }
+    }
+}
+
 # --- Line-mode import ------------------------------------------------------
 
 ## `ics <line>` collects one content line at a time, so a line-mode shell can
@@ -420,6 +1036,12 @@ empty_draft = {
     rrule: "",
     exdates: [],
     problem: "",
+    in_alarm: Bool.False,
+    has_alarm: Bool.False,
+    lead: 0,
+    start_zone: "",
+    end_zone: "",
+    ex_raw: [],
 }
 
 ## Split on LF and drop a trailing CR from each physical line.
@@ -479,18 +1101,22 @@ collect_drafts = |lines, idx, in_event, depth, draft, acc| {
             if !in_event and component == "VEVENT" {
                 collect_drafts(lines, next_idx, Bool.True, 0, empty_draft, acc)
             } else if in_event {
-                collect_drafts(lines, next_idx, Bool.True, depth + 1, draft, acc)
+                opened = if depth == 0 { { ..draft, in_alarm: component == "VALARM" and !draft.has_alarm } } else { draft }
+                collect_drafts(lines, next_idx, Bool.True, depth + 1, opened, acc)
             } else {
                 collect_drafts(lines, next_idx, Bool.False, 0, draft, acc)
             }
         } else if prop.name == "END" and in_event {
             if depth > 0 {
-                collect_drafts(lines, next_idx, Bool.True, depth - 1, draft, acc)
+                closed = if depth == 1 { { ..draft, in_alarm: Bool.False } } else { draft }
+                collect_drafts(lines, next_idx, Bool.True, depth - 1, closed, acc)
             } else {
                 collect_drafts(lines, next_idx, Bool.False, 0, empty_draft, List.append(acc, draft))
             }
         } else if in_event and depth == 0 {
             collect_drafts(lines, next_idx, Bool.True, 0, apply_property(draft, prop), acc)
+        } else if in_event and depth == 1 and draft.in_alarm {
+            collect_drafts(lines, next_idx, Bool.True, 1, apply_alarm_property(draft, prop), acc)
         } else {
             collect_drafts(lines, next_idx, in_event, depth, draft, acc)
         }
@@ -555,7 +1181,7 @@ apply_property = |draft, prop| {
         "DTSTART" => {
             stamp = parse_stamp(prop)
             if stamp.ok {
-                { ..draft, has_start: Bool.True, all_day: stamp.all_day, start: stamp.minute }
+                { ..draft, has_start: Bool.True, all_day: stamp.all_day, start: stamp.minute, start_zone: stamp.zone }
             } else {
                 note_problem(draft, stamp.problem)
             }
@@ -563,7 +1189,7 @@ apply_property = |draft, prop| {
         "DTEND" => {
             stamp = parse_stamp(prop)
             if stamp.ok {
-                { ..draft, has_end: Bool.True, end: stamp.minute }
+                { ..draft, has_end: Bool.True, end: stamp.minute, end_zone: stamp.zone }
             } else {
                 note_problem(draft, stamp.problem)
             }
@@ -585,7 +1211,7 @@ apply_property = |draft, prop| {
             List.fold(values, draft, |d, value| {
                 stamp = parse_stamp({ name: "EXDATE", params: prop.params, value: bytes_to_str(value) })
                 if stamp.ok {
-                    { ..d, exdates: insert_sorted_unique(d.exdates, stamp.minute) }
+                    { ..d, ex_raw: List.append(d.ex_raw, { minute: stamp.minute, zone: stamp.zone }) }
                 } else {
                     note_problem(d, stamp.problem)
                 }
@@ -595,12 +1221,34 @@ apply_property = |draft, prop| {
     }
 }
 
+## The first `VALARM` whose `TRIGGER` is a duration at or before the start
+## (`-PT15M`, `PT0S`) becomes the event's alarm. A trigger after the start,
+## at an absolute time, relative to the end or longer than four weeks leaves
+## the event without one; the event itself still imports.
+apply_alarm_property : Draft, Property -> Draft
+apply_alarm_property = |draft, prop| {
+    if prop.name != "TRIGGER" or draft.has_alarm {
+        draft
+    } else if upper_str(param_value(prop, "VALUE")) == "DATE-TIME" or upper_str(param_value(prop, "RELATED")) == "END" {
+        draft
+    } else {
+        bytes = Str.to_utf8(prop.value)
+        before = byte_at(bytes, 0) == 45
+        parsed = parse_duration(if before { List.drop_first(bytes, 1) } else { bytes })
+        if parsed.ok and parsed.value <= max_lead and (before or parsed.value == 0) {
+            { ..draft, has_alarm: Bool.True, lead: parsed.value }
+        } else {
+            draft
+        }
+    }
+}
+
 note_problem : Draft, Str -> Draft
 note_problem = |draft, problem| if draft.problem == "" { { ..draft, problem: problem } } else { draft }
 
-## A date (`VALUE=DATE` or eight digits), a floating date-time or a UTC
-## date-time. A `TZID` other than UTC cannot be resolved without the pinned
-## tzdb, so it is refused with its name rather than read as UTC.
+## A date (`VALUE=DATE` or eight digits), a floating date-time, a UTC
+## date-time, or a local date-time in a pinned zone. A `TZID` outside the
+## pinned table is refused with its name rather than read as UTC.
 parse_stamp : Property -> Stamp
 parse_stamp = |prop| {
     tzid = param_value(prop, "TZID")
@@ -608,25 +1256,26 @@ parse_stamp = |prop| {
     len = List.len(bytes)
     date = parse_compact_date(bytes)
     if !date.ok {
-        { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "bad_date" }
+        { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "bad_date", zone: "" }
     } else if len == 8 {
-        { ok: Bool.True, all_day: Bool.True, minute: date.value * minutes_per_day, problem: "" }
+        { ok: Bool.True, all_day: Bool.True, minute: date.value * minutes_per_day, problem: "", zone: "" }
     } else if (len == 15 or len == 16) and byte_at(bytes, 8) == 84 {
         utc = len == 16 and byte_at(bytes, 15) == 90
         hour = digits(bytes, 9, 2)
         minute = digits(bytes, 11, 2)
         second = digits(bytes, 13, 2)
+        zone = if utc or tzid == "" or utc_zone(tzid) { "" } else { canonical_zone(tzid) }
         if len == 16 and !utc {
-            { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "bad_date" }
+            { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "bad_date", zone: "" }
         } else if !hour.ok or !minute.ok or !second.ok or hour.value > 23 or minute.value > 59 or second.value > 60 {
-            { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "bad_time" }
-        } else if !utc and tzid != "" and !utc_zone(tzid) {
-            { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "tzid:${Line.format_line(tzid)}" }
+            { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "bad_time", zone: "" }
+        } else if !utc and tzid != "" and !utc_zone(tzid) and zone == "" {
+            { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "tzid:${Line.format_line(tzid)}", zone: "" }
         } else {
-            { ok: Bool.True, all_day: Bool.False, minute: date.value * minutes_per_day + hour.value * 60 + minute.value, problem: "" }
+            { ok: Bool.True, all_day: Bool.False, minute: date.value * minutes_per_day + hour.value * 60 + minute.value, problem: "", zone: zone }
         }
     } else {
-        { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "bad_date" }
+        { ok: Bool.False, all_day: Bool.False, minute: 0, problem: "bad_date", zone: "" }
     }
 }
 
@@ -708,6 +1357,8 @@ admit_draft = |tally, draft| {
         draft.problem
     } else if !draft.has_start {
         "no_dtstart"
+    } else if draft.start_zone != "" and civil_from_days(draft.start / minutes_per_day).year < zone_since(draft.start_zone) {
+        "tzid_history:${draft.start_zone}"
     } else if !rule.ok {
         rule.problem
     } else if rule.freq != "WEEKLY" and !List.is_empty(rule.byday) {
@@ -723,10 +1374,13 @@ admit_draft = |tally, draft| {
         }
     } else {
         model = tally.model
+        zone = draft.start_zone
+        start_utc = to_utc(zone, draft.start)
+        end_utc = to_utc(draft.end_zone, draft.end)
         duration = if draft.has_duration {
             draft.duration
-        } else if draft.has_end and draft.end > draft.start {
-            draft.end - draft.start
+        } else if draft.has_end and end_utc > start_utc {
+            end_utc - start_utc
         } else if draft.all_day {
             minutes_per_day
         } else {
@@ -736,6 +1390,8 @@ admit_draft = |tally, draft| {
         uid = if draft.uid == "" { fresh.uid } else { draft.uid }
         until = if rule.until == 0 {
             0
+        } else if zone != "" {
+            to_local(zone, rule.until)
         } else if rule.until % minutes_per_day == 0 and draft.all_day {
             rule.until + minutes_per_day - 1
         } else {
@@ -752,7 +1408,12 @@ admit_draft = |tally, draft| {
             count: rule.count,
             until: until,
             byday: rule.byday,
-            exdates: draft.exdates,
+            exdates: List.fold(draft.ex_raw, draft.exdates, |acc, x| {
+                insert_sorted_unique(acc, if x.zone == zone { x.minute } else { to_local(zone, to_utc(x.zone, x.minute)) })
+            }),
+            has_alarm: draft.has_alarm,
+            lead: draft.lead,
+            tzid: zone,
         }
         next_id = if draft.uid == "" { fresh.next + 1 } else { model.next_id }
         if List.any(model.events, |e| e.uid == uid) {
@@ -869,14 +1530,22 @@ unescape_loop = |bytes, idx, acc| {
 export_ics : List(Event) -> Str
 export_ics = |events| {
     header = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//developing-today//id cal-personal//EN", "CALSCALE:GREGORIAN"]
+    used_zones = List.fold(events, [], |acc, e| if e.tzid == "" or List.any(acc, |z| z == e.tzid) { acc } else { List.append(acc, e.tzid) })
+    timezones = List.fold(used_zones, [], |acc, z| List.concat(acc, vtimezone_lines(z)))
     body = List.fold(events, [], |acc, e| List.concat(acc, event_lines(e)))
-    lines = List.concat(List.concat(header, body), ["END:VCALENDAR"])
+    lines = List.concat(List.concat(List.concat(header, timezones), body), ["END:VCALENDAR"])
     Str.join_with(List.map(lines, fold_line), "")
 }
 
 event_lines : Event -> List(Str)
 event_lines = |e| {
-    start_line = if e.all_day { "DTSTART;VALUE=DATE:${fmt_ics_date(e.start / minutes_per_day)}" } else { "DTSTART:${fmt_ics_stamp(e.start)}" }
+    start_line = if e.all_day {
+        "DTSTART;VALUE=DATE:${fmt_ics_date(e.start / minutes_per_day)}"
+    } else if e.tzid != "" {
+        "DTSTART;TZID=${e.tzid}:${fmt_local_stamp(e.start)}"
+    } else {
+        "DTSTART:${fmt_ics_stamp(e.start)}"
+    }
     duration_line = if e.all_day and e.duration % minutes_per_day == 0 {
         "DURATION:P${U64.to_str(e.duration / minutes_per_day)}D"
     } else {
@@ -887,16 +1556,30 @@ event_lines = |e| {
         []
     } else if e.all_day {
         ["EXDATE;VALUE=DATE:${Str.join_with(List.map(e.exdates, |x| fmt_ics_date(x / minutes_per_day)), ",")}"]
+    } else if e.tzid != "" {
+        ["EXDATE;TZID=${e.tzid}:${Str.join_with(List.map(e.exdates, fmt_local_stamp), ",")}"]
     } else {
         ["EXDATE:${Str.join_with(List.map(e.exdates, fmt_ics_stamp), ",")}"]
     }
     List.concat(
         List.concat(
-            ["BEGIN:VEVENT", "UID:${escape_text(e.uid)}", "DTSTAMP:${fmt_ics_stamp(e.start)}", start_line, duration_line],
+            ["BEGIN:VEVENT", "UID:${escape_text(e.uid)}", "DTSTAMP:${fmt_ics_stamp(to_utc(e.tzid, e.start))}", start_line, duration_line],
             List.concat(rule_lines, exdate_lines),
         ),
-        ["SUMMARY:${escape_text(e.summary)}", "END:VEVENT"],
+        List.concat(["SUMMARY:${escape_text(e.summary)}"], List.append(alarm_lines(e), "END:VEVENT")),
     )
+}
+
+## A `DISPLAY` alarm with its lead as a relative `TRIGGER`.
+alarm_lines : Event -> List(Str)
+alarm_lines = |e| {
+    if !e.has_alarm {
+        []
+    } else {
+        trigger = if e.lead == 0 { "TRIGGER:PT0M" } else { "TRIGGER:-PT${U64.to_str(e.lead)}M" }
+        description = if e.summary == "" { "Reminder" } else { escape_text(e.summary) }
+        ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:${description}", trigger, "END:VALARM"]
+    }
 }
 
 rrule_value : Event -> Str
@@ -911,7 +1594,7 @@ rrule_value = |e| {
             if e.count > 0 {
                 ["COUNT=${U64.to_str(e.count)}"]
             } else if e.until > 0 {
-                if e.all_day { ["UNTIL=${fmt_ics_date(e.until / minutes_per_day)}"] } else { ["UNTIL=${fmt_ics_stamp(e.until)}"] }
+                if e.all_day { ["UNTIL=${fmt_ics_date(e.until / minutes_per_day)}"] } else { ["UNTIL=${fmt_ics_stamp(to_utc(e.tzid, e.until))}"] }
             } else {
                 []
             },
@@ -933,6 +1616,9 @@ rule_text = |rule| rrule_value({
     until: rule.until,
     byday: rule.byday,
     exdates: [],
+    has_alarm: Bool.False,
+    lead: 0,
+    tzid: "",
 })
 
 code_of : U64 -> Str
@@ -977,10 +1663,25 @@ char_boundary = |bytes, idx, floor| {
 
 # --- Recurrence expansion --------------------------------------------------
 
-## Instance starts of one event in `[from, to)`, in order. COUNT counts every
-## instance from `DTSTART`, including ones an `EXDATE` later removes.
+## Instance starts of one event in `[from, to)` UTC, in order. A zoned event
+## repeats in its own wall-clock time: its instances are expanded a day wider
+## on each side in local time, then each is moved to UTC and kept if it falls
+## in the window.
 occurrences : Event, U64, U64 -> List(U64)
 occurrences = |e, from, to| {
+    if e.tzid == "" {
+        wall_occurrences(e, from, to)
+    } else {
+        local_from = if from > minutes_per_day { from - minutes_per_day } else { 0 }
+        starts = List.map(wall_occurrences(e, local_from, to + minutes_per_day), |m| to_utc(e.tzid, m))
+        List.keep_if(starts, |m| m >= from and m < to)
+    }
+}
+
+## Instance starts in `[from, to)` of the event's own clock. COUNT counts
+## every instance from `DTSTART`, including ones an `EXDATE` later removes.
+wall_occurrences : Event, U64, U64 -> List(U64)
+wall_occurrences = |e, from, to| {
     k0 = first_period(e, from)
     expand_loop(e, from, to, k0, k0 + 50000, 0, [])
 }
@@ -1175,7 +1876,7 @@ layout = |model, width, height| {
             ]),
             Ui.status_bar_text(
                 "cal-personal",
-                "events=${U64.to_str(List.len(model.events))} month_occurrences=${U64.to_str(List.len(in_month))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
+                "events=${U64.to_str(List.len(model.events))} month_occurrences=${U64.to_str(List.len(in_month))} alarms=${U64.to_str(List.len(model.scheduled))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
             ),
         ]),
     ])
@@ -1259,6 +1960,9 @@ records = |model| {
         { key: "events", value: RocJson.Number(U64.to_str(List.len(model.events))) },
         { key: "month_occurrences", value: RocJson.Number(U64.to_str(List.len(occs))) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+        { key: "alarms_scheduled", value: RocJson.Number(U64.to_str(List.len(model.scheduled))) },
+        { key: "alarms_fired", value: RocJson.Number(U64.to_str(model.fired)) },
+        { key: "alarms_refused", value: RocJson.Number(U64.to_str(model.refused)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "ics", value: RocJson.String(export_ics(model.events)) },
     ]))
@@ -1277,7 +1981,38 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "exported", value: RocJson.Bool(model.exported) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
+    { key: "counter", value: RocJson.Number(U64.to_str(RocCap.counter(model.cap))) },
+    { key: "requests", value: RocJson.Array(RocCap.requests(model.cap)) },
+    { key: "has_now", value: RocJson.Bool(model.has_now) },
+    { key: "now_ms", value: RocJson.Number(U64.to_str(model.now_ms)) },
+    { key: "next_sid", value: RocJson.Number(U64.to_str(model.next_sid)) },
+    { key: "scheduled", value: RocJson.Array(List.map(model.scheduled, alarm_json)) },
+    { key: "fired", value: RocJson.Number(U64.to_str(model.fired)) },
+    { key: "refused", value: RocJson.Number(U64.to_str(model.refused)) },
 ]))
+
+alarm_json : Alarm -> RocJson
+alarm_json = |a| RocJson.Object([
+    { key: "sid", value: RocJson.String(a.sid) },
+    { key: "req", value: RocJson.String(a.req) },
+    { key: "uid", value: RocJson.String(a.uid) },
+    { key: "at", value: RocJson.Number(U64.to_str(a.at)) },
+    { key: "start", value: RocJson.Number(U64.to_str(a.start)) },
+])
+
+## A scheduled alarm from a snapshot, kept only when its ids are ones the
+## app could have made.
+alarm_from_json : RocJson -> List(Alarm)
+alarm_from_json = |doc| {
+    sid = json_str_or(doc, "sid", "")
+    req = json_str_or(doc, "req", "")
+    uid = Line.format_line(json_str_or(doc, "uid", ""))
+    if Str.starts_with(sid, "alarm-") and Str.count_utf8_bytes(sid) <= 26 and Str.starts_with(req, "r") and uid != "" {
+        [{ sid: sid, req: req, uid: uid, at: json_u64_or(doc, "at", 0), start: json_u64_or(doc, "start", 0) }]
+    } else {
+        []
+    }
+}
 
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
@@ -1300,6 +2035,20 @@ restore = |raw| match RocJson.decode(raw) {
             }
             month = json_u64_or(obj, "month", default_month)
             days = json_u64_or(obj, "agenda_days", 7)
+            requests = match RocJson.get(obj, "requests") {
+                Ok(v) => match RocJson.as_array(v) {
+                    Ok(items) => items
+                    Err(_) => []
+                }
+                Err(_) => []
+            }
+            scheduled = match RocJson.get(obj, "scheduled") {
+                Ok(v) => match RocJson.as_array(v) {
+                    Ok(items) => List.take_first(List.fold(items, [], |acc, item| List.concat(acc, alarm_from_json(item))), max_alarms * 2)
+                    Err(_) => []
+                }
+                Err(_) => []
+            }
             {
                 events: imported.events,
                 next_id: max_u64(json_u64_or(obj, "next_id", 1), imported.next_id),
@@ -1310,6 +2059,13 @@ restore = |raw| match RocJson.decode(raw) {
                 exported: json_bool_or(obj, "exported", Bool.False),
                 steps: json_u64_or(obj, "steps", 0),
                 last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY cal-personal")),
+                cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), requests),
+                has_now: json_bool_or(obj, "has_now", Bool.False),
+                now_ms: json_u64_or(obj, "now_ms", 0),
+                next_sid: max_u64(json_u64_or(obj, "next_sid", 1), 1),
+                scheduled: scheduled,
+                fired: json_u64_or(obj, "fired", 0),
+                refused: json_u64_or(obj, "refused", 0),
             }
         }
 }
@@ -1338,6 +2094,12 @@ fmt_ics_stamp : U64 -> Str
 fmt_ics_stamp = |minute| {
     tod = minute % minutes_per_day
     "${fmt_ics_date(minute / minutes_per_day)}T${pad2(tod / 60)}${pad2(tod % 60)}00Z"
+}
+
+fmt_local_stamp : U64 -> Str
+fmt_local_stamp = |minute| {
+    tod = minute % minutes_per_day
+    "${fmt_ics_date(minute / minutes_per_day)}T${pad2(tod / 60)}${pad2(tod % 60)}00"
 }
 
 fmt_hhmm : U64 -> Str
@@ -1550,17 +2312,31 @@ json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
+        Ok(s) => parse_wide_or(s, fallback)
         Err(_) => fallback
     }
     Err(_) => fallback
+}
+
+## Like `parse_u64_or`, for stored numbers such as Unix milliseconds: up to
+## 18 digits, which stays below U64 overflow.
+parse_wide_or : Str, U64 -> U64
+parse_wide_or = |text, fallback| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    if len == 0 or len > 18 {
+        fallback
+    } else {
+        parsed = digits(bytes, 0, len)
+        if parsed.ok { parsed.value } else { fallback }
+    }
 }
 
 # --- Tests -----------------------------------------------------------------
 
 sample_ics : Str
 sample_ics =
-    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VEVENT\r\nUID:standup@example.com\r\nDTSTART:20261201T090000Z\r\nDURATION:PT15M\r\nRRULE:FREQ=WEEKLY;BYDAY=TU,TH;COUNT=6\r\nEXDATE:20261208T090000Z\r\nSUMMARY:Standup\\, team A\r\nBEGIN:VALARM\r\nTRIGGER:-PT5M\r\nACTION:DISPLAY\r\nDESCRIPTION:not the event\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:rent@example.com\r\nDTSTART;VALUE=DATE:20260131\r\nRRULE:FREQ=MONTHLY\r\nSUMMARY:Rent\r\n  due\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:berlin@example.com\r\nDTSTART;TZID=Europe/Berlin:20261210T100000\r\nDTEND;TZID=Europe/Berlin:20261210T110000\r\nSUMMARY:Berlin call\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nBEGIN:VEVENT\r\nUID:standup@example.com\r\nDTSTART:20261201T090000Z\r\nDURATION:PT15M\r\nRRULE:FREQ=WEEKLY;BYDAY=TU,TH;COUNT=6\r\nEXDATE:20261208T090000Z\r\nSUMMARY:Standup\\, team A\r\nBEGIN:VALARM\r\nTRIGGER:-PT5M\r\nACTION:DISPLAY\r\nDESCRIPTION:not the event\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:rent@example.com\r\nDTSTART;VALUE=DATE:20260131\r\nRRULE:FREQ=MONTHLY\r\nSUMMARY:Rent\r\n  due\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:berlin@example.com\r\nDTSTART;TZID=Mars/Olympus_Mons:20261210T100000\r\nDTEND;TZID=Mars/Olympus_Mons:20261210T110000\r\nSUMMARY:Mars call\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 
 imported_sample : Model
 imported_sample = update(init(0), 1, "import ${sample_ics}")
@@ -1579,9 +2355,10 @@ expect days_in_month(2024, 2) == 29 and days_in_month(2100, 2) == 28 and days_in
 expect fmt_date(day_number(2026, 12, 24)) == "2026-12-24" and fmt_date(day_number(2000, 2, 29)) == "2000-02-29"
 expect day_number(1970, 1, 1) == 719468
 
-# Import: a VALARM's properties stay out, a folded line unfolds, a TZID
-# event is skipped with its reason, and escapes are read.
-expect imported_sample.last_msg == "IMPORTED added=2 replaced=0 skipped=1 reasons=tzid:Europe/Berlin"
+# Import: a VALARM's properties stay out, a folded line unfolds, an event
+# in a zone outside the pinned table is skipped with its reason, and
+# escapes are read.
+expect imported_sample.last_msg == "IMPORTED added=2 replaced=0 skipped=1 reasons=tzid:Mars/Olympus_Mons"
 expect List.map(imported_sample.events, |e| e.summary) == ["Standup, team A", "Rent due"]
 
 # Weekly BYDAY with COUNT: the EXDATE removes Dec 8 but still counts.
@@ -1610,7 +2387,7 @@ expect {
 # Importing the same UID again replaces the event rather than adding one.
 expect {
     twice = update(imported_sample, 1, "import ${sample_ics}")
-    twice.last_msg == "IMPORTED added=0 replaced=2 skipped=1 reasons=tzid:Europe/Berlin" and List.len(twice.events) == 2
+    twice.last_msg == "IMPORTED added=0 replaced=2 skipped=1 reasons=tzid:Mars/Olympus_Mons" and List.len(twice.events) == 2
 }
 
 # Commands: a yearly event on February 29 appears only in leap years.
@@ -1693,6 +2470,7 @@ expect {
 expect !parse_duration(Str.to_utf8("PT99999999999999999999M")).ok
 expect !parse_duration(Str.to_utf8("P99999999W99999999D")).ok
 expect parse_u64_or("99999999999999999999", 7) == 7
+expect parse_wide_or("1796774400000", 7) == 1796774400000 and parse_wide_or("9999999999999999999", 7) == 7
 expect !digits(Str.to_utf8("123456789012345678901234"), 0, 24).ok
 
 # A window far past DTSTART is reached without walking every period.
@@ -1733,7 +2511,7 @@ expect {
     and Str.contains(r, "\"month_occurrences\":6")
     and Str.contains(s, "BEGIN:VEVENT")
     and !Line.has_escape(s)
-    and wants(imported_sample) == "{}"
+    and wants(update(init(0), 1, "add 2026-12-24 18:00 90 Dinner")) == "{}"
 }
 
 # Snapshot and restore round-trip; a malformed snapshot restores a fresh calendar.
@@ -1745,4 +2523,216 @@ expect {
     and records(back) == records(m1)
     and view(back) == view(m1)
     and snapshot(restore("not json")) == snapshot(init(0))
+}
+
+# Alarms: a VALARM's relative TRIGGER becomes the event's alarm, and the
+# export carries it back out unchanged.
+expect List.map(imported_sample.events, |e| e.has_alarm) == [Bool.True, Bool.False]
+expect List.map(imported_sample.events, |e| e.lead) == [5, 0]
+expect {
+    m1 = update(init(0), 1, "add 2026-12-10 09:00 30 Dentist")
+    m2 = update(m1, 1, "alarm ev1 15")
+    text = export_ics(m2.events)
+    again = update(init(0), 1, "import ${text}")
+    m2.last_msg == "ALARM ev1 15m before"
+    and Str.contains(text, "SUMMARY:Dentist\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Dentist\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\n")
+    and export_ics(again.events) == text
+    and List.map(again.events, |e| e.lead) == [15]
+}
+
+# Triggers after the start, at a set time or relative to the end are left
+# out, and the event still imports; the first usable VALARM wins.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nDTSTART:20261201T090000Z\nBEGIN:VALARM\nTRIGGER:PT10M\nEND:VALARM\nBEGIN:VALARM\nTRIGGER;RELATED=END:-PT5M\nEND:VALARM\nBEGIN:VALARM\nTRIGGER;VALUE=DATE-TIME:20261201T080000Z\nEND:VALARM\nEND:VEVENT\nBEGIN:VEVENT\nUID:b\nDTSTART:20261201T090000Z\nBEGIN:VALARM\nTRIGGER:-P1D\nEND:VALARM\nBEGIN:VALARM\nTRIGGER:-PT5M\nEND:VALARM\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    m.last_msg == "IMPORTED added=2 replaced=0 skipped=0"
+    and List.map(m.events, |e| e.has_alarm) == [Bool.False, Bool.True]
+    and List.map(m.events, |e| e.lead) == [0, 1440]
+}
+
+# Alarm commands check their event and lead.
+expect {
+    m1 = update(init(0), 1, "add 2026-12-10 09:00 30 Dentist")
+    update(m1, 1, "alarm ev9 15").last_msg == "ERROR: unknown_event ev9"
+    and update(m1, 1, "alarm ev1 soon").last_msg == "ERROR: invalid_minutes"
+    and update(m1, 1, "alarm ev1 40321").last_msg == "ERROR: invalid_minutes"
+    and update(update(m1, 1, "alarm ev1 0"), 1, "alarm ev1 off").last_msg == "ALARM_OFF ev1"
+}
+
+unix_ms : U64, U64, U64, U64 -> U64
+unix_ms = |day, hour, minute, second| ((day * minutes_per_day + hour * 60 + minute - epoch_minute) * 60 + second) * 1000
+
+now_result : Str, U64 -> Str
+now_result = |id, ms| "{\"cap\":\"result\",\"id\":\"${id}\",\"ok\":true,\"value\":{\"now\":${U64.to_str(ms)}}}"
+
+# Scheduling: an alarm asks for the time, the time schedules the next fire,
+# a fire shows the alarm and schedules the next instance.
+expect {
+    m1 = update(update(init(0), 1, "add 2026-12-10 09:00 30 Standup"), 1, "repeat ev1 daily count 3")
+    m2 = update(m1, 1, "alarm ev1 15")
+    asked = wants(m2)
+    m3 = update(m2, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 12, 0, 30)))
+    first = unix_ms(day_number(2026, 12, 10), 8, 45, 0)
+    second = unix_ms(day_number(2026, 12, 10) + 1, 8, 45, 0)
+    m4 = update(m3, 0, "{\"cap\":\"result\",\"id\":\"r1\",\"ok\":true,\"value\":{\"id\":\"alarm-1\",\"fires_at\":${U64.to_str(first)}}}")
+    m5 = update(m4, 0, "{\"cap\":\"schedule\",\"event\":\"fired\",\"id\":\"alarm-1\"}")
+    asked == "{\"v\":1,\"subscribe\":[],\"requests\":[{\"id\":\"r0\",\"cap\":\"time.now\"}]}"
+    and wants(m3) == "{\"v\":1,\"subscribe\":[],\"requests\":[{\"id\":\"r1\",\"cap\":\"schedule.at\",\"args\":{\"id\":\"alarm-1\",\"at\":${U64.to_str(first)}}}]}"
+    and wants(m4) == "{}"
+    and m5.last_msg == "ALARM ev1 Standup at 2026-12-10 09:00"
+    and m5.fired == 1
+    and List.map(m5.scheduled, |a| a.at) == [second]
+    and List.map(m5.scheduled, |a| a.sid) == ["alarm-2"]
+}
+
+# A fire already past is not scheduled again, and the last instance leaves
+# nothing to schedule.
+expect {
+    m1 = update(update(init(0), 1, "add 2026-12-10 09:00 30 Once"), 1, "alarm ev1 15")
+    m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 10), 8, 50, 0)))
+    m2.has_now and List.is_empty(m2.scheduled) and wants(m2) == "{}"
+}
+
+# Turning an alarm off asks for the time again and then cancels its fire; a
+# refused schedule.at is dropped and counted.
+expect {
+    m1 = update(update(init(0), 1, "add 2026-12-10 09:00 30 Dentist"), 1, "alarm ev1 15")
+    m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 0, 0, 0)))
+    m3 = update(m2, 1, "alarm ev1 off")
+    m4 = update(m3, 0, now_result("r2", unix_ms(day_number(2026, 12, 9), 0, 1, 0)))
+    refused = update(m2, 0, "{\"cap\":\"result\",\"id\":\"r1\",\"ok\":false,\"error\":\"bad_args\"}")
+    Str.contains(wants(m3), "\"cap\":\"time.now\"")
+    and Str.contains(wants(m4), "{\"id\":\"r3\",\"cap\":\"schedule.cancel\",\"args\":{\"id\":\"alarm-1\"}}")
+    and List.is_empty(m4.scheduled)
+    and List.is_empty(refused.scheduled)
+    and refused.refused == 1
+}
+
+# A fire for a schedule the app does not hold, or a stray result, is ignored.
+expect {
+    m1 = update(update(init(0), 1, "add 2026-12-10 09:00 30 Dentist"), 1, "alarm ev1 15")
+    snapshot(update(m1, 0, "{\"cap\":\"schedule\",\"event\":\"fired\",\"id\":\"alarm-9\"}")) == snapshot(m1)
+    and snapshot(update(m1, 0, now_result("r7", 5))) == snapshot(m1)
+    and snapshot(update(m1, 0, "{not json")) == snapshot(m1)
+}
+
+# Snapshot and restore keep the pending requests and the scheduled alarms.
+expect {
+    m1 = update(update(init(0), 1, "add 2026-12-10 09:00 30 Dentist"), 1, "alarm ev1 15")
+    m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 0, 0, 0)))
+    back = restore(snapshot(m2))
+    snapshot(back) == snapshot(m2)
+    and wants(back) == wants(m2)
+    and List.map(back.scheduled, |a| a.sid) == ["alarm-1"]
+}
+
+# Time zones: transitions land on the right days for each rule family.
+expect fmt_date(nth_weekday(2026, 3, 2, 6)) == "2026-03-08" and fmt_date(nth_weekday(2026, 11, 1, 6)) == "2026-11-01"
+expect fmt_date(nth_weekday(2026, 3, 5, 6)) == "2026-03-29" and fmt_date(nth_weekday(2026, 10, 5, 6)) == "2026-10-25"
+expect fmt_date(nth_weekday(2026, 9, 1, 5)) == "2026-09-05"
+
+local_at : U64, U64, U64, U64, U64 -> U64
+local_at = |y, mo, d, h, mi| day_number(y, mo, d) * minutes_per_day + h * 60 + mi
+
+utc_text : Str, U64 -> Str
+utc_text = |zone, minute| {
+    u = to_utc(zone, minute)
+    "${fmt_date(u / minutes_per_day)} ${fmt_hhmm(u % minutes_per_day)}"
+}
+
+# Wall clock to UTC across standard and daylight time, west and east, north
+# and south, and a half-hour zone.
+expect utc_text("America/New_York", local_at(2026, 1, 15, 9, 0)) == "2026-01-15 14:00"
+expect utc_text("America/New_York", local_at(2026, 7, 15, 9, 0)) == "2026-07-15 13:00"
+expect utc_text("Europe/Berlin", local_at(2026, 12, 10, 10, 0)) == "2026-12-10 09:00"
+expect utc_text("Europe/Berlin", local_at(2026, 6, 10, 10, 0)) == "2026-06-10 08:00"
+expect utc_text("Australia/Sydney", local_at(2026, 1, 15, 9, 0)) == "2026-01-14 22:00"
+expect utc_text("Australia/Sydney", local_at(2026, 7, 15, 9, 0)) == "2026-07-14 23:00"
+expect utc_text("Asia/Kolkata", local_at(2026, 7, 15, 9, 0)) == "2026-07-15 03:30"
+expect utc_text("America/St_Johns", local_at(2026, 7, 15, 9, 0)) == "2026-07-15 11:30"
+expect utc_text("America/Santiago", local_at(2026, 12, 15, 9, 0)) == "2026-12-15 12:00"
+expect utc_text("America/Santiago", local_at(2026, 7, 15, 9, 0)) == "2026-07-15 13:00"
+
+# The skipped hour reads with the offset before the change, and the repeated
+# hour reads as its first, daylight instance.
+expect utc_text("America/New_York", local_at(2026, 3, 8, 2, 30)) == "2026-03-08 07:30"
+expect utc_text("America/New_York", local_at(2026, 3, 8, 3, 0)) == "2026-03-08 07:00"
+expect utc_text("America/New_York", local_at(2026, 11, 1, 1, 30)) == "2026-11-01 05:30"
+expect utc_text("America/New_York", local_at(2026, 11, 1, 2, 0)) == "2026-11-01 07:00"
+expect utc_text("Europe/London", local_at(2026, 3, 29, 1, 30)) == "2026-03-29 01:30"
+expect utc_text("Europe/London", local_at(2026, 10, 25, 1, 30)) == "2026-10-25 00:30"
+
+# UTC back to wall clock is the inverse outside the skipped hour.
+expect {
+    zones_checked = ["America/New_York", "Europe/Berlin", "Australia/Sydney", "Pacific/Auckland", "America/Santiago", "Asia/Jerusalem", "Asia/Kathmandu"]
+    minutes = List.map(List.map_with_index(List.repeat(0, 120), |_x, i| i), |i| local_at(2026, 1, 1, 9, 17) + i * 4391)
+    List.all(zones_checked, |z| List.all(minutes, |m| to_local(z, to_utc(z, m)) == m or to_utc(z, m) == to_utc(z, m + 60)))
+}
+
+# Import: a zoned weekly meeting keeps 10:00 Berlin time across the change
+# out of summer time, a Windows zone name maps to its IANA zone, and a zone
+# outside the table or an event before its zone's rules is refused by name.
+expect {
+    ics = "BEGIN:VCALENDAR\nBEGIN:VTIMEZONE\nTZID:Europe/Berlin\nEND:VTIMEZONE\nBEGIN:VEVENT\nUID:weekly\nDTSTART;TZID=Europe/Berlin:20261015T100000\nDTEND;TZID=Europe/Berlin:20261015T110000\nRRULE:FREQ=WEEKLY;UNTIL=20261105T090000Z\nEXDATE;TZID=Europe/Berlin:20261022T100000\nSUMMARY:Sync\nEND:VEVENT\nBEGIN:VEVENT\nUID:win\nDTSTART;TZID=Eastern Standard Time:20261210T090000\nDURATION:PT30M\nSUMMARY:Call\nEND:VEVENT\nBEGIN:VEVENT\nUID:old\nDTSTART;TZID=America/Sao_Paulo:20150101T090000\nSUMMARY:Old\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    starts = List.map(occurrences(List.first(m.events) ?? init_event, local_at(2026, 10, 1, 0, 0), local_at(2026, 12, 1, 0, 0)), |u| "${fmt_date(u / minutes_per_day)} ${fmt_hhmm(u % minutes_per_day)}")
+    m.last_msg == "IMPORTED added=2 replaced=0 skipped=1 reasons=tzid_history:America/Sao_Paulo"
+    and List.map(m.events, |e| e.tzid) == ["Europe/Berlin", "America/New_York"]
+    and List.map(m.events, |e| e.duration) == [60, 30]
+    and starts == ["2026-10-15 08:00", "2026-10-29 09:00", "2026-11-05 09:00"]
+}
+
+init_event : Event
+init_event = {
+    uid: "",
+    summary: "",
+    all_day: Bool.False,
+    start: 0,
+    duration: 0,
+    freq: "",
+    interval: 1,
+    count: 0,
+    until: 0,
+    byday: [],
+    exdates: [],
+    has_alarm: Bool.False,
+    lead: 0,
+    tzid: "",
+}
+
+# Export: a zoned event writes its TZID, a VTIMEZONE built from the pinned
+# rules, its EXDATE in local time and UNTIL in UTC, and imports back the same.
+expect {
+    m1 = update(init(0), 1, "add 2026-10-15 10:00 60 Sync")
+    m2 = update(update(m1, 1, "repeat ev1 weekly until 2026-11-05"), 1, "zone ev1 Europe/Berlin")
+    m3 = update(m2, 1, "skip ev1 2026-10-22")
+    text = export_ics(m3.events)
+    again = update(init(0), 1, "import ${text}")
+    m2.last_msg == "ZONE ev1 Europe/Berlin"
+    and Str.contains(text, "BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:DAYLIGHT\r\nDTSTART:19960331T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:19961027T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n")
+    and Str.contains(text, "DTSTART;TZID=Europe/Berlin:20261015T100000\r\n")
+    and Str.contains(text, "RRULE:FREQ=WEEKLY;UNTIL=20261105T225900Z\r\nEXDATE;TZID=Europe/Berlin:20261022T100000\r\n")
+    and export_ics(again.events) == text
+}
+
+# A transition past midnight writes its days of the month, and a zone
+# without daylight saving writes one STANDARD block.
+expect transition_rule(9, 1, 5, 1440) == "RRULE:FREQ=YEARLY;BYMONTH=9;BYDAY=SU;BYMONTHDAY=2,3,4,5,6,7,8"
+expect transition_rule(3, 4, 3, 1560) == "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=FR;BYMONTHDAY=23,24,25,26,27,28,29"
+expect vtimezone_lines("Asia/Tokyo") == ["BEGIN:VTIMEZONE", "TZID:Asia/Tokyo", "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:+0900", "TZOFFSETTO:+0900", "END:STANDARD", "END:VTIMEZONE"]
+expect (List.get(vtimezone_lines("America/St_Johns"), 4) ?? "") == "TZOFFSETFROM:-0330"
+
+# The zone command checks its event and zone, and an alarm on a zoned event
+# fires at the zone's wall-clock lead.
+expect {
+    m1 = update(init(0), 1, "add 2026-12-10 09:00 30 Call")
+    update(m1, 1, "zone ev1 Mars/Base").last_msg == "ERROR: unknown_zone Mars/Base"
+    and update(m1, 1, "zone ev9 UTC").last_msg == "ERROR: unknown_event ev9"
+    and update(update(init(0), 1, "allday 2026-12-10 1 Off"), 1, "zone ev1 Asia/Tokyo").last_msg == "ERROR: all_day_has_no_zone"
+    and update(update(m1, 1, "zone ev1 Asia/Tokyo"), 1, "zone ev1 utc").last_msg == "ZONE ev1 UTC"
+}
+expect {
+    m1 = update(update(update(init(0), 1, "add 2026-12-10 09:00 30 Call"), 1, "zone ev1 America/New_York"), 1, "alarm ev1 10")
+    m2 = update(m1, 0, now_result("r0", unix_ms(day_number(2026, 12, 9), 0, 0, 0)))
+    List.map(m2.scheduled, |a| a.at) == [unix_ms(day_number(2026, 12, 10), 13, 50, 0)]
 }
