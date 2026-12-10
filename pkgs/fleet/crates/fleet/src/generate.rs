@@ -1844,6 +1844,26 @@ mod tests {
     }
 
     #[test]
+    fn unicode_scalar_alphabet_counts_one_grapheme_per_position() {
+        // Oracle: each alphabet entry is one Unicode grapheme (one
+        // CJK scalar or one emoji scalar), so length counts output
+        // units rather than UTF-8 bytes.
+        let policy = PasswordPolicy {
+            length: 7,
+            alphabet: Some(vec!['猫', '🦊']),
+            required: vec![],
+            excluded: vec![],
+            locator: None,
+        };
+        let artifact = generate_password(&policy, &mut CountingEntropy::new(0x40))
+            .expect("a valid single-grapheme Unicode alphabet is supported");
+        let output = password_string(&artifact);
+        assert_eq!(output.chars().count(), 7, "{output:?}");
+        assert!(output.chars().all(|c| matches!(c, '猫' | '🦊')));
+        assert!(output.len() > 7, "the sample covers multibyte UTF-8");
+    }
+
+    #[test]
     fn password_invariants_hold_across_policies() {
         // Oracle: the policy itself — length, alphabet membership,
         // every required class present, no excluded character.
