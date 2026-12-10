@@ -57,8 +57,8 @@ active snapshot by table shape and row count.
 This verifies that one dated cold archive can be restored and that all
 24 mirrored tables have the same row counts as the active frozen
 `fleet-mirror` database. It does not compare row values or schema
-definitions, establish parity with the removed Supabase source, prove
-the backup-of-record routing decision at cutover, or prove future
-retention. The remaining #6581 retention acceptance criterion stays
-open; the first scheduled `ci_events` prune verification remains after
-the 2026-12-11 04:17 UTC run.
+definitions. It does not establish parity with the removed Supabase
+source, prove the backup-of-record routing decision at cutover, or
+prove future retention. The remaining #6581 retention acceptance
+criterion stays open; the first scheduled `ci_events` prune
+verification remains after the 2026-12-11 04:17 UTC run.
