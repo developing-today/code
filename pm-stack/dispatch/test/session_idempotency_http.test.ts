@@ -47,7 +47,7 @@ function request(key: string, prompt: string) {
       "content-type": "application/json",
       "idempotency-key": key,
     },
-    body: JSON.stringify({ repo: "developing-today/code", prompt, issue: true, wait: true }),
+    body: JSON.stringify({ repo: "developing-today/code", title: "retry test", prompt, issue: true, wait: true }),
   });
 }
 
