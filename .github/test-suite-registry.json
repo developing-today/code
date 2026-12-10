@@ -3421,6 +3421,7 @@
         "pkgs/id/crates/id-core/tests/delegation_model.rs",
         "pkgs/id/crates/id-core/tests/graph_non_interference.rs",
         "pkgs/id/crates/id-core/tests/graph_query_reference.rs",
+        "pkgs/id/crates/id-core/tests/graph_subscription_live_deltas.rs",
         "pkgs/id/crates/id-core/tests/graph_term_codec.rs",
         "pkgs/id/crates/id-core/tests/hash_profile.rs",
         "pkgs/id/crates/id-core/tests/id_uri_format.rs",
