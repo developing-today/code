@@ -212,6 +212,14 @@ mod tests {
         fn exists(&self, _name: &str) -> bool {
             true
         }
+
+        fn list(&self) -> Vec<String> {
+            vec!["arena".to_owned()]
+        }
+
+        fn durable(&self) -> bool {
+            false
+        }
     }
 
     /// Oracle: opening a hosted world's configured replica source must
