@@ -190,16 +190,6 @@ pub(super) fn decode_chunked_body(mut rest: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The response handling both direct legs share: status line,
-/// transfer framing, JSON body. A 401 or >=400 is an Err carrying
-/// the broker's message, never a die: `broker_roundtrip` must be
-/// able to fall through to the hosted door (#17074) when a native
-/// leg answers with an error — the laptop-down shape, where the
-/// local route answers but the broker behind it does not. Callers
-/// without a configured door still surface the same message at
-/// exit 3 via `call_result`. A malformed successful JSON body is
-/// never converted to `Value::Null`: callers must not mistake it
-/// for an empty result.
 /// #21579: HTTP statuses that mean the edge/tunnel, not the broker,
 /// answered — a read may be retried; the status stays in the text.
 fn is_transient_status(status: u64) -> bool {
@@ -240,6 +230,16 @@ fn is_transient_transport_error(e: &str) -> bool {
 /// the full statement-timeout policy.
 const TRANSIENT_MAX_ATTEMPTS: u32 = 3;
 
+/// The response handling both direct legs share: status line,
+/// transfer framing, JSON body. A 401 or >=400 is an Err carrying
+/// the broker's message, never a die: `broker_roundtrip` must be
+/// able to fall through to the hosted door (#17074) when a native
+/// leg answers with an error — the laptop-down shape, where the
+/// local route answers but the broker behind it does not. Callers
+/// without a configured door still surface the same message at
+/// exit 3 via `call_result`. A malformed successful JSON body is
+/// never converted to `Value::Null`: callers must not mistake it
+/// for an empty result.
 pub(super) fn finish_direct_response(raw: &[u8]) -> Result<Value, String> {
     let split = raw
         .windows(4)
