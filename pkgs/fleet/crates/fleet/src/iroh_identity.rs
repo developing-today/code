@@ -1,7 +1,8 @@
 //! Native iroh identity adapter for Fleet's credentials domain.
 //!
-//! This first slice is an in-memory API only. It does not write a
-//! production identity, convert to X.509 or SSH, or mutate an endpoint.
+//! This library slice writes only to explicit, separate secret/public paths
+//! with restrictive permissions. It does not create a production identity,
+//! convert to X.509 or SSH, or mutate an endpoint.
 
 use std::fmt;
 use std::io::{self, Write};
