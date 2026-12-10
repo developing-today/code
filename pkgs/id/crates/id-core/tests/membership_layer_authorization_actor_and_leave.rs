@@ -52,7 +52,10 @@ fn non_manager_can_leave_and_verified_actor_can_add_member() {
             },
         },
     };
-    assert_eq!(layer.receive(leave).unwrap(), vec![(id(2), Outcome::Applied)]);
+    assert_eq!(
+        layer.receive(leave).unwrap(),
+        vec![(id(2), Outcome::Applied)]
+    );
     assert!(layer.is_effective(&id(2)));
     assert!(!layer.is_member_at([2; 32], g, &[id(2)]).unwrap());
 

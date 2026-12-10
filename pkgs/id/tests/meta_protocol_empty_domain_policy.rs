@@ -10,7 +10,13 @@
 //! contradicts the documented production contract and the main-branch
 //! test `default_policy_admits_any_domain_within_the_default_budget`.)
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -84,8 +90,12 @@ impl Reauthorizer for AllowReauth {
 
 struct ProbePrepare(HookId, Arc<AtomicUsize>);
 impl PrepareHook for ProbePrepare {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/probe" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/probe"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -108,17 +118,29 @@ fn empty_domain_policy_admits_meta_request_through_hooks() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(ProbePrepare(HookId::new("p1").unwrap(), prep.clone())));
+    pipeline.register_prepare(Arc::new(ProbePrepare(
+        HookId::new("p1").unwrap(),
+        prep.clone(),
+    )));
     let admission = MetaProtocolAdmission::new(pipeline);
 
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let commits = AtomicUsize::new(0);
     let outcome = admission
-        .admit_request(OperationId::new("mp-empty-pol-1").unwrap(), &env, &ctx(), |_| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
+        .admit_request(
+            OperationId::new("mp-empty-pol-1").unwrap(),
+            &env,
+            &ctx(),
+            |_| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
         .unwrap();
     assert!(matches!(
         outcome,

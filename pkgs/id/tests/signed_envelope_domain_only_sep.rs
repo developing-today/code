@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -41,7 +47,13 @@ fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
 fn distinct_domain_values_produce_distinct_envelope_ids() {
     let k = key(11);
     let payload = b"same-payload".to_vec();
-    let e1 = signed_env("id.domain.alpha.v1", "alice", &k, "tenant-a", payload.clone());
+    let e1 = signed_env(
+        "id.domain.alpha.v1",
+        "alice",
+        &k,
+        "tenant-a",
+        payload.clone(),
+    );
     let e2 = signed_env("id.domain.beta.v1", "alice", &k, "tenant-a", payload);
     assert_ne!(e1.id(RAW).unwrap(), e2.id(RAW).unwrap());
 }
