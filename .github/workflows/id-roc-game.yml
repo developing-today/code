@@ -225,6 +225,9 @@ jobs:
       - name: Trio Drop tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/trio-drop/program/main.roc
 
+      - name: Codenames tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/codenames/program/main.roc
+
       - name: Build checkers to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/program/build.sh
 
