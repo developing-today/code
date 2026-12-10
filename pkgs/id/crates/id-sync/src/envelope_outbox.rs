@@ -146,6 +146,8 @@ impl Outbox {
             finished_order: VecDeque::new(),
             boundary_gate: None,
         };
+        recover_compaction(&outbox.path)
+            .context("recovering an interrupted envelope outbox compaction")?;
         let bytes = match fs::read(&outbox.path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(outbox),
@@ -511,9 +513,7 @@ impl Outbox {
 
     /// Rewrites the journal as a snapshot of the retained entries.
     fn compact_journal(&self) -> Result<()> {
-        let mut temporary_path = self.path.as_os_str().to_owned();
-        temporary_path.push(".compact.tmp");
-        let temporary_path = PathBuf::from(temporary_path);
+        let temporary_path = compaction_path(&self.path);
         let permissions = fs::metadata(&self.path)?.permissions();
         let mut file = OpenOptions::new()
             .create(true)
@@ -531,16 +531,7 @@ impl Outbox {
         drop(file);
         replace_journal(&temporary_path, &self.path)
             .context("replacing the envelope outbox with its compacted journal")?;
-
-        #[cfg(unix)]
-        {
-            let parent = self
-                .path
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            File::open(parent)?.sync_all()?;
-        }
+        sync_parent(&self.path)?;
         Ok(())
     }
 
@@ -651,6 +642,53 @@ fn push_attempt_increments(records: &mut Vec<Record>, id: &str, below: u32) {
     }
 }
 
+/// The sibling file a compaction writes before it replaces the journal.
+fn compaction_path(journal: &Path) -> PathBuf {
+    let mut path = journal.as_os_str().to_owned();
+    path.push(".compact.tmp");
+    PathBuf::from(path)
+}
+
+/// Makes a rename or removal in the journal's directory durable.
+fn sync_parent(journal: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let parent = journal
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        File::open(parent)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _ = journal;
+    Ok(())
+}
+
+/// Settles a compaction that a crash interrupted, before the journal is read.
+///
+/// Compaction writes the whole snapshot to the `.compact.tmp` sibling and
+/// syncs it before it touches the journal, so the two leftovers mean:
+///
+/// - Journal missing, `.compact.tmp` present: the crash fell between the
+///   Windows remove and rename (#21434). The snapshot is complete, so it is
+///   renamed into place instead of opening an empty outbox.
+/// - Both present: the crash came before the journal was replaced, and the
+///   snapshot may be partly written. The journal is still complete and is
+///   the one that counts; the leftover snapshot is removed, and the next
+///   replay compacts again if it still needs to.
+fn recover_compaction(journal: &Path) -> io::Result<()> {
+    let temporary = compaction_path(journal);
+    if !temporary.exists() {
+        return Ok(());
+    }
+    if journal.exists() {
+        fs::remove_file(&temporary)?;
+    } else {
+        fs::rename(&temporary, journal)?;
+    }
+    sync_parent(journal)
+}
+
 /// Replaces the journal at `destination` with the compacted file at
 /// `temporary`, as atomically as the platform allows.
 #[cfg(not(windows))]
@@ -668,9 +706,8 @@ fn replace_journal(temporary: &Path, destination: &Path) -> io::Result<()> {
     // would fail every compaction there (Copilot review on PR #4710).
     // Remove-then-rename is the fallback: it is NOT atomic — a crash
     // between the two calls leaves the journal missing and only the
-    // `.compact.tmp` file behind — but compaction only runs after a full
-    // successful replay, and the alternative on Windows is that
-    // compaction (and with it `Outbox::open`) never succeeds at all.
+    // `.compact.tmp` file behind. `recover_compaction` renames that
+    // complete snapshot into place on the next `Outbox::open` (#21434).
     if destination.exists() {
         fs::remove_file(destination)?;
     }
@@ -1190,6 +1227,61 @@ mod tests {
         outbox.enqueue(&target(), envelope("pending")).unwrap();
         assert_eq!(outbox.entries().count(), MAX_FINISHED_ENTRIES + 1);
         assert_eq!(outbox.due(NOW), vec!["pending".to_owned()]);
+    }
+
+    /// Builds a journal whose replay compacts, and returns it with the
+    /// entries that survive compaction.
+    fn compactable_journal(dir: &tempfile::TempDir) -> (PathBuf, BTreeMap<String, Entry>) {
+        let journal = path(dir);
+        let mut outbox = Outbox::open(&journal).unwrap();
+        for index in 0..MAX_FINISHED_ENTRIES + 3 {
+            let id = format!("e{index:03}");
+            outbox.enqueue(&target(), envelope(&id)).unwrap();
+            outbox.record(&id, NOW, Outcome::Delivered).unwrap();
+        }
+        outbox.enqueue(&target(), envelope("pending")).unwrap();
+        let expected = outbox.entries.clone();
+        drop(outbox);
+        (journal, expected)
+    }
+
+    #[test]
+    fn open_recovers_a_compacted_journal_left_by_a_crash_mid_replace() {
+        let dir = tempfile::tempdir().unwrap();
+        let (journal, expected) = compactable_journal(&dir);
+        // Replay compacts the journal; keep that complete snapshot.
+        drop(Outbox::open(&journal).unwrap());
+        let snapshot = fs::read(&journal).unwrap();
+
+        // The Windows crash window: the journal was removed and the
+        // compacted snapshot was never renamed into place.
+        fs::remove_file(&journal).unwrap();
+        fs::write(compaction_path(&journal), &snapshot).unwrap();
+
+        let reopened = Outbox::open(&journal).unwrap();
+        assert_eq!(reopened.entries, expected);
+        assert!(reopened.entry("pending").is_some());
+        assert_eq!(fs::read(&journal).unwrap(), snapshot);
+        assert!(!compaction_path(&journal).exists());
+    }
+
+    #[test]
+    fn open_keeps_the_journal_over_a_leftover_partial_compaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let (journal, expected) = compactable_journal(&dir);
+        // A crash before the replace: the journal is whole and the snapshot
+        // beside it is cut short. The journal wins and is compacted again.
+        fs::write(
+            compaction_path(&journal),
+            &queued_line("partial").as_bytes()[..10],
+        )
+        .unwrap();
+
+        let reopened = Outbox::open(&journal).unwrap();
+        assert_eq!(reopened.entries, expected);
+        assert!(reopened.entry("partial").is_none());
+        assert!(!compaction_path(&journal).exists());
+        assert!(!fs::read_to_string(&journal).unwrap().contains("e000"));
     }
 
     #[test]
