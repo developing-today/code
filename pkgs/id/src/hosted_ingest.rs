@@ -1201,6 +1201,84 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn hosted_worker_two_source_fixture_round_trips_into_a_node() {
+        // The cross-language round trip (#15538): the hosted-worker
+        // suite seeds a per-user DO from the seed-7 key (four signed
+        // events, two blobs, three kv rows) and pins the whole
+        // `GET /v1/bridge/export` body to this fixture. Here that body
+        // is assembled into a signed two-source export, verified, and
+        // ingested into a fresh node: every event, blob and kv row
+        // lands, and the pending state watermark clears.
+        use crate::hosted_export::{
+            ExportBlob, ExportObject, ExportState, ExportWatermarks,
+            build_two_source_export_with_state,
+        };
+        const FIXTURE_SEED: u8 = 7;
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/hosted-worker/test/fixtures/hosted-export-two-source.json"
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let objects: Vec<ExportObject> = serde_json::from_value(wire["objects"].clone()).unwrap();
+        let blobs_in: Vec<ExportBlob> = serde_json::from_value(wire["blobs"].clone()).unwrap();
+        let watermarks: ExportWatermarks =
+            serde_json::from_value(wire["watermarks"].clone()).unwrap();
+        let state: ExportState = serde_json::from_value(wire["state"].clone()).unwrap();
+        assert_eq!(state.watermark, watermarks.state);
+        assert_eq!(state.kv.len(), 3);
+
+        let mut service = HostedBindingService::with_seed("hosted.example", [9u8; 32]);
+        service.signup_account(SUB, None, "free").unwrap();
+        let root = dalek_key(FIXTURE_SEED);
+        let binding = service.complete_browser_ceremony(SUB, &root, None).unwrap();
+        let export = build_two_source_export_with_state(
+            &service,
+            &binding,
+            Vec::new(),
+            objects,
+            blobs_in,
+            Some(&root),
+            "export-two-source-fixture",
+            CREATED,
+            watermarks.clone(),
+            Some(state.kv.clone()),
+        )
+        .unwrap();
+        assert_eq!(
+            export.manifest.objects_digest,
+            wire["objects_digest"].as_str().unwrap()
+        );
+        assert_eq!(export.state.as_ref(), Some(&state));
+
+        let verified = verify_import(&export, false).unwrap();
+        assert_eq!(verified.watermarks(), Some(&watermarks));
+        assert_eq!(verified.object_count(), 4);
+        assert_eq!(verified.blob_count(), 2);
+
+        let (_dir, mut target) = open_store();
+        let blobs = blob_store();
+        let mut sink = MemoryStateSink::default();
+        let report =
+            ingest_import_with_state(&mut target, &blobs, &export, &verified, &mut sink, 0)
+                .await
+                .unwrap();
+        assert_eq!(report.refused(), 0, "report: {report:?}");
+        assert_eq!(report.applied(), 6, "4 objects + 2 blobs: {report:?}");
+        assert_eq!(report.state, Some(EntryOutcome::Applied));
+        assert_eq!(report.pending_state_watermark, None);
+        assert!(report.is_complete());
+        assert_eq!(sink.get(&binding.binding_id), Some(&state));
+        let author = *p2p_key(FIXTURE_SEED).verifying_key().as_bytes();
+        for seq in 0..4 {
+            assert!(
+                target.event(&author, seq).unwrap().is_some(),
+                "event {seq} landed"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn different_state_into_a_non_empty_target_is_refused_unchanged() {
         // Same binding, different rows: the second export is not a
         // re-import of the first.
