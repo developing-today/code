@@ -2523,6 +2523,7 @@ mod tests {
             format: Format::Raw,
             classification: Classification::Secret,
             locator: None,
+            entropy_floor_bits: DEFAULT_ENTROPY_FLOOR_BITS,
         };
         assert!(matches!(
             generate(&req, &mut e, None),
