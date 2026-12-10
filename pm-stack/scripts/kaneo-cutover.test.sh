@@ -155,6 +155,16 @@ STUB
 chmod +x "$TMP/promoted-fence-check.sh"
 promoted_fence=(--rollback-target-fence-check "$TMP/promoted-fence-check.sh")
 
+# A directory is searchable/executable on Unix but is not a fence checker.
+mkdir "$TMP/not-a-fence-checker"
+status=0
+out="$(run --mode rollback --dump-file "$TMP/not-a-checker.dump" --rollback-target-fence-check "$TMP/not-a-fence-checker" "${common[@]}")" || status=$?
+if [ "$status" -eq 2 ] && [[ "$out" == *'not a regular executable file'* ]] && [[ "$out" != *'PREFLIGHT OK'* ]]; then
+  pass 'rollback rejects a directory as the promoted-target fence checker before preflight'
+else
+  fail "rollback validates the target fence checker as a regular executable file before preflight (exit $status, output: $out)"
+fi
+
 # Rollback without an explicit promoted-target checker is a usage error before
 # any helper or store command can run.
 reset_log
@@ -426,6 +436,55 @@ if [ "$status" -eq 3 ] && [ "$(cat "$TMP/fx/log" | tr '\n' ' ')" = 'pg_dump:targ
   pass 'rollback refuses source replay when the promoted target is no longer fenced after snapshot export'
 else
   fail "rollback rechecks promoted target fence before source replay (exit $status, log: $(cat "$TMP/fx/log" | tr '\n' ' '), output: $out)"
+fi
+
+# 9d. the local source fence is checked last, because the target checker may
+# take long enough for the local manager to restart while that check runs.
+cat >"$TMP/source-fence-after-target-recheck.sh" <<'STUB'
+#!/usr/bin/env bash
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --units-dir | --containers-file)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || exit 2
+      shift 2
+      ;;
+    *) exit 2 ;;
+  esac
+done
+calls_file="$CUTOVER_FIXTURE_DIR/source-fence-calls"
+calls=0
+[ ! -r "$calls_file" ] || calls="$(cat "$calls_file")"
+calls=$((calls + 1))
+printf '%s\n' "$calls" >"$calls_file"
+if [ "$calls" -eq 2 ] && [ -e "$CUTOVER_FIXTURE_DIR/target-recheck-complete" ]; then
+  echo 'UNFENCED: local source writer restarted during target recheck'
+  exit 1
+fi
+echo 'FENCED: local source writer stopped'
+STUB
+cat >"$TMP/promoted-fence-completes-last.sh" <<'STUB'
+#!/usr/bin/env bash
+[ "$#" -eq 2 ] && [ "$1" = '--target-host' ] && [ "$2" = 'target-db' ] || exit 2
+calls_file="$CUTOVER_FIXTURE_DIR/target-last-fence-calls"
+calls=0
+[ ! -r "$calls_file" ] || calls="$(cat "$calls_file")"
+calls=$((calls + 1))
+printf '%s\n' "$calls" >"$calls_file"
+if [ "$calls" -eq 2 ]; then
+  : >"$CUTOVER_FIXTURE_DIR/target-recheck-complete"
+fi
+echo 'FENCED: promoted target writer stopped'
+STUB
+chmod +x "$TMP/source-fence-after-target-recheck.sh" "$TMP/promoted-fence-completes-last.sh"
+set_counts '45 90500' '45 90500'
+rm -f "$TMP/fx/source-fence-calls" "$TMP/fx/target-last-fence-calls" "$TMP/fx/target-recheck-complete"
+reset_log
+status=0
+out="$(run --mode rollback --dump-file "$TMP/k9d.dump" --receipt "$TMP/r9d.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-clean.txt" --fence-check "$TMP/source-fence-after-target-recheck.sh" --rollback-target-fence-check "$TMP/promoted-fence-completes-last.sh" "${common[@]}")" || status=$?
+if [ "$status" -eq 3 ] && [ "$(cat "$TMP/fx/log" | tr '\n' ' ')" = 'pg_dump:target ' ] && [ "$(cat "$TMP/fx/source-fence-calls")" -eq 2 ] && [ "$(cat "$TMP/fx/target-last-fence-calls")" -eq 2 ] && grep -q 'REFUSED' "$TMP/r9d.md"; then
+  pass 'rollback checks the local source fence after the promoted-target recheck before source replay'
+else
+  fail "rollback leaves the local source fence as the last check before replay (exit $status, log: $(cat "$TMP/fx/log" | tr '\n' ' '), output: $out)"
 fi
 
 # 10. rollback fails when the replayed source still disagrees with the target.
