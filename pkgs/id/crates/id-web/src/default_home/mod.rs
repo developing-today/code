@@ -2604,6 +2604,11 @@ mod tests {
         {
             let (state1, fs_store1, endpoint1, docs1) =
                 try_persistent_app_state(dir.path()).await.unwrap();
+            let (identity_token, _) = state1
+                .identity
+                .register(Some("registered-ws-writer".to_owned()))
+                .await
+                .unwrap();
             let router1 = create_router(state1, WebSecurity::default());
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -2630,9 +2635,24 @@ mod tests {
             let snap_val: Value = serde_json::from_str(snap_msg.to_text().unwrap()).unwrap();
             assert_eq!(snap_val["type"], "snapshot");
 
-            // Send inbound chat frame over WS
             ws.send(ClientMsg::Text(
-                r#"{"kind":"chat","author":"ws-tester","body":"ws-persisted-msg"}"#.into(),
+                json!({ "type": "auth", "token": identity_token })
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+            let auth_msg = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let auth_val: Value = serde_json::from_str(auth_msg.to_text().unwrap()).unwrap();
+            assert_eq!(auth_val["type"], "authenticated");
+
+            // The registered identity overrides a client-supplied author.
+            ws.send(ClientMsg::Text(
+                r#"{"kind":"chat","author":"mallory","body":"ws-persisted-msg"}"#.into(),
             ))
             .await
             .unwrap();
@@ -2675,7 +2695,7 @@ mod tests {
         let entries = stream_json["entries"].as_array().unwrap();
         assert_eq!(entries.len(), 5);
         assert_eq!(entries[4]["id"], "st-5");
-        assert_eq!(entries[4]["author"], "ws-tester");
+        assert_eq!(entries[4]["author"], "registered-ws-writer");
         assert_eq!(entries[4]["body"], "ws-persisted-msg");
         assert_eq!(home2.store().unwrap().verify_journal().unwrap(), 2);
 
@@ -2692,6 +2712,7 @@ mod tests {
         use tokio_tungstenite::tungstenite::Message as ClientMsg;
 
         let (state, _dir) = test_app_state().await;
+        let home = Arc::clone(&state.default_home);
         let router = create_router(state, WebSecurity::default());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -2724,6 +2745,12 @@ mod tests {
         let frame: Value = serde_json::from_str(response.to_text().unwrap()).unwrap();
         assert_eq!(frame["type"], "error");
         assert_eq!(frame["error"], "authentication_required");
+        assert!(
+            !home
+                .snapshot_stream()
+                .iter()
+                .any(|entry| entry.body == "unauthorized")
+        );
     }
 
     #[tokio::test]
@@ -2744,6 +2771,11 @@ mod tests {
         }
 
         let (state, _dir) = test_app_state().await;
+        let (identity_token, _) = state
+            .identity
+            .register(Some("stream-cap-test".to_owned()))
+            .await
+            .unwrap();
         let router = create_router(state, WebSecurity::default());
         let count = |router: Router| async move {
             let (s, _, b) = send_req(
@@ -2773,6 +2805,16 @@ mod tests {
         let snapshot = next(&mut ws).await.unwrap().unwrap().unwrap();
         let snapshot: Value = serde_json::from_str(snapshot.to_text().unwrap()).unwrap();
         assert_eq!(snapshot["type"], "snapshot");
+        ws.send(ClientMsg::Text(
+            json!({ "type": "auth", "token": identity_token.clone() })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        let auth = next(&mut ws).await.unwrap().unwrap().unwrap();
+        let auth: Value = serde_json::from_str(auth.to_text().unwrap()).unwrap();
+        assert_eq!(auth["type"], "authenticated");
 
         // A valid entry padded one byte past the cap: the socket refuses
         // the whole message before any of it is parsed or stored.
@@ -2809,6 +2851,16 @@ mod tests {
             .await
             .unwrap();
         let _snapshot = next(&mut ws).await.unwrap().unwrap().unwrap();
+        ws.send(ClientMsg::Text(
+            json!({ "type": "auth", "token": identity_token.clone() })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        let auth = next(&mut ws).await.unwrap().unwrap().unwrap();
+        let auth: Value = serde_json::from_str(auth.to_text().unwrap()).unwrap();
+        assert_eq!(auth["type"], "authenticated");
         ws.send(ClientMsg::Text(
             r#"{"kind":"chat","author":"small","body":"fits"}"#.into(),
         ))
