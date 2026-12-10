@@ -44,6 +44,7 @@
 //! (full).
 
 use std::fmt;
+use std::path::PathBuf;
 
 use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroizing;
@@ -387,6 +388,8 @@ pub enum GenerateError {
     SignerDenied(&'static str),
     /// A sink or output policy refused the material.
     SinkDenied(&'static str),
+    /// A sink could not persist its output.
+    SinkFailure(&'static str),
     /// The generated material does not match what was requested.
     IntegrityFailure(&'static str),
 }
@@ -406,6 +409,7 @@ impl fmt::Display for GenerateError {
             }
             GenerateError::SignerDenied(r) => write!(f, "signer denied: {r}"),
             GenerateError::SinkDenied(r) => write!(f, "sink denied: {r}"),
+            GenerateError::SinkFailure(r) => write!(f, "sink failed: {r}"),
             GenerateError::IntegrityFailure(r) => write!(f, "generation integrity failure: {r}"),
         }
     }
@@ -781,6 +785,34 @@ pub fn materialize(
         Material::Public(p) => p,
     };
     sink.accept(&artifact.receipt(), material)
+}
+
+/// A filesystem sink for one public artifact and its separate secret.
+pub struct FilePairSink {
+    public_path: PathBuf,
+    secret_path: PathBuf,
+}
+
+impl FilePairSink {
+    /// Create a sink that writes public and secret material to different paths.
+    pub fn new(public_path: impl Into<PathBuf>, secret_path: impl Into<PathBuf>) -> Self {
+        Self {
+            public_path: public_path.into(),
+            secret_path: secret_path.into(),
+        }
+    }
+
+    /// Write the pair to separate files. This stub is replaced by the
+    /// file-backed implementation in this slice.
+    pub fn materialize_pair(
+        &self,
+        _public: &GeneratedArtifact,
+        _secret: &GeneratedArtifact,
+        _policy: OutputPolicy,
+    ) -> Result<(), GenerateError> {
+        let _ = (&self.public_path, &self.secret_path);
+        Err(GenerateError::SinkFailure("file pair output is not implemented"))
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -1650,6 +1682,29 @@ impl SignedBig {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "fleet-generate-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).expect("create isolated test directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     /// Oracle fixture: deterministic entropy that counts draws, so a
     /// test can prove a refused request drew nothing.
@@ -2129,6 +2184,59 @@ mod tests {
         .unwrap();
         assert_eq!(sink.calls, 1);
         assert_eq!(sink.material, a.secret().unwrap().expose());
+    }
+
+    /// Oracle: the generated public/secret bytes must appear only at
+    /// their respective paths, with exact Unix permission modes.
+    #[cfg(unix)]
+    #[test]
+    fn file_pair_sink() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TestDirectory::new();
+        let public_path = dir.0.join("public.bin");
+        let secret_path = dir.0.join("secret.bin");
+
+        let mut public_entropy = CountingEntropy::new(0x10);
+        let public_request = GenerateRequest {
+            classification: Classification::Public,
+            ..GenerateRequest::secret_random_bytes(16)
+        };
+        let public = generate(&public_request, &mut public_entropy, None).unwrap();
+
+        let mut secret_entropy = CountingEntropy::new(0x80);
+        let secret = generate(
+            &GenerateRequest::secret_random_bytes(16),
+            &mut secret_entropy,
+            None,
+        )
+        .unwrap();
+
+        let sink = FilePairSink::new(&public_path, &secret_path);
+        sink.materialize_pair(
+            &public,
+            &secret,
+            OutputPolicy {
+                reveal_secret: true,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(fs::read(&public_path).unwrap(), public.public().unwrap());
+        assert_eq!(
+            fs::read(&secret_path).unwrap(),
+            secret.secret().unwrap().expose()
+        );
+        assert_eq!(
+            fs::metadata(&public_path).unwrap().permissions().mode() & 0o777,
+            0o644,
+            "public output mode oracle"
+        );
+        assert_eq!(
+            fs::metadata(&secret_path).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "secret output mode oracle"
+        );
     }
 
     #[test]
