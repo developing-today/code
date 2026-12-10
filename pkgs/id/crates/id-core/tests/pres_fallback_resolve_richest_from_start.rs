@@ -48,7 +48,9 @@ fn resolve_honors_each_start_at_rung_when_available() {
     assert_eq!(s.art, RenderedArt::Asset("hero-static@1".parse().unwrap()));
     assert_eq!(s.dropped_filters, src_filters);
 
-    let t = plan.resolve(Rung::Tileset, &src_tags, &src_filters).unwrap();
+    let t = plan
+        .resolve(Rung::Tileset, &src_tags, &src_filters)
+        .unwrap();
     assert_eq!(t.rung, Rung::Tileset);
     assert_eq!(t.dropped_tags, vec!["cape".to_owned()]);
 }
