@@ -862,24 +862,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bao-tree"
-version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50d0e17303b78c9bb240014f3f401ecae5c0460438ace49a171e5f97e3ae57ba"
-dependencies = [
- "blake3",
- "bytes",
- "futures-lite",
- "genawaiter",
- "iroh-io",
- "positioned-io",
- "range-collections",
- "self_cell",
- "serde",
- "smallvec",
-]
-
-[[package]]
 name = "base16ct"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5363,7 +5345,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "argon2 0.6.0",
- "bao-tree 0.17.0",
+ "bao-tree",
  "base64 0.23.1",
  "blake3",
  "cbor-core",
@@ -5677,6 +5659,7 @@ name = "id-sync"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "blake3",
  "cbor-core",
  "ed25519-dalek 3.0.0",
@@ -6072,7 +6055,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a3148ad01585eb6b7cfb641e4100564f4f56db644f4cbed8c10ab2478663161f"
 dependencies = [
  "arrayvec",
- "bao-tree 0.16.1",
+ "bao-tree",
  "bytes",
  "cfg_aliases",
  "chrono",

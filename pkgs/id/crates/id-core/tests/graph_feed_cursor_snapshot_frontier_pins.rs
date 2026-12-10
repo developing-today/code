@@ -8,11 +8,21 @@ use id_core::graph::feed_cursor::{FeedLedger, FrontierPin};
 #[test]
 fn snapshot_filters_by_pinned_authority_epoch_sequence_inclusive() {
     let mut ledger = FeedLedger::new("srv".to_owned(), "t1".to_owned(), [2; 32], 1, 0);
-    let a1 = ledger.append("a".to_owned(), 1, 5, "o1".to_owned()).unwrap();
-    let _a2 = ledger.append("a".to_owned(), 1, 6, "o2".to_owned()).unwrap();
-    let _b1 = ledger.append("b".to_owned(), 2, 1, "o3".to_owned()).unwrap();
-    let c1 = ledger.append("c".to_owned(), 1, 9, "o4".to_owned()).unwrap();
-    let _c2 = ledger.append("c".to_owned(), 2, 0, "o5".to_owned()).unwrap();
+    let a1 = ledger
+        .append("a".to_owned(), 1, 5, "o1".to_owned())
+        .unwrap();
+    let _a2 = ledger
+        .append("a".to_owned(), 1, 6, "o2".to_owned())
+        .unwrap();
+    let _b1 = ledger
+        .append("b".to_owned(), 2, 1, "o3".to_owned())
+        .unwrap();
+    let c1 = ledger
+        .append("c".to_owned(), 1, 9, "o4".to_owned())
+        .unwrap();
+    let _c2 = ledger
+        .append("c".to_owned(), 2, 0, "o5".to_owned())
+        .unwrap();
 
     let cutoff = vec![
         FrontierPin {
