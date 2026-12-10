@@ -1998,9 +1998,18 @@ mod tests {
             "queue predicate is conditional on a named queue"
         );
         // #21696 oracle: session filter is exact on both progress paths.
-        assert!(seg.contains("req_str(req, \"session_id\")"), "session filter present");
-        assert!(seg.contains("json_extract(progress, '$.session_id') = ?"), "live binding exact");
-        assert!(seg.contains("json_extract(progress, '$.session_cleared.session_id') = ?"), "cleared binding exact");
+        assert!(
+            seg.contains("req_str(req, \"session_id\")"),
+            "session filter present"
+        );
+        assert!(
+            seg.contains("json_extract(progress, '$.session_id') = ?"),
+            "live binding exact"
+        );
+        assert!(
+            seg.contains("json_extract(progress, '$.session_cleared.session_id') = ?"),
+            "cleared binding exact"
+        );
     }
 
     #[test]

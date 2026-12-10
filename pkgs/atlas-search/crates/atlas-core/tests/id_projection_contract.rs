@@ -1,6 +1,6 @@
 //! Contract tests for `atlas_core::id_projection`.
 
-use atlas_core::id_projection::{project_run, CLAIM_KIND, PROJECTION_VERSION};
+use atlas_core::id_projection::{CLAIM_KIND, PROJECTION_VERSION, project_run};
 
 #[test]
 fn id_projection_constants_and_empty_run() {

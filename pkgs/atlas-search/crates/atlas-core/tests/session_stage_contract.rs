@@ -1,6 +1,6 @@
 //! Contract tests for `atlas_core::session_stage`.
 
-use atlas_core::session_stage::{chunk_session_text, SESSION_CHUNK_CHARS};
+use atlas_core::session_stage::{SESSION_CHUNK_CHARS, chunk_session_text};
 
 #[test]
 fn chunk_session_text_respects_chunk_budget() {

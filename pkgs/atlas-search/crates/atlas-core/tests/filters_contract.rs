@@ -10,9 +10,18 @@ fn sensitivity_ordering_parsing_and_allowed_sets() {
     assert_eq!(SENS_ORDER.len(), 4);
     assert_eq!(CANONICAL_SENS_ORDER.len(), 4);
 
-    assert_eq!(Sensitivity::from_name("shareable"), Some(Sensitivity::Public));
-    assert_eq!(Sensitivity::from_published_name("public"), Some(Sensitivity::Public));
-    assert_eq!(Sensitivity::from_ceiling_name("private"), Some(Sensitivity::Private));
+    assert_eq!(
+        Sensitivity::from_name("shareable"),
+        Some(Sensitivity::Public)
+    );
+    assert_eq!(
+        Sensitivity::from_published_name("public"),
+        Some(Sensitivity::Public)
+    );
+    assert_eq!(
+        Sensitivity::from_ceiling_name("private"),
+        Some(Sensitivity::Private)
+    );
     assert!(Sensitivity::from_name("unknown").is_none());
 
     assert_eq!(Sensitivity::Public.allowed().len(), 1);

@@ -4,7 +4,7 @@ use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use atlas_core::source_registry::{
-    open_source_registry, resolve_source, source_root, SOURCE_REGISTRY_DDL,
+    SOURCE_REGISTRY_DDL, open_source_registry, resolve_source, source_root,
 };
 
 #[test]

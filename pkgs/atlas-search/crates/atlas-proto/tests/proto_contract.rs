@@ -6,14 +6,32 @@ fn sensitivity_ladder_names_and_clamping() {
     assert!(Sensitivity::Internal < Sensitivity::Private);
     assert!(Sensitivity::Private < Sensitivity::Sensitive);
 
-    assert_eq!(Sensitivity::from_name("shareable"), Some(Sensitivity::Public));
-    assert_eq!(Sensitivity::from_name("personal"), Some(Sensitivity::Internal));
-    assert_eq!(Sensitivity::from_name("local-only"), Some(Sensitivity::Private));
-    assert_eq!(Sensitivity::from_name("secret-bearing"), Some(Sensitivity::Sensitive));
+    assert_eq!(
+        Sensitivity::from_name("shareable"),
+        Some(Sensitivity::Public)
+    );
+    assert_eq!(
+        Sensitivity::from_name("personal"),
+        Some(Sensitivity::Internal)
+    );
+    assert_eq!(
+        Sensitivity::from_name("local-only"),
+        Some(Sensitivity::Private)
+    );
+    assert_eq!(
+        Sensitivity::from_name("secret-bearing"),
+        Some(Sensitivity::Sensitive)
+    );
     assert_eq!(Sensitivity::from_name("unknown"), None);
 
-    assert_eq!(Sensitivity::from_ceiling_name("public"), Some(Sensitivity::Public));
-    assert_eq!(Sensitivity::from_ceiling_name("sensitive"), Some(Sensitivity::Sensitive));
+    assert_eq!(
+        Sensitivity::from_ceiling_name("public"),
+        Some(Sensitivity::Public)
+    );
+    assert_eq!(
+        Sensitivity::from_ceiling_name("sensitive"),
+        Some(Sensitivity::Sensitive)
+    );
     assert_eq!(Sensitivity::Public.canonical_name(), "public");
     assert_eq!(Sensitivity::Sensitive.name(), "secret-bearing");
 

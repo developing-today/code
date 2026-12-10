@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use atlas_core::latency::{
-    LATENCY_REPORT_FORMAT, corpus_digest, partition_docs, percentile_micros,
-    shard_manifest_digest, summarise,
+    LATENCY_REPORT_FORMAT, corpus_digest, partition_docs, percentile_micros, shard_manifest_digest,
+    summarise,
 };
 
 #[test]
