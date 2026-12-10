@@ -157,6 +157,7 @@ fn durable_outbox_drains_after_world_journal_restart() {
         n: n.clone(),
     }));
     let restarted = WorldJournalAdmission::new(p2);
-    assert!(restarted.pipeline().retry_outbox().is_empty());
+    let remaining = restarted.pipeline().retry_outbox().expect("retry_outbox");
+    assert!(remaining.is_empty());
     assert_eq!(n.load(Ordering::SeqCst), 1);
 }
