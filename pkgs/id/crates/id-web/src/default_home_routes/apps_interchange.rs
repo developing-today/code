@@ -140,9 +140,7 @@ async fn api_interchange_object_post(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("default");
-    if namespace.chars().count() > MAX_INTERCHANGE_ID_CHARS
-        || !is_safe_single_filename(namespace)
-    {
+    if namespace.chars().count() > MAX_INTERCHANGE_ID_CHARS || !is_safe_single_filename(namespace) {
         return err_resp(StatusCode::BAD_REQUEST, "invalid_id");
     }
 
@@ -376,16 +374,16 @@ async fn api_interchange_export(
 
             file_writes.push((filename.clone(), md.into_bytes()));
 
-            let attachment_rel: Option<String> =
-                if let Some((att_name, att_body)) = &obj.attachment {
-                    let prefix = &sha256_hex(att_body.as_bytes())[..12];
-                    let att_file = format!("{prefix}-{att_name}");
-                    let rel = format!("_attachments/{att_file}");
-                    att_writes.push((att_file, att_body.as_bytes().to_vec()));
-                    Some(rel)
-                } else {
-                    None
-                };
+            let attachment_rel: Option<String> = if let Some((att_name, att_body)) = &obj.attachment
+            {
+                let prefix = &sha256_hex(att_body.as_bytes())[..12];
+                let att_file = format!("{prefix}-{att_name}");
+                let rel = format!("_attachments/{att_file}");
+                att_writes.push((att_file, att_body.as_bytes().to_vec()));
+                Some(rel)
+            } else {
+                None
+            };
 
             mapping_ledger.insert(obj.id.clone(), filename.clone());
             exported.push(json!({
@@ -428,7 +426,9 @@ async fn api_interchange_import(Json(req): Json<InterchangeImportReq>) -> Respon
     };
     let manifest_raw = match read_confined_regular_file(&in_dir, "manifest.json") {
         Ok(raw) => raw,
-        Err("invalid_entry_path") => return err_resp(StatusCode::BAD_REQUEST, "invalid_entry_path"),
+        Err("invalid_entry_path") => {
+            return err_resp(StatusCode::BAD_REQUEST, "invalid_entry_path");
+        }
         Err(_) => return err_resp(StatusCode::BAD_REQUEST, "missing_manifest"),
     };
     let Ok(manifest) = serde_json::from_str::<Value>(&manifest_raw) else {
@@ -542,8 +542,8 @@ async fn api_interchange_native_export(
             Some(reachable)
         } else {
             for ev in &ic.signed_events {
-                for oid in std::iter::once(ev.object_id.as_str())
-                    .chain(ev.refs.iter().map(String::as_str))
+                for oid in
+                    std::iter::once(ev.object_id.as_str()).chain(ev.refs.iter().map(String::as_str))
                 {
                     let Some(obj) = ic.objects.get(oid) else {
                         return err_resp(StatusCode::FORBIDDEN, "access_closure_refused");

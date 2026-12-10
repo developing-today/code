@@ -107,8 +107,7 @@ fn durable_friend_envelope_replays_and_refuses_rebind_across_restart() {
 
     let commits = AtomicUsize::new(0);
     let first_receipt = {
-        let admission =
-            FriendEnvelopeAdmission::durable(dir.path(), gate(), Arc::new(AllowReauth));
+        let admission = FriendEnvelopeAdmission::durable(dir.path(), gate(), Arc::new(AllowReauth));
         let outcome = admission
             .admit(op_id.clone(), &env1, &ctx("alice"), |e| {
                 commits.fetch_add(1, Ordering::SeqCst);
@@ -132,8 +131,7 @@ fn durable_friend_envelope_replays_and_refuses_rebind_across_restart() {
 
     // Fresh adapter instance after restart replays as AlreadyCommitted without committing again.
     {
-        let restarted =
-            FriendEnvelopeAdmission::durable(dir.path(), gate(), Arc::new(AllowReauth));
+        let restarted = FriendEnvelopeAdmission::durable(dir.path(), gate(), Arc::new(AllowReauth));
         let replayed = restarted
             .admit(op_id.clone(), &env1, &ctx("alice"), |_| {
                 commits.fetch_add(1, Ordering::SeqCst);
