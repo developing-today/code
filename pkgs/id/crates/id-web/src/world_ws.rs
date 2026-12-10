@@ -14,13 +14,18 @@ use axum::{
     response::{IntoResponse, Response, Sse, sse::Event},
 };
 use futures::{
-    SinkExt, StreamExt,
+    FutureExt, SinkExt, StreamExt,
+    future::BoxFuture,
     stream::{SplitSink, SplitStream},
 };
 use id_caps::cap_baseline::BaselineStore;
 use id_caps::cap_notice::{GrantPageWorld, grant_page_listing};
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::{Arc, Mutex},
+};
 
 use id_directory::directory::Refusal;
 use id_directory::directory_auth::{Caller, Signed};
@@ -76,6 +81,91 @@ pub struct WorldWebState {
     pub https_sessions: HeldHttpsSessions,
 }
 
+type WorldWsAdapter = Arc<dyn Fn(WorldWebState, WebSocket) -> BoxFuture<'static, ()> + Send + Sync>;
+
+/// Registry for WebSocket subprotocol adapters mounted at a world socket.
+///
+/// `id.v1` is installed by default. Additional protocols must be registered
+/// explicitly; a requested but unregistered protocol is rejected before the
+/// socket upgrades, so a client cannot accidentally speak one protocol to
+/// another protocol's handler.
+#[derive(Clone)]
+pub struct WorldWsAdapterRegistry {
+    adapters: BTreeMap<String, WorldWsAdapter>,
+}
+
+impl std::fmt::Debug for WorldWsAdapterRegistry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WorldWsAdapterRegistry")
+            .field("protocols", &self.adapters.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+impl Default for WorldWsAdapterRegistry {
+    fn default() -> Self {
+        let mut registry = Self {
+            adapters: BTreeMap::new(),
+        };
+        registry.adapters.insert(
+            WSS_SUBPROTOCOL.to_owned(),
+            Arc::new(|state, socket| {
+                async move {
+                    if let Some(hub) = state.hub {
+                        run_ws_session(&hub, socket, WS_PING_INTERVAL).await;
+                    }
+                }
+                .boxed()
+            }),
+        );
+        registry
+    }
+}
+
+impl WorldWsAdapterRegistry {
+    /// Register an adapter for one RFC 6455 subprotocol token.
+    ///
+    /// The callback receives the route state and upgraded socket. Duplicate
+    /// tokens and invalid HTTP header values are rejected.
+    pub fn register<F, Fut>(
+        &mut self,
+        protocol: impl Into<String>,
+        adapter: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(WorldWebState, WebSocket) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let protocol = protocol.into();
+        if protocol.is_empty() || !protocol.bytes().all(is_websocket_protocol_token_byte) {
+            return Err("invalid WebSocket subprotocol token".to_owned());
+        }
+        if self.adapters.contains_key(&protocol) {
+            return Err(format!(
+                "WebSocket subprotocol already registered: {protocol}"
+            ));
+        }
+        self.adapters.insert(
+            protocol,
+            Arc::new(move |state, socket| adapter(state, socket).boxed()),
+        );
+        Ok(())
+    }
+
+    fn protocols(&self) -> impl Iterator<Item = String> {
+        self.adapters.keys().cloned()
+    }
+
+    fn adapter(&self, protocol: &str) -> Option<WorldWsAdapter> {
+        self.adapters.get(protocol).cloned()
+    }
+}
+
+fn is_websocket_protocol_token_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+}
+
 /// Routes for the world session bridge; merge into any `Router<S>` with
 /// [`WorldWebState`] as the provided state.
 pub fn world_routes() -> axum::Router<WorldWebState> {
@@ -89,7 +179,25 @@ pub fn world_routes() -> axum::Router<WorldWebState> {
 /// server (or served side by side) without either seeing the
 /// other's channel.
 pub fn world_routes_at(socket: &str) -> axum::Router<WorldWebState> {
-    world_http_routes().route(socket, axum::routing::get(handler))
+    world_routes_at_with_adapters(socket, WorldWsAdapterRegistry::default())
+}
+
+/// Routes the world HTTP surface and dispatches the selected WebSocket
+/// subprotocol through `adapters`. The default `world_routes_at` registry
+/// contains only `id.v1`; callers can add independently implemented
+/// protocols without changing the existing JSON world session.
+pub fn world_routes_at_with_adapters(
+    socket: &str,
+    adapters: WorldWsAdapterRegistry,
+) -> axum::Router<WorldWebState> {
+    world_http_routes().route(
+        socket,
+        axum::routing::get(
+            move |State(state): State<WorldWebState>, ws: WebSocketUpgrade| {
+                handler_with_adapters(state, ws, adapters.clone())
+            },
+        ),
+    )
 }
 
 /// The shared world HTTP surface - invite, metrics, directory and
@@ -838,19 +946,35 @@ async fn invite_handler(
     }
 }
 
-async fn handler(State(state): State<WorldWebState>, ws: WebSocketUpgrade) -> Response {
-    let Some(hub) = state.hub else {
+async fn handler_with_adapters(
+    state: WorldWebState,
+    ws: WebSocketUpgrade,
+    adapters: WorldWsAdapterRegistry,
+) -> Response {
+    if state.hub.is_none() {
         return StatusCode::NOT_FOUND.into_response();
-    };
+    }
     // §3.2 correction (#5811 → #8215): one binary message carries the whole
     // length-prefixed frame (4-byte prefix + payload), so the ceiling is
     // MAX_FRAME_BYTES + 4. The payload limit itself is unchanged.
     // The WSS carrier mode negotiates subprotocol [`WSS_SUBPROTOCOL`]; the
     // schema version stays inside the first ID frames (#5809), never here.
-    ws.protocols([WSS_SUBPROTOCOL])
-        .max_message_size(MAX_WS_MESSAGE_BYTES)
+    let requested_protocols = ws.requested_protocols().count();
+    let ws = ws.protocols(adapters.protocols());
+    let adapter = match ws.selected_protocol() {
+        Some(protocol) => protocol
+            .to_str()
+            .ok()
+            .and_then(|protocol| adapters.adapter(protocol)),
+        None if requested_protocols == 0 => adapters.adapter(WSS_SUBPROTOCOL),
+        None => None,
+    };
+    let Some(adapter) = adapter else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
-            run_ws_session(&hub, socket, WS_PING_INTERVAL).await;
+            adapter(state, socket).await;
         })
 }
 
@@ -1430,6 +1554,7 @@ mod tests {
     use id_directory::directory_auth::sign_request;
 
     use tokio_tungstenite::tungstenite::Message as ClientMessage;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
     use tower::ServiceExt as _;
 
     fn lobby() -> WorldHandle {
@@ -2789,6 +2914,63 @@ mod tests {
             .await
             .unwrap();
         client
+    }
+
+    #[tokio::test]
+    async fn registered_subprotocol_selects_its_adapter() {
+        let mut adapters = WorldWsAdapterRegistry::default();
+        adapters
+            .register("test.binary.v1", |_, mut socket| async move {
+                socket
+                    .send(Message::Text("test adapter selected".into()))
+                    .await
+                    .unwrap();
+            })
+            .unwrap();
+        let router =
+            world_routes_at_with_adapters("/ws/world", adapters).with_state(WorldWebState {
+                hub: Some(WorldHub::single(WorldService::new(lobby(), None))),
+                ..WorldWebState::default()
+            });
+        let addr = serve(router).await;
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            axum::http::HeaderValue::from_static("test.binary.v1"),
+        );
+        let (mut client, response) = tokio_tungstenite::connect_async(request).await.unwrap();
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::SEC_WEBSOCKET_PROTOCOL)
+                .unwrap(),
+            "test.binary.v1"
+        );
+        let frame = client.next().await.unwrap().unwrap();
+        assert_eq!(frame, ClientMessage::Text("test adapter selected".into()));
+    }
+
+    #[tokio::test]
+    async fn requested_unregistered_subprotocol_is_rejected() {
+        let router = world_routes_at("/ws/world").with_state(WorldWebState {
+            hub: Some(WorldHub::single(WorldService::new(lobby(), None))),
+            ..WorldWebState::default()
+        });
+        let addr = serve(router).await;
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            axum::http::HeaderValue::from_static("not.registered.v1"),
+        );
+        let error = tokio_tungstenite::connect_async(request).await.unwrap_err();
+        let tokio_tungstenite::tungstenite::Error::Http(response) = error else {
+            panic!("expected HTTP rejection for an unregistered protocol");
+        };
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     /// The world routes with a 50 ms keepalive interval, so the
