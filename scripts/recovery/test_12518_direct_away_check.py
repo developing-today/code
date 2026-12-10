@@ -14,7 +14,7 @@ DOC = Path("doc/2026-12-10_12518_direct-away-check.md")
 
 class DirectAwayCheckTests(unittest.TestCase):
     def test_receipt_records_the_stopped_interval_and_edge_state(self):
-        text = DOC.read_text()
+        text = " ".join(DOC.read_text().split())
         for value in (
             "2026-12-10 16:21:48",
             "2026-12-10 16:22:01 | inactive | inactive | 16:21:37Z | on; primary",
