@@ -1,7 +1,12 @@
 //! Query feeds for live graph subscriptions (#21460): a real conjunctive
 //! query, evaluated under a read policy, feeding the `live_sub` host.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::many_single_char_names
+)]
 
 use std::collections::BTreeSet;
 
@@ -157,7 +162,7 @@ fn snapshot(host: &mut LiveSubHost, id: SubId) -> (Vec<(Vec<String>, usize)>, bo
     let rows = rows
         .iter()
         .map(|row| {
-            assert!(row.value.is_empty());
+            assert_eq!(row.value, Vec::<u8>::new());
             let values = decode_row_key(&row.key).unwrap();
             (values.iter().map(text).collect(), row.support.len())
         })
@@ -315,7 +320,7 @@ fn join_matches_are_one_hashed_support_each() {
     feed.refresh(&Snapshot::new(fewer), &policy, &Profile::INITIAL, &mut host)
         .unwrap();
     let got = ops(&mut host, id);
-    assert!(matches!(&got[..], [DeltaOp::Update { support, .. }] if support.len() == 1));
+    assert!(matches!(got.as_slice(), [DeltaOp::Update { support, .. }] if support.len() == 1));
 }
 
 #[test]
@@ -392,7 +397,7 @@ fn views_are_separate_per_scope_and_per_query() {
     .unwrap();
     let id = subscribe(&mut host, &theirs);
     let (rows, _) = snapshot(&mut host, id);
-    assert!(rows.is_empty());
+    assert_eq!(rows.len(), 0);
     mine.refresh(
         &Snapshot::new(vec![]),
         &policy,
@@ -412,7 +417,7 @@ fn views_are_separate_per_scope_and_per_query() {
     // One op per support: x appears, gains its second support, then y.
     let got = ops(&mut host, id);
     assert!(matches!(
-        &got[..],
+        got.as_slice(),
         [
             DeltaOp::Insert { .. },
             DeltaOp::Update { .. },
@@ -437,7 +442,7 @@ fn an_oversized_result_commits_nothing() {
     assert_eq!(err, FeedError::TooManyRows { limit: 2 });
     assert_eq!(err.class(), "too_many_rows");
     assert_eq!(host.head(&feed.vis_key()).log_seq, 0);
-    assert!(feed.rows().is_empty());
+    assert_eq!(feed.rows().len(), 0);
 }
 
 #[test]

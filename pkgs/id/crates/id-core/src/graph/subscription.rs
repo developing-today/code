@@ -754,7 +754,6 @@ impl LiveView {
                     digest: s.digest,
                 });
                 self.watermark = Some(s.watermark);
-                Ok(())
             }
             SubEvent::Delta(b) => {
                 let Some(cursor) = self.cursor else {
@@ -776,9 +775,9 @@ impl LiveView {
                     digest: b.digest,
                 });
                 self.watermark = Some(b.watermark);
-                Ok(())
             }
         }
+        Ok(())
     }
 }
 
