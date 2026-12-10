@@ -109,7 +109,12 @@ fn web_route_durable_multi_op_survives_restart_with_mixed_replay_and_new() {
         let admission = WebRouteAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
         for (i, env) in envs.iter().take(4).enumerate() {
             let out = admission
-                .admit_route(op(&format!("dur-op-{i}")), env, &ctx("alice", TENANT_A), |_| Ok(i))
+                .admit_route(
+                    op(&format!("dur-op-{i}")),
+                    env,
+                    &ctx("alice", TENANT_A),
+                    |_| Ok(i),
+                )
                 .unwrap();
             assert!(matches!(out, WebRouteAdmissionOutcome::Committed { .. }));
         }
@@ -118,10 +123,18 @@ fn web_route_durable_multi_op_survives_restart_with_mixed_replay_and_new() {
     let admission = WebRouteAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
     for (i, env) in envs.iter().enumerate() {
         let out = admission
-            .admit_route(op(&format!("dur-op-{i}")), env, &ctx("alice", TENANT_A), |_| Ok(i))
+            .admit_route(
+                op(&format!("dur-op-{i}")),
+                env,
+                &ctx("alice", TENANT_A),
+                |_| Ok(i),
+            )
             .unwrap();
         if i < 4 {
-            assert!(matches!(out, WebRouteAdmissionOutcome::AlreadyCommitted { .. }));
+            assert!(matches!(
+                out,
+                WebRouteAdmissionOutcome::AlreadyCommitted { .. }
+            ));
         } else {
             assert!(matches!(out, WebRouteAdmissionOutcome::Committed { .. }));
         }
