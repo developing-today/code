@@ -695,6 +695,32 @@ fn bounded_journal_buffer_refuses_to_exceed_its_waiting_capacity() {
     assert_eq!(buffer.buffered_len(), 1);
 }
 
+proptest::proptest! {
+    #[test]
+    fn journal_buffer_never_exceeds_its_bound_for_any_waiting_sequence(seq in 1_u64..u64::MAX - 1) {
+        // Oracle: the configured capacity is an invariant over every
+        // forward gap, regardless of the sequence number that arrives.
+        let make_gap = |sequence: u64, id: u8| {
+            let mut entry = fields(0, id, &[id]);
+            entry.body_kind = BodyKindV1::JournalAppend;
+            entry.journal_link = Some(JournalLinkV1 {
+                start_id: [0xC1; 32],
+                prev_hash: [id; 32],
+                seq: sequence,
+            });
+            entry.sign(&key(3)).unwrap()
+        };
+        let mut buffer = JournalBuffer::new(1);
+        prop_assert!(buffer.push(make_gap(seq, 0xC2)).unwrap().is_empty());
+        prop_assert_eq!(buffer.buffered_len(), 1);
+        prop_assert_eq!(
+            buffer.push(make_gap(seq + 1, 0xC3)),
+            Err(JournalBufferError::Full { limit: 1 })
+        );
+        prop_assert_eq!(buffer.buffered_len(), 1);
+    }
+}
+
 const CARRIERS: [&str; 7] = ["quic", "wss", "rest", "email", "mqtt", "tor", "idbundle"];
 
 #[test]
