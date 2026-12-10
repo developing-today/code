@@ -18,13 +18,30 @@ use crate::world_hub::{OpenFuture, WorldOpener};
 pub struct HostedOpener<O> {
     storage: O,
     host: Arc<HostLifecycle>,
+    member_read_replica: Option<Arc<dyn WorldOpener>>,
 }
 
 impl<O: WorldOpener> HostedOpener<O> {
     /// Admit every open of `storage` through `host`.
     #[must_use]
     pub const fn new(storage: O, host: Arc<HostLifecycle>) -> Self {
-        Self { storage, host }
+        Self {
+            storage,
+            host,
+            member_read_replica: None,
+        }
+    }
+
+    /// Use `replicas` to open the configured read-only service for a hosted
+    /// world's member joins. The opener must return a read-only service for
+    /// the same world name; creation and admin traffic remain on `storage`.
+    #[must_use]
+    pub fn with_member_read_replica_opener(
+        mut self,
+        replicas: Arc<dyn WorldOpener>,
+    ) -> Self {
+        self.member_read_replica = Some(replicas);
+        self
     }
 
     /// Unscoped storage keeps legacy admission; configured storage hides
