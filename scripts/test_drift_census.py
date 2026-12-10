@@ -298,5 +298,42 @@ class ArgumentContractTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
 
 
+class SandboxVersionArgvTests(unittest.TestCase):
+    """#21329: probe argv is per-binary; restic rejects --version."""
+
+    EXPECTED = {
+        "fleet": ["--version"],
+        "tailscale": ["--version"],
+        "bws": ["--version"],
+        "op": ["--version"],
+        "restic": ["version"],
+    }
+
+    def test_every_sandbox_binary_has_an_explicit_argv(self):
+        self.assertEqual(set(census.SANDBOX_VERSION_ARGS), set(census.SANDBOX_BINARIES))
+        self.assertEqual(set(self.EXPECTED), set(census.SANDBOX_BINARIES))
+        for name in census.SANDBOX_BINARIES:
+            argv = census.sandbox_version_argv(name)
+            self.assertTrue(argv[0].endswith(name), argv)
+            self.assertEqual(argv[1:], self.EXPECTED[name], name)
+
+    def test_collect_sandbox_probes_restic_with_version_subcommand(self):
+        seen = []
+        original_run, original_pins = census._run, census.sandbox_pins
+        try:
+            census.sandbox_pins = lambda root: {n: "0.19.1" for n in census.SANDBOX_BINARIES}
+            def fake_run(argv, timeout_s=30):
+                seen.append(argv)
+                return "restic 0.19.1 compiled with go" if argv[1:] == ["version"] else "tool 0.19.1"
+            census._run = fake_run
+            rows = census.collect_sandbox(HERE.parent, WINDOW)
+        finally:
+            census._run, census.sandbox_pins = original_run, original_pins
+        self.assertEqual([a[1:] for a in seen], [self.EXPECTED[n] for n in census.SANDBOX_BINARIES])
+        restic = [r for r in rows if r.service == "restic"][0]
+        self.assertEqual(restic.running, "0.19.1")
+        self.assertNotEqual(restic.reason, "running version unreadable")
+
+
 if __name__ == "__main__":
     unittest.main()
