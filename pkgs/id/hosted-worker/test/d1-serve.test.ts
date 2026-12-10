@@ -279,6 +279,8 @@ test("after the switch an append is admitted against the D1 plane's ceiling", as
 });
 
 test("D1 usage drives the tenant step, refuses DO growth, and preserves append and export", async () => {
+  // Oracle: #15538's dual-plane budget criterion and #5868 decisions 3–5;
+  // D1 bytes must drive the tenant step, while its reserve and exit paths survive.
   const { db, userDo, open, peer, author, events } = await setup();
   assert.equal((await userDo.fetch(routed("/v1/kv/recover", { method: "PUT", body: "reclaimable" }))).status, 200);
   const large = await signEvent(author, {
@@ -329,6 +331,8 @@ test("D1 usage drives the tenant step, refuses DO growth, and preserves append a
 });
 
 test("DO usage independently drives the tenant step while D1 journal append remains available", async () => {
+  // Oracle: #15538's dual-plane budget criterion and #5868 decision 3;
+  // a refused DO plane must not consume the D1 journal append reserve.
   const { db, userDo, open, peer, author, events } = await setup();
   assert.equal(
     (await userDo.fetch(routed("/v1/kv/large", { method: "PUT", body: "d".repeat(8_192) }))).status,
