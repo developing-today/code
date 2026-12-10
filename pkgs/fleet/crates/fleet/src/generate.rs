@@ -266,8 +266,8 @@ impl IdEncoding {
                 }
                 let mut out = Vec::with_capacity(text.len() / 2);
                 for pair in text.as_bytes().chunks_exact(2) {
-                    let high = hex_nibble(pair[0]).ok_or(IdEncodingError::InvalidDigit)?;
-                    let low = hex_nibble(pair[1]).ok_or(IdEncodingError::InvalidDigit)?;
+                    let high = hex_nibble(pair[0])?;
+                    let low = hex_nibble(pair[1])?;
                     out.push((high << 4) | low);
                 }
                 Ok(out)
@@ -301,14 +301,12 @@ impl fmt::Display for IdEncodingError {
 
 impl std::error::Error for IdEncodingError {}
 
-const fn hex_nibble(byte: u8) -> Option<u8> {
+const fn hex_nibble(byte: u8) -> Result<u8, IdEncodingError> {
     match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        // Initial registry slice accepts either case; the canonicality
-        // check is added after the failing-first test establishes the gap.
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Err(IdEncodingError::NonCanonical),
+        _ => Err(IdEncodingError::InvalidDigit),
     }
 }
 
