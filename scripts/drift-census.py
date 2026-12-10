@@ -56,6 +56,23 @@ DEFAULT_WINDOW_S = 24 * 60 * 60
 LAPTOP_SERVICES = ("system-generation",)
 SANDBOX_BINARIES = ("fleet", "tailscale", "bws", "op", "restic")
 
+# Version-probe arguments are per-binary: restic rejects --version and
+# uses the `version` subcommand (#21329). Every SANDBOX_BINARIES entry
+# must appear here explicitly, so a new binary cannot silently inherit
+# the wrong flag form.
+SANDBOX_VERSION_ARGS = {
+    "fleet": ("--version",),
+    "tailscale": ("--version",),
+    "bws": ("--version",),
+    "op": ("--version",),
+    "restic": ("version",),
+}
+
+
+def sandbox_version_argv(name: str) -> list[str]:
+    """Read-only version-probe argv for one sandbox binary."""
+    return [shutil.which(name) or name, *SANDBOX_VERSION_ARGS[name]]
+
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)*)")
 
 UPDATE_EXCEPTION_PROBES = {
@@ -407,12 +424,12 @@ def collect_vendor_exceptions(root: Path, fixture: dict | None = None) -> list[R
 
 
 def collect_sandbox(root: Path, window_s: int) -> list[Row]:
-    """Seat binaries vs the bootstrap pin (read-only --version probes)."""
+    """Seat binaries vs the bootstrap pin (read-only version probes)."""
     pinned = sandbox_pins(root)
     rows = []
     for name in SANDBOX_BINARIES:
         pin = pinned.get(name, "unreadable")
-        running = _version_of(_run([shutil.which(name) or name, "--version"]))
+        running = _version_of(_run(sandbox_version_argv(name)))
         rows.append(evaluate("sandbox", name, pin, running, None, window_s, [], []))
     return rows
 
