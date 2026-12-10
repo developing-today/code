@@ -54,6 +54,11 @@ use id_worlds::world_session::{Inbound, MAX_FRAME_BYTES, SessionIo, WorldService
 /// schema version is negotiated inside the first ID frames, not here).
 pub const WSS_SUBPROTOCOL: &str = "id.v1";
 
+/// WebSocket subprotocol that carries one canonical #5808 postcard frame
+/// per binary message. The world-session JSON request remains in the
+/// envelope payload for this first adapter slice.
+pub const POSTCARD_SUBPROTOCOL: &str = "id.postcard.v1";
+
 /// Largest accepted WebSocket message: one length-prefixed frame
 /// (4-byte prefix + up to [`MAX_FRAME_BYTES`] payload). The §3.2
 /// correction: the old `ws.max_message_size(MAX_FRAME_BYTES)` guard

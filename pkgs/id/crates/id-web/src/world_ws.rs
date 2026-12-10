@@ -30,11 +30,14 @@ use std::{
 use id_directory::directory::Refusal;
 use id_directory::directory_auth::{Caller, Signed};
 use id_directory::directory_view::DirectoryAction;
+use id_sync::wire_frame::{FrameError, FrameKind, FrameV1};
 use id_worlds::world::JoinCapability;
 use id_worlds::world_hub::{ResolveError, WorldHub};
 use id_worlds::world_session::{Inbound, InviteError, MAX_FRAME_BYTES, SessionIo, run_session};
 
-use super::wss_https::{MAX_WS_MESSAGE_BYTES, WSS_SUBPROTOCOL, decode_carrier_message};
+use super::wss_https::{
+    MAX_WS_MESSAGE_BYTES, POSTCARD_SUBPROTOCOL, WSS_SUBPROTOCOL, decode_carrier_message,
+};
 
 /// HTTP answer for a hub lease failure (#1067, F12.10): the global
 /// ceilings (`Busy`, `TooManyWorlds`) stay 503, while a per-account
@@ -114,6 +117,23 @@ impl Default for WorldWsAdapterRegistry {
                 async move {
                     if let Some(hub) = state.hub {
                         run_ws_session(&hub, socket, WS_PING_INTERVAL).await;
+                    }
+                }
+                .boxed()
+            }),
+        );
+        registry.adapters.insert(
+            POSTCARD_SUBPROTOCOL.to_owned(),
+            Arc::new(|state, socket| {
+                async move {
+                    if let Some(hub) = state.hub {
+                        run_ws_session_with_format(
+                            &hub,
+                            socket,
+                            WS_PING_INTERVAL,
+                            WsInboundFormat::PostcardV1,
+                        )
+                        .await;
                     }
                 }
                 .boxed()
@@ -957,8 +977,8 @@ async fn handler_with_adapters(
     // §3.2 correction (#5811 → #8215): one binary message carries the whole
     // length-prefixed frame (4-byte prefix + payload), so the ceiling is
     // MAX_FRAME_BYTES + 4. The payload limit itself is unchanged.
-    // The WSS carrier mode negotiates subprotocol [`WSS_SUBPROTOCOL`]; the
-    // schema version stays inside the first ID frames (#5809), never here.
+    // Subprotocols select a carrier adapter; the schema version stays inside
+    // the first ID frames (#5809), never in the HTTP negotiation token.
     let requested_protocols = ws.requested_protocols().count();
     let ws = ws.protocols(adapters.protocols());
     let adapter = match ws.selected_protocol() {
@@ -985,11 +1005,37 @@ async fn handler_with_adapters(
 const WS_PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 async fn run_ws_session(hub: &WorldHub, socket: WebSocket, ping_interval: std::time::Duration) {
+    run_ws_session_with_format(
+        hub,
+        socket,
+        ping_interval,
+        WsInboundFormat::LengthPrefixedJson,
+    )
+    .await;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WsInboundFormat {
+    /// The existing `id.v1` carrier accepts JSON text and length-prefixed
+    /// binary messages containing JSON payloads.
+    LengthPrefixedJson,
+    /// The versioned postcard subprotocol accepts one #5808 direct frame
+    /// per binary message, with a JSON world-session request as payload.
+    PostcardV1,
+}
+
+async fn run_ws_session_with_format(
+    hub: &WorldHub,
+    socket: WebSocket,
+    ping_interval: std::time::Duration,
+    inbound_format: WsInboundFormat,
+) {
     let (sender, receiver) = socket.split();
     let mut io = WsIo {
         sender,
         receiver,
         pending: std::collections::VecDeque::new(),
+        inbound_format,
         ping: tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval),
         awaiting_pong: false,
     };
@@ -1005,6 +1051,22 @@ fn carrier_payload_to_inbound(payload: Vec<u8>) -> Inbound {
         Ok(_) => Inbound::Oversized,
         Err(_) => Inbound::Unsupported,
     }
+}
+
+/// Decode one #5808 postcard frame for the world endpoint. The envelope is
+/// the binary carrier contract; its direct-message payload remains the
+/// existing JSON `ClientFrame` until world-session payload schemas are
+/// versioned independently. Authentication still occurs in `run_session`.
+fn postcard_payload_to_inbound(payload: &[u8]) -> Inbound {
+    let frame = match FrameV1::decode(payload) {
+        Ok(frame) => frame,
+        Err(FrameError::Oversized(_)) => return Inbound::Oversized,
+        Err(_) => return Inbound::Unsupported,
+    };
+    if frame.endpoint_kind() != Ok(FrameKind::Direct) || frame.flags != 0 {
+        return Inbound::Unsupported;
+    }
+    carrier_payload_to_inbound(frame.payload)
 }
 
 /// Server frames retained per held session for SSE replay. A stream
@@ -1444,6 +1506,7 @@ struct WsIo {
     /// Decoded text payloads from one multi-frame binary message, queued
     /// because [`SessionIo::recv`] yields a single inbound unit per call.
     pending: std::collections::VecDeque<Inbound>,
+    inbound_format: WsInboundFormat,
     /// Server keepalive cadence (#18620): while `recv` waits, a Ping
     /// goes out on every tick. The first tick is one full interval
     /// after the socket opens (see `run_ws_session`).
@@ -1473,11 +1536,22 @@ impl SessionIo for WsIo {
         loop {
             tokio::select! {
                 received = self.receiver.next() => match received {
-                    Some(Ok(Message::Text(text))) if text.len() <= MAX_FRAME_BYTES => {
+                    Some(Ok(Message::Text(text)))
+                        if self.inbound_format == WsInboundFormat::LengthPrefixedJson
+                            && text.len() <= MAX_FRAME_BYTES =>
+                    {
                         return Inbound::Text(text.to_string());
                     }
-                    Some(Ok(Message::Text(_))) => return Inbound::Oversized,
+                    Some(Ok(Message::Text(_)))
+                        if self.inbound_format == WsInboundFormat::LengthPrefixedJson =>
+                    {
+                        return Inbound::Oversized;
+                    }
+                    Some(Ok(Message::Text(_))) => return Inbound::Unsupported,
                     Some(Ok(Message::Binary(bytes))) => {
+                        if self.inbound_format == WsInboundFormat::PostcardV1 {
+                            return postcard_payload_to_inbound(&bytes);
+                        }
                         // WSS carrier mode (record §3.3): one binary message
                         // carries whole length-prefixed frames. Decode with
                         // the shared codec; anything malformed or oversized
