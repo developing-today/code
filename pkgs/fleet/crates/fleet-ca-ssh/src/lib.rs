@@ -10,8 +10,6 @@ use zeroize::Zeroizing;
 /// Errors returned by SSH key operations.
 #[derive(Debug)]
 pub enum Error {
-    /// The operation is not implemented yet.
-    NotImplemented,
     /// The underlying SSH key parser or serializer rejected the input.
     Key(ssh_key::Error),
 }
@@ -32,8 +30,9 @@ pub struct SshKeyPair {
 impl SshKeyPair {
     /// Generate a new Ed25519 keypair from the operating system CSPRNG.
     pub fn generate_ed25519() -> Result<Self, Error> {
-        let _ = (&mut OsRng, Algorithm::Ed25519);
-        Err(Error::NotImplemented)
+        PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+            .map(|private| Self { private })
+            .map_err(Error::from)
     }
 
     /// Parse an OpenSSH private key in memory. Callers choose the input
@@ -47,17 +46,12 @@ impl SshKeyPair {
     /// Export the private key in OpenSSH format. The returned buffer
     /// zeroizes itself when dropped.
     pub fn export_openssh(&self) -> Result<Zeroizing<String>, Error> {
-        self.private
-            .to_openssh(LineEnding::LF)
-            .map_err(Error::from)
+        self.private.to_openssh(LineEnding::LF).map_err(Error::from)
     }
 
     /// Export the public half in the authorized-keys line format.
     pub fn public_authorized_key(&self) -> Result<String, Error> {
-        self.private
-            .public_key()
-            .to_openssh()
-            .map_err(Error::from)
+        self.private.public_key().to_openssh().map_err(Error::from)
     }
 }
 
@@ -90,8 +84,12 @@ mod tests {
         let imported = SshKeyPair::import_openssh(&private_text).expect("import private key");
 
         assert_eq!(
-            original.public_authorized_key().expect("original public key"),
-            imported.public_authorized_key().expect("imported public key")
+            original
+                .public_authorized_key()
+                .expect("original public key"),
+            imported
+                .public_authorized_key()
+                .expect("imported public key")
         );
     }
 }
