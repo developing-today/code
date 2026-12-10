@@ -759,6 +759,39 @@ async fn session_links_listing_without_session_is_denied() {
 }
 
 #[tokio::test]
+async fn account_page_exposes_session_scoped_link_history_client() {
+    let h = harness().await;
+
+    let anonymous = h
+        .client
+        .get(format!("{}/account", h.issuer))
+        .send()
+        .await
+        .expect("anonymous account page");
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    assert!(audit_has(&h, "account", "denied", "no_session", ""));
+
+    let cookie = local_session(&h).await;
+    let page = h
+        .client
+        .get(format!("{}/account", h.issuer))
+        .header(header::COOKIE, &cookie)
+        .send()
+        .await
+        .expect("account page");
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(page.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    let html = page.text().await.expect("account page html");
+
+    // The UI delegates its rows to the existing, account-scoped API;
+    // textContent is the rendering oracle for untrusted provider and
+    // subject names (it cannot interpret a subject as markup).
+    assert!(html.contains("fetch('/account/links'"));
+    assert!(html.contains("cell.textContent = value"));
+    assert!(!html.contains("innerHTML"));
+}
+
+#[tokio::test]
 async fn session_establishment_rate_limit_stops_issuing_cookies() {
     let h = harness().await;
     // Ten logins establish sessions; the eleventh still signs in
