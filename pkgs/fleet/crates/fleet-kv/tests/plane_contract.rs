@@ -1,9 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use fleet_kv::blob::{Partition, digest};
-use fleet_kv::plane::{
-    CAPABILITY_TTL_MS, GRACE_MS, MemoryPlane, PlaneError, STAGING_TTL_MS,
-};
+use fleet_kv::plane::{CAPABILITY_TTL_MS, GRACE_MS, MemoryPlane, PlaneError, STAGING_TTL_MS};
 
 #[test]
 fn memory_plane_stage_publish_and_reap_lifecycle() {

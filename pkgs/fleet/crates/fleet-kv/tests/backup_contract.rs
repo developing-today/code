@@ -12,10 +12,8 @@ fn backup_files_dir_errors_and_missing_snapshot() {
     assert!(!err.code().is_empty());
     assert!(!err.to_string().is_empty());
 
-    let missing = std::env::temp_dir().join(format!(
-        "fleet_kv_missing_snap_{}",
-        std::process::id()
-    ));
+    let missing =
+        std::env::temp_dir().join(format!("fleet_kv_missing_snap_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&missing);
     assert!(inspect(&missing).is_err());
 }
