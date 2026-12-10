@@ -474,14 +474,9 @@ fn live_sub_fanout_profile() {
         let mut subscribers = Vec::with_capacity(subscriber_count);
         for index in 0..subscriber_count {
             let policy = if index % 2 == 0 { &policy_a } else { &policy_b };
-            let mut sub = Subscription::register(
-                liked(),
-                &initial,
-                policy,
-                &profile,
-                config(2, COMMITS + 1, COMMITS + 1),
-            )
-            .unwrap();
+            let mut sub =
+                Subscription::register(liked(), &initial, policy, &profile, config(2, 2, 1))
+                    .unwrap();
             assert_eq!(sub.poll().len(), 1, "registration snapshot is delivered");
             subscribers.push(sub);
         }
@@ -530,7 +525,7 @@ fn live_sub_fanout_profile() {
             commit_times.push(commit_start.elapsed());
         }
         let elapsed = start.elapsed();
-        let commits_per_second = COMMITS as f64 / elapsed.as_secs_f64();
+        let commits_per_second = f64::from(u32::try_from(COMMITS).unwrap()) / elapsed.as_secs_f64();
         eprintln!(
             "GraphSub fan-out: subscribers={subscriber_count} commits={COMMITS} \
              delivered={delivered} elapsed_ms={:.3} commits_per_second={commits_per_second:.1} \
