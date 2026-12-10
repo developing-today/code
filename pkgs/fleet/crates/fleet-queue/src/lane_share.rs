@@ -635,8 +635,27 @@ mod tests {
         assert_eq!(report["latest"]["rolling_share"], json!(0.4));
 
         let mut rows = rows;
-        rows.push(direct("code", "2026-11-04"));
+        rows.push(direct("code", "2026-11-04").with_fallback("timeout"));
+        rows.push(LedgerRow::excluded(
+            "code",
+            "2026-11-04",
+            "terminal-cancelled",
+        ));
         let report = report_json(&rows, "2026-11-01", "2026-11-04");
         assert_eq!(report["alert_fire_dates"], json!(["2026-11-04"]));
+        assert_eq!(
+            report["alerts"],
+            json!([{
+                "date": "2026-11-04",
+                "rolling_share": 4.0 / 11.0,
+                "miss_breakdown": {
+                    "opencode": 4,
+                    "direct": 7,
+                    "excluded": 1,
+                    "exclusions_by_reason": {"terminal-cancelled": 1},
+                    "fallbacks_by_reason": {"timeout": 1},
+                }
+            }])
+        );
     }
 }
