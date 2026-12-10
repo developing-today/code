@@ -100,7 +100,7 @@ init = |seed| {
         [3],
     )
     key = shuffle(base_key, actual_seed)
-    commit = sha256_hex(Str.to_utf8("codenames-v1|${U64.to_str(actual_seed)}|${Str.join_with(List.map(key, U64.to_str), ",")}"))
+    commit = board_commitment(actual_seed, key)
     {
         seed: actual_seed,
         words: board_words,
@@ -154,7 +154,11 @@ apply = |m, command, args| match command {
     }
     "guess" => guess(m, parse_num(arg(args, 0)))
     "end" => if m.phase == "guess" and is_agent(m.viewer, m.team) { next_team(m, "${m.team} ended turn") } else { err(m, "not_your_turn") }
-    "reveal" => if m.phase == "over" { { ..m, revealed: Bool.True, journal: add(m.journal, "key revealed ${Str.join_with(List.map(m.key, U64.to_str), ",")}"), last_msg: "REVEALED ${Str.join_with(List.map(m.key, U64.to_str), ",")}" } } else { err(m, "not_over") }
+    "reveal" => if m.phase == "over" {
+        key_text = Str.join_with(List.map(m.key, U64.to_str), ",")
+        integrity = if board_commitment(m.seed, m.key) == m.commitment { "ok" } else { "mismatch" }
+        { ..m, revealed: Bool.True, journal: add(m.journal, "key revealed ${key_text} commitment=${integrity}"), last_msg: "REVEALED ${key_text} commitment=${integrity}" }
+    } else { err(m, "not_over") }
     "help" => { ..m, last_msg: "COMMANDS: as red-spymaster|red-agent|blue-spymaster|blue-agent|spectator | clue <word> <count> | guess <1..25> | end | reveal" }
     "quit" => { ..m, last_msg: "BYE codenames" }
     "" => m
@@ -317,6 +321,9 @@ parse_num = |s| {
     if parsed.valid { parsed.value } else { 0 }
 }
 
+board_commitment : U64, List(U64) -> Str
+board_commitment = |seed, key| sha256_hex(Str.to_utf8("codenames-v1|${U64.to_str(seed)}|${Str.join_with(List.map(key, U64.to_str), ",")}"))
+
 short : Str -> Str
 short = |s| bytes_str(List.take_first(Str.to_utf8(s), 12))
 
@@ -338,12 +345,39 @@ json_num = |obj, key| match RocJson.get(obj, key) { Ok(v) => match RocJson.as_nu
 json_array : RocJson, Str -> List(RocJson)
 json_array = |obj, key| match RocJson.get(obj, key) { Ok(v) => match RocJson.as_array(v) { Ok(xs) => xs Err(_) => [] } Err(_) => [] }
 
-expect List.len(init(12).key) == 25
-expect List.len(List.keep_if(init(12).key, |role| role == 0)) == 9
-expect List.len(List.keep_if(init(12).key, |role| role == 1)) == 8
-expect List.len(List.keep_if(init(12).key, |role| role == 2)) == 7
-expect List.len(List.keep_if(init(12).key, |role| role == 3)) == 1
+# Oracle: the Codenames setup rules require 25 unique positions split 9/8/7/1.
+# Sweep seeds to exercise the deterministic shuffle invariant over many boards.
+expect List.all(seq(64), |seed| {
+    m = init(seed)
+    List.len(m.key) == 25
+    and List.len(m.words) == 25
+    and List.len(List.keep_if(m.key, |role| role == 0)) == 9
+    and List.len(List.keep_if(m.key, |role| role == 1)) == 8
+    and List.len(List.keep_if(m.key, |role| role == 2)) == 7
+    and List.len(List.keep_if(m.key, |role| role == 3)) == 1
+})
 expect init(12).commitment == init(12).commitment
+expect {
+    m = { ..init(12), phase: "over", winner: "red" }
+    revealed = apply(m, "reveal", [])
+    revealed.revealed and Str.contains(revealed.last_msg, "commitment=ok")
+}
+expect {
+    base = init(12)
+    tampered = { ..base, phase: "over", key: List.drop_first(base.key, 1) }
+    Str.contains(apply(tampered, "reveal", []).last_msg, "commitment=mismatch")
+}
+# Oracle: the projection contract hides every unrevealed role from operatives
+# and spectators, while either spymaster gets all 25 key labels.
+expect List.all(seq(64), |seed| {
+    m = init(seed)
+    agent = { ..m, viewer: "red-agent" }
+    spectator = { ..m, viewer: "spectator" }
+    spymaster = { ..m, viewer: "red-spymaster" }
+    List.all(projection(agent), |line| Str.contains(line, " hidden"))
+    and List.all(projection(spectator), |line| Str.contains(line, " hidden"))
+    and List.count_if(projection(spymaster), |line| !Str.contains(line, " hidden")) == 25
+})
 expect {
     m = init(12)
     agent = { ..m, viewer: "red-agent" }
