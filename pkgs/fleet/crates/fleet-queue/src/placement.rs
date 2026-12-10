@@ -31,6 +31,7 @@
 //!   repo-queue dispatch --repo <owner/name> --command '<cmd>'
 //!       [--ref SHA] [--runner auto|github|blacksmith]
 //!       [--surface ID] [--push-nix-cache] [--actions-cache KEY:PATH]
+//!       [--laptop-tiers TIER[,TIER...]]
 //!       [--allow-paid-blacksmith MINUTES] [--laptop-busy]
 //!       [--dispatch] [--json] [--registry PATH]
 //!     Dry-run unless --dispatch. Prints the decision and, when a
@@ -142,6 +143,10 @@ pub struct Job {
     pub push_nix_cache: bool,
     pub actions_cache: Option<String>,
     pub actions_cache_restore_keys: Vec<String>,
+    /// Laptop credential tiers provisioned by name inside a
+    /// `fleet-command.yml` job (t1, t2, and/or t3). This carries only
+    /// tier names, never credential values (#16368).
+    pub laptop_tiers: Option<String>,
     pub allow_paid_blacksmith: f64,
     /// Workflow job timeout (`--timeout-minutes`, 5–120). None leaves
     /// the workflow's own default (60) in force (#13178).
@@ -168,6 +173,7 @@ impl Job {
             "push_nix_cache": self.push_nix_cache,
             "actions_cache": self.actions_cache,
             "actions_cache_restore_keys": self.actions_cache_restore_keys,
+            "laptop_tiers": self.laptop_tiers,
             "allow_paid_blacksmith": self.allow_paid_blacksmith,
             "timeout_minutes": self.timeout_minutes,
         })
@@ -198,6 +204,10 @@ impl Job {
         let repo = v.get("repo")?.as_str()?.to_string();
         let command = v.get("command")?.as_str()?.to_string();
         let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        let laptop_tiers = match s("laptop_tiers") {
+            Some(raw) => Some(normalize_laptop_tiers(&raw)?),
+            None => None,
+        };
         Some(Job {
             repo,
             command,
@@ -223,6 +233,7 @@ impl Job {
                         .collect()
                 })
                 .unwrap_or_default(),
+            laptop_tiers,
             allow_paid_blacksmith: v
                 .get("allow_paid_blacksmith")
                 .and_then(|x| x.as_f64())
@@ -235,6 +246,20 @@ impl Job {
             session_handle: None,
         })
     }
+}
+
+/// Canonicalize an explicit list of laptop tiers. The dispatch input
+/// accepts only tier names; arbitrary values (especially credential
+/// material) never enter the workflow payload.
+fn normalize_laptop_tiers(raw: &str) -> Option<String> {
+    let mut tiers = Vec::new();
+    for tier in raw.split(',') {
+        if !matches!(tier, "t1" | "t2" | "t3") || tiers.contains(&tier) {
+            return None;
+        }
+        tiers.push(tier);
+    }
+    Some(tiers.join(","))
 }
 
 /// The range fleet-command.yml accepts for its `timeout_minutes` input.
@@ -1520,6 +1545,7 @@ const DISPATCH_USAGE: &str = "usage: repo-queue dispatch --repo <owner/name> --c
 [--ref REF] [--runner auto|github|blacksmith] [--platform linux|macos] [--container IMAGE] \
 [--surface ID] [--followup HANDLE|OWNER/REPO#RUN_ID] [--push-nix-cache] \
 [--actions-cache KEY:PATH] [--actions-cache-restore-key PREFIX]... \
+[--laptop-tiers TIER[,TIER...]] \
 [--allow-paid-blacksmith MINUTES] [--timeout-minutes 5-120] \
 [--laptop-busy] [--dispatch] [--json] [--registry PATH]\nDry-run unless --dispatch; prints the placement decision.";
 
@@ -1536,6 +1562,7 @@ fn run_dispatch(args: &[String]) -> R<i32> {
     let mut push_nix_cache = false;
     let mut actions_cache: Option<String> = None;
     let mut actions_cache_restore_keys: Vec<String> = Vec::new();
+    let mut laptop_tiers: Option<String> = None;
     let mut allow_paid: f64 = 0.0;
     let mut timeout_minutes: Option<u32> = None;
     let mut laptop_busy_flag = false;
@@ -1615,6 +1642,16 @@ fn run_dispatch(args: &[String]) -> R<i32> {
                 }
                 actions_cache_restore_keys.push(prefix);
             }
+            "--laptop-tiers" => {
+                i += 1;
+                let raw = need(&rest, i, "--laptop-tiers")?;
+                laptop_tiers = Some(normalize_laptop_tiers(&raw).ok_or_else(|| {
+                    Die(
+                        "--laptop-tiers must be a comma-separated list of unique tiers: t1,t2,t3"
+                            .to_string(),
+                    )
+                })?);
+            }
             "--allow-paid-blacksmith" => {
                 i += 1;
                 let v = need(&rest, i, "--allow-paid-blacksmith")?;
@@ -1677,6 +1714,7 @@ fn run_dispatch(args: &[String]) -> R<i32> {
         push_nix_cache,
         actions_cache,
         actions_cache_restore_keys,
+        laptop_tiers,
         allow_paid_blacksmith: allow_paid,
         timeout_minutes,
         session_handle: None,
@@ -2659,6 +2697,7 @@ mod tests {
             push_nix_cache: false,
             actions_cache: None,
             actions_cache_restore_keys: vec![],
+            laptop_tiers: None,
             allow_paid_blacksmith: 0.0,
             timeout_minutes: None,
             session_handle: None,
@@ -3843,7 +3882,55 @@ mod tests {
         };
         let inputs = adapter.workflow_inputs(&tier_job, None);
         assert_eq!(inputs["laptop_tiers"], "t2");
-        assert!(!inputs.to_string().contains("laptop-agent-token"));
+        assert_eq!(inputs["command"], tier_job.command);
+        assert!(inputs.get("commander_machine_bearer").is_none());
+        assert!(inputs.get("laptop_agent_token").is_none());
+        assert!(inputs.get("session_proxy").is_none());
+
+        let mut invalid = stored;
+        invalid["laptop_tiers"] = json!("t2,not-a-tier");
+        assert!(Job::from_json(&invalid).is_none());
+    }
+
+    /// Oracle: only unique tier names from the workflow's allowlist
+    /// can be carried into a Job; arbitrary strings never become
+    /// dispatch metadata.
+    #[test]
+    fn laptop_tier_names_are_allowlisted_and_unique_16368() {
+        assert_eq!(normalize_laptop_tiers("t2").as_deref(), Some("t2"));
+        assert_eq!(
+            normalize_laptop_tiers("t1,t2,t3").as_deref(),
+            Some("t1,t2,t3")
+        );
+        for invalid in ["", "t2,", "t2,t2", "T2", "t2,not-a-tier", "t2, bad"] {
+            assert!(normalize_laptop_tiers(invalid).is_none());
+        }
+    }
+
+    /// Oracle: placement refuses a laptop-tier request when the
+    /// selected surface does not declare the corresponding workflow
+    /// input, rather than silently dispatching without provisioning.
+    #[test]
+    fn laptop_tier_requires_declared_workflow_input_16368() {
+        let mut stored = job().to_json();
+        stored["laptop_tiers"] = json!("t2");
+        let tier_job = Job::from_json(&stored).expect("valid stored job");
+        let adapter = GithubActionsAdapter {
+            surface: json!({
+                "id": "fleet-personal",
+                "kind": "github-actions",
+                "owner": "dezren39",
+                "repo": "dezren39/fleet",
+                "workflow": "fleet-command.yml",
+                "status": "active",
+                "targets": ["developing-today/*"],
+            }),
+            force_runner: "github",
+        };
+        let (eligible, reason) =
+            adapter.eligible(&tier_job, &ctx(&[], 0.0, false), &FakeGh::default());
+        assert!(!eligible);
+        assert!(reason.contains("does not declare the fleet-command laptop_tiers input"));
     }
 
     /// #13178: the stored job keeps `timeout_minutes` so a queued
