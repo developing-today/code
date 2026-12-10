@@ -18,12 +18,17 @@ fn request_queue_grant_transitions_append_verified_evidence() {
     assert_eq!(sm.state(), &DeletionState::Available);
 
     assert_eq!(
-        sm.apply("alice", DeletionAction::Request { request_id: 10 }, &key).unwrap(),
+        sm.apply("alice", DeletionAction::Request { request_id: 10 }, &key)
+            .unwrap(),
         TransitionOutcome::Applied
     );
-    assert_eq!(sm.state(), &DeletionState::DeleteRequested { request_id: 10 });
     assert_eq!(
-        sm.apply("alice", DeletionAction::Request { request_id: 10 }, &key).unwrap(),
+        sm.state(),
+        &DeletionState::DeleteRequested { request_id: 10 }
+    );
+    assert_eq!(
+        sm.apply("alice", DeletionAction::Request { request_id: 10 }, &key)
+            .unwrap(),
         TransitionOutcome::Idempotent
     );
 
