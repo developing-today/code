@@ -540,7 +540,7 @@ fn admission_enforces_window_revocation_and_replay_at_receipt() {
     });
     assert_eq!(
         fresh.admit(&fork_fields.sign(&key(3)).unwrap(), now, never),
-        Err(AdmissionError::JournalFork { seq: 2 })
+        Err(AdmissionError::JournalFork(2))
     );
 
     let mut third_fields = fields(0, 0xEB, b"third");
@@ -553,6 +553,18 @@ fn admission_enforces_window_revocation_and_replay_at_receipt() {
     let third = third_fields.sign(&key(3)).unwrap();
     assert_eq!(fresh.admit(&third, now, never), Ok(Admitted::Fresh));
 
+    let mut reused_seq_fields = fields(0, 0xEC, b"sequence reuse");
+    reused_seq_fields.body_kind = BodyKindV1::JournalAppend;
+    reused_seq_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: second.content_hash().unwrap(),
+        seq: 2,
+    });
+    assert_eq!(
+        fresh.admit(&reused_seq_fields.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalConflict(2))
+    );
+
     let mut genesis_fork = fields(0, 0xEA, b"bad genesis");
     genesis_fork.body_kind = BodyKindV1::JournalAppend;
     genesis_fork.journal_link = Some(JournalLinkV1 {
@@ -562,7 +574,7 @@ fn admission_enforces_window_revocation_and_replay_at_receipt() {
     });
     assert_eq!(
         fresh.admit(&genesis_fork.sign(&key(3)).unwrap(), now, never),
-        Err(AdmissionError::JournalFork { seq: 0 })
+        Err(AdmissionError::JournalFork(0))
     );
 }
 
