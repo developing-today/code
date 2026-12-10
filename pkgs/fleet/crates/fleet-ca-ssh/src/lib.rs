@@ -42,10 +42,33 @@ pub fn merge_authorized_key<T: AuthorizedKeysTarget>(
     target: &mut T,
     entry: &str,
 ) -> Result<(), Error> {
-    // TODO: validate and plan the complete merge before touching the target.
-    let mut merged = target.contents().to_vec();
+    if entry.contains('\r') || entry.contains('\n') {
+        return Err(Error::InvalidAuthorizedKeys);
+    }
+    ssh_key::PublicKey::from_openssh(entry)?;
+
+    let previous = target.contents().to_vec();
+    let current = core::str::from_utf8(&previous).map_err(|_| Error::InvalidAuthorizedKeys)?;
+    if current.contains('\0') {
+        return Err(Error::InvalidAuthorizedKeys);
+    }
+
+    // An exact existing line is already the requested state. Do not create a
+    // needless backup or rewrite a document whose bytes need no change.
+    if current.lines().any(|line| line == entry) {
+        return Ok(());
+    }
+
+    let mut merged = previous.clone();
+    if !merged.is_empty() && !merged.ends_with(b"\n") {
+        merged.push(b'\n');
+    }
     merged.extend_from_slice(entry.as_bytes());
     merged.push(b'\n');
+
+    // All input checks and merge planning are complete before the first
+    // mutation. The target's backup receives the exact prior bytes.
+    target.backup(&previous);
     target.write(merged);
     Ok(())
 }
@@ -158,8 +181,9 @@ mod tests {
     #[test]
     fn malformed_entry_is_rejected_before_backup_or_write() {
         // Oracle: the synthetic target's event log must stay empty on invalid input.
+        let existing = generated_public_key();
         let mut target = SyntheticTarget {
-            contents: b"existing-key comment\n".to_vec(),
+            contents: format!("{existing}\n").into_bytes(),
             ..SyntheticTarget::default()
         };
 
@@ -167,27 +191,47 @@ mod tests {
         assert!(target.events.is_empty());
         assert_eq!(target.writes, 0);
         assert!(target.backups.is_empty());
-        assert_eq!(target.contents, b"existing-key comment\n");
+        assert_eq!(target.contents, format!("{existing}\n").into_bytes());
     }
 
     #[test]
     fn successful_merge_backs_up_first_and_preserves_unrelated_entries() {
         // Oracle: the synthetic target records backup bytes and mutation order.
-        let before = b"# managed elsewhere\nssh-ed25519 AAAA-unrelated existing comment\n";
+        let unrelated = generated_public_key();
+        let before = format!("# managed elsewhere\n{unrelated}\n").into_bytes();
         let mut target = SyntheticTarget {
-            contents: before.to_vec(),
+            contents: before.clone(),
             ..SyntheticTarget::default()
         };
         let added = generated_public_key();
 
         merge_authorized_key(&mut target, &added).expect("merge public key");
 
-        assert_eq!(target.backups, [before.to_vec()]);
+        assert_eq!(target.backups, [before.clone()]);
         assert_eq!(target.events, ["backup", "write"]);
         assert_eq!(target.writes, 1);
-        assert!(target.contents.starts_with(before));
-        assert!(String::from_utf8(target.contents)
-            .expect("authorized-keys text")
-            .contains(&added));
+        assert!(target.contents.starts_with(&before));
+        assert!(
+            String::from_utf8(target.contents)
+                .expect("authorized-keys text")
+                .contains(&added)
+        );
+    }
+
+    #[test]
+    fn existing_exact_entry_is_a_no_op() {
+        // Oracle: a target already in the requested state has no backup or write.
+        let entry = generated_public_key();
+        let mut existing = entry.as_bytes().to_vec();
+        existing.push(b'\n');
+        let mut target = SyntheticTarget {
+            contents: existing.clone(),
+            ..SyntheticTarget::default()
+        };
+
+        merge_authorized_key(&mut target, &entry).expect("existing entry is valid");
+
+        assert!(target.events.is_empty());
+        assert_eq!(target.contents, existing);
     }
 }
