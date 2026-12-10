@@ -40,6 +40,7 @@
 
 use std::fmt;
 
+use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroizing;
 
 /// The contract version this module implements. A request naming any
@@ -126,6 +127,12 @@ pub enum Algorithm {
     /// [`generate`] refuses this algorithm because the policy does
     /// not travel in a [`GenerateRequest`].
     AsciiPassword { len: usize },
+    /// A password sampled from caller-supplied Unicode grapheme
+    /// clusters (GEN-02, #21758). Produced by
+    /// [`generate_grapheme_password`], which owns the policy;
+    /// [`generate`] refuses this algorithm because the alphabet does
+    /// not travel in a [`GenerateRequest`].
+    GraphemePassword { len: usize },
     /// An RFC 9562 UUIDv4 identifier (GEN-03, #18849). Produced by
     /// [`generate_uuid4`], which owns the construction;
     /// [`generate`] refuses this algorithm because the entry point
@@ -149,6 +156,7 @@ impl Algorithm {
         match self {
             Algorithm::RandomBytes { .. } => "random-bytes",
             Algorithm::AsciiPassword { .. } => "ascii-password",
+            Algorithm::GraphemePassword { .. } => "grapheme-password",
             Algorithm::Uuid4 => "uuid4",
             Algorithm::TokenUrlsafe => "token-urlsafe",
         }
@@ -159,6 +167,7 @@ impl Algorithm {
         match self {
             Algorithm::RandomBytes { .. } => false,
             Algorithm::AsciiPassword { .. } => false,
+            Algorithm::GraphemePassword { .. } => false,
             Algorithm::Uuid4 => false,
             Algorithm::TokenUrlsafe => false,
         }
@@ -172,6 +181,7 @@ impl Algorithm {
                 Format::Raw | Format::Base16Lower | Format::Base64UrlNoPad | Format::Base64StdPad,
             ) => true,
             (Algorithm::AsciiPassword { .. }, Format::Raw) => true,
+            (Algorithm::GraphemePassword { .. }, Format::Raw) => true,
             (Algorithm::Uuid4, Format::Raw) => true,
             (Algorithm::TokenUrlsafe, Format::Base64UrlNoPad) => true,
             _ => false,
@@ -433,10 +443,11 @@ impl GeneratedArtifact {
     }
 
     /// The ordinary, provenance-safe serialization: identity, version,
-    /// algorithm, format, classification, locator and length. It never
-    /// contains material, secret or public.
+    /// algorithm, format, classification, locator and material byte
+    /// length. Grapheme passwords also carry their requested grapheme
+    /// count and unit. It never contains material, secret or public.
     pub fn receipt(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut receipt = serde_json::json!({
             "contract_version": self.version,
             "id": self.id.to_string(),
             "algorithm": self.algorithm.as_str(),
@@ -445,7 +456,12 @@ impl GeneratedArtifact {
             "classification": self.classification().as_str(),
             "locator": self.locator,
             "length": self.material.len(),
-        })
+        });
+        if let Algorithm::GraphemePassword { len } = self.algorithm {
+            receipt["generation_length"] = serde_json::json!(len);
+            receipt["generation_length_unit"] = serde_json::json!("extended-grapheme-clusters");
+        }
+        receipt
     }
 }
 
@@ -477,6 +493,11 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
         Algorithm::AsciiPassword { .. } => {
             return Err(GenerateError::UnsupportedCapability(
                 "ascii passwords carry a policy; use generate_password",
+            ));
+        }
+        Algorithm::GraphemePassword { .. } => {
+            return Err(GenerateError::UnsupportedCapability(
+                "grapheme passwords carry an alphabet; use generate_grapheme_password",
             ));
         }
         Algorithm::Uuid4 => {
@@ -518,8 +539,11 @@ pub fn generate(
 
     let len = match request.algorithm {
         Algorithm::RandomBytes { len } => len,
-        // check() refuses AsciiPassword, Uuid4 and TokenUrlsafe before this point.
-        Algorithm::AsciiPassword { .. } | Algorithm::Uuid4 | Algorithm::TokenUrlsafe => {
+        // check() refuses password policies, Uuid4 and TokenUrlsafe before this point.
+        Algorithm::AsciiPassword { .. }
+        | Algorithm::GraphemePassword { .. }
+        | Algorithm::Uuid4
+        | Algorithm::TokenUrlsafe => {
             unreachable!("checked above")
         }
     };
@@ -918,6 +942,139 @@ pub fn generate_password(
             std::mem::take(&mut *password).into_bytes(),
         ))),
     })
+}
+
+// ---------------------------------------------------------------------
+// GEN-02 slice 2 (#21758): a grapheme-atomic Unicode alphabet.
+
+/// Bound on random candidate strings attempted by
+/// [`generate_grapheme_password`] when adjacent graphemes join under
+/// Unicode segmentation rules. Rejection keeps every accepted
+/// candidate sequence equally likely; later slices may add a
+/// constructive fallback for constrained alphabets.
+pub const MAX_GRAPHEME_PASSWORD_ATTEMPTS: usize = 128;
+
+/// A password policy whose alphabet entries are complete Unicode
+/// grapheme clusters. `length` counts clusters, not bytes or scalar
+/// values. The explicit alphabet keeps normalization and site-specific
+/// acceptance a caller decision; entries are preserved byte-for-byte.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraphemePasswordPolicy {
+    /// Number of Unicode grapheme clusters in the generated password.
+    pub length: usize,
+    /// Candidate clusters. Every entry must contain exactly one
+    /// extended grapheme cluster; duplicates are ignored.
+    pub alphabet: Vec<String>,
+    /// Optional non-secret display name or path, copied to the receipt.
+    pub locator: Option<String>,
+}
+
+impl GraphemePasswordPolicy {
+    fn resolve(&self) -> Result<Vec<String>, GenerateError> {
+        if self.length == 0 {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "password length must be at least one grapheme",
+            ));
+        }
+        if self.length > MAX_PASSWORD_LEN {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "password length exceeds the password limit",
+            ));
+        }
+        if self.alphabet.is_empty() {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "grapheme alphabet is empty",
+            ));
+        }
+        let mut alphabet: Vec<String> = Vec::with_capacity(self.alphabet.len());
+        for cluster in &self.alphabet {
+            if cluster.is_empty() || cluster.graphemes(true).count() != 1 {
+                return Err(GenerateError::InvalidRequest(
+                    "every alphabet entry must be exactly one grapheme cluster",
+                ));
+            }
+            if cluster.chars().any(char::is_control) {
+                return Err(GenerateError::InvalidRequest(
+                    "grapheme alphabet contains a control character",
+                ));
+            }
+            if !alphabet.contains(cluster) {
+                alphabet.push(cluster.clone());
+            }
+        }
+        Ok(alphabet)
+    }
+}
+
+/// Draw a uniform index without modulo bias. The rejected tail has a
+/// size strictly smaller than `bound`, so every returned index has the
+/// same number of source values.
+fn draw_uniform_index(
+    bound: usize,
+    entropy: &mut dyn EntropySource,
+) -> Result<usize, GenerateError> {
+    let bound = u64::try_from(bound)
+        .map_err(|_| GenerateError::PolicyUnsatisfiable("grapheme alphabet is too large"))?;
+    if bound == 0 {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "grapheme alphabet is empty",
+        ));
+    }
+    let accepted = u64::MAX - (u64::MAX % bound);
+    loop {
+        let mut bytes = [0u8; 8];
+        entropy
+            .fill(&mut bytes)
+            .map_err(|_| GenerateError::EntropyUnavailable)?;
+        let draw = u64::from_le_bytes(bytes);
+        if draw < accepted {
+            return Ok((draw % bound) as usize);
+        }
+    }
+}
+
+/// Generate a secret password with grapheme-cluster length semantics.
+///
+/// Each attempt selects alphabet entries uniformly and independently.
+/// If adjacent entries combine into fewer grapheme clusters in the
+/// joined output, the entire candidate is rejected. Conditioning a
+/// uniform draw on that validity predicate keeps the accepted candidate
+/// strings uniform. Validation of each alphabet entry happens before
+/// entropy is drawn; entropy failure or exhausting the retry bound
+/// returns no artifact.
+pub fn generate_grapheme_password(
+    policy: &GraphemePasswordPolicy,
+    entropy: &mut dyn EntropySource,
+) -> Result<GeneratedArtifact, GenerateError> {
+    let alphabet = policy.resolve()?;
+    for _ in 0..MAX_GRAPHEME_PASSWORD_ATTEMPTS {
+        let mut password = Zeroizing::new(String::new());
+        for _ in 0..policy.length {
+            let index = draw_uniform_index(alphabet.len(), entropy)?;
+            password.push_str(&alphabet[index]);
+        }
+        if password.graphemes(true).count() != policy.length {
+            continue;
+        }
+
+        let mut id = [0u8; ARTIFACT_ID_LEN];
+        entropy
+            .fill(&mut id)
+            .map_err(|_| GenerateError::EntropyUnavailable)?;
+        return Ok(GeneratedArtifact {
+            id: ArtifactId(id),
+            version: CONTRACT_VERSION,
+            algorithm: Algorithm::GraphemePassword { len: policy.length },
+            format: Format::Raw,
+            locator: policy.locator.clone(),
+            material: Material::Secret(SecretBytes(Zeroizing::new(
+                std::mem::take(&mut *password).into_bytes(),
+            ))),
+        });
+    }
+    Err(GenerateError::PolicyUnsatisfiable(
+        "grapheme alphabet could not form the requested length within the retry limit",
+    ))
 }
 
 // ---------------------------------------------------------------------
@@ -1844,6 +2001,102 @@ mod tests {
     }
 
     #[test]
+    fn unicode_scalar_alphabet_counts_one_grapheme_per_position() {
+        // Oracle: the explicit alphabet entries are one grapheme each,
+        // so the generated value contains seven selected entries even
+        // though their UTF-8 byte lengths differ.
+        let policy = GraphemePasswordPolicy {
+            length: 7,
+            alphabet: vec!["猫".into(), "🦊".into()],
+            locator: None,
+        };
+        let artifact = generate_grapheme_password(&policy, &mut CountingEntropy::new(0x40))
+            .expect("a valid single-grapheme Unicode alphabet is supported");
+        let output = password_string(&artifact);
+        assert_eq!(output.graphemes(true).count(), 7, "{output:?}");
+        assert!(output.graphemes(true).all(|g| matches!(g, "猫" | "🦊")));
+        assert!(output.len() > 7, "the sample covers multibyte UTF-8");
+        assert_eq!(artifact.algorithm(), Algorithm::GraphemePassword { len: 7 });
+        assert_eq!(artifact.receipt()["generation_length"], 7);
+        assert_eq!(
+            artifact.receipt()["generation_length_unit"],
+            "extended-grapheme-clusters"
+        );
+    }
+
+    #[test]
+    fn alphabet_entries_may_be_multiscalar_graphemes() {
+        // Oracle: each selected entry stays byte-for-byte intact and
+        // the joined password has exactly the requested UAX #29 count.
+        let alphabet = vec!["e\u{301}".to_string(), "👨‍👩‍👧‍👦".to_string()];
+        let policy = GraphemePasswordPolicy {
+            length: 12,
+            alphabet: alphabet.clone(),
+            locator: None,
+        };
+        let artifact =
+            generate_grapheme_password(&policy, &mut CountingEntropy::new(0x10)).unwrap();
+        let output = password_string(&artifact);
+        let clusters: Vec<_> = output.graphemes(true).collect();
+        assert_eq!(clusters.len(), policy.length, "{output:?}");
+        assert!(
+            clusters
+                .iter()
+                .all(|cluster| alphabet.iter().any(|candidate| candidate == *cluster))
+        );
+    }
+
+    #[test]
+    fn grapheme_policy_rejects_malformed_alphabet_before_entropy() {
+        // Oracle: every explicit alphabet entry must be exactly one
+        // grapheme; malformed requests consume no entropy.
+        let policy = GraphemePasswordPolicy {
+            length: 2,
+            alphabet: vec!["two clusters".into()],
+            locator: None,
+        };
+        let mut entropy = CountingEntropy::new(0);
+        assert!(matches!(
+            generate_grapheme_password(&policy, &mut entropy),
+            Err(GenerateError::InvalidRequest(_))
+        ));
+        assert_eq!(entropy.draws, 0);
+    }
+
+    #[test]
+    fn grapheme_password_bounds_rejection_when_units_join() {
+        // Oracle: two regional indicators always form one flag grapheme
+        // under UAX #29; after the retry bound no invalid artifact may
+        // escape.
+        let policy = GraphemePasswordPolicy {
+            length: 2,
+            alphabet: vec!["🇺".into(), "🇸".into()],
+            locator: None,
+        };
+        let mut entropy = CountingEntropy::new(0);
+        assert!(matches!(
+            generate_grapheme_password(&policy, &mut entropy),
+            Err(GenerateError::PolicyUnsatisfiable(_))
+        ));
+        assert!(entropy.draws >= MAX_GRAPHEME_PASSWORD_ATTEMPTS);
+    }
+
+    proptest! {
+        #[test]
+        fn grapheme_password_property_preserves_length_and_alphabet(length in 1usize..=24) {
+            // Oracle: UnicodeSegmentation's UAX #29 cluster count and
+            // exact membership in the supplied alphabet.
+            let alphabet = vec!["猫".to_string(), "🦊".to_string(), "e\u{301}".to_string(), "👨‍👩‍👧‍👦".to_string()];
+            let policy = GraphemePasswordPolicy { length, alphabet: alphabet.clone(), locator: None };
+            let artifact = generate_grapheme_password(&policy, &mut CountingEntropy::new(length as u8)).unwrap();
+            let output = password_string(&artifact);
+            let clusters: Vec<_> = output.graphemes(true).collect();
+            prop_assert_eq!(clusters.len(), length);
+            prop_assert!(clusters.iter().all(|cluster| alphabet.iter().any(|candidate| candidate == *cluster)));
+        }
+    }
+
+    #[test]
     fn password_invariants_hold_across_policies() {
         // Oracle: the policy itself — length, alphabet membership,
         // every required class present, no excluded character.
@@ -2097,6 +2350,25 @@ mod tests {
         let req = GenerateRequest {
             version: CONTRACT_VERSION,
             algorithm: Algorithm::AsciiPassword { len: 32 },
+            format: Format::Raw,
+            classification: Classification::Secret,
+            locator: None,
+        };
+        assert!(matches!(
+            generate(&req, &mut e, None),
+            Err(GenerateError::UnsupportedCapability(_))
+        ));
+        assert_eq!(e.draws, 0);
+    }
+
+    #[test]
+    fn generate_refuses_grapheme_password_without_its_alphabet() {
+        // The grapheme alphabet does not travel in GenerateRequest, so
+        // the generic entry point refuses it before entropy.
+        let mut e = CountingEntropy::new(0);
+        let req = GenerateRequest {
+            version: CONTRACT_VERSION,
+            algorithm: Algorithm::GraphemePassword { len: 8 },
             format: Format::Raw,
             classification: Classification::Secret,
             locator: None,
