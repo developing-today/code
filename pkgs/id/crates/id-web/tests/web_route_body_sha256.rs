@@ -11,9 +11,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -119,12 +119,17 @@ fn body_sha256_roundtrips_and_tampering_is_refused() {
     let env_with = carrier(WEB_ROUTE_DOMAIN, "alice", &alice, TENANT_A, payload_with);
 
     let out = admission
-        .admit_route(op("op-sha-some"), &env_with, &ctx("alice", TENANT_A), |req| {
-            Ok(req.body_sha256.clone())
-        })
+        .admit_route(
+            op("op-sha-some"),
+            &env_with,
+            &ctx("alice", TENANT_A),
+            |req| Ok(req.body_sha256.clone()),
+        )
         .unwrap();
     match out {
-        WebRouteAdmissionOutcome::Committed { result, request, .. } => {
+        WebRouteAdmissionOutcome::Committed {
+            result, request, ..
+        } => {
             assert_eq!(result.as_deref(), Some(digest.as_str()));
             assert_eq!(request.body_sha256.as_deref(), Some(digest.as_str()));
         }
@@ -135,11 +140,18 @@ fn body_sha256_roundtrips_and_tampering_is_refused() {
     tampered.payload = serde_json::to_vec(&WebRouteRequest {
         method: "POST".to_string(),
         path: "/api/upload".to_string(),
-        body_sha256: Some("0000000000000000000000000000000000000000000000000000000000000000".to_string()),
+        body_sha256: Some(
+            "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
+        ),
     })
     .unwrap();
     let err = admission
-        .admit_route(op("op-sha-tamper"), &tampered, &ctx("alice", TENANT_A), |_| Ok(()))
+        .admit_route(
+            op("op-sha-tamper"),
+            &tampered,
+            &ctx("alice", TENANT_A),
+            |_| Ok(()),
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(err.class(), "payload");
