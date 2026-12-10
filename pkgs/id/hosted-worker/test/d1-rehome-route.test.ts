@@ -299,6 +299,11 @@ test("the export route reads a rehomed event log from D1 and preserves the DO st
 
   const migrated = await rehome(d1Object);
   assert.equal(migrated.status, 200);
+  const serving = await d1Object.fetch(
+    routed("/v1/migration/event-log/serve-d1", { method: "POST" }),
+  );
+  assert.equal(serving.status, 200);
+  assert.deepEqual(await serving.json(), { residency: "d1", authors: 2, already_serving: false });
   const d1Response = await exportFrom(d1Object, keys);
   assert.equal(d1Response.status, 200);
   const d1Body = (await d1Response.json()) as typeof doBody;
