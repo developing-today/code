@@ -286,6 +286,72 @@ pub enum JournalEntry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at_ms: Option<u64>,
     },
+    /// A domain's admission lock for one verb was set (#21488, design
+    /// §4.3). The lock is stored canonical and already validated; the
+    /// version is 1 when the verb had no lock and one more than the
+    /// replaced lock's otherwise. Requires
+    /// [`JOURNAL_VERSION_ADMISSION_LOCKS`].
+    LockSet {
+        /// The domain the lock guards. Only `world` today.
+        domain: String,
+        /// The verb the lock narrows.
+        verb: id_caps::admission_lock::Verb,
+        /// The lock expression.
+        lock: id_caps::admission_lock::LockExpr,
+        /// The lock's version.
+        version: u64,
+        /// The signing key that set it, as lower-case hex. `None` means
+        /// the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the change, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
+    /// A domain's admission lock for one verb was cleared, so the verb
+    /// admits whoever the scope check admits again (#21488). Requires
+    /// [`JOURNAL_VERSION_ADMISSION_LOCKS`].
+    LockCleared {
+        /// The domain the lock guarded.
+        domain: String,
+        /// The verb whose lock was cleared.
+        verb: id_caps::admission_lock::Verb,
+        /// The signing key that cleared it; `None` for the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the change, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
+    /// The world put a tag on an account (#21488). Tags carry no authority
+    /// of their own; they matter only through locks. Requires
+    /// [`JOURNAL_VERSION_ADMISSION_LOCKS`].
+    TagAdded {
+        /// The tagged account (a capability `subject`).
+        subject: String,
+        /// The tag.
+        tag: String,
+        /// The signing key that tagged it; `None` for the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the change, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
+    /// The world took a tag off an account (#21488). Requires
+    /// [`JOURNAL_VERSION_ADMISSION_LOCKS`].
+    TagRemoved {
+        /// The account.
+        subject: String,
+        /// The tag.
+        tag: String,
+        /// The signing key that removed it; `None` for the process admin.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// Unix milliseconds of the change, from the world clock.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<u64>,
+    },
     /// Explicit governance assignment, immutable for this participant. `None`
     /// is trusted root bootstrap; `Some` names a prior attenuating grant.
     /// Requires [`JOURNAL_VERSION_GOVERNANCE_GRANTS`].
@@ -1270,10 +1336,17 @@ pub const JOURNAL_VERSION_MEMBERSHIP: u32 = 27;
 /// Older readers must refuse rather than discard a grant's ancestry.
 pub const JOURNAL_VERSION_GOVERNANCE_GRANTS: u32 = 28;
 
+/// Version 29 (#21488): admission locks and account tags, the
+/// [`JournalEntry::LockSet`], [`JournalEntry::LockCleared`],
+/// [`JournalEntry::TagAdded`] and [`JournalEntry::TagRemoved`] entries.
+/// A version-28 binary that skipped them would admit agents a lock
+/// refuses, so it must refuse the journal at the header check instead.
+pub const JOURNAL_VERSION_ADMISSION_LOCKS: u32 = 29;
+
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_GOVERNANCE_GRANTS;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_ADMISSION_LOCKS;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -1413,6 +1486,10 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::InstallPolicySet { .. } => JOURNAL_VERSION_INSTALL_POLICY,
         JournalEntry::Expelled { .. } | JournalEntry::Admitted { .. } => JOURNAL_VERSION_MEMBERSHIP,
         JournalEntry::GovernanceGranted { .. } => JOURNAL_VERSION_GOVERNANCE_GRANTS,
+        JournalEntry::LockSet { .. }
+        | JournalEntry::LockCleared { .. }
+        | JournalEntry::TagAdded { .. }
+        | JournalEntry::TagRemoved { .. } => JOURNAL_VERSION_ADMISSION_LOCKS,
         JournalEntry::Checkpoint {
             transfers,
             lease,

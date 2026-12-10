@@ -56,7 +56,10 @@ fn invalid_access_levels_and_wrong_arg_arity_return_shape_error() {
         Value::Array(vec![member, Value::Unsigned(1)]),
     ])
     .encode();
-    assert!(matches!(decode_body(&remove_extra), Err(BodyError::Shape(_))));
+    assert!(matches!(
+        decode_body(&remove_extra),
+        Err(BodyError::Shape(_))
+    ));
 }
 
 #[test]
@@ -73,6 +76,9 @@ fn non_canonical_encoding_and_truncated_bodies_are_refused() {
     assert!(decode_body(&non_canonical).is_err());
 
     for cut in CLAIM.len()..valid.len() {
-        assert!(matches!(decode_body(&valid[..cut]), Err(BodyError::Cbor(_))));
+        assert!(matches!(
+            decode_body(&valid[..cut]),
+            Err(BodyError::Cbor(_))
+        ));
     }
 }
