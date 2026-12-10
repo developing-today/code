@@ -4447,3 +4447,26 @@ fn test_cli_parse_setup() {
     assert!(try_parse_on_big_stack(["id", "setup", "--variant", "e"]).is_err());
     assert!(try_parse_on_big_stack(["id", "setup", "--resume", "--abort"]).is_err());
 }
+
+#[test]
+fn test_cli_parse_http_request_operator_credentials() {
+    // Oracle: the ServeArgs parser must accept the operator's shared host
+    // allowlist, binding file and host-only secret directory.
+    let parsed = try_parse_on_big_stack([
+        "id",
+        "serve",
+        "--world",
+        "--world-admin-token",
+        "synthetic-admin-token",
+        "--world-http-fetch-host",
+        "127.0.0.1:43210",
+        "--world-http-request-bindings",
+        "bindings.json",
+        "--world-http-request-secret-dir",
+        "secrets",
+    ]);
+    assert!(
+        parsed.is_ok(),
+        "operator http.request settings must parse: {parsed:?}"
+    );
+}
