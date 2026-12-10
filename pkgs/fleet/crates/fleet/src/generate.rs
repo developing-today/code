@@ -878,6 +878,38 @@ pub fn materialize(
     sink.accept(&artifact.receipt(), material)
 }
 
+/// A stdout sink that writes only the selected artifact's material bytes.
+/// Receipts and diagnostics remain outside the material stream; secret bytes
+/// still require an explicit [`OutputPolicy::reveal_secret`] opt-in through
+/// [`materialize`].
+pub struct StdoutSink<W> {
+    writer: W,
+}
+
+impl<W: Write> StdoutSink<W> {
+    /// Wrap stdout or another byte writer for deterministic testing.
+    pub fn new(writer: W) -> Self {
+        Self { writer }
+    }
+
+    /// Return the wrapped writer after materialization.
+    pub fn into_inner(self) -> W {
+        self.writer
+    }
+}
+
+impl<W: Write> Sink for StdoutSink<W> {
+    fn accept(
+        &mut self,
+        _receipt: &serde_json::Value,
+        material: &[u8],
+    ) -> Result<(), GenerateError> {
+        self.writer
+            .write_all(material)
+            .map_err(|_| GenerateError::SinkFailure("unable to write stdout material"))
+    }
+}
+
 /// A filesystem sink for one public artifact and its separate secret.
 pub struct FilePairSink {
     public_path: PathBuf,
