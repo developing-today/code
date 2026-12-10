@@ -18,11 +18,9 @@ process.env.QUEUE_BROKER_TOKEN = "idempotency-test-broker";
 process.env.PM_DISPATCH_WORKTREE_ROOT = "off";
 process.env.PM_DISPATCH_SESSION_IDEMPOTENCY_DIR = state;
 
-// The dispatch suite loads server.ts with other fixtures too. A query gives
-// this test a fresh handler/config instance with the environment above.
-const serverModuleUrl = new URL("../src/server.ts", import.meta.url);
-serverModuleUrl.searchParams.set("test-instance", "session-idempotency");
-const { handler } = await import(serverModuleUrl.href);
+// This integration file runs in its own Bun test process so it can configure
+// the server before its first import without racing other test fixtures.
+const { handler } = await import("../src/server.ts");
 if (priorEnv.apiToken === undefined) delete process.env.DISPATCH_API_TOKEN;
 else process.env.DISPATCH_API_TOKEN = priorEnv.apiToken;
 if (priorEnv.brokerToken === undefined) delete process.env.QUEUE_BROKER_TOKEN;
