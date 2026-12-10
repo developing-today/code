@@ -1590,6 +1590,7 @@ mod tests {
             ENCODING_REGISTRY_VERSION
         );
         assert_eq!(artifact.receipt()["length"], 8);
+        assert_eq!(artifact.effective_entropy_bits(), 32.0);
         assert_eq!(artifact.classification(), Classification::Secret);
         assert_no_material(
             &format!("{:?}", artifact),
