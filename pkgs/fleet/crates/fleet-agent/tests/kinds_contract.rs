@@ -1,6 +1,6 @@
 //! Contract tests for `fleet_agent::kinds`.
 
-use fleet_agent::kinds::{kind, names, table, Seat, KINDS};
+use fleet_agent::kinds::{KINDS, Seat, kind, names, table};
 
 #[test]
 fn seat_ids_are_stable() {

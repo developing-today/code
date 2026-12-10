@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use fleet_laptop_agent::ladder::{Leg, LegError, Request};
 use fleet_laptop_agent::legs::{
-    b64_decode, cf_access_headers, sh_quote, ssh_inner, BrokerLeg, NO_SSH_FALLBACK_ENV,
-    TAILNET_PROXY_PORT,
+    BrokerLeg, NO_SSH_FALLBACK_ENV, TAILNET_PROXY_PORT, b64_decode, cf_access_headers, sh_quote,
+    ssh_inner,
 };
 use serde_json::json;
 

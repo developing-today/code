@@ -44,7 +44,10 @@ fn peer_identity_and_connect_response_never_downgrade() {
     let a = [7u8; 32];
     let b = [8u8; 32];
     assert!(ensure_peer_identity(&a, &a).is_ok());
-    assert_eq!(ensure_peer_identity(&a, &b).unwrap_err(), DialFailure::IdentityMismatch);
+    assert_eq!(
+        ensure_peer_identity(&a, &b).unwrap_err(),
+        DialFailure::IdentityMismatch
+    );
 
     let req = connect_request("relay.example:443");
     assert!(req.starts_with("CONNECT relay.example:443 HTTP/1.1\r\n"));

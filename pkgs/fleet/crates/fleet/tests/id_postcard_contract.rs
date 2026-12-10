@@ -18,7 +18,10 @@ fn postcard_frame_constants_and_round_trip() {
 
 #[test]
 fn postcard_frame_rejects_short_truncated_trailing_and_oversized() {
-    assert_eq!(decode_frame_exact::<u32>(&[0, 1]).unwrap_err(), FrameError::TooShort);
+    assert_eq!(
+        decode_frame_exact::<u32>(&[0, 1]).unwrap_err(),
+        FrameError::TooShort
+    );
 
     let mut frame = encode_frame(&99u32);
     frame.push(0x00);
@@ -30,7 +33,10 @@ fn postcard_frame_rejects_short_truncated_trailing_and_oversized() {
     let truncated = [0, 0, 0, 10, 1, 2];
     assert_eq!(
         decode_frame_exact::<u32>(&truncated).unwrap_err(),
-        FrameError::Truncated { declared: 10, present: 2 }
+        FrameError::Truncated {
+            declared: 10,
+            present: 2
+        }
     );
 
     let oversized = ((PER_STREAM_CAP as u32) + 1).to_be_bytes();

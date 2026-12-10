@@ -9,7 +9,14 @@ fn read_constants_sources_marks_and_errors() {
 
     assert!(!Source::Local.to_string().is_empty());
     assert!(!Source::Central { version: 3 }.to_string().is_empty());
-    assert!(!Source::Snapshot { version: 2, age_ms: 50 }.to_string().is_empty());
+    assert!(
+        !Source::Snapshot {
+            version: 2,
+            age_ms: 50
+        }
+        .to_string()
+        .is_empty()
+    );
 
     for mark in [
         Mark::Local,

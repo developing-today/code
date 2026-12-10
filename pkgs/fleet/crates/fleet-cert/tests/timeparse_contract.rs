@@ -20,7 +20,13 @@ fn timeparse_rfc3339_and_calendar_duration() {
     let end = dur.add_to(ts).unwrap();
     assert_ne!(end.to_string_canonical(), ts.to_string_canonical());
 
-    let (nb, na) = resolve_validity(Some(ts), Some(CalendarDuration::days(30)), None, CalendarDuration::years(1)).unwrap();
+    let (nb, na) = resolve_validity(
+        Some(ts),
+        Some(CalendarDuration::days(30)),
+        None,
+        CalendarDuration::years(1),
+    )
+    .unwrap();
     assert_eq!(nb.to_string_canonical(), "2026-12-08T10:00:00Z");
     assert_ne!(na.to_string_canonical(), nb.to_string_canonical());
 }

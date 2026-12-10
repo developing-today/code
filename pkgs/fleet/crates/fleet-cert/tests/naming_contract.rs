@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use fleet_cert::naming::{
-    GenerationPartition, parse_partitions, partition_label, slugify,
-};
+use fleet_cert::naming::{GenerationPartition, parse_partitions, partition_label, slugify};
 
 #[test]
 fn naming_generation_partition_and_slugify() {
@@ -12,7 +10,10 @@ fn naming_generation_partition_and_slugify() {
     assert!(!init.cn_tail().is_empty());
 
     let gp = GenerationPartition::new(2, "a").unwrap();
-    assert_eq!(GenerationPartition::parse_machine_id(&gp.machine_id()).unwrap(), gp);
+    assert_eq!(
+        GenerationPartition::parse_machine_id(&gp.machine_id()).unwrap(),
+        gp
+    );
     assert!(GenerationPartition::parse_machine_id("bad-id").is_err());
 
     assert_eq!(partition_label(0), "a");

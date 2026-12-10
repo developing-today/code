@@ -1,8 +1,8 @@
 //! Contract tests for `fleet_laptop_agent::client`.
 
 use fleet_laptop_agent::client::{
-    command_spec, poll_interval, render_sessions, session_row, CallFailure, CALL_DEADLINE_S,
-    SUBMIT_DEADLINE_S,
+    CALL_DEADLINE_S, CallFailure, SUBMIT_DEADLINE_S, command_spec, poll_interval, render_sessions,
+    session_row,
 };
 use serde_json::json;
 
