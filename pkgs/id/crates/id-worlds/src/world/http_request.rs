@@ -383,7 +383,7 @@ mod tests {
     async fn host_secret_is_injected_only_for_its_exact_redirect_hop() {
         use id_caps::http_request::{HostHeaderBinding, validate_host_header_bindings};
         use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
         async fn read_request_headers(stream: &mut tokio::net::TcpStream) -> String {
             let mut received = Vec::new();
@@ -432,15 +432,18 @@ mod tests {
         });
 
         let secret_dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(secret_dir.path(), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
         let secret_path = secret_dir.path().join("api-token");
         let mut secret_file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(secret_path)
+            .open(&secret_path)
             .unwrap();
         secret_file.write_all(b"Bearer local-test-token").unwrap();
         drop(secret_file);
+        std::fs::set_permissions(&secret_path, std::fs::Permissions::from_mode(0o600)).unwrap();
 
         let bindings = validate_host_header_bindings(&[HostHeaderBinding {
             entry: first_entry.clone(),
@@ -449,8 +452,17 @@ mod tests {
         }])
         .unwrap();
         let allowed_hosts = BTreeSet::from([first_entry, second_entry]);
+        let start_url = format!("http://{first_address}/start");
+        assert!(is_allowed(&allowed_hosts, &start_url));
+        assert_eq!(bindings_for(&bindings, &start_url).len(), 1);
+        let secret_readback = read_host_secret(secret_dir.path(), "api-token").await;
+        assert!(
+            secret_readback.is_ok(),
+            "the private host-secret file must pass the resolver checks"
+        );
+        drop(secret_readback);
         let outcome = request_with_host_config(
-            &serde_json::json!({"url": format!("http://{first_address}/start")}),
+            &serde_json::json!({"url": start_url}),
             &allowed_hosts,
             &bindings,
             Some(secret_dir.path()),
