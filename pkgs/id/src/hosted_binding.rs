@@ -145,6 +145,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::hosted_registry::{CentralRegistryClient, InitialAccount, InitialBinding};
+
 /// Domain prefix for the signed ceremony transcript (§3.2).
 pub const TRANSCRIPT_DOMAIN: &str = "id-binding/v1";
 
@@ -726,6 +728,9 @@ pub enum CeremonyError {
     /// The service could not encode the canonical record. No binding is stored.
     #[error("could not encode the canonical binding record")]
     RecordEncoding,
+    /// The central registry rejected the verified initial account/binding write.
+    #[error("central tenancy registry rejected the initial binding")]
+    RegistryWrite,
 }
 
 /// Delayed-rebind failures (§4). No failure path mutates the binding, the
@@ -788,6 +793,9 @@ pub enum RebindError {
     /// The service could not encode the canonical binding record.
     #[error("could not encode the canonical binding record")]
     RecordEncoding,
+    /// The central registry rejected the signed rebind; local state is unchanged.
+    #[error("central tenancy registry rejected the signed rebind")]
+    RegistryWrite,
 }
 
 // ---------------------------------------------------------------------------
@@ -806,6 +814,7 @@ pub enum RebindError {
 pub struct HostedBindingService {
     service_id: String,
     service_key: SigningKey,
+    central_registry: Option<CentralRegistryClient>,
     accounts: HashMap<String, Account>,
     bindings: HashMap<String, BindingRecord>,
     binding_by_sub: HashMap<String, String>,
@@ -847,6 +856,7 @@ impl HostedBindingService {
         Self {
             service_id: service_id.into(),
             service_key: SigningKey::from_bytes(&seed),
+            central_registry: None,
             accounts: HashMap::new(),
             bindings: HashMap::new(),
             binding_by_sub: HashMap::new(),
@@ -878,6 +888,13 @@ impl HostedBindingService {
     #[must_use]
     pub fn service_id(&self) -> &str {
         &self.service_id
+    }
+
+    /// Configure fail-closed writes to the hosted Worker's central registry.
+    #[must_use]
+    pub fn with_central_registry(mut self, registry: CentralRegistryClient) -> Self {
+        self.central_registry = Some(registry);
+        self
     }
 
     /// The service attestation public key (32 bytes).
@@ -1091,7 +1108,7 @@ impl HostedBindingService {
             return Err(CeremonyError::IrohIdBoundElsewhere);
         }
 
-        let account = self
+        let mut account = self
             .accounts
             .get(session_sub)
             .cloned()
@@ -1120,6 +1137,27 @@ impl HostedBindingService {
             client_side_encryption: resolve_cse_choice(cse_choice),
             history: Vec::new(),
         };
+        if let Some(registry) = &self.central_registry {
+            let account_input = InitialAccount {
+                account_id: account.account_id.clone(),
+                sub: session_sub.to_owned(),
+                email_contact: account.email_contact.clone(),
+                created_at: account.created_at.clone(),
+                tier: account.tier.clone(),
+            };
+            let binding_input = InitialBinding {
+                binding_id: record.binding_id.clone(),
+                account_id: record.account_id.clone(),
+                iroh_id: record.iroh_id.clone(),
+                bound_at: record.bound_at.clone(),
+            };
+            let result = registry
+                .register_initial_binding(&account_input, &binding_input)
+                .map_err(|_| CeremonyError::RegistryWrite)?;
+            account.account_id = result.account_id.clone();
+            record.account_id = result.account_id;
+            record.binding_id = result.binding_id;
+        }
         record.service_attestation = hex_encode(
             &self
                 .attest_bytes(&record)
@@ -1132,6 +1170,7 @@ impl HostedBindingService {
         self.binding_by_iroh
             .insert(record.iroh_id.clone(), record.binding_id.clone());
         if let Some(account) = self.accounts.get_mut(session_sub) {
+            account.account_id = record.account_id.clone();
             account.binding_id = Some(record.binding_id.clone());
         }
         Ok(record)
@@ -1747,6 +1786,11 @@ impl HostedBindingService {
         let mut record = record.clone();
         record.service_signature =
             hex_encode(&self.service_key.sign(&record.canonical_bytes()).to_bytes());
+        if let Some(registry) = &self.central_registry {
+            registry
+                .publish_rebind(&record)
+                .map_err(|_| RebindError::RegistryWrite)?;
+        }
         let mut binding = self
             .bindings
             .get(&record.binding_id)
