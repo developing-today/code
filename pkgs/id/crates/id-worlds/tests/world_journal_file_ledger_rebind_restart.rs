@@ -114,5 +114,7 @@ fn world_journal_durable_ledger_refuses_rebind_after_restart() {
     assert!(admission.admit_append(&mut journal, op("wj-dur-rebind-1"), &e2, &ctx("alice", TENANT_A)).is_err());
     drop(journal);
     let (_, entries) = FileJournal::open(&jpath, "world-dur-rebind").unwrap();
-    assert_eq!(entries.len(), 1);
+    // The Created header FileJournal::open writes for a new journal, plus
+    // the one admitted entry; the refused rebind appended nothing.
+    assert_eq!(entries.len(), 2);
 }
