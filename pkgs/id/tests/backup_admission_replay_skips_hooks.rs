@@ -83,13 +83,17 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use id::admission::{OutboxEvent, OutboxHook};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "cnt" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "cnt"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -98,7 +102,9 @@ impl PrepareHook for CntPrep {
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -126,8 +132,30 @@ fn backup_admission_replay_skips_prepare_and_outbox_hooks() {
     let sig = sign_upload(&alice, &blob, 1).unwrap();
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
-    let _ = admission.admit_upload(&mut store, op("bk-rsh-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).unwrap();
-    let r = admission.admit_upload(&mut store, op("bk-rsh-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).unwrap();
+    let _ = admission
+        .admit_upload(
+            &mut store,
+            op("bk-rsh-1"),
+            &env,
+            &alice_pub,
+            1,
+            &sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
+        .unwrap();
+    let r = admission
+        .admit_upload(
+            &mut store,
+            op("bk-rsh-1"),
+            &env,
+            &alice_pub,
+            1,
+            &sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
+        .unwrap();
     assert!(matches!(r, BackupAdmissionOutcome::AlreadyCommitted { .. }));
     assert_eq!(pc.load(Ordering::SeqCst), 1);
     assert_eq!(oc.load(Ordering::SeqCst), 1);

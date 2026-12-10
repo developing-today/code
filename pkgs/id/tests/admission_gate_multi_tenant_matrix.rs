@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -42,11 +48,21 @@ fn four_tenant_matrix_admits_diagonal_and_refuses_all_cross_pairs() {
     let k = key(53);
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", k.verifying_key().to_bytes());
-    let gate = AdmissionGate::new(GatePolicy::admitting([DOMAIN.to_string()]), dir, ScopeBindingAuthorizer);
+    let gate = AdmissionGate::new(
+        GatePolicy::admitting([DOMAIN.to_string()]),
+        dir,
+        ScopeBindingAuthorizer,
+    );
 
     let tenants = ["t-0", "t-1", "t-2", "t-3"];
     for t_env in tenants {
-        let env = signed_env(DOMAIN, "alice", &k, t_env, format!("p-{t_env}").into_bytes());
+        let env = signed_env(
+            DOMAIN,
+            "alice",
+            &k,
+            t_env,
+            format!("p-{t_env}").into_bytes(),
+        );
         for t_ctx in tenants {
             let res = gate.admit(&env, &ctx("alice", t_ctx));
             if t_env == t_ctx {
