@@ -580,7 +580,15 @@ pub struct GeneratedArtifact {
     locator: Option<String>,
     effective_entropy_bits: f64,
     password_profile: Option<&'static str>,
+    password_constraints: Option<PasswordConstraintReceipt>,
     material: Material,
+}
+
+#[derive(Debug)]
+struct PasswordConstraintReceipt {
+    required_classes: Vec<String>,
+    fallback_used: bool,
+    rejection_attempts: usize,
 }
 
 impl GeneratedArtifact {
@@ -657,6 +665,12 @@ impl GeneratedArtifact {
         }
         if let Some(profile) = self.password_profile {
             receipt["password_profile"] = serde_json::json!(profile);
+        }
+        if let Some(constraints) = &self.password_constraints {
+            receipt["required_classes"] = serde_json::json!(constraints.required_classes);
+            receipt["constraint_fallback_used"] = serde_json::json!(constraints.fallback_used);
+            receipt["constraint_rejection_attempts"] =
+                serde_json::json!(constraints.rejection_attempts);
         }
         receipt
     }
@@ -782,6 +796,7 @@ pub fn generate(
         locator: request.locator.clone(),
         effective_entropy_bits: (len as f64) * 8.0,
         password_profile: None,
+        password_constraints: None,
         material,
     })
 }
@@ -1292,6 +1307,7 @@ pub fn generate_password(
         locator: policy.locator.clone(),
         effective_entropy_bits,
         password_profile: None,
+        password_constraints: None,
         material: Material::Secret(SecretBytes(Zeroizing::new(
             std::mem::take(&mut *password).into_bytes(),
         ))),
@@ -1307,6 +1323,12 @@ pub fn generate_password(
 /// candidate sequence equally likely; later slices may add a
 /// constructive fallback for constrained alphabets.
 pub const MAX_GRAPHEME_PASSWORD_ATTEMPTS: usize = 128;
+
+/// Maximum distinct class requirements represented by the exact sampler.
+pub const MAX_REQUIRED_GRAPHEME_CLASSES: usize = 8;
+
+/// Maximum alphabet size for constrained generation's composition check.
+pub const MAX_CONSTRAINED_GRAPHEME_ALPHABET: usize = 256;
 
 /// Default grapheme counts for the built-in password profiles.
 pub const DEFAULT_CLEAR_PASSWORD_LEN: usize = 24;
@@ -1415,6 +1437,25 @@ impl GraphemePasswordPolicy {
     }
 }
 
+/// A named grapheme class that a constrained password must contain.
+/// At least one member must be present in the policy alphabet. Classes
+/// may overlap; selecting one grapheme can satisfy several classes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GraphemeClassRequirement {
+    /// Stable, non-secret name recorded in the artifact receipt.
+    pub name: String,
+    /// Grapheme clusters that belong to this class.
+    pub members: Vec<String>,
+}
+
+/// Required classes for [`generate_grapheme_password_with_constraints`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GraphemePasswordConstraints {
+    /// Each class must appear at least once in the output. Members
+    /// absent from the policy alphabet are ignored.
+    pub required_classes: Vec<GraphemeClassRequirement>,
+}
+
 /// Draw a uniform index without modulo bias. The rejected tail has a
 /// size strictly smaller than `bound`, so every returned index has the
 /// same number of source values.
@@ -1487,6 +1528,7 @@ pub fn generate_grapheme_password(
             locator: policy.locator.clone(),
             effective_entropy_bits,
             password_profile: None,
+            password_constraints: None,
             material: Material::Secret(SecretBytes(Zeroizing::new(
                 std::mem::take(&mut *password).into_bytes(),
             ))),
@@ -1509,6 +1551,265 @@ pub fn generate_grapheme_password_profile(
     let mut artifact = generate_grapheme_password(&profile.default_policy(), entropy)?;
     artifact.password_profile = Some(profile.as_str());
     Ok(artifact)
+}
+
+/// Generate a grapheme password while satisfying every required class.
+///
+/// The first phase samples uniformly from the unconstrained policy and
+/// rejects candidates that miss a class. After
+/// [`MAX_GRAPHEME_CONSTRAINT_ATTEMPTS`] misses, a constructive sampler
+/// draws uniformly from the exact constrained sample space. To keep
+/// the count exact, this API accepts at most
+/// [`MAX_CONSTRAINED_GRAPHEME_ALPHABET`] entries and requires every
+/// ordered pair of alphabet entries to remain two grapheme clusters
+/// when joined.
+pub fn generate_grapheme_password_with_constraints(
+    policy: &GraphemePasswordPolicy,
+    constraints: &GraphemePasswordConstraints,
+    entropy: &mut dyn EntropySource,
+) -> Result<GeneratedArtifact, GenerateError> {
+    let alphabet = policy.resolve()?;
+    if alphabet.len() > MAX_CONSTRAINED_GRAPHEME_ALPHABET {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "constrained grapheme alphabet exceeds the supported size",
+        ));
+    }
+    // The exact sample-space count treats grapheme entries as independent
+    // symbols. Refuse alphabets whose entries can merge at a boundary so
+    // both rejection and constructive sampling share that exact space.
+    for left in &alphabet {
+        for right in &alphabet {
+            if format!("{left}{right}").graphemes(true).count() != 2 {
+                return Err(GenerateError::PolicyUnsatisfiable(
+                    "constrained grapheme alphabet contains entries that merge when joined",
+                ));
+            }
+        }
+    }
+    let (class_masks, class_names, required_mask) =
+        resolve_grapheme_constraints(&alphabet, constraints)?;
+    let sample_space = count_class_completions(policy.length, required_mask, &class_masks);
+    if sample_space.is_zero() {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "required grapheme classes cannot be satisfied",
+        ));
+    }
+    let effective_entropy_bits = sample_space.log2_approx();
+    let entropy_floor_bits = policy
+        .entropy_floor_bits
+        .unwrap_or(DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS);
+    if effective_entropy_bits < f64::from(entropy_floor_bits) {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "constrained password entropy is below the policy floor",
+        ));
+    }
+
+    for attempt in 1..=MAX_GRAPHEME_CONSTRAINT_ATTEMPTS {
+        let mut password = Zeroizing::new(String::new());
+        let mut satisfied = 0u8;
+        for _ in 0..policy.length {
+            let index = draw_uniform_index(alphabet.len(), entropy)?;
+            password.push_str(&alphabet[index]);
+            let mask = class_masks[index];
+            satisfied |= mask;
+        }
+        if satisfied == required_mask {
+            return constrained_artifact(
+                policy,
+                password,
+                effective_entropy_bits,
+                &class_names,
+                false,
+                attempt,
+                entropy,
+            );
+        }
+    }
+
+    let password = sample_constrained_graphemes(
+        policy.length,
+        &alphabet,
+        &class_masks,
+        required_mask,
+        entropy,
+    )?;
+    constrained_artifact(
+        policy,
+        password,
+        effective_entropy_bits,
+        &class_names,
+        true,
+        MAX_GRAPHEME_CONSTRAINT_ATTEMPTS,
+        entropy,
+    )
+}
+
+/// Maximum unconstrained candidates tried before constrained fallback.
+pub const MAX_GRAPHEME_CONSTRAINT_ATTEMPTS: usize = 128;
+
+fn resolve_grapheme_constraints(
+    alphabet: &[String],
+    constraints: &GraphemePasswordConstraints,
+) -> Result<(Vec<u8>, Vec<String>, u8), GenerateError> {
+    if constraints.required_classes.len() > MAX_REQUIRED_GRAPHEME_CLASSES {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "too many required grapheme classes",
+        ));
+    }
+    let mut names = Vec::with_capacity(constraints.required_classes.len());
+    let mut member_sets = Vec::with_capacity(constraints.required_classes.len());
+    for class in &constraints.required_classes {
+        if class.name.trim().is_empty() || class.name.chars().any(char::is_control) {
+            return Err(GenerateError::InvalidRequest(
+                "grapheme class names must be non-empty and printable",
+            ));
+        }
+        if names.contains(&class.name) {
+            return Err(GenerateError::InvalidRequest(
+                "grapheme class names must be unique",
+            ));
+        }
+        if class.members.is_empty() {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "required grapheme class has no members",
+            ));
+        }
+        let mut members = Vec::new();
+        for member in &class.members {
+            if member.is_empty()
+                || member.graphemes(true).count() != 1
+                || member.chars().any(char::is_control)
+            {
+                return Err(GenerateError::InvalidRequest(
+                    "class members must be visible single grapheme clusters",
+                ));
+            }
+            if alphabet.contains(member) && !members.contains(member) {
+                members.push(member.clone());
+            }
+        }
+        if members.is_empty() {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "required grapheme class has no member in the alphabet",
+            ));
+        }
+        names.push(class.name.clone());
+        member_sets.push(members);
+    }
+    if names.len() > u8::BITS as usize {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "too many required grapheme classes",
+        ));
+    }
+    let class_masks = alphabet
+        .iter()
+        .map(|cluster| {
+            member_sets
+                .iter()
+                .enumerate()
+                .fold(0u8, |mask, (index, members)| {
+                    if members.contains(cluster) {
+                        mask | (1 << index)
+                    } else {
+                        mask
+                    }
+                })
+        })
+        .collect();
+    let required_mask = if names.is_empty() {
+        0
+    } else {
+        ((1u16 << names.len()) - 1) as u8
+    };
+    Ok((class_masks, names, required_mask))
+}
+
+fn count_class_completions(remaining: usize, missing: u8, class_masks: &[u8]) -> BigUint {
+    let mut total = SignedBig::zero();
+    let mut subset = missing;
+    loop {
+        let removed = class_masks
+            .iter()
+            .filter(|mask| **mask & subset != 0)
+            .count();
+        let available = class_masks.len() - removed;
+        let term = BigUint::pow_small(available as u64, remaining);
+        if subset.count_ones() % 2 == 0 {
+            total.add(&term);
+        } else {
+            total.sub(&term);
+        }
+        if subset == 0 {
+            break;
+        }
+        subset = (subset - 1) & missing;
+    }
+    total.into_big()
+}
+
+fn sample_constrained_graphemes(
+    length: usize,
+    alphabet: &[String],
+    class_masks: &[u8],
+    required_mask: u8,
+    entropy: &mut dyn EntropySource,
+) -> Result<Zeroizing<String>, GenerateError> {
+    let mut missing = required_mask;
+    let mut password = Zeroizing::new(String::new());
+    for position in 0..length {
+        let remaining = length - position;
+        let total = count_class_completions(remaining, missing, class_masks);
+        let mut pick = total
+            .draw_below(entropy)
+            .map_err(|_| GenerateError::EntropyUnavailable)?;
+        let mut chosen = None;
+        for (cluster, mask) in alphabet.iter().zip(class_masks) {
+            let next_missing = missing & !mask;
+            let weight = count_class_completions(remaining - 1, next_missing, class_masks);
+            if pick < weight {
+                chosen = Some((cluster, next_missing));
+                break;
+            }
+            pick = pick.sub(&weight);
+        }
+        let (cluster, next_missing) = chosen.expect("completion weights sum to total");
+        password.push_str(cluster);
+        missing = next_missing;
+    }
+    debug_assert_eq!(missing, 0, "all required classes were generated");
+    Ok(password)
+}
+
+fn constrained_artifact(
+    policy: &GraphemePasswordPolicy,
+    mut password: Zeroizing<String>,
+    effective_entropy_bits: f64,
+    class_names: &[String],
+    fallback_used: bool,
+    rejection_attempts: usize,
+    entropy: &mut dyn EntropySource,
+) -> Result<GeneratedArtifact, GenerateError> {
+    let mut id = [0u8; ARTIFACT_ID_LEN];
+    entropy
+        .fill(&mut id)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    Ok(GeneratedArtifact {
+        id: ArtifactId(id),
+        version: CONTRACT_VERSION,
+        algorithm: Algorithm::GraphemePassword { len: policy.length },
+        format: Format::Raw,
+        locator: policy.locator.clone(),
+        effective_entropy_bits,
+        password_profile: None,
+        password_constraints: Some(PasswordConstraintReceipt {
+            required_classes: class_names.to_vec(),
+            fallback_used,
+            rejection_attempts,
+        }),
+        material: Material::Secret(SecretBytes(Zeroizing::new(
+            std::mem::take(&mut *password).into_bytes(),
+        ))),
+    })
 }
 
 // ---------------------------------------------------------------------
@@ -1566,6 +1867,7 @@ pub fn generate_uuid4(entropy: &mut dyn EntropySource) -> Result<GeneratedArtifa
         locator: None,
         effective_entropy_bits: 122.0,
         password_profile: None,
+        password_constraints: None,
         material: Material::Public(text.into_bytes()),
     })
 }
@@ -1651,6 +1953,7 @@ pub fn generate_token_urlsafe(
         locator: None,
         effective_entropy_bits: TOKEN_URLSAFE_ENTROPY_BITS as f64,
         password_profile: None,
+        password_constraints: None,
         material: Material::Secret(SecretBytes(Zeroizing::new(text.as_bytes().to_vec()))),
     })
 }
@@ -1976,6 +2279,17 @@ mod tests {
         draws: usize,
     }
 
+    struct ConstantEntropy(u8);
+
+    struct PatternEntropy {
+        next_index: u8,
+    }
+
+    struct FallbackEntropy {
+        calls: usize,
+        fallback_choice: u8,
+    }
+
     impl CountingEntropy {
         fn new(start: u8) -> Self {
             CountingEntropy {
@@ -1992,6 +2306,36 @@ mod tests {
                 *b = self.next;
                 self.next = self.next.wrapping_add(1);
             }
+            Ok(())
+        }
+    }
+
+    impl EntropySource for ConstantEntropy {
+        fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
+            buf.fill(self.0);
+            Ok(())
+        }
+    }
+
+    impl EntropySource for PatternEntropy {
+        fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
+            buf.fill(0);
+            if let Some(first) = buf.first_mut() {
+                *first = self.next_index;
+                self.next_index = self.next_index.wrapping_add(1);
+            }
+            Ok(())
+        }
+    }
+
+    impl EntropySource for FallbackEntropy {
+        fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
+            self.calls += 1;
+            buf.fill(if self.calls == 257 {
+                self.fallback_choice
+            } else {
+                0
+            });
             Ok(())
         }
     }
@@ -2704,6 +3048,203 @@ mod tests {
             Err(GenerateError::PolicyUnsatisfiable(_))
         ));
         assert!(entropy.draws >= MAX_GRAPHEME_PASSWORD_ATTEMPTS);
+    }
+
+    #[test]
+    fn grapheme_password_constraints_require_each_named_class() {
+        // Oracle: output membership in each requested class. Constant
+        // entropy makes the unconstrained sampler select only `a`, so
+        // the old sampler cannot accidentally satisfy this policy.
+        let policy = GraphemePasswordPolicy {
+            length: 2,
+            alphabet: vec!["a".into(), "A".into(), "0".into()],
+            locator: None,
+            entropy_floor_bits: Some(0),
+        };
+        let constraints = GraphemePasswordConstraints {
+            required_classes: vec![
+                GraphemeClassRequirement {
+                    name: "uppercase".into(),
+                    members: vec!["A".into()],
+                },
+                GraphemeClassRequirement {
+                    name: "digits".into(),
+                    members: vec!["0".into()],
+                },
+            ],
+        };
+        let artifact = generate_grapheme_password_with_constraints(
+            &policy,
+            &constraints,
+            &mut ConstantEntropy(0),
+        )
+        .unwrap();
+        let output = password_string(&artifact);
+        assert!(output.contains('A'), "missing uppercase class: {output:?}");
+        assert!(output.contains('0'), "missing digits class: {output:?}");
+    }
+
+    #[test]
+    fn constrained_grapheme_fallback_is_uniform_and_records_its_use() {
+        // Oracle: exact completion counts give two valid strings (A0,
+        // 0A); controlled draws of 0 and 1 select each once. Both paths
+        // must report log2(2) bits and the fallback receipt metadata.
+        let policy = GraphemePasswordPolicy {
+            length: 2,
+            alphabet: vec!["a".into(), "A".into(), "0".into()],
+            locator: None,
+            entropy_floor_bits: Some(0),
+        };
+        let constraints = GraphemePasswordConstraints {
+            required_classes: vec![
+                GraphemeClassRequirement {
+                    name: "uppercase".into(),
+                    members: vec!["A".into()],
+                },
+                GraphemeClassRequirement {
+                    name: "digits".into(),
+                    members: vec!["0".into()],
+                },
+            ],
+        };
+
+        let mut outputs = Vec::new();
+        for fallback_choice in [0, 1] {
+            let mut entropy = FallbackEntropy {
+                calls: 0,
+                fallback_choice,
+            };
+            let artifact =
+                generate_grapheme_password_with_constraints(&policy, &constraints, &mut entropy)
+                    .unwrap();
+            let output = password_string(&artifact);
+            assert!(matches!(output.as_str(), "A0" | "0A"), "{output:?}");
+            assert_eq!(artifact.effective_entropy_bits(), 1.0);
+            assert_eq!(
+                artifact.receipt()["required_classes"],
+                serde_json::json!(["uppercase", "digits"])
+            );
+            assert_eq!(artifact.receipt()["constraint_fallback_used"], true);
+            assert_eq!(
+                artifact.receipt()["constraint_rejection_attempts"],
+                MAX_GRAPHEME_CONSTRAINT_ATTEMPTS
+            );
+            outputs.push(output);
+        }
+        outputs.sort();
+        assert_eq!(outputs, ["0A", "A0"]);
+    }
+
+    #[test]
+    fn constrained_grapheme_rejection_accepts_without_fallback() {
+        // Oracle: deterministic independent index draws select A then 0,
+        // satisfying the policy on the first unconstrained candidate.
+        let policy = GraphemePasswordPolicy {
+            length: 2,
+            alphabet: vec!["a".into(), "A".into(), "0".into()],
+            locator: None,
+            entropy_floor_bits: Some(0),
+        };
+        let constraints = GraphemePasswordConstraints {
+            required_classes: vec![
+                GraphemeClassRequirement {
+                    name: "uppercase".into(),
+                    members: vec!["A".into()],
+                },
+                GraphemeClassRequirement {
+                    name: "digits".into(),
+                    members: vec!["0".into()],
+                },
+            ],
+        };
+        let artifact = generate_grapheme_password_with_constraints(
+            &policy,
+            &constraints,
+            &mut CountingEntropy::new(0),
+        )
+        .unwrap();
+        let output = password_string(&artifact);
+        assert!(output.contains('A') && output.contains('0'), "{output:?}");
+        assert_eq!(artifact.receipt()["constraint_fallback_used"], false);
+        assert_eq!(artifact.receipt()["constraint_rejection_attempts"], 1);
+        assert_eq!(artifact.effective_entropy_bits(), 1.0);
+    }
+
+    #[test]
+    fn constrained_grapheme_overlap_is_counted_once_and_invalid_classes_draw_nothing() {
+        // Oracle: five of nine two-symbol strings contain uppercase A;
+        // overlapping class membership does not double-count outputs.
+        let policy = GraphemePasswordPolicy {
+            length: 2,
+            alphabet: vec!["a".into(), "A".into(), "0".into()],
+            locator: None,
+            entropy_floor_bits: Some(0),
+        };
+        let overlapping = GraphemePasswordConstraints {
+            required_classes: vec![
+                GraphemeClassRequirement {
+                    name: "letters".into(),
+                    members: vec!["a".into(), "A".into()],
+                },
+                GraphemeClassRequirement {
+                    name: "uppercase".into(),
+                    members: vec!["A".into()],
+                },
+            ],
+        };
+        let artifact = generate_grapheme_password_with_constraints(
+            &policy,
+            &overlapping,
+            &mut CountingEntropy::new(0),
+        )
+        .unwrap();
+        assert!((artifact.effective_entropy_bits() - 5.0f64.log2()).abs() < 0.0001);
+
+        let unavailable = GraphemePasswordConstraints {
+            required_classes: vec![GraphemeClassRequirement {
+                name: "missing".into(),
+                members: vec!["Z".into()],
+            }],
+        };
+        let mut entropy = CountingEntropy::new(0);
+        assert!(matches!(
+            generate_grapheme_password_with_constraints(&policy, &unavailable, &mut entropy),
+            Err(GenerateError::PolicyUnsatisfiable(_))
+        ));
+        assert_eq!(entropy.draws, 0);
+    }
+
+    proptest! {
+        #[test]
+        fn constrained_grapheme_property_preserves_length_alphabet_and_classes(length in 2usize..=24) {
+            // Invariant oracle: UnicodeSegmentation checks the requested
+            // cluster count, the declared alphabet checks membership, and
+            // the explicit class sets check every requirement.
+            let alphabet = vec!["a".to_string(), "A".to_string(), "0".to_string(), "猫".to_string()];
+            let policy = GraphemePasswordPolicy {
+                length,
+                alphabet: alphabet.clone(),
+                locator: None,
+                entropy_floor_bits: Some(0),
+            };
+            let constraints = GraphemePasswordConstraints {
+                required_classes: vec![
+                    GraphemeClassRequirement { name: "uppercase".into(), members: vec!["A".into()] },
+                    GraphemeClassRequirement { name: "digits".into(), members: vec!["0".into()] },
+                ],
+            };
+            let artifact = generate_grapheme_password_with_constraints(
+                &policy,
+                &constraints,
+                &mut PatternEntropy { next_index: 1 },
+            ).unwrap();
+            let output = password_string(&artifact);
+            let clusters: Vec<_> = output.graphemes(true).collect();
+            prop_assert_eq!(clusters.len(), length);
+            prop_assert!(clusters.iter().all(|cluster| alphabet.iter().any(|candidate| candidate == *cluster)));
+            prop_assert!(clusters.contains(&"A"));
+            prop_assert!(clusters.contains(&"0"));
+        }
     }
 
     #[test]
