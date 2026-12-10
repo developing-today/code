@@ -1093,6 +1093,31 @@ pub fn generate_password(
 /// constructive fallback for constrained alphabets.
 pub const MAX_GRAPHEME_PASSWORD_ATTEMPTS: usize = 128;
 
+/// Named password alphabets layered on the grapheme-atomic generator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraphemePasswordProfile {
+    /// Human-readable letters and digits with common look-alikes removed.
+    Clear,
+    /// Printable ASCII, including punctuation.
+    Standard,
+    /// A longer printable-ASCII password for machine use.
+    Long,
+}
+
+impl GraphemePasswordProfile {
+    /// Build this profile's default policy. Length is measured in
+    /// extended grapheme clusters by [`generate_grapheme_password`].
+    pub fn default_policy(self) -> GraphemePasswordPolicy {
+        // Initial profile seam; profile defaults are filled in below.
+        GraphemePasswordPolicy {
+            length: DEFAULT_PASSWORD_LEN,
+            alphabet: vec!["a".into(), "b".into()],
+            locator: None,
+            entropy_floor_bits: None,
+        }
+    }
+}
+
 /// A password policy whose alphabet entries are complete Unicode
 /// grapheme clusters. `length` counts clusters, not bytes or scalar
 /// values. The explicit alphabet keeps normalization and site-specific
@@ -2303,6 +2328,48 @@ mod tests {
             Err(GenerateError::PolicyUnsatisfiable(_))
         ));
         assert!(entropy.draws >= MAX_GRAPHEME_PASSWORD_ATTEMPTS);
+    }
+
+    #[test]
+    fn named_grapheme_profiles_use_their_default_alphabets_and_cluster_lengths() {
+        // Oracle: each named policy's declared alphabet and default
+        // grapheme count; UnicodeSegmentation independently checks the
+        // produced length and exact alphabet membership.
+        let profiles = [
+            (GraphemePasswordProfile::Clear, 24usize),
+            (GraphemePasswordProfile::Standard, 32usize),
+            (GraphemePasswordProfile::Long, 64usize),
+        ];
+
+        for (profile, expected_length) in profiles {
+            let policy = profile.default_policy();
+            assert_eq!(policy.length, expected_length);
+            let alphabet = policy.alphabet.clone();
+            match profile {
+                GraphemePasswordProfile::Clear => {
+                    assert!(alphabet.iter().all(|cluster| {
+                        cluster.len() == 1
+                            && cluster.chars().all(|c| c.is_ascii_alphanumeric())
+                            && !matches!(cluster.as_str(), "I" | "l" | "O" | "0" | "1")
+                    }));
+                }
+                GraphemePasswordProfile::Standard | GraphemePasswordProfile::Long => {
+                    let expected: Vec<String> = ('!'..='~').map(String::from).collect();
+                    assert_eq!(alphabet, expected);
+                }
+            }
+
+            let artifact = generate_grapheme_password(&policy, &mut CountingEntropy::new(0x51))
+                .expect("the built-in profile satisfies its default entropy floor");
+            let output = password_string(&artifact);
+            let clusters: Vec<_> = output.graphemes(true).collect();
+            assert_eq!(clusters.len(), expected_length);
+            assert!(
+                clusters
+                    .iter()
+                    .all(|cluster| { alphabet.iter().any(|candidate| candidate == *cluster) })
+            );
+        }
     }
 
     proptest! {
