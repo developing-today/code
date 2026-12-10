@@ -108,9 +108,10 @@ fn world_journal_refuses_payload_length_mismatch() {
         key: key(11).verifying_key().to_bytes(),
         suite: SUITE_ED25519.to_string(),
         payload_id: PayloadId::of(RAW, &payload).unwrap(),
-        payload_length: (payload.len() + 5) as u64,
+        payload_length: payload.len() as u64,
     };
-    let env = Envelope::sign(body, payload, &key(11)).unwrap();
+    let mut env = Envelope::sign(body, payload, &key(11)).unwrap();
+    env.body.payload_length += 5;
     assert!(admission.admit_append(&mut journal, op("wj-len-1"), &env, &ctx("alice", TENANT_A)).is_err());
 
     drop(journal);
