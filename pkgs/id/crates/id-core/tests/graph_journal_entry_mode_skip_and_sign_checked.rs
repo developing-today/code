@@ -100,7 +100,10 @@ fn journal_entry_mode_validation_roundtrip_and_sign_checked() {
             JournalMode::StrictChain,
             &writer_set,
         ),
-        Err(JournalError::InvalidField { field: "writer_set_epoch", .. })
+        Err(JournalError::InvalidField {
+            field: "writer_set_epoch",
+            ..
+        })
     ));
 
     let opened = valid
