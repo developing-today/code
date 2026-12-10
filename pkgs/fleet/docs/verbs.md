@@ -92,7 +92,7 @@ Client for the repo-queue broker. It supports direct broker transport and the co
 
 ### `queue dispatch`
 
-`fleet queue dispatch --repo OWNER/REPO --command COMMAND` plans a remote run. The default is a dry run; add `--dispatch` to submit. Automatic placement prefers eligible GitHub Actions capacity and may fall back to Blacksmith within its configured budget. Linux is the default. Request macOS only when required. `--surface ID` pins a registered surface; `--followup HANDLE_OR_OWNER/REPO#RUN_ID` links a previous run for host affinity and artifact reuse. Container and Actions-cache flags are available; use the runbook for complete examples, outputs, supported runner behavior, and fallback details.
+`fleet queue dispatch --repo OWNER/REPO --command COMMAND` plans a remote run. The default is a dry run; add `--dispatch` to submit. Automatic placement prefers eligible GitHub Actions capacity and may fall back to Blacksmith within its configured budget. Linux is the default. Request macOS only when required. `--surface ID` pins a registered surface; `--followup HANDLE_OR_OWNER/REPO#RUN_ID` links a previous run for host affinity and artifact reuse. `--laptop-tiers t1,t2,t3` names which laptop tiers the `fleet-command` job provisions by name inside the runner; it carries tier names only and is eligible only on surfaces that declare `laptop_tiers_input`. Container and Actions-cache flags are available; use the runbook for complete examples, outputs, supported runner behavior, and fallback details.
 
 ### `queue session`
 
