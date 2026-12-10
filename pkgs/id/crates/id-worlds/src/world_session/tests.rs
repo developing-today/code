@@ -7836,6 +7836,130 @@ mod tests {
             );
         }
 
+        /// The authoritative world program's accepted input count, rendered
+        /// as a one-cell screen for a compact resume oracle.
+        struct AcceptedInputScreen(Arc<AtomicU64>);
+
+        impl crate::world::WorldProgram for AcceptedInputScreen {
+            fn update(&mut self, event: &crate::world::WorldEvent) -> anyhow::Result<()> {
+                if matches!(
+                    &event.kind,
+                    crate::world::WorldEventKind::Input(input) if input == b"advance"
+                ) {
+                    self.0.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(())
+            }
+
+            fn view(&mut self, _viewer: &Participant) -> anyhow::Result<Option<String>> {
+                let accepted = self.0.load(Ordering::SeqCst);
+                Ok(Some(
+                    serde_json::json!({
+                        "kind": "screen",
+                        "version": 1,
+                        "width": 1,
+                        "height": 1,
+                        "rows": [accepted.to_string()],
+                    })
+                    .to_string(),
+                ))
+            }
+        }
+
+        #[tokio::test]
+        async fn world_session_resume_rejoins_authoritative_world() {
+            // Oracle: exactly one accepted `advance` input is in the world's
+            // event stream, and the resumed screen must equal the current
+            // authoritative program view after that event.
+            let accepted = Arc::new(AtomicU64::new(0));
+            let world = WorldHandle::spawn_with_program(
+                WorldCore::new("lobby", WorldLimits::default()).unwrap(),
+                Box::new(AcceptedInputScreen(Arc::clone(&accepted))),
+            );
+            let service = WorldService::new(world.clone(), None);
+            let (_, player) = world.issue("player", WorldScopes::GUEST).await.unwrap();
+            let (_, writer) = world.issue("writer", WorldScopes::GUEST).await.unwrap();
+
+            let mut dropped = Peer::connect(service.clone(), SessionConfig::default());
+            dropped
+                .say(serde_json::json!({
+                    "type": "join",
+                    "capability": player.expose(),
+                    "screen_patches": true,
+                }))
+                .await;
+            assert_eq!(dropped.next().await.unwrap()["type"], "snapshot");
+            let baseline_view = next_view(&mut dropped).await;
+            assert!(baseline_view["patch"].is_null());
+            let baseline = screen_of(&baseline_view);
+            assert_eq!(baseline.cells[0].symbol, "0");
+            let resume_token = baseline_view["resume_token"].as_str().unwrap().to_owned();
+
+            // Drop the player's session. A different member then commits one
+            // event to this same world's authority while the player is away.
+            dropped.close().await;
+            let committed = world.input(writer, b"advance".to_vec()).await.unwrap();
+            assert!(matches!(
+                committed.kind,
+                crate::world::WorldEventKind::Input(_)
+            ));
+            assert_eq!(accepted.load(Ordering::SeqCst), 1);
+            let page = world.events_after(player.clone(), 0).await.unwrap();
+            assert_eq!(
+                page.events
+                    .iter()
+                    .filter(|event| matches!(&event.kind, crate::world::WorldEventKind::Input(_)))
+                    .count(),
+                1,
+                "the authority committed the accepted input exactly once"
+            );
+
+            let mut resumed = Peer::connect(service.clone(), SessionConfig::default());
+            resumed
+                .say(serde_json::json!({
+                    "type": "join",
+                    "capability": player.clone().expose(),
+                    "screen_patches": true,
+                    "resume_token": resume_token,
+                }))
+                .await;
+            let rejoin = resumed.next().await.unwrap();
+            assert_eq!(rejoin["type"], "snapshot");
+            assert_eq!(rejoin["snapshot"]["world_id"], "lobby");
+            let catch_up = next_view(&mut resumed).await;
+            assert!(
+                !catch_up["patch"].is_null(),
+                "a dropped participant catches up from its retained view: {catch_up}"
+            );
+            let patch = serde_json::from_value::<crate::world_presentation::ScreenPatch>(
+                catch_up["patch"].clone(),
+            )
+            .unwrap();
+            let resumed_screen = patch
+                .apply(&baseline)
+                .expect("the resumed view patch uses the retained baseline");
+            let authoritative = world
+                .view(player)
+                .await
+                .unwrap()
+                .expect("the authoritative world still has a view");
+            let authoritative_surface = crate::world_presentation::parse_surface(&authoritative)
+                .unwrap()
+                .unwrap();
+            let crate::world_presentation::WorldSurface::Screen(authoritative_screen) =
+                authoritative_surface
+            else {
+                panic!("the authoritative view is a screen");
+            };
+            assert_eq!(resumed_screen, authoritative_screen);
+            assert_eq!(resumed_screen.cells[0].symbol, "1");
+            assert_eq!(
+                accepted.load(Ordering::SeqCst),
+                1,
+                "rejoining does not replay already accepted activity"
+            );
+        }
+
         #[tokio::test]
         async fn unknown_resume_tokens_fall_back_to_a_full_view() {
             let world = WorldHandle::spawn_with_program(
