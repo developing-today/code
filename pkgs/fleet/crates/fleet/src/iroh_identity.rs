@@ -181,8 +181,8 @@ mod tests {
         assert!(IrohIdentity::from_secret_bytes(&[0; 33]).is_err());
         assert!(IrohIdentity::from_secret_string("not-an-iroh-secret").is_err());
 
-        // Oracle: iroh 1.6.0's native base32hex, no-padding SecretKey parser.
-        let parsed = IrohIdentity::from_secret_string(&"0".repeat(52)).expect("native text");
+        // Oracle: iroh 1.6.0 parses a lowercase-hex encoding of 32 bytes.
+        let parsed = IrohIdentity::from_secret_string(&"00".repeat(32)).expect("native text");
         assert_eq!(*parsed.export_secret(), [0; 32]);
     }
 
