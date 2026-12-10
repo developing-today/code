@@ -313,7 +313,7 @@ with that App's JWT and follows every Link page. OAuth-token
 | `fleet search QUERY` or `fleet search search QUERY`              | Search the Atlas corpus using its filters and output modes.                                                                                                                                      |
 | `fleet search get-chunk ...`                                     | Fetch a chunk from the Atlas corpus.                                                                                                                                                             |
 | `fleet search serve`                                             | Start the search service role; prefer the equivalent `fleet serve search` spelling.                                                                                                              |
-| `fleet search backup [--date YYYY-MM-DD] [--skip-dedupe] [DATE]` | Run the daily Atlas DB backup (the atlas-backup routine, #14129): consistent snapshot, deterministic gzip, filed to laptop + R2 + Google Drive with sha256 verification, manifest, and rotation. |
+| `fleet search backup [--date YYYY-MM-DD] [--skip-dedupe] [DATE]` | Back up the canonical Atlas DB to laptop + R2 + Google Drive and the extracts CAS/manifests to laptop + R2. Verify every copy by SHA-256 and restore the laptop extracts archive to verify manifest-referenced CAS sizes and hashes. DB and extracts dedupe independently (#14129, #3125). |
 
 The `atlas-search` executable alias is supported. `init` and `fetch-model` belong to the standalone `atlas-search` artifact, not the Fleet client.
 
