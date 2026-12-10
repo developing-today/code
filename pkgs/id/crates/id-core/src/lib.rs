@@ -59,6 +59,7 @@ pub mod json_unique;
 pub mod key_envelope;
 pub mod layout;
 pub mod lease;
+pub mod lease_map;
 pub mod lease_delegation;
 pub mod lease_signed;
 pub mod location_ref;
