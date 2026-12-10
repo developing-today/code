@@ -1,8 +1,8 @@
 //! Contract tests for `fleet_agent::shell`.
 
 use fleet_agent::shell::{
-    sh_quote, sh_quote_always, shell_string, Plan, Target, ACTIONS_DEFAULT_TIMEOUT_SECS,
-    ACTIONS_POLL_SECS, BUILD_TIMEOUT_SECS, DEFAULT_TIMEOUT_SECS, USAGE,
+    ACTIONS_DEFAULT_TIMEOUT_SECS, ACTIONS_POLL_SECS, BUILD_TIMEOUT_SECS, DEFAULT_TIMEOUT_SECS,
+    Plan, Target, USAGE, sh_quote, sh_quote_always, shell_string,
 };
 
 #[test]

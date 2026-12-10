@@ -1,8 +1,8 @@
 //! Contract tests for `fleet_agent::shortlist`.
 
 use fleet_agent::shortlist::{
-    rank_of, Entry, Shortlist, DEFAULT_LOW_WATER, DEFAULT_TARGET, HANDED_TTL_SECS, LABEL_RANKS,
-    RANK_UNRANKED, REFILL_FRESH_SECS,
+    DEFAULT_LOW_WATER, DEFAULT_TARGET, Entry, HANDED_TTL_SECS, LABEL_RANKS, RANK_UNRANKED,
+    REFILL_FRESH_SECS, Shortlist, rank_of,
 };
 
 fn sample_entry(issue: u64, rank: u64) -> Entry {
@@ -39,12 +39,17 @@ fn shortlist_add_dedup_take_and_prune() {
     assert!(!sl.filled_recently(1_700_000_000));
 
     assert!(sl.add(sample_entry(101, 5)));
-    assert!(!sl.add(sample_entry(101, 5)), "duplicate issue must be ignored");
+    assert!(
+        !sl.add(sample_entry(101, 5)),
+        "duplicate issue must be ignored"
+    );
     assert!(sl.add(sample_entry(102, 2)));
     assert!(sl.has("developing-today/code", 101));
     assert!(sl.has("developing-today/code", 102));
 
-    let taken = sl.take("agent-a", 1_700_000_100).expect("should pop highest-priority entry");
+    let taken = sl
+        .take("agent-a", 1_700_000_100)
+        .expect("should pop highest-priority entry");
     assert_eq!(taken.issue, 102);
     assert!(!sl.has("developing-today/code", 102));
     assert!(sl.recently_handed("developing-today/code", 102));
