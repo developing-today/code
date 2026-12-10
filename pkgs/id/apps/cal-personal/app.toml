@@ -1,0 +1,21 @@
+[app]
+id = "cal-personal"
+name = "Personal Calendar"
+version = "0.1.0"
+description = "Personal calendar with RFC 5545 iCalendar import and export, daily to yearly recurrence with exceptions, and month and agenda views."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/cal-personal"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/cal-personal-web.wasm"
+purity = "impure"
+permissions = ["time.now", "schedule.at", "schedule.cancel"]
