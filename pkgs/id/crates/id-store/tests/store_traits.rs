@@ -1063,6 +1063,8 @@ async fn test_after_a_fork_only_the_applied_prefix_is_visible() {
 }
 
 #[tokio::test]
+// Oracle: the shared tenant D1 contract fixture lists every unsupported operation and its exact
+// native error variant and reason.
 async fn test_the_methods_outside_the_sync_path_refuse_with_a_reason() {
     let (_dir, store) = open();
     let who = author_of(&key(12));
@@ -1073,26 +1075,50 @@ async fn test_the_methods_outside_the_sync_path_refuse_with_a_reason() {
         store.get_latest_entry_tx(&who, &ChainLog).await.unwrap(),
         None
     );
-    assert!(matches!(
-        store.prune_entries_tx(&who, &ChainLog, &0).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.associate_tx(&topic, &who, &ChainLog).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.remove_tx(&topic, &who, &ChainLog).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.resolve_topics(&who, &ChainLog).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.topics().await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/tenant-d1-topic-author.json"
+    ))
+    .unwrap();
+    let contract = &fixture["unsupported_trait_contract"];
+    assert_eq!(
+        contract["schema"].as_str().unwrap(),
+        "tenant-d1-store-traits-unsupported/v1"
+    );
+    let operations = contract["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 5, "matrix covers every unsupported trait method");
+
+    for operation in operations {
+        assert_eq!(
+            operation["native_result"].as_str().unwrap(),
+            "TraitStoreError::Unsupported"
+        );
+        assert_eq!(
+            operation["hosted_code"].as_str().unwrap(),
+            "STORE_OPERATION_UNSUPPORTED"
+        );
+        let method = operation["operation"].as_str().unwrap();
+        let expected_reason = operation["reason"].as_str().unwrap();
+        let result = match method {
+            "prune_entries_tx" => Some(store.prune_entries_tx(&who, &ChainLog, &0).await.map(|_| ())),
+            "associate_tx" => Some(store.associate_tx(&topic, &who, &ChainLog).await.map(|_| ())),
+            "remove_tx" => Some(store.remove_tx(&topic, &who, &ChainLog).await.map(|_| ())),
+            "resolve_topics" => Some(store.resolve_topics(&who, &ChainLog).await.map(|_| ())),
+            "topics" => Some(store.topics().await.map(|_| ())),
+            _ => None,
+        };
+        assert!(result.is_some(), "unsupported-operation matrix has unknown native method {method}");
+        let result = result.expect("known native method checked above");
+        let error = result.expect_err("unsupported trait operation must refuse");
+        assert!(
+            matches!(&error, TraitStoreError::Unsupported(_)),
+            "{method} returns the typed unsupported variant"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("not implemented: {expected_reason}"),
+            "{method} preserves its reason from the shared contract"
+        );
+    }
 }
 
 #[tokio::test]

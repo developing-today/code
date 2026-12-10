@@ -17,6 +17,46 @@
       "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff"
     ]
   },
+  "unsupported_trait_contract": {
+    "schema": "tenant-d1-store-traits-unsupported/v1",
+    "operations": [
+      {
+        "operation": "prune_entries_tx",
+        "hosted_method": "pruneEntriesTx",
+        "native_result": "TraitStoreError::Unsupported",
+        "hosted_code": "STORE_OPERATION_UNSUPPORTED",
+        "reason": "pruning is an open design question (task 10): headers or only bodies"
+      },
+      {
+        "operation": "associate_tx",
+        "hosted_method": "associateTx",
+        "native_result": "TraitStoreError::Unsupported",
+        "hosted_code": "STORE_OPERATION_UNSUPPORTED",
+        "reason": "a topic's membership is each event's group, written by ingest"
+      },
+      {
+        "operation": "remove_tx",
+        "hosted_method": "removeTx",
+        "native_result": "TraitStoreError::Unsupported",
+        "hosted_code": "STORE_OPERATION_UNSUPPORTED",
+        "reason": "a topic's membership is each event's group, written by ingest"
+      },
+      {
+        "operation": "resolve_topics",
+        "hosted_method": "resolveTopics",
+        "native_result": "TraitStoreError::Unsupported",
+        "hosted_code": "STORE_OPERATION_UNSUPPORTED",
+        "reason": "reverse topic lookup is not needed by `TopicLogSync`"
+      },
+      {
+        "operation": "topics",
+        "hosted_method": "topics",
+        "native_result": "TraitStoreError::Unsupported",
+        "hosted_code": "STORE_OPERATION_UNSUPPORTED",
+        "reason": "listing all topics is not needed by `TopicLogSync`"
+      }
+    ]
+  },
   "events": [
     {
       "name": "alice0",
