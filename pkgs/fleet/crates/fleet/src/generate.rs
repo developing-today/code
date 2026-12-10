@@ -30,11 +30,12 @@
 //! narrow seams so tests can inject deterministic or failing fixtures;
 //! no production path constructs one of those fixtures.
 //!
-//! The versioned format registry starts with raw bytes and canonical
+//! The versioned byte-format registry starts with raw bytes and canonical
 //! RFC 4648 Base16-lower, Base64URL-no-pad and standard padded Base64
-//! output. Other encodings, ID display profiles, key pairs and formats,
-//! CLI or MCP registration, persistence and provider writes remain later
-//! slices. The existing `fleet secrets get/list` resolver is untouched.
+//! output. The ID display registry starts with canonical lowercase
+//! Base16; additional ID encodings, key pairs, CLI or MCP registration,
+//! persistence and provider writes remain later slices. The existing
+//! `fleet secrets get/list` resolver is untouched.
 //! The module is linked only into builds with the `generate` feature
 //! (full).
 
@@ -226,6 +227,97 @@ impl Format {
                 Some(ENCODING_REGISTRY_VERSION)
             }
         }
+    }
+}
+
+/// Version of the stable names returned by [`IdEncoding::as_str`].
+pub const ID_ENCODING_REGISTRY_VERSION: u16 = 1;
+
+/// A canonical textual encoding for displaying identifier bytes.
+///
+/// This registry is separate from [`Format`]: byte formats describe
+/// generated material, while ID encodings describe identifier display
+/// strings. Later slices can add profiles without changing existing names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum IdEncoding {
+    /// Lowercase hexadecimal, preserving leading zero bytes.
+    Base16Lower,
+}
+
+impl IdEncoding {
+    /// The stable registry name for this encoding.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            IdEncoding::Base16Lower => "base16-lower",
+        }
+    }
+
+    /// Encode identifier bytes using this profile.
+    pub fn encode(self, bytes: &[u8]) -> String {
+        match self {
+            IdEncoding::Base16Lower => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                let mut out = String::with_capacity(bytes.len() * 2);
+                for byte in bytes {
+                    out.push(char::from(HEX[usize::from(byte >> 4)]));
+                    out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+                }
+                out
+            }
+        }
+    }
+
+    /// Decode a canonical identifier display string.
+    pub fn decode(self, text: &str) -> Result<Vec<u8>, IdEncodingError> {
+        match self {
+            IdEncoding::Base16Lower => {
+                if text.len() % 2 != 0 {
+                    return Err(IdEncodingError::NonCanonical);
+                }
+                let mut out = Vec::with_capacity(text.len() / 2);
+                for pair in text.as_bytes().chunks_exact(2) {
+                    let high = hex_nibble(pair[0])?;
+                    let low = hex_nibble(pair[1])?;
+                    out.push((high << 4) | low);
+                }
+                Ok(out)
+            }
+        }
+    }
+}
+
+/// Registered identifier encodings in stable iteration order.
+pub const fn id_encodings() -> &'static [IdEncoding] {
+    &[IdEncoding::Base16Lower]
+}
+
+/// Why an identifier display string could not be decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdEncodingError {
+    /// The string contains a character outside the profile's alphabet.
+    InvalidDigit,
+    /// The string is valid data but not in the profile's unique canonical form.
+    NonCanonical,
+}
+
+impl fmt::Display for IdEncodingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IdEncodingError::InvalidDigit => f.write_str("invalid digit for ID encoding"),
+            IdEncodingError::NonCanonical => f.write_str("non-canonical ID encoding"),
+        }
+    }
+}
+
+impl std::error::Error for IdEncodingError {}
+
+const fn hex_nibble(byte: u8) -> Result<u8, IdEncodingError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Err(IdEncodingError::NonCanonical),
+        _ => Err(IdEncodingError::InvalidDigit),
     }
 }
 
@@ -2744,5 +2836,43 @@ mod tests {
             Err(GenerateError::UnsupportedCapability(_))
         ));
         assert_eq!(e.draws, 0, "a refused request draws no entropy");
+    }
+
+    #[test]
+    fn id_encoding_registry_has_stable_base16_vector() {
+        assert_eq!(ID_ENCODING_REGISTRY_VERSION, 1);
+        assert_eq!(id_encodings(), &[IdEncoding::Base16Lower]);
+        let encoding = id_encodings()[0];
+        assert_eq!(encoding.as_str(), "base16-lower");
+        assert_eq!(encoding.encode(&[0x00, 0x0f, 0x10, 0xff]), "000f10ff");
+        assert_eq!(
+            encoding.decode("000f10ff").unwrap(),
+            [0x00, 0x0f, 0x10, 0xff]
+        );
+    }
+
+    #[test]
+    fn id_encoding_rejects_noncanonical_base16() {
+        assert_eq!(
+            IdEncoding::Base16Lower.decode("AB"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base16Lower.decode("abc"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base16Lower.decode("0g"),
+            Err(IdEncodingError::InvalidDigit)
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn id_encoding_base16_round_trips(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
+            let encoded = IdEncoding::Base16Lower.encode(&bytes);
+            let decoded = IdEncoding::Base16Lower.decode(&encoded);
+            prop_assert_eq!(decoded, Ok(bytes));
+        }
     }
 }
