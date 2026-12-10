@@ -273,6 +273,10 @@ mod tests {
     }
 
     fn start_server(response: String) -> (String, thread::JoinHandle<String>) {
+        start_server_status(200, response)
+    }
+
+    fn start_server_status(status: u16, response: String) -> (String, thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock registry");
         let address = listener.local_addr().expect("mock address");
         let worker = thread::spawn(move || {
@@ -280,7 +284,7 @@ mod tests {
             let seen = request(&mut stream);
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                "HTTP/1.1 {status} Response\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                 response.len(),
                 response
             )
@@ -398,6 +402,38 @@ mod tests {
                 Err(error) => panic!("mock registry accept failed: {error}"),
             }
         }
+    }
+
+    #[test]
+    fn a_registry_failure_does_not_commit_the_local_binding() {
+        // Oracle: even after valid client proof, a failing central write
+        // returns an error and leaves the account without a local binding.
+        let (base, server) =
+            start_server_status(503, r#"{"error":"registry_write_unconfigured"}"#.to_owned());
+        let client = CentralRegistryClient::new(&base, "registry-write-secret")
+            .expect("configure loopback registry client");
+        let mut service =
+            HostedBindingService::with_seed("hosted.test", [9; 32]).with_central_registry(client);
+        service
+            .signup_account("provider-sub-3", None, "free")
+            .expect("signup");
+        let key = SigningKey::from_bytes(&[3; 32]);
+        let challenge = service
+            .request_challenge("provider-sub-3", &key.verifying_key().to_bytes())
+            .expect("challenge");
+        let proof = key.sign(&HostedBindingService::canonical_transcript(&challenge));
+        assert_eq!(
+            service.submit_proof(
+                "provider-sub-3",
+                &challenge.challenge_id,
+                &proof.to_bytes(),
+                None,
+            ),
+            Err(CeremonyError::RegistryWrite)
+        );
+        assert_eq!(service.account("provider-sub-3").unwrap().binding_id, None);
+        let wire = server.join().expect("registry thread");
+        assert!(wire.starts_with("POST /v1/internal/tenancy/initial-binding HTTP/1.1"));
     }
 
     #[test]
