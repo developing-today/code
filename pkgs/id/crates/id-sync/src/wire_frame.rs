@@ -389,3 +389,44 @@ pub mod carrier {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod idbundle_carrier_tests {
+    use super::{FrameV1, carrier};
+    use id_core::idbundle::IdBundleV1;
+
+    #[test]
+    fn idbundle_carrier_is_a_verified_archive_entry() {
+        // Oracle: the verified archive must expose the exact canonical frame
+        // bytes, and the carrier decoder must return those same bytes.
+        let frame = FrameV1 {
+            major: 1,
+            minor: 0,
+            kind: 2,
+            flags: 0,
+            sender: [7; 32],
+            recipient: Some([9; 32]),
+            stream_id: 0,
+            sequence: 4,
+            timestamp_ms: 1_700_000_000_000,
+            extensions: Vec::new(),
+            payload: b"signed-envelope-vector".to_vec(),
+        }
+        .encode()
+        .unwrap();
+
+        let class = carrier::class_of("idbundle").expect("registered IDBUNDLE carrier");
+        let archive_bytes = carrier::wrap(class, &frame).unwrap();
+        let archive = IdBundleV1::from_bytes_verified(&archive_bytes).unwrap();
+
+        assert_eq!(archive.entries.len(), 1);
+        assert_eq!(archive.entries[0].name, "id-env/1/frame.bin");
+        assert_eq!(
+            archive.entries[0].media_type,
+            "application/vnd.id-env.v1-frame"
+        );
+        assert_eq!(archive.entries[0].bytes, frame);
+        assert_eq!(carrier::unwrap(class, &archive_bytes).unwrap(), frame);
+    }
+}
