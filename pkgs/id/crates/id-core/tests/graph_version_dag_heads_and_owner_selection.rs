@@ -28,7 +28,10 @@ fn head_view_transitions_from_empty_to_single_to_branches_and_selected() {
 
     // Two concurrent heads: cref(2) and cref(3)
     assert_eq!(dag.heads(&obj), vec![cref(2), cref(3)]);
-    assert_eq!(dag.head_view(&obj, None), HeadView::Branches(vec![cref(2), cref(3)]));
+    assert_eq!(
+        dag.head_view(&obj, None),
+        HeadView::Branches(vec![cref(2), cref(3)])
+    );
 
     // Owner selects cref(3); cref(2) stays observable in alternatives
     assert_eq!(

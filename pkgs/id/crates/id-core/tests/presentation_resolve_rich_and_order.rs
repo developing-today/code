@@ -38,9 +38,6 @@ fn resolve_pins_named_revision_and_preserves_filter_chain_order() {
     assert_eq!(resolved.whole, &[f_blur.clone(), f_tint.clone()]);
     assert_eq!(
         resolved.parts,
-        vec![
-            (&cape, &[f_sparkle, f_blur][..]),
-            (&helm, &[f_tint][..]),
-        ]
+        vec![(&cape, &[f_sparkle, f_blur][..]), (&helm, &[f_tint][..]),]
     );
 }

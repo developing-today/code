@@ -7,7 +7,10 @@ fn stream_offset_defaults_to_zero_and_orders_monotonically() {
     assert_eq!(StreamOffset::default(), StreamOffset(0));
     let mut offsets = [StreamOffset(10), StreamOffset(0), StreamOffset(3)];
     offsets.sort();
-    assert_eq!(offsets, [StreamOffset(0), StreamOffset(3), StreamOffset(10)]);
+    assert_eq!(
+        offsets,
+        [StreamOffset(0), StreamOffset(3), StreamOffset(10)]
+    );
 }
 
 #[test]
