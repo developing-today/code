@@ -30,11 +30,12 @@
 //! narrow seams so tests can inject deterministic or failing fixtures;
 //! no production path constructs one of those fixtures.
 //!
-//! The versioned format registry starts with raw bytes and canonical
+//! The versioned byte-format registry starts with raw bytes and canonical
 //! RFC 4648 Base16-lower, Base64URL-no-pad and standard padded Base64
-//! output. Other encodings, ID display profiles, key pairs and formats,
-//! CLI or MCP registration, persistence and provider writes remain later
-//! slices. The existing `fleet secrets get/list` resolver is untouched.
+//! output. The ID display registry starts with canonical lowercase
+//! Base16; additional ID encodings, key pairs, CLI or MCP registration,
+//! persistence and provider writes remain later slices. The existing
+//! `fleet secrets get/list` resolver is untouched.
 //! The module is linked only into builds with the `generate` feature
 //! (full).
 
