@@ -9,17 +9,17 @@ No live Turso rows, archive files, or production settings were changed.
 The newest `fleet-mirror` entry returned by
 `pkgs/cold-store-reaper/cold-store list-backups --db turso` was:
 
-| Field | Value |
-| --- | --- |
-| Archive | `turso-20261210T093108Z-fleet-mirror.db.gz` |
-| Drive file ID | `1WmOTyzIp3Vn_8K5np77iD1W_6gKSdGY1` |
-| Compressed bytes | 28,545,721 |
-| Compressed SHA-256 | `8d55d8f3f3bf8a99a5d987d6583822156ec4735299fcf91a52f09ef34aebe6a6` |
-| Restored SQLite bytes | 176,697,344 |
-| Restored SQLite SHA-256 | `e93d42a000e637fc3460e7b5348d594df542091e39e7b095238b5bb529e45e81` |
-| `PRAGMA integrity_check` | `ok` |
-| Application tables | 25 |
-| `agent_mirror_*` tables | 24 |
+| Field                    | Value                                                              |
+| ------------------------ | ------------------------------------------------------------------ |
+| Archive                  | `turso-20261210T093108Z-fleet-mirror.db.gz`                        |
+| Drive file ID            | `1WmOTyzIp3Vn_8K5np77iD1W_6gKSdGY1`                                |
+| Compressed bytes         | 28,545,721                                                         |
+| Compressed SHA-256       | `8d55d8f3f3bf8a99a5d987d6583822156ec4735299fcf91a52f09ef34aebe6a6` |
+| Restored SQLite bytes    | 176,697,344                                                        |
+| Restored SQLite SHA-256  | `e93d42a000e637fc3460e7b5348d594df542091e39e7b095238b5bb529e45e81` |
+| `PRAGMA integrity_check` | `ok`                                                               |
+| Application tables       | 25                                                                 |
+| `agent_mirror_*` tables  | 24                                                                 |
 
 Retrieval used the exact-name path:
 
@@ -40,12 +40,12 @@ At 2026-12-10T15:42Z, the live read-only
 24 `agent_mirror_*` tables. For each table, a `SELECT count(*)` result
 matched the restored archive:
 
-| Side | Tables | Rows across those tables |
-| --- | ---: | ---: |
-| Drive restore | 24 | 222,761 |
-| Active `fleet-mirror` | 24 | 222,761 |
-| Missing tables | 0 | — |
-| Per-table row-count differences | 0 | — |
+| Side                            | Tables | Rows across those tables |
+| ------------------------------- | -----: | -----------------------: |
+| Drive restore                   |     24 |                  222,761 |
+| Active `fleet-mirror`           |     24 |                  222,761 |
+| Missing tables                  |      0 |                        — |
+| Per-table row-count differences |      0 |                        — |
 
 The active `agent_mirror_export_state` table has 22 rows, all `ok`, with
 latest `last_run_at` `2026-11-07T04:07:12.425729+00:00`. This is a frozen

@@ -1,7 +1,7 @@
 //! Contract tests for `atlas_core::occurrences`.
 
-use atlas_core::shards::Tier;
 use atlas_core::occurrences::ChunkOccurrence;
+use atlas_core::shards::Tier;
 
 #[test]
 fn chunk_occurrence_to_json_includes_root_id_only_when_present() {

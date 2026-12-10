@@ -1,7 +1,7 @@
 //! Contract tests for `atlas_core::owner_inventory`.
 
 use atlas_core::owner_inventory::{
-    OwnerInventory, PatternClass, INVENTORY_FORMAT, SECRET_REFERENCE_ENV,
+    INVENTORY_FORMAT, OwnerInventory, PatternClass, SECRET_REFERENCE_ENV,
 };
 
 #[test]

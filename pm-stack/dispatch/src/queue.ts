@@ -295,12 +295,10 @@ export class QueueClient {
   async findTaskBySessionId(sessionId: string): Promise<TaskRow | null> {
     const env = await this.call("/list", { session_id: sessionId, rich: true, limit: 100 });
     const rows = this.envelopeRows(env, "/list");
-    const live = (row: TaskRow) =>
-      (row.progress as Record<string, unknown> | undefined)?.session_id === sessionId;
+    const live = (row: TaskRow) => (row.progress as Record<string, unknown> | undefined)?.session_id === sessionId;
     const cleared = (row: TaskRow) =>
-      ((row.progress as Record<string, unknown> | undefined)?.session_cleared as
-        | Record<string, unknown>
-        | undefined)?.session_id === sessionId;
+      ((row.progress as Record<string, unknown> | undefined)?.session_cleared as Record<string, unknown> | undefined)
+        ?.session_id === sessionId;
     if (rows.some((row) => !live(row) && !cleared(row))) {
       throw new QueueError("broker ignored the session_id list filter (#21696)");
     }

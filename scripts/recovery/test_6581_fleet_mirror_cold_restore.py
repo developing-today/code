@@ -34,9 +34,15 @@ class FleetMirrorColdRestoreTests(unittest.TestCase):
     def test_receipt_preserves_the_limit_of_row_count_parity(self):
         text = " ".join(DOC.read_text().lower().split())
         self.assertIn("does not compare row values or schema definitions", text)
-        self.assertIn("does not establish parity with the removed supabase source", text)
-        self.assertIn("does not prove the backup-of-record routing decision at cutover", text)
-        self.assertIn("the remaining #6581 retention acceptance criterion stays open", text)
+        self.assertIn(
+            "does not establish parity with the removed supabase source", text
+        )
+        self.assertIn(
+            "does not prove the backup-of-record routing decision at cutover", text
+        )
+        self.assertIn(
+            "the remaining #6581 retention acceptance criterion stays open", text
+        )
 
 
 if __name__ == "__main__":

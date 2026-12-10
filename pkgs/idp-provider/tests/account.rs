@@ -781,7 +781,10 @@ async fn account_page_exposes_session_scoped_link_history_client() {
         .await
         .expect("account page");
     assert_eq!(page.status(), StatusCode::OK);
-    assert_eq!(page.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    assert_eq!(
+        page.headers()[header::CONTENT_TYPE],
+        "text/html; charset=utf-8"
+    );
     assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
     let html = page.text().await.expect("account page html");
 

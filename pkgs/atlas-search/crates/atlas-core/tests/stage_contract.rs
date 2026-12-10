@@ -1,8 +1,8 @@
 //! Contract tests for `atlas_core::stage`.
 
 use atlas_core::stage::{
-    CensusKind, ShardCounts, UnitState, CENSUS_STALE_AFTER_SECS, CENSUS_STALE_CODE,
-    REGISTRY_V1_DDL, STAGE_SCHEMA_VERSION, STAGE_V1_DDL, STAGE_V1_TABLES,
+    CENSUS_STALE_AFTER_SECS, CENSUS_STALE_CODE, CensusKind, REGISTRY_V1_DDL, STAGE_SCHEMA_VERSION,
+    STAGE_V1_DDL, STAGE_V1_TABLES, ShardCounts, UnitState,
 };
 
 #[test]

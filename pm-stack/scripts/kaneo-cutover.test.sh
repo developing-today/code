@@ -170,7 +170,7 @@ promoted_fence=(--rollback-target-fence-check "$TMP/promoted-fence-check.sh")
 mkdir "$TMP/not-a-fence-checker"
 status=0
 out="$(run --mode rollback --dump-file "$TMP/not-a-checker.dump" --rollback-target-fence-check "$TMP/not-a-fence-checker" "${common[@]}")" || status=$?
-if [ "$status" -eq 2 ] && [[ "$out" == *'not a regular executable file'* ]] && [[ "$out" != *'PREFLIGHT OK'* ]]; then
+if [ "$status" -eq 2 ] && [[ $out == *'not a regular executable file'* ]] && [[ $out != *'PREFLIGHT OK'* ]]; then
   pass 'rollback rejects a directory as the promoted-target fence checker before preflight'
 else
   fail "rollback validates the target fence checker as a regular executable file before preflight (exit $status, output: $out)"
@@ -181,7 +181,7 @@ fi
 reset_log
 status=0
 out="$(run --mode rollback --dump-file "$TMP/no-target-fence.dump" "${common[@]}")" || status=$?
-if [ "$status" -eq 2 ] && log_is_empty && [[ "$out" == *'--rollback-target-fence-check is required'* ]]; then
+if [ "$status" -eq 2 ] && log_is_empty && [[ $out == *'--rollback-target-fence-check is required'* ]]; then
   pass 'rollback refuses to proceed without an explicit promoted-target fence checker'
 else
   fail "rollback requires a promoted-target fence checker before any subprocess (exit $status, log: $(cat "$TMP/fx/log" | tr '\n' ' '), output: $out)"

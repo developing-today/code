@@ -3,7 +3,7 @@
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use atlas_core::notes::{scan_note_files, ZETTELKASTEN_UNIT};
+use atlas_core::notes::{ZETTELKASTEN_UNIT, scan_note_files};
 
 #[test]
 fn zettelkasten_unit_and_empty_scan() {

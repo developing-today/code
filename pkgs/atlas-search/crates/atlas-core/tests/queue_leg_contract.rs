@@ -1,8 +1,8 @@
 //! Contract tests for `atlas_core::queue_leg`.
 
 use atlas_core::queue_leg::{
-    queue_leg_source_registration, record_included, QueueStream, QUEUE_LEG_SOURCE_CLASS,
-    QUEUE_LEG_SOURCE_ID, QUEUE_ROW_SCHEMA,
+    QUEUE_LEG_SOURCE_CLASS, QUEUE_LEG_SOURCE_ID, QUEUE_ROW_SCHEMA, QueueStream,
+    queue_leg_source_registration, record_included,
 };
 use serde_json::json;
 

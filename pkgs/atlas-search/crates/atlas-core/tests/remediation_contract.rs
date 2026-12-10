@@ -1,7 +1,7 @@
 //! Contract tests for `atlas_core::remediation`.
 
 use atlas_core::remediation::{
-    is_valid_vector_table_identifier, InventoryReport, MappingStatus, INVENTORY_FORMAT,
+    INVENTORY_FORMAT, InventoryReport, MappingStatus, is_valid_vector_table_identifier,
 };
 
 #[test]

@@ -80,9 +80,7 @@
   "suites": [
     {
       "id": "id.roc.codenames",
-      "paths": [
-        "pkgs/id/apps/codenames/program/main.roc"
-      ],
+      "paths": ["pkgs/id/apps/codenames/program/main.roc"],
       "invocation": "roc test pkgs/id/apps/codenames/program/main.roc",
       "venue": {
         "workflow": ".github/workflows/id-roc-game.yml",

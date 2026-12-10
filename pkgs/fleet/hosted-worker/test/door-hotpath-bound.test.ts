@@ -311,17 +311,21 @@ test("claim never loads allTasks (#20770 D1 50 MB cap)", async () => {
   // queue+status reads, and a terminal row is never picked.
   clock = T0;
   const env = hostedEnv();
-  const opened = openD1(); const store = opened.store;
+  const opened = openD1();
+  const store = opened.store;
   const enq = await executeQueueVerb(store, "enqueue", { queue: "repo-health", packet: fixPacket(303) }, env);
   assert.equal(enq["ok"], true);
   const id = (enq["row"] as JsonObject)["id"] as number;
   const done = await executeQueueVerb(store, "enqueue", { queue: "repo-health", packet: fixPacket(404) }, env);
   await store.updateTask((done["row"] as JsonObject)["id"] as number, { status: "done" });
-  (store as any).allTasks = async () => { throw new Error("allTasks full load (#20770)"); };
+  (store as any).allTasks = async () => {
+    throw new Error("allTasks full load (#20770)");
+  };
   const claimed = await executeQueueVerb(store, "claim", { worker: "worker-b", queue: "repo-health" }, env);
   assert.equal(claimed["ok"], true, "claim ok without allTasks");
   assert.equal((claimed["row"] as JsonObject)["id"], id);
   const empty = await executeQueueVerb(store, "claim", { worker: "worker-c", queue: "repo-health" }, env);
   assert.equal(empty["ok"], true, "no-claim answer without allTasks");
-  opened.db.close(); rmSync(opened.dir, { recursive: true, force: true });
+  opened.db.close();
+  rmSync(opened.dir, { recursive: true, force: true });
 });

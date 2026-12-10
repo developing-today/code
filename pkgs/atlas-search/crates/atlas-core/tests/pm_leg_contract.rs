@@ -1,8 +1,8 @@
 //! Contract tests for `atlas_core::pm_leg`.
 
 use atlas_core::pm_leg::{
-    pm_leg_source_registration, record_included, PmPosition, PmSourceKind, PM_LEG_SOURCE_CLASS,
-    PM_LEG_SOURCE_ID, PM_ROW_SCHEMA,
+    PM_LEG_SOURCE_CLASS, PM_LEG_SOURCE_ID, PM_ROW_SCHEMA, PmPosition, PmSourceKind,
+    pm_leg_source_registration, record_included,
 };
 use serde_json::json;
 
