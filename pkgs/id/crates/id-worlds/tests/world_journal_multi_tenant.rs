@@ -149,7 +149,7 @@ fn multi_signer_and_tenant_isolation_on_file_journal() {
         .admit_append(&mut journal, op("op-xp"), &env_a, &ctx("bob", TENANT_A))
         .unwrap_err();
     assert_eq!(err_p.stage(), "gate");
-    assert_eq!(err_p.class(), "unauthorized");
+    assert_eq!(err_p.class(), "signer_binding");
 
     admission
         .admit_append(&mut journal, op("op-a"), &env_a, &ctx("alice", TENANT_A))
