@@ -2,15 +2,14 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, OpState, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OpState, OperationId,
+    OperationLedger, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -155,7 +154,13 @@ fn prepare_veto_blocks_event_store_ingest() {
     let ev = signed_event(11, 0, None);
     let env = carrier("alice", 11, TENANT_A, ev.bytes.clone());
     let err = admission
-        .admit(&mut store, op("op-ev-veto"), &env, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-ev-veto"),
+            &env,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     // A vetoed operation IS recorded in the ledger, as Rejected
