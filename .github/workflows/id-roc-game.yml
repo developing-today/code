@@ -42,6 +42,7 @@ on:
       - "pkgs/id/apps/paddle-ball/**"
       - "pkgs/id/apps/bricks/**"
       - "pkgs/id/apps/light-trails/**"
+      - "pkgs/id/apps/trio-drop/**"
       - "pkgs/id/examples/roc-world/**"
       - "pkgs/id/examples/roc-web-wasm/**"
       - "pkgs/id/examples/roc-cap-demo/**"
@@ -221,6 +222,9 @@ jobs:
       - name: Backgammon tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/backgammon/program/main.roc
 
+      - name: Trio Drop tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/trio-drop/program/main.roc
+
       - name: Build checkers to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/program/build.sh
 
@@ -259,6 +263,9 @@ jobs:
 
       - name: Build Backgammon to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/backgammon/program/build.sh
+
+      - name: Build Trio Drop to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/trio-drop/program/build.sh
 
       - name: Record the modules in the job summary
         run: |
