@@ -14,6 +14,23 @@ pub struct IrohIdentity {
     secret: iroh::SecretKey,
 }
 
+/// An explicitly exported iroh secret. Its bytes zeroize on drop and its
+/// debug representation is redacted.
+pub struct ExportedSecret(Zeroizing<[u8; 32]>);
+
+impl ExportedSecret {
+    /// Borrow the private bytes for an explicitly authorized sink.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ExportedSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ExportedSecret(..)")
+    }
+}
+
 /// Invalid input to the native iroh identity adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IrohIdentityError {
@@ -63,8 +80,8 @@ impl IrohIdentity {
     }
 
     /// Export the secret bytes for an explicitly authorized private sink.
-    pub fn export_secret(&self) -> Zeroizing<[u8; 32]> {
-        Zeroizing::new(self.secret.to_bytes())
+    pub fn export_secret(&self) -> ExportedSecret {
+        ExportedSecret(Zeroizing::new(self.secret.to_bytes()))
     }
 
     /// Return the public endpoint identity derived by iroh.
@@ -119,7 +136,7 @@ impl IrohIdentity {
         let secret = self.export_secret();
         let public = self.endpoint_id().to_string();
         let write_result = secret_file
-            .write_all(&secret[..])
+            .write_all(secret.as_bytes())
             .and_then(|()| public_file.write_all(public.as_bytes()))
             .and_then(|()| {
                 secret_file.set_permissions(Permissions::from_mode(0o600))?;
@@ -157,7 +174,8 @@ mod tests {
         let secret: [u8; 32] = std::array::from_fn(|index| index as u8);
         let identity = IrohIdentity::from_secret_bytes(&secret).expect("valid secret key");
         let exported = identity.export_secret();
-        assert_eq!(*exported, secret);
+        assert_eq!(*exported.as_bytes(), secret);
+        assert_eq!(format!("{exported:?}"), "ExportedSecret(..)");
 
         let native = iroh::SecretKey::from_bytes(&secret);
         assert_eq!(identity.endpoint_id(), native.public());
@@ -168,10 +186,10 @@ mod tests {
 
         let generated = IrohIdentity::generate();
         let generated_secret = generated.export_secret();
-        let generated_native = iroh::SecretKey::from_bytes(&generated_secret);
+        let generated_native = iroh::SecretKey::from_bytes(generated_secret.as_bytes());
         assert_eq!(generated.endpoint_id(), generated_native.public());
-        let generated_round_trip =
-            IrohIdentity::from_secret_bytes(&*generated_secret).expect("generated key parses");
+        let generated_round_trip = IrohIdentity::from_secret_bytes(generated_secret.as_bytes())
+            .expect("generated key parses");
         assert_eq!(generated.endpoint_id(), generated_round_trip.endpoint_id());
     }
 
@@ -183,7 +201,7 @@ mod tests {
 
         // Oracle: iroh 1.6.0 parses a lowercase-hex encoding of 32 bytes.
         let parsed = IrohIdentity::from_secret_string(&"00".repeat(32)).expect("native text");
-        assert_eq!(*parsed.export_secret(), [0; 32]);
+        assert_eq!(*parsed.export_secret().as_bytes(), [0; 32]);
     }
 
     #[cfg(unix)]
@@ -208,7 +226,12 @@ mod tests {
         identity
             .write_files(&secret_path, &public_path)
             .expect("write separate key halves");
-        assert_eq!(std::fs::read(&secret_path).expect("secret bytes"), secret);
+        assert_eq!(
+            std::fs::read(&secret_path)
+                .expect("secret bytes")
+                .as_slice(),
+            &secret[..]
+        );
         let public = std::fs::read_to_string(&public_path).expect("public endpoint id");
         assert_eq!(public, identity.endpoint_id().to_string());
         assert_eq!(
@@ -236,7 +259,7 @@ mod tests {
         fn every_secret_round_trips_through_native_iroh(secret in any::<[u8; 32]>()) {
             let identity = IrohIdentity::from_secret_bytes(&secret).expect("32-byte seed");
             let native = iroh::SecretKey::from_bytes(&secret);
-            prop_assert_eq!(*identity.export_secret(), secret);
+            prop_assert_eq!(*identity.export_secret().as_bytes(), secret);
             prop_assert_eq!(identity.endpoint_id(), native.public());
 
             let signature = identity.sign(MESSAGE);
