@@ -276,6 +276,8 @@ pub mod carrier {
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
+    use super::FrameV1;
+
     use super::{FrameError, MAX_FRAME_BYTES};
 
     /// The class a named carrier belongs to.
