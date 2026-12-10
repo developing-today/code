@@ -3820,6 +3820,32 @@ mod tests {
         assert_eq!(inputs["timeout_minutes"], "90");
     }
 
+    /// Oracle: the dispatch job preserves only the selected tier
+    /// names, and the fleet-command workflow receives that tier list
+    /// when its registered surface declares the input. Credential
+    /// material stays out of this workflow-dispatch payload.
+    #[test]
+    fn fleet_command_forwards_laptop_tier_input_16368() {
+        let mut stored = job().to_json();
+        stored["laptop_tiers"] = json!("t2");
+        let tier_job = Job::from_json(&stored).expect("valid stored job");
+        assert_eq!(tier_job.to_json()["laptop_tiers"], "t2");
+
+        let adapter = GithubActionsAdapter {
+            surface: json!({
+                "id": "fleet-org",
+                "kind": "github-actions",
+                "repo": "developing-today/fleet",
+                "workflow": "fleet-command.yml",
+                "laptop_tiers_input": true,
+            }),
+            force_runner: "github",
+        };
+        let inputs = adapter.workflow_inputs(&tier_job, None);
+        assert_eq!(inputs["laptop_tiers"], "t2");
+        assert!(!inputs.to_string().contains("laptop-agent-token"));
+    }
+
     /// #13178: the stored job keeps `timeout_minutes` so a queued
     /// session re-dispatches with it; out-of-range values are dropped
     /// rather than sent to a workflow that would reject them.
