@@ -1,10 +1,14 @@
-// HTTP-level tests for POST /v1/sessions directory scoping (issue #2903).
-// Drives the exported handler with a stubbed-JWKS OIDC token: no network,
-// no queue, no GitHub — any non-JWKS fetch throws, so a test that tried
-// to create an issue/task/session would fail loudly instead of 400ing.
+// HTTP-level tests for POST /v1/sessions directory scoping and idempotency.
+// The stubbed fetch blocks every upstream request except JWKS; launch
+// effects are replaced with explicit client spies in the relevant test.
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { createSign, generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { GitHubClient } from "../src/github.ts";
 import { OpenCodeClient } from "../src/opencode.ts";
+import { QueueClient } from "../src/queue.ts";
 
 const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = publicKey.export({ format: "jwk" }) as unknown as Record<string, unknown>;
@@ -39,6 +43,7 @@ beforeAll(installFetchStub);
 
 afterAll(() => {
   globalThis.fetch = realFetch;
+  rmSync(idempotencyDirectory, { recursive: true, force: true });
   // The runtime's own fetch is native code; a JS function still installed
   // here is the leaked stub (or a stub another file left for us to capture).
   // Failing in this hook is deliberate: it is the explicit restore assertion
@@ -70,11 +75,15 @@ function signOidc(repository: string): string {
   return `${header}.${payload}.${b64url(signer.sign(privateKey))}`;
 }
 
-// src/server.ts loads config at import; the broker token file fixture keeps the queue unconfigured.
-// (#5120), so the suite pins a fixture project (no service-role key: the
-// queue stays disabled, as these tests intend).
+// src/server.ts loads config at import. The inline broker fixture enables
+// hermetic launch tests to stub queue methods; no queue credentials reach a
+// real service because every unmocked fetch is blocked above.
 process.env.QUEUE_BROKER_TOKEN_FILE ??= "/nonexistent-dispatch-test/broker-token";
+process.env.QUEUE_BROKER_TOKEN ??= "dispatch-server-test-broker-token";
 process.env.DISPATCH_API_TOKEN = "dispatch-wake-test-token";
+process.env.PM_DISPATCH_WORKTREE_ROOT = "off";
+const idempotencyDirectory = mkdtempSync(join(tmpdir(), "pm-dispatch-server-test-"));
+process.env.PM_DISPATCH_SESSION_IDEMPOTENCY_DIR = idempotencyDirectory;
 const { handler, taskStatusView, sessionStatusView, LaunchLog } = await import("../src/server.ts");
 
 function sessionsRequest(token: string, body: Record<string, unknown>): Request {
@@ -120,6 +129,65 @@ describe("POST /v1/sessions directory scoping (issue #2903)", () => {
     const token = signOidc("developing-today/code");
     const res = await handler(sessionsRequest(token, { ...base, directory: "/home/user/git/code" }));
     expect(res.status).toBe(502);
+  });
+});
+
+describe("POST /v1/sessions idempotency (#21835)", () => {
+  test("same key replays one issue, task and session; other keys are independent and changed bodies conflict", async () => {
+    const calls = { issues: 0, tasks: 0, sessions: 0 };
+    const createIssue = spyOn(GitHubClient.prototype, "createIssue").mockImplementation(async () => ({
+      number: ++calls.issues,
+      url: "https://github.com/developing-today/code/issues/" + calls.issues,
+    }));
+    const comment = spyOn(GitHubClient.prototype, "comment").mockResolvedValue(undefined);
+    const addLabels = spyOn(GitHubClient.prototype, "addLabels").mockResolvedValue(undefined);
+    const enqueue = spyOn(QueueClient.prototype, "enqueue").mockImplementation(async (_packet, _repo) => ({
+      id: ++calls.tasks,
+      queue: "repo-health-code-pilot",
+      status: "queued",
+      dedupe_key: "dispatch-" + calls.tasks,
+    }));
+    const claimTask = spyOn(QueueClient.prototype, "claimTask").mockImplementation(async (task) => task);
+    const createSession = spyOn(OpenCodeClient.prototype, "createSession").mockImplementation(async () => ({
+      id: "ses_idempotency_" + ++calls.sessions,
+    }));
+    const sendPrompt = spyOn(OpenCodeClient.prototype, "sendPrompt").mockResolvedValue(undefined);
+    try {
+      const token = "dispatch-wake-test-token";
+      const body = { ...base, issue: true, title: "idempotent retry test" };
+      const makeRequest = (key: string, requestBody: Record<string, unknown>) =>
+        new Request("http://x/v1/sessions", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + token,
+            "content-type": "application/json",
+            "idempotency-key": key,
+          },
+          body: JSON.stringify(requestBody),
+        });
+      const firstResponse = await handler(makeRequest("same-invocation", body));
+      expect(firstResponse.status).toBe(201);
+      const originalReceipt = await firstResponse.json();
+
+      // The caller loses the committed response and retries with the same key.
+      const replay = await handler(makeRequest("same-invocation", body));
+      expect(replay.status).toBe(201);
+      expect(await replay.json()).toEqual(originalReceipt);
+      expect(calls).toEqual({ issues: 1, tasks: 1, sessions: 1 });
+
+      const changedBody = { ...body, prompt: "a different prompt under the original key" };
+      const conflict = await handler(makeRequest("same-invocation", changedBody));
+      expect(conflict.status).toBe(409);
+      expect(calls).toEqual({ issues: 1, tasks: 1, sessions: 1 });
+
+      const independent = await handler(makeRequest("different-invocation", body));
+      expect(independent.status).toBe(201);
+      expect(calls).toEqual({ issues: 2, tasks: 2, sessions: 2 });
+    } finally {
+      for (const spy of [createIssue, comment, addLabels, enqueue, claimTask, createSession, sendPrompt]) {
+        spy.mockRestore();
+      }
+    }
   });
 });
 
