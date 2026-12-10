@@ -7878,7 +7878,6 @@ mod tests {
             );
             let service = WorldService::new(world.clone(), None);
             let (_, player) = world.issue("player", WorldScopes::GUEST).await.unwrap();
-            let (_, writer) = world.issue("writer", WorldScopes::GUEST).await.unwrap();
 
             let mut dropped = Peer::connect(service.clone(), SessionConfig::default());
             dropped
@@ -7895,15 +7894,20 @@ mod tests {
             assert_eq!(baseline.cells[0].symbol, "0");
             let resume_token = baseline_view["resume_token"].as_str().unwrap().to_owned();
 
-            // Drop the player's session. A different member then commits one
-            // event to this same world's authority while the player is away.
-            dropped.close().await;
-            let committed = world.input(writer, b"advance".to_vec()).await.unwrap();
-            assert!(matches!(
-                committed.kind,
-                crate::world::WorldEventKind::Input(_)
-            ));
+            // The player submits an input that the world accepts. The event
+            // acknowledgement arrives, but the session drops before the
+            // client consumes a view for that new state.
+            dropped
+                .say(serde_json::json!({
+                    "type": "input",
+                    "data_hex": "616476616e6365",
+                }))
+                .await;
+            let acknowledged = next_of_type(&mut dropped, "event").await;
+            assert_eq!(acknowledged["event"]["kind"]["kind"], "input");
             assert_eq!(accepted.load(Ordering::SeqCst), 1);
+            dropped.close().await;
+
             let page = world.events_after(player.clone(), 0).await.unwrap();
             assert_eq!(
                 page.events
