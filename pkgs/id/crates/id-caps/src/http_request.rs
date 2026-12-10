@@ -356,6 +356,8 @@ pub fn validate_host_header_bindings(
         anyhow::ensure!(
             !binding.secret.is_empty()
                 && binding.secret.len() <= MAX_SECRET_NAME_BYTES
+                // Secret names become file names in the host-only store;
+                // reject the two path components that could escape its root.
                 && binding.secret != "."
                 && binding.secret != ".."
                 && binding.secret.bytes().all(|byte| {

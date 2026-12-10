@@ -109,8 +109,10 @@ the outbound host allowlist:
 ]
 ```
 
-The `secret` field names a file in `--world-http-request-secret-dir`. The file
-holds a single-line visible-ASCII header value, such as `Bearer <token>`; no
+The `secret` field names a single file-name component in
+`--world-http-request-secret-dir` (`a-z`, `0-9`, `.`, `_`, or `-`; `.` and `..`
+are refused). The file holds a single-line visible-ASCII header value, such
+as `Bearer <token>`; no
 secret value belongs in this JSON file, a command argument, an environment
 variable, or a world program. Create the directory with mode 0700 and each
 secret file with mode 0600 using the operator's secret manager or secure file
