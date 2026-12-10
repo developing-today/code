@@ -213,6 +213,57 @@ test("topic authors match the shared native TopicStore fixture before and after 
   await assert.rejects(d1.authorsIn(new Uint8Array(31)), /32-byte hash/);
 });
 
+// Oracle: the same fixture the native store-traits test consumes; every listed operation must
+// reject with the declared code, operation id, and reason at the hosted D1 boundary.
+test("unsupported store-trait operations use the shared typed refusal contract", async () => {
+  const fixture = JSON.parse(
+    readFileSync(new URL("../../tests/fixtures/tenant-d1-topic-author.json", import.meta.url), "utf8"),
+  ) as {
+    unsupported_trait_contract: {
+      schema: string;
+      operations: {
+        operation: string;
+        hosted_method: string;
+        native_result: string;
+        hosted_code: string;
+        reason: string;
+      }[];
+    };
+  };
+  const contract = fixture.unsupported_trait_contract;
+  assert.equal(contract.schema, "tenant-d1-store-traits-unsupported/v1");
+  assert.equal(contract.operations.length, 5, "matrix covers every unsupported trait method");
+  const store = new D1BridgeStore(fakeD1Binding());
+  const args: Record<string, unknown[]> = {
+    pruneEntriesTx: [AUTHOR, 0],
+    associateTx: [new Uint8Array(32), AUTHOR],
+    removeTx: [new Uint8Array(32), AUTHOR],
+    resolveTopics: [AUTHOR],
+    topics: [],
+  };
+  const dynamicStore = store as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+  for (const operation of contract.operations) {
+    const method = dynamicStore[operation.hosted_method];
+    if (typeof method !== "function") {
+      assert.fail(`${operation.hosted_method} is exposed at the D1 boundary`);
+    }
+    await assert.rejects(
+      method.apply(store, args[operation.hosted_method] ?? []),
+      (error: unknown) => {
+        if (!(error instanceof Error)) return false;
+        const typed = error as Error & { code?: unknown; operation?: unknown; reason?: unknown };
+        return (
+          typed.code === operation.hosted_code &&
+          typed.operation === operation.operation &&
+          typed.reason === operation.reason
+        );
+      },
+      `${operation.hosted_method} returns the shared typed unsupported refusal`,
+    );
+  }
+});
+
 const RIVAL_ID = "ff".repeat(32);
 const RIVAL_BYTES = new TextEncoder().encode("aa-1-rival");
 
