@@ -275,7 +275,7 @@ impl IdEncoding {
                 }
                 out
             }
-            IdEncoding::Base36Lower => String::new(),
+            IdEncoding::Base36Lower => encode_base36_lower(bytes),
         }
     }
 
@@ -294,7 +294,7 @@ impl IdEncoding {
                 }
                 Ok(out)
             }
-            IdEncoding::Base36Lower => Err(IdEncodingError::InvalidDigit),
+            IdEncoding::Base36Lower => decode_base36_lower(text),
         }
     }
 }
@@ -331,6 +331,70 @@ const fn hex_nibble(byte: u8) -> Result<u8, IdEncodingError> {
         b'A'..=b'F' => Err(IdEncodingError::NonCanonical),
         _ => Err(IdEncodingError::InvalidDigit),
     }
+}
+
+const BASE36_LOWER: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+
+fn encode_base36_lower(bytes: &[u8]) -> String {
+    let leading_zero_bytes = bytes.iter().take_while(|&&byte| byte == 0).count();
+    let mut value = bytes[leading_zero_bytes..].to_vec();
+    let mut digits = Vec::new();
+
+    while !value.is_empty() {
+        let mut remainder = 0u16;
+        let mut quotient = Vec::with_capacity(value.len());
+        for byte in value {
+            let current = remainder * 256 + u16::from(byte);
+            let digit = (current / 36) as u8;
+            remainder = current % 36;
+            if !quotient.is_empty() || digit != 0 {
+                quotient.push(digit);
+            }
+        }
+        digits.push(BASE36_LOWER[usize::from(remainder)]);
+        value = quotient;
+    }
+
+    let mut encoded = String::with_capacity(leading_zero_bytes + digits.len());
+    for _ in 0..leading_zero_bytes {
+        encoded.push('0');
+    }
+    for digit in digits.into_iter().rev() {
+        encoded.push(char::from(digit));
+    }
+    encoded
+}
+
+fn decode_base36_lower(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    let encoded = text.as_bytes();
+    let leading_zero_bytes = encoded.iter().take_while(|&&byte| byte == b'0').count();
+    let mut value = Vec::<u8>::new();
+
+    for &byte in &encoded[leading_zero_bytes..] {
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'z' => byte - b'a' + 10,
+            b'A'..=b'Z' => return Err(IdEncodingError::NonCanonical),
+            _ => return Err(IdEncodingError::InvalidDigit),
+        };
+        let mut carry = u16::from(digit);
+        for byte in value.iter_mut().rev() {
+            let current = u16::from(*byte) * 36 + carry;
+            *byte = current as u8;
+            carry = current >> 8;
+        }
+        while carry != 0 {
+            value.insert(0, carry as u8);
+            carry >>= 8;
+        }
+    }
+
+    let mut decoded = vec![0; leading_zero_bytes];
+    decoded.extend(value);
+    if encode_base36_lower(&decoded) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
 }
 
 /// A versioned generation request.
@@ -3068,5 +3132,20 @@ mod tests {
         );
         assert_eq!(IdEncoding::Base36Lower.encode(&[0x00, 0x23]), "0z");
         assert_eq!(IdEncoding::Base36Lower.decode("0z"), Ok(vec![0x00, 0x23]));
+        assert_eq!(IdEncoding::Base36Lower.encode(&[0xff]), "73");
+        assert_eq!(IdEncoding::Base36Lower.decode("73"), Ok(vec![0xff]));
+    }
+
+    /// Oracle: Base36 accepts only lowercase alphabet digits and rejects other bytes.
+    #[test]
+    fn id_encoding_base36_rejects_noncanonical_digits() {
+        assert_eq!(
+            IdEncoding::Base36Lower.decode("0A"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base36Lower.decode("0_"),
+            Err(IdEncodingError::InvalidDigit)
+        );
     }
 }
