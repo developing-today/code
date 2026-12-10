@@ -47,10 +47,7 @@ fn historical_position_queries_match_shared_variants_and_skip_group_members() {
                             GroupMember::Individual(AuthId::Key([1; 32])),
                             Access::manage(),
                         ),
-                        (
-                            GroupMember::Group(AuthId::Group(sub_group)),
-                            Access::read(),
-                        ),
+                        (GroupMember::Group(AuthId::Group(sub_group)), Access::read()),
                     ],
                 },
             },

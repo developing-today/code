@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -138,8 +138,14 @@ fn exact_replay_skips_prepare_reauthorize_commit_and_outbox() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(CountPrepare { id: HookId::new("p").unwrap(), n: prep_n.clone() }));
-    pipeline.register_outbox(Arc::new(CountOutbox { id: HookId::new("o").unwrap(), n: out_n.clone() }));
+    pipeline.register_prepare(Arc::new(CountPrepare {
+        id: HookId::new("p").unwrap(),
+        n: prep_n.clone(),
+    }));
+    pipeline.register_outbox(Arc::new(CountOutbox {
+        id: HookId::new("o").unwrap(),
+        n: out_n.clone(),
+    }));
 
     let env = signed_env("alice", &key(11), TENANT_A, b"skip-hooks".to_vec());
     let commits = AtomicUsize::new(0);

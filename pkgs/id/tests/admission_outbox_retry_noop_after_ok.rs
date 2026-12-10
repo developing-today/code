@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,7 +96,9 @@ impl Reauthorizer for FlexReauth {
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -115,7 +117,9 @@ fn retry_outbox_after_clean_delivery_is_noop() {
     p.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
 
     let env = signed_env("alice", &key(11), TENANT_A, b"noop".to_vec());
-    let _ = p.run(op("st-noop-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let _ = p
+        .run(op("st-noop-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 
     let pending = p.retry_outbox().unwrap();
