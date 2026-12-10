@@ -523,9 +523,13 @@ fn admission_enforces_window_revocation_and_replay_at_receipt() {
         prev_hash: second.content_hash().unwrap(),
         seq: 3,
     });
-    assert!(fresh
-        .admit(&gap_fields.sign(&key(3)).unwrap(), now, never)
-        .is_err());
+    assert_eq!(
+        fresh.admit(&gap_fields.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalGap {
+            expected: 2,
+            received: 3,
+        })
+    );
 
     let mut fork_fields = fields(0, 0xE9, b"fork");
     fork_fields.body_kind = BodyKindV1::JournalAppend;
@@ -534,9 +538,20 @@ fn admission_enforces_window_revocation_and_replay_at_receipt() {
         prev_hash: [0xFF; 32],
         seq: 2,
     });
-    assert!(fresh
-        .admit(&fork_fields.sign(&key(3)).unwrap(), now, never)
-        .is_err());
+    assert_eq!(
+        fresh.admit(&fork_fields.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalFork { seq: 2 })
+    );
+
+    let mut third_fields = fields(0, 0xEB, b"third");
+    third_fields.body_kind = BodyKindV1::JournalAppend;
+    third_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: second.content_hash().unwrap(),
+        seq: 2,
+    });
+    let third = third_fields.sign(&key(3)).unwrap();
+    assert_eq!(fresh.admit(&third, now, never), Ok(Admitted::Fresh));
 
     let mut genesis_fork = fields(0, 0xEA, b"bad genesis");
     genesis_fork.body_kind = BodyKindV1::JournalAppend;
@@ -545,9 +560,10 @@ fn admission_enforces_window_revocation_and_replay_at_receipt() {
         prev_hash: [1; 32],
         seq: 0,
     });
-    assert!(fresh
-        .admit(&genesis_fork.sign(&key(3)).unwrap(), now, never)
-        .is_err());
+    assert_eq!(
+        fresh.admit(&genesis_fork.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalFork { seq: 0 })
+    );
 }
 
 const CARRIERS: [&str; 7] = ["quic", "wss", "rest", "email", "mqtt", "tor", "idbundle"];

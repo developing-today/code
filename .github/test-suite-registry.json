@@ -3572,7 +3572,8 @@
         "pkgs/id/crates/id-sync/tests/legacy_artifact_vectors.rs",
         "pkgs/id/crates/id-sync/tests/bridge_live.rs",
         "pkgs/id/crates/id-sync/tests/relay_poc.rs",
-        "pkgs/id/crates/id-sync/tests/forwarding_sink.rs"
+        "pkgs/id/crates/id-sync/tests/forwarding_sink.rs",
+        "pkgs/id/crates/id-sync/tests/id_env_v1.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
       "venue": {
