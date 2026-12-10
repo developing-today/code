@@ -646,13 +646,15 @@ fn owner_hint(args: &[String]) -> Option<String> {
         if let Some(v) = value {
             // `gh -R [HOST/]OWNER/REPO`: strip an optional scheme/host
             // prefix so `github.com/dezren39/r` yields `dezren39`, not
-            // `github.com` (#21333). GitHub owners contain no dot, and a
-            // bare owner/repo has only two segments.
+            // `github.com` (#21333). GitHub owners contain no dot; hosts do
+            // (or are localhost).
             let v = match v.split_once("://") {
                 Some((_, rest)) => rest.split_once('/').map(|(_, r)| r).unwrap_or(""),
                 None => {
                     let first = v.split('/').next().unwrap_or("");
-                    if first.contains('.') || v.matches('/').count() >= 2 {
+                    if (first.contains('.') && first != "." && first != "..")
+                        || first == "localhost"
+                    {
                         v.split_once('/').map(|(_, r)| r).unwrap_or(v)
                     } else {
                         v
