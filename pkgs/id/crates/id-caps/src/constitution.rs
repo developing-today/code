@@ -1,7 +1,7 @@
 //! World-constitution template (#21495, IDEA-0554), slice 2: the pure type.
 //!
 //! A world's constitution says who may decide what. The split is the
-//! reserved-authority checklist of the LambdaMOO governance-arc design
+//! reserved-authority checklist of the `LambdaMOO` governance-arc design
 //! (`doc/2026-11-08T12-50-00Z_design_id6004_lambdamoo_governance_arc`, §4):
 //!
 //! - **Reserved to the world admin:** install, ceilings, builder and
@@ -487,7 +487,7 @@ mod tests {
             ConstitutionError::BadThreshold { field: "recall" }
         );
         assert_eq!(
-            bad(|c| c.amendment.approve_percent = 51),
+            bad(|c| c.amendment.quorum_percent = 10),
             ConstitutionError::WeakAmendment
         );
         assert_eq!(
@@ -594,7 +594,7 @@ mod tests {
             "a simple majority is not enough"
         );
         assert_eq!(
-            ratify(&c, &p, tally(10, 4, 2), LATER),
+            ratify(&c, &p, tally(10, 5, 2), LATER),
             Ok(Outcome::Effective {
                 effective_at_ms: LATER + 7 * DAY_MS
             }),
