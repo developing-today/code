@@ -4,6 +4,8 @@
 //! production identity, convert to X.509 or SSH, or mutate an endpoint.
 
 use std::fmt;
+use std::io::{self, Write};
+use std::path::Path;
 use zeroize::Zeroizing;
 
 /// A native iroh secret key and its derived endpoint identity.
@@ -16,6 +18,8 @@ pub struct IrohIdentity {
 pub enum IrohIdentityError {
     /// A secret key must contain exactly 32 bytes.
     InvalidSecretLength(usize),
+    /// The native iroh secret-key string could not be parsed.
+    InvalidSecretEncoding,
 }
 
 impl fmt::Display for IrohIdentityError {
@@ -24,6 +28,7 @@ impl fmt::Display for IrohIdentityError {
             Self::InvalidSecretLength(length) => {
                 write!(f, "iroh secret key must be 32 bytes, got {length}")
             }
+            Self::InvalidSecretEncoding => f.write_str("invalid iroh secret-key encoding"),
         }
     }
 }
@@ -48,6 +53,14 @@ impl IrohIdentity {
         })
     }
 
+    /// Parse the native iroh secret-key string format.
+    pub fn from_secret_string(value: &str) -> Result<Self, IrohIdentityError> {
+        value
+            .parse::<iroh::SecretKey>()
+            .map(|secret| Self { secret })
+            .map_err(|_| IrohIdentityError::InvalidSecretEncoding)
+    }
+
     /// Export the secret bytes for an explicitly authorized private sink.
     pub fn export_secret(&self) -> Zeroizing<[u8; 32]> {
         Zeroizing::new(self.secret.to_bytes())
@@ -66,6 +79,67 @@ impl IrohIdentity {
     /// Verify a message against this identity's public endpoint key.
     pub fn verify(&self, message: &[u8], signature: &iroh::Signature) -> bool {
         self.endpoint_id().verify(message, signature).is_ok()
+    }
+
+    /// Write the native secret bytes and public EndpointId to distinct files.
+    /// Existing paths are never overwritten. On Unix, the private file is
+    /// created as 0600 and the public half as 0644. Other platforms return
+    /// `Unsupported` until a platform-specific private-file ACL is available.
+    #[cfg(unix)]
+    pub fn write_files(&self, secret_path: &Path, public_path: &Path) -> io::Result<()> {
+        use std::fs::{self, OpenOptions, Permissions};
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+        if secret_path == public_path {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "iroh secret and public output paths must differ",
+            ));
+        }
+
+        let mut secret_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(secret_path)?;
+        let mut public_file = match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o644)
+            .open(public_path)
+        {
+            Ok(file) => file,
+            Err(error) => {
+                let _ = fs::remove_file(secret_path);
+                return Err(error);
+            }
+        };
+
+        let secret = self.export_secret();
+        let public = self.endpoint_id().to_string();
+        let write_result = secret_file
+            .write_all(&secret[..])
+            .and_then(|()| public_file.write_all(public.as_bytes()))
+            .and_then(|()| {
+                secret_file.set_permissions(Permissions::from_mode(0o600))?;
+                public_file.set_permissions(Permissions::from_mode(0o644))
+            });
+        if let Err(error) = write_result {
+            let _ = fs::remove_file(secret_path);
+            let _ = fs::remove_file(public_path);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// File output is not offered where the adapter cannot enforce the
+    /// platform's private-file access control.
+    #[cfg(not(unix))]
+    pub fn write_files(&self, _secret_path: &Path, _public_path: &Path) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "iroh file output requires Unix file permission support",
+        ))
     }
 }
 
@@ -86,7 +160,6 @@ mod tests {
 
         let native = iroh::SecretKey::from_bytes(&secret);
         assert_eq!(identity.endpoint_id(), native.public());
-
         let signature = identity.sign(MESSAGE);
         assert!(native.public().verify(MESSAGE, &signature).is_ok());
         assert!(identity.verify(MESSAGE, &signature));
@@ -105,6 +178,55 @@ mod tests {
     fn parser_rejects_wrong_secret_length() {
         assert!(IrohIdentity::from_secret_bytes(&[0; 31]).is_err());
         assert!(IrohIdentity::from_secret_bytes(&[0; 33]).is_err());
+        assert!(IrohIdentity::from_secret_string("not-an-iroh-secret").is_err());
+
+        // Oracle: iroh 1.6.0's native base32hex, no-padding SecretKey parser.
+        let parsed = IrohIdentity::from_secret_string(&"0".repeat(52)).expect("native text");
+        assert_eq!(*parsed.export_secret(), [0; 32]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_outputs_keep_secret_private_and_public_half_separate() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let secret: [u8; 32] = std::array::from_fn(|index| index as u8);
+        let identity = IrohIdentity::from_secret_bytes(&secret).expect("valid secret");
+        let dir = std::env::temp_dir().join(format!(
+            "fleet-iroh-identity-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).expect("unique test directory");
+        let secret_path = dir.join("identity.secret");
+        let public_path = dir.join("identity.endpoint-id");
+
+        identity
+            .write_files(&secret_path, &public_path)
+            .expect("write separate key halves");
+        assert_eq!(std::fs::read(&secret_path).expect("secret bytes"), secret);
+        let public = std::fs::read_to_string(&public_path).expect("public endpoint id");
+        assert_eq!(public, identity.endpoint_id().to_string());
+        assert_eq!(
+            std::fs::metadata(&secret_path)
+                .expect("secret metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(&public_path)
+                .expect("public metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o644
+        );
+        std::fs::remove_dir_all(&dir).expect("clean up test files");
     }
 
     proptest! {
