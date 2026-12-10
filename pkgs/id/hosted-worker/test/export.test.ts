@@ -15,8 +15,10 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, writeFileSync } from "node:fs";
 import { HDR_BINDING, HDR_IROH, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
+import { HDR_MIGRATION } from "../src/migration-fence.ts";
 import { authTranscript, bodyHashHex, type AuthContext } from "../src/bridge-auth.ts";
 import { blake3 } from "../../../hosted-primitives/src/blake3.ts";
+import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
@@ -32,6 +34,43 @@ const AUTHOR_SEED = new Uint8Array(32).fill(7);
 
 const BLOB_ALPHA = new TextEncoder().encode("export fixture blob alpha");
 const BLOB_BETA = new TextEncoder().encode("export fixture blob beta — second content");
+
+function fakeD1Binding(): D1Binding {
+  const db = new DatabaseSync(":memory:");
+  const prepare = (query: string): D1BoundStatement => {
+    let values: unknown[] = [];
+    const statement: D1BoundStatement = {
+      bind(...bound: Array<string | number | null | Uint8Array | ArrayBuffer>) {
+        values = bound;
+        return statement;
+      },
+      async run() {
+        db.prepare(query).run(...(values as never[]));
+      },
+      async all<T extends Record<string, unknown>>() {
+        return { results: db.prepare(query).all(...(values as never[])) as T[] };
+      },
+      async first<T extends Record<string, unknown>>() {
+        return (db.prepare(query).get(...(values as never[])) as T | undefined) ?? null;
+      },
+    };
+    return statement;
+  };
+  return {
+    prepare,
+    async batch<T>(statements: D1BoundStatement[]) {
+      db.exec("BEGIN");
+      try {
+        for (const statement of statements) await statement.run();
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      return [] as T[];
+    },
+  };
+}
 
 function fakeSql() {
   const db = new DatabaseSync(":memory:");
@@ -452,4 +491,59 @@ test("the export leg fails closed without a proof, like every bridge leg", async
   const { doA, key } = await seedStore();
   const res = await doA.fetch(routed("/v1/bridge/export", key.publicHex));
   assert.equal(res.status, 401);
+});
+
+test("D1 event residency keeps KV, usage detail, and export state on UserDO SQLite", async () => {
+  // Oracle: #15482 §§3.2–3.5 place KV, usage detail, and export state
+  // in UserDO SQLite; #15538 §6 requires D1 event and DO state watermarks.
+  const { sql, bucket, key } = await seedStore();
+  const tenantDb = fakeD1Binding();
+  const doA = makeDO(sql, bucket, { TENANT_DB: tenantDb });
+  const migrate = (path: string) =>
+    doA.fetch(
+      routed(path, null, {
+        method: "POST",
+        headers: { [HDR_MIGRATION]: "1" },
+      }),
+    );
+
+  const rehomed = await migrate("/v1/migration/rehome-d1");
+  assert.equal(rehomed.status, 200, await rehomed.clone().text());
+  const switched = await migrate("/v1/migration/event-log/serve-d1");
+  assert.equal(switched.status, 200, await switched.clone().text());
+
+  const put = await doA.fetch(routed("/v1/kv/prefs.theme", null, { method: "PUT", body: "dark" }));
+  assert.equal(put.status, 200);
+  const usageRes = await doA.fetch(routed("/v1/usage", null));
+  assert.equal(usageRes.status, 200);
+  const usage = (await usageRes.json()) as {
+    requests: number;
+    kv_count: number;
+    kv_bytes: number;
+    blob_count: number;
+  };
+  assert.equal(usage.kv_count, 1);
+  assert.equal(usage.kv_bytes, new TextEncoder().encode("dark").byteLength);
+  assert.equal(usage.blob_count, 2);
+  assert.ok(usage.requests > 0, "request metering remains available from the DO");
+  assert.deepEqual(sql.exec("SELECT key, value FROM kv ORDER BY key").toArray(), [
+    { key: "prefs.theme", value: "dark" },
+  ]);
+
+  const d1Tables = (await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>())
+    .results.map((row) => row.name);
+  assert.ok(d1Tables.includes("bridge_events"), "the D1 database owns the signed event log");
+  for (const table of ["kv", "meta", "usage", "exports"]) {
+    assert.equal(d1Tables.includes(table), false, `${table} remains out of tenant D1`);
+  }
+
+  const exported = await callExport(doA, key);
+  assert.equal(exported.status, 200, await exported.clone().text());
+  const body = (await exported.json()) as ExportBody & {
+    watermarks: { events: { residency: string; watermark: number }; state: number };
+  };
+  assert.equal(body.watermarks.events.residency, "d1");
+  assert.equal(body.watermarks.events.watermark, (await new D1BridgeStore(tenantDb).appliedEvents()).length);
+  assert.equal(body.state.watermark, body.watermarks.state);
+  assert.deepEqual(body.state.kv, [{ key: "prefs.theme", value: "dark" }]);
 });
