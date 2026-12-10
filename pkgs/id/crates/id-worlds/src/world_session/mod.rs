@@ -70,6 +70,8 @@ mod types;
 /// World-service constructors and module lifecycle (split from this module, #4717).
 mod service;
 
+/// Admission lock and account tag frames (#21488).
+mod admission;
 /// Session-layer admin audit (split from this module, #13057).
 mod audit;
 /// Document store API (split from this module, #8594).
@@ -471,6 +473,9 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
                 let _ = send_error(lease.service().frame_meter(), io, &format!("{error:#}")).await;
             }
         }
+        return;
+    }
+    if admission::admission_session(hub, &lease, &frame, io).await {
         return;
     }
     if let Some(result) = policy_frame(hub, &lease, &frame).await {
@@ -2248,6 +2253,12 @@ async fn handle_client_frame<I: SessionIo>(
         | ClientFrame::SetCrossWorldWrite { .. }
         | ClientFrame::ForceCrossWorldWrite { .. }
         | ClientFrame::SetFileScope { .. }
+        | ClientFrame::SetWorldLock { .. }
+        | ClientFrame::ClearWorldLock { .. }
+        | ClientFrame::GetWorldLocks { .. }
+        | ClientFrame::TestWorldLock { .. }
+        | ClientFrame::AddTag { .. }
+        | ClientFrame::RemoveTag { .. }
         | ClientFrame::Compile { .. }
         | ClientFrame::DownloadModule { .. }
         | ClientFrame::DownloadModuleAdmin { .. }
