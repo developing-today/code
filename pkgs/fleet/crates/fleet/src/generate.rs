@@ -24,6 +24,10 @@
 //!   ordinary serialization and never contains material. The only way
 //!   to bytes is an explicit call: [`SecretBytes::expose`], or
 //!   [`materialize`] under an [`OutputPolicy`] that allows a reveal.
+//! - **Entropy accounting.** Each artifact records its effective source
+//!   entropy in bits in its receipt. Generic secret random-byte requests
+//!   require at least 128 bits by default and reject below-floor requests
+//!   before reading entropy. Password policies default to a 70-bit floor.
 //!
 //! Production entropy is [`OsEntropy`], the operating system CSPRNG
 //! through `getrandom`. The [`EntropySource`] and [`Signer`] traits are
@@ -57,6 +61,9 @@ pub const MAX_RANDOM_BYTES: usize = 4096;
 
 /// Length of an [`ArtifactId`], in bytes.
 pub const ARTIFACT_ID_LEN: usize = 16;
+
+/// Default minimum entropy for generic secret random-byte requests.
+pub const DEFAULT_ENTROPY_FLOOR_BITS: u32 = 128;
 
 /// A stable opaque identity for one generated object.
 ///
@@ -333,6 +340,11 @@ pub struct GenerateRequest {
     /// identity, and it appears in receipts, so it must not hold
     /// secret material.
     pub locator: Option<String>,
+    /// Minimum source entropy accepted for this request, in bits.
+    /// Defaults to [`DEFAULT_ENTROPY_FLOOR_BITS`]. A named policy may
+    /// deliberately choose a different floor with
+    /// [`GenerateRequest::with_entropy_floor_bits`].
+    pub entropy_floor_bits: u32,
 }
 
 impl GenerateRequest {
@@ -344,7 +356,14 @@ impl GenerateRequest {
             format: Format::Raw,
             classification: Classification::Secret,
             locator: None,
+            entropy_floor_bits: DEFAULT_ENTROPY_FLOOR_BITS,
         }
+    }
+
+    /// Set the minimum source entropy accepted for this request.
+    pub fn with_entropy_floor_bits(mut self, bits: u32) -> Self {
+        self.entropy_floor_bits = bits;
+        self
     }
 }
 
@@ -484,6 +503,7 @@ pub struct GeneratedArtifact {
     algorithm: Algorithm,
     format: Format,
     locator: Option<String>,
+    effective_entropy_bits: f64,
     material: Material,
 }
 
@@ -510,6 +530,11 @@ impl GeneratedArtifact {
 
     pub fn locator(&self) -> Option<&str> {
         self.locator.as_deref()
+    }
+
+    /// The base-2 logarithm of the source sample space, before encoding.
+    pub fn effective_entropy_bits(&self) -> f64 {
+        self.effective_entropy_bits
     }
 
     /// Change the display name or path. The [`ArtifactId`] is unchanged.
@@ -548,6 +573,7 @@ impl GeneratedArtifact {
             "classification": self.classification().as_str(),
             "locator": self.locator,
             "length": self.material.len(),
+            "effective_entropy_bits": self.effective_entropy_bits,
         });
         if let Algorithm::GraphemePassword { len } = self.algorithm {
             receipt["generation_length"] = serde_json::json!(len);
@@ -579,6 +605,12 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
             if len > MAX_RANDOM_BYTES {
                 return Err(GenerateError::PolicyUnsatisfiable(
                     "length exceeds the random-bytes limit",
+                ));
+            }
+            let effective_entropy_bits = (len as f64) * 8.0;
+            if effective_entropy_bits < f64::from(request.entropy_floor_bits) {
+                return Err(GenerateError::PolicyUnsatisfiable(
+                    "effective entropy is below the policy floor",
                 ));
             }
         }
@@ -669,6 +701,7 @@ pub fn generate(
         algorithm: request.algorithm,
         format: request.format,
         locator: request.locator.clone(),
+        effective_entropy_bits: (len as f64) * 8.0,
         material,
     })
 }
@@ -777,6 +810,9 @@ pub const MAX_PASSWORD_LEN: usize = 256;
 /// The default password length: 32 characters.
 pub const DEFAULT_PASSWORD_LEN: usize = 32;
 
+/// Default minimum effective entropy for generated human passwords.
+pub const DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS: u32 = 70;
+
 /// One ASCII character class a [`PasswordPolicy`] can require.
 /// Membership is defined over visible non-space ASCII
 /// (U+0021–U+007E): `A`–`Z`, `a`–`z` and `0`–`9` are the first three
@@ -807,7 +843,7 @@ impl AsciiClass {
 
 /// A password policy for [`generate_password`]. The default policy
 /// produces exactly 32 characters from U+0021–U+007E with no class
-/// requirements and no exclusions.
+/// requirements or exclusions and a 70-bit entropy floor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PasswordPolicy {
     /// Number of characters. Must be at least 1 and at most
@@ -826,6 +862,9 @@ pub struct PasswordPolicy {
     /// An optional display name or path, carried into the artifact
     /// exactly as [`GenerateRequest::locator`] is. Never secret.
     pub locator: Option<String>,
+    /// Minimum effective entropy accepted before sampling. Defaults to
+    /// [`DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS`].
+    pub entropy_floor_bits: u32,
 }
 
 impl Default for PasswordPolicy {
@@ -836,6 +875,7 @@ impl Default for PasswordPolicy {
             required: Vec::new(),
             excluded: Vec::new(),
             locator: None,
+            entropy_floor_bits: DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS,
         }
     }
 }
@@ -983,6 +1023,12 @@ pub fn generate_password(
     entropy: &mut dyn EntropySource,
 ) -> Result<GeneratedArtifact, GenerateError> {
     let resolved = policy.resolve()?;
+    let effective_entropy_bits = policy.entropy_bits()?;
+    if effective_entropy_bits < f64::from(policy.entropy_floor_bits) {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "effective entropy is below the policy floor",
+        ));
+    }
 
     // Missing classes by index into resolved.required, with the
     // member sizes count_completions needs.
@@ -1030,6 +1076,7 @@ pub fn generate_password(
         algorithm: Algorithm::AsciiPassword { len: policy.length },
         format: Format::Raw,
         locator: policy.locator.clone(),
+        effective_entropy_bits,
         material: Material::Secret(SecretBytes(Zeroizing::new(
             std::mem::take(&mut *password).into_bytes(),
         ))),
@@ -1059,6 +1106,9 @@ pub struct GraphemePasswordPolicy {
     pub alphabet: Vec<String>,
     /// Optional non-secret display name or path, copied to the receipt.
     pub locator: Option<String>,
+    /// Optional entropy floor override. `None` uses the default
+    /// [`DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS`] floor.
+    pub entropy_floor_bits: Option<u32>,
 }
 
 impl GraphemePasswordPolicy {
@@ -1139,6 +1189,15 @@ pub fn generate_grapheme_password(
     entropy: &mut dyn EntropySource,
 ) -> Result<GeneratedArtifact, GenerateError> {
     let alphabet = policy.resolve()?;
+    let effective_entropy_bits = (policy.length as f64) * (alphabet.len() as f64).log2();
+    let entropy_floor_bits = policy
+        .entropy_floor_bits
+        .unwrap_or(DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS);
+    if effective_entropy_bits < f64::from(entropy_floor_bits) {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "effective entropy is below the policy floor",
+        ));
+    }
     for _ in 0..MAX_GRAPHEME_PASSWORD_ATTEMPTS {
         let mut password = Zeroizing::new(String::new());
         for _ in 0..policy.length {
@@ -1159,6 +1218,7 @@ pub fn generate_grapheme_password(
             algorithm: Algorithm::GraphemePassword { len: policy.length },
             format: Format::Raw,
             locator: policy.locator.clone(),
+            effective_entropy_bits,
             material: Material::Secret(SecretBytes(Zeroizing::new(
                 std::mem::take(&mut *password).into_bytes(),
             ))),
@@ -1222,6 +1282,7 @@ pub fn generate_uuid4(entropy: &mut dyn EntropySource) -> Result<GeneratedArtifa
         algorithm: Algorithm::Uuid4,
         format: Format::Raw,
         locator: None,
+        effective_entropy_bits: 122.0,
         material: Material::Public(text.into_bytes()),
     })
 }
@@ -1305,6 +1366,7 @@ pub fn generate_token_urlsafe(
         algorithm: Algorithm::TokenUrlsafe,
         format: Format::Base64UrlNoPad,
         locator: None,
+        effective_entropy_bits: TOKEN_URLSAFE_ENTROPY_BITS as f64,
         material: Material::Secret(SecretBytes(Zeroizing::new(text.as_bytes().to_vec()))),
     })
 }
@@ -1717,17 +1779,49 @@ mod tests {
     #[test]
     fn secret_random_bytes_round_trip() {
         let mut e = CountingEntropy::new(0x10);
-        let a = generate(&GenerateRequest::secret_random_bytes(8), &mut e, None).unwrap();
+        let a = generate(&GenerateRequest::secret_random_bytes(16), &mut e, None).unwrap();
         assert_eq!(
             a.secret().unwrap().expose(),
-            &[0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17]
+            &[
+                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d,
+                0x1e, 0x1f
+            ]
         );
         assert_eq!(a.classification(), Classification::Secret);
-        assert_eq!(a.algorithm(), Algorithm::RandomBytes { len: 8 });
+        assert_eq!(a.algorithm(), Algorithm::RandomBytes { len: 16 });
         assert_eq!(a.format(), Format::Raw);
         assert_eq!(a.version(), CONTRACT_VERSION);
+        assert_eq!(a.effective_entropy_bits(), 128.0);
+        assert_eq!(a.receipt()["effective_entropy_bits"].as_f64(), Some(128.0));
         assert!(a.public().is_none());
         assert_eq!(e.draws, 2, "one draw for material, one for the id");
+    }
+
+    proptest! {
+        /// Oracle: a uniformly drawn raw byte string of length N has exactly 256^N
+        /// possible values, so log2(space) is 8*N bits.
+        #[test]
+        fn effective_entropy_matches_raw_byte_space(len in 16usize..=MAX_RANDOM_BYTES) {
+            let oracle_bits = (len as u32) * 8;
+            let request = GenerateRequest::secret_random_bytes(len);
+            let artifact = generate(&request, &mut CountingEntropy::new(0), None).unwrap();
+            prop_assert_eq!(artifact.effective_entropy_bits(), f64::from(oracle_bits));
+            prop_assert_eq!(
+                artifact.receipt()["effective_entropy_bits"].as_f64(),
+                Some(f64::from(oracle_bits))
+            );
+        }
+    }
+
+    #[test]
+    fn below_floor_refuses_before_drawing_entropy() {
+        let request = GenerateRequest::secret_random_bytes(15);
+        let mut entropy = CountingEntropy::new(0);
+        assert!(matches!(
+            generate(&request, &mut entropy, None),
+            Err(GenerateError::PolicyUnsatisfiable(_))
+        ));
+        assert_eq!(entropy.draws, 0, "below-floor request drew entropy");
     }
 
     fn encoded_random_bytes_request(len: usize, format: Format) -> GenerateRequest {
@@ -1735,6 +1829,7 @@ mod tests {
             format,
             ..GenerateRequest::secret_random_bytes(len)
         }
+        .with_entropy_floor_bits(0)
     }
 
     fn base16_lower_oracle(bytes: &[u8]) -> Vec<u8> {
@@ -1766,6 +1861,7 @@ mod tests {
             ENCODING_REGISTRY_VERSION
         );
         assert_eq!(artifact.receipt()["length"], 8);
+        assert_eq!(artifact.effective_entropy_bits(), 32.0);
         assert_eq!(artifact.classification(), Classification::Secret);
         assert_no_material(
             &format!("{:?}", artifact),
@@ -1965,14 +2061,20 @@ mod tests {
         let mut e = CountingEntropy::new(0x40);
         let req = GenerateRequest {
             classification: Classification::Public,
-            ..GenerateRequest::secret_random_bytes(4)
+            ..GenerateRequest::secret_random_bytes(16)
         };
         let a = generate(&req, &mut e, None).unwrap();
         assert!(
             a.secret().is_none(),
             "public material must not read as secret"
         );
-        assert_eq!(a.public().unwrap(), &[0x40, 0x41, 0x42, 0x43]);
+        assert_eq!(
+            a.public().unwrap(),
+            &[
+                0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d,
+                0x4e, 0x4f
+            ]
+        );
         assert_eq!(a.classification(), Classification::Public);
     }
 
@@ -2007,7 +2109,7 @@ mod tests {
     #[test]
     fn materialize_refuses_secret_without_reveal_policy() {
         let mut e = CountingEntropy::new(1);
-        let a = generate(&GenerateRequest::secret_random_bytes(4), &mut e, None).unwrap();
+        let a = generate(&GenerateRequest::secret_random_bytes(16), &mut e, None).unwrap();
         let mut sink = RecordingSink::default();
         assert!(matches!(
             materialize(&a, &mut sink, OutputPolicy::default()),
@@ -2032,7 +2134,7 @@ mod tests {
     #[test]
     fn relocate_keeps_identity_and_same_locator_does_not_alias() {
         let mut e = CountingEntropy::new(0);
-        let mut req = GenerateRequest::secret_random_bytes(8);
+        let mut req = GenerateRequest::secret_random_bytes(16);
         req.locator = Some("a".to_string());
         let mut first = generate(&req, &mut e, None).unwrap();
         let second = generate(&req, &mut e, None).unwrap();
@@ -2090,6 +2192,8 @@ mod tests {
         );
         let bits = PasswordPolicy::default().entropy_bits().unwrap();
         assert!((bits - 32.0 * 94f64.log2()).abs() < 0.01, "{bits}");
+        assert_eq!(a.effective_entropy_bits(), bits);
+        assert_eq!(a.receipt()["effective_entropy_bits"].as_f64(), Some(bits));
     }
 
     #[test]
@@ -2101,6 +2205,7 @@ mod tests {
             length: 7,
             alphabet: vec!["猫".into(), "🦊".into()],
             locator: None,
+            entropy_floor_bits: Some(0),
         };
         let artifact = generate_grapheme_password(&policy, &mut CountingEntropy::new(0x40))
             .expect("a valid single-grapheme Unicode alphabet is supported");
@@ -2109,10 +2214,34 @@ mod tests {
         assert!(output.graphemes(true).all(|g| matches!(g, "猫" | "🦊")));
         assert!(output.len() > 7, "the sample covers multibyte UTF-8");
         assert_eq!(artifact.algorithm(), Algorithm::GraphemePassword { len: 7 });
+        assert_eq!(artifact.effective_entropy_bits(), 7.0);
+        assert_eq!(
+            artifact.receipt()["effective_entropy_bits"].as_f64(),
+            Some(7.0)
+        );
         assert_eq!(artifact.receipt()["generation_length"], 7);
         assert_eq!(
             artifact.receipt()["generation_length_unit"],
             "extended-grapheme-clusters"
+        );
+    }
+
+    #[test]
+    fn grapheme_password_below_floor_refuses_before_drawing_entropy() {
+        let policy = GraphemePasswordPolicy {
+            length: 4,
+            alphabet: vec!["猫".into(), "🦊".into()],
+            locator: None,
+            entropy_floor_bits: None,
+        };
+        let mut entropy = CountingEntropy::new(0);
+        assert!(matches!(
+            generate_grapheme_password(&policy, &mut entropy),
+            Err(GenerateError::PolicyUnsatisfiable(_))
+        ));
+        assert_eq!(
+            entropy.draws, 0,
+            "below-floor grapheme password drew entropy"
         );
     }
 
@@ -2125,6 +2254,7 @@ mod tests {
             length: 12,
             alphabet: alphabet.clone(),
             locator: None,
+            entropy_floor_bits: Some(0),
         };
         let artifact =
             generate_grapheme_password(&policy, &mut CountingEntropy::new(0x10)).unwrap();
@@ -2146,6 +2276,7 @@ mod tests {
             length: 2,
             alphabet: vec!["two clusters".into()],
             locator: None,
+            entropy_floor_bits: None,
         };
         let mut entropy = CountingEntropy::new(0);
         assert!(matches!(
@@ -2164,6 +2295,7 @@ mod tests {
             length: 2,
             alphabet: vec!["🇺".into(), "🇸".into()],
             locator: None,
+            entropy_floor_bits: Some(0),
         };
         let mut entropy = CountingEntropy::new(0);
         assert!(matches!(
@@ -2179,7 +2311,7 @@ mod tests {
             // Oracle: UnicodeSegmentation's UAX #29 cluster count and
             // exact membership in the supplied alphabet.
             let alphabet = vec!["猫".to_string(), "🦊".to_string(), "e\u{301}".to_string(), "👨‍👩‍👧‍👦".to_string()];
-            let policy = GraphemePasswordPolicy { length, alphabet: alphabet.clone(), locator: None };
+            let policy = GraphemePasswordPolicy { length, alphabet: alphabet.clone(), locator: None, entropy_floor_bits: Some(0) };
             let artifact = generate_grapheme_password(&policy, &mut CountingEntropy::new(length as u8)).unwrap();
             let output = password_string(&artifact);
             let clusters: Vec<_> = output.graphemes(true).collect();
@@ -2210,6 +2342,7 @@ mod tests {
                 required: vec![AsciiClass::Uppercase, AsciiClass::Lowercase],
                 excluded: vec![],
                 locator: None,
+                entropy_floor_bits: 0,
             },
             PasswordPolicy {
                 length: 64,
@@ -2217,6 +2350,7 @@ mod tests {
                 required: vec![AsciiClass::Digits],
                 excluded: vec![],
                 locator: None,
+                entropy_floor_bits: 0,
             },
         ];
         for policy in &policies {
@@ -2241,6 +2375,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn password_below_floor_refuses_before_drawing_entropy() {
+        let policy = PasswordPolicy {
+            length: 4,
+            alphabet: Some(vec!['a', 'b']),
+            entropy_floor_bits: DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS,
+            ..Default::default()
+        };
+        let mut entropy = CountingEntropy::new(0);
+        assert!(matches!(
+            generate_password(&policy, &mut entropy),
+            Err(GenerateError::PolicyUnsatisfiable(_))
+        ));
+        assert_eq!(entropy.draws, 0, "below-floor password drew entropy");
     }
 
     /// Brute-force oracle: enumerate every string over a tiny
@@ -2445,6 +2595,7 @@ mod tests {
             format: Format::Raw,
             classification: Classification::Secret,
             locator: None,
+            entropy_floor_bits: DEFAULT_ENTROPY_FLOOR_BITS,
         };
         assert!(matches!(
             generate(&req, &mut e, None),
@@ -2464,6 +2615,7 @@ mod tests {
             format: Format::Raw,
             classification: Classification::Secret,
             locator: None,
+            entropy_floor_bits: DEFAULT_ENTROPY_FLOOR_BITS,
         };
         assert!(matches!(
             generate(&req, &mut e, None),
@@ -2484,6 +2636,7 @@ mod tests {
             required: vec![AsciiClass::Lowercase, AsciiClass::Digits],
             excluded: vec![],
             locator: None,
+            entropy_floor_bits: 0,
         };
         assert_eq!(policy.sample_space_count().unwrap(), "12");
         let bits = policy.entropy_bits().unwrap();
@@ -2555,6 +2708,8 @@ mod tests {
         assert_eq!(a.classification(), Classification::Public);
         assert!(a.secret().is_none(), "a UUID is not secret material");
         assert_eq!(a.algorithm(), Algorithm::Uuid4);
+        assert_eq!(a.effective_entropy_bits(), 122.0);
+        assert_eq!(a.receipt()["effective_entropy_bits"].as_f64(), Some(122.0));
         let receipt = a.receipt().to_string();
         assert!(receipt.contains("\"algorithm\":\"uuid4\""), "{receipt}");
         assert!(
@@ -2610,6 +2765,7 @@ mod tests {
             format: Format::Raw,
             classification: Classification::Public,
             locator: None,
+            entropy_floor_bits: DEFAULT_ENTROPY_FLOOR_BITS,
         };
         assert!(matches!(
             generate(&req, &mut e, None),
@@ -2718,6 +2874,14 @@ mod tests {
             "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
         );
         assert_eq!(e.draws, 2, "one draw for the token, one for the ID");
+        assert_eq!(
+            a.effective_entropy_bits(),
+            TOKEN_URLSAFE_ENTROPY_BITS as f64
+        );
+        assert_eq!(
+            a.receipt()["effective_entropy_bits"].as_f64(),
+            Some(TOKEN_URLSAFE_ENTROPY_BITS as f64)
+        );
         assert_eq!(
             a.id().as_bytes(),
             &[
@@ -2830,6 +2994,7 @@ mod tests {
             format: Format::Base64UrlNoPad,
             classification: Classification::Secret,
             locator: None,
+            entropy_floor_bits: DEFAULT_ENTROPY_FLOOR_BITS,
         };
         assert!(matches!(
             generate(&req, &mut e, None),
