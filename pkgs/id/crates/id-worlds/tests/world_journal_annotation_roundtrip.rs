@@ -103,37 +103,41 @@ impl PrepareHook for TagPrepare {
     fn namespace(&self) -> &str {
         "world"
     }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("world", "shard", b"west-1".to_vec()).unwrap()],
-            follow_ups: Vec::new(),
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![Annotation::new("world", "shard", b"west-1".to_vec()).unwrap()])
     }
 }
 
 #[test]
 fn world_journal_preserves_prepare_annotations_on_commit_and_replay() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut journal = FileJournal::open(tmp.path().join("world.journal")).unwrap();
+    let (mut journal, _initial) = FileJournal::open(&tmp.path().join("world.journal"), "world-ann").unwrap();
+    let ledger = Arc::new(MemoryOperationLedger::new());
     let mut pipeline = AdmissionPipeline::new(
         gate_alice(),
         AllowReauth::new(1),
-        Arc::new(MemoryOperationLedger::new()),
+        ledger.clone(),
         Arc::new(MemoryOutboxJournal::new()),
     );
     pipeline.register_prepare(Arc::new(TagPrepare(HookId::new("shard-tag").unwrap())));
     let admission = WorldJournalAdmission::new(pipeline);
     let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(3)));
 
-    let c = admission.admit_entry(op("wj-ann-1"), &env, &ctx("alice", TENANT_A), &mut journal).unwrap();
-    let r = admission.admit_entry(op("wj-ann-1"), &env, &ctx("alice", TENANT_A), &mut journal).unwrap();
+    let c = admission.admit_append(&mut journal, op("wj-ann-1"), &env, &ctx("alice", TENANT_A)).unwrap();
+    let r = admission.admit_append(&mut journal, op("wj-ann-1"), &env, &ctx("alice", TENANT_A)).unwrap();
 
     match c {
         WorldJournalAdmissionOutcome::Committed { annotations, .. } => assert_eq!(annotations[0].value(), b"west-1"),
         other => panic!("expected Committed, got {other:?}"),
     }
     match r {
-        WorldJournalAdmissionOutcome::Replayed { annotations, .. } => assert_eq!(annotations[0].value(), b"west-1"),
-        other => panic!("expected Replayed, got {other:?}"),
+        WorldJournalAdmissionOutcome::AlreadyCommitted { .. } => {
+            // The replay outcome carries no annotations; the preserved
+            // annotations live on the ledger entry for the operation.
+            let entry = ledger.entry(&op("wj-ann-1")).expect("ledger entry");
+            assert_eq!(entry.annotations.len(), 1);
+            assert_eq!(entry.annotations[0].value(), b"west-1");
+        }
+        other => panic!("expected AlreadyCommitted, got {other:?}"),
     }
 }
