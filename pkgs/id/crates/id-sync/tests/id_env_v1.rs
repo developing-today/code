@@ -498,12 +498,56 @@ fn admission_enforces_window_revocation_and_replay_at_receipt() {
     zero.body_kind = BodyKindV1::JournalAppend;
     zero.journal_link = Some(JournalLinkV1 {
         start_id: [1; 32],
-        prev_hash: [2; 32],
-        seq: 3,
+        prev_hash: [0; 32],
+        seq: 0,
     });
     let journal = zero.sign(&key(3)).unwrap();
     assert_eq!(fresh.admit(&journal, now, never), Ok(Admitted::Fresh));
     assert_eq!(fresh.admit(&journal, now, never), Ok(Admitted::Duplicate));
+
+    let first_hash = journal.content_hash().unwrap();
+    let mut second_fields = fields(0, 0xE7, b"second");
+    second_fields.body_kind = BodyKindV1::JournalAppend;
+    second_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: first_hash,
+        seq: 1,
+    });
+    let second = second_fields.sign(&key(3)).unwrap();
+    assert_eq!(fresh.admit(&second, now, never), Ok(Admitted::Fresh));
+
+    let mut gap_fields = fields(0, 0xE8, b"gap");
+    gap_fields.body_kind = BodyKindV1::JournalAppend;
+    gap_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: second.content_hash().unwrap(),
+        seq: 3,
+    });
+    assert!(fresh
+        .admit(&gap_fields.sign(&key(3)).unwrap(), now, never)
+        .is_err());
+
+    let mut fork_fields = fields(0, 0xE9, b"fork");
+    fork_fields.body_kind = BodyKindV1::JournalAppend;
+    fork_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: [0xFF; 32],
+        seq: 2,
+    });
+    assert!(fresh
+        .admit(&fork_fields.sign(&key(3)).unwrap(), now, never)
+        .is_err());
+
+    let mut genesis_fork = fields(0, 0xEA, b"bad genesis");
+    genesis_fork.body_kind = BodyKindV1::JournalAppend;
+    genesis_fork.journal_link = Some(JournalLinkV1 {
+        start_id: [2; 32],
+        prev_hash: [1; 32],
+        seq: 0,
+    });
+    assert!(fresh
+        .admit(&genesis_fork.sign(&key(3)).unwrap(), now, never)
+        .is_err());
 }
 
 const CARRIERS: [&str; 7] = ["quic", "wss", "rest", "email", "mqtt", "tor", "idbundle"];
