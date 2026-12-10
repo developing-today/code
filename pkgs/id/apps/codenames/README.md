@@ -16,5 +16,5 @@ From `pkgs/id`, in the Roc toolchain environment:
 
 ```sh
 roc test apps/codenames/program/main.roc
-roc build apps/codenames/stdio/main.roc --target=x64musl --output=/tmp/codenames-stdio
+bash apps/codenames/stdio/build.sh
 ```
