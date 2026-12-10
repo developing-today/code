@@ -44,7 +44,9 @@
 //! (full).
 
 use std::fmt;
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroizing;
@@ -795,23 +797,129 @@ pub struct FilePairSink {
 
 impl FilePairSink {
     /// Create a sink that writes public and secret material to different paths.
-    pub fn new(public_path: impl Into<PathBuf>, secret_path: impl Into<PathBuf>) -> Self {
+    pub fn new(public_path: impl AsRef<Path>, secret_path: impl AsRef<Path>) -> Self {
         Self {
-            public_path: public_path.into(),
-            secret_path: secret_path.into(),
+            public_path: public_path.as_ref().to_path_buf(),
+            secret_path: secret_path.as_ref().to_path_buf(),
         }
     }
 
-    /// Write the pair to separate files. This stub is replaced by the
-    /// file-backed implementation in this slice.
+    /// Write a public artifact and a secret artifact to separate files.
+    ///
+    /// The caller must explicitly allow revealing secret material. New
+    /// files are created without replacing existing paths; on Unix the
+    /// secret is created at mode 0600 and the public file is finalized
+    /// at mode 0644.
     pub fn materialize_pair(
         &self,
-        _public: &GeneratedArtifact,
-        _secret: &GeneratedArtifact,
-        _policy: OutputPolicy,
+        public: &GeneratedArtifact,
+        secret: &GeneratedArtifact,
+        policy: OutputPolicy,
     ) -> Result<(), GenerateError> {
-        let _ = (&self.public_path, &self.secret_path);
-        Err(GenerateError::SinkFailure("file pair output is not implemented"))
+        if public.classification() != Classification::Public {
+            return Err(GenerateError::SinkDenied(
+                "public output requires public material",
+            ));
+        }
+        if secret.classification() != Classification::Secret {
+            return Err(GenerateError::SinkDenied(
+                "secret output requires secret material",
+            ));
+        }
+        let public_bytes = material_bytes(public, policy)?;
+        let secret_bytes = material_bytes(secret, policy)?;
+        ensure_distinct_output_paths(&self.public_path, &self.secret_path)?;
+
+        // Create the secret first so an interruption cannot expose it
+        // through the public file's permissions. If the public write
+        // fails, remove the newly created secret output.
+        write_output_file(&self.secret_path, secret_bytes, 0o600)?;
+        if let Err(error) = write_output_file(&self.public_path, public_bytes, 0o644) {
+            if fs::remove_file(&self.secret_path).is_err() {
+                return Err(GenerateError::SinkFailure(
+                    "public output failed and secret rollback failed",
+                ));
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+fn material_bytes(
+    artifact: &GeneratedArtifact,
+    policy: OutputPolicy,
+) -> Result<&[u8], GenerateError> {
+    match &artifact.material {
+        Material::Secret(secret) => {
+            if !policy.reveal_secret {
+                return Err(GenerateError::SinkDenied(
+                    "output policy does not allow a secret reveal",
+                ));
+            }
+            Ok(secret.expose())
+        }
+        Material::Public(public) => Ok(public),
+    }
+}
+
+fn ensure_distinct_output_paths(
+    public_path: &Path,
+    secret_path: &Path,
+) -> Result<(), GenerateError> {
+    fn canonical_destination(path: &Path) -> Result<(PathBuf, PathBuf), GenerateError> {
+        let file_name = path
+            .file_name()
+            .ok_or(GenerateError::SinkDenied("output path must name a file"))?;
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let parent = fs::canonicalize(parent)
+            .map_err(|_| GenerateError::SinkFailure("output directory is unavailable"))?;
+        Ok((parent, PathBuf::from(file_name)))
+    }
+
+    if canonical_destination(public_path)? == canonical_destination(secret_path)? {
+        return Err(GenerateError::SinkDenied(
+            "public and secret outputs must be different files",
+        ));
+    }
+    Ok(())
+}
+
+fn write_output_file(path: &Path, bytes: &[u8], mode: u32) -> Result<(), GenerateError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(0o600);
+        let mut file = options
+            .open(path)
+            .map_err(|_| GenerateError::SinkFailure("unable to create output file"))?;
+        let result = (|| {
+            file.write_all(bytes)
+                .map_err(|_| GenerateError::SinkFailure("unable to write output file"))?;
+            file.sync_all()
+                .map_err(|_| GenerateError::SinkFailure("unable to sync output file"))?;
+            file.set_permissions(fs::Permissions::from_mode(mode))
+                .map_err(|_| GenerateError::SinkFailure("unable to set output permissions"))?;
+            file.sync_all()
+                .map_err(|_| GenerateError::SinkFailure("unable to sync output permissions"))
+        })();
+        if result.is_err() {
+            drop(file);
+            let _ = fs::remove_file(path);
+        }
+        result
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, bytes, mode);
+        Err(GenerateError::UnsupportedCapability(
+            "file pair output requires Unix permission modes",
+        ))
     }
 }
 
@@ -1690,13 +1798,19 @@ mod tests {
     impl TestDirectory {
         fn new() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "fleet-generate-test-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&path).expect("create isolated test directory");
-            Self(path)
+            for _ in 0..100 {
+                let path = std::env::temp_dir().join(format!(
+                    "fleet-generate-test-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => panic!("create isolated test directory: {error}"),
+                }
+            }
+            panic!("unable to create unique test directory")
         }
     }
 
@@ -2237,6 +2351,41 @@ mod tests {
             0o600,
             "secret output mode oracle"
         );
+    }
+
+    /// Oracle: a denied secret reveal creates neither output path.
+    #[cfg(unix)]
+    #[test]
+    fn file_pair_sink_refuses_secret_without_reveal_policy() {
+        let dir = TestDirectory::new();
+        let public_path = dir.0.join("public.bin");
+        let secret_path = dir.0.join("secret.bin");
+
+        let mut public_entropy = CountingEntropy::new(0x10);
+        let public = generate(
+            &GenerateRequest {
+                classification: Classification::Public,
+                ..GenerateRequest::secret_random_bytes(16)
+            },
+            &mut public_entropy,
+            None,
+        )
+        .unwrap();
+        let mut secret_entropy = CountingEntropy::new(0x80);
+        let secret = generate(
+            &GenerateRequest::secret_random_bytes(16),
+            &mut secret_entropy,
+            None,
+        )
+        .unwrap();
+
+        let sink = FilePairSink::new(&public_path, &secret_path);
+        assert!(matches!(
+            sink.materialize_pair(&public, &secret, OutputPolicy::default()),
+            Err(GenerateError::SinkDenied(_))
+        ));
+        assert!(!public_path.exists(), "denied output created a public file");
+        assert!(!secret_path.exists(), "denied output created a secret file");
     }
 
     #[test]
