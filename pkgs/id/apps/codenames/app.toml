@@ -1,0 +1,16 @@
+[app]
+id = "codenames"
+name = "Codenames"
+version = "0.1.0"
+description = "Two-team word deduction with hidden spymaster keys, deterministic board commitment, and post-game reveal."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[platforms]
+supported = ["roc-world", "roc-stdio"]
+default_surface = "semantic"
+line_mode = true
+purity = "pure"
+permissions = []
