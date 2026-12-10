@@ -250,6 +250,8 @@ pub const ID_ENCODING_REGISTRY_VERSION: u16 = 1;
 pub enum IdEncoding {
     /// Lowercase hexadecimal, preserving leading zero bytes.
     Base16Lower,
+    /// Lowercase base 36, preserving leading zero bytes.
+    Base36Lower,
 }
 
 impl IdEncoding {
@@ -257,6 +259,7 @@ impl IdEncoding {
     pub const fn as_str(self) -> &'static str {
         match self {
             IdEncoding::Base16Lower => "base16-lower",
+            IdEncoding::Base36Lower => "base36-lower",
         }
     }
 
@@ -272,6 +275,7 @@ impl IdEncoding {
                 }
                 out
             }
+            IdEncoding::Base36Lower => String::new(),
         }
     }
 
@@ -290,13 +294,14 @@ impl IdEncoding {
                 }
                 Ok(out)
             }
+            IdEncoding::Base36Lower => Err(IdEncodingError::InvalidDigit),
         }
     }
 }
 
 /// Registered identifier encodings in stable iteration order.
 pub const fn id_encodings() -> &'static [IdEncoding] {
-    &[IdEncoding::Base16Lower]
+    &[IdEncoding::Base16Lower, IdEncoding::Base36Lower]
 }
 
 /// Why an identifier display string could not be decoded.
@@ -3006,7 +3011,10 @@ mod tests {
     #[test]
     fn id_encoding_registry_has_stable_base16_vector() {
         assert_eq!(ID_ENCODING_REGISTRY_VERSION, 1);
-        assert_eq!(id_encodings(), &[IdEncoding::Base16Lower]);
+        assert_eq!(
+            id_encodings(),
+            &[IdEncoding::Base16Lower, IdEncoding::Base36Lower]
+        );
         let encoding = id_encodings()[0];
         assert_eq!(encoding.as_str(), "base16-lower");
         assert_eq!(encoding.encode(&[0x00, 0x0f, 0x10, 0xff]), "000f10ff");
@@ -3039,5 +3047,26 @@ mod tests {
             let decoded = IdEncoding::Base16Lower.decode(&encoded);
             prop_assert_eq!(decoded, Ok(bytes));
         }
+
+        // Oracle: decoding the canonical encoding must preserve every source byte.
+        #[test]
+        fn id_encoding_base36_round_trips(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
+            let encoded = IdEncoding::Base36Lower.encode(&bytes);
+            let decoded = IdEncoding::Base36Lower.decode(&encoded);
+            prop_assert_eq!(decoded, Ok(bytes));
+        }
+    }
+
+    /// Oracle: fixed Base36 values and leading-zero prefixes must match the base-36 alphabet.
+    #[test]
+    fn id_encoding_base36_preserves_leading_zero_bytes() {
+        assert_eq!(IdEncoding::Base36Lower.as_str(), "base36-lower");
+        assert_eq!(IdEncoding::Base36Lower.encode(&[0x00, 0x00, 0x01]), "001");
+        assert_eq!(
+            IdEncoding::Base36Lower.decode("001"),
+            Ok(vec![0x00, 0x00, 0x01])
+        );
+        assert_eq!(IdEncoding::Base36Lower.encode(&[0x00, 0x23]), "0z");
+        assert_eq!(IdEncoding::Base36Lower.decode("0z"), Ok(vec![0x00, 0x23]));
     }
 }
