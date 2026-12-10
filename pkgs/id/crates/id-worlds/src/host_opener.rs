@@ -36,10 +36,7 @@ impl<O: WorldOpener> HostedOpener<O> {
     /// world's member joins. The opener must return a read-only service for
     /// the same world name; creation and admin traffic remain on `storage`.
     #[must_use]
-    pub fn with_member_read_replica_opener(
-        mut self,
-        replicas: Arc<dyn WorldOpener>,
-    ) -> Self {
+    pub fn with_member_read_replica_opener(mut self, replicas: Arc<dyn WorldOpener>) -> Self {
         self.member_read_replica = Some(replicas);
         self
     }
@@ -190,5 +187,88 @@ impl WorldOpener for RootOpener {
         )
         .ok()
         .map(|meta| meta.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        directory::Directory,
+        world::{CapabilityBounds, EmptyWorldProgram, WorldCore, WorldHandle, WorldLimits},
+        world_session::WorldService,
+        world_store::FileJournal,
+    };
+    use std::collections::BTreeSet;
+
+    struct FixedServiceOpener(WorldService);
+
+    impl WorldOpener for FixedServiceOpener {
+        fn open<'a>(&'a self, _name: &'a str, _create: bool) -> OpenFuture<'a> {
+            Box::pin(async move { Ok(Some(self.0.clone())) })
+        }
+
+        fn exists(&self, _name: &str) -> bool {
+            true
+        }
+    }
+
+    /// Oracle: opening a hosted world's configured replica source must
+    /// install its read-only service on the primary returned to the hub;
+    /// the primary retains its admin capability and write access.
+    #[tokio::test]
+    async fn hosted_opener_routes_join_to_configured_read_replica() {
+        let root = tempfile::tempdir().unwrap();
+        let host = Arc::new(HostLifecycle::open(root.path()).unwrap());
+        host.admit_create("arena").unwrap();
+
+        let world_id = "arena";
+        let journal_path = root.path().join("replica-source.jsonl");
+        let mut journal = FileJournal::open(&journal_path, world_id).unwrap().0;
+        let mut core = WorldCore::new(world_id, WorldLimits::default()).unwrap();
+        let (guest, _) = core
+            .issue_capability(
+                "guest",
+                crate::world::WorldScopes::GUEST,
+                CapabilityBounds::default(),
+            )
+            .unwrap();
+        journal
+            .append(&core.issued_entry(guest.id).unwrap())
+            .unwrap();
+        drop(journal);
+        let verified = std::fs::read(&journal_path).unwrap();
+        let restored = crate::world::restore_replica_journal(
+            world_id,
+            WorldLimits::default(),
+            &verified,
+            &Directory::new(),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let (replica, _) =
+            crate::world::serve_replica(restored, Box::<EmptyWorldProgram>::default()).unwrap();
+
+        let primary = WorldService::new(
+            WorldHandle::spawn_durable(
+                WorldCore::new(world_id, WorldLimits::default()).unwrap(),
+                Box::<EmptyWorldProgram>::default(),
+                None,
+            ),
+            Some("admin-secret".to_owned()),
+        );
+        let replicas: Arc<dyn WorldOpener> =
+            Arc::new(FixedServiceOpener(WorldService::new(replica, None)));
+        let opener = HostedOpener::new(FixedServiceOpener(primary), host)
+            .with_member_read_replica_opener(replicas);
+
+        let opened = opener.open("arena", false).await.unwrap().unwrap();
+        let join = opened
+            .member_join_replica()
+            .expect("configured replica is installed for member joins");
+        assert!(join.world().is_read_only());
+        assert!(join.admin_token.is_none());
+        assert!(!opened.world().is_read_only());
+        assert_eq!(opened.admin_token.as_deref(), Some("admin-secret"));
     }
 }
