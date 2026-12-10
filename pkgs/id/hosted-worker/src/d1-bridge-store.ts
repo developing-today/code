@@ -150,6 +150,34 @@ export interface D1EventPage {
   more: boolean;
 }
 
+export type D1UnsupportedStoreTraitOperation =
+  | "prune_entries_tx"
+  | "associate_tx"
+  | "remove_tx"
+  | "resolve_topics"
+  | "topics";
+
+const UNSUPPORTED_STORE_TRAIT_REASONS: Record<D1UnsupportedStoreTraitOperation, string> = {
+  prune_entries_tx: "pruning is an open design question (task 10): headers or only bodies",
+  associate_tx: "a topic's membership is each event's group, written by ingest",
+  remove_tx: "a topic's membership is each event's group, written by ingest",
+  resolve_topics: "reverse topic lookup is not needed by `TopicLogSync`",
+  topics: "listing all topics is not needed by `TopicLogSync`",
+};
+
+/** A hosted adapter refusal that matches the native `TraitStoreError::Unsupported` contract. */
+export class UnsupportedStoreTraitOperationError extends Error {
+  readonly code = "STORE_OPERATION_UNSUPPORTED" as const;
+
+  constructor(
+    readonly operation: D1UnsupportedStoreTraitOperation,
+    readonly reason: string,
+  ) {
+    super(`not implemented: ${reason}`);
+    this.name = "UnsupportedStoreTraitOperationError";
+  }
+}
+
 function blobToBytes(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -224,6 +252,32 @@ export class D1BridgeStore {
     for (const statement of D1_BRIDGE_SCHEMA) {
       await this.db.prepare(statement).run();
     }
+  }
+
+  /** The hosted boundary uses the same explicit unsupported result as native traits. These
+   * methods let callers handle that result uniformly without checking whether storage is hosted. */
+  async pruneEntriesTx(_author: string, _until: number): Promise<never> {
+    return this.unsupportedTrait("prune_entries_tx");
+  }
+
+  async associateTx(_topic: Uint8Array, _author: string): Promise<never> {
+    return this.unsupportedTrait("associate_tx");
+  }
+
+  async removeTx(_topic: Uint8Array, _author: string): Promise<never> {
+    return this.unsupportedTrait("remove_tx");
+  }
+
+  async resolveTopics(_author: string): Promise<never> {
+    return this.unsupportedTrait("resolve_topics");
+  }
+
+  async topics(): Promise<never> {
+    return this.unsupportedTrait("topics");
+  }
+
+  private unsupportedTrait(operation: D1UnsupportedStoreTraitOperation): never {
+    throw new UnsupportedStoreTraitOperationError(operation, UNSUPPORTED_STORE_TRAIT_REASONS[operation]);
   }
 
   /** Append one signed event's exact bytes. The sequence must extend
