@@ -138,7 +138,7 @@ fn durable_world_journal_admission_persists_across_restart() {
         .unwrap();
     match replay {
         WorldJournalAdmissionOutcome::AlreadyCommitted { receipt } => {
-            assert_eq!(receipt.envelope_id, first_receipt.envelope_id);
+            assert_eq!(receipt.envelope_id(), first_receipt.envelope_id());
         }
         WorldJournalAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
     }
