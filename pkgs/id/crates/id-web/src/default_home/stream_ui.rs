@@ -1694,10 +1694,10 @@ async fn handle_stream_ws(
                                 let _ = socket.send(Message::Close(None)).await;
                                 break;
                             };
-                            let author = identity
-                                .name
-                                .clone()
-                                .unwrap_or_else(|| crate::identity::short_id(&identity.client_id));
+                            // The name is user-editable. Persist the stable ID
+                            // so a client cannot impersonate another author by
+                            // choosing their display name.
+                            let author = format!("client:{}", identity.client_id);
                             authenticated_author = Some(author.clone());
                             if socket.send(Message::Text(
                                 json!({

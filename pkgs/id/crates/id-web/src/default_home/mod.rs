@@ -2599,16 +2599,18 @@ mod tests {
         use tokio_tungstenite::tungstenite::Message as ClientMsg;
 
         let dir = tempfile::tempdir().unwrap();
+        let expected_author;
 
         // Boot #1: live TCP server + WebSocket inbound write
         {
             let (state1, fs_store1, endpoint1, docs1) =
                 try_persistent_app_state(dir.path()).await.unwrap();
-            let (identity_token, _) = state1
+            let (identity_token, writer) = state1
                 .identity
                 .register(Some("registered-ws-writer".to_owned()))
                 .await
                 .unwrap();
+            expected_author = format!("client:{}", writer.client_id);
             let router1 = create_router(state1, WebSecurity::default());
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -2695,7 +2697,7 @@ mod tests {
         let entries = stream_json["entries"].as_array().unwrap();
         assert_eq!(entries.len(), 5);
         assert_eq!(entries[4]["id"], "st-5");
-        assert_eq!(entries[4]["author"], "registered-ws-writer");
+        assert_eq!(entries[4]["author"], expected_author);
         assert_eq!(entries[4]["body"], "ws-persisted-msg");
         assert_eq!(home2.store().unwrap().verify_journal().unwrap(), 2);
 
