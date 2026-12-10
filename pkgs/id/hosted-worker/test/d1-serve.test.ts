@@ -287,7 +287,7 @@ test("D1 usage drives the tenant step, refuses DO growth, and preserves append a
     seq: 2,
     backlink: events[1].idBytes,
     kind: "message",
-    body: new Uint8Array(8_192).fill(7),
+    body: new Uint8Array(60_000).fill(7),
   });
   assert.deepEqual(await push(userDo, peer, [large]), ["accepted"]);
   assert.equal((await migrate(userDo, "/v1/migration/rehome-d1")).status, 200);
@@ -327,7 +327,13 @@ test("D1 usage drives the tenant step, refuses DO growth, and preserves append a
     kind: "message",
     body: new TextEncoder().encode("reserved append"),
   });
-  assert.deepEqual(await push(metered, peer, [append]), ["accepted"], "journal append reserve survives the D1 refused step");
+  const appended = await bridge(metered, peer, "push", encodeBatch([append.bytes]));
+  assert.equal(appended.status, 200, await appended.clone().text());
+  assert.deepEqual(
+    ((await appended.json()) as { outcomes: { kind: string }[] }).outcomes.map((o) => o.kind),
+    ["accepted"],
+    "journal append reserve survives the D1 refused step",
+  );
 });
 
 test("DO usage independently drives the tenant step while D1 journal append remains available", async () => {
