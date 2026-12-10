@@ -1,7 +1,13 @@
 //! Signer key rotation replacement oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -156,21 +162,36 @@ fn hosted_import_key_rotation_invalidates_old_key_and_admits_new_key() {
 
     let commits = AtomicUsize::new(0);
     let err = admission
-        .admit_import(OperationId::new("hi-rot-old").unwrap(), &old_env, false, &ctx(), |_e, _v| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
+        .admit_import(
+            OperationId::new("hi-rot-old").unwrap(),
+            &old_env,
+            false,
+            &ctx(),
+            |_e, _v| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(err.class(), "signer_binding");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
 
     let outcome = admission
-        .admit_import(OperationId::new("hi-rot-new").unwrap(), &new_env, false, &ctx(), |_e, ver| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(ver.object_count())
-        })
+        .admit_import(
+            OperationId::new("hi-rot-new").unwrap(),
+            &new_env,
+            false,
+            &ctx(),
+            |_e, ver| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(ver.object_count())
+            },
+        )
         .unwrap();
-    assert!(matches!(outcome, HostedImportAdmissionOutcome::Committed { result: 1, .. }));
+    assert!(matches!(
+        outcome,
+        HostedImportAdmissionOutcome::Committed { result: 1, .. }
+    ));
     assert_eq!(commits.load(Ordering::SeqCst), 1);
 }
