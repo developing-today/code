@@ -1,0 +1,14 @@
+[package]
+name = "fleet-ca-ssh"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+description = "Native SSH key material for Fleet CA"
+
+[workspace]
+
+[dependencies]
+ssh-key = { version = "0.6.7", default-features = false, features = ["alloc", "std", "ed25519", "getrandom"] }
+zeroize = "1.9"
+
