@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -109,7 +109,8 @@ fn file_operation_ledger_refuses_rebind_after_restart() {
             Arc::new(FileOperationLedger::new(&ledger_path)),
             Arc::new(MemoryOutboxJournal::new()),
         );
-        p1.run(op("op-fl-rb"), &e1, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+        p1.run(op("op-fl-rb"), &e1, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap();
     }
 
     let p2 = AdmissionPipeline::new(
@@ -118,6 +119,8 @@ fn file_operation_ledger_refuses_rebind_after_restart() {
         Arc::new(FileOperationLedger::new(&ledger_path)),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    let err = p2.run(op("op-fl-rb"), &e2, &ctx("alice", TENANT_A), |_| Ok(())).unwrap_err();
+    let err = p2
+        .run(op("op-fl-rb"), &e2, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap_err();
     assert_eq!(err.stage(), "replay");
 }

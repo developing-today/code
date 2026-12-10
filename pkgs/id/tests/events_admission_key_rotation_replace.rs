@@ -7,18 +7,15 @@ use std::sync::Arc;
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    Reauthorizer,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore};
-use id::events_admission::{
-    EVENTS_DOMAIN, EventsAdmission,
-};
+use id::event_store::EventStore;
+use id::events_admission::{EVENTS_DOMAIN, EventsAdmission};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -55,7 +52,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -110,8 +113,18 @@ fn events_admission_signer_key_replacement_invalidates_old_key() {
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let mut dir = StaticSignerDirectory::new();
-    dir.register("alice", SigningKey::from_bytes(&[11u8; 32]).verifying_key().to_bytes());
-    dir.register("alice", SigningKey::from_bytes(&[44u8; 32]).verifying_key().to_bytes());
+    dir.register(
+        "alice",
+        SigningKey::from_bytes(&[11u8; 32])
+            .verifying_key()
+            .to_bytes(),
+    );
+    dir.register(
+        "alice",
+        SigningKey::from_bytes(&[44u8; 32])
+            .verifying_key()
+            .to_bytes(),
+    );
     let gate = AdmissionGate::new(
         GatePolicy::admitting([EVENTS_DOMAIN.to_string()]),
         dir,
@@ -130,6 +143,26 @@ fn events_admission_signer_key_replacement_invalidates_old_key() {
     let e_old = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev1.bytes.clone());
     let e_new = carrier_domain(EVENTS_DOMAIN, "alice", 44, TENANT_A, ev2.bytes.clone());
 
-    assert!(admission.admit(&mut store, op("ev-rot-old"), &e_old, &ctx("alice", TENANT_A), 0).is_err());
-    assert!(admission.admit(&mut store, op("ev-rot-new"), &e_new, &ctx("alice", TENANT_A), 0).is_ok());
+    assert!(
+        admission
+            .admit(
+                &mut store,
+                op("ev-rot-old"),
+                &e_old,
+                &ctx("alice", TENANT_A),
+                0
+            )
+            .is_err()
+    );
+    assert!(
+        admission
+            .admit(
+                &mut store,
+                op("ev-rot-new"),
+                &e_new,
+                &ctx("alice", TENANT_A),
+                0
+            )
+            .is_ok()
+    );
 }

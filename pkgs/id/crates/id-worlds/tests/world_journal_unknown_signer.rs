@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -107,7 +107,13 @@ fn unknown_signer_and_wrong_key_never_append_to_journal() {
     let payload = serde_json::to_vec(&sample_entry(3)).unwrap();
     let mallory = key(33);
 
-    let unk = carrier(WORLD_JOURNAL_DOMAIN, "mallory", &mallory, TENANT_A, payload.clone());
+    let unk = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "mallory",
+        &mallory,
+        TENANT_A,
+        payload.clone(),
+    );
     let e1 = admission
         .admit_append(&mut journal, op("op-u1"), &unk, &ctx("mallory", TENANT_A))
         .unwrap_err();
@@ -115,7 +121,12 @@ fn unknown_signer_and_wrong_key_never_append_to_journal() {
 
     let mismatch = carrier(WORLD_JOURNAL_DOMAIN, "alice", &mallory, TENANT_A, payload);
     let e2 = admission
-        .admit_append(&mut journal, op("op-u2"), &mismatch, &ctx("alice", TENANT_A))
+        .admit_append(
+            &mut journal,
+            op("op-u2"),
+            &mismatch,
+            &ctx("alice", TENANT_A),
+        )
         .unwrap_err();
     assert_eq!(e2.class(), "signer_binding");
 

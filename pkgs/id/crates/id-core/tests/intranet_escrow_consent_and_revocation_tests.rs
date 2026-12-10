@@ -7,9 +7,7 @@
 )]
 
 use id_core::boundary::AssuranceLevel;
-use id_core::intranet::{
-    Assertion, ConsentModel, Escrow, EscrowError, EscrowPolicy, PrivacyRule,
-};
+use id_core::intranet::{Assertion, ConsentModel, Escrow, EscrowError, EscrowPolicy, PrivacyRule};
 
 fn sample_assertion(subject: &str) -> Assertion {
     Assertion {
