@@ -591,7 +591,15 @@ impl Subscription {
         };
         self.retained.push_back(batch.clone());
         while self.retained.len() > self.config.retained_batches {
-            self.retained.pop_front();
+            if let Some(expired) = self.retained.pop_front() {
+                // A cursor at the dropped batch remains resumable from the
+                // batches after it; cursors before it are older than the
+                // retained history and must trigger a fresh snapshot.
+                self.base = ResumeCursor {
+                    seq: expired.seq,
+                    digest: expired.digest,
+                };
+            }
         }
         self.queue.push_back(SubEvent::Delta(batch));
         if self.queue.len() > self.config.max_queued {
