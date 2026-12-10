@@ -1,7 +1,9 @@
-//! `GraphSub` v1 wire messages (second slice of #21460): the frames a
-//! client and a host exchange, a host session that turns client frames
-//! into [`LiveSubHost`] calls, and a client mirror that applies host
-//! frames with the anti-equivocation checks of [`CursorTracker`].
+//! `GraphSub` v1 wire messages (second slice of #21460).
+//!
+//! The frames a client and a host exchange, a host session that turns
+//! client frames into [`LiveSubHost`] calls, and a client mirror that
+//! applies host frames with the anti-equivocation checks of
+//! [`CursorTracker`].
 //!
 //! Design: `doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md`
 //! §1.2, "Subscription Lifecycle State Machine". Like the core, this
@@ -10,7 +12,7 @@
 //! - **Strict frames.** A frame is one version byte and a postcard body,
 //!   at most [`MAX_FRAME_BYTES`]. Decoding refuses another version,
 //!   an oversized frame and trailing bytes.
-//! - **The VisKey comes from the capability, never from the client.** A
+//! - **The `VisKey` comes from the capability, never from the client.** A
 //!   [`SubRegister`] carries an opaque query and capability proof; the
 //!   host's [`CapVerifier`] derives the [`VisKey`] from them, so a client
 //!   cannot name a scope it was not granted.
@@ -296,7 +298,7 @@ impl<F: Fn(&[u8], &[u8]) -> Option<VisKey>> CapVerifier for F {
     }
 }
 
-fn refusal_of(err: &SubError) -> Refusal {
+const fn refusal_of(err: &SubError) -> Refusal {
     match err {
         SubError::UnknownSub(_) => Refusal::Unavailable,
         SubError::CursorMismatch(seq) => Refusal::CursorMismatch(*seq),
@@ -514,7 +516,7 @@ impl HostSession {
     /// Pumps every subscription this session owns, in id order (after
     /// a commit, say).
     pub fn pump_all(&mut self, host: &mut LiveSubHost) -> Vec<HostFrame> {
-        let ids: Vec<SubId> = self.owned.iter().copied().collect();
+        let ids = self.owned.clone();
         ids.into_iter()
             .flat_map(|sub_id| self.pump(host, sub_id))
             .collect()
@@ -838,7 +840,7 @@ mod tests {
             ClientFrame::decode(&wrong_version),
             Err(WireError::Version(2))
         );
-        let mut trailing = bytes.clone();
+        let mut trailing = bytes;
         trailing.push(0);
         assert_eq!(ClientFrame::decode(&trailing), Err(WireError::Trailing(1)));
         assert_eq!(ClientFrame::decode(&[]), Err(WireError::Empty));
