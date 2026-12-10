@@ -66,8 +66,8 @@ fn prototype(c: char) -> Option<&'static str> {
         '\u{03BD}' => "v", // ν GREEK SMALL LETTER NU
         '\u{03C1}' => "p", // ρ GREEK SMALL LETTER RHO
         '\u{03A1}' => "P", // Ρ
-        '\u{03C4}' => "t", // τ is not a Latin look-alike in
-        // confusables.txt; deliberately unmapped.
+        '\u{03C4}' => "t", // τ GREEK SMALL LETTER TAU (a Latin t
+        // look-alike in confusables.txt)
         '\u{03BA}' => "k", // κ GREEK SMALL LETTER KAPPA (mapped via its
         // confusable relation to k in confusables.txt)
         '\u{039A}' => "K", // Κ
@@ -205,7 +205,8 @@ mod tests {
 
     #[test]
     fn greek_and_fullwidth_fold_to_latin() {
-        assert_eq!(skeleton("\u{03BF}\u{03BD}ce"), "once"); // ονce
+        assert_eq!(skeleton("\u{03BF}\u{03BD}ce"), "ovce"); // ονce: omicron
+        // folds to o and nu folds to v (its UTS #39 prototype), not to n
         assert_eq!(skeleton("\u{FF50}\u{FF41}\u{FF59}"), "pay"); // ｐａｙ
         assert!(confusable("\u{0391}dmin", "Admin"));
     }
