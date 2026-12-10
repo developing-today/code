@@ -6,7 +6,10 @@
 // (test/fixtures/hosted-export-sets.json) that the Rust suite in
 // pkgs/id/src/hosted_export.rs feeds through build_export +
 // verify_import: the two suites pin the same mapping from both
-// ends. Regenerate the fixture with UPDATE_EXPORT_FIXTURE=1.
+// ends. The whole two-source body (sets, watermarks, kv state) is
+// pinned to test/fixtures/hosted-export-two-source.json, which the
+// Rust ingest suite replays into a fresh node. Regenerate both
+// fixtures with UPDATE_EXPORT_FIXTURE=1.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -358,6 +361,40 @@ test("export production: seeded DO yields the §6 sets, pinned to the fixture", 
   } else {
     const fixture = JSON.parse(readFileSync(FIXTURE_PATH, "utf8")) as WireSets;
     assert.deepEqual(wire, fixture);
+  }
+});
+
+const TWO_SOURCE_FIXTURE_PATH = new URL("./fixtures/hosted-export-two-source.json", import.meta.url);
+
+test("the whole two-source export body, state half included, is pinned to its fixture", async () => {
+  // The cross-language round trip (#15538): the Rust suite in
+  // pkgs/id/src/hosted_ingest.rs assembles this exact body (sets,
+  // both watermarks and the kv rows) into a signed export, verifies
+  // it and ingests it into a fresh node, events, blobs and state.
+  const { doA, key } = await seedStore();
+  for (const [k, v] of [
+    ["prefs.theme", "dark"],
+    ["Alpha", "A"],
+    ["counter", "3"],
+  ] as const) {
+    await putKv(doA, k, v);
+  }
+  const res = await callExport(doA, key);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as ExportBody & {
+    watermarks: { events: { residency: string; watermark: number }; state: number };
+  };
+  assert.deepEqual(body.watermarks.events, { residency: "do", watermark: 4 });
+  assert.equal(body.state.watermark, body.watermarks.state);
+  assert.deepEqual(
+    body.state.kv.map((e) => e.key),
+    ["Alpha", "counter", "prefs.theme"],
+  );
+  if (process.env.UPDATE_EXPORT_FIXTURE) {
+    writeFileSync(TWO_SOURCE_FIXTURE_PATH, JSON.stringify(body, null, 2) + "\n");
+  } else {
+    const fixture = JSON.parse(readFileSync(TWO_SOURCE_FIXTURE_PATH, "utf8")) as unknown;
+    assert.deepEqual(body, fixture);
   }
 });
 
