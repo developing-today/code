@@ -108,6 +108,7 @@ pub mod test_forgeries;
 
 #[cfg(feature = "world-state")]
 pub mod petname;
+pub mod petname_skeleton;
 #[cfg(feature = "world-state")]
 pub mod screen_codec;
 #[cfg(feature = "world-state")]

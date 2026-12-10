@@ -449,7 +449,9 @@ pub enum BodyKindV1 {
 }
 
 /// A Track B journal position: the entry's chain, predecessor and
-/// sequence.
+/// sequence. Receipt admission treats sequence zero with an all-zero
+/// `prev_hash` as the genesis link; later entries increment by one and
+/// hash the prior canonical envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct JournalLinkV1 {
     /// The journal's start ID.
@@ -824,6 +826,25 @@ pub enum AdmissionError {
     /// Nonce 0 without a journal link to order the envelope.
     #[error("nonce 0 requires a journal link")]
     UnorderedZeroNonce,
+    /// A journal entry arrived after its predecessor has not been
+    /// admitted. Buffering and retry policy belong to the carrier layer.
+    #[error("journal gap: expected sequence {expected}, received {received}")]
+    JournalGap {
+        /// The next sequence this admission state can accept.
+        expected: u64,
+        /// The sequence on the received entry.
+        received: u64,
+    },
+    /// A journal entry reuses an already-admitted sequence.
+    #[error("journal sequence {0} was already admitted with different content")]
+    JournalConflict(u64),
+    /// The predecessor hash does not match the last admitted journal
+    /// entry (or the zero hash at the start of a journal).
+    #[error("journal predecessor hash does not match at sequence {0}")]
+    JournalFork(u64),
+    /// A journal sequence reached `u64::MAX` and cannot advance.
+    #[error("journal sequence is exhausted")]
+    JournalExhausted,
     /// The envelope could not be hashed or keyed.
     #[error(transparent)]
     Envelope(#[from] EnvelopeError),
@@ -835,11 +856,19 @@ struct Track {
     recent: VecDeque<([u8; 16], [u8; 32])>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct JournalTrack {
+    last_seq: u64,
+    last_hash: [u8; 32],
+}
+
 /// Receipt-time admission state: replay nonces and recent envelope IDs
-/// per `(issuer, audience)`.
+/// per `(issuer, audience)`, plus journal heads per `(issuer, audience,
+/// start_id)`.
 #[derive(Debug, Default)]
 pub struct Admission {
     tracks: HashMap<([u8; 32], Vec<u8>), Track>,
+    journals: HashMap<([u8; 32], Vec<u8>, [u8; 32]), JournalTrack>,
 }
 
 impl Admission {
@@ -855,7 +884,7 @@ impl Admission {
     /// # Errors
     ///
     /// The validity window, revocation, a conflicting reuse of an
-    /// envelope ID, or a stale nonce.
+    /// envelope ID, a stale nonce, or a journal gap/fork/conflict.
     pub fn admit(
         &mut self,
         envelope: &CanonicalEnvelopeV1,
@@ -882,18 +911,48 @@ impl Admission {
         let audience = postcard::to_allocvec(&fields.audience)
             .map_err(|err| EnvelopeError::Malformed(err.to_string()))?;
         let content = envelope.content_hash()?;
-        let track = self.tracks.entry((fields.issuer, audience)).or_default();
-        if let Some((_, seen)) = track
-            .recent
-            .iter()
-            .find(|(id, _)| *id == fields.envelope_id)
-        {
+        let journal_key = fields
+            .journal_link
+            .as_ref()
+            .map(|link| (fields.issuer, audience.clone(), link.start_id));
+        let track_key = (fields.issuer, audience.clone());
+        if let Some((_, seen)) = self.tracks.get(&track_key).and_then(|track| {
+            track
+                .recent
+                .iter()
+                .find(|(id, _)| *id == fields.envelope_id)
+        }) {
             return if *seen == content {
                 Ok(Admitted::Duplicate)
             } else {
                 Err(AdmissionError::Conflict)
             };
         }
+        if let (Some(link), Some(key)) = (&fields.journal_link, &journal_key) {
+            let previous = self.journals.get(key).copied();
+            let expected = match previous {
+                Some(track) => track
+                    .last_seq
+                    .checked_add(1)
+                    .ok_or(AdmissionError::JournalExhausted)?,
+                None => 0,
+            };
+            if link.seq != expected {
+                return Err(if link.seq > expected {
+                    AdmissionError::JournalGap {
+                        expected,
+                        received: link.seq,
+                    }
+                } else {
+                    AdmissionError::JournalConflict(link.seq)
+                });
+            }
+            let expected_prev_hash = previous.map_or([0; 32], |track| track.last_hash);
+            if link.prev_hash != expected_prev_hash {
+                return Err(AdmissionError::JournalFork(link.seq));
+            }
+        }
+        let track = self.tracks.entry(track_key).or_default();
         if fields.replay_nonce != 0 {
             if fields.replay_nonce <= track.last_nonce {
                 return Err(AdmissionError::StaleNonce {
@@ -907,6 +966,15 @@ impl Admission {
             track.recent.pop_front();
         }
         track.recent.push_back((fields.envelope_id, content));
+        if let (Some(link), Some(key)) = (&fields.journal_link, journal_key) {
+            self.journals.insert(
+                key,
+                JournalTrack {
+                    last_seq: link.seq,
+                    last_hash: content,
+                },
+            );
+        }
         Ok(Admitted::Fresh)
     }
 }

@@ -499,12 +499,130 @@ fn admission_enforces_window_revocation_and_replay_at_receipt() {
     zero.body_kind = BodyKindV1::JournalAppend;
     zero.journal_link = Some(JournalLinkV1 {
         start_id: [1; 32],
-        prev_hash: [2; 32],
-        seq: 3,
+        prev_hash: [0; 32],
+        seq: 0,
     });
     let journal = zero.sign(&key(3)).unwrap();
     assert_eq!(fresh.admit(&journal, now, never), Ok(Admitted::Fresh));
     assert_eq!(fresh.admit(&journal, now, never), Ok(Admitted::Duplicate));
+
+    let first_hash = journal.content_hash().unwrap();
+    let mut second_fields = fields(0, 0xE7, b"second");
+    second_fields.body_kind = BodyKindV1::JournalAppend;
+    second_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: first_hash,
+        seq: 1,
+    });
+    let second = second_fields.sign(&key(3)).unwrap();
+    assert_eq!(fresh.admit(&second, now, never), Ok(Admitted::Fresh));
+
+    let mut gap_fields = fields(0, 0xE8, b"gap");
+    gap_fields.body_kind = BodyKindV1::JournalAppend;
+    gap_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: second.content_hash().unwrap(),
+        seq: 3,
+    });
+    assert_eq!(
+        fresh.admit(&gap_fields.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalGap {
+            expected: 2,
+            received: 3,
+        })
+    );
+
+    let mut fork_fields = fields(0, 0xE9, b"fork");
+    fork_fields.body_kind = BodyKindV1::JournalAppend;
+    fork_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: [0xFF; 32],
+        seq: 2,
+    });
+    assert_eq!(
+        fresh.admit(&fork_fields.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalFork(2))
+    );
+
+    let mut third_fields = fields(0, 0xEB, b"third");
+    third_fields.body_kind = BodyKindV1::JournalAppend;
+    third_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: second.content_hash().unwrap(),
+        seq: 2,
+    });
+    let third = third_fields.sign(&key(3)).unwrap();
+    assert_eq!(fresh.admit(&third, now, never), Ok(Admitted::Fresh));
+
+    let mut reused_seq_fields = fields(0, 0xEC, b"sequence reuse");
+    reused_seq_fields.body_kind = BodyKindV1::JournalAppend;
+    reused_seq_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: second.content_hash().unwrap(),
+        seq: 2,
+    });
+    assert_eq!(
+        fresh.admit(&reused_seq_fields.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalConflict(2))
+    );
+
+    let mut genesis_fork = fields(0, 0xEA, b"bad genesis");
+    genesis_fork.body_kind = BodyKindV1::JournalAppend;
+    genesis_fork.journal_link = Some(JournalLinkV1 {
+        start_id: [2; 32],
+        prev_hash: [1; 32],
+        seq: 0,
+    });
+    assert_eq!(
+        fresh.admit(&genesis_fork.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalFork(0))
+    );
+}
+
+proptest::proptest! {
+    #[test]
+    fn rejecting_any_forward_journal_gap_preserves_the_expected_head(received in 2_u64..u64::MAX) {
+        let mut admission = Admission::new();
+        let now = 1_500_000;
+        let never = |_: &[u8; 32]| false;
+
+        let mut genesis_fields = fields(0, 0xF0, b"genesis");
+        genesis_fields.body_kind = BodyKindV1::JournalAppend;
+        genesis_fields.journal_link = Some(JournalLinkV1 {
+            start_id: [0xF1; 32],
+            prev_hash: [0; 32],
+            seq: 0,
+        });
+        let genesis = genesis_fields.sign(&key(3)).unwrap();
+        assert_eq!(admission.admit(&genesis, now, never), Ok(Admitted::Fresh));
+
+        let mut gap_fields = fields(0, 0xF2, b"gap");
+        gap_fields.body_kind = BodyKindV1::JournalAppend;
+        gap_fields.journal_link = Some(JournalLinkV1 {
+            start_id: [0xF1; 32],
+            prev_hash: genesis.content_hash().unwrap(),
+            seq: received,
+        });
+        assert_eq!(
+            admission.admit(&gap_fields.sign(&key(3)).unwrap(), now, never),
+            Err(AdmissionError::JournalGap {
+                expected: 1,
+                received,
+            })
+        );
+
+        let mut next_fields = fields(0, 0xF3, b"next");
+        next_fields.body_kind = BodyKindV1::JournalAppend;
+        next_fields.journal_link = Some(JournalLinkV1 {
+            start_id: [0xF1; 32],
+            prev_hash: genesis.content_hash().unwrap(),
+            seq: 1,
+        });
+        assert_eq!(
+            admission.admit(&next_fields.sign(&key(3)).unwrap(), now, never),
+            Ok(Admitted::Fresh)
+        );
+    }
 }
 
 const CARRIERS: [&str; 7] = ["quic", "wss", "rest", "email", "mqtt", "tor", "idbundle"];
