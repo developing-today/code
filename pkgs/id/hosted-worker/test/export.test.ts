@@ -526,9 +526,10 @@ test("D1 event residency keeps KV, usage detail, and export state on UserDO SQLi
   assert.equal(usage.kv_bytes, new TextEncoder().encode("dark").byteLength);
   assert.equal(usage.blob_count, 2);
   assert.ok(usage.requests > 0, "request metering remains available from the DO");
-  assert.deepEqual(sql.exec("SELECT key, value FROM kv ORDER BY key").toArray(), [
-    { key: "prefs.theme", value: "dark" },
-  ]);
+  const kvRows = sql.exec("SELECT key, value FROM kv ORDER BY key").toArray();
+  assert.equal(kvRows.length, 1);
+  assert.equal(kvRows[0].key, "prefs.theme");
+  assert.equal(kvRows[0].value, "dark");
 
   const d1Tables = (await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>())
     .results.map((row) => row.name);
