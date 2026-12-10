@@ -179,7 +179,7 @@ impl DeltaBatch {
 }
 
 /// Why a subscription needs a fresh snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GapReason {
     /// The subscriber fell behind and its ring overflowed.
     Overflow,
@@ -188,7 +188,7 @@ pub enum GapReason {
 }
 
 /// Why a subscription ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EndReason {
     /// The subscriber's capability was revoked.
     Revoked,
@@ -588,6 +588,20 @@ impl LiveSubHost {
             view.subscribers.remove(&id);
         }
         Ok(())
+    }
+
+    /// Forgets an ended subscription, freeing its state. Returns
+    /// whether it was removed; a live subscription is kept.
+    pub fn release(&mut self, id: SubId) -> bool {
+        if self
+            .subs
+            .get(&id)
+            .is_some_and(|sub| matches!(sub.phase, Phase::Ended(_)))
+        {
+            self.subs.remove(&id);
+            return true;
+        }
+        false
     }
 
     /// Restarts a gapped subscription from a fresh snapshot at the
