@@ -9,12 +9,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { UserDO, HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED } from "../src/user-do.ts";
+import { UserDO, HDR_BINDING, HDR_IROH, HDR_JURISDICTION, HDR_ROUTED } from "../src/user-do.ts";
 import { HDR_MIGRATION } from "../src/migration-fence.ts";
+import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { BridgeStore } from "../src/bridge-store.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { D1BlobRefStore, reconcileServingIndex, type BlobRef } from "../src/d1-blob-refs.ts";
-import { importIdKey } from "../src/ed25519.ts";
+import { bytesToHex, importIdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -119,17 +120,37 @@ function storage() {
   return { sql, open };
 }
 
-function routed(path: string, init: RequestInit = {}, migration = true): Request {
+function routed(path: string, init: RequestInit = {}, migration = true, irohHex?: string): Request {
   const headers = new Headers(init.headers);
   headers.set(HDR_BINDING, A);
   headers.set(HDR_JURISDICTION, "us");
   headers.set(HDR_ROUTED, "restricted");
   if (migration) headers.set(HDR_MIGRATION, "1");
+  if (irohHex) headers.set(HDR_IROH, irohHex);
   return new Request("https://do" + path, { ...init, headers });
 }
 
 const rehome = (userDo: UserDO, migration = true) =>
   userDo.fetch(routed("/v1/migration/rehome-d1", { method: "POST" }, migration));
+
+async function exportFrom(userDo: UserDO, key: Awaited<ReturnType<typeof importIdKey>>) {
+  const challenge = await userDo.fetch(routed("/v1/bridge/challenge", {}, false, key.publicHex));
+  assert.equal(challenge.status, 200);
+  const { nonce } = (await challenge.json()) as { nonce: string };
+  const proof = await key.sign(
+    authTranscript(A, nonce, "export", bodyHashHex(new Uint8Array(0))),
+  );
+  const headers = {
+    "x-id-nonce": nonce,
+    "x-id-proof": bytesToHex(proof),
+  };
+  return userDo.fetch(routed("/v1/bridge/export", { headers }, false, key.publicHex));
+}
+
+async function putKv(userDo: UserDO, key: string, value: string) {
+  const res = await userDo.fetch(routed(`/v1/kv/${key}`, { method: "PUT", body: value }, false));
+  assert.equal(res.status, 200);
+}
 
 async function put(userDo: UserDO, text: string): Promise<string> {
   const res = await userDo.fetch(routed("/v1/blobs", { method: "PUT", body: new TextEncoder().encode(text) }, false));
@@ -249,4 +270,47 @@ test("only the migration principal reaches the rehome route", async () => {
   assert.equal(res.status, 403);
   assert.equal(((await res.json()) as { error: string }).error, "migration_principal_required");
   assert.deepEqual(await new D1BlobRefStore(db).list().catch(() => []), [], "nothing was rehomed");
+});
+
+test("the export route reads a rehomed event log from D1 and preserves the DO state half", async () => {
+  // Oracle: before and after the rehome, the same signed object set and kv
+  // rows export. Only events.residency changes; the D1 route still signs the
+  // event count and UserDO state head as independent import targets.
+  const doSource = await seeded();
+  const d1Source = await seeded();
+  const doObject = doSource.open();
+  const db = fakeD1Binding();
+  const d1Object = d1Source.open(db);
+  const keys = await importIdKey(new Uint8Array(32).fill(81));
+
+  await putKv(doObject, "prefs.theme", "dark");
+  await putKv(d1Object, "prefs.theme", "dark");
+  const doResponse = await exportFrom(doObject, keys);
+  assert.equal(doResponse.status, 200);
+  const doBody = (await doResponse.json()) as {
+    objects: unknown[];
+    blobs: unknown[];
+    object_count: number;
+    blob_count: number;
+    objects_digest: string;
+    watermarks: { events: { residency: string; watermark: number }; state: number };
+    state: { format: string; watermark: number; kv: { key: string; value: string }[] };
+  };
+
+  const migrated = await rehome(d1Object);
+  assert.equal(migrated.status, 200);
+  const d1Response = await exportFrom(d1Object, keys);
+  assert.equal(d1Response.status, 200);
+  const d1Body = (await d1Response.json()) as typeof doBody;
+
+  assert.deepEqual(d1Body.watermarks.events, { residency: "d1", watermark: 5 });
+  assert.equal(d1Body.state.format, "hosted-state/v1");
+  assert.equal(d1Body.state.watermark, d1Body.watermarks.state);
+  assert.deepEqual(d1Body.state.kv, [{ key: "prefs.theme", value: "dark" }]);
+  assert.deepEqual(d1Body.objects, doBody.objects);
+  assert.deepEqual(d1Body.blobs, doBody.blobs);
+  assert.equal(d1Body.object_count, doBody.object_count);
+  assert.equal(d1Body.blob_count, doBody.blob_count);
+  assert.equal(d1Body.objects_digest, doBody.objects_digest);
+  assert.deepEqual(d1Body.state, doBody.state);
 });
