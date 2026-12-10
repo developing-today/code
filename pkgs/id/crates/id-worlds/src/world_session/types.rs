@@ -422,6 +422,61 @@ pub(crate) enum ClientFrame {
         admin_token: Option<String>,
         signed: Option<Signed>,
     },
+    /// Admin, or a signed request from a holder of the `EDIT_LOCKS`
+    /// power: set the world's admission lock for one verb (#21488). A
+    /// signed request covers `PUT /world/<name>/locks/<verb>` with the
+    /// lock as compact JSON for its body.
+    SetWorldLock {
+        verb: id_caps::admission_lock::Verb,
+        /// A lock expression (`id_caps::admission_lock::LockExpr`), parsed
+        /// by the handler so a malformed one gets a named refusal.
+        lock: serde_json::Value,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `DELETE /world/<name>/locks/<verb>` from a
+    /// holder of `EDIT_LOCKS`: clear the world's lock for one verb.
+    ClearWorldLock {
+        verb: id_caps::admission_lock::Verb,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `GET /world/<name>/locks` from a holder of
+    /// `SEE_LOCKS`: list the world's admission locks.
+    GetWorldLocks {
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `GET /world/<name>/locks/<verb>/test/<subject>`
+    /// from a holder of `SEE_LOCKS`: dry-run the world's lock for one verb
+    /// against an account (#21488 slice 4b). `scopes` stands in for a
+    /// presented chain's scopes, for `scope` atoms; the signed body is the
+    /// scope names as a compact JSON array, or empty when none are given.
+    TestWorldLock {
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        #[serde(default)]
+        scopes: Option<Vec<String>>,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `PUT /world/<name>/tags/<subject>/<tag>` from a
+    /// holder of `TAG` (`MUTE` for the `muted` tag): put a tag on an
+    /// account.
+    AddTag {
+        subject: String,
+        tag: String,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
+    /// Admin, or a signed `DELETE /world/<name>/tags/<subject>/<tag>`
+    /// under the same power as adding it: take a tag off an account.
+    RemoveTag {
+        subject: String,
+        tag: String,
+        admin_token: Option<String>,
+        signed: Option<Signed>,
+    },
     /// Admin: compile Roc sources and install the result.
     Compile {
         admin_token: String,
@@ -884,6 +939,43 @@ pub(crate) enum ServerFrame<'a> {
     Isolation {
         world: &'a str,
         isolation: Isolation,
+    },
+    /// An admission lock was set (#21488).
+    WorldLock {
+        world: &'a str,
+        verb: id_caps::admission_lock::Verb,
+        version: u64,
+    },
+    /// An admission lock was cleared; `cleared` is `false` when the verb
+    /// had none.
+    WorldLockCleared {
+        world: &'a str,
+        verb: id_caps::admission_lock::Verb,
+        cleared: bool,
+    },
+    /// The world's admission locks.
+    WorldLocks {
+        world: &'a str,
+        locks: Vec<super::admission::WorldLockEntry>,
+    },
+    /// A lock dry run (#21488 slice 4b): whether the verb has a lock,
+    /// whether it admits the account, and the atom that decided it.
+    WorldLockTest {
+        world: &'a str,
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        locked: bool,
+        admitted: bool,
+        deciding: Option<id_caps::admission_lock::LockExpr>,
+    },
+    /// A tag change: whether the account now carries the tag, and whether
+    /// this frame changed it.
+    Tag {
+        world: &'a str,
+        subject: String,
+        tag: String,
+        carried: bool,
+        changed: bool,
     },
     /// The world's sharing and file settings after a change.
     Policy {
