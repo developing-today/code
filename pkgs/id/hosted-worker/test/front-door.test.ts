@@ -326,11 +326,9 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
   const tokenB = "front-door-test-caller-b";
   const tokenSuspended = "front-door-test-caller-suspended";
 
-  const d1Operations = new Map([[dbA, 0], [dbB, 0], [dbSuspended, 0]]);
-  const d1Binding = (databaseId: string): D1Binding => {
+  const d1Binding = (): D1Binding => {
     const db = new DatabaseSync(":memory:");
     const prepare = (query: string): D1BoundStatement => {
-      d1Operations.set(databaseId, (d1Operations.get(databaseId) ?? 0) + 1);
       let values: unknown[] = [];
       const statement: D1BoundStatement = {
         bind(...bound: Array<string | number | null | Uint8Array | ArrayBuffer>) {
@@ -366,7 +364,7 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
   };
   const tenants = new Map<string, { bindingId: string; d1: D1Binding; userDo: UserDO }>();
   for (const [bindingId, databaseId] of [[A, dbA], [bindingB, dbB]] as const) {
-    const d1 = d1Binding(databaseId);
+    const d1 = d1Binding();
     const sql = fakeSql();
     const userDo = new UserDO(
       {
@@ -495,6 +493,7 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
   );
   const headsA = await bridge(A, CALLER_TOKEN, keyA, "heads", new Uint8Array(0));
   const headsB = await bridge(bindingB, tokenB, keyB, "heads", new Uint8Array(0));
+  assert.equal(workerLookups, 8, "challenge, push, and heads reads traversed each tenant Worker");
   assert.deepEqual(((await headsA.json()) as { heads: unknown[] }).heads, [{ author: keyA.publicHex, next_seq: 1, head: eventA.id }]);
   assert.deepEqual(((await headsB.json()) as { heads: unknown[] }).heads, [{ author: keyB.publicHex, next_seq: 1, head: eventB.id }]);
   assert.deepEqual(await new D1BridgeStore(tenants.get(dbA)!.d1).heads(), [
@@ -509,7 +508,6 @@ test("D1 dispatch isolates tenant event logs and refuses suspension before dispa
   assert.equal(refused.status, 403);
   assert.equal(((await refused.json()) as { error: string }).error, "tenant_suspended");
   assert.equal(workerLookups, lookupsBeforeSuspension, "a suspended D1 tenant is refused before the Workers for Platforms dispatch");
-  assert.equal(d1Operations.get(dbSuspended), 0, "suspension performs no tenant D1 operation");
   assert.equal(staticCalls.stub, 0, "activated D1 tenants never fall back to the shared UserDO namespace");
 });
 
