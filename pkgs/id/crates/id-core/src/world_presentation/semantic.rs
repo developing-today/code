@@ -62,6 +62,23 @@ pub const ALLOWED_SEMANTIC_KINDS: &[&str] = &[
     "embed-slot",
 ];
 
+/// Element kinds added by `semantic/2` (#21537, first slice).
+///
+/// A document may use them only when its `version` is `2`; a `semantic/1` document
+/// that names one is rejected, so `semantic/1` stays exactly as strict as
+/// it was. `id-render`'s `semantic_v2` module lowers and degrades them.
+pub const ALLOWED_SEMANTIC_V2_KINDS: &[&str] =
+    &["meter", "badge", "toast", "sparkline", "tree", "tree-item"];
+
+/// Accepted values of the `tone` attribute on `badge` and `toast`.
+pub const SEMANTIC_TONES: &[&str] = &["info", "success", "warning", "error"];
+
+/// Most points a `sparkline` may carry in its `points` attribute.
+pub const MAX_SPARKLINE_POINTS: usize = 512;
+
+/// Highest `semantic/N` version this module accepts.
+pub const MAX_SEMANTIC_VERSION: u8 = 2;
+
 /// Forbidden presentation-only attributes rejected by `#5849`.
 const FORBIDDEN_ATTRS: &[&str] = &["class", "style", "width", "color", "align"];
 
@@ -70,7 +87,8 @@ const FORBIDDEN_ATTRS: &[&str] = &["class", "style", "width", "color", "align"];
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SemanticSurface {
-    /// Wire format version; `semantic/1` requires `1`.
+    /// Wire format version: `1` for `semantic/1`, `2` for `semantic/2`
+    /// (which adds [`ALLOWED_SEMANTIC_V2_KINDS`]).
     pub version: u8,
     /// Document title (control-character free).
     pub title: String,
@@ -161,7 +179,7 @@ impl SemanticSurface {
     /// Returns an error if the document violates any `semantic/1` invariant.
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            self.version == 1,
+            (1..=MAX_SEMANTIC_VERSION).contains(&self.version),
             "unsupported semantic surface version {}",
             self.version
         );
@@ -183,7 +201,7 @@ impl SemanticSurface {
             );
         }
         let mut count = 0usize;
-        validate_node(&self.root, 0, &mut count)?;
+        validate_node(&self.root, 0, &mut count, self.version, None)?;
         ensure!(
             serde_json::to_vec(self)?.len() <= MAX_SEMANTIC_BYTES,
             "semantic surface exceeds {MAX_SEMANTIC_BYTES} bytes"
@@ -212,7 +230,13 @@ impl SemanticSurface {
     }
 }
 
-fn validate_node(node: &SemanticNode, depth: usize, count: &mut usize) -> Result<()> {
+fn validate_node(
+    node: &SemanticNode,
+    depth: usize,
+    count: &mut usize,
+    version: u8,
+    parent: Option<&str>,
+) -> Result<()> {
     ensure!(
         depth <= MAX_SEMANTIC_DEPTH,
         "semantic tree exceeds max depth {MAX_SEMANTIC_DEPTH}"
@@ -231,9 +255,15 @@ fn validate_node(node: &SemanticNode, depth: usize, count: &mut usize) -> Result
             Ok(())
         }
         SemanticNode::Element(el) => {
+            let is_v2 = ALLOWED_SEMANTIC_V2_KINDS.contains(&el.kind.as_str());
             ensure!(
-                ALLOWED_SEMANTIC_KINDS.contains(&el.kind.as_str()),
+                ALLOWED_SEMANTIC_KINDS.contains(&el.kind.as_str()) || is_v2,
                 "unknown semantic element kind {:?}",
+                el.kind
+            );
+            ensure!(
+                !is_v2 || version >= 2,
+                "semantic element kind {:?} requires semantic/2",
                 el.kind
             );
             if let Some(text) = &el.text {
@@ -270,12 +300,133 @@ fn validate_node(node: &SemanticNode, depth: usize, count: &mut usize) -> Result
                     );
                 }
             }
+            if is_v2 {
+                validate_v2_element(el, parent)?;
+            }
             for child in &el.children {
-                validate_node(child, depth + 1, count)?;
+                validate_node(child, depth + 1, count, version, Some(el.kind.as_str()))?;
             }
             Ok(())
         }
     }
+}
+
+/// A finite number from a numeric attribute, given either as a JSON
+/// number or as a decimal string.
+fn attr_number(el: &SemanticElement, key: &str) -> Option<f64> {
+    let raw = match el.attrs.get(key)? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    raw.filter(|v| v.is_finite())
+}
+
+/// Parse a `sparkline`'s `points`: comma-separated finite numbers, at
+/// least one and at most [`MAX_SPARKLINE_POINTS`].
+fn parse_sparkline_points(raw: &str) -> Option<Vec<f64>> {
+    let points: Option<Vec<f64>> = raw
+        .split(',')
+        .map(|p| p.trim().parse::<f64>().ok().filter(|v| v.is_finite()))
+        .collect();
+    points.filter(|p| !p.is_empty() && p.len() <= MAX_SPARKLINE_POINTS)
+}
+
+fn has_content(el: &SemanticElement) -> bool {
+    let mut text = String::new();
+    for child in &el.children {
+        collect_inline_text(child, &mut text);
+    }
+    el.text.as_deref().is_some_and(|t| !t.trim().is_empty()) || !text.trim().is_empty()
+}
+
+fn element_children_are_tree_items(el: &SemanticElement) -> bool {
+    el.children.iter().all(|child| match child {
+        SemanticNode::Element(c) => c.kind == "tree-item",
+        SemanticNode::TextFragment(t) => t.trim().is_empty(),
+    })
+}
+
+/// Shape rules for the `semantic/2` kinds, checked after the generic
+/// attribute rules.
+fn validate_v2_element(el: &SemanticElement, parent: Option<&str>) -> Result<()> {
+    match el.kind.as_str() {
+        "meter" => {
+            let value = attr_number(el, "value");
+            let max = attr_number(el, "max");
+            ensure!(
+                value.is_some() && max.is_some(),
+                "meter needs numeric value and max"
+            );
+            let min = match el.attrs.get("min") {
+                None => Some(0.0),
+                Some(_) => attr_number(el, "min"),
+            };
+            ensure!(
+                min.zip(max).is_some_and(|(lo, hi)| hi > lo),
+                "meter needs a numeric min below max"
+            );
+        }
+        "badge" | "toast" => {
+            if let Some(tone) = el.attrs.get("tone") {
+                ensure!(
+                    tone.as_str().is_some_and(|t| SEMANTIC_TONES.contains(&t)),
+                    "{} tone must be one of {:?}",
+                    el.kind,
+                    SEMANTIC_TONES
+                );
+            }
+            ensure!(has_content(el), "{} needs text", el.kind);
+        }
+        "sparkline" => {
+            ensure!(
+                attr_str(el, "points")
+                    .and_then(parse_sparkline_points)
+                    .is_some(),
+                "sparkline points must be 1 to {MAX_SPARKLINE_POINTS} comma-separated finite numbers"
+            );
+        }
+        "tree" => {
+            ensure!(
+                element_children_are_tree_items(el),
+                "tree children must be tree-item elements"
+            );
+        }
+        "tree-item" => {
+            ensure!(
+                matches!(parent, Some("tree" | "tree-item")),
+                "tree-item must sit inside a tree or tree-item"
+            );
+            let labelled = attr_str(el, "label").is_some_and(|l| !l.trim().is_empty())
+                || el.text.as_deref().is_some_and(|t| !t.trim().is_empty());
+            ensure!(labelled, "tree-item needs a label or text");
+            ensure!(
+                element_children_are_tree_items(el),
+                "tree-item children must be tree-item elements"
+            );
+            if let Some(expanded) = el.attrs.get("expanded") {
+                ensure!(
+                    matches!(expanded, Value::Bool(_))
+                        || matches!(expanded.as_str(), Some("true" | "false")),
+                    "tree-item expanded must be true or false"
+                );
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn format_projection_number(v: f64) -> String {
+    let rounded = (v * 1000.0).round() / 1000.0;
+    let mut s = format!("{rounded:.3}");
+    while s.ends_with('0') {
+        s.pop();
+    }
+    if s.ends_with('.') {
+        s.pop();
+    }
+    if s == "-0" { "0".to_owned() } else { s }
 }
 
 fn strip_controls(s: &str) -> String {
@@ -397,6 +548,60 @@ fn project_node(
             "divider" => {
                 lines.push(format!("{pad}---"));
             }
+            "meter" => {
+                let label = attr_str(el, "label")
+                    .map(strip_controls)
+                    .filter(|l| !l.trim().is_empty())
+                    .unwrap_or_else(|| "Meter".to_owned());
+                let unit = attr_str(el, "unit")
+                    .map(|u| format!(" {}", strip_controls(u)))
+                    .unwrap_or_default();
+                match (attr_number(el, "value"), attr_number(el, "max")) {
+                    (Some(v), Some(m)) => lines.push(format!(
+                        "{pad}{label}: {}/{}{unit}",
+                        format_projection_number(v),
+                        format_projection_number(m)
+                    )),
+                    _ => lines.push(format!("{pad}{label}: unknown")),
+                }
+            }
+            "badge" | "toast" => {
+                let mut body = String::new();
+                collect_inline_text(node, &mut body);
+                let body = body.trim();
+                match attr_str(el, "tone") {
+                    Some(t) => lines.push(format!("{pad}[{}] {body}", strip_controls(t))),
+                    None => lines.push(format!("{pad}[{body}]")),
+                }
+            }
+            "sparkline" => {
+                let title = attr_str(el, "title")
+                    .map(strip_controls)
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| "Series".to_owned());
+                let values = attr_str(el, "points")
+                    .and_then(parse_sparkline_points)
+                    .map_or_else(
+                        || "no data".to_owned(),
+                        |p| {
+                            p.into_iter()
+                                .map(format_projection_number)
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        },
+                    );
+                lines.push(format!("{pad}{title}: {values}"));
+            }
+            "tree-item" => {
+                let label = attr_str(el, "label")
+                    .or(el.text.as_deref())
+                    .map(strip_controls)
+                    .unwrap_or_default();
+                lines.push(format!("{pad}- {}", label.trim()));
+                for child in &el.children {
+                    project_node(child, indent + 1, link_index, lines);
+                }
+            }
             _ => {
                 if let Some(title) = attr_str(el, "title")
                     && !title.trim().is_empty()
@@ -480,5 +685,71 @@ mod tests {
             "actions": []
         }"#;
         assert!(parse_surface(proto_rel).is_err());
+    }
+
+    fn v2_surface(version: u8, root: &str) -> String {
+        format!(
+            r#"{{"kind":"semantic","version":{version},"title":"T","root":{root},"actions":[]}}"#
+        )
+    }
+
+    #[test]
+    fn semantic_v2_kinds_need_version_two() {
+        let meter = r#"{"kind":"meter","attrs":{"label":"Disk","value":3,"max":"10","unit":"GB"}}"#;
+        assert!(parse_surface(&v2_surface(1, meter)).is_err());
+        let parsed = parse_surface(&v2_surface(2, meter)).unwrap().unwrap();
+        let WorldSurface::Semantic(surface) = parsed else {
+            panic!("expected WorldSurface::Semantic");
+        };
+        assert_eq!(surface.version, 2);
+        assert!(surface.text_projection().contains("Disk: 3/10 GB"));
+        assert!(parse_surface(&v2_surface(3, r#"{"kind":"text","text":"x"}"#)).is_err());
+    }
+
+    #[test]
+    fn semantic_v2_shapes_are_checked() {
+        let bad = [
+            r#"{"kind":"meter","attrs":{"value":3}}"#,
+            r#"{"kind":"meter","attrs":{"value":3,"max":2,"min":5}}"#,
+            r#"{"kind":"meter","attrs":{"value":"x","max":2}}"#,
+            r#"{"kind":"badge","attrs":{"tone":"loud"},"text":"x"}"#,
+            r#"{"kind":"badge","attrs":{"tone":"info"}}"#,
+            r#"{"kind":"sparkline","attrs":{"points":"1,,2"}}"#,
+            r#"{"kind":"sparkline","attrs":{}}"#,
+            r#"{"kind":"tree","children":[{"kind":"text","text":"x"}]}"#,
+            r#"{"kind":"tree-item","attrs":{"label":"orphan"}}"#,
+            r#"{"kind":"tree","children":[{"kind":"tree-item"}]}"#,
+            r#"{"kind":"tree","children":[{"kind":"tree-item","attrs":{"label":"a","expanded":"maybe"}}]}"#,
+        ];
+        for root in bad {
+            assert!(parse_surface(&v2_surface(2, root)).is_err(), "{root}");
+        }
+        let many = vec!["1"; MAX_SPARKLINE_POINTS + 1].join(",");
+        let too_many = format!(r#"{{"kind":"sparkline","attrs":{{"points":"{many}"}}}}"#);
+        assert!(parse_surface(&v2_surface(2, &too_many)).is_err());
+    }
+
+    #[test]
+    fn semantic_v2_document_projects_every_value() {
+        let root = r#"{"kind":"page","children":[
+            {"kind":"badge","attrs":{"tone":"warning"},"text":"3 stale"},
+            {"kind":"toast","children":["Saved"]},
+            {"kind":"sparkline","attrs":{"title":"Load","points":"1, 4.5,2"}},
+            {"kind":"tree","attrs":{"label":"Files"},"children":[
+                {"kind":"tree-item","attrs":{"label":"src","expanded":false},"children":[
+                    {"kind":"tree-item","text":"main.rs"}
+                ]}
+            ]}
+        ]}"#;
+        let parsed = parse_surface(&v2_surface(2, root)).unwrap().unwrap();
+        let WorldSurface::Semantic(surface) = parsed else {
+            panic!("expected WorldSurface::Semantic");
+        };
+        let text = surface.text_projection();
+        assert!(text.contains("[warning] 3 stale"), "{text}");
+        assert!(text.contains("[Saved]"), "{text}");
+        assert!(text.contains("Load: 1 4.5 2"), "{text}");
+        assert!(text.contains("- src"), "{text}");
+        assert!(text.contains("- main.rs"), "{text}");
     }
 }

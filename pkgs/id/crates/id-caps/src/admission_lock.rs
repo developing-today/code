@@ -461,6 +461,9 @@ fn walk_refs(
 pub struct AdmissionFacts {
     /// The acting agent's key.
     pub agent: [u8; 32],
+    /// Other keys the acting agent's account holds. A `key` atom passes
+    /// for the agent's own key or any of these.
+    pub keys: BTreeSet<[u8; 32]>,
     /// Roles the agent holds in this world.
     pub roles: BTreeSet<String>,
     /// Tags the world has put on the agent.
@@ -526,7 +529,10 @@ fn eval_node<'a>(
             let (ok, why) = eval_node(kid, facts, resolver, hops);
             (!ok, why)
         }
-        LockExpr::Key(k) => (decode_key_hex(k) == Some(facts.agent), Some(node)),
+        LockExpr::Key(k) => (
+            decode_key_hex(k).is_some_and(|key| key == facts.agent || facts.keys.contains(&key)),
+            Some(node),
+        ),
         LockExpr::Role(r) => (facts.roles.contains(r), Some(node)),
         LockExpr::Tag(t) => (facts.tags.contains(t), Some(node)),
         LockExpr::Member(m) => (
@@ -827,6 +833,15 @@ lock = {{ domain = "world", verb = "build" }}
             !evaluate(&LockExpr::Scope("chat".into()), &f, &NoLocks).admitted,
             "no scopes fails closed"
         );
+    }
+
+    #[test]
+    fn a_key_atom_passes_for_any_key_the_account_holds() {
+        let mut f = facts(A);
+        assert!(!evaluate(&LockExpr::Key(hex(B)), &f, &NoLocks).admitted);
+        f.keys.insert(B);
+        assert!(evaluate(&LockExpr::Key(hex(B)), &f, &NoLocks).admitted);
+        assert!(evaluate(&LockExpr::Key(hex(A)), &f, &NoLocks).admitted);
     }
 
     #[test]
