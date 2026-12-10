@@ -1573,7 +1573,7 @@ fn sample_constrained_graphemes(
 
 fn constrained_artifact(
     policy: &GraphemePasswordPolicy,
-    password: Zeroizing<String>,
+    mut password: Zeroizing<String>,
     effective_entropy_bits: f64,
     class_names: &[String],
     fallback_used: bool,
@@ -2781,7 +2781,7 @@ mod tests {
             assert_eq!(artifact.effective_entropy_bits(), 1.0);
             assert_eq!(
                 artifact.receipt()["required_classes"],
-                ["uppercase", "digits"]
+                serde_json::json!(["uppercase", "digits"])
             );
             assert_eq!(artifact.receipt()["constraint_fallback_used"], true);
             assert_eq!(
