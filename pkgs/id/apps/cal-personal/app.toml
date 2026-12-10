@@ -17,5 +17,5 @@ supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher",
 default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/cal-personal-web.wasm"
-purity = "pure"
-permissions = []
+purity = "impure"
+permissions = ["time.now", "schedule.at", "schedule.cancel"]
