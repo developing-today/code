@@ -947,7 +947,7 @@ async fn invite_handler(
 }
 
 async fn handler_with_adapters(
-    State(state): State<WorldWebState>,
+    state: WorldWebState,
     ws: WebSocketUpgrade,
     adapters: WorldWsAdapterRegistry,
 ) -> Response {
