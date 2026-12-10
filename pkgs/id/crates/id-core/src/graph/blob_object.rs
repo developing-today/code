@@ -258,9 +258,7 @@ impl BlobResidencyScope {
                 Self::Scoped {
                     jurisdictions: derived,
                 },
-                Self::Scoped {
-                    jurisdictions: src,
-                },
+                Self::Scoped { jurisdictions: src },
             ) => derived.is_subset(src),
         }
     }
@@ -431,10 +429,7 @@ impl BlobMetadata {
             entries.push((Value::Text("duration_ms".to_owned()), Value::UInt(d)));
         }
         if let Some(ref codec) = self.codec {
-            entries.push((
-                Value::Text("codec".to_owned()),
-                Value::Text(codec.clone()),
-            ));
+            entries.push((Value::Text("codec".to_owned()), Value::Text(codec.clone())));
         }
         if let Some(grid) = self.sprite_grid {
             entries.push((Value::Text("sprite_grid".to_owned()), grid.to_cbor()));
@@ -635,12 +630,13 @@ impl BlobObjectV1 {
             return Err(BlobObjectError::UnsupportedSchema(schema.to_owned()));
         }
         let logical_id = LogicalBlobId::new(get_req_bytes_32(map, "logical_id", "blob_object")?);
-        let content_id = parse_content_id_cbor(find_field(map, "content_id").ok_or_else(|| {
-            BlobObjectError::InvalidField {
-                field: "content_id",
-                detail: "missing required field".to_owned(),
-            }
-        })?)?;
+        let content_id =
+            parse_content_id_cbor(find_field(map, "content_id").ok_or_else(|| {
+                BlobObjectError::InvalidField {
+                    field: "content_id",
+                    detail: "missing required field".to_owned(),
+                }
+            })?)?;
         let bao_u64 = get_req_u64(map, "bao_chunk_log", "blob_object")?;
         let bao_chunk_log =
             u8::try_from(bao_u64).map_err(|_err| BlobObjectError::InvalidField {
@@ -649,12 +645,13 @@ impl BlobObjectV1 {
             })?;
         let byte_len = get_req_u64(map, "byte_len", "blob_object")?;
         let media_type = get_req_text(map, "media_type", "blob_object")?.to_owned();
-        let encryption = BlobEncryptionProfile::from_cbor(
-            find_field(map, "encryption").ok_or_else(|| BlobObjectError::InvalidField {
-                field: "encryption",
-                detail: "missing required field".to_owned(),
-            })?,
-        )?;
+        let encryption =
+            BlobEncryptionProfile::from_cbor(find_field(map, "encryption").ok_or_else(|| {
+                BlobObjectError::InvalidField {
+                    field: "encryption",
+                    detail: "missing required field".to_owned(),
+                }
+            })?)?;
         let residency_scope = BlobResidencyScope::from_cbor(
             find_field(map, "residency_scope").ok_or_else(|| BlobObjectError::InvalidField {
                 field: "residency_scope",
@@ -690,8 +687,8 @@ impl BlobObjectV1 {
         key: &SigningKey,
     ) -> Result<OpenedBlobObject, BlobObjectError> {
         let payload = self.payload_bytes()?;
-        let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &payload)
-            .map_err(EnvelopeError::Id)?;
+        let payload_id =
+            PayloadId::of(HashProfile::RawBlake3_256, &payload).map_err(EnvelopeError::Id)?;
         let body = Body {
             domain: BLOB_OBJECT_DOMAIN.to_owned(),
             context: context.into(),
@@ -1002,12 +999,9 @@ impl BlobLineageEdge {
         let map = expect_map(&value, "blob_lineage_edge")?;
         let from_digest = get_req_bytes_32(map, "from", "blob_lineage_edge")?;
         let to_digest = get_req_bytes_32(map, "to", "blob_lineage_edge")?;
-        let from = EnvelopeId::from_content_id(ContentId::new(
-            HashProfile::RawBlake3_256,
-            from_digest,
-        ));
-        let to =
-            EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, to_digest));
+        let from =
+            EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, from_digest));
+        let to = EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, to_digest));
         let kind_str = get_req_text(map, "kind", "blob_lineage_edge")?;
         let kind = match kind_str {
             "succeeds" => {
@@ -1035,12 +1029,8 @@ impl BlobLineageEdge {
                     )?
                     .to_owned(),
                     transform_version: get_req_u64(map, "transform_version", "blob_lineage_edge")?,
-                    producer_revision: get_req_text(
-                        map,
-                        "producer_revision",
-                        "blob_lineage_edge",
-                    )?
-                    .to_owned(),
+                    producer_revision: get_req_text(map, "producer_revision", "blob_lineage_edge")?
+                        .to_owned(),
                 }
             }
             "thumbnail_of" => {
@@ -1054,7 +1044,11 @@ impl BlobLineageEdge {
                 }
             }
             "caption_for" => {
-                check_allowed_keys(map, &["from", "to", "kind", "language"], "blob_lineage_edge")?;
+                check_allowed_keys(
+                    map,
+                    &["from", "to", "kind", "language"],
+                    "blob_lineage_edge",
+                )?;
                 BlobLineageKind::CaptionFor {
                     language: get_req_text(map, "language", "blob_lineage_edge")?.to_owned(),
                 }
@@ -1484,9 +1478,8 @@ fn validate_mime_type(mime: &str) -> Result<(), BlobObjectError> {
 }
 
 fn is_mime_token(part: &str) -> bool {
-    part.bytes().all(|b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'+' | b'_')
-    })
+    part.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'+' | b'_'))
 }
 
 fn media_types_compatible(from: &str, to: &str) -> bool {
@@ -1649,14 +1642,12 @@ fn expect_bytes_32(
     field: &'static str,
 ) -> Result<[u8; DIGEST_BYTES], BlobObjectError> {
     match value {
-        Value::Bytes(bytes) => {
-            <[u8; DIGEST_BYTES]>::try_from(bytes.as_slice()).map_err(|_err| {
-                BlobObjectError::InvalidField {
-                    field,
-                    detail: format!("expected {DIGEST_BYTES} bytes, got {}", bytes.len()),
-                }
-            })
-        }
+        Value::Bytes(bytes) => <[u8; DIGEST_BYTES]>::try_from(bytes.as_slice()).map_err(|_err| {
+            BlobObjectError::InvalidField {
+                field,
+                detail: format!("expected {DIGEST_BYTES} bytes, got {}", bytes.len()),
+            }
+        }),
         _ => Err(BlobObjectError::InvalidField {
             field,
             detail: "expected byte string".to_owned(),
@@ -1683,12 +1674,11 @@ fn parse_content_id_cbor(value: &Value) -> Result<ContentId, BlobObjectError> {
             detail: "profile must be UTF-8 text".to_owned(),
         });
     };
-    let profile = HashProfile::from_token(profile_str).ok_or_else(|| {
-        BlobObjectError::InvalidField {
+    let profile =
+        HashProfile::from_token(profile_str).ok_or_else(|| BlobObjectError::InvalidField {
             field: "content_id.profile",
             detail: format!("unknown hash profile `{profile_str}`"),
-        }
-    })?;
+        })?;
     if profile != HashProfile::RawBlake3_256 {
         return Err(BlobObjectError::UnsupportedHashProfile(profile));
     }
@@ -1766,7 +1756,9 @@ mod tests {
         let encoded = encode_canonical(&val).unwrap();
         assert!(matches!(
             BlobObjectV1::from_payload(&encoded),
-            Err(BlobObjectError::Cbor(CborError::UnknownCriticalField { .. }))
+            Err(BlobObjectError::Cbor(
+                CborError::UnknownCriticalField { .. }
+            ))
         ));
     }
 
@@ -1834,7 +1826,11 @@ mod tests {
         ));
 
         // Thumbnail authority enforcement: encrypted + EU-scoped source.
-        let mut secret_src = make_blob(20, b"very large confidential raw payload bytes", "image/png");
+        let mut secret_src = make_blob(
+            20,
+            b"very large confidential raw payload bytes",
+            "image/png",
+        );
         secret_src.encryption = BlobEncryptionProfile::KeyedTenantAead { key_epoch: 1 };
         secret_src.residency_scope = BlobResidencyScope::Scoped {
             jurisdictions: BTreeSet::from(["eu-west".to_owned()]),
@@ -1930,8 +1926,14 @@ mod tests {
 
         // Same key_epoch (5), newer key_epoch (6), and stronger GroupE2ee (0) accepted
         for (idx, enc) in [
-            (42u8, BlobEncryptionProfile::KeyedTenantAead { key_epoch: 5 }),
-            (43u8, BlobEncryptionProfile::KeyedTenantAead { key_epoch: 6 }),
+            (
+                42u8,
+                BlobEncryptionProfile::KeyedTenantAead { key_epoch: 5 },
+            ),
+            (
+                43u8,
+                BlobEncryptionProfile::KeyedTenantAead { key_epoch: 6 },
+            ),
             (44u8, BlobEncryptionProfile::GroupE2ee { group_epoch: 0 }),
         ] {
             let mut prev = make_blob(idx, b"thumb", "image/webp");

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -108,9 +108,19 @@ fn ten_independent_operations_commit_and_replay_independently() {
     let mut ids = Vec::new();
 
     for i in 0..10 {
-        let env = signed_env("alice", &alice, TENANT_A, format!("payload-{i}").into_bytes());
+        let env = signed_env(
+            "alice",
+            &alice,
+            TENANT_A,
+            format!("payload-{i}").into_bytes(),
+        );
         let out = pipeline
-            .run(op(&format!("op-ind-{i}")), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+            .run(
+                op(&format!("op-ind-{i}")),
+                &env,
+                &ctx("alice", TENANT_A),
+                |_| Ok(()),
+            )
             .unwrap();
         match out {
             PipelineOutcome::Committed { receipt, .. } => ids.push(*receipt.envelope_id()),
@@ -121,10 +131,17 @@ fn ten_independent_operations_commit_and_replay_independently() {
 
     for i in 0..10 {
         let replay = pipeline
-            .run(op(&format!("op-ind-{i}")), &envs[i], &ctx("alice", TENANT_A), |_| Ok(()))
+            .run(
+                op(&format!("op-ind-{i}")),
+                &envs[i],
+                &ctx("alice", TENANT_A),
+                |_| Ok(()),
+            )
             .unwrap();
         match replay {
-            PipelineOutcome::AlreadyCommitted { receipt } => assert_eq!(*receipt.envelope_id(), ids[i]),
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                assert_eq!(*receipt.envelope_id(), ids[i])
+            }
             PipelineOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
         }
     }

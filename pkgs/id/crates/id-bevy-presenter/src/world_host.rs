@@ -95,17 +95,28 @@ struct Core {
 }
 
 impl Core {
+    /// The positions presenters may see: only those on disk.
     fn batches(&self) -> &[PositionBatch] {
         self.store
             .as_ref()
-            .map_or(self.closed.as_slice(), JournalStore::batches)
+            .map_or(self.closed.as_slice(), JournalStore::durable_batches)
     }
 }
 
 /// A world hosted in this process, with its journal on disk.
+///
+/// Intents are group-committed (#21542): each accepted intent is written
+/// under the world's lock, then one sync covers every intent written
+/// before it started, so presenters submitting at once share an fsync
+/// instead of queueing one each. A position still reaches disk before
+/// its presenter, or any reader, hears of it. A failed sync rolls back
+/// every position it would have covered and each of their presenters is
+/// refused.
 #[derive(Debug)]
 pub struct EmbeddedHost {
     core: Mutex<Core>,
+    /// Held by whichever submitter is running the group sync.
+    sync: Mutex<()>,
     settings: HostSettings,
 }
 
@@ -117,6 +128,7 @@ impl EmbeddedHost {
                 closed: Vec::new(),
                 present: 0,
             }),
+            sync: Mutex::new(()),
             settings,
         }
     }
@@ -230,34 +242,102 @@ impl JournalSource for EmbeddedHost {
     }
 }
 
-impl AppendGate for EmbeddedHost {
-    fn submit(&self, frame: &serde_json::Value) -> GateVerdict {
-        // One lock for the checks and the append, so nothing lands in
+/// The reason a presenter hears when its position's sync failed.
+pub const SYNC_FAILED: &str = "the journal could not take it: the sync failed";
+
+impl EmbeddedHost {
+    /// Judge `frame` and write it, unsynced, under the world's lock.
+    /// Returns the position and the store generation it was written in.
+    fn write_intent(&self, frame: &serde_json::Value) -> Result<(u64, u64), GateVerdict> {
+        // One lock for the checks and the write, so nothing lands in
         // between and positions stay in order.
         let mut core = self.core();
         let Some(store) = core.store.as_mut() else {
-            return GateVerdict::Rejected {
+            return Err(GateVerdict::Rejected {
                 reason: WORLD_CLOSED.to_owned(),
-            };
+            });
         };
         let rules = &self.settings.rules;
         if rules
             .half_extent
             .is_some_and(|half_extent| outside_arena(frame, half_extent))
         {
-            return GateVerdict::Rejected {
+            return Err(GateVerdict::Rejected {
                 reason: OUTSIDE_ARENA.to_owned(),
-            };
+            });
         }
-        match judge_intent(store.batches(), &rules.denied, frame) {
+        // Judged against every written position, synced or not: a
+        // roll-back drops this one too, so nothing is judged against a
+        // position that ends up undone and still survives.
+        let delta = judge_intent(store.batches(), &rules.denied, frame)
+            .map_err(|reason| GateVerdict::Rejected { reason })?;
+        let generation = store.generation();
+        store
+            .write(vec![delta])
+            .map(|position| (position, generation))
+            .map_err(|error| GateVerdict::Rejected {
+                reason: format!("the journal could not take it: {error}"),
+            })
+    }
+
+    /// Wait until `position`, written in `generation`, is on disk,
+    /// running the group sync if no one else has covered it yet.
+    fn await_durable(&self, position: u64, generation: u64) -> GateVerdict {
+        let _syncing = self.sync.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mark, handle) = {
+            let mut core = self.core();
+            let Some(store) = core.store.as_mut() else {
+                // Closed meanwhile: close synced everything it kept.
+                return if core.closed.iter().any(|batch| batch.position == position) {
+                    GateVerdict::Accepted { position }
+                } else {
+                    GateVerdict::Rejected {
+                        reason: SYNC_FAILED.to_owned(),
+                    }
+                };
+            };
+            if store.generation() != generation {
+                return GateVerdict::Rejected {
+                    reason: SYNC_FAILED.to_owned(),
+                };
+            }
+            if store.durable_head().is_some_and(|head| head >= position) {
+                // An earlier sync already covered it.
+                return GateVerdict::Accepted { position };
+            }
+            (store.written_mark(), store.sync_handle())
+        };
+        // The sync runs without the world's lock, so other presenters keep
+        // writing; whatever they write now rides on the next sync.
+        let synced = handle.is_ok_and(|file| file.sync_data().is_ok());
+        let mut core = self.core();
+        let Some(store) = core.store.as_mut() else {
+            return if synced {
+                GateVerdict::Accepted { position }
+            } else {
+                GateVerdict::Rejected {
+                    reason: SYNC_FAILED.to_owned(),
+                }
+            };
+        };
+        if synced {
+            store.mark_synced(mark);
+            GateVerdict::Accepted { position }
+        } else {
+            store.roll_back_unsynced(mark);
+            GateVerdict::Rejected {
+                reason: SYNC_FAILED.to_owned(),
+            }
+        }
+    }
+}
+
+impl AppendGate for EmbeddedHost {
+    fn submit(&self, frame: &serde_json::Value) -> GateVerdict {
+        match self.write_intent(frame) {
             // The position is on disk before the presenter hears of it.
-            Ok(delta) => match store.append(vec![delta]) {
-                Ok(position) => GateVerdict::Accepted { position },
-                Err(error) => GateVerdict::Rejected {
-                    reason: format!("the journal could not take it: {error}"),
-                },
-            },
-            Err(reason) => GateVerdict::Rejected { reason },
+            Ok((position, generation)) => self.await_durable(position, generation),
+            Err(verdict) => verdict,
         }
     }
 }
@@ -285,5 +365,153 @@ impl HostedWorld for EmbeddedHost {
     fn depart(&self) {
         let mut core = self.core();
         core.present = core.present.saturating_sub(1);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use id_bevy_bridge::{Intent, Proposal};
+
+    use super::*;
+
+    fn temp_path(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("id-bevy-group-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("world.journal")
+    }
+
+    fn world(name: &str) -> (EmbeddedHost, PathBuf) {
+        let path = temp_path(name);
+        let settings = HostSettings {
+            rules: WorldRules::default(),
+            granted: Vec::new(),
+            capacity: DEFAULT_CAPACITY,
+        };
+        (
+            EmbeddedHost::create(&path, Vec::new(), settings).unwrap(),
+            path,
+        )
+    }
+
+    /// A fresh upsert of entity `id`, which nothing has touched.
+    fn frame(id: &str) -> serde_json::Value {
+        Intent {
+            intent_id: 1,
+            based_on: None,
+            proposal: Proposal::Upsert {
+                id: id.to_owned(),
+                values: vec![("position".to_owned(), serde_json::json!([1.0, 0.0]))],
+            },
+        }
+        .to_input_frame()
+    }
+
+    #[test]
+    fn concurrent_intents_all_land_in_order_and_survive_a_reopen() {
+        let (host, path) = world("concurrent");
+        let host = Arc::new(host);
+        // Collected so every thread is running before the first join.
+        #[allow(clippy::needless_collect)]
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                let host = Arc::clone(&host);
+                std::thread::spawn(move || {
+                    (0..10)
+                        .map(|i| host.submit(&frame(&format!("t{t}-{i}"))))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut positions: Vec<u64> = threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .map(|verdict| match verdict {
+                GateVerdict::Accepted { position } => position,
+                GateVerdict::Rejected { reason } => panic!("refused: {reason}"),
+            })
+            .collect();
+        positions.sort_unstable();
+        assert_eq!(positions, (1..=80).collect::<Vec<u64>>());
+        assert_eq!(host.head(), Some(80));
+        host.close().unwrap();
+        let reopened = JournalStore::open(&path).unwrap();
+        assert_eq!(reopened.head(), Some(80));
+    }
+
+    #[test]
+    fn readers_see_a_position_only_once_it_is_synced() {
+        let (host, _path) = world("visible");
+        let (position, generation) = host.write_intent(&frame("a")).unwrap();
+        assert_eq!(position, 1);
+        // Written, not yet synced: no presenter may hear of it.
+        assert_eq!(host.head(), None);
+        assert_eq!(host.read_after(None, 10), Vec::new());
+        assert_eq!(
+            host.await_durable(position, generation),
+            GateVerdict::Accepted { position }
+        );
+        assert_eq!(host.head(), Some(1));
+        assert_eq!(host.read_after(None, 10).len(), 1);
+    }
+
+    #[test]
+    fn one_sync_covers_every_position_written_before_it() {
+        let (host, _path) = world("covered");
+        let (first, generation) = host.write_intent(&frame("a")).unwrap();
+        let (second, _) = host.write_intent(&frame("b")).unwrap();
+        assert_eq!(
+            host.await_durable(second, generation),
+            GateVerdict::Accepted { position: second }
+        );
+        // The first rides on the second's sync.
+        assert_eq!(host.head(), Some(second));
+        assert_eq!(
+            host.await_durable(first, generation),
+            GateVerdict::Accepted { position: first }
+        );
+    }
+
+    #[test]
+    fn a_rolled_back_position_is_refused_and_its_number_reused() {
+        let (host, path) = world("rollback");
+        assert_eq!(
+            host.submit(&frame("a")),
+            GateVerdict::Accepted { position: 1 }
+        );
+        let (position, generation) = host.write_intent(&frame("b")).unwrap();
+        {
+            let mut core = host.core();
+            let store = core.store.as_mut().unwrap();
+            let mark = store.written_mark();
+            store.roll_back_unsynced(mark);
+        }
+        assert_eq!(
+            host.await_durable(position, generation),
+            GateVerdict::Rejected {
+                reason: SYNC_FAILED.to_owned()
+            }
+        );
+        // The next intent takes the same number, in the new generation.
+        assert_eq!(host.submit(&frame("c")), GateVerdict::Accepted { position });
+        host.close().unwrap();
+        let reopened = JournalStore::open(&path).unwrap();
+        assert_eq!(reopened.head(), Some(2));
+    }
+
+    #[test]
+    fn closing_mid_wait_keeps_what_close_synced() {
+        let (host, _path) = world("closing");
+        let (position, generation) = host.write_intent(&frame("a")).unwrap();
+        host.close().unwrap();
+        assert_eq!(
+            host.await_durable(position, generation),
+            GateVerdict::Accepted { position }
+        );
+        assert_eq!(host.head(), Some(position));
     }
 }

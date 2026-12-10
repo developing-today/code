@@ -171,11 +171,19 @@ fn carrier_and_gate_refusals_never_run_hooks_or_touch_shared_store() {
         let op = OperationId::new("op-sync-ref").unwrap();
         let ctx = AdmissionContext::new(peer, TENANT_A, "admission:write").unwrap();
 
-        let err = adm.admit_shared(&shared, op.clone(), &env, &ctx, 100).unwrap_err();
+        let err = adm
+            .admit_shared(&shared, op.clone(), &env, &ctx, 100)
+            .unwrap_err();
         assert_eq!(err.stage(), "gate", "{name}");
         assert_eq!(err.class(), expected_class, "{name}");
         assert_eq!(*hits.lock().unwrap(), 0, "{name}: no hook ran");
         assert!(ledger.entry(&op).is_none(), "{name}: no ledger entry");
-        assert!(shared.read(|s| Ok(s.event_by_id(&ev1.id)?)).unwrap().is_none(), "{name}");
+        assert!(
+            shared
+                .read(|s| Ok(s.event_by_id(&ev1.id)?))
+                .unwrap()
+                .is_none(),
+            "{name}"
+        );
     }
 }
