@@ -45,3 +45,15 @@ The stable refusal reasons are `malformed_args`, `malformed_url`,
 `message_cap_out_of_range`, `idle_timeout_out_of_range`, `host_invalid`,
 `port_invalid` and `protocol_not_allowed` (all bad-args), plus
 `protocol_not_offered` (failed).
+
+## 2026-12-09T23-40-00Z Progress: slice 2, catalog entry
+
+`ws.connect` is now in the provider catalog beside `net.connect`: a
+`Request` provider, `Join` scope, off by default, class `net.out`,
+purity `ExternalIo`, source `External`. Its argument schema is `url`
+(required string), `protocols` (list), `max_message_bytes` and
+`idle_timeout_ms` (unsigned integers). `protocols` needed a new
+`ArgumentType::Array`, which the broker checks with `is_array()` and
+declarations render as `list`. Its bounds carry the per-message cap
+and the per-world socket limit. It is staged with no executor until
+slice 3.
