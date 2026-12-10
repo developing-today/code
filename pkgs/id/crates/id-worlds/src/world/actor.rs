@@ -3841,7 +3841,6 @@ mod authority_boundary_tests {
             "layout.inspect.pages",
             "layout.inspect.background",
             "net.connect",
-            "http.request",
             "ws.connect",
             "exec.python",
             "ipc.call",

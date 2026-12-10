@@ -20,6 +20,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+mod composite;
+
 /// One action declared on a [`SemanticDoc`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticDocAction {
@@ -601,6 +603,9 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</div>");
             }
             "divider" => out.push_str("<hr>"),
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
+                composite::lower_html_composite(kind, attrs, text.as_deref(), children, opts, out);
+            }
             "meter" | "badge" | "toast" | "sparkline" | "tree" | "tree-item" => {
                 lower_html_v2(kind, attrs, text.as_deref(), children, opts, out);
             }
@@ -1032,6 +1037,18 @@ fn lower_term_node(
             }
             "divider" => {
                 lines.push(format!("{pad}---"));
+            }
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
+                composite::lower_term_composite(
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    depth,
+                    opts,
+                    links,
+                    lines,
+                );
             }
             _ => {
                 if let Some(title) = attrs.get("title")

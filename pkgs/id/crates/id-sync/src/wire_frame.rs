@@ -298,6 +298,29 @@ pub mod carrier {
         })
     }
 
+    /// The security tier of a registered carrier, on the scale the
+    /// whole id stack uses (`id-worlds`' `CarrierKind::security_tier`:
+    /// 0 = plaintext, 1 = signed offline, 2 = TLS/TOFU, 3 = mutually
+    /// authenticated E2E). This table is the carrier registry the
+    /// ID-ENV/1 `min_carrier` floor check reads (#21548): a carrier
+    /// that is not registered here has no tier a floor can be checked
+    /// against, so floor checks fail closed on it.
+    ///
+    /// The assignments follow what each carrier is: Iroh QUIC and Tor
+    /// onion services are end-to-end authenticated (3); `wss`, `rest`
+    /// and `https-sse` are HTTPS/TLS, and `mqtt` is registered in its
+    /// TLS profile (2); `email` and `idbundle` are store-and-forward
+    /// carriers whose protection is the signed payload itself (1).
+    #[must_use]
+    pub fn security_tier_of(carrier: &str) -> Option<u8> {
+        Some(match carrier {
+            "quic" | "tor" => 3,
+            "wss" | "mqtt" | "rest" | "https-sse" => 2,
+            "email" | "idbundle" => 1,
+            _ => return None,
+        })
+    }
+
     /// Wraps frame bytes for a carrier class.
     ///
     /// # Errors

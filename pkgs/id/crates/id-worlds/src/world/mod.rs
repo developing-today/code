@@ -40,6 +40,7 @@ mod handle;
 mod handoff_operations;
 pub mod hotness;
 mod http_fetch;
+mod http_request;
 mod journal;
 mod metrics;
 pub mod native_handoff;
