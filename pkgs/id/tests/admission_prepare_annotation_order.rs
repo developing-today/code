@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, PipelineOutcome, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    PipelineOutcome, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -95,7 +95,12 @@ fn annotations_from_four_hooks_preserve_hook_id_and_emission_order() {
     let env = Envelope::sign(body, b"x".to_vec(), &k).unwrap();
     let ctx = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
     let out = p
-        .run(OperationId::new("op-ann-4").unwrap(), &env, &ctx, |_| Ok(()))
+        .run(
+            OperationId::new("op-ann-4").unwrap(),
+            &env,
+            &ctx,
+            |_| Ok(()),
+        )
         .unwrap();
     let PipelineOutcome::Committed { annotations, .. } = out else {
         panic!("expected Committed");
