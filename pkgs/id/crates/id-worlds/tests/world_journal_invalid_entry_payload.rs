@@ -110,5 +110,11 @@ fn world_journal_refuses_malformed_entry_payloads_before_append() {
     }
     drop(journal);
     let (_, entries) = FileJournal::open(&jpath, "world-bad-payload").unwrap();
-    assert!(entries.is_empty());
+    // Exactly the Created header FileJournal::open writes for a new
+    // journal; every malformed payload was refused before append.
+    assert_eq!(entries.len(), 1);
+    assert!(matches!(
+        entries.first(),
+        Some(JournalEntry::Created { .. })
+    ));
 }
