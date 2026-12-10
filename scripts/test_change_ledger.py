@@ -165,6 +165,7 @@ class CheckTests(unittest.TestCase):
     def test_markdown_events_with_second_precision_timestamps_stay_separate(self):
         # Oracle: each dated configuration change has its own complete ledger event;
         # the checker must match both PRs rather than merging their Change fields.
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
         write(
             self.changes,
             json.dumps(
@@ -200,7 +201,9 @@ class CheckTests(unittest.TestCase):
         )
         report = self.run_check()
         self.assertEqual(report["matched"], 2)
-        self.assertEqual([item["change"]["pr"] for item in report["matches"]], [13838, 13839])
+        self.assertEqual(
+            [item["change"]["pr"] for item in report["matches"]], [13838, 13839]
+        )
         self.assertEqual(report["defects"], [])
         self.assertEqual(report["exit_code"], 0)
 
