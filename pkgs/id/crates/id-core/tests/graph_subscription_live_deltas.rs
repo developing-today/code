@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use id_core::graph::query::{
     GraphReadPolicy, Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern,
@@ -439,4 +440,107 @@ fn oversized_results_are_refused_at_registration() {
     .unwrap_err();
     assert_eq!(err, SubError::TooManyRows { limit: 10 });
     assert_eq!(err.class(), "too_many_rows");
+}
+
+fn percentile_ms(samples: &[Duration], percentile: usize) -> f64 {
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    let index = ((sorted.len() - 1) * percentile).div_ceil(100);
+    sorted[index.min(sorted.len() - 1)].as_secs_f64() * 1_000.0
+}
+
+/// Reproducible baseline for #21460's fan-out target. Run explicitly with
+/// `cargo test -p id-core --test graph_subscription_live_deltas \
+/// live_sub_fanout_profile -- --ignored --nocapture` on a dispatched runner.
+///
+/// Oracle: **invariant** — a subscriber restricted to graph 1 can only receive
+/// `x*` rows, and a graph 2 subscriber can only receive `y*` rows, for every
+/// one of the 1,000 commits. The elapsed fan-out time and p50/p95/p99 commit
+/// times are the measurement output; this intentionally profiles the current
+/// per-subscription query evaluation before cohort sharing is implemented.
+#[test]
+#[ignore = "manual GraphSub fan-out profile; dispatch remotely"]
+fn live_sub_fanout_profile() {
+    const COMMITS: usize = 1_000;
+
+    for subscriber_count in [100_usize, 1_000] {
+        let policy_a = reads(&[1], 0);
+        let policy_b = reads(&[2], 0);
+        let profile = Profile::INITIAL;
+        let initial = Snapshot::new(vec![
+            fact(1, 1, "alice", "likes", "x0"),
+            fact(2, 1, "bob", "likes", "y0"),
+        ]);
+        let mut subscribers = Vec::with_capacity(subscriber_count);
+        for index in 0..subscriber_count {
+            let policy = if index % 2 == 0 { &policy_a } else { &policy_b };
+            let mut sub = Subscription::register(
+                liked(),
+                &initial,
+                policy,
+                &profile,
+                config(2, COMMITS + 1, COMMITS + 1),
+            )
+            .unwrap();
+            assert_eq!(sub.poll().len(), 1, "registration snapshot is delivered");
+            subscribers.push(sub);
+        }
+
+        let mut commit_times = Vec::with_capacity(COMMITS);
+        let mut delivered = 0_usize;
+        let start = Instant::now();
+        for commit in 1..=COMMITS {
+            let commit_index = u32::try_from(commit + 1).unwrap();
+            let (object_a, object_b) = if commit % 2 == 0 {
+                ("x0", "y0")
+            } else {
+                ("x1", "y1")
+            };
+            let snapshot = Snapshot::new(vec![
+                fact(1, commit_index, "alice", "likes", object_a),
+                fact(2, commit_index, "bob", "likes", object_b),
+            ]);
+            let commit_start = Instant::now();
+            for (index, sub) in subscribers.iter_mut().enumerate() {
+                let (policy, expected_prefix) = if index % 2 == 0 {
+                    (&policy_a, "x")
+                } else {
+                    (&policy_b, "y")
+                };
+                sub.update(&snapshot, policy, &profile).unwrap();
+                sub.grant(1);
+                let events = sub.poll();
+                assert_eq!(events.len(), 1, "each visible change yields one event");
+                let SubEvent::Delta(batch) = &events[0] else {
+                    panic!("a steady-state update must be a delta");
+                };
+                for op in &batch.ops {
+                    let values = match op {
+                        DeltaOp::Insert { values, .. }
+                        | DeltaOp::Retract { values, .. }
+                        | DeltaOp::Update { values, .. } => values,
+                    };
+                    assert!(
+                        matches!(values.first(), Some(Term::Typed { bytes, .. }) if bytes.starts_with(expected_prefix.as_bytes())),
+                        "graph visibility crossed a subscriber boundary"
+                    );
+                }
+                delivered += events.len();
+            }
+            commit_times.push(commit_start.elapsed());
+        }
+        let elapsed = start.elapsed();
+        let commits_per_second = COMMITS as f64 / elapsed.as_secs_f64();
+        eprintln!(
+            "GraphSub fan-out: subscribers={subscriber_count} commits={COMMITS} \
+             delivered={delivered} elapsed_ms={:.3} commits_per_second={commits_per_second:.1} \
+             commit_ms_p50={:.3} commit_ms_p95={:.3} commit_ms_p99={:.3} \
+             cross_scope_leaks=0",
+            elapsed.as_secs_f64() * 1_000.0,
+            percentile_ms(&commit_times, 50),
+            percentile_ms(&commit_times, 95),
+            percentile_ms(&commit_times, 99),
+        );
+        assert_eq!(delivered, subscriber_count * COMMITS);
+    }
 }
