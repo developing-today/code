@@ -13,6 +13,7 @@ use id_sync::canonical_envelope::{
 };
 use id_sync::wire_frame::carrier::{self, CarrierClass};
 use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES};
+use proptest::{prop_assert, prop_assert_eq};
 
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
