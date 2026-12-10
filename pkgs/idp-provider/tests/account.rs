@@ -711,6 +711,7 @@ async fn session_lists_own_doors_including_retained_unlinked_history() {
     req = req.header(header::COOKIE, &cookie);
     let resp = req.send().await.expect("links list");
     assert_eq!(resp.status(), 200, "links list succeeds");
+    assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store");
     let body: serde_json::Value = resp.json().await.expect("links json");
     assert_eq!(body["account_id"], "drew");
 
@@ -788,6 +789,7 @@ async fn account_page_exposes_session_scoped_link_history_client() {
     // textContent is the rendering oracle for untrusted provider and
     // subject names (it cannot interpret a subject as markup).
     assert!(html.contains("fetch('/account/links'"));
+    assert!(html.contains("cache: 'no-store'"));
     assert!(html.contains("cell.textContent = value == null"));
     assert!(!html.contains("innerHTML"));
 }

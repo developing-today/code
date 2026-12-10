@@ -195,7 +195,7 @@ pub async fn links_list(State(st): State<crate::AppState>, headers: HeaderMap) -
             "audit write failed",
         );
     }
-    Json(serde_json::json!({
+    no_store(Json(serde_json::json!({
         "account_id": session.account_id,
         "links": links.iter().map(|r| serde_json::json!({
             "provider": r.provider,
@@ -205,7 +205,15 @@ pub async fn links_list(State(st): State<crate::AppState>, headers: HeaderMap) -
             "unlinked_at": r.unlinked_at,
         })).collect::<Vec<_>>(),
     }))
-    .into_response()
+    .into_response())
+}
+
+fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        "no-store".parse().expect("static cache header"),
+    );
+    response
 }
 
 /// `GET /account`: small browser page for the authenticated account's
@@ -262,7 +270,7 @@ pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap)
   <script>
     const status = document.querySelector('#account-status');
     const table = document.querySelector('#account-links');
-    fetch('/account/links', { credentials: 'same-origin' })
+    fetch('/account/links', { credentials: 'same-origin', cache: 'no-store' })
       .then((response) => {
         if (!response.ok) throw new Error('Sign-in history could not be loaded.');
         return response.json();
@@ -283,12 +291,7 @@ pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap)
   </script>
 </body>
 </html>"##;
-    let mut response = Html(page).into_response();
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        "no-store".parse().expect("static cache header"),
-    );
-    response
+    no_store(Html(page).into_response())
 }
 
 #[derive(Debug, Default, Deserialize)]
