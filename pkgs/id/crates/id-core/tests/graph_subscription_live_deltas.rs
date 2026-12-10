@@ -477,7 +477,25 @@ fn live_sub_fanout_profile() {
             let mut sub =
                 Subscription::register(liked(), &initial, policy, &profile, config(2, 2, 1))
                     .unwrap();
-            assert_eq!(sub.poll().len(), 1, "registration snapshot is delivered");
+            let initial_events = sub.poll();
+            assert_eq!(
+                initial_events.len(),
+                1,
+                "registration snapshot is delivered"
+            );
+            let SubEvent::Snapshot(snapshot) = &initial_events[0] else {
+                panic!("registration must deliver a snapshot");
+            };
+            let expected_prefix = if index % 2 == 0 { "x" } else { "y" };
+            assert_eq!(
+                snapshot.rows.len(),
+                1,
+                "only the authorized graph is visible"
+            );
+            assert!(matches!(
+                snapshot.rows[0].values.first(),
+                Some(Term::Typed { bytes, .. }) if bytes.starts_with(expected_prefix.as_bytes())
+            ));
             subscribers.push(sub);
         }
 
