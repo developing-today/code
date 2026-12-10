@@ -1468,17 +1468,44 @@ mod tests {
     #[test]
     fn secret_random_bytes_round_trip() {
         let mut e = CountingEntropy::new(0x10);
-        let a = generate(&GenerateRequest::secret_random_bytes(8), &mut e, None).unwrap();
+        let a = generate(&GenerateRequest::secret_random_bytes(16), &mut e, None).unwrap();
         assert_eq!(
             a.secret().unwrap().expose(),
-            &[0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17]
+            &[
+                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
+                0x1c, 0x1d, 0x1e, 0x1f
+            ]
         );
         assert_eq!(a.classification(), Classification::Secret);
-        assert_eq!(a.algorithm(), Algorithm::RandomBytes { len: 8 });
+        assert_eq!(a.algorithm(), Algorithm::RandomBytes { len: 16 });
         assert_eq!(a.format(), Format::Raw);
         assert_eq!(a.version(), CONTRACT_VERSION);
+        assert_eq!(a.receipt()["effective_entropy_bits"], 128);
         assert!(a.public().is_none());
         assert_eq!(e.draws, 2, "one draw for material, one for the id");
+    }
+
+    proptest! {
+        /// Oracle: a uniformly drawn raw byte string of length N has exactly 256^N
+        /// possible values, so log2(space) is 8*N bits.
+        #[test]
+        fn effective_entropy_matches_raw_byte_space(len in 16usize..=MAX_RANDOM_BYTES) {
+            let oracle_bits = (len as u32) * 8;
+            let request = GenerateRequest::secret_random_bytes(len);
+            let artifact = generate(&request, &mut CountingEntropy::new(0), None).unwrap();
+            prop_assert_eq!(artifact.receipt()["effective_entropy_bits"], oracle_bits);
+        }
+    }
+
+    #[test]
+    fn below_floor_refuses_before_drawing_entropy() {
+        let request = GenerateRequest::secret_random_bytes(15);
+        let mut entropy = CountingEntropy::new(0);
+        assert!(matches!(
+            generate(&request, &mut entropy, None),
+            Err(GenerateError::PolicyUnsatisfiable(_))
+        ));
+        assert_eq!(entropy.draws, 0, "below-floor request drew entropy");
     }
 
     fn encoded_random_bytes_request(len: usize, format: Format) -> GenerateRequest {
@@ -1716,14 +1743,20 @@ mod tests {
         let mut e = CountingEntropy::new(0x40);
         let req = GenerateRequest {
             classification: Classification::Public,
-            ..GenerateRequest::secret_random_bytes(4)
+            ..GenerateRequest::secret_random_bytes(16)
         };
         let a = generate(&req, &mut e, None).unwrap();
         assert!(
             a.secret().is_none(),
             "public material must not read as secret"
         );
-        assert_eq!(a.public().unwrap(), &[0x40, 0x41, 0x42, 0x43]);
+        assert_eq!(
+            a.public().unwrap(),
+            &[
+                0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b,
+                0x4c, 0x4d, 0x4e, 0x4f
+            ]
+        );
         assert_eq!(a.classification(), Classification::Public);
     }
 
@@ -1758,7 +1791,7 @@ mod tests {
     #[test]
     fn materialize_refuses_secret_without_reveal_policy() {
         let mut e = CountingEntropy::new(1);
-        let a = generate(&GenerateRequest::secret_random_bytes(4), &mut e, None).unwrap();
+        let a = generate(&GenerateRequest::secret_random_bytes(16), &mut e, None).unwrap();
         let mut sink = RecordingSink::default();
         assert!(matches!(
             materialize(&a, &mut sink, OutputPolicy::default()),
@@ -1783,7 +1816,7 @@ mod tests {
     #[test]
     fn relocate_keeps_identity_and_same_locator_does_not_alias() {
         let mut e = CountingEntropy::new(0);
-        let mut req = GenerateRequest::secret_random_bytes(8);
+        let mut req = GenerateRequest::secret_random_bytes(16);
         req.locator = Some("a".to_string());
         let mut first = generate(&req, &mut e, None).unwrap();
         let second = generate(&req, &mut e, None).unwrap();
