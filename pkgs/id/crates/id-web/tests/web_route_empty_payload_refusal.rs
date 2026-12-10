@@ -103,11 +103,13 @@ fn web_route_empty_payload_refused_before_handler() {
     let called_c = called.clone();
     let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, Vec::new());
 
-    assert!(admission
-        .admit_route(op("web-emp-1"), &env, &ctx("alice", TENANT_A), |_| {
-            called_c.store(true, Ordering::SeqCst);
-            Ok(())
-        })
-        .is_err());
+    assert!(
+        admission
+            .admit_route(op("web-emp-1"), &env, &ctx("alice", TENANT_A), |_| {
+                called_c.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .is_err()
+    );
     assert!(!called.load(Ordering::SeqCst));
 }

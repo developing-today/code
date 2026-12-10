@@ -10,11 +10,23 @@ use id_core::signed_envelope::EnvelopeId;
 #[test]
 fn version_error_classes_display_and_ref_order_key_are_stable() {
     let cases = [
-        (VersionError::WrongLogicalObject, "wrong_logical_object", "different logical objects"),
-        (VersionError::InvalidSuccessor("why"), "invalid_successor", "why"),
+        (
+            VersionError::WrongLogicalObject,
+            "wrong_logical_object",
+            "different logical objects",
+        ),
+        (
+            VersionError::InvalidSuccessor("why"),
+            "invalid_successor",
+            "why",
+        ),
         (VersionError::LineageCycle, "lineage_cycle", "cycle"),
         (VersionError::NotSucceeds("bad"), "malformed", "bad"),
-        (VersionError::NotEquivalent("nope"), "not_equivalent", "nope"),
+        (
+            VersionError::NotEquivalent("nope"),
+            "not_equivalent",
+            "nope",
+        ),
     ];
     for (err, expected_class, expected_substr) in cases {
         assert_eq!(err.class(), expected_class);
