@@ -673,6 +673,7 @@ mod tests {
                 "date": "2026-11-04",
                 "rolling_share": 4.0 / 11.0,
                 "miss_breakdown": {
+                    "total": 12,
                     "opencode": 4,
                     "direct": 7,
                     "excluded": 1,
