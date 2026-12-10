@@ -75,8 +75,14 @@ STUB
 cat >"$TMP/bin/pg_restore" <<'STUB'
 #!/usr/bin/env bash
 dsn=""
+clean=0
+if_exists=0
+exit_on_error=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --clean) clean=1; shift ;;
+    --if-exists) if_exists=1; shift ;;
+    --exit-on-error) exit_on_error=1; shift ;;
     -d) dsn="$2"; shift 2 ;;
     *) shift ;;
   esac
@@ -87,6 +93,9 @@ case "$dsn" in
   *) echo "stub pg_restore: unknown dsn" >&2; exit 1 ;;
 esac
 printf 'pg_restore:%s\n' "$role" >>"$CUTOVER_FIXTURE_DIR/log"
+if [ "$role" = source ]; then
+  printf 'clean=%s if-exists=%s exit-on-error=%s\n' "$clean" "$if_exists" "$exit_on_error" >"$CUTOVER_FIXTURE_DIR/restore-source-flags"
+fi
 STUB
 chmod +x "$TMP/bin/psql" "$TMP/bin/pg_dump" "$TMP/bin/pg_restore"
 
@@ -350,12 +359,18 @@ fi
 
 # 9. rollback replays target→source and passes on exact parity.
 set_counts '45 90500' '45 90500'
+rm -f "$TMP/fx/restore-source-flags"
 reset_log
 if out="$(run --mode rollback --dump-file "$TMP/k9.dump" --receipt "$TMP/r9.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-clean.txt" "${promoted_fence[@]}" "${common[@]}")"; then
   if [ "$(cat "$TMP/fx/log" | tr '\n' ' ')" = "pg_dump:target pg_restore:source psql psql " ]; then
     pass 'rollback dumps the target then replays into the source'
   else
     fail "rollback dumps the target then replays into the source (log: $(cat "$TMP/fx/log" | tr '\n' ' '))"
+  fi
+  if [ "$(cat "$TMP/fx/restore-source-flags")" = 'clean=1 if-exists=1 exit-on-error=1' ]; then
+    pass 'rollback replaces source objects from the target snapshot and stops on restore errors'
+  else
+    fail "rollback replaces source objects from the target snapshot (got: $(cat "$TMP/fx/restore-source-flags"))"
   fi
   case "$out" in
   *'ROLLBACK OK'*FENCED*) pass 'rollback passes when fenced and parity holds' ;;
