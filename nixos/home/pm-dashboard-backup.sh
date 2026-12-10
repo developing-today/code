@@ -388,7 +388,8 @@ conditional tree db-dumps
 conditional file projector/pmp_links.sql
 optional tree aggregator/snapshots
 optional file journals/pm-aggregator.log
-optional file journals/quota-gatherer.log"
+optional file journals/quota-gatherer.log
+optional file journals/meta-quota-export.log"
 
 # Derived state (#10293): files in the aggregator state directory that
 # are rebuilt from canonical sources on the next refresh, so they are
@@ -664,7 +665,7 @@ case "$LAST" in *[!0-9]* | "") LAST=0 ;; esac
 W=$((NOW_EPOCH - 86400))
 if [ "$LAST" -gt 0 ] && [ "$LAST" -lt "$W" ]; then W="$LAST"; fi
 SINCE_STR="$(date -d "@$W" '+%F %T')"
-for svc in pm-aggregator quota-gatherer; do
+for svc in pm-aggregator quota-gatherer meta-quota-export; do # meta-quota-export folded in from dashboard-backup (#21059)
   journalctl --user -u "$svc.service" --since "$SINCE_STR" --no-pager -o short-iso \
     >"$STAGE/journals/$svc.log" 2>/dev/null ||
     echo "(journal unavailable for $svc)" >"$STAGE/journals/$svc.log"
