@@ -2043,6 +2043,10 @@ mod tests {
 
     struct ConstantEntropy(u8);
 
+    struct PatternEntropy {
+        next_index: u8,
+    }
+
     struct FallbackEntropy {
         calls: usize,
         fallback_choice: u8,
@@ -2071,6 +2075,17 @@ mod tests {
     impl EntropySource for ConstantEntropy {
         fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
             buf.fill(self.0);
+            Ok(())
+        }
+    }
+
+    impl EntropySource for PatternEntropy {
+        fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
+            buf.fill(0);
+            if let Some(first) = buf.first_mut() {
+                *first = self.next_index;
+                self.next_index = self.next_index.wrapping_add(1);
+            }
             Ok(())
         }
     }
@@ -2895,7 +2910,7 @@ mod tests {
             let artifact = generate_grapheme_password_with_constraints(
                 &policy,
                 &constraints,
-                &mut CountingEntropy::new(length as u8),
+                &mut PatternEntropy { next_index: 1 },
             ).unwrap();
             let output = password_string(&artifact);
             let clusters: Vec<_> = output.graphemes(true).collect();
