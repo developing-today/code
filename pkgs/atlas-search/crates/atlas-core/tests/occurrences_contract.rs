@@ -1,6 +1,6 @@
 //! Contract tests for `atlas_core::occurrences`.
 
-use atlas_core::classification::Tier;
+use atlas_core::shards::Tier;
 use atlas_core::occurrences::ChunkOccurrence;
 
 #[test]
