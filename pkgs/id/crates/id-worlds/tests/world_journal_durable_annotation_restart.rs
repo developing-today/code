@@ -96,11 +96,8 @@ struct TagPrep(HookId);
 impl PrepareHook for TagPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "world" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Ok(PrepareDecision::Accept {
-            annotations: vec![Annotation::new("world", "ver", b"b9".to_vec()).unwrap()],
-            follow_ups: Vec::new(),
-        })
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Annotate(vec![Annotation::new("world", "ver", b"b9".to_vec()).unwrap()])
     }
 }
 
