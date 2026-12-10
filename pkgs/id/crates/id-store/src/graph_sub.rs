@@ -222,6 +222,8 @@ impl std::error::Error for GraphSubError {}
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
     use super::{CAUSAL_WATERMARK_VERSION, CausalWatermark, GraphSubError};
     use crate::canonical_cbor::{Value, encode_canonical};
     use proptest::prelude::*;
