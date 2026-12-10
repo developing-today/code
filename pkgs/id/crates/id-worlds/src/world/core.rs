@@ -17,6 +17,7 @@ use id_core::boundary::EnforcementPoint;
 use id_core::boundary_surfaces::FrameworkOutcome;
 use id_directory::directory::BoundaryGate;
 
+pub(crate) mod admission_locks;
 mod checkpoint_parts;
 mod governance_grants;
 mod operations;
@@ -202,6 +203,13 @@ pub struct WorldCore {
     pub(crate) capabilities: HashMap<u64, CapabilityRecord>,
     /// Explicit immutable governance assignments; absence grants nothing.
     pub(crate) governance_grants: BTreeMap<u64, governance_grants::GovernanceGrant>,
+    /// The world domain's admission locks, by verb (#21488). A verb with no
+    /// lock admits whoever the scope check admits.
+    pub(crate) admission_locks:
+        BTreeMap<id_caps::admission_lock::Verb, admission_locks::StoredLock>,
+    /// Tags the world has put on accounts (#21488), by account. Tags carry
+    /// no authority; locks read them.
+    pub(crate) tags: BTreeMap<String, BTreeSet<String>>,
     /// Chat rate limiting as a consumer of the shared #2244 P0-A abuse
     /// evaluator: one frame bucket per participant (keyed by a
     /// participant-derived endpoint id), with the historical chat caps
@@ -528,6 +536,8 @@ impl WorldCore {
             since_checkpoint: 0,
             capabilities: HashMap::new(),
             governance_grants: BTreeMap::new(),
+            admission_locks: BTreeMap::new(),
+            tags: BTreeMap::new(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
             chat_refusal_journaled: HashMap::new(),
@@ -1170,6 +1180,22 @@ impl WorldCore {
                     core.restore_expulsion(subject, Expulsion { by, at_ms })?;
                 }
                 JournalEntry::Admitted { subject, .. } => core.restore_admission(&subject)?,
+                JournalEntry::LockSet {
+                    domain,
+                    verb,
+                    lock,
+                    version,
+                    ..
+                } => core.restore_lock_set(&domain, verb, lock, version)?,
+                JournalEntry::LockCleared { domain, verb, .. } => {
+                    core.restore_lock_clear(&domain, verb)?;
+                }
+                JournalEntry::TagAdded { subject, tag, .. } => {
+                    core.restore_tag_add(subject, tag)?;
+                }
+                JournalEntry::TagRemoved { subject, tag, .. } => {
+                    core.restore_tag_remove(&subject, &tag)?;
+                }
                 JournalEntry::GovernanceGranted {
                     participant_id,
                     scopes,
@@ -2249,6 +2275,7 @@ impl WorldCore {
         }
         entries.extend(self.expulsion_entries());
         entries.extend(self.governance_grant_entries());
+        entries.extend(self.admission_entries());
         if self.cross_world_forced {
             entries.push(JournalEntry::CrossWorldWriteForced);
         } else if self.cross_world_write {

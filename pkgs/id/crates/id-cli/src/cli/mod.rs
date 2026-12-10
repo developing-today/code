@@ -161,10 +161,10 @@ pub use world::{
     WorldCapsArgs, WorldCommand, WorldCompileArgs, WorldCrossWorldWriteArgs, WorldDevArgs,
     WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs, WorldFileScopeArgs,
     WorldForceCrossWorldWriteArgs, WorldInstallArgs, WorldInviteArgs, WorldIsolationArgs,
-    WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLogsArgs, WorldLookupArgs,
+    WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLockArgs, WorldLogsArgs, WorldLookupArgs,
     WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs, WorldProfileArgs, WorldProgramArgs,
     WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs, WorldReplicaArgs, WorldRuntimeArgs,
-    WorldSshTunnelArgs, WorldStatsArgs, WorldVerifyArgs, WorldVia,
+    WorldSshTunnelArgs, WorldStatsArgs, WorldTagArgs, WorldVerifyArgs, WorldVia,
 };
 pub use writer_sets::WriterSetCommand;
 
