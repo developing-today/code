@@ -473,7 +473,7 @@ mod tests {
             body,
             "## File\n=> /apps/notes/action/save Save\n* Delete (disabled)\n"
         );
-        assert!(prompts.is_empty());
+        assert!(prompts.is_empty(), "{prompts:?}");
     }
 
     #[test]
@@ -526,7 +526,7 @@ mod tests {
         );
         let (body, prompts) = gemini(off);
         assert_eq!(body, "* [ ] Dark (disabled)\n");
-        assert!(prompts.is_empty());
+        assert!(prompts.is_empty(), "{prompts:?}");
     }
 
     #[test]
