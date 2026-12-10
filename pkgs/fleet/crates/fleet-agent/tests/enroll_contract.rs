@@ -1,12 +1,16 @@
 //! Contract tests for `fleet_agent::enroll`.
 
-use fleet_agent::enroll::{rungs, Leg, ModelStamp};
+use fleet_agent::enroll::{Leg, ModelStamp, rungs};
 
 fn leg(name: &'static str, ok: bool, route: Option<&'static str>) -> Leg {
     Leg {
         name,
         ok,
-        detail: if ok { "ok".to_string() } else { "down".to_string() },
+        detail: if ok {
+            "ok".to_string()
+        } else {
+            "down".to_string()
+        },
         needs: "test prerequisite",
         route,
     }

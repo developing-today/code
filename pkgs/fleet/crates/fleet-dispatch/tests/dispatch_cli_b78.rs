@@ -23,14 +23,30 @@ fn help_flags_return_zero_and_contradictory_flags_return_usage() {
     assert_eq!(
         fleet_dispatch::run(
             &cfg,
-            &args(&["launch", "--repo", "org/repo", "--prompt", "hi", "--issue", "--no-issue"])
+            &args(&[
+                "launch",
+                "--repo",
+                "org/repo",
+                "--prompt",
+                "hi",
+                "--issue",
+                "--no-issue"
+            ])
         ),
         2
     );
     assert_eq!(
         fleet_dispatch::run(
             &cfg,
-            &args(&["launch", "--repo", "org/repo", "--prompt", "hi", "--wait", "--no-wait"])
+            &args(&[
+                "launch",
+                "--repo",
+                "org/repo",
+                "--prompt",
+                "hi",
+                "--wait",
+                "--no-wait"
+            ])
         ),
         2
     );
