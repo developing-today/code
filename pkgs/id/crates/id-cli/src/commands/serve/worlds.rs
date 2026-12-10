@@ -40,9 +40,10 @@ pub(super) fn http_request_settings(
             let bytes = std::fs::read(path).with_context(|| {
                 format!("reading http.request bindings from {}", path.display())
             })?;
-            let bindings = serde_json::from_slice(&bytes).with_context(|| {
-                format!("parsing http.request bindings from {}", path.display())
-            })?;
+            let bindings: Vec<HostHeaderBinding> =
+                serde_json::from_slice(&bytes).with_context(|| {
+                    format!("parsing http.request bindings from {}", path.display())
+                })?;
             validate_host_header_bindings(&bindings)
                 .context("validating http.request host-header bindings")?
         }
@@ -801,53 +802,6 @@ mod http_request_settings_tests {
 
         let refused = http_request_settings(
             &["other.example.test:443".to_owned()],
-            Some(&bindings_path),
-            Some(secret_dir),
-        );
-        assert!(refused.is_err(), "binding outside the allowlist must fail");
-    }
-}
-
-#[cfg(all(test, feature = "world-state", unix))]
-mod http_request_settings_tests {
-    use super::*;
-
-    #[test]
-    fn operator_bindings_are_normalized_and_must_match_the_shared_allowlist() {
-        use std::os::unix::fs::PermissionsExt;
-
-        // Oracle: id-caps' host-entry normalizer and binding validator define
-        // the exact configuration accepted by the runtime.
-        let root = tempfile::tempdir().unwrap();
-        let bindings_path = root.path().join("bindings.json");
-        let secret_dir = root.path().join("secrets");
-        std::fs::create_dir(&secret_dir).unwrap();
-        std::fs::set_permissions(&secret_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let bindings = serde_json::json!([{
-            "entry": "API.Example.test:443",
-            "header": "Authorization",
-            "secret": "api-token"
-        }]);
-        std::fs::write(&bindings_path, serde_json::to_vec(&bindings).unwrap()).unwrap();
-
-        let settings = http_request_settings(
-            &["api.example.test:443".to_owned()],
-            Some(&bindings_path),
-            Some(secret_dir.clone()),
-        )
-        .unwrap();
-        assert_eq!(
-            settings.hosts,
-            std::collections::BTreeSet::from(["api.example.test:443".to_owned()])
-        );
-        assert_eq!(settings.bindings.len(), 1);
-        assert_eq!(settings.bindings[0].entry, "api.example.test:443");
-        assert_eq!(settings.bindings[0].header, "authorization");
-        assert_eq!(settings.bindings[0].secret, "api-token");
-        assert_eq!(settings.secret_dir.as_deref(), Some(secret_dir.as_path()));
-
-        let refused = http_request_settings(
-            &["different.example.test:443".to_owned()],
             Some(&bindings_path),
             Some(secret_dir),
         );
