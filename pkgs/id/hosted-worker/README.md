@@ -175,6 +175,13 @@ content, no keys and no token values (design §2.3, "never central");
 `test/tenancy-schema.test.ts` fails if a content/key/token column
 ever appears. See `tenancy/README.md`.
 
+After the login service has verified provider identity and the
+client-held ID-key proof, it can create the first account and binding
+with `POST /v1/internal/tenancy/initial-binding`. The request uses the
+central registry's account and binding fields; configure
+`TENANCY_REGISTRY_WRITE_TOKEN` only for that trusted service. The route
+is disabled when the token is absent and writes through `TenancyRegistry`.
+
 The binding service can publish a completed rebind with
 `POST /v1/internal/bindings/rebind`, using the snake_case
 `RebindRecord` produced by `pkgs/id/src/hosted_binding.rs`. The Worker

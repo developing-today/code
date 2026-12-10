@@ -76,8 +76,8 @@ function post(body: unknown, token = TOKEN) {
 
 function rows(db: DatabaseSync) {
   return {
-    accounts: db.prepare("SELECT account_id, sub, state, tier FROM account").all(),
-    bindings: db.prepare("SELECT binding_id, account_id, iroh_id, status FROM binding").all(),
+    accounts: db.prepare("SELECT account_id, sub, state, tier FROM account").all().map((row) => ({ ...row })),
+    bindings: db.prepare("SELECT binding_id, account_id, iroh_id, status FROM binding").all().map((row) => ({ ...row })),
   };
 }
 
