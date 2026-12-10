@@ -579,6 +579,52 @@ fn admission_enforces_window_revocation_and_replay_at_receipt() {
     );
 }
 
+proptest::proptest! {
+    #[test]
+    fn rejecting_any_forward_journal_gap_preserves_the_expected_head(received: u64 in 2..u64::MAX) {
+        let mut admission = Admission::new();
+        let now = 1_500_000;
+        let never = |_: &[u8; 32]| false;
+
+        let mut genesis_fields = fields(0, 0xF0, b"genesis");
+        genesis_fields.body_kind = BodyKindV1::JournalAppend;
+        genesis_fields.journal_link = Some(JournalLinkV1 {
+            start_id: [0xF1; 32],
+            prev_hash: [0; 32],
+            seq: 0,
+        });
+        let genesis = genesis_fields.sign(&key(3)).unwrap();
+        assert_eq!(admission.admit(&genesis, now, never), Ok(Admitted::Fresh));
+
+        let mut gap_fields = fields(0, 0xF2, b"gap");
+        gap_fields.body_kind = BodyKindV1::JournalAppend;
+        gap_fields.journal_link = Some(JournalLinkV1 {
+            start_id: [0xF1; 32],
+            prev_hash: genesis.content_hash().unwrap(),
+            seq: received,
+        });
+        assert_eq!(
+            admission.admit(&gap_fields.sign(&key(3)).unwrap(), now, never),
+            Err(AdmissionError::JournalGap {
+                expected: 1,
+                received,
+            })
+        );
+
+        let mut next_fields = fields(0, 0xF3, b"next");
+        next_fields.body_kind = BodyKindV1::JournalAppend;
+        next_fields.journal_link = Some(JournalLinkV1 {
+            start_id: [0xF1; 32],
+            prev_hash: genesis.content_hash().unwrap(),
+            seq: 1,
+        });
+        assert_eq!(
+            admission.admit(&next_fields.sign(&key(3)).unwrap(), now, never),
+            Ok(Admitted::Fresh)
+        );
+    }
+}
+
 const CARRIERS: [&str; 7] = ["quic", "wss", "rest", "email", "mqtt", "tor", "idbundle"];
 
 #[test]
