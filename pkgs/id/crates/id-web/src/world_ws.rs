@@ -3431,6 +3431,37 @@ mod tests {
         assert_eq!(next_frame(&mut client).await.unwrap()["type"], "snapshot");
     }
 
+    /// Oracle: the adapter accepts exactly the direct-message frames whose
+    /// flags are zero; every other assigned or unknown kind and every flag
+    /// bit is rejected before the session sees an application payload.
+    proptest::proptest! {
+        #[test]
+        fn postcard_inbound_accepts_only_unflagged_direct_frames(
+            kind in 0_u16..=7,
+            flags in 0_u8..=u8::MAX,
+        ) {
+            let frame = FrameV1 {
+                major: SCHEMA_MAJOR,
+                minor: 0,
+                kind,
+                flags,
+                sender: [3; 32],
+                recipient: None,
+                stream_id: 0,
+                sequence: 0,
+                timestamp_ms: 0,
+                extensions: Vec::new(),
+                payload: b"{}".to_vec(),
+            };
+            let bytes = frame.encode().expect("small test frame encodes");
+            let inbound = postcard_payload_to_inbound(&bytes);
+            proptest::prop_assert_eq!(
+                matches!(inbound, Inbound::Text(_)),
+                kind == FrameKind::Direct.wire() && flags == 0,
+            );
+        }
+    }
+
     #[tokio::test]
     async fn websocket_rejects_bad_first_frames_and_unknown_capabilities() {
         let world = lobby();
