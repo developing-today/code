@@ -1421,6 +1421,7 @@ mod tests {
     use axum::{body::Body, http::Request};
     use ed25519_dalek::SigningKey;
     use id_caps::cap_baseline::{BaselineHistoryKind, BaselineStore, CapBaseline};
+    use id_sync::wire_frame::{FrameKind, FrameV1, SCHEMA_MAJOR};
     use id_worlds::world::{
         JoinCapability, Participant, WorldCore, WorldHandle, WorldLimits, WorldProgram,
     };
@@ -3119,6 +3120,59 @@ mod tests {
         let replay = next_frame(&mut late).await.unwrap();
         assert_eq!(replay["type"], "event");
         assert!(replay.to_string().contains("hello"));
+    }
+
+    /// Oracle: the registered postcard WebSocket subprotocol negotiates its
+    /// token and passes one canonical #5808 direct frame into the existing
+    /// world session, which must return the same JSON snapshot as `id.v1`.
+    #[tokio::test]
+    async fn postcard_subprotocol_accepts_canonical_direct_frame() {
+        let world = lobby();
+        let (_, capability) = world
+            .issue(
+                "postcard-guest".to_owned(),
+                id_worlds::world::WorldScopes::GUEST,
+            )
+            .await
+            .unwrap();
+        let addr = serve(app(Some(world), None)).await;
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            axum::http::HeaderValue::from_static("id.postcard.v1"),
+        );
+        let (mut client, response) = tokio_tungstenite::connect_async(request).await.unwrap();
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::SEC_WEBSOCKET_PROTOCOL)
+                .unwrap(),
+            "id.postcard.v1"
+        );
+
+        let payload = join(&capability, None).to_string().into_bytes();
+        let bytes = FrameV1 {
+            major: SCHEMA_MAJOR,
+            minor: 0,
+            kind: FrameKind::Direct.wire(),
+            flags: 0,
+            sender: [7; 32],
+            recipient: None,
+            stream_id: 0,
+            sequence: 0,
+            timestamp_ms: 0,
+            extensions: Vec::new(),
+            payload,
+        }
+        .encode()
+        .unwrap();
+        client
+            .send(ClientMessage::Binary(bytes.into()))
+            .await
+            .unwrap();
+        assert_eq!(next_frame(&mut client).await.unwrap()["type"], "snapshot");
     }
 
     #[tokio::test]
