@@ -23,6 +23,7 @@ class AutoFormatWorkflowTest(unittest.TestCase):
         formatter_edits=None,
         formatter_script=None,
         race_files=None,
+        deleted_files=None,
     ):
         # Run the workflow's real run block against a repo whose history
         # contains exactly the given files. `gh` and `nix` are stubbed so
@@ -83,6 +84,27 @@ class AutoFormatWorkflowTest(unittest.TestCase):
             if base_files:
                 base_head = commit_files(base_files, "base")
             head = commit_files(files, "initial")
+            if deleted_files:
+                for name in deleted_files:
+                    (repo / name).unlink()
+                git("add", "-A")
+                git(
+                    "commit",
+                    "-qm",
+                    "delete final path",
+                    env={
+                        **os.environ,
+                        "GIT_AUTHOR_DATE": TEST_COMMIT_DATE,
+                        "GIT_COMMITTER_DATE": TEST_COMMIT_DATE,
+                    },
+                )
+                head = subprocess.run(
+                    ["git", "rev-parse", "HEAD"],
+                    cwd=repo,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
 
             # A bare origin so the write pass can really push, and the
             # test can inspect the pushed commit afterwards.
@@ -226,10 +248,11 @@ class AutoFormatWorkflowTest(unittest.TestCase):
 
     def test_deleted_final_path_does_not_abort_scheduled_filter(self):
         result, nix_args, _, _, _, _ = self._run_scheduled_pass(
-            {"a-existing": "keep\n", "z-deleted": "delete\n"}
+            {"a-existing": "keep\n", "z-deleted": "delete\n"},
+            deleted_files=["z-deleted"],
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("a-existing", result.stdout)
+        self.assertEqual(nix_args, ["run", ".#format", "--", "a-existing"])
 
     def test_workflow_files_are_formatted_like_everything_else(self):
         # Under the REPO_AUTOMATION_TOKEN PAT arrangement the bot can
