@@ -695,6 +695,10 @@ impl<'a> FileOps<'a> {
             .map_err(anyhow::Error::from)?;
 
         let ns = &self.tags.global;
+        // #21713 contract: propagate. A tag-copy, identity-refresh,
+        // or archive.replace failure is an error the caller sees,
+        // never a warn-only clean `Ok` with partial tags.
+        injected_tag_copy_failure()?;
         self.tags
             .copy_all_tags_except(
                 ns,
@@ -702,8 +706,12 @@ impl<'a> FileOps<'a> {
                 to.as_bytes(),
                 &[b"archive.rename", b"archive.replace", b"archive.owner"],
             )
-            .await?;
-        self.tags.refresh_identity_tags(ns, to.as_bytes()).await?;
+            .await
+            .with_context(|| format!("failed to copy tags {from} -> {to}"))?;
+        self.tags
+            .refresh_identity_tags(ns, to.as_bytes())
+            .await
+            .with_context(|| format!("failed to refresh identity tags for {to}"))?;
         self.stamp(&to, true).await;
         if let Some(archive_name) = &archived_replaced {
             self.tags
@@ -714,7 +722,8 @@ impl<'a> FileOps<'a> {
                     Some(archive_name.as_bytes()),
                     b"",
                 )
-                .await?;
+                .await
+                .with_context(|| format!("failed to set archive.replace tag on {to}"))?;
         }
 
         Ok(CopyOutcome {
@@ -867,6 +876,7 @@ enum OwnerRead {
 #[cfg(test)]
 thread_local! {
     static FAIL_OWNER_READS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FAIL_TAG_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -879,6 +889,19 @@ fn injected_owner_read_failure() -> Result<()> {
 
 #[cfg(not(test))]
 fn injected_owner_read_failure() -> Result<()> {
+    Ok(())
+}
+
+#[cfg(test)]
+fn injected_tag_copy_failure() -> Result<()> {
+    if FAIL_TAG_COPY.with(std::cell::Cell::get) {
+        anyhow::bail!("injected tag-copy failure");
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn injected_tag_copy_failure() -> Result<()> {
     Ok(())
 }
 
@@ -1070,6 +1093,21 @@ mod archive_owner_read_tests {
         FAIL_OWNER_READS.with(|fail| fail.set(false));
         result.unwrap();
         assert_eq!(owner_values(&env.tags, ARCHIVE).await, [] as [Vec<u8>; 0]);
+    }
+
+    #[tokio::test]
+    async fn copy_propagates_tag_copy_failure() {
+        // Oracle (#21713): a failing tag store surfaces as Err,
+        // never a clean Ok with partial tags.
+        let env = env_with_archive_reference().await;
+        FAIL_TAG_COPY.with(|fail| fail.set(true));
+        let result = FileOps::new(&env.store, &env.tags).copy("a", "c").await;
+        FAIL_TAG_COPY.with(|fail| fail.set(false));
+        let err = result.expect_err("tag-copy failure must propagate");
+        assert!(
+            format!("{err:#}").contains("injected tag-copy failure"),
+            "{err:#}"
+        );
     }
 
     #[tokio::test]
