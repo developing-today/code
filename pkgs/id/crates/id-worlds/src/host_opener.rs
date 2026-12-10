@@ -84,7 +84,17 @@ impl<O: WorldOpener> WorldOpener for HostedOpener<O> {
             let admission = self
                 .host
                 .admit_open(name, create, self.storage.partition())?;
-            let opened = self.storage.open(name, create).await;
+            let opened = match self.storage.open(name, create).await {
+                Ok(Some(service)) => match self.member_read_replica.as_ref() {
+                    Some(replicas) => match replicas.open(name, false).await {
+                        Ok(Some(replica)) => service.with_member_read_replica(replica).map(Some),
+                        Ok(None) => Ok(Some(service)),
+                        Err(error) => Err(error),
+                    },
+                    None => Ok(Some(service)),
+                },
+                other => other,
+            };
             if !matches!(opened, Ok(Some(_)))
                 && let Err(undo) = self.host.undo_wake(name, admission)
             {
