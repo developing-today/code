@@ -69,7 +69,7 @@ word_bank = [
     "HAM", "HAND", "HAWK", "HEAD", "HEART", "HELICOPTER", "HIMALAYAS", "HOLE", "HOLLYWOOD", "HONEY",
     "HOOD", "HOOK", "HORN", "HORSE", "HOSPITAL", "HOTEL", "ICE", "ICE CREAM", "INDIA", "IRON",
     "IVORY", "JACK", "JAM", "JET", "JUPITER", "KANGAROO", "KETCHUP", "KEY", "KID", "KING",
-    "KIWI", "KNIGHT", "LAB", "LAP", "LASER", "LITTER", "LIMOUSINE", "LINE", "LION", "LITTER",
+    "KIWI", "KNIGHT", "LAB", "LAP", "LASER", "LITTER", "LIMOUSINE", "LINE", "LION",
     "LOCK", "LOG", "LONDON", "LUCK", "MAIL", "MAMMOTH", "MAPLE", "MARBLE", "MARCH", "MASS",
     "MATCH", "MERCURY", "MEXICO", "MICROSCOPE", "MILLIONAIRE", "MINE", "MINT", "MISSILE", "MODEL", "MOLE",
     "MOON", "MOSCOW", "MOUNT", "MOUSE", "MOUTH", "MUG", "NAIL", "NEEDLE", "NET", "NEW YORK",
@@ -168,7 +168,7 @@ guess = |m, cell| {
     else if cell < 1 or cell > 25 { err(m, "invalid_cell") }
     else {
         i = cell - 1
-        if has(m.opened, i) { err(m, "already_revealed") }
+        if contains_u64(m.opened, i) { err(m, "already_revealed") }
         else {
             role = List.get(m.key, i) ?? 2
             opened = List.append(m.opened, i)
@@ -208,8 +208,8 @@ projection : Model -> List(Str)
 projection = |m| List.map(seq(25), |i| {
     word = List.get(m.words, i) ?? "WORD"
     role = List.get(m.key, i) ?? 2
-    shown = has(m.opened, i)
-    show_key = is_spymaster(m.viewer, m.team) or m.revealed
+    shown = contains_u64(m.opened, i)
+    show_key = is_spymaster_viewer(m.viewer) or m.revealed
     label = if show_key { role_name(role) } else if shown { role_name(role) } else { "hidden" }
     "${U64.to_str(i + 1)} ${word} ${label}"
 })
@@ -227,7 +227,7 @@ records = |m| json(RocJson.Object([
     { key: "team", value: RocJson.String(m.team) },
     { key: "commitment", value: RocJson.String(m.commitment) },
     { key: "opened", value: RocJson.Array(List.map(m.opened, |i| RocJson.Number(U64.to_str(i + 1)))) },
-    { key: "journal", value: RocJson.Array(List.map(m.journal, RocJson.String)) },
+    { key: "journal", value: RocJson.Array(List.map(m.journal, |s| RocJson.String(s))) },
     { key: "winner", value: RocJson.String(m.winner) },
     { key: "steps", value: RocJson.Number(U64.to_str(m.steps)) },
 ]))
@@ -236,7 +236,7 @@ snapshot : Model -> Str
 snapshot = |m| json(RocJson.Object([
     { key: "version", value: RocJson.String("CODENAMES1") },
     { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
-    { key: "history", value: RocJson.Array(List.map(m.history, RocJson.String)) },
+    { key: "history", value: RocJson.Array(List.map(m.history, |s| RocJson.String(s))) },
 ]))
 
 restore : Str -> Model
@@ -251,13 +251,16 @@ role_name : U64 -> Str
 role_name = |r| if r == 0 { "red" } else if r == 1 { "blue" } else if r == 3 { "assassin" } else { "neutral" }
 
 is_viewer : Str -> Bool
-is_viewer = |s| has_str(["red-agent", "red-spymaster", "blue-agent", "blue-spymaster", "spectator"], s)
+is_viewer = |s| contains_str(["red-agent", "red-spymaster", "blue-agent", "blue-spymaster", "spectator"], s)
 
 is_spymaster : Str, Str -> Bool
-is_spymaster = |viewer, team| viewer == "spectator" or viewer == "${team}-spymaster"
+is_spymaster = |viewer, team| viewer == "${team}-spymaster"
+
+is_spymaster_viewer : Str -> Bool
+is_spymaster_viewer = |viewer| viewer == "red-spymaster" or viewer == "blue-spymaster"
 
 is_agent : Str, Str -> Bool
-is_agent = |viewer, team| viewer == "${team}-agent" or viewer == "spectator"
+is_agent = |viewer, team| viewer == "${team}-agent"
 
 other : Str -> Str
 other = |team| if team == "red" { "blue" } else { "red" }
@@ -279,11 +282,11 @@ shuffle = |input, seed| {
     }).out
 }
 
-has : List(U64), U64 -> Bool
-has = |xs, x| List.any(xs, |y| y == x)
+contains_u64 : List(U64), U64 -> Bool
+contains_u64 = |xs, x| List.any(xs, |y| y == x)
 
-has_str : List(Str), Str -> Bool
-has_str = |xs, x| List.any(xs, |y| y == x)
+contains_str : List(Str), Str -> Bool
+contains_str = |xs, x| List.any(xs, |y| y == x)
 
 seq : U64 -> List(U64)
 seq = |n| seq_into([], n)
@@ -294,6 +297,14 @@ seq_into = |acc, n| {
     if i >= n { acc } else { seq_into(List.append(acc, i), n) }
 }
 
+xorshift : U64 -> U64
+xorshift = |s| {
+    x = if s == 0 { 88172645463325252 } else { s }
+    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
+    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
+    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
+}
+
 add : List(Str), Str -> List(Str)
 add = |xs, x| List.append(xs, x)
 
@@ -302,7 +313,8 @@ arg = |xs, i| List.get(xs, i) ?? ""
 
 parse_num : Str -> U64
 parse_num = |s| {
-    List.fold(Str.to_utf8(s), { valid: Bool.True, value: 0 }, |a, b| if b >= 48 and b <= 57 { { valid: a.valid, value: a.value * 10 + (b - 48).to_u64() } } else { { valid: Bool.False, value: 0 } }).value
+    parsed = List.fold(Str.to_utf8(s), { valid: Bool.True, value: 0 }, |a, b| if b >= 48 and b <= 57 and a.valid { { valid: Bool.True, value: a.value * 10 + (b - 48).to_u64() } } else { { valid: Bool.False, value: 0 } })
+    if parsed.valid { parsed.value } else { 0 }
 }
 
 short : Str -> Str
@@ -341,6 +353,14 @@ expect {
 expect {
     spectator = { ..init(12), viewer: "spectator" }
     !Str.contains(view(spectator), "assassin")
+}
+expect {
+    spectator = { ..init(12), viewer: "spectator", phase: "guess" }
+    update(spectator, 1, "guess 1").last_msg == "ERROR: operative_only"
+}
+expect {
+    red_master = { ..init(12), viewer: "red-spymaster", team: "blue", phase: "guess" }
+    Str.contains(view(red_master), "assassin")
 }
 expect {
     m = init(12)
