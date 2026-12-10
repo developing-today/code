@@ -6,8 +6,8 @@
     "test": "node --test test/index.test.mjs test/release-version.test.mjs test/version.test.mjs"
   },
   "devDependencies": {
-    "cf": "1.0.0-rc.7",
-    "wrangler": "4.171.0"
+    "cf": "1.0.0-rc.8",
+    "wrangler": "4.171.1"
   },
   "allowScripts": {
     "esbuild@0.28.2": true,
