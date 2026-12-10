@@ -57,6 +57,19 @@ route; no backup archive contains plaintext secrets. A new computer first
 bootstraps its roots of trust (BWS token, Google Drive OAuth) per
 [`BOOTSTRAP-CREDENTIALS.md`](BOOTSTRAP-CREDENTIALS.md).
 
+## Rollback after a target promotion
+
+Before restoring a target snapshot into the source, keep both writer sets
+fenced. `pm-stack/scripts/kaneo-cutover.sh --mode rollback` checks the local
+source writer with `fence-check.sh` and requires an executable
+`--rollback-target-fence-check PATH` for the promoted target. That checker
+must accept `--target-host HOST`, exit 0 with a `FENCED:` result only when the
+target writer is disabled, and fail closed otherwise. The driver checks both
+writer sets before the snapshot and again after export, immediately before
+source replay. If either second check fails, it records a refusal and does not
+restore into the source; leave both writers stopped while resolving the
+fence.
+
 ## Drill / restore steps
 
 Times are UTC. One operator drives; a second person (or a later operator)

@@ -5,6 +5,9 @@
 # doc/pm-stack/COLD-RESTORE-RUNBOOK.md step 1 — promotion may happen only
 # when the old writer is fenced (proven by fence-check.sh) AND the final
 # delta has landed (target table count and exact rows equal the source's).
+# Rollback oracle: both the local source and promoted target writers must
+# remain fenced through snapshot export; a failed post-export fence check
+# must prevent pg_restore into the source.
 # A refused promotion must not touch the stores at all.
 #
 # Every external binary is stubbed (pg_dump, pg_restore, psql on
