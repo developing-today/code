@@ -92,6 +92,7 @@ ed25519-dalek = { version = "3", optional = true }
 # file as transitive dependencies.
 zeroize = { version = "1", optional = true }
 getrandom = { version = "0.4", optional = true }
+unicode-segmentation = { version = "1.13", optional = true }
 # The relay-aware ID proxy and Fleet's native identity adapter use iroh
 # 1.6.0. Keep the exact version here: SecretKey serialization/signatures are
 # the interoperability contract for both surfaces.
@@ -283,7 +284,7 @@ id = [
 # verb or registry capability yet, so it is in full alone and never in
 # serve or connect. zeroize and getrandom are the same pins the id
 # domain already links.
-generate = ["dep:zeroize", "dep:getrandom"]
+generate = ["dep:zeroize", "dep:getrandom", "dep:unicode-segmentation"]
 # The pass-1 tool adapters (design #10390 slice S1): `fleet opencode`,
 # `openchamber`, `mcpx` and the `endpoint`/`raw` verbs of `fleet id`.
 # A working-seat client surface, so full only.
