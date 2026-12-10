@@ -390,7 +390,7 @@ team_result = |bids, won, team, bags_before| {
     made = List.fold(bidders, 0, |acc, s| acc + at(won, s))
     nil_tricks = List.fold(nils, 0, |acc, s| acc + at(won, s))
     over = if contract > 0 and made >= contract { made - contract } else { 0 }
-    contract_points = (10 * contract).to_i64_wrap()
+    contract_points = contract.to_i64_wrap() * 10
     base = if contract == 0 { contract_points } else if made >= contract { contract_points + over.to_i64_wrap() } else { 0 - contract_points }
     nil_points = List.fold(nils, base, |acc, s| if at(won, s) == 0 { acc + 100 } else { acc - 100 })
     bags = bags_before + over + nil_tricks
