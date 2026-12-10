@@ -2876,6 +2876,66 @@ mod tests {
         assert!(!secret_path.exists(), "denied output created a secret file");
     }
 
+    /// Oracle: stdout contains exactly the selected material bytes; receipts
+    /// and diagnostics stay out of the material stream, and secrets require
+    /// an explicit reveal policy before any bytes are written.
+    #[test]
+    fn stdout_sink() {
+        let mut public_entropy = CountingEntropy::new(0x20);
+        let public = generate(
+            &GenerateRequest {
+                classification: Classification::Public,
+                ..GenerateRequest::secret_random_bytes(16)
+            },
+            &mut public_entropy,
+            None,
+        )
+        .unwrap();
+        let receipt = public.receipt().to_string();
+        let mut stdout = Vec::new();
+        materialize(
+            &public,
+            &mut StdoutSink::new(&mut stdout),
+            OutputPolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(stdout, public.public().unwrap());
+        assert!(!String::from_utf8_lossy(&stdout).contains(&receipt));
+
+        let mut secret_entropy = CountingEntropy::new(0x80);
+        let secret = generate(
+            &GenerateRequest::secret_random_bytes(16),
+            &mut secret_entropy,
+            None,
+        )
+        .unwrap();
+        let mut denied_stdout = Vec::new();
+        assert!(matches!(
+            materialize(
+                &secret,
+                &mut StdoutSink::new(&mut denied_stdout),
+                OutputPolicy::default(),
+            ),
+            Err(GenerateError::SinkDenied(_))
+        ));
+        assert!(denied_stdout.is_empty());
+
+        let secret_material = secret.secret().unwrap().expose();
+        let secret_receipt = secret.receipt().to_string();
+        let mut revealed_stdout = Vec::new();
+        materialize(
+            &secret,
+            &mut StdoutSink::new(&mut revealed_stdout),
+            OutputPolicy {
+                reveal_secret: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(revealed_stdout, secret_material);
+        assert!(!String::from_utf8_lossy(&revealed_stdout).contains(&secret_receipt));
+        assert_no_material(&secret_receipt, secret_material);
+    }
+
     #[test]
     fn relocate_keeps_identity_and_same_locator_does_not_alias() {
         let mut e = CountingEntropy::new(0);
