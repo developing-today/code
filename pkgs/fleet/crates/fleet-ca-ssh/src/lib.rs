@@ -12,12 +12,42 @@ use zeroize::Zeroizing;
 pub enum Error {
     /// The underlying SSH key parser or serializer rejected the input.
     Key(ssh_key::Error),
+    /// The target contains bytes that cannot be treated as an authorized-keys file.
+    InvalidAuthorizedKeys,
 }
 
 impl From<ssh_key::Error> for Error {
     fn from(error: ssh_key::Error) -> Self {
         Self::Key(error)
     }
+}
+
+/// A target for a guarded authorized-keys update. This crate supplies no real
+/// filesystem or network implementation; callers in this slice use synthetic
+/// targets so writes and backups can be checked without touching a host.
+pub trait AuthorizedKeysTarget {
+    /// Current authorized-keys bytes.
+    fn contents(&self) -> &[u8];
+
+    /// Save an exact pre-change copy before the new contents are written.
+    fn backup(&mut self, previous: &[u8]);
+
+    /// Replace the current contents with a precomputed merge.
+    fn write(&mut self, merged: Vec<u8>);
+}
+
+/// Validate and add one OpenSSH public-key line while preserving existing
+/// entries. Validation must finish before the target is backed up or written.
+pub fn merge_authorized_key<T: AuthorizedKeysTarget>(
+    target: &mut T,
+    entry: &str,
+) -> Result<(), Error> {
+    // TODO: validate and plan the complete merge before touching the target.
+    let mut merged = target.contents().to_vec();
+    merged.extend_from_slice(entry.as_bytes());
+    merged.push(b'\n');
+    target.write(merged);
+    Ok(())
 }
 
 /// An in-memory SSH keypair. It is intentionally neither `Clone` nor
@@ -57,8 +87,40 @@ impl SshKeyPair {
 
 #[cfg(test)]
 mod tests {
-    use super::SshKeyPair;
+    use super::{AuthorizedKeysTarget, SshKeyPair, merge_authorized_key};
     use ssh_key::{PrivateKey, PublicKey};
+
+    #[derive(Default)]
+    struct SyntheticTarget {
+        contents: Vec<u8>,
+        backups: Vec<Vec<u8>>,
+        writes: usize,
+        events: Vec<&'static str>,
+    }
+
+    impl AuthorizedKeysTarget for SyntheticTarget {
+        fn contents(&self) -> &[u8] {
+            &self.contents
+        }
+
+        fn backup(&mut self, previous: &[u8]) {
+            self.events.push("backup");
+            self.backups.push(previous.to_vec());
+        }
+
+        fn write(&mut self, merged: Vec<u8>) {
+            self.events.push("write");
+            self.writes += 1;
+            self.contents = merged;
+        }
+    }
+
+    fn generated_public_key() -> String {
+        SshKeyPair::generate_ed25519()
+            .expect("generate synthetic Ed25519 key")
+            .public_authorized_key()
+            .expect("format authorized-keys line")
+    }
 
     #[test]
     fn generated_ed25519_key_round_trips_private_and_public_formats() {
@@ -91,5 +153,41 @@ mod tests {
                 .public_authorized_key()
                 .expect("imported public key")
         );
+    }
+
+    #[test]
+    fn malformed_entry_is_rejected_before_backup_or_write() {
+        // Oracle: the synthetic target's event log must stay empty on invalid input.
+        let mut target = SyntheticTarget {
+            contents: b"existing-key comment\n".to_vec(),
+            ..SyntheticTarget::default()
+        };
+
+        assert!(merge_authorized_key(&mut target, "not an SSH key").is_err());
+        assert!(target.events.is_empty());
+        assert_eq!(target.writes, 0);
+        assert!(target.backups.is_empty());
+        assert_eq!(target.contents, b"existing-key comment\n");
+    }
+
+    #[test]
+    fn successful_merge_backs_up_first_and_preserves_unrelated_entries() {
+        // Oracle: the synthetic target records backup bytes and mutation order.
+        let before = b"# managed elsewhere\nssh-ed25519 AAAA-unrelated existing comment\n";
+        let mut target = SyntheticTarget {
+            contents: before.to_vec(),
+            ..SyntheticTarget::default()
+        };
+        let added = generated_public_key();
+
+        merge_authorized_key(&mut target, &added).expect("merge public key");
+
+        assert_eq!(target.backups, [before.to_vec()]);
+        assert_eq!(target.events, ["backup", "write"]);
+        assert_eq!(target.writes, 1);
+        assert!(target.contents.starts_with(before));
+        assert!(String::from_utf8(target.contents)
+            .expect("authorized-keys text")
+            .contains(&added));
     }
 }
