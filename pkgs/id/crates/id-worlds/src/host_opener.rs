@@ -195,6 +195,7 @@ mod tests {
     use super::*;
     use crate::{
         directory::Directory,
+        world::WorldJournal,
         world::{CapabilityBounds, EmptyWorldProgram, WorldCore, WorldHandle, WorldLimits},
         world_session::WorldService,
         world_store::FileJournal,
