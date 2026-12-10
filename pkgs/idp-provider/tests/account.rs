@@ -711,6 +711,7 @@ async fn session_lists_own_doors_including_retained_unlinked_history() {
     req = req.header(header::COOKIE, &cookie);
     let resp = req.send().await.expect("links list");
     assert_eq!(resp.status(), 200, "links list succeeds");
+    assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store");
     let body: serde_json::Value = resp.json().await.expect("links json");
     assert_eq!(body["account_id"], "drew");
 
@@ -756,6 +757,41 @@ async fn session_links_listing_without_session_is_denied() {
         .expect("links list without session");
     assert_eq!(resp.status(), 401, "no session is denied");
     assert!(audit_has(&h, "account", "denied", "no_session", ""));
+}
+
+#[tokio::test]
+async fn account_page_exposes_session_scoped_link_history_client() {
+    let h = harness().await;
+
+    let anonymous = h
+        .client
+        .get(format!("{}/account", h.issuer))
+        .send()
+        .await
+        .expect("anonymous account page");
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    assert!(audit_has(&h, "account", "denied", "no_session", ""));
+
+    let cookie = local_session(&h).await;
+    let page = h
+        .client
+        .get(format!("{}/account", h.issuer))
+        .header(header::COOKIE, &cookie)
+        .send()
+        .await
+        .expect("account page");
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(page.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    assert_eq!(page.headers()[header::CACHE_CONTROL], "no-store");
+    let html = page.text().await.expect("account page html");
+
+    // The UI delegates its rows to the existing, account-scoped API;
+    // textContent is the rendering oracle for untrusted provider and
+    // subject names (it cannot interpret a subject as markup).
+    assert!(html.contains("fetch('/account/links'"));
+    assert!(html.contains("cache: 'no-store'"));
+    assert!(html.contains("cell.textContent = value == null"));
+    assert!(!html.contains("innerHTML"));
 }
 
 #[tokio::test]
