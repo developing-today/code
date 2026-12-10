@@ -991,6 +991,12 @@ impl WorldActor {
                     }
                     continue;
                 }
+                if request.cap == "http.request" {
+                    let outcome = self.execute_http_request(&request).await;
+                    self.deliver_result(crate::world_caps::result_event(&request.id, outcome))
+                        .await;
+                    continue;
+                }
                 let outcome = self.execute(&request);
                 self.deliver_result(crate::world_caps::result_event(&request.id, outcome))
                     .await;
@@ -1340,27 +1346,7 @@ impl WorldActor {
             // client resource on the host.
             return Err(CapError::failed_with("client_provider_async"));
         }
-        let actor_permits = match self.acting {
-            None => true,
-            Some(participant) => self
-                .core
-                .effective_scopes(participant)
-                .is_some_and(|scopes| scopes.allows_effect(&request.cap)),
-        };
-        let decision = self.core.ledger.decide_for(&request.cap, actor_permits);
-        let actor = self
-            .acting
-            .map_or_else(|| "program".to_owned(), |id| format!("participant:{id}"));
-        self.audit_provider_decision(&request.cap, &decision, actor.clone());
-        match decision {
-            Decision::Allow => {}
-            Decision::AllowAndGrant => {
-                let granted: Vec<String> = self.core.ledger.granted().iter().cloned().collect();
-                self.persist(JournalEntry::CapsGranted { granted })
-                    .map_err(|_| CapError::failed_with("capability_grant_persist_failed"))?;
-            }
-            Decision::Deny(error) => return Err(error),
-        }
+        self.authorize_provider(request)?;
         match request.cap.as_str() {
             "time.now" => Ok(serde_json::json!({"now": unix_ms()})),
             "random.u64" => Ok(serde_json::json!({"value": rand::rng().random::<u64>()})),
@@ -1377,9 +1363,9 @@ impl WorldActor {
             "chat.say" => self.execute_chat(&request.args),
             "chat.history" => {
                 // A supplied `count` must be an unsigned integer; only an
-                // omitted count falls back to the default. Treating a
-                // malformed count as omitted silently turns a client error
-                // into a successful read (#7892).
+                // omitted count falls back to the default. Treating a malformed
+                // count as omitted silently turns a client error into a
+                // successful read (#7892).
                 let count = match request.args.get("count") {
                     None => 16,
                     Some(value) => value
@@ -1403,11 +1389,53 @@ impl WorldActor {
             "blob.get" => self.execute_blob_get(&request.args),
             "blob.delete" => self.execute_blob_delete(&request.args),
             "http.fetch" => self.execute_http_fetch(&request.args),
+            "http.request" => Err(CapError::failed_with("http_request_async")),
             "notify" => self.execute_notify(&request.args),
             "schedule.at" => self.execute_schedule_at(&request.args),
             "schedule.cancel" => self.execute_schedule_cancel(&request.args),
             _ => Err(CapError::unknown()),
         }
+    }
+
+    fn authorize_provider(&mut self, request: &Request) -> Result<(), CapError> {
+        let actor_permits = match self.acting {
+            None => true,
+            Some(participant) => self
+                .core
+                .effective_scopes(participant)
+                .is_some_and(|scopes| scopes.allows_effect(&request.cap)),
+        };
+        let decision = self.core.ledger.decide_for(&request.cap, actor_permits);
+        let actor = self
+            .acting
+            .map_or_else(|| "program".to_owned(), |id| format!("participant:{id}"));
+        self.audit_provider_decision(&request.cap, &decision, actor.clone());
+        match decision {
+            Decision::Allow => {}
+            Decision::AllowAndGrant => {
+                let granted: Vec<String> = self.core.ledger.granted().iter().cloned().collect();
+                self.persist(JournalEntry::CapsGranted { granted })
+                    .map_err(|_| CapError::failed_with("capability_grant_persist_failed"))?;
+            }
+            Decision::Deny(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    async fn execute_http_request(
+        &mut self,
+        request: &Request,
+    ) -> Result<serde_json::Value, CapError> {
+        self.authorize_provider(request)?;
+        let allowed_hosts = self.core.limits.http_fetch_hosts.clone();
+        let outcome = super::super::http_request::request(&request.args, &allowed_hosts).await?;
+        Ok(serde_json::json!({
+            "url": outcome.url,
+            "status": outcome.status,
+            "headers": outcome.headers,
+            "body": super::super::blob_encode(&outcome.body),
+            "body_bytes": outcome.body.len(),
+        }))
     }
 
     /// Opening a form opens the deferred result channel. Apply normal grant,
