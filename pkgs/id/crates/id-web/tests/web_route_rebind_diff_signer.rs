@@ -112,8 +112,14 @@ fn web_route_refuses_operation_id_rebind_under_second_valid_signer() {
     let eb = carrier(WEB_ROUTE_DOMAIN, "bob", &key(12), TENANT_A, p);
 
     assert!(matches!(
-        admission.admit_route(op("web-xsign-1"), &ea, &ctx("alice", TENANT_A), |_| Ok(())).unwrap(),
+        admission
+            .admit_route(op("web-xsign-1"), &ea, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap(),
         WebRouteAdmissionOutcome::Committed { .. }
     ));
-    assert!(admission.admit_route(op("web-xsign-1"), &eb, &ctx("bob", TENANT_A), |_| Ok(())).is_err());
+    assert!(
+        admission
+            .admit_route(op("web-xsign-1"), &eb, &ctx("bob", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
 }

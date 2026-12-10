@@ -99,9 +99,20 @@ fn unknown_and_mismatched_signer_keys_are_refused() {
     );
     let admission = WebRouteAdmission::new(pipeline);
 
-    let unknown = carrier(WEB_ROUTE_DOMAIN, "mallory", &mallory, TENANT_A, payload.clone());
+    let unknown = carrier(
+        WEB_ROUTE_DOMAIN,
+        "mallory",
+        &mallory,
+        TENANT_A,
+        payload.clone(),
+    );
     let err1 = admission
-        .admit_route(op("op-unk"), &unknown, &ctx("mallory", TENANT_A), |_| Ok(()))
+        .admit_route(
+            op("op-unk"),
+            &unknown,
+            &ctx("mallory", TENANT_A),
+            |_| Ok(()),
+        )
         .unwrap_err();
     assert_eq!(err1.stage(), "gate");
     assert_eq!(err1.class(), "signer_binding");

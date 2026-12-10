@@ -311,7 +311,7 @@ in
       maxAgeHours = lib.mkOption {
         type = lib.types.ints.positive;
         default = 26;
-        description = "Maximum age (hours) of pm-dashboard-backup's last complete run record and of both backup timers' last triggers before the watchdog fails naming the job.";
+        description = "Maximum age (hours) of pm-dashboard-backup's last complete run record and of the enabled backup timers' last triggers (pm-dashboard-backup is the sole dashboard backup since #21059) before the watchdog fails naming the job.";
       };
       onCalendar = lib.mkOption {
         type = lib.types.str;

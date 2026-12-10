@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -97,12 +97,30 @@ fn world_journal_reusing_operation_id_with_different_participant_refused() {
     let (mut journal, _) = FileJournal::open(&jpath, "world-pid").unwrap();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
 
-    let e1 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(101)).unwrap());
-    let e2 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(202)).unwrap());
+    let e1 = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(101)).unwrap(),
+    );
+    let e2 = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(202)).unwrap(),
+    );
 
     assert!(matches!(
-        admission.admit_append(&mut journal, op("wj-pid-1"), &e1, &ctx("alice", TENANT_A)).unwrap(),
+        admission
+            .admit_append(&mut journal, op("wj-pid-1"), &e1, &ctx("alice", TENANT_A))
+            .unwrap(),
         WorldJournalAdmissionOutcome::Committed { .. }
     ));
-    assert!(admission.admit_append(&mut journal, op("wj-pid-1"), &e2, &ctx("alice", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-pid-1"), &e2, &ctx("alice", TENANT_A))
+            .is_err()
+    );
 }
