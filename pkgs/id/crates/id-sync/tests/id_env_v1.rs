@@ -8,8 +8,8 @@ use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
     Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
     CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError, EnvelopeFieldsV1,
-    JournalLinkV1, PayloadV1, ReplyRouteV1, check_carrier_floor, check_reply_route_floor,
-    open_frame,
+    JournalBuffer, JournalBufferError, JournalLinkV1, PayloadV1, ReplyRouteV1, check_carrier_floor,
+    check_reply_route_floor, open_frame,
 };
 use id_sync::wire_frame::carrier::{self, CarrierClass};
 use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES};
@@ -623,6 +623,76 @@ proptest::proptest! {
             Ok(Admitted::Fresh)
         );
     }
+}
+
+#[test]
+fn bounded_journal_buffer_releases_a_contiguous_chain_after_its_gap_arrives() {
+    // Oracle: the signed envelopes' journal sequence and predecessor hashes
+    // define the only valid release order, independently of arrival order.
+    let make_entry = |seq: u64, previous: [u8; 32], id: u8| {
+        let mut entry = fields(0, id, &[id]);
+        entry.body_kind = BodyKindV1::JournalAppend;
+        entry.journal_link = Some(JournalLinkV1 {
+            start_id: [0xA1; 32],
+            prev_hash: previous,
+            seq,
+        });
+        entry.sign(&key(3)).unwrap()
+    };
+
+    let first = make_entry(0, [0; 32], 0xA2);
+    let second = make_entry(1, first.content_hash().unwrap(), 0xA3);
+    let third = make_entry(2, second.content_hash().unwrap(), 0xA4);
+    let mut buffer = JournalBuffer::new(4);
+
+    assert!(buffer.push(third.clone()).unwrap().is_empty());
+    assert!(buffer.push(second.clone()).unwrap().is_empty());
+    assert_eq!(buffer.buffered_len(), 2);
+    let released = buffer.push(first.clone()).unwrap();
+    assert_eq!(
+        released
+            .iter()
+            .map(|entry| entry.fields.journal_link.as_ref().unwrap().seq)
+            .collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    assert_eq!(
+        released
+            .iter()
+            .map(CanonicalEnvelopeV1::content_hash)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap(),
+        vec![
+            first.content_hash().unwrap(),
+            second.content_hash().unwrap(),
+            third.content_hash().unwrap()
+        ]
+    );
+    assert_eq!(buffer.buffered_len(), 0);
+}
+
+#[test]
+fn bounded_journal_buffer_refuses_to_exceed_its_waiting_capacity() {
+    // Oracle: buffered_len never exceeds the configured bound, even when
+    // several successors arrive before their predecessor.
+    let make_gap = |seq: u64, id: u8| {
+        let mut entry = fields(0, id, &[id]);
+        entry.body_kind = BodyKindV1::JournalAppend;
+        entry.journal_link = Some(JournalLinkV1 {
+            start_id: [0xB1; 32],
+            prev_hash: [id; 32],
+            seq,
+        });
+        entry.sign(&key(3)).unwrap()
+    };
+    let mut buffer = JournalBuffer::new(1);
+    assert!(buffer.push(make_gap(3, 0xB2)).unwrap().is_empty());
+    assert_eq!(buffer.buffered_len(), 1);
+    assert_eq!(
+        buffer.push(make_gap(4, 0xB3)),
+        Err(JournalBufferError::Full { limit: 1 })
+    );
+    assert_eq!(buffer.buffered_len(), 1);
 }
 
 const CARRIERS: [&str; 7] = ["quic", "wss", "rest", "email", "mqtt", "tor", "idbundle"];

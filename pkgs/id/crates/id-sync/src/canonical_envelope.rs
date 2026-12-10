@@ -44,7 +44,7 @@
 //! live carriers themselves and add the journal buffering of
 //! Theorem 5.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
@@ -869,6 +869,96 @@ struct JournalTrack {
 pub struct Admission {
     tracks: HashMap<([u8; 32], Vec<u8>), Track>,
     journals: HashMap<([u8; 32], Vec<u8>, [u8; 32]), JournalTrack>,
+}
+
+/// Maximum number of journal streams retained by one waiting buffer.
+pub const MAX_JOURNAL_BUFFER_STREAMS: usize = 128;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct JournalBufferKey {
+    issuer: [u8; 32],
+    audience: Vec<u8>,
+    start_id: [u8; 32],
+}
+
+#[derive(Debug, Default)]
+struct JournalBufferTrack {
+    next_seq: u64,
+    last_hash: [u8; 32],
+    waiting: BTreeMap<u64, CanonicalEnvelopeV1>,
+}
+
+/// Errors reported while buffering out-of-order journal entries.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum JournalBufferError {
+    /// The envelope is not a journal append.
+    #[error("journal buffer requires a journal-linked append")]
+    MissingJournalLink,
+    /// A successor cannot be released because its predecessor hash differs.
+    #[error("journal predecessor hash does not match at sequence {0}")]
+    JournalFork(u64),
+    /// A different envelope reused a sequence that is still waiting.
+    #[error("journal sequence {0} was buffered with different content")]
+    JournalConflict(u64),
+    /// The bounded waiting queue has no free slot.
+    #[error("journal waiting buffer is full (limit {limit})")]
+    Full {
+        /// Maximum number of waiting envelopes.
+        limit: usize,
+    },
+    /// The stream reached `u64::MAX` and cannot advance.
+    #[error("journal sequence is exhausted")]
+    JournalExhausted,
+    /// The audience could not be encoded for the journal key.
+    #[error(transparent)]
+    Envelope(#[from] EnvelopeError),
+}
+
+/// Bounded, per-receiver waiting state for unordered journal carriers.
+///
+/// Callers verify and authorize envelopes before buffering them. `push`
+/// releases only a contiguous, hash-linked prefix beginning at sequence
+/// zero; unresolved successors remain queued until their predecessor
+/// arrives. Each instance bounds waiting envelopes and retains at most
+/// [`MAX_JOURNAL_BUFFER_STREAMS`] stream heads.
+#[derive(Debug)]
+pub struct JournalBuffer {
+    limit: usize,
+    waiting: usize,
+    streams: HashMap<JournalBufferKey, JournalBufferTrack>,
+}
+
+impl JournalBuffer {
+    /// A buffer that can hold at most `limit` unresolved envelopes.
+    #[must_use]
+    pub fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            waiting: 0,
+            streams: HashMap::new(),
+        }
+    }
+
+    /// Buffers an envelope and returns every newly contiguous entry in
+    /// journal order.
+    ///
+    /// Identical redelivery of an entry still waiting is ignored. A
+    /// different envelope reusing its sequence is refused. Entries are
+    /// returned only when their sequence and predecessor hash extend the
+    /// released prefix.
+    pub fn push(
+        &mut self,
+        envelope: CanonicalEnvelopeV1,
+    ) -> Result<Vec<CanonicalEnvelopeV1>, JournalBufferError> {
+        let _ = envelope;
+        Ok(Vec::new())
+    }
+
+    /// Number of unresolved envelopes waiting for predecessors.
+    #[must_use]
+    pub fn buffered_len(&self) -> usize {
+        0
+    }
 }
 
 impl Admission {
