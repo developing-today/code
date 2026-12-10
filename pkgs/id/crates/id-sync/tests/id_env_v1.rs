@@ -581,7 +581,7 @@ fn admission_enforces_window_revocation_and_replay_at_receipt() {
 
 proptest::proptest! {
     #[test]
-    fn rejecting_any_forward_journal_gap_preserves_the_expected_head(received: u64 in 2..u64::MAX) {
+    fn rejecting_any_forward_journal_gap_preserves_the_expected_head(received in 2_u64..u64::MAX) {
         let mut admission = Admission::new();
         let now = 1_500_000;
         let never = |_: &[u8; 32]| false;
