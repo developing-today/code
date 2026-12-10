@@ -438,6 +438,38 @@ const LOOKUP_LIVE_KEY_OWNER = `
 export class TenancyRegistry {
   constructor(private readonly database?: TenancyDatabase) {}
 
+  /** Read the account identified by its verified provider subject. */
+  async accountBySubject(sub: string): Promise<RegistryAccount | null> {
+    if (!sub || sub.includes("@")) throw new FailClosed(400, "invalid_account_subject", "provider subject is invalid");
+    const database = this.requireDatabase();
+    let row: AccountRow | null;
+    try { row = await database.prepare(LOOKUP_ACCOUNT).bind(sub).first<AccountRow>(); }
+    catch { throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed"); }
+    if (row === null) return null;
+    if (typeof row.account_id !== "string" || !row.account_id || row.sub !== sub ||
+        typeof row.state !== "string" || typeof row.tier !== "string") {
+      throw new FailClosed(503, "invalid_tenancy_registry_record", "central tenancy registry returned an invalid account record; failing closed");
+    }
+    return { accountId: row.account_id, sub: row.sub, state: row.state, tier: row.tier };
+  }
+
+  /** Read binding details by immutable binding id. */
+  async bindingDetails(bindingId: string | null): Promise<(RegistryBinding & { accountId: string; irohId: string }) | null> {
+    if (bindingId === null) return null;
+    const validated = parseBindingId(bindingId);
+    const database = this.requireDatabase();
+    let row: BindingDetailsRow | null;
+    try { row = await database.prepare(LOOKUP_BINDING_DETAILS).bind(validated).first<BindingDetailsRow>(); }
+    catch { throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed"); }
+    if (row === null) return null;
+    if (row.binding_id !== validated || typeof row.account_id !== "string" || !row.account_id ||
+        typeof row.iroh_id !== "string" || !/^[0-9a-f]{64}$/.test(row.iroh_id) ||
+        typeof row.binding_status !== "string" || typeof row.account_state !== "string") {
+      throw new FailClosed(503, "invalid_tenancy_registry_record", "central tenancy registry returned an invalid binding record; failing closed");
+    }
+    return { bindingId: row.binding_id, bindingStatus: row.binding_status, accountState: row.account_state, accountId: row.account_id, irohId: row.iroh_id };
+  }
+
   /** Create the central account on first verified sign-in, or return the
    * existing row for the same provider subject. Retries never replace the
    * service-minted id, contact field, tier, or state. */
