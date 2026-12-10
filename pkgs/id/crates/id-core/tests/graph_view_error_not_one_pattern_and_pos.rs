@@ -19,7 +19,10 @@ fn zero_or_two_patterns_and_hidden_positions_are_rejected() {
         limit: None,
         cursor: None,
     };
-    assert_eq!(GraphView::build(&empty_q, &[], None), Err(ViewError::NotOnePattern));
+    assert_eq!(
+        GraphView::build(&empty_q, &[], None),
+        Err(ViewError::NotOnePattern)
+    );
 
     let pat = TriplePattern {
         graph: None,
@@ -33,7 +36,10 @@ fn zero_or_two_patterns_and_hidden_positions_are_rejected() {
         limit: None,
         cursor: None,
     };
-    assert_eq!(GraphView::build(&two_q, &[], None), Err(ViewError::NotOnePattern));
+    assert_eq!(
+        GraphView::build(&two_q, &[], None),
+        Err(ViewError::NotOnePattern)
+    );
 
     let no_subj = Query {
         patterns: vec![TriplePattern {

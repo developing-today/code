@@ -1,11 +1,17 @@
 //! Durable FileOutboxJournal retry-after-restart oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -117,8 +123,16 @@ fn default_policy_gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct ToggleOutbox {
@@ -127,7 +141,9 @@ struct ToggleOutbox {
     delivered: Arc<AtomicUsize>,
 }
 impl OutboxHook for ToggleOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail.load(Ordering::SeqCst) {
             Err("outbox unavailable".to_string())
@@ -159,14 +175,26 @@ fn hosted_durable_pending_outbox_recovers_after_restart() {
     let fail = Arc::new(AtomicBool::new(true));
     let delivered = Arc::new(AtomicUsize::new(0));
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-dob")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-dob")).unwrap(),
+    );
 
     {
         let admission = build(dir.path(), fail.clone(), delivered.clone());
         let HostedImportAdmissionOutcome::Committed { pending_outbox, .. } = admission
-            .admit_import(OperationId::new("hi-dob-1").unwrap(), &env, false, &ctx(), |_e, _v| Ok(()))
+            .admit_import(
+                OperationId::new("hi-dob-1").unwrap(),
+                &env,
+                false,
+                &ctx(),
+                |_e, _v| Ok(()),
+            )
             .unwrap()
-        else { panic!("expected Committed"); };
+        else {
+            panic!("expected Committed");
+        };
         assert_eq!(pending_outbox.len(), 1);
         assert_eq!(delivered.load(Ordering::SeqCst), 0);
     }

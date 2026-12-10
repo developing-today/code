@@ -67,14 +67,20 @@ fn cursor_pagination_resumes_cleanly_and_enforces_binding_and_generation() {
         .with_direction(Direction::Out)
         .with_authority_generation(8)
         .after(cursor.clone());
-    assert_eq!(neighbors(&g, &stale_req, &|_| true, &bounds), Err(NavError::CursorExpired));
+    assert_eq!(
+        neighbors(&g, &stale_req, &|_| true, &bounds),
+        Err(NavError::CursorExpired)
+    );
 
     // Different direction/filter yields InvalidCursor.
     let wrong_req = Request::new(NodeId::new("hub"), 2)
         .with_direction(Direction::Both)
         .with_authority_generation(7)
         .after(cursor);
-    assert_eq!(neighbors(&g, &wrong_req, &|_| true, &bounds), Err(NavError::InvalidCursor));
+    assert_eq!(
+        neighbors(&g, &wrong_req, &|_| true, &bounds),
+        Err(NavError::InvalidCursor)
+    );
 
     // Malformed bytes yield InvalidCursor.
     let bad_cursor = NavCursor::from_bytes(vec![0xFF, 0x00, 0x01]);

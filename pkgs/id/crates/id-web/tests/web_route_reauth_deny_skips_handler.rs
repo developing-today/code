@@ -92,19 +92,25 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
 
 struct DenyReauth;
 impl Reauthorizer for DenyReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
     fn reauthorize(
         &self,
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized { problem: "denied".to_string() })
+        Err(AdmissionRejection::Unauthorized {
+            problem: "denied".to_string(),
+        })
     }
 }
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -124,14 +130,22 @@ fn web_route_reauthorizer_denial_skips_handler_and_outbox() {
     );
     pipeline.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/deny"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/deny"),
+    );
 
-    assert!(admission
-        .admit_route(op("web-rd-1"), &env, &ctx("alice", TENANT_A), |_| {
-            called_c.store(true, Ordering::SeqCst);
-            Ok(())
-        })
-        .is_err());
+    assert!(
+        admission
+            .admit_route(op("web-rd-1"), &env, &ctx("alice", TENANT_A), |_| {
+                called_c.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .is_err()
+    );
     assert!(!called.load(Ordering::SeqCst));
     assert_eq!(o_cnt.load(Ordering::SeqCst), 0);
 }

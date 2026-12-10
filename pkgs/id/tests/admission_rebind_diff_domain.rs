@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -130,6 +130,22 @@ fn reusing_operation_id_across_two_allowed_domains_is_refused_as_rebind() {
         .unwrap()
     };
 
-    assert!(p.run(op("st-xdom-1"), &mk("id/dom-a"), &ctx("alice", TENANT_A), |_| Ok(())).is_ok());
-    assert!(p.run(op("st-xdom-1"), &mk("id/dom-b"), &ctx("alice", TENANT_A), |_| Ok(())).is_err());
+    assert!(
+        p.run(
+            op("st-xdom-1"),
+            &mk("id/dom-a"),
+            &ctx("alice", TENANT_A),
+            |_| Ok(())
+        )
+        .is_ok()
+    );
+    assert!(
+        p.run(
+            op("st-xdom-1"),
+            &mk("id/dom-b"),
+            &ctx("alice", TENANT_A),
+            |_| Ok(())
+        )
+        .is_err()
+    );
 }

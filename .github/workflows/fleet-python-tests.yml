@@ -26,6 +26,7 @@ on:
         pkgs/fleet/crates/fleet-queue/src/turso_queue/**,
         pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py,
         pkgs/fleet/laptop-agent.py,
+        pkgs/fleet/speculative-verify.py,
         .github/workflows/fleet-python-tests.yml,
       ]
 permissions:

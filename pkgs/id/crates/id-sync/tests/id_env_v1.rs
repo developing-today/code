@@ -1,0 +1,580 @@
+//! ID-ENV/1 first slice (#21548): the #5808 D6 golden frame vectors,
+//! the canonical envelope's golden vector, the signed reply route, the
+//! capability chain, receipt-time admission, and cross-carrier parity.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use ed25519_dalek::SigningKey;
+use id_sync::canonical_envelope::{
+    Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
+    CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError, EnvelopeFieldsV1,
+    JournalLinkV1, PayloadV1, ReplyRouteV1, open_frame,
+};
+use id_sync::wire_frame::carrier::{self, CarrierClass};
+use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES};
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+fn frame(
+    minor: u16,
+    kind: u16,
+    flags: u8,
+    sender: u8,
+    recipient: Option<u8>,
+    stream: u64,
+    seq: u64,
+) -> FrameV1 {
+    FrameV1 {
+        major: 1,
+        minor,
+        kind,
+        flags,
+        sender: [sender; 32],
+        recipient: recipient.map(|r| [r; 32]),
+        stream_id: stream,
+        sequence: seq,
+        timestamp_ms: 0,
+        extensions: Vec::new(),
+        payload: Vec::new(),
+    }
+}
+
+const VECTOR_A: &str =
+    "010000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+const VECTOR_B: &str = "01000202111111111111111111111111111111111111111111111111111111111111111101222222222222222222222222222222222222222222222222222222222222222201000000026869";
+const VECTOR_C: &str = "01010304aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb092a00010102dead0200ff";
+const VECTOR_D: &str =
+    "01000500777777777777777777777777777777777777777777777777777777777777777700030300000101";
+
+fn d6_vectors() -> Vec<(&'static str, FrameV1, usize)> {
+    let a = frame(0, 0, 0x00, 0x00, None, 0, 0);
+    let mut b = frame(0, 2, 0x02, 0x11, Some(0x22), 1, 0);
+    b.payload = b"hi".to_vec();
+    let mut c = frame(1, 3, 0x04, 0xAA, Some(0xBB), 9, 42);
+    c.extensions = vec![(0x0001, vec![0xDE, 0xAD])];
+    c.payload = vec![0x00, 0xFF];
+    let mut d = frame(0, 5, 0x00, 0x77, None, 3, 3);
+    d.payload = vec![0x01];
+    vec![
+        (VECTOR_A, a, 42),
+        (VECTOR_B, b, 76),
+        (VECTOR_C, c, 80),
+        (VECTOR_D, d, 43),
+    ]
+}
+
+#[test]
+fn d6_golden_frame_vectors_are_reproduced_byte_for_byte() {
+    for (vector, value, len) in d6_vectors() {
+        let bytes = value.encode().unwrap();
+        assert_eq!(hex(&bytes), vector);
+        assert_eq!(bytes.len(), len);
+        assert_eq!(FrameV1::decode(&unhex(vector)).unwrap(), value);
+    }
+}
+
+#[test]
+fn d6_negative_vectors_are_decode_errors() {
+    let mut truncated = unhex(VECTOR_B);
+    truncated.pop();
+    assert_eq!(FrameV1::decode(&truncated), Err(FrameError::Truncated));
+    assert_eq!(FrameError::Truncated.code(), ErrorCode::TruncatedFrame);
+
+    let mut trailing = unhex(VECTOR_A);
+    trailing.push(0);
+    assert_eq!(FrameV1::decode(&trailing), Err(FrameError::Trailing(1)));
+
+    // An unassigned kind decodes for a relay, which forwards it opaquely,
+    // and is the unknown-type error at an endpoint.
+    let mut unknown = unhex(VECTOR_A);
+    unknown[2] = 0x7F;
+    let relayed = FrameV1::decode(&unknown).unwrap();
+    assert_eq!(relayed.encode().unwrap(), unknown);
+    let err = relayed.endpoint_kind().unwrap_err();
+    assert_eq!(err, FrameError::UnknownKind(0x7F));
+    assert_eq!(err.code(), ErrorCode::UnknownType);
+
+    let oversized = vec![0_u8; MAX_FRAME_BYTES + 1];
+    let err = FrameV1::decode(&oversized).unwrap_err();
+    assert_eq!(err, FrameError::Oversized(MAX_FRAME_BYTES + 1));
+    assert_eq!(err.code(), ErrorCode::OversizedFrame);
+
+    // A payload length prefix larger than the remaining bytes.
+    let mut overrun = unhex(VECTOR_A);
+    *overrun.last_mut().unwrap() = 0x05;
+    assert!(FrameV1::decode(&overrun).is_err());
+
+    // A second spelling of the major (non-minimal varint 0x81 0x00).
+    let mut padded = unhex(VECTOR_A);
+    padded.splice(0..1, [0x81, 0x00]);
+    assert!(FrameV1::decode(&padded).is_err());
+
+    let mut major_two = unhex(VECTOR_A);
+    major_two[0] = 0x02;
+    let err = FrameV1::decode(&major_two).unwrap_err();
+    assert_eq!(err, FrameError::UnsupportedMajor(2));
+    assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
+
+    let mut reserved = frame(0, 0, 0, 0, None, 0, 0);
+    reserved.extensions.push((0, vec![]));
+    assert_eq!(reserved.encode(), Err(FrameError::ReservedExtension));
+}
+
+#[test]
+fn discriminants_are_pinned() {
+    let kinds = [
+        (FrameKind::CapabilityNegotiation, 0),
+        (FrameKind::Handshake, 1),
+        (FrameKind::Direct, 2),
+        (FrameKind::Relayed, 3),
+        (FrameKind::Control, 4),
+        (FrameKind::Error, 5),
+        (FrameKind::Diagnostic, 6),
+    ];
+    for (kind, value) in kinds {
+        assert_eq!(kind.wire(), value);
+        assert_eq!(FrameKind::from_wire(value), Some(kind));
+    }
+    assert_eq!(FrameKind::from_wire(7), None);
+
+    let bodies = [
+        BodyKindV1::WorldAction,
+        BodyKindV1::JournalAppend,
+        BodyKindV1::CapDelegate,
+        BodyKindV1::CapRevoke,
+        BodyKindV1::SyncRange,
+        BodyKindV1::ReceiptAck,
+    ];
+    for (index, body) in bodies.into_iter().enumerate() {
+        assert_eq!(
+            postcard::to_allocvec(&body).unwrap(),
+            vec![u8::try_from(index).unwrap()]
+        );
+    }
+}
+
+fn key(byte: u8) -> SigningKey {
+    SigningKey::from_bytes(&[byte; 32])
+}
+
+fn pubkey(byte: u8) -> [u8; 32] {
+    key(byte).verifying_key().to_bytes()
+}
+
+/// root (key 1) -> delegate (key 2) -> issuer (key 3).
+fn chain() -> CapabilityChainV1 {
+    let mut chain = CapabilityChainV1 {
+        root_issuer: pubkey(1),
+        root_scope: vec!["world.move".to_owned(), "world.read".to_owned()],
+        root_expires_at_ms: 2_000_000,
+        links: Vec::new(),
+    };
+    chain
+        .delegate(
+            &key(1),
+            pubkey(2),
+            vec!["world.move".to_owned(), "world.read".to_owned()],
+            1_900_000,
+        )
+        .unwrap();
+    chain
+        .delegate(&key(2), pubkey(3), vec!["world.move".to_owned()], 1_800_000)
+        .unwrap();
+    chain
+}
+
+fn route() -> ReplyRouteV1 {
+    ReplyRouteV1 {
+        adapter: "https-sse".to_owned(),
+        address: b"/id/session/42/stream".to_vec(),
+        min_security_tier: 2,
+        correlation: Some(vec![0x42]),
+    }
+}
+
+fn fields(nonce: u64, id: u8, payload: &[u8]) -> EnvelopeFieldsV1 {
+    EnvelopeFieldsV1 {
+        env_version: ENV_VERSION,
+        envelope_id: [id; 16],
+        issuer: pubkey(3),
+        audience: AudienceV1::World([0x57; 32]),
+        reply_route_hash: Some(route().hash().unwrap()),
+        capability_proof: chain(),
+        body_kind: BodyKindV1::WorldAction,
+        journal_link: None,
+        not_before_ms: 1_000_000,
+        expires_at_ms: 1_700_000,
+        replay_nonce: nonce,
+        payload: PayloadV1::Inline(payload.to_vec()),
+    }
+}
+
+fn envelope() -> CanonicalEnvelopeV1 {
+    fields(1, 0xE1, b"e2e4").sign(&key(3)).unwrap()
+}
+
+fn carrier_frame() -> FrameV1 {
+    let mut frame = frame(0, 2, 0x00, 0x33, Some(0x44), 7, 0);
+    frame.timestamp_ms = 1_234_567;
+    frame
+}
+
+/// The envelope's golden bytes: Ed25519 is deterministic, so fixed keys
+/// and fields pin one exact byte string. A change here is a format
+/// change and needs the major bump of #5809 D1.
+const GOLDEN_ENVELOPE_BLAKE3: &str =
+    "16976a3a5b1a4ed46ea0468c4513c98674241ddf9556ed42033629dc9821c932";
+/// The golden frame carrying that envelope and its signed reply route.
+const GOLDEN_FRAME_BLAKE3: &str =
+    "f789cb236ec26a736a07cd9378416e1f46c0aef8d6126d01d1359ef81603e1ee";
+
+#[test]
+fn golden_envelope_and_frame_are_pinned() {
+    let envelope = envelope();
+    let bytes = envelope.encode().unwrap();
+    let frame = envelope.to_frame(carrier_frame(), Some(&route())).unwrap();
+    let envelope_digest = blake3::hash(&bytes).to_hex().to_string();
+    let frame_digest = blake3::hash(&frame).to_hex().to_string();
+    println!(
+        "GOLDEN envelope len={} blake3={envelope_digest}",
+        bytes.len()
+    );
+    println!("GOLDEN envelope hex={}", hex(&bytes));
+    println!("GOLDEN frame len={} blake3={frame_digest}", frame.len());
+    assert_eq!(envelope_digest, GOLDEN_ENVELOPE_BLAKE3);
+    assert_eq!(frame_digest, GOLDEN_FRAME_BLAKE3);
+}
+
+#[test]
+fn envelope_round_trips_exactly_and_verifies() {
+    let envelope = envelope();
+    envelope.verify().unwrap();
+    let bytes = envelope.encode().unwrap();
+    assert_eq!(CanonicalEnvelopeV1::decode(&bytes).unwrap(), envelope);
+    // The signature is the last 64 bytes, after postcard(fields).
+    assert_eq!(&bytes[bytes.len() - 64..], &envelope.signature.0);
+
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(matches!(
+        CanonicalEnvelopeV1::decode(&trailing),
+        Err(EnvelopeError::Malformed(_))
+    ));
+    let mut truncated = bytes;
+    truncated.pop();
+    assert!(CanonicalEnvelopeV1::decode(&truncated).is_err());
+}
+
+#[test]
+fn any_change_after_signing_breaks_the_signature() {
+    let mut tampered = envelope();
+    tampered.fields.replay_nonce += 1;
+    assert_eq!(tampered.verify(), Err(EnvelopeError::BadSignature));
+
+    let mut bad_sig = envelope();
+    bad_sig.signature.0[0] ^= 1;
+    assert_eq!(bad_sig.verify(), Err(EnvelopeError::BadSignature));
+
+    // Signing as someone other than the issuer is refused up front.
+    assert_eq!(
+        fields(1, 1, b"x").sign(&key(9)).unwrap_err(),
+        EnvelopeError::BadSignature
+    );
+
+    let mut version = fields(1, 1, b"x");
+    version.env_version = 2;
+    let signed = version.sign(&key(3)).unwrap();
+    assert_eq!(signed.verify(), Err(EnvelopeError::UnsupportedVersion(2)));
+}
+
+#[test]
+fn the_reply_route_is_bound_into_the_signature() {
+    let envelope = envelope();
+    let bytes = envelope.to_frame(carrier_frame(), Some(&route())).unwrap();
+    let (opened, opened_route) = open_frame(&bytes).unwrap();
+    assert_eq!(opened, envelope);
+    assert_eq!(opened_route, Some(route()));
+
+    // A relay redirects the reply to its own address.
+    let mut hijacked = FrameV1::decode(&bytes).unwrap();
+    let mut evil = route();
+    evil.address = b"https://attacker.example/hook".to_vec();
+    hijacked.extensions = vec![(EXT_REPLY_ROUTE, evil.encode().unwrap())];
+    assert!(matches!(
+        open_frame(&hijacked.encode().unwrap()),
+        Err(EnvelopeError::ReplyRoute(_))
+    ));
+
+    // A relay strips the route.
+    let mut stripped = FrameV1::decode(&bytes).unwrap();
+    stripped.extensions.clear();
+    assert!(matches!(
+        open_frame(&stripped.encode().unwrap()),
+        Err(EnvelopeError::ReplyRoute(_))
+    ));
+
+    // A relay adds a route to an envelope that signed none.
+    let mut unrouted = fields(2, 2, b"x");
+    unrouted.reply_route_hash = None;
+    let unrouted = unrouted.sign(&key(3)).unwrap();
+    let plain = unrouted.to_frame(carrier_frame(), None).unwrap();
+    assert_eq!(open_frame(&plain).unwrap().1, None);
+    let mut added = FrameV1::decode(&plain).unwrap();
+    added
+        .extensions
+        .push((EXT_REPLY_ROUTE, route().encode().unwrap()));
+    assert!(matches!(
+        open_frame(&added.encode().unwrap()),
+        Err(EnvelopeError::ReplyRoute(_))
+    ));
+
+    // Two route extensions have no single meaning.
+    let mut doubled = FrameV1::decode(&bytes).unwrap();
+    doubled
+        .extensions
+        .push((EXT_REPLY_ROUTE, route().encode().unwrap()));
+    assert!(open_frame(&doubled.encode().unwrap()).is_err());
+
+    // The sender cannot attach a route other than the one it signed.
+    assert!(matches!(
+        envelope.to_frame(carrier_frame(), Some(&evil)),
+        Err(EnvelopeError::ReplyRoute(_))
+    ));
+    assert!(matches!(
+        envelope.to_frame(carrier_frame(), None),
+        Err(EnvelopeError::ReplyRoute(_))
+    ));
+
+    // Unrelated extensions ride along untouched.
+    let mut extra = carrier_frame();
+    extra.extensions.push((0x8001, vec![1, 2, 3]));
+    let with_extra = envelope.to_frame(extra, Some(&route())).unwrap();
+    assert!(open_frame(&with_extra).is_ok());
+}
+
+fn resign(mut fields: EnvelopeFieldsV1, chain: CapabilityChainV1) -> CanonicalEnvelopeV1 {
+    fields.capability_proof = chain;
+    fields.sign(&key(3)).unwrap()
+}
+
+#[test]
+fn the_capability_chain_attenuates_monotonically() {
+    chain().verify().unwrap();
+    assert_eq!(chain().holder(), pubkey(3));
+    assert_eq!(chain().effective_scope(), ["world.move".to_owned()]);
+
+    // Widening the scope at a link.
+    let mut wide = chain();
+    wide.links[1].scope = vec!["world.admin".to_owned()];
+    assert!(matches!(
+        resign(fields(1, 1, b"x"), wide).verify(),
+        Err(EnvelopeError::Chain(_))
+    ));
+
+    // A link that outlives its parent, re-signed by its real delegator.
+    let mut long = CapabilityChainV1 {
+        links: Vec::new(),
+        ..chain()
+    };
+    long.delegate(&key(1), pubkey(3), vec!["world.move".to_owned()], 2_500_000)
+        .unwrap();
+    assert!(matches!(long.verify(), Err(EnvelopeError::Chain(_))));
+    // An unbounded link under a bounded root also outlives it.
+    let mut unbounded = CapabilityChainV1 {
+        links: Vec::new(),
+        ..chain()
+    };
+    unbounded
+        .delegate(&key(1), pubkey(3), vec!["world.move".to_owned()], 0)
+        .unwrap();
+    assert!(matches!(unbounded.verify(), Err(EnvelopeError::Chain(_))));
+
+    // A link forged by someone other than the holder.
+    let mut forged = chain();
+    assert!(forged.delegate(&key(9), pubkey(3), vec![], 1).is_err());
+    forged.links[1].delegator = pubkey(9);
+    assert!(matches!(forged.verify(), Err(EnvelopeError::Chain(_))));
+
+    // A tampered link signature.
+    let mut tampered = chain();
+    tampered.links[0].signature.0[5] ^= 1;
+    assert!(matches!(tampered.verify(), Err(EnvelopeError::Chain(_))));
+
+    // A scope that is not sorted and unique.
+    let mut unsorted = chain();
+    unsorted.root_scope = vec!["world.read".to_owned(), "world.move".to_owned()];
+    assert!(matches!(unsorted.verify(), Err(EnvelopeError::Chain(_))));
+
+    // The issuer must hold the chain's final grant.
+    let mut short = chain();
+    short.links.pop();
+    assert!(matches!(
+        resign(fields(1, 1, b"x"), short).verify(),
+        Err(EnvelopeError::Chain(_))
+    ));
+}
+
+#[test]
+fn admission_enforces_window_revocation_and_replay_at_receipt() {
+    let never = |_: &[u8; 32]| false;
+    let now = 1_500_000;
+    let mut admission = Admission::new();
+    let first = envelope();
+    assert_eq!(admission.admit(&first, now, never), Ok(Admitted::Fresh));
+    // The same envelope again (an at-least-once redelivery).
+    assert_eq!(admission.admit(&first, now, never), Ok(Admitted::Duplicate));
+    // A different envelope reusing the ID.
+    let conflicting = fields(5, 0xE1, b"d2d4").sign(&key(3)).unwrap();
+    assert_eq!(
+        admission.admit(&conflicting, now, never),
+        Err(AdmissionError::Conflict)
+    );
+    // A new ID with a nonce that does not advance.
+    let stale = fields(1, 0xE2, b"x").sign(&key(3)).unwrap();
+    assert_eq!(
+        admission.admit(&stale, now, never),
+        Err(AdmissionError::StaleNonce { nonce: 1, last: 1 })
+    );
+    let next = fields(2, 0xE3, b"x").sign(&key(3)).unwrap();
+    assert_eq!(admission.admit(&next, now, never), Ok(Admitted::Fresh));
+    // Another audience keeps its own nonce sequence.
+    let mut other = fields(1, 0xE4, b"x");
+    other.audience = AudienceV1::GraphNamespace("chess".to_owned());
+    assert_eq!(
+        admission.admit(&other.sign(&key(3)).unwrap(), now, never),
+        Ok(Admitted::Fresh)
+    );
+
+    let mut fresh = Admission::new();
+    assert_eq!(
+        fresh.admit(&first, 999_999, never),
+        Err(AdmissionError::NotYetValid(1_000_000))
+    );
+    assert_eq!(
+        fresh.admit(&first, 1_700_001, never),
+        Err(AdmissionError::Expired(1_700_000))
+    );
+
+    // The chain's earliest expiry bounds an envelope that claims longer.
+    let mut outliving = fields(1, 0xE5, b"x");
+    outliving.expires_at_ms = 0;
+    let outliving = outliving.sign(&key(3)).unwrap();
+    assert_eq!(
+        fresh.admit(&outliving, 1_800_001, never),
+        Err(AdmissionError::Expired(1_800_000))
+    );
+
+    // A link revoked while the envelope was in flight.
+    let revoked_link = chain().cap_ids().unwrap()[2];
+    assert_eq!(
+        fresh.admit(&first, now, |cap| *cap == revoked_link),
+        Err(AdmissionError::Revoked(revoked_link))
+    );
+    let root = chain().root_cap_id().unwrap();
+    assert_eq!(
+        fresh.admit(&first, now, |cap| *cap == root),
+        Err(AdmissionError::Revoked(root))
+    );
+
+    // Nonce 0 is only for journal-ordered envelopes.
+    let mut zero = fields(0, 0xE6, b"x");
+    assert_eq!(
+        fresh.admit(&zero.clone().sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::UnorderedZeroNonce)
+    );
+    zero.body_kind = BodyKindV1::JournalAppend;
+    zero.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: [2; 32],
+        seq: 3,
+    });
+    let journal = zero.sign(&key(3)).unwrap();
+    assert_eq!(fresh.admit(&journal, now, never), Ok(Admitted::Fresh));
+    assert_eq!(fresh.admit(&journal, now, never), Ok(Admitted::Duplicate));
+}
+
+const CARRIERS: [&str; 7] = ["quic", "wss", "rest", "email", "mqtt", "tor", "idbundle"];
+
+#[test]
+fn every_carrier_delivers_the_same_bytes_and_the_same_verdict() {
+    let envelope = envelope();
+    let good = envelope.to_frame(carrier_frame(), Some(&route())).unwrap();
+    let mut hijacked = FrameV1::decode(&good).unwrap();
+    let mut evil = route();
+    evil.address = b"mailto:victim@example.invalid".to_vec();
+    hijacked.extensions = vec![(EXT_REPLY_ROUTE, evil.encode().unwrap())];
+    let hijacked = hijacked.encode().unwrap();
+
+    let expected_good = open_frame(&good);
+    let expected_bad = open_frame(&hijacked);
+    assert!(expected_good.is_ok());
+    assert!(expected_bad.is_err());
+
+    for name in CARRIERS {
+        let class = carrier::class_of(name).unwrap();
+        for (bytes, expected) in [(&good, &expected_good), (&hijacked, &expected_bad)] {
+            let unit = carrier::wrap(class, bytes).unwrap();
+            let received = carrier::unwrap(class, &unit).unwrap();
+            assert_eq!(&received, bytes, "{name} changed the frame bytes");
+            assert_eq!(
+                &open_frame(&received),
+                expected,
+                "{name} changed the verdict"
+            );
+        }
+    }
+    assert_eq!(carrier::class_of("telnet"), None);
+}
+
+#[test]
+fn carrier_unwrapping_is_strict() {
+    let bytes = unhex(VECTOR_B);
+    let stream = carrier::wrap(CarrierClass::Stream, &bytes).unwrap();
+    assert_eq!(&stream[..4], &76_u32.to_be_bytes());
+    let mut short = stream.clone();
+    short.pop();
+    assert_eq!(
+        carrier::unwrap(CarrierClass::Stream, &short),
+        Err(FrameError::Truncated)
+    );
+    let mut long = stream;
+    long.push(0);
+    assert_eq!(
+        carrier::unwrap(CarrierClass::Stream, &long),
+        Err(FrameError::Trailing(1))
+    );
+    let mut huge = (u32::try_from(MAX_FRAME_BYTES).unwrap() + 1)
+        .to_be_bytes()
+        .to_vec();
+    huge.extend_from_slice(&bytes);
+    assert!(matches!(
+        carrier::unwrap(CarrierClass::Stream, &huge),
+        Err(FrameError::Oversized(_))
+    ));
+
+    let text = carrier::wrap(CarrierClass::Text, &bytes).unwrap();
+    assert!(!text.contains(&b'='));
+    assert_eq!(carrier::unwrap(CarrierClass::Text, &text).unwrap(), bytes);
+    let mut padded = carrier::wrap(CarrierClass::Text, &[0xFF]).unwrap();
+    padded.extend_from_slice(b"==");
+    assert!(carrier::unwrap(CarrierClass::Text, &padded).is_err());
+    // Non-canonical trailing bits: "_x" and "_w" would both decode to 0xFF.
+    assert!(carrier::unwrap(CarrierClass::Text, b"_x").is_err());
+    assert_eq!(
+        carrier::unwrap(CarrierClass::Text, b"_w").unwrap(),
+        vec![0xFF]
+    );
+}
