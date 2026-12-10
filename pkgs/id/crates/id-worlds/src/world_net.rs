@@ -2353,6 +2353,8 @@ impl WorldClient {
     }
 }
 
+/// Admission lock and account tag calls (#21488).
+mod admission;
 /// Client-side coordinator for concurrent world sessions (split out, #16255).
 mod sessions;
 pub use sessions::{WorldSessionHandle, WorldSessions};
