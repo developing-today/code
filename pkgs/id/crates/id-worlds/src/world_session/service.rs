@@ -312,12 +312,11 @@ impl WorldService {
         }
     }
 
-    /// Configure a read-only replica as the data source for member joins on
-    /// this hosted service. The replica is a separate service so its world,
-    /// modules, and read-only actor stay together at the routing boundary.
-    ///
-    /// Admin and management requests continue to resolve through the
-    /// primary service. The replica cannot be promoted or used as a writer.
+    /// Configure a read-only service for member joins on this hosted world.
+    /// Keeping it as a separate service keeps its world, module store, and
+    /// read-only actor together at the routing boundary. Hub-level admin and
+    /// creation requests still use the primary service; join sessions strip
+    /// the replica service's admin token.
     pub fn with_member_read_replica(mut self, replica: WorldService) -> anyhow::Result<Self> {
         anyhow::ensure!(
             replica.world.is_read_only(),
@@ -329,6 +328,19 @@ impl WorldService {
         );
         self.member_read_replica = Some(Arc::new(replica));
         Ok(self)
+    }
+
+    /// Return the configured replica service for a member join. The caller
+    /// passes the returned service only for the lifetime of that join; world
+    /// creation and admin frames continue to use the hub's primary service.
+    pub(crate) fn member_join_replica(&self) -> Option<WorldService> {
+        self.member_read_replica.as_deref().map(|replica| {
+            let mut replica = replica.clone();
+            // A member read session never inherits admin authority from the
+            // replica service's construction context.
+            replica.admin_token = None;
+            replica
+        })
     }
 
     /// The world's host metrics registry (F11.7), for metering the
