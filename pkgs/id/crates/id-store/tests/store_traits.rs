@@ -1092,6 +1092,10 @@ async fn test_the_methods_outside_the_sync_path_refuse_with_a_reason() {
             operation["native_result"].as_str().unwrap(),
             "TraitStoreError::Unsupported"
         );
+        assert_eq!(
+            operation["hosted_code"].as_str().unwrap(),
+            "STORE_OPERATION_UNSUPPORTED"
+        );
         let method = operation["operation"].as_str().unwrap();
         let expected_reason = operation["reason"].as_str().unwrap();
         let result = match method {

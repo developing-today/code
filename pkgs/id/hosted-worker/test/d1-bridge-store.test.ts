@@ -244,6 +244,7 @@ test("unsupported store-trait operations use the shared typed refusal contract",
   const dynamicStore = store as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
 
   for (const operation of contract.operations) {
+    assert.equal(operation.native_result, "TraitStoreError::Unsupported");
     const method = dynamicStore[operation.hosted_method];
     if (typeof method !== "function") {
       assert.fail(`${operation.hosted_method} is exposed at the D1 boundary`);
