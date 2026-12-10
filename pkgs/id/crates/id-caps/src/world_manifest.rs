@@ -529,7 +529,19 @@ pub fn plan(desired: &WorldManifest, current: &WorldState) -> Vec<ApplyStep> {
 /// past the pending-schedule cap, a profile outside its bounds, or a
 /// module hash that is not 1 to `MAX_NAME_BYTES` hex digits (a manifest
 /// should be validated first; this is a defensive re-check, #4769).
+///
+/// Failure is atomic for this pure in-memory fold (#21712): steps fold
+/// into a clone and `state` is replaced only after every step succeeds,
+/// so an `Err` leaves `state` value-equal to its entry state. This does
+/// not make the live `id-cli` remote apply operations transactional.
 pub fn apply(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
+    let mut next = state.clone();
+    let changed = apply_steps(steps, &mut next)?;
+    *state = next;
+    Ok(changed)
+}
+
+fn apply_steps(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
     let mut changed = 0;
     for step in steps {
         match step {
@@ -1209,15 +1221,45 @@ native_memory_bytes = 16777216",
         let mut state = WorldState::default();
         let err = apply(&steps, &mut state).unwrap_err();
         assert!(format!("{err}").contains("too many schedules"), "{err}");
-        assert_eq!(state.schedules.len(), MAX_PENDING_SCHEDULES);
+        // #21712: failure is atomic, so none of the earlier schedules
+        // in this step list remain in the caller's state.
+        assert_eq!(state, WorldState::default());
         // Replacing an existing schedule at the cap is not growth and
         // still folds.
+        state.schedules = (0..MAX_PENDING_SCHEDULES)
+            .map(|i| (format!("s{i}"), 1))
+            .collect();
         let replace = [ApplyStep::ScheduleAt {
             id: "s0".to_owned(),
             at_ms: 2,
         }];
         assert_eq!(apply(&replace, &mut state).unwrap(), 1);
         assert_eq!(state.schedules.len(), MAX_PENDING_SCHEDULES);
+    }
+
+    #[test]
+    fn apply_failure_leaves_entire_state_unchanged() {
+        // #21712 oracle: an early mutating step followed by a later
+        // schedule-cap failure against pre-existing state must leave
+        // the complete WorldState value-equal to its entry state.
+        let mut state = WorldState::default();
+        state.schedules = (0..MAX_PENDING_SCHEDULES)
+            .map(|i| (format!("s{i}"), 1))
+            .collect();
+        let entry = state.clone();
+        let steps = [
+            ApplyStep::InstallModule {
+                hash: Some("abc123".to_owned()),
+                source: None,
+                seed: 9,
+            },
+            ApplyStep::ScheduleAt {
+                id: "one-too-many".to_owned(),
+                at_ms: 2,
+            },
+        ];
+        assert!(apply(&steps, &mut state).is_err());
+        assert_eq!(state, entry);
     }
 
     #[test]
