@@ -2,7 +2,7 @@
 
 use atlas_core::disclosure::DisclosureContext;
 use atlas_core::filters::Sensitivity;
-use atlas_core::query_embed::{embed_id_for, query_embed_classification, QUERY_EMBED_SCHEMA};
+use atlas_core::query_embed::{QUERY_EMBED_SCHEMA, embed_id_for, query_embed_classification};
 
 #[test]
 fn query_embed_schema_classification_and_id_determinism() {

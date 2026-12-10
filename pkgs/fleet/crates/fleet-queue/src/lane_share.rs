@@ -325,23 +325,20 @@ pub fn report_json(rows: &[LedgerRow], from: &str, through: &str) -> Value {
     let alerts = alert_fire_dates
         .iter()
         .filter_map(|date| {
-            rolling
-                .iter()
-                .find(|day| &day.date == date)
-                .map(|day| {
-                    json!({
-                        "date": day.date,
-                        "rolling_share": day.fleet_share(),
-                        "miss_breakdown": {
-                            "total": day.fleet.total,
-                            "opencode": day.fleet.opencode,
-                            "direct": day.fleet.direct,
-                            "excluded": day.fleet.excluded,
-                            "exclusions_by_reason": day.fleet.exclusions_by_reason,
-                            "fallbacks_by_reason": day.fleet.fallbacks_by_reason,
-                        }
-                    })
+            rolling.iter().find(|day| &day.date == date).map(|day| {
+                json!({
+                    "date": day.date,
+                    "rolling_share": day.fleet_share(),
+                    "miss_breakdown": {
+                        "total": day.fleet.total,
+                        "opencode": day.fleet.opencode,
+                        "direct": day.fleet.direct,
+                        "excluded": day.fleet.excluded,
+                        "exclusions_by_reason": day.fleet.exclusions_by_reason,
+                        "fallbacks_by_reason": day.fleet.fallbacks_by_reason,
+                    }
                 })
+            })
         })
         .collect::<Vec<_>>();
     let latest = rolling.last().map(|day| {

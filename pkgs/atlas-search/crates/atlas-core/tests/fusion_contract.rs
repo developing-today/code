@@ -11,12 +11,24 @@ fn fts_match_expr_and_rrf_fusion_ranking() {
     assert!(expr.contains("10192"));
 
     let fts = vec![
-        BranchHit { chunk_id: 10, dist: None },
-        BranchHit { chunk_id: 20, dist: None },
+        BranchHit {
+            chunk_id: 10,
+            dist: None,
+        },
+        BranchHit {
+            chunk_id: 20,
+            dist: None,
+        },
     ];
     let vec_hits = vec![
-        BranchHit { chunk_id: 20, dist: Some(0.12) },
-        BranchHit { chunk_id: 30, dist: Some(0.25) },
+        BranchHit {
+            chunk_id: 20,
+            dist: Some(0.12),
+        },
+        BranchHit {
+            chunk_id: 30,
+            dist: Some(0.25),
+        },
     ];
 
     let (fused, dists) = fuse(&fts, &vec_hits);

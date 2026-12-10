@@ -1,8 +1,8 @@
 //! Contract tests for `atlas_core::github_comments`.
 
 use atlas_core::github_comments::{
-    github_comments_source_registration, provenance_mark, CommentKind, CommentWatermarks,
-    GITHUB_COMMENTS_SOURCE_CLASS, GITHUB_COMMENTS_SOURCE_ID, GITHUB_COMMENT_SCHEMA,
+    CommentKind, CommentWatermarks, GITHUB_COMMENT_SCHEMA, GITHUB_COMMENTS_SOURCE_CLASS,
+    GITHUB_COMMENTS_SOURCE_ID, github_comments_source_registration, provenance_mark,
 };
 
 #[test]

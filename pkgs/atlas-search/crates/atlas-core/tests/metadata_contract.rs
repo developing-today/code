@@ -2,8 +2,8 @@
 
 use atlas_core::classification::Tier;
 use atlas_core::metadata::{
-    canonical_sensitivity_for_tier, project_metadata, CURRENT_SCHEMA_VERSION, MAX_DEPTH,
-    MAX_INPUT_BYTES, MOST_RESTRICTIVE_SENSITIVITY,
+    CURRENT_SCHEMA_VERSION, MAX_DEPTH, MAX_INPUT_BYTES, MOST_RESTRICTIVE_SENSITIVITY,
+    canonical_sensitivity_for_tier, project_metadata,
 };
 
 #[test]

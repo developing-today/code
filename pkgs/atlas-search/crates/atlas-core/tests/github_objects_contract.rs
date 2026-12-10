@@ -1,7 +1,7 @@
 //! Contract tests for `atlas_core::github_objects`.
 
 use atlas_core::github_objects::{
-    blob_address, in_estate, RepoCursor, BLOB_ADDRESS_PREFIX, ESTATE_OWNERS,
+    BLOB_ADDRESS_PREFIX, ESTATE_OWNERS, RepoCursor, blob_address, in_estate,
 };
 
 #[test]

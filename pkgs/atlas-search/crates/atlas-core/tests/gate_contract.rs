@@ -1,6 +1,6 @@
 //! Contract tests for `atlas_core::gate`.
 
-use atlas_core::gate::{BatchState, GateStage, GATE_RECORDS_V1_DDL, STRIKE_LIMIT};
+use atlas_core::gate::{BatchState, GATE_RECORDS_V1_DDL, GateStage, STRIKE_LIMIT};
 
 #[test]
 fn gate_constants_and_stage_roundtrip() {
