@@ -1,0 +1,4 @@
+## Platform-agnostic calc-basic package (Starter Conformance Library, #21551).
+package [App] {
+    lib: "../../../examples/roc-world/package.roc",
+}
