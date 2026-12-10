@@ -281,15 +281,10 @@ test("after the switch an append is admitted against the D1 plane's ceiling", as
 test("D1 usage drives the tenant step, refuses DO growth, and preserves append and export", async () => {
   // Oracle: #15538's dual-plane budget criterion and #5868 decisions 3–5;
   // D1 bytes must drive the tenant step, while its reserve and exit paths survive.
-  const { db, userDo, open, peer, author, events } = await setup();
+  const { db, userDo, open, peer, author } = await setup();
   assert.equal((await userDo.fetch(routed("/v1/kv/recover", { method: "PUT", body: "reclaimable" }))).status, 200);
-  const large = await signEvent(author, {
-    seq: 2,
-    backlink: events[1].idBytes,
-    kind: "message",
-    body: new Uint8Array(60_000).fill(7),
-  });
-  assert.deepEqual(await push(userDo, peer, [large]), ["accepted"]);
+  const filler = await chainOf(author, 64);
+  assert.deepEqual(await push(userDo, peer, filler.slice(2)), Array(62).fill("accepted"));
   assert.equal((await migrate(userDo, "/v1/migration/rehome-d1")).status, 200);
   assert.equal((await migrate(userDo, "/v1/migration/event-log/serve-d1")).status, 200);
 
@@ -322,8 +317,8 @@ test("D1 usage drives the tenant step, refuses DO growth, and preserves append a
   assert.equal((await metered.fetch(routed("/v1/kv/recover", { method: "DELETE" }))).status, 200, "reclaim stays available");
   assert.equal((await metered.fetch(routed("/v1/export"))).status, 200, "the exit path stays available");
   const append = await signEvent(author, {
-    seq: 3,
-    backlink: large.idBytes,
+    seq: 64,
+    backlink: filler[63].idBytes,
     kind: "message",
     body: new TextEncoder().encode("reserved append"),
   });
