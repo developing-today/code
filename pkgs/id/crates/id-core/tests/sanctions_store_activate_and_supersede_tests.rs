@@ -6,11 +6,11 @@
     missing_debug_implementations
 )]
 
-use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_core::boundary::EnforcementPoint;
 use id_core::sanctions::{ListSource, ListVersion, SanctionsBoundary, SanctionsEntry};
 use id_core::sanctions_store::sign_list;
+use std::collections::BTreeSet;
 
 fn supplier_key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -59,7 +59,9 @@ fn activate_requires_validated_and_supersedes_prior_version() {
     let key = supplier_key(4);
     let mut store = ListVersionStore::new();
 
-    store.stage(signed_version(&key, "l1", 1, 100, vec![country("CU")])).unwrap();
+    store
+        .stage(signed_version(&key, "l1", 1, 100, vec![country("CU")]))
+        .unwrap();
     assert_eq!(
         store.activate("l1", 1, 100),
         Err(ListStoreError::WrongState {
@@ -76,7 +78,9 @@ fn activate_requires_validated_and_supersedes_prior_version() {
     assert_eq!(store.active_version("l1", 150).unwrap().version, 1);
 
     // Stage, validate, and activate v2 with effective_from = 300.
-    store.stage(signed_version(&key, "l1", 2, 300, vec![country("IR")])).unwrap();
+    store
+        .stage(signed_version(&key, "l1", 2, 300, vec![country("IR")]))
+        .unwrap();
     store.validate("l1", 2, &key.verifying_key()).unwrap();
     store.activate("l1", 2, 250).unwrap();
 
