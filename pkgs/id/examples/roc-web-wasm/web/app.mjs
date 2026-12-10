@@ -20,7 +20,7 @@ const CATEGORIES = [
 ];
 
 const APP_CATALOG = [
-  // Games (12)
+  // Games (13)
   {
     id: "chess",
     name: "Chess",
@@ -67,6 +67,7 @@ const APP_CATALOG = [
   { id: "orbit", name: "Orbit", category: "games", wasm: "./apps/orbit-web.wasm", subtitle: "Orbital gravity arcade simulator.", controls: "Arrow keys adjust thrust; Space steps.", caps: ["layout.self", "time.tick"] },
   { id: "pacifism", name: "Pacifism", category: "games", wasm: "./apps/pacifism-web.wasm", subtitle: "Arena gate-trigger survival game.", controls: "Arrow keys / WASD steer through gates.", caps: ["layout.self", "time.tick"] },
   { id: "territory", name: "Territory", category: "games", wasm: "./apps/territory-web.wasm", subtitle: "Turn-based territory capture board game.", controls: "Arrows select cell; Enter claims.", caps: ["layout.self", "players"] },
+  { id: "battleship", name: "Battleship", category: "games", wasm: "./apps/battleship-web.wasm", subtitle: "Two-player Battleship with per-viewer views and placements committed before play.", controls: "Switch viewer, place or auto-place ships, ready, fire, reveal.", caps: ["layout.self"] },
 
   // Social (6)
   { id: "irc", name: "IRC Chat", category: "social", wasm: "./apps/irc-web.wasm", subtitle: "Channel chat with /join, /say, /reply, /quote, /hist.", controls: "Type IRC slash commands or click actions.", caps: ["layout.self", "chat.say", "chat.history"] },
@@ -84,7 +85,7 @@ const APP_CATALOG = [
   { id: "mind-map", name: "Mind Map", category: "knowledge", wasm: "./apps/mind-map-web.wasm", subtitle: "Stable-ID tree nodes with cross-links and reparenting.", controls: "Add cross-links, reparent, or rename nodes.", caps: ["layout.self"] },
   { id: "sketch", name: "Sketch", category: "knowledge", wasm: "./apps/sketch-web.wasm", subtitle: "Vector strokes with preview-only drafts and undo/copy provenance.", controls: "Begin draft, confirm stroke, undo, or copy.", caps: ["layout.self"] },
 
-  // Viewers & Tools (11)
+  // Viewers & Tools (15)
   { id: "docs-viewer", name: "Docs & PDF Viewer", category: "viewers", wasm: "./apps/docs-viewer-web.wasm", subtitle: "Markdown, EPUB TOC, and deterministic PDF 1.4 export.", controls: "Browse chapters and export PDF.", caps: ["layout.self"] },
   { id: "decks", name: "Decks Slides", category: "viewers", wasm: "./apps/decks-web.wasm", subtitle: "Slide decks with speaker notes and overview grid.", controls: "Left/Right navigate slides.", caps: ["layout.self"] },
   { id: "image-viewer", name: "Image Viewer", category: "viewers", wasm: "./apps/image-viewer-web.wasm", subtitle: "Pan/zoom, EXIF/BLAKE3 bar, and terminal display ladder.", controls: "Pan/zoom commands or click controls.", caps: ["layout.self"] },
@@ -94,6 +95,11 @@ const APP_CATALOG = [
   { id: "file-explorer", name: "File Explorer", category: "viewers", wasm: "./apps/file-explorer-web.wasm", subtitle: "ID store browser with BLAKE3 digests and open-with dispatch.", controls: "Browse store items and metadata.", caps: ["layout.self"] },
   { id: "graph-explorer", name: "Graph Explorer (D5)", category: "viewers", wasm: "./apps/graph-explorer-web.wasm", subtitle: "Deterministic D5 polar radial graph and list/tree floor.", controls: "Focus, open, or inspect nodes and edges.", caps: ["layout.self"] },
   { id: "qr", name: "QR & D1 URI", category: "viewers", wasm: "./apps/qr-web.wasm", subtitle: "Canonical D1 uppercase alphanumeric QR encode/decode.", controls: "Encode or verify D1 URIs.", caps: ["layout.self"] },
+  { id: "cal-personal", name: "Personal Calendar", category: "viewers", wasm: "./apps/cal-personal-web.wasm", subtitle: "Month and agenda views with RFC 5545 .ics import, export, and recurrence.", controls: "Add events, repeat them, page months, import or export .ics.", caps: ["layout.self"] },
+  { id: "cal-shared", name: "Shared Calendar", category: "viewers", wasm: "./apps/cal-shared-web.wasm", subtitle: "Multi-writer calendar that keeps concurrent edits visible and shares free/busy per viewer.", controls: "Switch writers, add or move events, grant levels, sync, show free/busy.", caps: ["layout.self"] },
+  { id: "checklist", name: "Checklist", category: "viewers", wasm: "./apps/checklist-web.wasm", subtitle: "Offline shared checklists that merge in any order and flag concurrent edits.", controls: "Switch writers, add, tick, reorder or clear items, sync.", caps: ["layout.self"] },
+  { id: "timers", name: "Timers", category: "viewers", wasm: "./apps/timers-web.wasm", subtitle: "Countdown timers and a Pomodoro cycle that ring even while the app is closed.", controls: "Start, pause, resume or cancel named timers; run or skip Pomodoro phases.", caps: ["layout.self"] },
+  { id: "poll", name: "Poll", category: "viewers", wasm: "./apps/poll-web.wasm", subtitle: "Plurality, approval, or ranked-choice voting with one ballot each.", controls: "Ask, add options, vote by number, close.", caps: ["layout.self"] },
   { id: "qotd", name: "QOTD", category: "viewers", wasm: "./apps/qotd-web.wasm", subtitle: "Deterministic daily quote with curated fallback.", controls: "Inspect daily quote and submit additions.", caps: ["layout.self"] },
   { id: "recommendations", name: "Recommendations", category: "viewers", wasm: "./apps/recommendations-web.wasm", subtitle: "Versioned provenance envelopes with read-authority filtering.", controls: "Browse merged Recent, Recommendations, and Activity.", caps: ["layout.self"] },
 
