@@ -94,8 +94,10 @@ struct ErrPrep(HookId);
 impl PrepareHook for ErrPrep {
     fn id(&self) -> &HookId { &self.0 }
     fn namespace(&self) -> &str { "err" }
-    fn prepare(&self, _input: &PrepareInput<'_>) -> Result<PrepareDecision, String> {
-        Err("prepare failed".to_string())
+    fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
+        PrepareDecision::Veto {
+            reason: "prepare failed".to_string(),
+        }
     }
 }
 
