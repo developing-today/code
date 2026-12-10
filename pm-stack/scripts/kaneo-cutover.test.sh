@@ -5,6 +5,9 @@
 # doc/pm-stack/COLD-RESTORE-RUNBOOK.md step 1 — promotion may happen only
 # when the old writer is fenced (proven by fence-check.sh) AND the final
 # delta has landed (target table count and exact rows equal the source's).
+# Rollback oracle: both the local source and promoted target writers must
+# remain fenced through snapshot export; a failed post-export fence check
+# must prevent pg_restore into the source.
 # A refused promotion must not touch the stores at all.
 #
 # Every external binary is stubbed (pg_dump, pg_restore, psql on
@@ -72,8 +75,16 @@ STUB
 cat >"$TMP/bin/pg_restore" <<'STUB'
 #!/usr/bin/env bash
 dsn=""
+clean=0
+if_exists=0
+exit_on_error=0
+single_transaction=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --clean) clean=1; shift ;;
+    --if-exists) if_exists=1; shift ;;
+    --exit-on-error) exit_on_error=1; shift ;;
+    --single-transaction) single_transaction=1; shift ;;
     -d) dsn="$2"; shift 2 ;;
     *) shift ;;
   esac
@@ -84,6 +95,9 @@ case "$dsn" in
   *) echo "stub pg_restore: unknown dsn" >&2; exit 1 ;;
 esac
 printf 'pg_restore:%s\n' "$role" >>"$CUTOVER_FIXTURE_DIR/log"
+if [ "$role" = source ]; then
+  printf 'single-transaction=%s clean=%s if-exists=%s exit-on-error=%s\n' "$single_transaction" "$clean" "$if_exists" "$exit_on_error" >"$CUTOVER_FIXTURE_DIR/restore-source-flags"
+fi
 STUB
 chmod +x "$TMP/bin/psql" "$TMP/bin/pg_dump" "$TMP/bin/pg_restore"
 
@@ -131,6 +145,47 @@ run() { "$BASH_BIN" "$DRIVER" "$@" 2>&1; }
 
 common=(--pg-bin-dir "$TMP/bin" --source-dsn-file "$TMP/source.dsn" --target-dsn-file "$TMP/target.dsn" --target-home cluster-postgres --target-host target-db)
 promote=(--backup-record-file "$TMP/backup.json" --kaneo-recovery-record-file "$TMP/kaneo-recovery.json")
+
+# Rollback checks the promoted target separately from the local source writer.
+cat >"$TMP/promoted-fence-check.sh" <<'STUB'
+#!/usr/bin/env bash
+host=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --target-host)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || exit 2
+      host="$2"
+      shift 2
+      ;;
+    *) exit 2 ;;
+  esac
+done
+[ "$host" = 'target-db' ] || exit 2
+echo 'FENCED: promoted target writer stopped'
+STUB
+chmod +x "$TMP/promoted-fence-check.sh"
+promoted_fence=(--rollback-target-fence-check "$TMP/promoted-fence-check.sh")
+
+# A directory is searchable/executable on Unix but is not a fence checker.
+mkdir "$TMP/not-a-fence-checker"
+status=0
+out="$(run --mode rollback --dump-file "$TMP/not-a-checker.dump" --rollback-target-fence-check "$TMP/not-a-fence-checker" "${common[@]}")" || status=$?
+if [ "$status" -eq 2 ] && [[ "$out" == *'not a regular executable file'* ]] && [[ "$out" != *'PREFLIGHT OK'* ]]; then
+  pass 'rollback rejects a directory as the promoted-target fence checker before preflight'
+else
+  fail "rollback validates the target fence checker as a regular executable file before preflight (exit $status, output: $out)"
+fi
+
+# Rollback without an explicit promoted-target checker is a usage error before
+# any helper or store command can run.
+reset_log
+status=0
+out="$(run --mode rollback --dump-file "$TMP/no-target-fence.dump" "${common[@]}")" || status=$?
+if [ "$status" -eq 2 ] && log_is_empty && [[ "$out" == *'--rollback-target-fence-check is required'* ]]; then
+  pass 'rollback refuses to proceed without an explicit promoted-target fence checker'
+else
+  fail "rollback requires a promoted-target fence checker before any subprocess (exit $status, log: $(cat "$TMP/fx/log" | tr '\n' ' '), output: $out)"
+fi
 
 # 1. presync dumps then restores, and passes on schema parity.
 set_counts '45 90139' '45 0'
@@ -294,7 +349,7 @@ fi
 # 8. rollback refuses while a writer is running — and touches nothing.
 set_counts '45 90139' '45 90500'
 reset_log
-if out="$(run --mode rollback --dump-file "$TMP/k8.dump" --receipt "$TMP/r8.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-kaneo-running.txt" "${common[@]}")"; then
+if out="$(run --mode rollback --dump-file "$TMP/k8.dump" --receipt "$TMP/r8.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-kaneo-running.txt" "${promoted_fence[@]}" "${common[@]}")"; then
   fail "rollback refuses while unfenced (exit 0, got: $out)"
 else
   if [ "$?" -eq 3 ] && log_is_empty && grep -q 'REFUSED' "$TMP/r8.md"; then
@@ -306,12 +361,18 @@ fi
 
 # 9. rollback replays target→source and passes on exact parity.
 set_counts '45 90500' '45 90500'
+rm -f "$TMP/fx/restore-source-flags"
 reset_log
-if out="$(run --mode rollback --dump-file "$TMP/k9.dump" --receipt "$TMP/r9.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-clean.txt" "${common[@]}")"; then
+if out="$(run --mode rollback --dump-file "$TMP/k9.dump" --receipt "$TMP/r9.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-clean.txt" "${promoted_fence[@]}" "${common[@]}")"; then
   if [ "$(cat "$TMP/fx/log" | tr '\n' ' ')" = "pg_dump:target pg_restore:source psql psql " ]; then
     pass 'rollback dumps the target then replays into the source'
   else
     fail "rollback dumps the target then replays into the source (log: $(cat "$TMP/fx/log" | tr '\n' ' '))"
+  fi
+  if [ "$(cat "$TMP/fx/restore-source-flags")" = 'single-transaction=1 clean=1 if-exists=1 exit-on-error=1' ]; then
+    pass 'rollback atomically replaces source objects from the target snapshot and stops on restore errors'
+  else
+    fail "rollback replaces source objects from the target snapshot (got: $(cat "$TMP/fx/restore-source-flags"))"
   fi
   case "$out" in
   *'ROLLBACK OK'*FENCED*) pass 'rollback passes when fenced and parity holds' ;;
@@ -326,10 +387,126 @@ else
   fail "rollback passes when fenced and parity holds (exit $?, got: $out)"
 fi
 
+# 9b. rollback rechecks the local source writer after snapshot export and
+# before replaying into the source.
+cat >"$TMP/fence-changes-after-dump.sh" <<'STUB'
+#!/usr/bin/env bash
+calls_file="$CUTOVER_FIXTURE_DIR/fence-calls"
+calls=0
+[ ! -r "$calls_file" ] || calls="$(cat "$calls_file")"
+calls=$((calls + 1))
+printf '%s\n' "$calls" >"$calls_file"
+if [ "$calls" -eq 1 ]; then
+  echo 'FENCED: local source writer stopped before target snapshot'
+else
+  echo 'UNFENCED: local source writer active before source restore'
+  exit 1
+fi
+STUB
+chmod +x "$TMP/fence-changes-after-dump.sh"
+set_counts '45 90500' '45 90500'
+rm -f "$TMP/fx/fence-calls"
+reset_log
+status=0
+out="$(run --mode rollback --dump-file "$TMP/k9b.dump" --receipt "$TMP/r9b.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-clean.txt" --fence-check "$TMP/fence-changes-after-dump.sh" "${promoted_fence[@]}" "${common[@]}")" || status=$?
+if [ "$status" -eq 3 ] && [ "$(cat "$TMP/fx/log" | tr '\n' ' ')" = 'pg_dump:target ' ] && [ "$(cat "$TMP/fx/fence-calls")" -eq 2 ] && grep -q 'REFUSED' "$TMP/r9b.md"; then
+  pass 'rollback refuses source replay when the local source writer is no longer fenced after snapshot export'
+else
+  fail "rollback rechecks the local source fence before replay (exit $status, log: $(cat "$TMP/fx/log" | tr '\n' ' '), output: $out)"
+fi
+
+# 9c. target fencing is rechecked after the snapshot and before source replay.
+cat >"$TMP/promoted-fence-changes-after-dump.sh" <<'STUB'
+#!/usr/bin/env bash
+host=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --target-host)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || exit 2
+      host="$2"
+      shift 2
+      ;;
+    *) exit 2 ;;
+  esac
+done
+[ "$host" = 'target-db' ] || exit 2
+calls_file="$CUTOVER_FIXTURE_DIR/target-fence-calls"
+calls=0
+[ ! -r "$calls_file" ] || calls="$(cat "$calls_file")"
+calls=$((calls + 1))
+printf '%s\n' "$calls" >"$calls_file"
+if [ "$calls" -eq 1 ]; then
+  echo 'FENCED: promoted target writer stopped before snapshot'
+else
+  echo 'UNFENCED: promoted target writer active before source restore'
+  exit 1
+fi
+STUB
+chmod +x "$TMP/promoted-fence-changes-after-dump.sh"
+set_counts '45 90500' '45 90500'
+rm -f "$TMP/fx/target-fence-calls"
+reset_log
+status=0
+out="$(run --mode rollback --dump-file "$TMP/k9c.dump" --receipt "$TMP/r9c.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-clean.txt" --rollback-target-fence-check "$TMP/promoted-fence-changes-after-dump.sh" "${common[@]}")" || status=$?
+if [ "$status" -eq 3 ] && [ "$(cat "$TMP/fx/log" | tr '\n' ' ')" = 'pg_dump:target ' ] && [ "$(cat "$TMP/fx/target-fence-calls")" -eq 2 ] && grep -q 'REFUSED' "$TMP/r9c.md"; then
+  pass 'rollback refuses source replay when the promoted target is no longer fenced after snapshot export'
+else
+  fail "rollback rechecks promoted target fence before source replay (exit $status, log: $(cat "$TMP/fx/log" | tr '\n' ' '), output: $out)"
+fi
+
+# 9d. the local source fence is checked last, because the target checker may
+# take long enough for the local manager to restart while that check runs.
+cat >"$TMP/source-fence-after-target-recheck.sh" <<'STUB'
+#!/usr/bin/env bash
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --units-dir | --containers-file)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || exit 2
+      shift 2
+      ;;
+    *) exit 2 ;;
+  esac
+done
+calls_file="$CUTOVER_FIXTURE_DIR/source-fence-calls"
+calls=0
+[ ! -r "$calls_file" ] || calls="$(cat "$calls_file")"
+calls=$((calls + 1))
+printf '%s\n' "$calls" >"$calls_file"
+if [ "$calls" -eq 2 ] && [ -e "$CUTOVER_FIXTURE_DIR/target-recheck-complete" ]; then
+  echo 'UNFENCED: local source writer restarted during target recheck'
+  exit 1
+fi
+echo 'FENCED: local source writer stopped'
+STUB
+cat >"$TMP/promoted-fence-completes-last.sh" <<'STUB'
+#!/usr/bin/env bash
+[ "$#" -eq 2 ] && [ "$1" = '--target-host' ] && [ "$2" = 'target-db' ] || exit 2
+calls_file="$CUTOVER_FIXTURE_DIR/target-last-fence-calls"
+calls=0
+[ ! -r "$calls_file" ] || calls="$(cat "$calls_file")"
+calls=$((calls + 1))
+printf '%s\n' "$calls" >"$calls_file"
+if [ "$calls" -eq 2 ]; then
+  : >"$CUTOVER_FIXTURE_DIR/target-recheck-complete"
+fi
+echo 'FENCED: promoted target writer stopped'
+STUB
+chmod +x "$TMP/source-fence-after-target-recheck.sh" "$TMP/promoted-fence-completes-last.sh"
+set_counts '45 90500' '45 90500'
+rm -f "$TMP/fx/source-fence-calls" "$TMP/fx/target-last-fence-calls" "$TMP/fx/target-recheck-complete"
+reset_log
+status=0
+out="$(run --mode rollback --dump-file "$TMP/k9d.dump" --receipt "$TMP/r9d.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-clean.txt" --fence-check "$TMP/source-fence-after-target-recheck.sh" --rollback-target-fence-check "$TMP/promoted-fence-completes-last.sh" "${common[@]}")" || status=$?
+if [ "$status" -eq 3 ] && [ "$(cat "$TMP/fx/log" | tr '\n' ' ')" = 'pg_dump:target ' ] && [ "$(cat "$TMP/fx/source-fence-calls")" -eq 2 ] && [ "$(cat "$TMP/fx/target-last-fence-calls")" -eq 2 ] && grep -q 'REFUSED' "$TMP/r9d.md"; then
+  pass 'rollback checks the local source fence after the promoted-target recheck before source replay'
+else
+  fail "rollback leaves the local source fence as the last check before replay (exit $status, log: $(cat "$TMP/fx/log" | tr '\n' ' '), output: $out)"
+fi
+
 # 10. rollback fails when the replayed source still disagrees with the target.
 set_counts '45 90400' '45 90500'
 reset_log
-if out="$(run --mode rollback --dump-file "$TMP/k10.dump" --receipt "$TMP/r10.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-clean.txt" "${common[@]}")"; then
+if out="$(run --mode rollback --dump-file "$TMP/k10.dump" --receipt "$TMP/r10.md" --units-dir "$TMP/units" --containers-file "$TMP/containers-clean.txt" "${promoted_fence[@]}" "${common[@]}")"; then
   fail "rollback fails on replay mismatch (exit 0, got: $out)"
 else
   if [ "$?" -eq 4 ] && grep -q 'FAIL — replay parity' "$TMP/r10.md"; then
@@ -341,7 +518,7 @@ fi
 
 # 11. rollback rejects --unreachable: the writer being fenced is local.
 reset_log
-if run --mode rollback --unreachable --dump-file "$TMP/k11.dump" "${common[@]}" >/dev/null 2>&1; then
+if run --mode rollback --unreachable --dump-file "$TMP/k11.dump" "${promoted_fence[@]}" "${common[@]}" >/dev/null 2>&1; then
   fail 'rollback --unreachable exits 2'
 else
   [ "$?" -eq 2 ] && log_is_empty && pass 'rollback --unreachable exits 2 with no subprocess' || fail 'rollback --unreachable exits 2 with no subprocess'
@@ -385,7 +562,7 @@ printf 'fence\n' >>"$CUTOVER_FIXTURE_DIR/log"
 echo 'FENCED: fixture'
 STUB
 chmod +x "$TMP/bin/fence-spy"
-safe=(--pg-bin-dir "$TMP/bin" --source-dsn-file "$TMP/source.dsn" --target-dsn-file "$TMP/target.dsn" --fence-check "$TMP/bin/fence-spy" --dump-file "$TMP/safety.dump" --receipt "$TMP/safety.md" --backup-record-file "$TMP/backup.json")
+safe=(--pg-bin-dir "$TMP/bin" --source-dsn-file "$TMP/source.dsn" --target-dsn-file "$TMP/target.dsn" --fence-check "$TMP/bin/fence-spy" --rollback-target-fence-check "$TMP/promoted-fence-check.sh" --dump-file "$TMP/safety.dump" --receipt "$TMP/safety.md" --backup-record-file "$TMP/backup.json")
 reject_identity() {
   local label="$1" mode status
   shift
