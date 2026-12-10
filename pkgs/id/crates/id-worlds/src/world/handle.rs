@@ -41,6 +41,7 @@ use crate::world_function_tick::FunctionTickDriver;
 #[cfg(feature = "sandbox-exec")]
 use crate::world_intent::IntentResolver;
 
+mod admission;
 mod portal;
 
 #[derive(Default)]
