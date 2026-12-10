@@ -8,7 +8,8 @@ use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
     Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
     CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError, EnvelopeFieldsV1,
-    JournalLinkV1, PayloadV1, ReplyRouteV1, open_frame,
+    JournalLinkV1, PayloadV1, ReplyRouteV1, check_carrier_floor, check_reply_route_floor,
+    open_frame,
 };
 use id_sync::wire_frame::carrier::{self, CarrierClass};
 use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES};
@@ -649,4 +650,107 @@ fn carrier_unwrapping_is_strict() {
         carrier::unwrap(CarrierClass::Text, b"_w").unwrap(),
         vec![0xFF]
     );
+}
+
+#[test]
+fn carrier_registry_tiers_are_pinned() {
+    // The registry is the floor check's only source of tiers; pin
+    // every assignment so a quiet edit cannot lower a carrier.
+    for (name, tier) in [
+        ("quic", 3),
+        ("tor", 3),
+        ("wss", 2),
+        ("mqtt", 2),
+        ("rest", 2),
+        ("https-sse", 2),
+        ("email", 1),
+        ("idbundle", 1),
+    ] {
+        assert_eq!(carrier::security_tier_of(name), Some(tier), "{name}");
+    }
+    assert_eq!(carrier::security_tier_of("gopher"), None);
+    assert_eq!(carrier::security_tier_of("telnet"), None);
+}
+
+#[test]
+fn carrier_floor_refuses_downgrades_and_unknown_carriers() {
+    assert_eq!(check_carrier_floor("quic", 3, false), Ok(3));
+    assert_eq!(check_carrier_floor("wss", 2, false), Ok(2));
+    assert_eq!(
+        check_carrier_floor("idbundle", 2, false),
+        Err(EnvelopeError::CarrierDowngrade {
+            carrier: "idbundle".to_owned(),
+            tier: 1,
+            required: 2,
+        })
+    );
+    assert_eq!(
+        check_carrier_floor("gopher", 0, false),
+        Err(EnvelopeError::UnknownCarrier("gopher".to_owned()))
+    );
+    // The audit's encryption exception: an end-to-end encrypted
+    // payload raises the effective confidentiality tier to 3, while
+    // the refusal above still reports the carrier's own tier.
+    assert_eq!(check_carrier_floor("email", 3, true), Ok(3));
+    assert_eq!(
+        check_carrier_floor("email", 3, false),
+        Err(EnvelopeError::CarrierDowngrade {
+            carrier: "email".to_owned(),
+            tier: 1,
+            required: 3,
+        })
+    );
+}
+
+#[test]
+fn reply_route_floor_is_checked_on_build_and_open() {
+    // The golden route (https-sse, floor 2) still builds and opens.
+    assert!(check_reply_route_floor(&route()).is_ok());
+    let good = envelope()
+        .to_frame(carrier_frame(), Some(&route()))
+        .unwrap();
+    assert!(open_frame(&good).is_ok());
+
+    // A route signed for a tier-1 carrier under a floor of 2: the
+    // envelope must be re-signed for the downgraded route's hash, and
+    // both the build and the open then refuse it.
+    let mut weak = route();
+    weak.adapter = "idbundle".to_owned();
+    let mut weak_fields = fields(1, 0xE1, b"e2e4");
+    weak_fields.reply_route_hash = Some(weak.hash().unwrap());
+    let weak_envelope = weak_fields.sign(&key(3)).unwrap();
+    assert_eq!(
+        weak_envelope.to_frame(carrier_frame(), Some(&weak)),
+        Err(EnvelopeError::CarrierDowngrade {
+            carrier: "idbundle".to_owned(),
+            tier: 1,
+            required: 2,
+        })
+    );
+    // Built by hand (bypassing to_frame's check), the frame is still
+    // refused at open time.
+    let mut frame = carrier_frame();
+    frame.extensions = vec![(EXT_REPLY_ROUTE, weak.encode().unwrap())];
+    frame.payload = weak_envelope.encode().unwrap();
+    assert_eq!(
+        open_frame(&frame.encode().unwrap()),
+        Err(EnvelopeError::CarrierDowngrade {
+            carrier: "idbundle".to_owned(),
+            tier: 1,
+            required: 2,
+        })
+    );
+
+    // An unregistered adapter fails closed, at either end.
+    let mut unknown = route();
+    unknown.adapter = "gopher".to_owned();
+    assert_eq!(
+        check_reply_route_floor(&unknown),
+        Err(EnvelopeError::UnknownCarrier("gopher".to_owned()))
+    );
+
+    // The same tier-1 carrier is fine when the signed floor is 1.
+    let mut low = weak.clone();
+    low.min_security_tier = 1;
+    assert!(check_reply_route_floor(&low).is_ok());
 }

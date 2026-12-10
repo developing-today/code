@@ -30,6 +30,7 @@ pub mod array_order;
 pub mod array_shorthand;
 pub mod block_list;
 pub mod boundary;
+pub mod cap_area;
 pub mod boundary_surfaces;
 pub mod canonical_cbor;
 pub mod connectivity;

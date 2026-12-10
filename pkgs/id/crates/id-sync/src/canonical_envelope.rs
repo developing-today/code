@@ -23,6 +23,15 @@
 //! - **The capability chain.** [`CapabilityChainV1`] is a root grant and
 //!   ordered delegation links, each signed by its delegator, each
 //!   narrowing scope and expiry (Theorem 2, monotonic attenuation).
+//! - **The `min_carrier` floor.** A carrier below the floor a route
+//!   or a receiver declares is refused, fail-closed
+//!   ([`check_reply_route_floor`], [`check_carrier_floor`]): the reply
+//!   route's adapter must reach the route's own signed
+//!   `min_security_tier` in the carrier registry
+//!   ([`crate::wire_frame::carrier::security_tier_of`]), checked when
+//!   a frame is built and again when it is opened. An adapter the
+//!   registry does not know cannot be shown to meet any floor, so it
+//!   is refused rather than waved through.
 //! - **Receipt-time admission.** [`Admission::admit`] checks the
 //!   validity window and the revocation of every capability in the
 //!   chain at the moment of receipt (Theorem 3), then the replay nonce
@@ -32,7 +41,8 @@
 //!
 //! Golden vectors and cross-carrier parity are pinned in
 //! `tests/id_env_v1.rs`. Later slices of #21548 wire this into the
-//! carriers themselves and add the journal buffering of Theorem 5.
+//! live carriers themselves and add the journal buffering of
+//! Theorem 5.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -43,6 +53,7 @@ use serde::ser::SerializeTuple as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
+use crate::wire_frame::carrier;
 use crate::wire_frame::{FrameError, FrameV1};
 
 /// The semantic envelope version this module reads and writes.
@@ -527,6 +538,64 @@ pub enum EnvelopeError {
     /// The frame around the envelope is refused.
     #[error(transparent)]
     Frame(#[from] FrameError),
+    /// A carrier or reply-route adapter is not in the carrier
+    /// registry, so no tier can be checked against a floor for it.
+    #[error("carrier {0} is not in the carrier registry")]
+    UnknownCarrier(String),
+    /// A carrier's tier is below the declared `min_carrier` floor.
+    #[error("carrier {carrier} (tier {tier}) is below the floor tier {required}")]
+    CarrierDowngrade {
+        /// The carrier or adapter that was refused.
+        carrier: String,
+        /// Its registry tier.
+        tier: u8,
+        /// The floor it had to reach.
+        required: u8,
+    },
+}
+
+/// The tier a carrier must reach is compared on the registry scale
+/// (0 = plaintext, 1 = signed offline, 2 = TLS/TOFU, 3 = E2E). An
+/// end-to-end encrypted payload (frame flag [`crate::wire_frame::FLAG_ENCRYPTED`])
+/// raises the *effective confidentiality* tier to 3 whatever carries
+/// it, per the Track E audit §2.3 rule 2; the carrier's own tier
+/// still governs metadata exposure, so the registry tier is what is
+/// reported in a refusal.
+///
+/// # Errors
+///
+/// [`EnvelopeError::UnknownCarrier`] for a carrier the registry does
+/// not know, [`EnvelopeError::CarrierDowngrade`] when the effective
+/// tier is below `min_security_tier`. Returns the effective tier.
+pub fn check_carrier_floor(
+    carrier_name: &str,
+    min_security_tier: u8,
+    payload_encrypted: bool,
+) -> Result<u8, EnvelopeError> {
+    let tier = carrier::security_tier_of(carrier_name)
+        .ok_or_else(|| EnvelopeError::UnknownCarrier(carrier_name.to_owned()))?;
+    let effective = if payload_encrypted { tier.max(3) } else { tier };
+    if effective < min_security_tier {
+        return Err(EnvelopeError::CarrierDowngrade {
+            carrier: carrier_name.to_owned(),
+            tier,
+            required: min_security_tier,
+        });
+    }
+    Ok(effective)
+}
+
+/// Checks a reply route's adapter against the floor the route itself
+/// signed (`min_security_tier`). The route carries no payload of its
+/// own yet, so no encryption exception applies to it.
+///
+/// # Errors
+///
+/// [`EnvelopeError::UnknownCarrier`] or
+/// [`EnvelopeError::CarrierDowngrade`], as in [`check_carrier_floor`].
+pub fn check_reply_route_floor(route: &ReplyRouteV1) -> Result<(), EnvelopeError> {
+    check_carrier_floor(&route.adapter, route.min_security_tier, false)?;
+    Ok(())
 }
 
 fn exact<T: Serialize + for<'de> Deserialize<'de>>(
@@ -655,6 +724,9 @@ impl CanonicalEnvelopeV1 {
                 "route does not match the signed commitment".to_owned(),
             ));
         }
+        if let Some(route) = route {
+            check_reply_route_floor(route)?;
+        }
         frame
             .extensions
             .retain(|(kind, _)| *kind != EXT_REPLY_ROUTE);
@@ -682,6 +754,9 @@ pub fn open_frame(
     let envelope = CanonicalEnvelopeV1::decode(&frame.payload)?;
     envelope.verify()?;
     let route = bind_reply_route(&envelope, &frame)?;
+    if let Some(route) = &route {
+        check_reply_route_floor(route)?;
+    }
     Ok((envelope, route))
 }
 
