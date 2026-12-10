@@ -16,7 +16,8 @@ fn hide_wraps_prior_state_and_clear_hide_restores_it_while_mismatch_is_idempoten
     sm.apply("alice", DeletionAction::Request { request_id: 5 }, &key)
         .unwrap();
     assert_eq!(
-        sm.apply("mod", DeletionAction::Hide { ticket_id: 99 }, &key).unwrap(),
+        sm.apply("mod", DeletionAction::Hide { ticket_id: 99 }, &key)
+            .unwrap(),
         TransitionOutcome::Applied
     );
     assert_eq!(
@@ -28,20 +29,29 @@ fn hide_wraps_prior_state_and_clear_hide_restores_it_while_mismatch_is_idempoten
     );
     // Repeat Hide with same ticket is idempotent.
     assert_eq!(
-        sm.apply("mod", DeletionAction::Hide { ticket_id: 99 }, &key).unwrap(),
+        sm.apply("mod", DeletionAction::Hide { ticket_id: 99 }, &key)
+            .unwrap(),
         TransitionOutcome::Idempotent
     );
     // ClearHide with wrong ticket is idempotent and leaves state hidden.
     assert_eq!(
-        sm.apply("mod", DeletionAction::ClearHide { ticket_id: 100 }, &key).unwrap(),
+        sm.apply("mod", DeletionAction::ClearHide { ticket_id: 100 }, &key)
+            .unwrap(),
         TransitionOutcome::Idempotent
     );
-    assert!(matches!(sm.state(), DeletionState::HiddenInProjection { .. }));
+    assert!(matches!(
+        sm.state(),
+        DeletionState::HiddenInProjection { .. }
+    ));
 
     // Matching ClearHide restores DeleteRequested { request_id: 5 }.
     assert_eq!(
-        sm.apply("mod", DeletionAction::ClearHide { ticket_id: 99 }, &key).unwrap(),
+        sm.apply("mod", DeletionAction::ClearHide { ticket_id: 99 }, &key)
+            .unwrap(),
         TransitionOutcome::Applied
     );
-    assert_eq!(sm.state(), &DeletionState::DeleteRequested { request_id: 5 });
+    assert_eq!(
+        sm.state(),
+        &DeletionState::DeleteRequested { request_id: 5 }
+    );
 }

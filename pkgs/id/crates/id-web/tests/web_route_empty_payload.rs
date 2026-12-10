@@ -105,10 +105,15 @@ fn web_route_refuses_empty_payload_before_handler() {
     let runs = Arc::new(AtomicUsize::new(0));
     let runs_c = runs.clone();
 
-    let res = admission.admit_route(op("web-empty-1"), &env, &ctx("alice", TENANT_A), move |_| {
-        runs_c.fetch_add(1, Ordering::SeqCst);
-        Ok(1u32)
-    });
+    let res = admission.admit_route(
+        op("web-empty-1"),
+        &env,
+        &ctx("alice", TENANT_A),
+        move |_| {
+            runs_c.fetch_add(1, Ordering::SeqCst);
+            Ok(1u32)
+        },
+    );
 
     assert!(res.is_err());
     assert_eq!(runs.load(Ordering::SeqCst), 0);

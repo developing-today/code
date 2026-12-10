@@ -528,8 +528,234 @@ const SAFE_INPUT_TYPES = new Set([
   "url",
 ]);
 
+/** Tones a semantic/2 `badge` or `toast` may carry; anything else is `info`. */
+const SEMANTIC_TONES = new Set(["info", "success", "warning", "error"]);
+
+/** The most points a semantic/2 `sparkline` may carry. */
+const MAX_SPARKLINE_POINTS = 512;
+
+/** Glyphs for a sparkline drawn as text, lowest to highest (matches `id-render`). */
+const SPARKLINE_RAMP = ["\u2581", "\u2582", "\u2583", "\u2584", "\u2585", "\u2586", "\u2587", "\u2588"];
+
 /**
- * Recursively lower a single Semantic v1 node into safe DOM nodes.
+ * @param {unknown} tone
+ * @returns {string}
+ */
+function semanticTone(tone) {
+  return typeof tone === "string" && SEMANTIC_TONES.has(tone) ? tone : "info";
+}
+
+/**
+ * A finite number from a JSON number or a numeric string, else `null`.
+ * @param {unknown} raw
+ * @returns {number | null}
+ */
+function semanticNumber(raw) {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  if (typeof raw !== "string" || raw.trim() === "") return null;
+  const n = Number(raw.trim());
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Format a number the way `id-render` does: at most three decimals, no
+ * trailing zeros, and never `-0`.
+ * @param {number} n
+ * @returns {string}
+ */
+function formatSemanticNumber(n) {
+  const rounded = Math.round(n * 1000) / 1000;
+  const text = String(Number(rounded.toFixed(3)));
+  return text === "-0" ? "0" : text;
+}
+
+/**
+ * Parse sparkline points: comma-separated finite numbers, 1 to 512 of them.
+ * @param {unknown} raw
+ * @returns {number[] | null}
+ */
+function parseSparklinePoints(raw) {
+  if (typeof raw !== "string") return null;
+  const parts = raw.split(",");
+  if (parts.length === 0 || parts.length > MAX_SPARKLINE_POINTS) return null;
+  const out = [];
+  for (const part of parts) {
+    const n = semanticNumber(part);
+    if (n === null) return null;
+    out.push(n);
+  }
+  return out;
+}
+
+/**
+ * A native `<meter>` plus its numbers as visible text, so the value is
+ * readable without the bar.
+ * @param {Document} docRef
+ * @param {unknown} node
+ * @returns {HTMLElement}
+ */
+function buildSemanticMeter(docRef, node) {
+  const wrap = docRef.createElement("div");
+  wrap.className = "sem-meter";
+  const rawLabel = getAttr(node, "label");
+  const label = (typeof rawLabel === "string" ? sanitizeControlChars(rawLabel, true) : "") || "Meter";
+  const rawUnit = getAttr(node, "unit");
+  const unit = typeof rawUnit === "string" ? sanitizeControlChars(rawUnit, true) : "";
+  const value = semanticNumber(getAttr(node, "value"));
+  const max = semanticNumber(getAttr(node, "max"));
+  const min = getAttr(node, "min") === undefined ? 0 : semanticNumber(getAttr(node, "min"));
+  const caption = docRef.createElement("span");
+  caption.className = "sem-meter-label";
+  caption.textContent = label;
+  wrap.append(caption);
+  if (value === null || max === null || min === null || max <= min) {
+    wrap.append(docRef.createTextNode(": unknown"));
+    return wrap;
+  }
+  const meter = docRef.createElement("meter");
+  meter.setAttribute("min", formatSemanticNumber(min));
+  meter.setAttribute("max", formatSemanticNumber(max));
+  meter.setAttribute("value", formatSemanticNumber(value));
+  meter.setAttribute("aria-label", label);
+  const clamped = Math.min(Math.max(value, min), max);
+  const percent = Math.floor(((clamped - min) / (max - min)) * 100);
+  const numbers = docRef.createElement("span");
+  numbers.className = "sem-meter-value";
+  const suffix = unit ? ` ${unit}` : "";
+  numbers.textContent = `${formatSemanticNumber(value)}/${formatSemanticNumber(max)}${suffix} (${percent}%)`;
+  wrap.append(meter, numbers);
+  return wrap;
+}
+
+/**
+ * Keys that open, close or move focus from a disclosure summary. The
+ * viewer's own key handlers send keys to the app and cancel them, so stop
+ * these at the summary and leave their native action alone.
+ */
+const DISCLOSURE_KEYS = new Set(["Enter", " ", "Spacebar", "Tab"]);
+
+function keepDisclosureKeys(summary) {
+  summary.addEventListener("keydown", (event) => {
+    if (DISCLOSURE_KEYS.has(event?.key)) event.stopPropagation?.();
+  });
+}
+
+function firstChildTagged(el, tag) {
+  for (const child of el?.childNodes ?? []) {
+    if (child?.tagName === tag) return child;
+  }
+  return null;
+}
+
+/**
+ * Give every tree branch's `<details>` a key made of its position and label
+ * path, so a rebuilt view can find the branch it replaces.
+ */
+function assignTreeKeys(el, prefix) {
+  let index = 0;
+  for (const child of el?.childNodes ?? []) {
+    if (child?.nodeType !== 1) continue;
+    if (child.classList?.contains("sem-tree-item")) {
+      const details = firstChildTagged(child, "DETAILS");
+      const label = details
+        ? (firstChildTagged(details, "SUMMARY")?.textContent ?? "")
+        : child.textContent;
+      const key = `${prefix}/${index}:${label}`;
+      index++;
+      if (details) {
+        details.dataset.treeKey = key;
+        assignTreeKeys(firstChildTagged(details, "UL"), key);
+      }
+    } else {
+      assignTreeKeys(child, prefix);
+    }
+  }
+}
+
+function collectTreeBranches(el, out) {
+  for (const child of el?.childNodes ?? []) {
+    if (child?.nodeType !== 1) continue;
+    if (child.tagName === "DETAILS" && typeof child.dataset?.treeKey === "string") {
+      out.set(child.dataset.treeKey, child);
+    }
+    collectTreeBranches(child, out);
+  }
+  return out;
+}
+
+/**
+ * Carry the reader's open or closed choice over to the rebuilt branch, as
+ * long as the app has not changed that branch's own `expanded` value.
+ */
+function keepTreeExpansion(oldRoot, newRoot) {
+  assignTreeKeys(newRoot, "");
+  const previous = collectTreeBranches(oldRoot, new Map());
+  if (previous.size === 0) return;
+  for (const [key, details] of collectTreeBranches(newRoot, new Map())) {
+    const old = previous.get(key);
+    if (!old || old.dataset.initialOpen !== details.dataset.initialOpen) continue;
+    const open = old.hasAttribute("open");
+    if (open) details.setAttribute("open", "");
+    else details.removeAttribute("open");
+    details.parentNode?.setAttribute?.("aria-expanded", open ? "true" : "false");
+  }
+}
+
+/**
+ * A sparkline as a glyph ramp with a summary, plus every value in a
+ * table, so nothing depends on seeing the shape.
+ * @param {Document} docRef
+ * @param {unknown} node
+ * @returns {HTMLElement}
+ */
+function buildSemanticSparkline(docRef, node) {
+  const fig = docRef.createElement("figure");
+  fig.className = "sem-sparkline";
+  const rawTitle = getAttr(node, "title");
+  const title = (typeof rawTitle === "string" ? sanitizeControlChars(rawTitle, true) : "") || "Series";
+  const points = parseSparklinePoints(getAttr(node, "points"));
+  const caption = docRef.createElement("figcaption");
+  if (!points) {
+    caption.textContent = `${title}: no data`;
+    fig.append(caption);
+    return fig;
+  }
+  const lo = Math.min(...points);
+  const hi = Math.max(...points);
+  const span = hi - lo;
+  const glyphs = points
+    .map((v) => {
+      if (span <= 0) return SPARKLINE_RAMP[SPARKLINE_RAMP.length / 2];
+      const idx = Math.round(((v - lo) / span) * (SPARKLINE_RAMP.length - 1));
+      return SPARKLINE_RAMP[Math.min(Math.max(idx, 0), SPARKLINE_RAMP.length - 1)];
+    })
+    .join("");
+  const summary = `min ${formatSemanticNumber(lo)}, max ${formatSemanticNumber(hi)}, last ${formatSemanticNumber(points[points.length - 1])}`;
+  caption.textContent = `${title}: ${summary}`;
+  const line = docRef.createElement("span");
+  line.className = "sem-sparkline-glyphs";
+  line.setAttribute("role", "img");
+  line.setAttribute("aria-label", `${title}: ${summary}`);
+  line.textContent = glyphs;
+  const details = docRef.createElement("details");
+  const detailsSummary = docRef.createElement("summary");
+  detailsSummary.textContent = "Values";
+  keepDisclosureKeys(detailsSummary);
+  const table = docRef.createElement("table");
+  const row = docRef.createElement("tr");
+  for (const v of points) {
+    const cell = docRef.createElement("td");
+    cell.textContent = formatSemanticNumber(v);
+    row.append(cell);
+  }
+  table.append(row);
+  details.append(detailsSummary, table);
+  fig.append(line, caption, details);
+  return fig;
+}
+
+/**
+ * Recursively lower a single semantic/1 or semantic/2 node into safe DOM nodes.
  * @param {Document} docRef
  * @param {unknown} node
  * @param {{ onAction?: (action: string, node?: unknown) => void, onInput?: (input: string) => void, onNavigate?: (href: string, node?: unknown) => void, onFormSubmit?: (payload: unknown) => void }} opts
@@ -829,6 +1055,81 @@ function buildSemanticNode(docRef, node, opts, depth) {
     el.className = "sem-note";
     el.setAttribute("role", "note");
     appendChildren(el);
+    return el;
+  }
+
+  if (kind === "meter") {
+    return buildSemanticMeter(docRef, node);
+  }
+
+  if (kind === "badge" || kind === "toast") {
+    const tone = semanticTone(getAttr(node, "tone"));
+    const el = docRef.createElement(kind === "badge" ? "span" : "div");
+    el.className = `sem-${kind} sem-tone-${tone}`;
+    el.dataset.tone = tone;
+    if (kind === "toast") {
+      if (tone === "error") {
+        el.setAttribute("role", "alert");
+      } else {
+        el.setAttribute("role", "status");
+        el.setAttribute("aria-live", "polite");
+      }
+    }
+    appendChildren(el);
+    return el;
+  }
+
+  if (kind === "sparkline") {
+    return buildSemanticSparkline(docRef, node);
+  }
+
+  if (kind === "tree") {
+    const el = docRef.createElement("ul");
+    el.className = "sem-tree";
+    el.setAttribute("role", "tree");
+    const title = getAttr(node, "title");
+    const cleanTitle = typeof title === "string" ? sanitizeControlChars(title, true) : "";
+    if (cleanTitle) el.setAttribute("aria-label", cleanTitle);
+    appendChildren(el);
+    return el;
+  }
+
+  if (kind === "tree-item") {
+    const el = docRef.createElement("li");
+    el.className = "sem-tree-item";
+    el.setAttribute("role", "treeitem");
+    const rawLabel = getAttr(node, "label");
+    const label =
+      (typeof rawLabel === "string" ? sanitizeControlChars(rawLabel, true) : "") || textVal || "";
+    const nested = [];
+    for (let i = 0; i < children.length; i++) {
+      if (!Object.hasOwn(children, i)) continue;
+      const built = buildSemanticNode(docRef, children[i], opts, depth + 1);
+      if (built) nested.push(built);
+    }
+    if (nested.length === 0) {
+      el.textContent = label;
+      return el;
+    }
+    // A collapsed branch stays reachable: <details> opens without script.
+    const expanded = getAttr(node, "expanded");
+    const isOpen = expanded !== false && expanded !== "false";
+    el.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    const details = docRef.createElement("details");
+    if (isOpen) details.setAttribute("open", "");
+    details.dataset.initialOpen = isOpen ? "true" : "false";
+    // aria-expanded follows what the reader sees, not the starting state.
+    details.addEventListener("toggle", () => {
+      el.setAttribute("aria-expanded", details.hasAttribute("open") ? "true" : "false");
+    });
+    const summary = docRef.createElement("summary");
+    summary.textContent = label;
+    keepDisclosureKeys(summary);
+    const group = docRef.createElement("ul");
+    group.setAttribute("role", "group");
+    group.append(...nested);
+    details.append(summary, group);
+    el.append(details);
     return el;
   }
 
@@ -1174,6 +1475,7 @@ export function renderSemantic(container, doc, opts = {}) {
     wrapper.append(bar);
   }
 
+  keepTreeExpansion(container, wrapper);
   container.replaceChildren(wrapper);
 }
 
