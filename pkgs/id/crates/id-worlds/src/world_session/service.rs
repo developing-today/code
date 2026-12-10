@@ -287,6 +287,7 @@ impl WorldService {
         Self {
             metrics: world.shared_metrics(),
             world,
+            member_read_replica: None,
             admin_token,
             blobs: None,
             module_pin: Arc::new(Mutex::new(None)),
@@ -309,6 +310,25 @@ impl WorldService {
             storage_quota: Arc::new(std::sync::Mutex::new(None)),
             storage_account: None,
         }
+    }
+
+    /// Configure a read-only replica as the data source for member joins on
+    /// this hosted service. The replica is a separate service so its world,
+    /// modules, and read-only actor stay together at the routing boundary.
+    ///
+    /// Admin and management requests continue to resolve through the
+    /// primary service. The replica cannot be promoted or used as a writer.
+    pub fn with_member_read_replica(mut self, replica: WorldService) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            replica.world.is_read_only(),
+            "member read replica must use a read-only world handle"
+        );
+        anyhow::ensure!(
+            replica.member_read_replica.is_none(),
+            "member read replica service cannot configure a nested replica"
+        );
+        self.member_read_replica = Some(Arc::new(replica));
+        Ok(self)
     }
 
     /// The world's host metrics registry (F11.7), for metering the

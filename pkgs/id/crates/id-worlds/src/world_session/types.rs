@@ -1164,6 +1164,10 @@ pub(crate) struct CompileFile {
 #[derive(Clone)]
 pub struct WorldService {
     pub(crate) world: WorldHandle,
+    /// Optional read-only copy used for member joins on a hosted replica
+    /// service. Admin and world-management frames continue to resolve via
+    /// the hub's primary service.
+    pub(crate) member_read_replica: Option<Arc<WorldService>>,
     pub(crate) admin_token: Option<String>,
     pub(crate) blobs: Option<Store>,
     pub(crate) module_pin: Arc<Mutex<Option<TempTag>>>,
