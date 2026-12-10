@@ -211,6 +211,10 @@ pub struct Platforms {
     /// Explicit permission / capability names declared for this app.
     #[serde(default)]
     pub permissions: Vec<String>,
+    /// Optional transport suitability (`[platforms.transport]`, #21549):
+    /// how quickly the app needs updates and which carriers suit it.
+    #[serde(default)]
+    pub transport: Option<id_caps::transport_suitability::TransportSuitability>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -501,6 +505,9 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
             );
         }
         ensure_distinct_entries(&platforms.permissions, "platforms.permissions")?;
+        if let Some(transport) = &platforms.transport {
+            transport.validate()?;
+        }
     }
     if let Some(purity) = &manifest.app.purity {
         ensure!(
@@ -695,6 +702,10 @@ pub fn run_apps(apps: &[DiscoveredApp]) -> id_web::RunApps {
                         Some("single") => id_web::presentation::Pages::Single,
                         _ => id_web::presentation::Pages::Multi,
                     },
+                    transport: manifest
+                        .platforms
+                        .as_ref()
+                        .and_then(|platforms| platforms.transport.clone()),
                     root: Some(app.path.clone()),
                 };
                 (manifest.app.id.clone(), run)
@@ -1122,6 +1133,72 @@ route = "/tic-tac-toe"
         assert_eq!(run.client_side, ["index.html"]);
         assert_eq!(run.pages, id_web::presentation::Pages::Single);
         assert_eq!(run.root.as_deref(), Some(Path::new("/apps/tic-tac-toe")));
+    }
+
+    const TRANSPORT: &str = "\n[platforms.transport]\nlatency_class = \"realtime\"\ntarget_tick_hz = 20\nmax_comfortable_rtt_ms = 150\npreferred_carriers = [\"quic\", \"ws\"]\ndegraded_carriers = [\"poll\"]\n";
+
+    #[test]
+    fn parses_platforms_transport_section() {
+        use id_caps::transport_suitability::{DeliveryCarrier, LatencyClass};
+        let manifest =
+            parse_app_manifest(&format!("{MANIFEST}{TRANSPORT}"), "tic-tac-toe").unwrap();
+        let transport = manifest.platforms.unwrap().transport.unwrap();
+        assert_eq!(transport.latency_class, LatencyClass::Realtime);
+        assert_eq!(transport.target_tick_hz, Some(20));
+        assert_eq!(transport.degraded_carriers, [DeliveryCarrier::Poll]);
+        // No [platforms.transport]: the declaration stays absent.
+        let plain = parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap();
+        assert!(plain.platforms.is_none());
+    }
+
+    #[test]
+    fn invalid_platforms_transport_is_refused() {
+        for (bad, replacement, expected) in [
+            (
+                "target_tick_hz = 20",
+                "target_tick_hz = 0",
+                "target_tick_hz",
+            ),
+            (
+                "degraded_carriers = [\"poll\"]",
+                "degraded_carriers = [\"ws\"]",
+                "both preferred and degraded",
+            ),
+            (
+                "latency_class = \"realtime\"",
+                "latency_class = \"warp\"",
+                "warp",
+            ),
+        ] {
+            let source = format!("{MANIFEST}{}", TRANSPORT.replace(bad, replacement));
+            let error = format!(
+                "{:#}",
+                parse_app_manifest(&source, "tic-tac-toe").unwrap_err()
+            );
+            assert!(error.contains(expected), "{replacement}: {error}");
+        }
+    }
+
+    #[cfg(feature = "web")]
+    #[test]
+    fn run_apps_carry_the_transport_declaration() {
+        let app = DiscoveredApp {
+            path: PathBuf::from("/apps/tic-tac-toe"),
+            manifest: parse_app_manifest(&format!("{MANIFEST}{TRANSPORT}"), "tic-tac-toe").unwrap(),
+        };
+        let apps = run_apps(&[app]);
+        let document = serde_json::to_value(&apps["tic-tac-toe"]).unwrap();
+        assert_eq!(document["transport"]["latency_class"], "realtime");
+        assert_eq!(
+            document["transport"]["preferred_carriers"],
+            serde_json::json!(["quic", "ws"])
+        );
+        let plain = DiscoveredApp {
+            path: PathBuf::from("/apps/tic-tac-toe"),
+            manifest: parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap(),
+        };
+        let document = serde_json::to_value(&run_apps(&[plain])["tic-tac-toe"]).unwrap();
+        assert!(document.get("transport").is_none());
     }
 
     #[test]
