@@ -34,7 +34,11 @@ fn unknown_filter_and_wrong_target_produce_ordered_issues() {
     let cape = PartName::new("cape").unwrap();
 
     assert_eq!(
-        reg.compose(&[fref("ghost@1"), fref("hat-only@1")], Target::Whole, &client),
+        reg.compose(
+            &[fref("ghost@1"), fref("hat-only@1")],
+            Target::Whole,
+            &client
+        ),
         Composition::Falls {
             to: Rung::Tileset,
             issues: vec![
