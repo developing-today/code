@@ -4113,6 +4113,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn id_encoding_base58_has_stable_vector_and_preserves_zeroes() {
+        let encoding = id_encodings()
+            .iter()
+            .copied()
+            .find(|encoding| encoding.as_str() == "base58-btc")
+            .expect("Base58 must be in the ID encoding registry");
+        assert_eq!(encoding.encode(&[0x00, 0x00, 0x01, 0x02]), "115T");
+        assert_eq!(
+            encoding.decode("115T").unwrap(),
+            [0x00, 0x00, 0x01, 0x02]
+        );
+        assert_eq!(encoding.decode("0"), Err(IdEncodingError::InvalidDigit));
+    }
+
     proptest! {
         #[test]
         fn id_encoding_base16_round_trips(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
@@ -4126,6 +4141,18 @@ mod tests {
         fn id_encoding_base36_round_trips(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
             let encoded = IdEncoding::Base36Lower.encode(&bytes);
             let decoded = IdEncoding::Base36Lower.decode(&encoded);
+            prop_assert_eq!(decoded, Ok(bytes));
+        }
+
+        #[test]
+        fn id_encoding_base58_round_trips(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
+            let encoding = id_encodings()
+                .iter()
+                .copied()
+                .find(|encoding| encoding.as_str() == "base58-btc")
+                .expect("Base58 must be in the ID encoding registry");
+            let encoded = encoding.encode(&bytes);
+            let decoded = encoding.decode(&encoded);
             prop_assert_eq!(decoded, Ok(bytes));
         }
     }
