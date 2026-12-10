@@ -237,3 +237,76 @@ fn backup_contract_rejects_bad_dates() {
     }
     let _ = fs::remove_dir_all(&fx.base);
 }
+
+#[test]
+fn extracts_backup_restores_and_verifies_cas_bytes() {
+    use std::process::Command;
+
+    let fx = fixture("extracts-restore");
+    let extracts = fx.cfg.home.join("atlas/extracts");
+    let bytes = b"recoverable CAS source bytes";
+    let mut hasher = sha2::Sha256::new();
+    use sha2::Digest;
+    hasher.update(bytes);
+    let hash = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let destination = format!("cas/{}/{}/{}", &hash[..2], &hash[2..4], hash);
+    let cas_object = extracts.join(&destination);
+    fs::create_dir_all(cas_object.parent().unwrap()).unwrap();
+    fs::write(&cas_object, bytes).unwrap();
+    let manifests = extracts.join("manifests");
+    fs::create_dir_all(&manifests).unwrap();
+    fs::write(
+        manifests.join("source-2026-11-25.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "source": "source",
+            "created_at": "2026-11-25T00:00:00Z",
+            "entries": [{
+                "source_path": "/source/file.txt",
+                "extracted_at": "2026-11-25T00:00:00Z",
+                "sha256": hash,
+                "bytes": bytes.len(),
+                "destination": destination,
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let date = "2026-11-25";
+    let (code, verdict) = run(&fx, date, false);
+    assert_eq!(code, 0, "verdict: {verdict}");
+    assert!(verdict.contains("extracts=ok"), "verdict: {verdict}");
+
+    let archive = fx
+        .cfg
+        .root
+        .join(date)
+        .join(format!("extracts-{date}.tar.gz"));
+    let r2_archive = fx
+        .remote
+        .join(format!("supabase-backups/atlas/{date}/extracts-{date}.tar.gz"));
+    assert!(archive.is_file(), "missing local archive {archive:?}");
+    assert!(r2_archive.is_file(), "missing R2 archive {r2_archive:?}");
+    assert_eq!(sha256_of(&archive), sha256_of(&r2_archive));
+
+    let restored = fx.base.join("restored");
+    fs::create_dir_all(&restored).unwrap();
+    let extract = Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&restored)
+        .output()
+        .unwrap();
+    assert!(extract.status.success(), "tar restore failed: {extract:?}");
+    let restored_object = restored.join(destination);
+    assert_eq!(fs::read(&restored_object).unwrap(), bytes);
+    assert_eq!(sha256_of(&restored_object), hash);
+    assert!(restored.join("manifests/source-2026-11-25.json").is_file());
+
+    let _ = fs::remove_dir_all(&fx.base);
+}
