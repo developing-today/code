@@ -1,6 +1,6 @@
 //! Contract tests for `fleet_laptop_agent::cli`.
 
-use fleet_laptop_agent::cli::{parse, wants_help, Command, EXIT_USAGE, USAGE};
+use fleet_laptop_agent::cli::{Command, EXIT_USAGE, USAGE, parse, wants_help};
 
 fn args(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()

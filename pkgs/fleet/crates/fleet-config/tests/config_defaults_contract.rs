@@ -8,8 +8,14 @@ use fleet_config::{
 #[test]
 fn fleet_config_compiled_defaults_are_pinned() {
     assert_eq!(DEFAULT_BROKER_SOCKET, ".cache/laptop-agent/broker.sock");
-    assert_eq!(DEFAULT_QUEUE_BROKER_SOCKET, ".config/queue-broker/broker.sock");
-    assert_eq!(DEFAULT_SECRETS_BROKER_SOCKET, ".config/secrets-broker/broker.sock");
+    assert_eq!(
+        DEFAULT_QUEUE_BROKER_SOCKET,
+        ".config/queue-broker/broker.sock"
+    );
+    assert_eq!(
+        DEFAULT_SECRETS_BROKER_SOCKET,
+        ".config/secrets-broker/broker.sock"
+    );
 
     assert_eq!(PORT_LAPTOP_AGENT, 4799);
     assert_eq!(PORT_SECRETS_BROKER, 4800);

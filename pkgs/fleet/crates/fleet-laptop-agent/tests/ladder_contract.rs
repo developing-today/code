@@ -50,7 +50,9 @@ fn ladder_falls_back_on_absent_and_unsent() {
         }),
     ]);
 
-    let ans = ladder.call(&sample_req(false)).expect("third leg must answer");
+    let ans = ladder
+        .call(&sample_req(false))
+        .expect("third leg must answer");
     assert_eq!(ans.leg, "third");
     assert_eq!(ans.reply.status, 200);
     assert_eq!(ans.fallbacks.len(), 2);

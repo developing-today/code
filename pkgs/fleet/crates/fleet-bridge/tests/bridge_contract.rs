@@ -9,8 +9,14 @@ fn bridge_exit_codes_and_error_mapping() {
     assert_eq!(EXIT_TRANSPORT, 3);
     assert_eq!(EXIT_HTTP, 4);
 
-    assert_eq!(BridgeError::Usage("bad flag".into()).exit_code(), EXIT_USAGE);
-    assert_eq!(BridgeError::Transport("timeout".into()).exit_code(), EXIT_TRANSPORT);
+    assert_eq!(
+        BridgeError::Usage("bad flag".into()).exit_code(),
+        EXIT_USAGE
+    );
+    assert_eq!(
+        BridgeError::Transport("timeout".into()).exit_code(),
+        EXIT_TRANSPORT
+    );
     assert_eq!(
         BridgeError::Http {
             status: 503,
