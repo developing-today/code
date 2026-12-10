@@ -24,10 +24,10 @@ pub mod generate;
 #[cfg(feature = "id")]
 pub mod id_key;
 #[cfg(feature = "id")]
-pub mod iroh_identity;
-#[cfg(feature = "id")]
 pub mod id_postcard;
 #[cfg(feature = "id")]
 pub mod id_proxy;
 #[cfg(feature = "id")]
 pub mod id_serve;
+#[cfg(feature = "id")]
+pub mod iroh_identity;
