@@ -65,10 +65,10 @@ source writer with `fence-check.sh` and requires an executable
 `--rollback-target-fence-check PATH` for the promoted target. That checker
 must accept `--target-host HOST`, exit 0 with a `FENCED:` result only when the
 target writer is disabled, and fail closed otherwise. The driver checks both
-writer sets before the snapshot and again after export, immediately before
-source replay. If either second check fails, it records a refusal and does not
-restore into the source; leave both writers stopped while resolving the
-fence.
+writer sets before the snapshot and again after export; it checks the promoted
+target first and the local source last, immediately before source replay. If
+either second check fails, it records a refusal and does not restore into the
+source; leave both writers stopped while resolving the fence.
 
 ## Drill / restore steps
 

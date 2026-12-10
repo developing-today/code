@@ -234,7 +234,7 @@ if [ "$MODE" = "rollback" ]; then
   [ -n "$DUMP_FILE" ] || fail_usage "--dump-file is required for rollback"
   [ "$UNREACHABLE_FLAG" -eq 0 ] || fail_usage "--unreachable is for failover promote only; rollback requires both source and promoted-target writers fenced"
   [ -n "$ROLLBACK_TARGET_FENCE_CHECK" ] || fail_usage "--rollback-target-fence-check is required for rollback"
-  [ -x "$ROLLBACK_TARGET_FENCE_CHECK" ] || fail_usage "--rollback-target-fence-check '$ROLLBACK_TARGET_FENCE_CHECK' is not executable"
+  [ -f "$ROLLBACK_TARGET_FENCE_CHECK" ] && [ -x "$ROLLBACK_TARGET_FENCE_CHECK" ] || fail_usage "--rollback-target-fence-check '$ROLLBACK_TARGET_FENCE_CHECK' is not a regular executable file"
 fi
 
 # Argument validation above must finish before any helper subprocess. This
@@ -375,14 +375,6 @@ if [ "$MODE" = "rollback" ]; then
     exit 5
   }
 
-  if ! SOURCE_RECHECK_OUT="$("$FENCE_CHECK" ${FENCE_ARGS[@]+"${FENCE_ARGS[@]}"} 2>&1)" || [ "${SOURCE_RECHECK_OUT%%:*}" != "FENCED" ]; then
-    FENCE_LINE="$FENCE_LINE; source before replay: UNFENCED — ${SOURCE_RECHECK_OUT:-fence-check produced no output}"
-    write_receipt "REFUSED — local source writer became active before rollback replay"
-    echo "kaneo-cutover: REFUSED — local source writer not fenced before source replay; target snapshot retained, no replay. $SOURCE_RECHECK_OUT" >&2
-    exit 3
-  fi
-  FENCE_LINE="$FENCE_LINE; source before replay: $SOURCE_RECHECK_OUT"
-
   if ! PROMOTED_RECHECK_OUT="$("$ROLLBACK_TARGET_FENCE_CHECK" --target-host "$TARGET_HOST" 2>&1)" || [ "${PROMOTED_RECHECK_OUT%%:*}" != "FENCED" ]; then
     FENCE_LINE="$FENCE_LINE; promoted target before replay: UNFENCED — ${PROMOTED_RECHECK_OUT:-target fence checker produced no output}"
     write_receipt "REFUSED — promoted target writer became active before rollback replay"
@@ -390,6 +382,16 @@ if [ "$MODE" = "rollback" ]; then
     exit 3
   fi
   FENCE_LINE="$FENCE_LINE; promoted target before replay: $PROMOTED_RECHECK_OUT"
+
+  # The target check may be remote and slow. Check the local manager/timer
+  # last so it cannot restart while the target fence is being verified.
+  if ! SOURCE_RECHECK_OUT="$("$FENCE_CHECK" ${FENCE_ARGS[@]+"${FENCE_ARGS[@]}"} 2>&1)" || [ "${SOURCE_RECHECK_OUT%%:*}" != "FENCED" ]; then
+    FENCE_LINE="$FENCE_LINE; source before replay: UNFENCED — ${SOURCE_RECHECK_OUT:-fence-check produced no output}"
+    write_receipt "REFUSED — local source writer became active before rollback replay"
+    echo "kaneo-cutover: REFUSED — local source writer not fenced before source replay; target snapshot retained, no replay. $SOURCE_RECHECK_OUT" >&2
+    exit 3
+  fi
+  FENCE_LINE="$FENCE_LINE; source before replay: $SOURCE_RECHECK_OUT"
 
   echo "kaneo-cutover: rollback — replaying into the source"
   "$PG_RESTORE" --no-owner --no-privileges -d "$source_dsn" "$DUMP_FILE" || {
