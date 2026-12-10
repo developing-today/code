@@ -2687,6 +2687,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ws_stream_rejects_unauthenticated_writes() {
+        use futures_util::{SinkExt as _, StreamExt as _};
+        use tokio_tungstenite::tungstenite::Message as ClientMsg;
+
+        let (state, _dir) = test_app_state().await;
+        let router = create_router(state, WebSecurity::default());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/stream"))
+            .await
+            .unwrap();
+        let snapshot = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let snapshot: Value = serde_json::from_str(snapshot.to_text().unwrap()).unwrap();
+        assert_eq!(snapshot["type"], "snapshot");
+
+        ws.send(ClientMsg::Text(
+            r#"{"kind":"chat","author":"mallory","body":"unauthorized"}"#.into(),
+        ))
+        .await
+        .unwrap();
+
+        let response = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let frame: Value = serde_json::from_str(response.to_text().unwrap()).unwrap();
+        assert_eq!(frame["type"], "error");
+        assert_eq!(frame["error"], "authentication_required");
+    }
+
+    #[tokio::test]
     async fn ws_stream_closes_on_a_message_over_the_cap_and_stores_nothing() {
         use futures_util::{SinkExt as _, StreamExt as _};
         use tokio_tungstenite::tungstenite::Message as ClientMsg;
