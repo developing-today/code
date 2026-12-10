@@ -284,46 +284,27 @@ export class QueueClient {
     return rows[0] ?? null;
   }
 
-  /** Session -> task lookup (issue #5555): the dispatch-launched task
-   * bound to sessionId, or null. Two bindings are checked, live
-   * first: the current progress.session_id, and — when that binding
-   * has been cleared — the durable progress.session_cleared.session_id
-   * record the queue leaves on the task row when it clears a binding
-   * on park / lease expiry. The cleared record is what keeps the
-   * session route repo gate attached to a session after its task
-   * unbinds. The broker has no by-session filter, so this scans the
-   * rich list by status (live statuses first); a lookup failure
-   * throws QueueError — this lookup backs the repo gate on
-   * GET /v1/sessions/:id, and a transient broker failure must fail
-   * closed (the route answers 502), never read as no task, so no
-   * gate. */
+  /** Session -> task lookup (#5555, bounded in #21696): one broker
+   * /list call with the exact session_id filter (live
+   * progress.session_id or cleared progress.session_cleared.session_id),
+   * instead of scanning every status/page (worst case 320 calls).
+   * Live binding wins over cleared. Fails closed: a broker refusal
+   * throws, and rows that do not match the session mean an old broker
+   * ignored the filter, which also throws rather than reading as
+   * "no task, so no repo gate". */
   async findTaskBySessionId(sessionId: string): Promise<TaskRow | null> {
-    const live = await this.scanBySessionField("session_id", sessionId);
-    if (live) return live;
-    return this.scanBySessionField("session_cleared", sessionId);
-  }
-
-  private async scanBySessionField(
-    field: "session_id" | "session_cleared",
-    sessionId: string,
-  ): Promise<TaskRow | null> {
-    const STATUSES = ["claimed", "parked", "handed_off", "queued", "blocked", "done", "cancelled", "failed"];
-    const PAGE = 1000;
-    const MAX_PAGES = 20;
-    for (const status of STATUSES) {
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const env = await this.call("/list", { status, rich: true, limit: PAGE, offset: page * PAGE });
-        const rows = this.envelopeRows(env, "/list");
-        for (const row of rows) {
-          const progress = row.progress as Record<string, unknown> | undefined;
-          const holder =
-            field === "session_id" ? progress : (progress?.session_cleared as Record<string, unknown> | undefined);
-          if (holder && holder.session_id === sessionId) return row;
-        }
-        if (rows.length < PAGE) break;
-      }
+    const env = await this.call("/list", { session_id: sessionId, rich: true, limit: 100 });
+    const rows = this.envelopeRows(env, "/list");
+    const live = (row: TaskRow) =>
+      (row.progress as Record<string, unknown> | undefined)?.session_id === sessionId;
+    const cleared = (row: TaskRow) =>
+      ((row.progress as Record<string, unknown> | undefined)?.session_cleared as
+        | Record<string, unknown>
+        | undefined)?.session_id === sessionId;
+    if (rows.some((row) => !live(row) && !cleared(row))) {
+      throw new QueueError("broker ignored the session_id list filter (#21696)");
     }
-    return null;
+    return rows.find(live) ?? rows.find(cleared) ?? null;
   }
 
   /** Pre-enqueue dedupe-key lookup (issue #4661): the row, if any,
