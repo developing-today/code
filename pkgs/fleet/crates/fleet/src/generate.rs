@@ -255,6 +255,8 @@ pub enum IdEncoding {
     Base16Lower,
     /// Lowercase base 36, preserving leading zero bytes.
     Base36Lower,
+    /// Bitcoin Base58 using the alphabet that excludes lookalike glyphs.
+    Base58Btc,
 }
 
 impl IdEncoding {
@@ -263,6 +265,7 @@ impl IdEncoding {
         match self {
             IdEncoding::Base16Lower => "base16-lower",
             IdEncoding::Base36Lower => "base36-lower",
+            IdEncoding::Base58Btc => "base58-btc",
         }
     }
 
@@ -279,6 +282,7 @@ impl IdEncoding {
                 out
             }
             IdEncoding::Base36Lower => encode_base36_lower(bytes),
+            IdEncoding::Base58Btc => encode_base58_btc(bytes),
         }
     }
 
@@ -298,13 +302,75 @@ impl IdEncoding {
                 Ok(out)
             }
             IdEncoding::Base36Lower => decode_base36_lower(text),
+            IdEncoding::Base58Btc => decode_base58_btc(text),
         }
     }
 }
 
+const BASE58_BTC_ALPHABET: &[u8; 58] =
+    b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+fn encode_base58_btc(bytes: &[u8]) -> String {
+    let zero_prefix_len = bytes.iter().take_while(|&&byte| byte == 0).count();
+    let mut digits = Vec::<u8>::new();
+
+    for &byte in &bytes[zero_prefix_len..] {
+        let mut carry = usize::from(byte);
+        for digit in &mut digits {
+            carry += usize::from(*digit) << 8;
+            *digit = (carry % BASE58_BTC_ALPHABET.len()) as u8;
+            carry /= BASE58_BTC_ALPHABET.len();
+        }
+        while carry > 0 {
+            digits.push((carry % BASE58_BTC_ALPHABET.len()) as u8);
+            carry /= BASE58_BTC_ALPHABET.len();
+        }
+    }
+
+    let mut encoded = String::with_capacity(zero_prefix_len + digits.len());
+    encoded.extend(std::iter::repeat_n('1', zero_prefix_len));
+    for digit in digits.iter().rev() {
+        encoded.push(char::from(BASE58_BTC_ALPHABET[usize::from(*digit)]));
+    }
+    encoded
+}
+
+fn decode_base58_btc(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    let zero_prefix_len = text.bytes().take_while(|&byte| byte == b'1').count();
+    let mut little_endian = vec![0u8];
+
+    for byte in text.bytes().skip(zero_prefix_len) {
+        let digit = BASE58_BTC_ALPHABET
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or(IdEncodingError::InvalidDigit)?;
+        let mut carry = digit;
+        for value_byte in &mut little_endian {
+            let value = usize::from(*value_byte) * BASE58_BTC_ALPHABET.len() + carry;
+            *value_byte = value as u8;
+            carry = value >> 8;
+        }
+        while carry > 0 {
+            little_endian.push(carry as u8);
+            carry >>= 8;
+        }
+    }
+
+    while little_endian.last() == Some(&0) {
+        little_endian.pop();
+    }
+    little_endian.reverse();
+    let mut decoded = vec![0; zero_prefix_len];
+    decoded.extend(little_endian);
+    if encode_base58_btc(&decoded) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
+}
+
 /// Registered identifier encodings in stable iteration order.
 pub const fn id_encodings() -> &'static [IdEncoding] {
-    &[IdEncoding::Base16Lower, IdEncoding::Base36Lower]
+    &[IdEncoding::Base16Lower, IdEncoding::Base36Lower, IdEncoding::Base58Btc]
 }
 
 /// Why an identifier display string could not be decoded.
@@ -4086,7 +4152,7 @@ mod tests {
         assert_eq!(ID_ENCODING_REGISTRY_VERSION, 1);
         assert_eq!(
             id_encodings(),
-            &[IdEncoding::Base16Lower, IdEncoding::Base36Lower]
+            &[IdEncoding::Base16Lower, IdEncoding::Base36Lower, IdEncoding::Base58Btc]
         );
         let encoding = id_encodings()[0];
         assert_eq!(encoding.as_str(), "base16-lower");
@@ -4121,10 +4187,7 @@ mod tests {
             .find(|encoding| encoding.as_str() == "base58-btc")
             .expect("Base58 must be in the ID encoding registry");
         assert_eq!(encoding.encode(&[0x00, 0x00, 0x01, 0x02]), "115T");
-        assert_eq!(
-            encoding.decode("115T").unwrap(),
-            [0x00, 0x00, 0x01, 0x02]
-        );
+        assert_eq!(encoding.decode("115T").unwrap(), [0x00, 0x00, 0x01, 0x02]);
         assert_eq!(encoding.decode("0"), Err(IdEncodingError::InvalidDigit));
     }
 
