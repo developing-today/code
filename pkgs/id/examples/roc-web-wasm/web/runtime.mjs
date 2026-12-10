@@ -219,7 +219,7 @@ export class WebWasmApp {
 
 /**
  * Parse a `view()` / `layout()` string into a structured surface document
- * (`screen/1`, `text/1`, `semantic/1`, `form/1`, `widget/1`) or a plain-text
+ * (`screen/1`, `text/1`, `semantic/1` or `semantic/2`, `form/1`, `widget/1`) or a plain-text
  * fallback.
  * @param {string} raw
  */
@@ -269,12 +269,17 @@ export function parseView(raw) {
           };
         }
         const root = own(doc, "root");
-        if (kind === "semantic" && version === 1 && root && typeof root === "object") {
+        if (
+          kind === "semantic" &&
+          (version === 1 || version === 2) &&
+          root &&
+          typeof root === "object"
+        ) {
           const title = own(doc, "title");
           const actions = own(doc, "actions");
           return {
             kind: "semantic",
-            version: 1,
+            version,
             title: typeof title === "string" ? title : "",
             root,
             actions: Array.isArray(actions) ? actions : [],

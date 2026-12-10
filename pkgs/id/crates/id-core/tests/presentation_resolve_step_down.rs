@@ -45,8 +45,14 @@ fn undeclared_parts_step_down_lists_all_missing_parts_in_lexical_order() {
         filters: vec!["tint@1".parse().unwrap()],
         parts: BTreeMap::from([
             (PartName::new("wings").unwrap(), vec![]),
-            (PartName::new("cape").unwrap(), vec!["tint@1".parse().unwrap()]),
-            (PartName::new("aura").unwrap(), vec!["fx/glow@1".parse().unwrap()]),
+            (
+                PartName::new("cape").unwrap(),
+                vec!["tint@1".parse().unwrap()],
+            ),
+            (
+                PartName::new("aura").unwrap(),
+                vec!["fx/glow@1".parse().unwrap()],
+            ),
         ]),
     };
 

@@ -15,7 +15,10 @@ fn only_configured_authorities_are_authorized() {
     };
     let admin_only = ServerDeletePolicy {
         id: "admin-only".to_owned(),
-        clear_authorities: BTreeSet::from([ClearAuthority::GroupAdmin, ClearAuthority::ServerOwner]),
+        clear_authorities: BTreeSet::from([
+            ClearAuthority::GroupAdmin,
+            ClearAuthority::ServerOwner,
+        ]),
         grace_period_seconds: 10,
     };
 
