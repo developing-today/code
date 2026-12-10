@@ -40,6 +40,7 @@ mod handle;
 mod handoff_operations;
 pub mod hotness;
 mod http_fetch;
+mod http_request;
 mod journal;
 mod metrics;
 pub mod native_handoff;
@@ -2216,6 +2217,18 @@ pub struct WorldLockInfo {
     pub lock: id_caps::admission_lock::LockExpr,
     /// The lock's version: 1 at create, one more per edit.
     pub version: u64,
+}
+
+/// What a world's admission lock would decide for one account (#21488
+/// slice 4b), as a holder of the `SEE_LOCKS` power dry-runs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockTest {
+    /// Whether the verb has a lock at all; a verb with none admits.
+    pub locked: bool,
+    /// Whether the lock admits the account.
+    pub admitted: bool,
+    /// The atom that decided the outcome, when the lock names one.
+    pub deciding: Option<id_caps::admission_lock::LockExpr>,
 }
 
 /// An account the world has expelled (#18842, the governance action

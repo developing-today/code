@@ -40,3 +40,33 @@ The stable refusal reasons are `malformed_args`, `malformed_url`,
 `method_not_allowed`, `too_many_headers`, `duplicate_header`,
 `header_not_allowed`, `header_value_invalid`, `body_not_allowed` and
 `body_too_large`.
+
+## 2026-12-09T23-40-00Z Progress: slice 2, catalog entry
+
+`http.request` is now in the provider catalog: a `Request` provider,
+`Join` scope, off by default (`DefaultCeiling::Excluded`), class
+`net.out`, purity `ExternalIo`, source `External`. Its argument
+schema is `url` (required string), `method` (string), `headers`
+(object) and `body` (string). It is listed in the actor's
+`STAGED_NO_EXECUTOR` set until slice 3 lands the async executor, so
+a program that names it gets the staged refusal, not a silent drop.
+
+The global request args cap (`MAX_ARGS_BYTES`, 8 KiB) applies before
+this provider's own checks, so the 256 KiB body cap from slice 1 could
+never be reached. `MAX_HTTP_REQUEST_BODY_BYTES` is now
+`MAX_ARGS_BYTES / 2` (4 KiB), leaving room for the URL and headers.
+A larger body needs a blob reference, a later slice. The response cap
+matches `http.fetch` (32 KiB) until the executor can stream.
+
+## 2026-12-10 Progress: slice 3, async executor
+
+The actor now executes `http.request` on its async request path with a
+shared reqwest client configured with redirects disabled and proxies off.
+The executor manually follows the existing redirect limit, validates each
+target against the exact operator host-and-port allowlist before connecting,
+and reads the response in bounded chunks. It returns the final URL, status,
+filtered response headers, and bounded body. Tests use a local HTTP server as
+the wire oracle and verify request method, headers, body, response filtering,
+and denial of a redirect to a non-allowlisted port.
+
+Operator credential bindings and their secret lookup remain in slice 4.

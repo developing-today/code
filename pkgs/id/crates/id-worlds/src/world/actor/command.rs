@@ -86,6 +86,7 @@ impl WorldCommand {
             Self::SetWorldLock { .. } => "SetWorldLock",
             Self::ClearWorldLock { .. } => "ClearWorldLock",
             Self::WorldLocks { .. } => "WorldLocks",
+            Self::TestWorldLock { .. } => "TestWorldLock",
             Self::AddTag { .. } => "AddTag",
             Self::RemoveTag { .. } => "RemoveTag",
             Self::AuthorizeLifecycle { .. } => "AuthorizeLifecycle",
@@ -583,6 +584,15 @@ pub(crate) enum WorldCommand {
     WorldLocks {
         authority: Authority,
         reply: oneshot::Sender<Result<Vec<WorldLockInfo>>>,
+    },
+    /// A holder of the `SEE_LOCKS` power: dry-run the world lock for a
+    /// verb against an account (#21488 slice 4b).
+    TestWorldLock {
+        authority: Authority,
+        verb: id_caps::admission_lock::Verb,
+        subject: String,
+        scopes: Option<WorldScopes>,
+        reply: oneshot::Sender<Result<LockTest>>,
     },
     /// A holder of the `TAG` power (`MUTE` for the muted tag): put a tag on
     /// an account (#21488).

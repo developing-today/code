@@ -79,6 +79,20 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.roc.codenames",
+      "paths": [
+        "pkgs/id/apps/codenames/program/main.roc"
+      ],
+      "invocation": "roc test pkgs/id/apps/codenames/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "board-games / Codenames tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
       "id": "id.rust.id-import-atproto.integration",
       "paths": ["pkgs/id/crates/id-import-atproto/tests/live_file_inventory.rs"],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
@@ -136,6 +150,7 @@
         "pkgs/id/crates/id-core/src/**",
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
+        "pkgs/id/crates/id-worlds/src/world/http_request.rs",
         "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
@@ -409,6 +424,7 @@
         "pkgs/id/hosted-worker/test/bridge-range.test.ts",
         "pkgs/id/hosted-worker/test/bridge-store.test.ts",
         "pkgs/id/hosted-worker/test/d1-bridge-store.test.ts",
+        "pkgs/id/hosted-worker/test/d1-serve.test.ts",
         "pkgs/id/hosted-worker/test/bridge-session.test.ts",
         "pkgs/id/hosted-worker/test/bridge-do.test.ts",
         "pkgs/id/hosted-worker/test/sync-peer-auth.test.ts",
@@ -437,7 +453,7 @@
         "pkgs/id/hosted-worker/test/publish-index.test.ts",
         "pkgs/id/hosted-worker/test/tenancy-services-entry.test.ts"
       ],
-      "invocation": "cd pkgs/id/hosted-worker && npm test (node --experimental-transform-types --test test/routing.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/currency.test.ts test/front-door.test.ts test/front-door-auth.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenant-ops.test.ts test/tenant-worker-binding.test.ts test/tenancy-entry.test.ts test/tenancy-services-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/publish-index.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/publication-entry.test.ts test/gc-revocation-conformance.test.ts)",
+      "invocation": "cd pkgs/id/hosted-worker && npm test (node --experimental-transform-types --test test/routing.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/currency.test.ts test/front-door.test.ts test/front-door-auth.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/d1-serve.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenant-ops.test.ts test/tenant-worker-binding.test.ts test/tenancy-entry.test.ts test/tenancy-services-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/publish-index.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/publication-entry.test.ts test/gc-revocation-conformance.test.ts)",
       "venue": {
         "workflow": ".github/workflows/id-hosted-worker-tests.yml",
         "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
@@ -3048,6 +3064,24 @@
       "notes": "Paths truthed up by #18063: three fleet-queue Python SQL regressions ship as test data executed by Rust test harnesses in crates/fleet-queue/src/turso_queue.rs (implementation_repo_sql_and_budget_matrix, quarantine_atomic_sql_10671, claim_contention_sql_oracle_13602) and are now named; the fourth, bundle_cap_sql.py, is run by no harness and is registered separately as fleet-queue.bundle-cap-sql with its own venue."
     },
     {
+      "id": "fleet.ca.ssh",
+      "paths": [
+        "pkgs/fleet/crates/fleet-ca-ssh/Cargo.toml",
+        "pkgs/fleet/crates/fleet-ca-ssh/Cargo.lock",
+        "pkgs/fleet/crates/fleet-ca-ssh/src/lib.rs"
+      ],
+      "invocation": "cargo +1.99.1 test --manifest-path pkgs/fleet/crates/fleet-ca-ssh/Cargo.toml --all-targets --locked",
+      "venue": {
+        "workflow": ".github/workflows/fleet-rust-tests.yml",
+        "job_step": "fleet-rust-tests / Test the Fleet SSH CA crate (#21760)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [21760],
+      "notes": "Standalone nested Cargo workspace; the nightly fleet Rust workflow runs its SSH key round-trip suite independently of the main Fleet workspace member list."
+    },
+    {
       "id": "fleet-queue.bundle-cap-sql",
       "paths": ["pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py"],
       "invocation": "python3 -I pkgs/fleet/crates/fleet-queue/tests/bundle_cap_sql.py",
@@ -3401,6 +3435,7 @@
         "pkgs/id/crates/id-core/tests/delegation_model.rs",
         "pkgs/id/crates/id-core/tests/graph_non_interference.rs",
         "pkgs/id/crates/id-core/tests/graph_query_reference.rs",
+        "pkgs/id/crates/id-core/tests/graph_subscription_live_deltas.rs",
         "pkgs/id/crates/id-core/tests/graph_term_codec.rs",
         "pkgs/id/crates/id-core/tests/hash_profile.rs",
         "pkgs/id/crates/id-core/tests/id_uri_format.rs",
@@ -3571,7 +3606,8 @@
         "pkgs/id/crates/id-sync/tests/legacy_artifact_vectors.rs",
         "pkgs/id/crates/id-sync/tests/bridge_live.rs",
         "pkgs/id/crates/id-sync/tests/relay_poc.rs",
-        "pkgs/id/crates/id-sync/tests/forwarding_sink.rs"
+        "pkgs/id/crates/id-sync/tests/forwarding_sink.rs",
+        "pkgs/id/crates/id-sync/tests/id_env_v1.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
       "venue": {

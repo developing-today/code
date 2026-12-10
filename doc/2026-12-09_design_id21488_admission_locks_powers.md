@@ -328,3 +328,28 @@ Still open:
 - Petname resolution for tag subjects.
 - The web surface.
 - Slice 3b: the parcel and room domains (waits on #6015) and refused-admission audit traces.
+
+## 2026-12-09T23:30Z Progress: slice 4b (lock dry run)
+
+- `WorldCore::account_facts` builds the fact snapshot for an account by id; `admission_facts` now delegates to it, so a live check and a dry run read the same facts.
+- `WorldCore::test_admission_lock` asks one verb's lock alone (no scope check first) and returns `locked`, `admitted` and the deciding atom. Behind the `SEE_LOCKS` power; an unknown account is refused.
+- Wire: `test_world_lock` (signed `GET /world/<w>/locks/<verb>/test/<subject>`, body the scope names as compact JSON or empty), answered by `world_lock_test`. Shell contract revision 25.
+- CLI: `id world lock <NODE> test <VERB> --subject <ACCOUNT> [--scope <SCOPE>]...`.
+- Still open: petname resolution for subjects, the web surface, slice 3b (waits on #6015).
+
+## 2026-12-09T23:55Z Progress: slice 4c (petnames at save)
+
+Petname resolution lands in `id-cli`, as §3.3 says it should, since a
+petname book is local to its owner:
+
+- `id world lock set` reads `{ petname = "…" }` atoms in the lock document
+  and replaces each with the `{ key = "…" }` it names in the owner's book
+  (`--petnames <journal> --owner <key>`) before the document is checked or
+  sent. The host never sees a petname.
+- `id world lock test --subject` and `id world tag <SUBJECT>` take a
+  petname too when a book is given; a 64-hex key passes through.
+- A document that uses petnames without a book, a petname the owner lacks,
+  or one that names a non-key account fails before connecting.
+
+Still open: the web surface, and slice 3b (parcel and room domains, waits
+on #6015).

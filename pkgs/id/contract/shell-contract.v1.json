@@ -1,7 +1,7 @@
 {
   "contract": "id-shell",
   "version": 1,
-  "revision": 24,
+  "revision": 25,
   "description": "The client-server frame protocol every id shell (terminal, web, native) speaks to a world host. Version 1 is the protocol behind the /id-world/1 ALPN. A shell sends only frames and fields named here; it ignores server frame types and fields it does not know. Additive changes bump `revision`; removing or changing a frame or field needs version 2 and a new ALPN. Event-producing frames must name their stable world-event contract here.",
   "max_frame_bytes": 1048576,
   "routing_fields": ["world"],
@@ -255,6 +255,19 @@
       "opens": "closed",
       "description": "List the world's admission locks. Needs the admin secret, or a signed GET /world/<name>/locks with an empty body from a holder of the see-locks power. Never changes the world.",
       "fields": { "admin_token": "string?", "signed": "object?" }
+    },
+    "test_world_lock": {
+      "class": "admin",
+      "phases": ["opening"],
+      "opens": "closed",
+      "description": "Dry-run the world's admission lock for one verb against an account (#21488). Needs the admin secret, or a signed GET /world/<name>/locks/<verb>/test/<subject> from a holder of the see-locks power, whose body is the scope names as a compact JSON array, or empty when scopes is absent. scopes stands in for a presented capability's scopes, for scope atoms. Never changes the world.",
+      "fields": {
+        "verb": { "type": "string", "enum": ["enter", "use", "speak", "build", "delegate"] },
+        "subject": "string",
+        "scopes": { "type": "string[]", "optional": true, "nullable": true },
+        "admin_token": "string?",
+        "signed": "object?"
+      }
     },
     "add_tag": {
       "class": "admin",
@@ -637,6 +650,18 @@
       "class": "reply",
       "description": "The world's admission locks, each {verb, lock, version}.",
       "fields": { "world": "string", "locks": "array" }
+    },
+    "world_lock_test": {
+      "class": "reply",
+      "description": "A lock dry run: locked says whether the verb has a lock, admitted whether it admits the account, deciding the atom that decided it (null when none).",
+      "fields": {
+        "world": "string",
+        "verb": "string",
+        "subject": "string",
+        "locked": "bool",
+        "admitted": "bool",
+        "deciding": { "type": "object", "nullable": true }
+      }
     },
     "tag": {
       "class": "reply",

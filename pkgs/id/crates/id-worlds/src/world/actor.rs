@@ -2103,6 +2103,7 @@ impl WorldActor {
             command @ (WorldCommand::SetWorldLock { .. }
             | WorldCommand::ClearWorldLock { .. }
             | WorldCommand::WorldLocks { .. }
+            | WorldCommand::TestWorldLock { .. }
             | WorldCommand::AddTag { .. }
             | WorldCommand::RemoveTag { .. }) => self.run_admission_command(command),
             WorldCommand::SetIsolation {
@@ -3827,7 +3828,7 @@ mod authority_boundary_tests {
         // here so registry growth without an executor fails loudly
         // instead of silently returning `unknown_cap` to a granted
         // world. The two speech request providers (audit finding F-1) plus
-        // the 15 staged multi-platform / layout-introspection / composition
+        // the 17 staged multi-platform / layout-introspection / composition
         // host Request providers registered in M1 PR-03 ahead of M2/M6 host
         // execution wiring are documented exceptions that fail closed with
         // `unknown_cap` until their runtime executors land.
@@ -3840,6 +3841,7 @@ mod authority_boundary_tests {
             "layout.inspect.pages",
             "layout.inspect.background",
             "net.connect",
+            "ws.connect",
             "exec.python",
             "ipc.call",
             "layout.integrate",

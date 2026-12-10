@@ -2784,10 +2784,60 @@ fn test_cli_parse_world_lock_and_tag() {
         Some(Command::World(cmd))
             if matches!(&*cmd, WorldCommand::Lock(args) if args.verb.as_deref() == Some("speak"))
     ));
-    // `set` needs a file, `clear` a verb, and a verb must be a known one.
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "lock",
+        &node,
+        "test",
+        "enter",
+        "--subject",
+        "ada",
+        "--scope",
+        "join",
+        "--scope",
+        "builder",
+        "--admin-token",
+        "t",
+    ]);
+    match cli.command {
+        Some(Command::World(cmd)) => match *cmd {
+            WorldCommand::Lock(args) => {
+                assert_eq!(args.action, "test");
+                assert_eq!(args.verb.as_deref(), Some("enter"));
+                assert_eq!(args.subject.as_deref(), Some("ada"));
+                assert_eq!(args.scopes, vec!["join", "builder"]);
+            }
+            other => panic!("unexpected: {other:?}"),
+        },
+        other => panic!("unexpected: {other:?}"),
+    }
+    // `set` needs a file, `clear` a verb, `test` a verb and a subject,
+    // and a verb must be a known one.
     for bad in [
         vec!["id", "world", "lock", &node, "set", "--admin-token", "t"],
         vec!["id", "world", "lock", &node, "clear", "--admin-token", "t"],
+        vec![
+            "id",
+            "world",
+            "lock",
+            &node,
+            "test",
+            "speak",
+            "--admin-token",
+            "t",
+        ],
+        vec![
+            "id",
+            "world",
+            "lock",
+            &node,
+            "test",
+            "--subject",
+            "ada",
+            "--admin-token",
+            "t",
+        ],
         vec![
             "id",
             "world",
@@ -2823,10 +2873,65 @@ fn test_cli_parse_world_lock_and_tag() {
                     ),
                     ("add", "ada", "muted")
                 );
+                assert_eq!(args.petnames, None);
             }
             other => panic!("unexpected: {other:?}"),
         },
         other => panic!("unexpected: {other:?}"),
+    }
+    // Petnames come as a pair: the journal and whose names to read.
+    let owner = "b".repeat(64);
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "tag",
+        &node,
+        "add",
+        "alice",
+        "vip",
+        "--petnames",
+        "petnames.jsonl",
+        "--owner",
+        &owner,
+        "--admin-token",
+        "t",
+    ]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::World(cmd))
+            if matches!(&*cmd, WorldCommand::Tag(args)
+                if args.petnames.as_deref() == Some(std::path::Path::new("petnames.jsonl"))
+                    && args.owner.as_deref() == Some(owner.as_str()))
+    ));
+    for bad in [
+        vec![
+            "id",
+            "world",
+            "lock",
+            &node,
+            "set",
+            "--file",
+            "locks.toml",
+            "--petnames",
+            "petnames.jsonl",
+            "--admin-token",
+            "t",
+        ],
+        vec![
+            "id",
+            "world",
+            "tag",
+            &node,
+            "add",
+            "alice",
+            "vip",
+            "--owner",
+            &owner,
+            "--admin-token",
+            "t",
+        ],
+    ] {
+        assert!(try_parse_on_big_stack(bad).is_err());
     }
 }
 

@@ -254,9 +254,9 @@ fn scope_hash(readable: &[[u8; 32]]) -> [u8; 32] {
 type GraphLists = BTreeMap<[u8; 32], Vec<usize>>;
 
 /// Subject, predicate and object position numbers in an [`AssertionKey`].
-const SUBJECT: usize = 0;
+pub(super) const SUBJECT: usize = 0;
 const PREDICATE: usize = 1;
-const OBJECT: usize = 2;
+pub(super) const OBJECT: usize = 2;
 
 /// A fixed set of verified assertions, read at one frontier.
 #[derive(Debug, Clone)]
@@ -391,9 +391,35 @@ impl Snapshot {
             .0
     }
 
+    /// The graphs in this snapshot `policy` may read, ascending.
+    pub(super) fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Vec<[u8; 32]> {
+        self.by_graph
+            .keys()
+            .filter(|graph| policy.may_read(&LogicalGraphId::new(**graph)))
+            .copied()
+            .collect()
+    }
+
+    /// For each of `graphs`, the positions of the assertions holding
+    /// `term` (canonical bytes) at `position` ([`SUBJECT`], [`OBJECT`]),
+    /// ascending.
+    pub(super) fn term_lists(
+        &self,
+        position: usize,
+        term: &[u8],
+        graphs: &[[u8; 32]],
+    ) -> Vec<&[usize]> {
+        graph_lists(self.by_term[position].get(term), graphs).0
+    }
+
+    /// The assertion at `at`, a position a list of this snapshot named.
+    pub(super) fn assertion_at(&self, at: usize) -> &StoredAssertion {
+        &self.assertions[at].1
+    }
+
     /// Fold the precomputed frontiers of `graphs` (which must be sorted
     /// ascending and deduplicated).
-    fn frontier_for_graphs(&self, graphs: &[[u8; 32]]) -> Frontier {
+    pub(super) fn frontier_for_graphs(&self, graphs: &[[u8; 32]]) -> Frontier {
         fold_frontiers(
             graphs
                 .iter()
@@ -702,12 +728,7 @@ pub fn run(
     // candidates in assertion-key order. The visible frontier folds
     // only these graphs' precomputed digests so unreadable graphs
     // never alter `QueryPage.snapshot` or cursor bytes.
-    let readable: Vec<[u8; 32]> = snapshot
-        .by_graph
-        .keys()
-        .filter(|graph| policy.may_read(&LogicalGraphId::new(**graph)))
-        .copied()
-        .collect();
+    let readable = snapshot.readable_graphs(policy);
     let frontier = snapshot.frontier_for_graphs(&readable);
     let digest = query.digest();
     let generation = policy.authority_generation();

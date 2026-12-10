@@ -751,6 +751,10 @@ type Limits struct {
 	InterceptImages        bool
 	// StdoutLimit caps the stdout a Result returns (bytes); <= 0 is no cap.
 	StdoutLimit int64
+	// ResultBudget is script.resultBudget (#21058): an emitted or final
+	// value whose JSON is larger than this many bytes is spilled to an
+	// artifact and replaced by a SpilledResult envelope; <= 0 is off.
+	ResultBudget int64
 }
 
 // DefaultLimits are the built-in values, before any configuration.
@@ -1335,8 +1339,27 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 			priorFinal(v)
 		}
 	}
+	// script.resultBudget (#21058): an emitted or final value over the
+	// budget is stored as an artifact and replaced by its envelope, so
+	// both the frame and the Result carry the small form.
+	spill := func(v json.RawMessage, name string) json.RawMessage {
+		out, meta, err := spillResult(s.Store, s.Limits.ResultBudget, v, name, runID, session)
+		if err != nil {
+			rec := LogRecord{Time: time.Now().Format(time.RFC3339Nano), Level: "warn", Message: err.Error()}
+			res.Logs = append(res.Logs, rec)
+			emitFrame(Frame{Type: FrameLog, Level: rec.Level, Message: rec.Message})
+		}
+		if meta != nil {
+			art := Artifact{Meta: *meta}
+			res.Artifacts = append(res.Artifacts, art)
+			frameArt := art
+			emitFrame(Frame{Type: FrameArtifact, Artifact: &frameArt})
+		}
+		return out
+	}
 	priorResult := ropts.OnResult
 	ropts.OnResult = func(v logging.Streamed) {
+		v.Value = spill(v.Value, fmt.Sprintf("emit-%d.json", len(res.Emits)+1))
 		res.Emits = append(res.Emits, v.Value)
 		emitFrame(Frame{Type: FrameEmit, Value: v.Value})
 		if priorResult != nil {
@@ -1533,6 +1556,7 @@ func (s *Service) RunWith(ctx context.Context, ropts runner.Options, opts Option
 	// script printed along the way. The outcome hooks below still
 	// see (and may replace) this result.
 	if finalCaptured {
+		finalValue = spill(finalValue, "result.json")
 		var v any
 		if err := json.Unmarshal(finalValue, &v); err == nil {
 			res.Result = v

@@ -574,22 +574,27 @@ Failures: a wrong admin token is refused, exit `1`. An invalid `--write-override
 
 ## `lock`
 
-Sets, shows or clears a world's admission locks: who may enter, use, speak, build or delegate. A lock narrows a scope a capability already carries; it never widens one.
+Sets, shows, clears or tests a world's admission locks: who may enter, use, speak, build or delegate. A lock narrows a scope a capability already carries; it never widens one.
 
 ```
-id world lock <NODE> set --file <LOCKS.toml> --admin-token <TOKEN>
+id world lock <NODE> set --file <LOCKS.toml> [--petnames <JOURNAL> --owner <KEY>] --admin-token <TOKEN>
 id world lock <NODE> show --admin-token <TOKEN>
 id world lock <NODE> clear <VERB> --admin-token <TOKEN>
+id world lock <NODE> test <VERB> --subject <ACCOUNT|PETNAME> [--scope <SCOPE>]... [--petnames <JOURNAL> --owner <KEY>] --admin-token <TOKEN>
 ```
 
-| Flag            | Argument                             | Default                               | Meaning                                                                                                  |
-| --------------- | ------------------------------------ | ------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `<NODE>`        | 64 hex characters                    | required                              | The host's node ID.                                                                                      |
-| `<ACTION>`      | `set\|show\|clear`                   | required positional                   | `set` the locks in `--file`, `show` the world's locks as one JSON line each, or `clear` one verb's lock. |
-| `<VERB>`        | `enter\|use\|speak\|build\|delegate` | required for `clear`                  | The verb whose lock to clear.                                                                            |
-| `--file`        | path                                 | required for `set`                    | A lock document of `[lock.<verb>]` tables. It is checked before anything reaches the host.               |
-| `--admin-token` | token                                | required (env `ID_WORLD_ADMIN_TOKEN`) | The host's admin secret.                                                                                 |
-| `--world`       | name                                 | the host's default world              | World to change. Environment fallback: `ID_WORLD`.                                                       |
+| Flag            | Argument                             | Default                               | Meaning                                                                                                                          |
+| --------------- | ------------------------------------ | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `<NODE>`        | 64 hex characters                    | required                              | The host's node ID.                                                                                                              |
+| `<ACTION>`      | `set\|show\|clear\|test`             | required positional                   | `set` the locks in `--file`, `show` the world's locks as one JSON line each, `clear` one verb's lock, or `test` one verb's lock. |
+| `<VERB>`        | `enter\|use\|speak\|build\|delegate` | required for `clear` and `test`       | The verb whose lock to clear or test.                                                                                            |
+| `--file`        | path                                 | required for `set`                    | A lock document of `[lock.<verb>]` tables. It is checked before anything reaches the host.                                       |
+| `--subject`     | account id                           | required for `test`                   | The account to test the lock against, by its directory id.                                                                       |
+| `--scope`       | scope name (repeatable)              | none                                  | For `test`: a scope the account's capability would carry, for `scope` atoms. With none, a `scope` atom fails.                    |
+| `--petnames`    | path                                 | none (needs `--owner`)                | A petname journal. `{ petname = "…" }` atoms in `--file`, and a `--subject` that is not a key, are resolved from it.             |
+| `--owner`       | 64 hex characters                    | none (needs `--petnames`)             | Whose petnames to read from `--petnames`.                                                                                        |
+| `--admin-token` | token                                | required (env `ID_WORLD_ADMIN_TOKEN`) | The host's admin secret.                                                                                                         |
+| `--world`       | name                                 | the host's default world              | World to change. Environment fallback: `ID_WORLD`.                                                                               |
 
 A lock document, with toy data:
 
@@ -601,6 +606,8 @@ not = { tag = "muted" }
 any-of = [ { role = "moderator" }, { tag = "vip" } ]
 ```
 
+A lock may name people by your own petnames, `{ petname = "alice" }`. They are resolved from `--petnames` before anything is sent, and the host stores the account key, so renaming a petname later never changes who the lock admits and no petname leaves your machine. A document that uses petnames without `--petnames`, or names a petname the owner does not have, fails before connecting.
+
 Example:
 
 ```
@@ -609,23 +616,32 @@ enter: version 1
 speak: version 1
 ```
 
-Failures: a wrong admin token is refused, exit `1`. A document with an unknown verb or a bad lock fails before connecting, exit `1`. A missing `--file` for `set` or `<VERB>` for `clear` is a clap error, exit `2`.
+`test` changes nothing. It prints one JSON line: `locked` says whether the verb has a lock, `admitted` whether that lock admits the account, and `deciding` the atom that decided it. It asks the lock alone; a capability still needs the verb's scope before any lock is asked.
+
+```
+$ id world lock 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef     test speak --subject ada
+{"admitted":false,"deciding":{"tag":"muted"},"locked":true,"subject":"ada","verb":"speak"}
+```
+
+Failures: a wrong admin token is refused, exit `1`. A document with an unknown verb or a bad lock fails before connecting, exit `1`. An unknown petname fails before connecting, exit `1`. An unknown `--subject` account or `--scope` name is refused by the host, exit `1`. A missing `--file` for `set`, `<VERB>` for `clear` or `test`, or `--subject` for `test` is a clap error, exit `2`.
 
 ## `tag`
 
 Puts a world-held tag on an account, or takes it off, for admission locks to test. The `muted` tag needs the mute power; every other tag needs the tag power. The admin token holds both.
 
 ```
-id world tag <NODE> <add|remove> <SUBJECT> <TAG> --admin-token <TOKEN>
+id world tag <NODE> <add|remove> <SUBJECT> <TAG> [--petnames <JOURNAL> --owner <KEY>] --admin-token <TOKEN>
 ```
 
-| Flag            | Argument          | Default                               | Meaning                            |
-| --------------- | ----------------- | ------------------------------------- | ---------------------------------- |
-| `<NODE>`        | 64 hex characters | required                              | The host's node ID.                |
-| `<ACTION>`      | `add\|remove`     | required positional                   | Add the tag or remove it.          |
-| `<SUBJECT>`     | account id        | required positional                   | The account, by its directory id.  |
-| `<TAG>`         | tag name          | required positional                   | The tag, such as `muted` or `vip`. |
-| `--admin-token` | token             | required (env `ID_WORLD_ADMIN_TOKEN`) | The host's admin secret.           |
+| Flag            | Argument          | Default                               | Meaning                                                           |
+| --------------- | ----------------- | ------------------------------------- | ----------------------------------------------------------------- |
+| `<NODE>`        | 64 hex characters | required                              | The host's node ID.                                               |
+| `<ACTION>`      | `add\|remove`     | required positional                   | Add the tag or remove it.                                         |
+| `<SUBJECT>`     | account id        | required positional                   | The account, by its directory id, or a petname with `--petnames`. |
+| `<TAG>`         | tag name          | required positional                   | The tag, such as `muted` or `vip`.                                |
+| `--petnames`    | path              | none (needs `--owner`)                | A petname journal to resolve `<SUBJECT>` from, locally.           |
+| `--owner`       | 64 hex characters | none (needs `--petnames`)             | Whose petnames to read.                                           |
+| `--admin-token` | token             | required (env `ID_WORLD_ADMIN_TOKEN`) | The host's admin secret.                                          |
 
 Example:
 

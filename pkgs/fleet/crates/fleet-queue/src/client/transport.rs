@@ -190,6 +190,46 @@ pub(super) fn decode_chunked_body(mut rest: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// #21579: HTTP statuses that mean the edge/tunnel, not the broker,
+/// answered — a read may be retried; the status stays in the text.
+fn is_transient_status(status: u64) -> bool {
+    matches!(status, 502 | 503 | 504 | 530)
+}
+
+fn http_error(status: u64, msg: String) -> String {
+    if is_transient_status(status) {
+        format!("queue-broker transient HTTP {status}: {msg}")
+    } else {
+        msg
+    }
+}
+
+/// #21579: read-only verbs a transient transport failure may retry.
+/// Writes (e.g. /claim) are never blind-retried here.
+fn is_read_only_verb(path: &str) -> bool {
+    matches!(
+        path,
+        "/list" | "/meta" | "/note-list" | "/stack-list" | "/events-list" | "/health" | "/status"
+    )
+}
+
+fn is_transient_transport_error(e: &str) -> bool {
+    e.starts_with("queue-broker transient HTTP ")
+        || e.starts_with("cannot connect to queue-broker")
+        || e.starts_with("cannot connect to session proxy")
+        || e.starts_with("queue-broker read failed")
+        || e.starts_with("queue-broker write failed")
+        || e.starts_with("session proxy read failed")
+        || e.starts_with("session proxy write failed")
+        || [502, 503, 504, 530]
+            .iter()
+            .any(|s| e == &format!("queue-broker answered HTTP {s}"))
+}
+
+/// Small cap so fallback arming (#6741) is delayed by seconds, not
+/// the full statement-timeout policy.
+const TRANSIENT_MAX_ATTEMPTS: u32 = 3;
+
 /// The response handling both direct legs share: status line,
 /// transfer framing, JSON body. A 401 or >=400 is an Err carrying
 /// the broker's message, never a die: `broker_roundtrip` must be
@@ -276,7 +316,7 @@ pub(super) fn finish_direct_response(raw: &[u8]) -> Result<Value, String> {
             .and_then(|e| e.as_str())
             .unwrap_or("queue-broker error")
             .to_string();
-        return Err(msg);
+        return Err(http_error(status, msg));
     }
     parsed_body.map_err(|error| {
         format!("queue-broker answered HTTP {status} with invalid JSON body: {error}")
@@ -745,7 +785,7 @@ pub(super) fn broker_roundtrip_native(path: &str, body: &Value) -> Result<Value,
                         .and_then(|e| e.as_str())
                         .unwrap_or("session proxy error")
                         .to_string();
-                    return Err(msg);
+                    return Err(http_error(status, msg));
                 }
                 return Ok(body);
             }
@@ -1023,6 +1063,15 @@ pub(super) fn spawn_broker() {
 /// is unavailable, otherwise returns the response envelope (which may
 /// itself be {ok:false, exit, error} — the caller decides).
 pub(super) fn call_result(path: &str, body: &Value) -> Result<Value, (i32, String)> {
+    call_result_with(path, body, broker_roundtrip, crate::backoff::sleep_after_failure)
+}
+
+fn call_result_with(
+    path: &str,
+    body: &Value,
+    roundtrip: impl Fn(&str, &Value) -> Result<Value, String>,
+    sleep: impl Fn(u32) -> std::time::Duration,
+) -> Result<Value, (i32, String)> {
     // #6450 posture (crate::backoff — the one shared policy): a
     // broker envelope carrying a 57014 / PGRST002-class error is
     // retried with exponential backoff + jitter instead of dying on
@@ -1037,8 +1086,9 @@ pub(super) fn call_result(path: &str, body: &Value) -> Result<Value, (i32, Strin
     // only come from the claim step itself, whose statement rolled
     // back. Do not weaken the broker side of this invariant.
     let mut attempt: u32 = 0;
+    let mut transient_attempt: u32 = 0;
     loop {
-        match broker_roundtrip(path, body) {
+        match roundtrip(path, body) {
             Ok(v) => {
                 let retryable = v.get("ok").and_then(|o| o.as_bool()) == Some(false)
                     && v.get("error")
@@ -1046,13 +1096,30 @@ pub(super) fn call_result(path: &str, body: &Value) -> Result<Value, (i32, Strin
                         .map(crate::backoff::is_retryable)
                         .unwrap_or(false);
                 if retryable && attempt + 1 < crate::backoff::MAX_ATTEMPTS {
-                    crate::backoff::sleep_after_failure(attempt);
+                    sleep(attempt);
                     attempt += 1;
                     continue;
                 }
                 return Ok(v);
             }
-            Err(e) => return Err((3, e)),
+            Err(e) => {
+                // #21579: bounded retry, read-only verbs only.
+                if is_read_only_verb(path)
+                    && is_transient_transport_error(&e)
+                    && transient_attempt + 1 < TRANSIENT_MAX_ATTEMPTS
+                {
+                    sleep(transient_attempt);
+                    transient_attempt += 1;
+                    continue;
+                }
+                if transient_attempt > 0 {
+                    eprintln!(
+                        "repo-queue: {path} failed after {} transient retries: {e}",
+                        transient_attempt
+                    );
+                }
+                return Err((3, e));
+            }
         }
     }
 }
@@ -1402,5 +1469,48 @@ mod bounded_tests {
             "X-Fleet-Trust-Bundle-Version: 17\r\n"
         );
         assert!(trust_bundle_version_header(None).is_empty());
+    }
+
+    #[test]
+    fn read_only_verb_retries_transient_530_and_write_does_not() {
+        // Oracle (#21579): /list retried after a 530 succeeds next
+        // attempt; /claim is never blind-retried.
+        let calls = std::cell::Cell::new(0);
+        let out = call_result_with(
+            "/list",
+            &json!({}),
+            |_, _| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 1 {
+                    Err("queue-broker transient HTTP 530: tunnel".to_string())
+                } else {
+                    Ok(json!({"ok": true}))
+                }
+            },
+            |_| std::time::Duration::ZERO,
+        );
+        assert_eq!(out.unwrap(), json!({"ok": true}));
+        assert_eq!(calls.get(), 2);
+
+        let calls = std::cell::Cell::new(0);
+        let out = call_result_with(
+            "/claim",
+            &json!({}),
+            |_, _| {
+                calls.set(calls.get() + 1);
+                Err("queue-broker transient HTTP 530: tunnel".to_string())
+            },
+            |_| std::time::Duration::ZERO,
+        );
+        assert!(out.is_err());
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn transient_status_keeps_status_in_error_text() {
+        let raw = b"HTTP/1.1 530 Origin\r\nContent-Length: 2\r\n\r\n{}";
+        let err = finish_direct_response(raw).unwrap_err();
+        assert!(err.starts_with("queue-broker transient HTTP 530:"), "{err}");
+        assert!(!is_transient_transport_error("queue-broker error"));
     }
 }
