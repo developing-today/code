@@ -414,7 +414,7 @@ mod tests {
                 name.eq_ignore_ascii_case("content-length")
                     .then(|| value.trim().parse::<usize>().expect("content length"))
             })
-            .expect("content length header");
+            .unwrap_or(0);
         while received.len() < body_start + content_length {
             let count = stream.read(&mut buffer).expect("read request body");
             assert_ne!(count, 0, "connection closed before body");
