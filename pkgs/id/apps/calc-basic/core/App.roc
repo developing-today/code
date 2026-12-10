@@ -1,0 +1,551 @@
+import lib.Ui
+import lib.Line
+import lib.RocJson
+
+## calc-basic: an exact base-10 calculator (Starter Conformance Library
+## calculator family, slice 1 of #21551).
+##
+## Arithmetic runs on Roc `Dec` (128-bit fixed point, 18 decimal places), so
+## `0.1 + 0.2` is exactly `0.3`. The app is pure (L1): it asks the host for
+## nothing, and the same `update` drives every platform.
+##
+## Line protocol (identical on every surface):
+## - any expression, e.g. `2 + 2`, `(1 + 2) * 3`, `50 * 10%`, `ans / 4`
+##   (`+ - * /`, unary minus, parentheses, postfix `%` divides by 100,
+##   `ans` is the last result, `mem` is the memory register)
+## - `eval <expression>`  the same, spelled as a command
+## - `mc` `mr` `m+` `m-`  memory clear, recall, add, subtract (on `ans`)
+## - `clear`              reset `ans` and the tape, keep memory
+## - `ac`                 reset everything
+##
+## Every value stays within +/- 10^19; a result outside that range is an
+## overflow error, never a crash, and division by zero is an error.
+
+Token : [Num(Dec), Plus, Minus, Times, Divide, Percent, LParen, RParen, Ans, Mem]
+
+Parsed : { value : Dec, next : U64 }
+
+Ctx : { ans : Dec, mem : Dec }
+
+Entry : { expr : Str, result : Str }
+
+Model : {
+    ans : Dec,
+    mem : Dec,
+    tape : List(Entry),
+    steps : U64,
+    last_msg : Str,
+}
+
+max_tape : U64
+max_tape = 8
+
+max_input : U64
+max_input = 160
+
+max_number_len : U64
+max_number_len = 32
+
+limit : Dec
+limit = 10000000000000000000.0
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+init : U64 -> Model
+init = |_seed| { ans: 0.0, mem: 0.0, tape: [], steps: 0, last_msg: "READY calc-basic" }
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw_ev| {
+    line = Str.trim(Line.format_line(raw_ev))
+    cmd = Line.parse_line(line)
+    match cmd.command {
+        "" => model
+        "clear" => { ans: 0.0, mem: model.mem, tape: [], steps: model.steps + 1, last_msg: "CLEARED" }
+        "ac" => { ans: 0.0, mem: 0.0, tape: [], steps: model.steps + 1, last_msg: "ALL CLEARED" }
+        "mc" => { ans: model.ans, mem: 0.0, tape: model.tape, steps: model.steps + 1, last_msg: "MEMORY 0" }
+        "mr" => {
+            shown = fmt_dec(model.mem)
+            {
+                ans: model.mem,
+                mem: model.mem,
+                tape: push_tape(model.tape, { expr: "mr", result: shown }),
+                steps: model.steps + 1,
+                last_msg: "RESULT ${shown}",
+            }
+        }
+        "m+" => memory_apply(model, add_c(model.mem, model.ans))
+        "m-" => memory_apply(model, sub_c(model.mem, model.ans))
+        "eval" => calculate(model, Str.trim(rest_after_command(line)))
+        _ => calculate(model, line)
+    }
+}
+
+memory_apply : Model, Try(Dec, Str) -> Model
+memory_apply = |model, outcome| match outcome {
+    Ok(mem) => { ans: model.ans, mem, tape: model.tape, steps: model.steps + 1, last_msg: "MEMORY ${fmt_dec(mem)}" }
+    Err(code) => { ans: model.ans, mem: model.mem, tape: model.tape, steps: model.steps + 1, last_msg: error_msg(code) }
+}
+
+calculate : Model, Str -> Model
+calculate = |model, expr| match evaluate(expr, { ans: model.ans, mem: model.mem }) {
+    Ok(value) => {
+        shown = fmt_dec(value)
+        {
+            ans: value,
+            mem: model.mem,
+            tape: push_tape(model.tape, { expr, result: shown }),
+            steps: model.steps + 1,
+            last_msg: "RESULT ${shown}",
+        }
+    }
+    Err(code) => { ans: model.ans, mem: model.mem, tape: model.tape, steps: model.steps + 1, last_msg: error_msg(code) }
+}
+
+push_tape : List(Entry), Entry -> List(Entry)
+push_tape = |tape, entry| List.take_last(List.append(tape, entry), max_tape)
+
+error_msg : Str -> Str
+error_msg = |code| match code {
+    "DIV0" => "ERROR division by zero"
+    "OVERFLOW" => "ERROR overflow"
+    "EMPTY" => "ERROR empty expression"
+    "TOOLONG" => "ERROR expression too long"
+    _ => "ERROR syntax"
+}
+
+## Evaluate one expression against the current `ans` and memory.
+evaluate : Str, Ctx -> Try(Dec, Str)
+evaluate = |text, ctx| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    if len > max_input {
+        Err("TOOLONG")
+    } else {
+        match tokenize(bytes, 0, len, []) {
+            Err(code) => Err(code)
+            Ok(toks) => {
+                if List.is_empty(toks) {
+                    Err("EMPTY")
+                } else {
+                    match parse_expr(toks, 0, ctx) {
+                        Err(code) => Err(code)
+                        Ok(parsed) => if parsed.next == List.len(toks) { Ok(parsed.value) } else { Err("SYNTAX") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+tokenize : List(U8), U64, U64, List(Token) -> Try(List(Token), Str)
+tokenize = |bytes, idx, len, acc| {
+    if idx >= len {
+        Ok(acc)
+    } else {
+        b = List.get(bytes, idx) ?? 0
+        if b == 32 {
+            tokenize(bytes, idx + 1, len, acc)
+        } else if b == 43 {
+            tokenize(bytes, idx + 1, len, List.append(acc, Plus))
+        } else if b == 45 {
+            tokenize(bytes, idx + 1, len, List.append(acc, Minus))
+        } else if b == 42 {
+            tokenize(bytes, idx + 1, len, List.append(acc, Times))
+        } else if b == 47 {
+            tokenize(bytes, idx + 1, len, List.append(acc, Divide))
+        } else if b == 37 {
+            tokenize(bytes, idx + 1, len, List.append(acc, Percent))
+        } else if b == 40 {
+            tokenize(bytes, idx + 1, len, List.append(acc, LParen))
+        } else if b == 41 {
+            tokenize(bytes, idx + 1, len, List.append(acc, RParen))
+        } else if is_number_byte(b) {
+            stop = scan_while(bytes, idx, len, is_number_byte)
+            if stop - idx > max_number_len {
+                Err("SYNTAX")
+            } else {
+                text = Str.from_utf8_lossy(List.sublist(bytes, { start: idx, len: stop - idx }))
+                match Dec.from_str(text) {
+                    Ok(value) => if abs_dec(value) > limit { Err("OVERFLOW") } else { tokenize(bytes, stop, len, List.append(acc, Num(value))) }
+                    Err(_) => Err("SYNTAX")
+                }
+            }
+        } else if is_alpha(b) {
+            stop = scan_while(bytes, idx, len, is_alpha)
+            word = Str.from_utf8_lossy(List.sublist(bytes, { start: idx, len: stop - idx }))
+            match word {
+                "ans" => tokenize(bytes, stop, len, List.append(acc, Ans))
+                "mem" => tokenize(bytes, stop, len, List.append(acc, Mem))
+                _ => Err("SYNTAX")
+            }
+        } else {
+            Err("SYNTAX")
+        }
+    }
+}
+
+is_number_byte : U8 -> Bool
+is_number_byte = |b| (b >= 48 and b <= 57) or b == 46
+
+is_alpha : U8 -> Bool
+is_alpha = |b| (b >= 97 and b <= 122) or (b >= 65 and b <= 90)
+
+scan_while : List(U8), U64, U64, (U8 -> Bool) -> U64
+scan_while = |bytes, idx, len, pred| {
+    if idx >= len {
+        idx
+    } else if pred(List.get(bytes, idx) ?? 0) {
+        scan_while(bytes, idx + 1, len, pred)
+    } else {
+        idx
+    }
+}
+
+## expr := term (('+' | '-') term)*
+parse_expr : List(Token), U64, Ctx -> Try(Parsed, Str)
+parse_expr = |toks, idx, ctx| match parse_term(toks, idx, ctx) {
+    Ok(first) => expr_rest(toks, first, ctx)
+    Err(code) => Err(code)
+}
+
+expr_rest : List(Token), Parsed, Ctx -> Try(Parsed, Str)
+expr_rest = |toks, acc, ctx| match List.get(toks, acc.next) {
+    Ok(Plus) => match combine(parse_term(toks, acc.next + 1, ctx), acc.value, add_c) {
+        Ok(next) => expr_rest(toks, next, ctx)
+        Err(code) => Err(code)
+    }
+    Ok(Minus) => match combine(parse_term(toks, acc.next + 1, ctx), acc.value, sub_c) {
+        Ok(next) => expr_rest(toks, next, ctx)
+        Err(code) => Err(code)
+    }
+    _ => Ok(acc)
+}
+
+## term := unary (('*' | '/') unary)*
+parse_term : List(Token), U64, Ctx -> Try(Parsed, Str)
+parse_term = |toks, idx, ctx| match parse_unary(toks, idx, ctx) {
+    Ok(first) => term_rest(toks, first, ctx)
+    Err(code) => Err(code)
+}
+
+term_rest : List(Token), Parsed, Ctx -> Try(Parsed, Str)
+term_rest = |toks, acc, ctx| match List.get(toks, acc.next) {
+    Ok(Times) => match combine(parse_unary(toks, acc.next + 1, ctx), acc.value, mul_c) {
+        Ok(next) => term_rest(toks, next, ctx)
+        Err(code) => Err(code)
+    }
+    Ok(Divide) => match combine(parse_unary(toks, acc.next + 1, ctx), acc.value, div_c) {
+        Ok(next) => term_rest(toks, next, ctx)
+        Err(code) => Err(code)
+    }
+    _ => Ok(acc)
+}
+
+## unary := ('-' | '+') unary | primary '%'*
+parse_unary : List(Token), U64, Ctx -> Try(Parsed, Str)
+parse_unary = |toks, idx, ctx| match List.get(toks, idx) {
+    Ok(Minus) => match parse_unary(toks, idx + 1, ctx) {
+        Ok(inner) => Ok({ value: 0.0 - inner.value, next: inner.next })
+        Err(code) => Err(code)
+    }
+    Ok(Plus) => parse_unary(toks, idx + 1, ctx)
+    _ => match parse_primary(toks, idx, ctx) {
+        Ok(inner) => Ok(postfix(toks, inner))
+        Err(code) => Err(code)
+    }
+}
+
+postfix : List(Token), Parsed -> Parsed
+postfix = |toks, acc| match List.get(toks, acc.next) {
+    Ok(Percent) => postfix(toks, { value: acc.value / 100.0, next: acc.next + 1 })
+    _ => acc
+}
+
+## primary := number | 'ans' | 'mem' | '(' expr ')'
+parse_primary : List(Token), U64, Ctx -> Try(Parsed, Str)
+parse_primary = |toks, idx, ctx| match List.get(toks, idx) {
+    Ok(Num(value)) => Ok({ value, next: idx + 1 })
+    Ok(Ans) => Ok({ value: ctx.ans, next: idx + 1 })
+    Ok(Mem) => Ok({ value: ctx.mem, next: idx + 1 })
+    Ok(LParen) => match parse_expr(toks, idx + 1, ctx) {
+        Ok(inner) => match List.get(toks, inner.next) {
+            Ok(RParen) => Ok({ value: inner.value, next: inner.next + 1 })
+            _ => Err("SYNTAX")
+        }
+        Err(code) => Err(code)
+    }
+    _ => Err("SYNTAX")
+}
+
+combine : Try(Parsed, Str), Dec, (Dec, Dec -> Try(Dec, Str)) -> Try(Parsed, Str)
+combine = |rhs, lhs, op| match rhs {
+    Ok(right) => match op(lhs, right.value) {
+        Ok(value) => Ok({ value, next: right.next })
+        Err(code) => Err(code)
+    }
+    Err(code) => Err(code)
+}
+
+abs_dec : Dec -> Dec
+abs_dec = |x| if x < 0.0 { 0.0 - x } else { x }
+
+## Every operand is within +/- limit (10^19), far below Dec's ~1.7 * 10^20
+## maximum, so a sum or difference cannot overflow before this check.
+checked : Dec -> Try(Dec, Str)
+checked = |x| if abs_dec(x) > limit { Err("OVERFLOW") } else { Ok(x) }
+
+add_c : Dec, Dec -> Try(Dec, Str)
+add_c = |a, b| checked(a + b)
+
+sub_c : Dec, Dec -> Try(Dec, Str)
+sub_c = |a, b| checked(a - b)
+
+mul_c : Dec, Dec -> Try(Dec, Str)
+mul_c = |a, b| {
+    left = abs_dec(a)
+    right = abs_dec(b)
+    if left > 1.0 and right > limit / left {
+        Err("OVERFLOW")
+    } else {
+        checked(a * b)
+    }
+}
+
+div_c : Dec, Dec -> Try(Dec, Str)
+div_c = |a, b| {
+    if b == 0.0 {
+        Err("DIV0")
+    } else {
+        divisor = abs_dec(b)
+        if divisor < 1.0 and abs_dec(a) > limit * divisor {
+            Err("OVERFLOW")
+        } else {
+            checked(a / b)
+        }
+    }
+}
+
+## Render a Dec without trailing fractional zeros: 10.0 -> "10", 0.50 -> "0.5".
+fmt_dec : Dec -> Str
+fmt_dec = |value| {
+    bytes = Str.to_utf8(Dec.to_str(value))
+    has_point = List.any(bytes, |b| b == 46)
+    trimmed = if has_point { drop_trailing_fraction(bytes) } else { bytes }
+    text = Str.from_utf8_lossy(trimmed)
+    if text == "-0" { "0" } else { text }
+}
+
+drop_trailing_fraction : List(U8) -> List(U8)
+drop_trailing_fraction = |bytes| match List.last(bytes) {
+    Ok(b) => if b == 48 { drop_trailing_fraction(List.drop_last(bytes, 1)) } else if b == 46 { List.drop_last(bytes, 1) } else { bytes }
+    Err(_) => bytes
+}
+
+## Text after the first space of the raw line (the command word removed).
+rest_after_command : Str -> Str
+rest_after_command = |raw| {
+    bytes = Str.to_utf8(raw)
+    len = List.len(bytes)
+    stop = scan_while(bytes, 0, len, |b| b != 32)
+    if stop >= len { "" } else { Str.from_utf8_lossy(List.sublist(bytes, { start: stop + 1, len: len - stop - 1 })) }
+}
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+layout : Model, U64, U64 -> Str
+layout = |model, _w, _h| {
+    items = if List.is_empty(model.tape) {
+        [Ui.item_text("(no calculations yet)")]
+    } else {
+        List.map(model.tape, |e| Ui.item_text("${e.expr} = ${e.result}"))
+    }
+    root = Ui.document([
+        Ui.page("Calculator", [
+            Ui.heading(1, "Calculator"),
+            Ui.text("Display: ${fmt_dec(model.ans)}"),
+            Ui.text("Memory: ${fmt_dec(model.mem)}"),
+            Ui.list("ordered", items),
+            Ui.text("Status: ${model.last_msg}"),
+        ]),
+    ])
+    Ui.render_json(
+        Ui.doc("Calculator", root, [
+            Ui.action("eval", "eval 0.1 + 0.2", "Evaluate an expression"),
+            Ui.action("m+", "m+", "Add display to memory"),
+            Ui.action("m-", "m-", "Subtract display from memory"),
+            Ui.action("mr", "mr", "Recall memory"),
+            Ui.action("mc", "mc", "Clear memory"),
+            Ui.action("clear", "clear", "Clear display and tape"),
+        ]),
+    )
+}
+
+stdio_view : Model -> Str
+stdio_view = |model| {
+    header = "CALC ans=${fmt_dec(model.ans)} mem=${fmt_dec(model.mem)}"
+    lines = List.map(model.tape, |e| "${e.expr} = ${e.result}")
+    Line.format_lines(List.concat(List.concat([header], lines), [model.last_msg]))
+}
+
+tape_json : List(Entry) -> RocJson
+tape_json = |tape| RocJson.Array(
+    List.map(tape, |e| RocJson.Object([
+        { key: "expr", value: RocJson.String(e.expr) },
+        { key: "result", value: RocJson.String(e.result) },
+    ])),
+)
+
+records : Model -> Str
+records = |model| encode_or_empty(
+    RocJson.Object([
+        { key: "app_id", value: RocJson.String("calc-basic") },
+        { key: "ans", value: RocJson.String(fmt_dec(model.ans)) },
+        { key: "mem", value: RocJson.String(fmt_dec(model.mem)) },
+        { key: "tape", value: tape_json(model.tape) },
+    ]),
+)
+
+## Pure app: it asks the host for nothing.
+wants : Model -> Str
+wants = |_model| "{}"
+
+## Dec values are stored as decimal strings so a round trip is exact.
+snapshot : Model -> Str
+snapshot = |model| encode_or_empty(
+    RocJson.Object([
+        { key: "steps", value: RocJson.Number(model.steps.to_str()) },
+        { key: "ans", value: RocJson.String(Dec.to_str(model.ans)) },
+        { key: "mem", value: RocJson.String(Dec.to_str(model.mem)) },
+        { key: "tape", value: tape_json(model.tape) },
+    ]),
+)
+
+restore : Str -> Model
+restore = |text| match RocJson.decode(text) {
+    Err(_) => init(0)
+    Ok(doc) => {
+        raw_tape = match RocJson.get(doc, "tape") {
+            Ok(v) => match RocJson.as_array(v) {
+                Ok(items) => items
+                Err(_) => []
+            }
+            Err(_) => []
+        }
+        tape = List.fold(raw_tape, [], |acc, v| {
+            expr = str_field(v, "expr")
+            result = str_field(v, "result")
+            if expr == "" { acc } else { List.append(acc, { expr, result }) }
+        })
+        {
+            ans: dec_field(doc, "ans"),
+            mem: dec_field(doc, "mem"),
+            tape: List.take_last(tape, max_tape),
+            steps: num_field(doc, "steps"),
+            last_msg: "RESTORED",
+        }
+    }
+}
+
+str_field : RocJson, Str -> Str
+str_field = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(text) => Line.format_line(text)
+        Err(_) => ""
+    }
+    Err(_) => ""
+}
+
+## A restored value outside the calculator's range is treated as 0.
+dec_field : RocJson, Str -> Dec
+dec_field = |doc, key| match Dec.from_str(str_field(doc, key)) {
+    Ok(value) => if abs_dec(value) > limit { 0.0 } else { value }
+    Err(_) => 0.0
+}
+
+num_field : RocJson, Str -> U64
+num_field = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(t) => U64.from_str(t) ?? 0
+        Err(_) => 0
+    }
+    Err(_) => 0
+}
+
+encode_or_empty = |value| match RocJson.encode(value) {
+    Ok(text) => text
+    Err(_) => "{}"
+}
+
+run : List(Str) -> Model
+run = |lines| List.fold(lines, init(0), |acc, line| update(acc, 1, line))
+
+expect init(0).ans == 0.0
+expect run(["0.1 + 0.2"]).last_msg == "RESULT 0.3"
+expect run(["0.1 + 0.2"]).ans == 0.3
+expect run(["2 + 2"]).last_msg == "RESULT 4"
+expect run(["2 + 3 * 4"]).last_msg == "RESULT 14"
+expect run(["(2 + 3) * 4"]).last_msg == "RESULT 20"
+expect run(["10 - 2 - 3"]).last_msg == "RESULT 5"
+expect run(["7 / 2"]).last_msg == "RESULT 3.5"
+expect run(["-3 * -2"]).last_msg == "RESULT 6"
+expect run(["50 * 10%"]).last_msg == "RESULT 5"
+expect run(["1 / 0"]).last_msg == "ERROR division by zero"
+expect run(["2 +"]).last_msg == "ERROR syntax"
+expect run(["(1 + 2"]).last_msg == "ERROR syntax"
+expect run(["hello"]).last_msg == "ERROR syntax"
+expect run(["10000000000 * 10000000000"]).last_msg == "ERROR overflow"
+expect run(["1 / 0.0000000001 / 0.0000000001"]).last_msg == "ERROR overflow"
+expect run(["eval 1.5 * 2"]).last_msg == "RESULT 3"
+expect run(["6", "ans * 7"]).last_msg == "RESULT 42"
+expect {
+    m = run(["8", "m+", "2", "m+", "ac"])
+    m.mem == 0.0 and m.ans == 0.0
+}
+expect {
+    m = run(["8", "m+", "2", "m+", "clear", "mr"])
+    m.ans == 10.0 and m.last_msg == "RESULT 10"
+}
+expect run(["8", "m+", "3", "m-", "mem * 2"]).last_msg == "RESULT 10"
+expect run(["1 / 0", "ans + 1"]).last_msg == "RESULT 1"
+expect {
+    m = List.fold([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], init(0), |acc, i| update(acc, 1, "${U64.to_str(i)} + 0"))
+    List.len(m.tape) == max_tape
+}
+expect {
+    m = run(["1 / 3", "m+", "ans * 2"])
+    r = restore(snapshot(m))
+    r.ans == m.ans and r.mem == m.mem and r.tape == m.tape and r.steps == m.steps
+}
+expect restore("{{bad").ans == 0.0
+expect fmt_dec(10.0) == "10"
+expect fmt_dec(0.0 - 0.25) == "-0.25"
+expect Str.contains(view(run(["0.1 + 0.2"])), "0.1 + 0.2 = 0.3")
+expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
+expect !Line.has_escape(stdio_view(run(["2 + \u(001b)[31m2"])))
+expect Str.contains(records(run(["2 + 2"])), "\"ans\":\"4\"")

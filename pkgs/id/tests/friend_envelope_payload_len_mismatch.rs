@@ -1,11 +1,17 @@
 //! Payload-length mismatch refusal oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -95,25 +101,42 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 #[test]
 fn declared_payload_length_mismatch_refused_at_gate() {
     let pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = FriendEnvelopeAdmission::new(pipeline);
     let alice = key(11);
     let bob = key(22);
-    let mut env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 13)).unwrap());
+    let mut env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 13)).unwrap(),
+    );
     env.body.payload_length += 1;
     let commits = AtomicUsize::new(0);
-    let err = admission.admit(OperationId::new("fe-plen-1").unwrap(), &env, &ctx(), |_| {
-        commits.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }).unwrap_err();
+    let err = admission
+        .admit(OperationId::new("fe-plen-1").unwrap(), &env, &ctx(), |_| {
+            commits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
 }

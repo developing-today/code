@@ -6,7 +6,6 @@
     missing_debug_implementations
 )]
 
-use std::collections::BTreeSet;
 use id_core::boundary::{
     ActorId, AssuranceLevel, BoundaryDeclaration, BoundaryDeclarationBody, CapabilityKind,
     EnforcementPoint, EvidenceRequirement, FailureBehaviour, ScopeRef, SubjectClass,
@@ -15,6 +14,7 @@ use id_core::intranet::{
     BreakGlassPolicy, ConsentModel, DegradedOutcome, EscrowPolicy, IntranetDeclaration,
     NetworkEvidence, NetworkMechanism, StepUpEvent, StepUpPolicy,
 };
+use std::collections::BTreeSet;
 
 fn base_declaration() -> IntranetDeclaration {
     let boundary = BoundaryDeclaration::new(BoundaryDeclarationBody {
@@ -83,14 +83,19 @@ fn declaration_validation_catches_all_structural_errors() {
 
     let mut no_degraded = base.clone();
     no_degraded.degraded = None;
-    assert_eq!(no_degraded.validate(), Err(IntranetError::MissingDegradedOutcome));
+    assert_eq!(
+        no_degraded.validate(),
+        Err(IntranetError::MissingDegradedOutcome)
+    );
 
     let mut no_sat = base.clone();
     no_sat.satisfying.clear();
     assert_eq!(no_sat.validate(), Err(IntranetError::NoSatisfyingMechanism));
 
     let mut req_point_empty = base.clone();
-    req_point_empty.required_points.insert(EnforcementPoint::CapabilityGrant);
+    req_point_empty
+        .required_points
+        .insert(EnforcementPoint::CapabilityGrant);
     assert_eq!(
         req_point_empty.validate(),
         Err(IntranetError::RequiredPointWithoutMechanisms)
@@ -105,9 +110,17 @@ fn declaration_validation_catches_all_structural_errors() {
 
     let mut empty_peer = base.clone();
     empty_peer.overlay_peers.insert("".to_string());
-    assert!(matches!(empty_peer.validate(), Err(IntranetError::EmptyIdentity(_))));
+    assert!(matches!(
+        empty_peer.validate(),
+        Err(IntranetError::EmptyIdentity(_))
+    ));
 
     let mut empty_bg = base;
-    empty_bg.break_glass = Some(BreakGlassPolicy { role: "".to_string() });
-    assert!(matches!(empty_bg.validate(), Err(IntranetError::EmptyIdentity(_))));
+    empty_bg.break_glass = Some(BreakGlassPolicy {
+        role: "".to_string(),
+    });
+    assert!(matches!(
+        empty_bg.validate(),
+        Err(IntranetError::EmptyIdentity(_))
+    ));
 }

@@ -118,7 +118,12 @@ fn three_outbox_hooks_recover_in_phases_without_duplicate_delivery() {
 
     let ctx = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
     let out = p
-        .run(OperationId::new("op-phased").unwrap(), &carrier(b"p"), &ctx, |_| Ok(()))
+        .run(
+            OperationId::new("op-phased").unwrap(),
+            &carrier(b"p"),
+            &ctx,
+            |_| Ok(()),
+        )
         .unwrap();
     let PipelineOutcome::Committed { pending_outbox, .. } = out else {
         panic!("expected Committed");
