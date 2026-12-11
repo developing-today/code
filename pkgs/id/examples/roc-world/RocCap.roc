@@ -200,4 +200,86 @@ RocCap := {
 	route : List({ id : Str, cap : Str, document : RocJson }), Str -> Str
 	route = |pending, id|
 		List.fold(pending, "", |found, entry| if found == "" and entry.id == id { entry.cap } else { found })
+
+	## Grants before the host's `cap_state` event has arrived, or when an event
+	## is not a `cap_state` event: nothing granted, `known` false.
+	no_grants : { known : Bool, granted : List(Str), optional : List({ id : Str, granted : Bool }) }
+	no_grants = { known: Bool.False, granted: [], optional: [] }
+
+	## Read the host's `cap_state` bootstrap event (#21539). The host sends it
+	## under participant 0 right after `init(seed)` and before any input:
+	## `{"kind":"cap_state","version":1,"granted":{cap:params,...},
+	## "optional":{id:{"granted":bool,...},...}}`. Keep the result in the model
+	## and branch on `optional_granted` so `wants` never asks for an optional
+	## capability that was not granted. Any other text gives `no_grants`.
+	cap_state : Str -> { known : Bool, granted : List(Str), optional : List({ id : Str, granted : Bool }) }
+	cap_state = |text| match RocJson.decode(text) {
+		Ok(doc) => {
+			if string_field(doc, "kind") == "cap_state" and number_text(doc, "version") == "1" {
+				granted = List.map(object_fields(doc, "granted"), |field| field.key)
+				optional = List.map(object_fields(doc, "optional"), |field| { id: field.key, granted: bool_field(field.value, "granted") })
+				{ known: Bool.True, granted: granted, optional: optional }
+			} else {
+				no_grants
+			}
+		}
+		Err(_) => no_grants
+	}
+
+	## Whether the `cap_state` event granted capability `cap`.
+	cap_granted : { known : Bool, granted : List(Str), optional : List({ id : Str, granted : Bool }) }, Str -> Bool
+	cap_granted = |grants, cap| List.any(grants.granted, |name| name == cap)
+
+	## Whether optional clause `id` was granted. Unknown ids, and every id
+	## before the event arrives, are not granted, so the safe default is to
+	## skip the optional feature.
+	optional_granted : { known : Bool, granted : List(Str), optional : List({ id : Str, granted : Bool }) }, Str -> Bool
+	optional_granted = |grants, id| List.any(grants.optional, |clause| clause.id == id and clause.granted)
+
+	## The fields of an object field, or `[]` when missing or not an object.
+	object_fields : RocJson, Str -> List({ key : Str, value : RocJson })
+	object_fields = |value, key| match RocJson.get(value, key) {
+		Ok(found) => match RocJson.as_object(found) {
+			Ok(fields) => fields
+			Err(_) => []
+		}
+		Err(_) => []
+	}
+
+	## A boolean field, or `Bool.False` when missing or not a boolean.
+	bool_field : RocJson, Str -> Bool
+	bool_field = |value, key| match RocJson.get(value, key) {
+		Ok(found) => match RocJson.as_bool(found) {
+			Ok(flag) => flag
+			Err(_) => Bool.False
+		}
+		Err(_) => Bool.False
+	}
+
+	## A number field's text, or `""` when missing or not a number.
+	number_text : RocJson, Str -> Str
+	number_text = |value, key| match RocJson.get(value, key) {
+		Ok(found) => match RocJson.as_number(found) {
+			Ok(text) => text
+			Err(_) => ""
+		}
+		Err(_) => ""
+	}
 }
+
+# --- Inline expect tests: the cap_state bootstrap event (#21539) ---
+
+expect {
+	grants = RocCap.cap_state("{\"agreement_hash\":\"ab\",\"granted\":{\"http.fetch\":{}},\"kind\":\"cap_state\",\"optional\":{\"forecast-cache\":{\"granted\":false,\"reason\":\"not_offered_by_host\"}},\"version\":1}")
+	grants.known and RocCap.cap_granted(grants, "http.fetch") and !RocCap.cap_granted(grants, "fs.sandbox.write") and !RocCap.optional_granted(grants, "forecast-cache")
+}
+
+expect {
+	grants = RocCap.cap_state("{\"agreement_hash\":\"ab\",\"granted\":{\"http.fetch\":{},\"fs.sandbox.write\":{\"max_files\":10}},\"kind\":\"cap_state\",\"optional\":{\"forecast-cache\":{\"granted\":true}},\"version\":1}")
+	RocCap.optional_granted(grants, "forecast-cache") and RocCap.cap_granted(grants, "fs.sandbox.write") and !RocCap.optional_granted(grants, "other")
+}
+
+expect !RocCap.cap_state("{\"kind\":\"tick\",\"version\":1,\"granted\":{\"x\":{}}}").known
+expect !RocCap.cap_state("{\"kind\":\"cap_state\",\"version\":2,\"granted\":{},\"optional\":{}}").known
+expect !RocCap.cap_state("not json").known
+expect !RocCap.optional_granted(RocCap.no_grants, "forecast-cache")

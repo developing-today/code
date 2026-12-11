@@ -6,19 +6,25 @@
     missing_debug_implementations
 )]
 
-use std::cmp::Ordering;
 use id_core::freshness::{Frontier, InputFrontier, InputId};
+use std::cmp::Ordering;
 
 fn sample_frontier(topics: (u64, u64), members: u64) -> Frontier {
     Frontier::from_inputs([
-        (InputId::new("topics"), InputFrontier::list(topics.0, topics.1)),
+        (
+            InputId::new("topics"),
+            InputFrontier::list(topics.0, topics.1),
+        ),
         (InputId::new("members"), InputFrontier::relation(members)),
     ])
 }
 
 #[test]
 fn frontier_partial_order_handles_empty_equal_and_advance() {
-    assert_eq!(Frontier::new().compare(&Frontier::new()), Some(Ordering::Equal));
+    assert_eq!(
+        Frontier::new().compare(&Frontier::new()),
+        Some(Ordering::Equal)
+    );
     let a = sample_frontier((10, 1), 4);
     let b = sample_frontier((10, 1), 4);
     let c = sample_frontier((12, 1), 5);

@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -116,7 +122,13 @@ fn durable_events_admission_resolves_replay_across_restart() {
     let id1 = {
         let admission = EventsAdmission::durable(dir.path(), gate_events(), Arc::new(AllowReauth));
         let out = admission
-            .admit(&mut store, op("op-ev-dur"), &env, &ctx("alice", TENANT_A), 0)
+            .admit(
+                &mut store,
+                op("op-ev-dur"),
+                &env,
+                &ctx("alice", TENANT_A),
+                0,
+            )
             .unwrap();
         match out {
             EventsAdmissionOutcome::Committed { receipt, .. } => *receipt.envelope_id(),
@@ -126,10 +138,18 @@ fn durable_events_admission_resolves_replay_across_restart() {
 
     let restarted = EventsAdmission::durable(dir.path(), gate_events(), Arc::new(AllowReauth));
     let replay = restarted
-        .admit(&mut store, op("op-ev-dur"), &env, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-ev-dur"),
+            &env,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap();
     match replay {
-        EventsAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(*receipt.envelope_id(), id1),
+        EventsAdmissionOutcome::AlreadyCommitted { receipt } => {
+            assert_eq!(*receipt.envelope_id(), id1)
+        }
         EventsAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
     }
 }

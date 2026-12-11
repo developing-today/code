@@ -74,6 +74,7 @@ pub mod login;
 #[cfg(feature = "sandbox-exec")]
 pub mod match_audit;
 pub mod mcp;
+pub mod moderation;
 pub mod nav;
 pub mod peers;
 pub mod petname;
@@ -85,6 +86,7 @@ pub mod send;
 pub mod serve;
 #[cfg(feature = "web")]
 pub mod serve_publications;
+pub mod setup;
 pub mod shell_listing;
 pub mod tag;
 pub mod talk;
@@ -114,6 +116,7 @@ pub use login::cmd_login;
 #[cfg(feature = "sandbox-exec")]
 pub use match_audit::cmd_match_audit;
 pub use mcp::{cmd_mcp, cmd_mcp_with};
+pub use moderation::cmd_moderation;
 pub use nav::{NavExtend, cmd_nav, cmd_nav_with};
 pub use peers::{PeersOptions, cmd_peers};
 pub use petname::cmd_petname;
@@ -129,6 +132,7 @@ pub use serve::{
     ServeInfo, ServeOptions, build_access_policy, cmd_serve, cmd_serve_with_protocol,
     create_serve_lock, get_serve_info, is_process_alive, remove_serve_lock,
 };
+pub use setup::cmd_setup;
 pub use shell_listing::cmd_shell_listing;
 pub use tag::{cmd_migrate_tags, cmd_tag};
 pub use talk::cmd_talk;

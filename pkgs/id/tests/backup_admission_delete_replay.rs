@@ -121,8 +121,16 @@ fn delete_replay_not_found_and_already_tombstoned_are_distinguished() {
 
     let del_op = OperationId::new("op-del-1").unwrap();
     assert!(matches!(
-        adm.admit_delete(&mut store, del_op.clone(), &del1, &alice_pub, 1, &del1_sig, &ctx())
-            .unwrap(),
+        adm.admit_delete(
+            &mut store,
+            del_op.clone(),
+            &del1,
+            &alice_pub,
+            1,
+            &del1_sig,
+            &ctx()
+        )
+        .unwrap(),
         BackupAdmissionOutcome::Committed { .. }
     ));
     assert!(matches!(

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,8 +96,12 @@ impl Reauthorizer for FlexReauth {
 
 struct ToggleVeto(HookId, Arc<AtomicBool>);
 impl PrepareHook for ToggleVeto {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "v" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "v"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         if self.1.load(Ordering::SeqCst) {
             PrepareDecision::Veto {
@@ -119,13 +123,20 @@ fn prepare_veto_leaves_ledger_clean_and_allows_commit_after_clear() {
         ledger.clone(),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    p.register_prepare(Arc::new(ToggleVeto(HookId::new("tv").unwrap(), veto.clone())));
+    p.register_prepare(Arc::new(ToggleVeto(
+        HookId::new("tv").unwrap(),
+        veto.clone(),
+    )));
     let env = signed_env("alice", &key(11), TENANT_A, b"veto-clean".to_vec());
 
-    assert!(p.run(op("st-vcl-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
+    assert!(
+        p.run(op("st-vcl-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
     veto.store(false, Ordering::SeqCst);
     assert!(matches!(
-        p.run(op("st-vcl-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap(),
+        p.run(op("st-vcl-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap(),
         PipelineOutcome::Committed { .. }
     ));
     assert!(ledger.entry(&op("st-vcl-1")).is_some());

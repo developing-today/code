@@ -59,6 +59,15 @@ Body:
 }
 ```
 
+Callers that may retry a request should send one Idempotency-Key header
+for the entire invocation. The key is scoped to the target repository and
+bound to the canonical request body: a replay returns the original status
+and receipt, while reusing the key with a changed body returns 409.
+Successful receipts are stored under PM_DISPATCH_SESSION_IDEMPOTENCY_DIR
+(default ~/.local/state/pm-dispatch/session-idempotency). A matching key
+whose record is still in progress returns 503 without repeating side
+effects. Requests without the header keep the legacy behavior.
+
 Flow:
 
 0. Scope the directory: OIDC callers must omit `directory` or repeat
