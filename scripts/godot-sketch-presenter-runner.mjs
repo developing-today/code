@@ -75,6 +75,7 @@ function nativeScene() {
         output_overflow: tooMuch, script_error: /SCRIPT ERROR|Parse Error/i.test(output),
         missing_library: /error while loading shared libraries/i.test(output),
         result_seen: /^ID_GODOT_RESULT /m.test(output), refusal_seen: /^ID_GODOT_REFUSAL /m.test(output),
+        frame_types: [...output.matchAll(/^ID_GODOT_FRAME (error|snapshot|view|event|reply)$/gm)].map(match => match[1]),
       }));
       if (tooMuch || /SCRIPT ERROR|Parse Error|error while loading shared libraries/i.test(output)) {
         return reject(new Error("desktop runtime/import failure (raw output intentionally withheld)"));

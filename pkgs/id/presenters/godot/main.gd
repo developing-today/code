@@ -250,6 +250,10 @@ func _read_packets() -> void:
 
 
 func _handle_frame(frame: Dictionary) -> void:
+	if smoke_mode and not OS.has_feature("web"):
+		var frame_type := str(frame.get("type", ""))
+		if frame_type in ["error", "snapshot", "view", "event", "reply"]:
+			print("ID_GODOT_FRAME " + frame_type)
 	match str(frame.get("type", "")):
 		"snapshot":
 			smoke_snapshot_received = true
