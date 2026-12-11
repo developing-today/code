@@ -26,7 +26,7 @@ pub use crate::world_limits::SandboxLimits;
 /// One kind of guest invocation, as counted by [`CallMetrics`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GuestCall {
-    /// Module start function plus `plaza_init`, run once at instantiation.
+    /// Module start function, ABI negotiation and `plaza_init`, run once at instantiation.
     Init,
     /// `plaza_update`, including the input allocation and free around it.
     Update,
@@ -612,6 +612,26 @@ impl Sandbox {
         let instance = Instance::new(&mut store, &self.module, &[]).map_err(|e| {
             anyhow::anyhow!("instantiate guest (start functions are fuel-limited): {e}")
         })?;
+        // Missing getter means legacy v1. Check export presence, not just
+        // get_func: a non-function export must fail rather than opt out.
+        if instance
+            .get_export(&mut store, "plaza_abi_version")
+            .is_some()
+        {
+            let getter = instance
+                .get_typed_func::<(), i32>(&mut store, "plaza_abi_version")
+                .map_err(|e| {
+                    anyhow::anyhow!("guest `plaza_abi_version` must be `() -> i32`: {e}")
+                })?;
+            let version = getter.call(&mut store, ()).map_err(|e| {
+                anyhow::anyhow!("guest `plaza_abi_version` failed (trap or fuel exhausted): {e}")
+            })?;
+            ensure!(
+                i64::from(version) == i64::from(crate::program_bundle::PLAZA_ABI_VERSION),
+                "unsupported guest ABI version {version}; this runner supports v{} only",
+                crate::program_bundle::PLAZA_ABI_VERSION
+            );
+        }
         let memory = instance
             .get_memory(&mut store, "memory")
             .ok_or_else(|| anyhow::anyhow!("guest must export linear memory as `memory`"))?;
@@ -715,8 +735,8 @@ impl Sandbox {
         let model = init.call(&mut store, seed.cast_signed()).map_err(|e| {
             anyhow::anyhow!("guest `plaza_init` failed (trap or fuel exhausted): {e}")
         })?;
-        // One budget covers the start function and `plaza_init`: both ran
-        // on the fuel set above.
+        // One budget covers the start function, ABI getter and `plaza_init`:
+        // all ran on the fuel set above, without a refill between them.
         let mut metrics = CallMetrics::default();
         metrics.record(GuestCall::Init, fuel_spent(&store, self.limits.fuel));
         Ok(WorldInstance {
@@ -1674,7 +1694,7 @@ mod tests {
     }
 
     #[test]
-    fn test_abi_version_absent_is_legacy_v1() {
+    fn test_abi_negotiation_absent_is_legacy_v1() {
         let mut world = compile(ECHO, SandboxLimits::default())
             .unwrap()
             .instantiate(7)
@@ -1683,7 +1703,7 @@ mod tests {
     }
 
     #[test]
-    fn test_abi_version_one_runs_once_before_init() {
+    fn test_abi_negotiation_one_runs_once_before_init() {
         let guest = abi_guest(
             r#"(global $negotiated (mut i32) (i32.const 0))
                (func (export "plaza_abi_version") (result i32)
@@ -1706,7 +1726,7 @@ mod tests {
     }
 
     #[test]
-    fn test_abi_version_rejects_unsupported_values_before_init() {
+    fn test_abi_negotiation_rejects_unsupported_values_before_init() {
         for version in [i32::MIN, -1, 0, 2, i32::MAX] {
             let guest = abi_guest(&format!(
                 r#"(func (export "plaza_abi_version") (result i32) (i32.const {version}))"#,
@@ -1730,7 +1750,7 @@ mod tests {
     }
 
     #[test]
-    fn test_abi_version_rejects_malformed_exports_before_init() {
+    fn test_abi_negotiation_rejects_malformed_exports_before_init() {
         for export in [
             r#"(global (export "plaza_abi_version") i32 (i32.const 1))"#,
             r#"(func (export "plaza_abi_version") (param i32) (result i32) (i32.const 1))"#,
@@ -1746,7 +1766,7 @@ mod tests {
     }
 
     #[test]
-    fn test_abi_version_rejects_traps_and_fuel_exhaustion_before_init() {
+    fn test_abi_negotiation_rejects_traps_and_fuel_exhaustion_before_init() {
         for body in ["unreachable", "(loop $spin (br $spin)) unreachable"] {
             let guest = abi_guest(&format!(
                 r#"(func (export "plaza_abi_version") (result i32) {body})"#,
@@ -1759,7 +1779,7 @@ mod tests {
     }
 
     #[test]
-    fn test_abi_version_shares_startup_fuel_and_metrics_with_init() {
+    fn test_abi_negotiation_shares_startup_fuel_and_metrics_with_init() {
         let guest = abi_guest(
             r#"(func $start nop nop)
                (start $start)
