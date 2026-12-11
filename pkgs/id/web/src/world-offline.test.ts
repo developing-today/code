@@ -483,4 +483,74 @@ describe("world page offline read model (#10927)", () => {
     expect(results.textContent).toContain("small: missing");
     expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("0 ready");
   });
+
+  it("keeps input effects gated through reconnects and allows an explicit joined action", async () => {
+    // Oracle: connection/open/snapshot/records transitions emit zero game
+    // input frames; an explicit form submit after the joined snapshot emits
+    // exactly one input frame on the current socket.
+    vi.resetModules();
+    FakeSocket.all.length = 0;
+    serviceWorker = new FakeServiceWorkerContainer();
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: serviceWorker });
+    sessionStorage.clear();
+    localStorage.clear();
+    document.body.innerHTML = worldPageMarkup();
+    await import("./world");
+    root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
+    q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
+    await clickWorldJoin(root);
+
+    const first = FakeSocket.all.at(-1) as FakeSocket;
+    first.open();
+    q<HTMLInputElement>("[data-world-input]").value = "inc";
+    q<HTMLFormElement>("[data-world-input-form]").dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    expect(first.sent("input")).toHaveLength(0);
+    first.deliver({
+      type: "snapshot",
+      snapshot: { world_id: "lobby", current_sequence: 1, participants: [{ id: 1, display_name: "ada" }] },
+    });
+    first.deliver({ type: "records", records: { note: "first" }, next_after: null });
+    expect(first.sent("input")).toHaveLength(0);
+
+    q<HTMLInputElement>("[data-world-capability]").value = "";
+    first.close();
+    await vi.waitFor(() => expect(status()).toBe("Disconnected; retrying…"));
+    expect(first.sent("input")).toHaveLength(0);
+
+    q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
+    await clickWorldJoin(root);
+    const second = FakeSocket.all.at(-1) as FakeSocket;
+    second.open();
+    second.deliver({
+      type: "snapshot",
+      snapshot: { world_id: "lobby", current_sequence: 2, participants: [{ id: 1, display_name: "ada" }] },
+    });
+    second.deliver({ type: "records", records: { note: "second" }, next_after: null });
+    expect(second.sent("input")).toHaveLength(0);
+
+    q<HTMLInputElement>("[data-world-capability]").value = "";
+    second.close();
+    await vi.waitFor(() => expect(status()).toBe("Disconnected; retrying…"));
+    q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
+    await clickWorldJoin(root);
+    const third = FakeSocket.all.at(-1) as FakeSocket;
+    third.open();
+    third.deliver({
+      type: "snapshot",
+      snapshot: { world_id: "lobby", current_sequence: 3, participants: [{ id: 1, display_name: "ada" }] },
+    });
+    third.deliver({ type: "records", records: { note: "third" }, next_after: null });
+
+    expect(first.sent("input")).toHaveLength(0);
+    expect(second.sent("input")).toHaveLength(0);
+    expect(third.sent("input")).toHaveLength(0);
+    q<HTMLInputElement>("[data-world-input]").value = "inc";
+    q<HTMLFormElement>("[data-world-input-form]").dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    expect(third.sent("input")).toHaveLength(1);
+    expect(third.sent("input")[0]?.data_hex).toBe("696e63");
+  });
 });
