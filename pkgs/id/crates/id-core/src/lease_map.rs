@@ -199,6 +199,29 @@ impl LeaseMap {
         dropped
     }
 
+    /// Keys of leases that are not cancelled and have not expired at `now`.
+    /// Returned in key order so a batch request has deterministic ordering.
+    #[must_use]
+    pub fn live_keys(&self, now: u64) -> Vec<LeaseKey> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| !entry.cancelled && entry.expires_at > now)
+            .map(|(key, _)| *key)
+            .collect()
+    }
+
+    /// Update a tracked lease's local expiry from a grantor response.
+    /// Returns false for a key that is not currently tracked.
+    pub fn set_expiry(&mut self, key: LeaseKey, expires_at: u64) -> bool {
+        match self.entries.get_mut(&key) {
+            Some(entry) => {
+                entry.expires_at = expires_at;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Number of leases currently tracked (cancelled included).
     #[must_use]
     pub fn len(&self) -> usize {
