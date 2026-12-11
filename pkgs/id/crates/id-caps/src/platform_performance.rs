@@ -447,4 +447,20 @@ mod tests {
             Err(PerformanceEvidenceRefusal::InvalidBaseDeclaration)
         );
     }
+
+    proptest::proptest! {
+        #[test]
+        fn signature_binds_sampled_update_throughput_bounds(rate in 1_u64..u64::MAX) {
+            let declaration = declaration();
+            let mut value = evidence(&declaration);
+            value.minimum_updates_per_second = rate;
+            let signed = SignedPlatformPerformanceEvidence::sign(value, &key());
+            let mut changed = signed;
+            changed.evidence.minimum_updates_per_second = if rate == 1 { 2 } else { rate - 1 };
+            proptest::prop_assert_eq!(
+                changed.verify_for(&declaration),
+                Err(PerformanceEvidenceRefusal::BadSignature)
+            );
+        }
+    }
 }
