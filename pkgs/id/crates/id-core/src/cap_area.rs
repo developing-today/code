@@ -181,6 +181,16 @@ impl Area {
 mod tests {
     use super::{Area, AreaPoint, TimeRange};
 
+    /// Oracle: the ID canonical-CBOR profile plus the Area value itself.
+    #[test]
+    fn canonical_bytes_round_trip_area_without_changing_its_meaning() {
+        let expected = area("home", &["docs", "notes"], Some(-5), Some(200));
+        let encoded = expected.to_canonical_bytes().unwrap();
+        let decoded = Area::from_canonical_bytes(&encoded).unwrap();
+        assert_eq!(decoded, expected);
+        assert_eq!(decoded.to_canonical_bytes().unwrap(), encoded);
+    }
+
     fn area(ns: &str, path: &[&str], start: Option<i64>, end: Option<i64>) -> Area {
         Area {
             namespace: ns.to_string(),
