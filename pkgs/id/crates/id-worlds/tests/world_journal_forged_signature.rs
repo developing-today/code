@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -116,7 +116,12 @@ fn forged_signatures_across_offsets_never_append_to_journal() {
         let mut forged = valid.clone();
         forged.signature[offset] ^= 0x40;
         let err = admission
-            .admit_append(&mut journal, op(&format!("op-fs-{idx}")), &forged, &ctx("alice", TENANT_A))
+            .admit_append(
+                &mut journal,
+                op(&format!("op-fs-{idx}")),
+                &forged,
+                &ctx("alice", TENANT_A),
+            )
             .unwrap_err();
         assert_eq!(err.stage(), "gate");
         assert_eq!(err.class(), "bad_signature");
