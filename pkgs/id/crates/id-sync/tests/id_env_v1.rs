@@ -8,8 +8,8 @@ use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
     Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
     CanonicalIngress, CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError,
-    EnvelopeFieldsV1, IngressOutcome, JournalBuffer, JournalBufferError, JournalLinkV1,
-    PayloadV1, ReplyRouteV1, check_carrier_floor, check_reply_route_floor, open_frame,
+    EnvelopeFieldsV1, IngressOutcome, JournalBuffer, JournalBufferError, JournalLinkV1, PayloadV1,
+    ReplyRouteV1, check_carrier_floor, check_reply_route_floor, open_frame,
 };
 use id_sync::wire_frame::carrier::{self, CarrierClass};
 use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES};
@@ -689,9 +689,7 @@ fn canonical_ingress_buffers_carrier_arrival_and_admits_the_released_journal_in_
     let first = make_entry(0, [0; 32], 0xD2);
     let second = make_entry(1, first.content_hash().unwrap(), 0xD3);
     let unit = |entry: &CanonicalEnvelopeV1| {
-        let frame_bytes = entry
-            .to_frame(carrier_frame(), Some(&route()))
-            .unwrap();
+        let frame_bytes = entry.to_frame(carrier_frame(), Some(&route())).unwrap();
         carrier::wrap(CarrierClass::Text, &frame_bytes).unwrap()
     };
     let first_unit = unit(&first);
@@ -704,7 +702,10 @@ fn canonical_ingress_buffers_carrier_arrival_and_admits_the_released_journal_in_
     );
     assert_eq!(
         ingress.receive("email", 1, &first_unit, 1_200_000, |_| false),
-        Ok(IngressOutcome::Admitted(vec![Admitted::Fresh, Admitted::Fresh]))
+        Ok(IngressOutcome::Admitted(vec![
+            Admitted::Fresh,
+            Admitted::Fresh
+        ]))
     );
     assert_eq!(
         ingress.receive("email", 1, &first_unit, 1_200_000, |_| false),
