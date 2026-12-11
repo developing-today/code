@@ -29,6 +29,14 @@
 //! reported refused under the waiting rule — the export does not
 //! carry something it depends on. The store keeps its held row, so
 //! a later import that carries the dependency releases it.
+//!
+//! A two-source full snapshot may also carry the tenant's UserDO
+//! `kv` rows (#15538). [`ingest_import_with_state`] hands them to a
+//! [`StateSink`] after the objects and blobs: an empty target takes
+//! every row, a target already holding exactly these rows reports
+//! them present, and any other target is refused as
+//! `state_target_not_empty` with nothing written. Only the first two
+//! clear [`ImportReport::pending_state_watermark`].
 
 use iroh_blobs::Hash as BlobHash;
 use iroh_blobs::api::Store as BlobStore;
@@ -36,7 +44,8 @@ use iroh_blobs::api::Store as BlobStore;
 use crate::chain;
 use crate::event_store::{EventStore, Ingest, Refusal, StoreError};
 use crate::hosted_export::{
-    ExportBlob, ExportObject, HostedExport, VerifiedImport, export_fingerprint,
+    ExportBlob, ExportObject, ExportState, HostedExport, StateKvEntry, VerifiedImport,
+    export_fingerprint,
 };
 
 /// What ingest did with one entry of the export.
@@ -85,9 +94,18 @@ pub struct ImportReport {
     pub objects: Vec<ObjectEntry>,
     /// One line per blob, in export order.
     pub blobs: Vec<BlobEntry>,
-    /// Signed UserDO state target still awaiting KV/meta replay. The event/blob
-    /// importer has no state payload or sink, so even target zero stays pending.
+    /// Signed UserDO state target still awaiting replay. Set whenever the
+    /// manifest names two-source watermarks, and cleared only when the
+    /// export's verified `state` section reached a [`StateSink`] as
+    /// [`EntryOutcome::Applied`] or [`EntryOutcome::AlreadyPresent`].
+    /// Event/blob ingest alone never clears it, even for target zero.
     pub pending_state_watermark: Option<u64>,
+    /// What the [`StateSink`] did with the export's state rows. `None`
+    /// when the export carries no `state` section or no sink was given.
+    /// It is not counted by [`ImportReport::applied`] and its siblings,
+    /// which count objects and blobs; a refusal here keeps
+    /// [`ImportReport::is_complete`] false through the pending watermark.
+    pub state: Option<EntryOutcome>,
 }
 
 impl ImportReport {
@@ -128,6 +146,199 @@ impl ImportReport {
             .chain(self.blobs.iter().map(|entry| &entry.outcome))
             .filter(|outcome| **outcome == wanted)
             .count()
+    }
+}
+
+/// The rule a [`StateSink`] refusal names when the target already holds
+/// different state rows for the binding (#15538 state-payload design §7).
+pub const STATE_TARGET_NOT_EMPTY: &str = "state_target_not_empty";
+
+/// Where a verified export's UserDO `kv` rows land (#15538). The sink
+/// stores and reads rows; the empty, same-rows and refuse decision is
+/// made by ingest, so every sink refuses the same way.
+pub trait StateSink {
+    /// The rows the target holds for `binding_id`, sorted by key bytes;
+    /// empty when it holds none.
+    ///
+    /// # Errors
+    /// A message naming the sink's own failure.
+    fn current(&self, binding_id: &str) -> Result<Vec<StateKvEntry>, String>;
+
+    /// Write `state` as the target's whole state for `binding_id`.
+    /// Ingest calls this only when [`StateSink::current`] is empty.
+    ///
+    /// # Errors
+    /// A message naming the sink's own failure; the target must then
+    /// hold what it held before.
+    fn write(&mut self, binding_id: &str, state: &ExportState) -> Result<(), String>;
+}
+
+/// Hand a verified state payload to `sink`: write it into an empty
+/// target ([`EntryOutcome::Applied`]), report a target already holding
+/// exactly these rows as [`EntryOutcome::AlreadyPresent`], and refuse
+/// any other target as [`STATE_TARGET_NOT_EMPTY`] without writing.
+#[must_use]
+pub fn apply_state(
+    sink: &mut dyn StateSink,
+    binding_id: &str,
+    state: &ExportState,
+) -> EntryOutcome {
+    let current = match sink.current(binding_id) {
+        Ok(rows) => rows,
+        Err(err) => {
+            return EntryOutcome::Refused {
+                rule: format!("state sink error: {err}"),
+            };
+        }
+    };
+    if current.is_empty() {
+        return match sink.write(binding_id, state) {
+            Ok(()) => EntryOutcome::Applied,
+            Err(err) => EntryOutcome::Refused {
+                rule: format!("state sink error: {err}"),
+            },
+        };
+    }
+    if current == state.kv {
+        return EntryOutcome::AlreadyPresent;
+    }
+    EntryOutcome::Refused {
+        rule: format!(
+            "{STATE_TARGET_NOT_EMPTY}: binding {binding_id} already holds {} different state rows",
+            current.len()
+        ),
+    }
+}
+
+/// An in-memory [`StateSink`], keyed by binding ID.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemoryStateSink {
+    states: std::collections::BTreeMap<String, ExportState>,
+}
+
+impl MemoryStateSink {
+    /// The payload held for `binding_id`, if any.
+    #[must_use]
+    pub fn get(&self, binding_id: &str) -> Option<&ExportState> {
+        self.states.get(binding_id)
+    }
+}
+
+impl StateSink for MemoryStateSink {
+    fn current(&self, binding_id: &str) -> Result<Vec<StateKvEntry>, String> {
+        Ok(self
+            .states
+            .get(binding_id)
+            .map(|state| state.kv.clone())
+            .unwrap_or_default())
+    }
+
+    fn write(&mut self, binding_id: &str, state: &ExportState) -> Result<(), String> {
+        self.states.insert(binding_id.to_owned(), state.clone());
+        Ok(())
+    }
+}
+
+/// The native node's [`StateSink`]: a self-hosted node has no hosted
+/// KV to restore into, so it keeps the verified payload durably and
+/// verbatim, one JSON file per binding (named by the SHA-256 of the
+/// binding ID), written to a temporary file, synced and renamed into
+/// place. What the node does with that state afterwards is outside
+/// this sink (#15538 state-payload design, open question 1).
+#[derive(Clone, Debug)]
+pub struct DirStateSink {
+    dir: std::path::PathBuf,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredState {
+    binding_id: String,
+    state: ExportState,
+}
+
+impl DirStateSink {
+    /// A sink keeping payloads under `dir`, created if missing.
+    ///
+    /// # Errors
+    /// The directory cannot be created.
+    pub fn open(dir: impl Into<std::path::PathBuf>) -> std::io::Result<Self> {
+        let dir = dir.into();
+        std::fs::create_dir_all(&dir)?;
+        Ok(Self { dir })
+    }
+
+    fn path_for(&self, binding_id: &str) -> std::path::PathBuf {
+        use sha2::{Digest, Sha256};
+        let name = crate::hosted_binding::hex_encode(&Sha256::digest(binding_id.as_bytes()));
+        self.dir.join(format!("{name}.json"))
+    }
+
+    /// The payload kept for `binding_id`, if any.
+    ///
+    /// # Errors
+    /// The file cannot be read or does not hold this binding's payload.
+    pub fn get(&self, binding_id: &str) -> Result<Option<ExportState>, String> {
+        let path = self.path_for(binding_id);
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(format!("reading {}: {err}", path.display())),
+        };
+        let stored: StoredState = serde_json::from_slice(&bytes)
+            .map_err(|err| format!("decoding {}: {err}", path.display()))?;
+        if stored.binding_id != binding_id {
+            return Err(format!(
+                "{} holds binding {}, not {binding_id}",
+                path.display(),
+                stored.binding_id
+            ));
+        }
+        Ok(Some(stored.state))
+    }
+}
+
+/// Write `bytes` to `tmp`, sync it, rename it over `path` and sync the
+/// directory, so a crash leaves either the old payload or the new one.
+fn write_synced(
+    dir: &std::path::Path,
+    tmp: &std::path::Path,
+    path: &std::path::Path,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut file = std::fs::File::create(tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(tmp, path)?;
+    if let Ok(dir) = std::fs::File::open(dir) {
+        // Best effort: not every platform can sync a directory handle.
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+impl StateSink for DirStateSink {
+    fn current(&self, binding_id: &str) -> Result<Vec<StateKvEntry>, String> {
+        Ok(self
+            .get(binding_id)?
+            .map(|state| state.kv)
+            .unwrap_or_default())
+    }
+
+    fn write(&mut self, binding_id: &str, state: &ExportState) -> Result<(), String> {
+        let path = self.path_for(binding_id);
+        let tmp = path.with_extension("json.tmp");
+        let bytes = serde_json::to_vec(&StoredState {
+            binding_id: binding_id.to_owned(),
+            state: state.clone(),
+        })
+        .map_err(|err| format!("encoding state: {err}"))?;
+        let result = write_synced(&self.dir, &tmp, &path, &bytes);
+        result.map_err(|err| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("writing {}: {err}", path.display())
+        })
     }
 }
 
@@ -276,6 +487,36 @@ pub async fn ingest_import(
     verified: &VerifiedImport,
     now_ms: u64,
 ) -> Result<ImportReport, ImportError> {
+    ingest(store, blobs, export, verified, None, now_ms).await
+}
+
+/// [`ingest_import`], then the export's verified `state` section, if
+/// any, handed to `sink` through [`apply_state`] (#15538). The report's
+/// `state` line says what the sink did; `pending_state_watermark` clears
+/// only when the rows were applied or already present.
+///
+/// # Errors
+///
+/// As [`ingest_import`]; a sink refusal is a report line, not an error.
+pub async fn ingest_import_with_state(
+    store: &mut EventStore,
+    blobs: &BlobStore,
+    export: &HostedExport,
+    verified: &VerifiedImport,
+    sink: &mut dyn StateSink,
+    now_ms: u64,
+) -> Result<ImportReport, ImportError> {
+    ingest(store, blobs, export, verified, Some(sink), now_ms).await
+}
+
+async fn ingest(
+    store: &mut EventStore,
+    blobs: &BlobStore,
+    export: &HostedExport,
+    verified: &VerifiedImport,
+    sink: Option<&mut dyn StateSink>,
+    now_ms: u64,
+) -> Result<ImportReport, ImportError> {
     if verified.export_fingerprint() != export_fingerprint(export)
         || verified.binding_id() != export.manifest.binding_id
         || verified.iroh_id() != export.manifest.iroh_id
@@ -314,11 +555,25 @@ pub async fn ingest_import(
         });
     }
 
+    // The token's fingerprint covers the state section, so the rows
+    // handed to the sink are exactly the verified ones.
+    let state = match (&export.state, sink) {
+        (Some(state), Some(sink)) => Some(apply_state(sink, &export.manifest.binding_id, state)),
+        _ => None,
+    };
+    let state_landed = matches!(
+        state,
+        Some(EntryOutcome::Applied | EntryOutcome::AlreadyPresent)
+    );
     Ok(ImportReport {
         binding_id: export.manifest.binding_id.clone(),
         objects,
         blobs: blob_entries,
-        pending_state_watermark: verified.watermarks().map(|marks| marks.state),
+        pending_state_watermark: verified
+            .watermarks()
+            .map(|marks| marks.state)
+            .filter(|_| !state_landed),
+        state,
     })
 }
 
@@ -852,5 +1107,339 @@ mod tests {
         assert_eq!(report.applied(), 4); // 3 objects + 1 blob
         let author = *p2p_key(SEED).verifying_key().as_bytes();
         assert!(target.event(&author, 0).unwrap().is_some());
+    }
+
+    // ---- #15538 state replay (state-payload design §7, §9) ----
+
+    fn kv(key: &str, value: &str) -> StateKvEntry {
+        StateKvEntry {
+            key: key.to_owned(),
+            value: value.to_owned(),
+        }
+    }
+
+    /// The hosted service and binding the state exports are built for.
+    fn state_binding() -> (HostedBindingService, crate::hosted_binding::BindingRecord) {
+        let mut service = HostedBindingService::with_seed("hosted.example", [9u8; 32]);
+        service.signup_account(SUB, None, "free").unwrap();
+        let binding = service
+            .complete_browser_ceremony(SUB, &dalek_key(SEED), None)
+            .unwrap();
+        (service, binding)
+    }
+
+    /// A signed two-source export over `source_chain` for `binding`,
+    /// carrying `rows` at state head 11.
+    fn make_state_export_for(
+        service: &HostedBindingService,
+        binding: &crate::hosted_binding::BindingRecord,
+        rows: Vec<StateKvEntry>,
+    ) -> HostedExport {
+        use crate::hosted_export::{
+            EventLogResidency, ExportEventWatermark, ExportWatermarks,
+            build_two_source_export_with_state,
+        };
+        let (events, content) = source_chain();
+        let base = make_export(&events, Some(&content));
+        build_two_source_export_with_state(
+            service,
+            binding,
+            Vec::new(),
+            base.objects,
+            base.blobs,
+            Some(&dalek_key(SEED)),
+            "export-state",
+            CREATED,
+            ExportWatermarks {
+                events: ExportEventWatermark {
+                    residency: EventLogResidency::Do,
+                    watermark: events.len() as u64,
+                },
+                state: 11,
+            },
+            Some(rows),
+        )
+        .unwrap()
+    }
+
+    /// [`make_state_export_for`] over a fresh binding.
+    fn make_state_export(rows: Vec<StateKvEntry>) -> HostedExport {
+        let (service, binding) = state_binding();
+        make_state_export_for(&service, &binding, rows)
+    }
+
+    #[tokio::test]
+    async fn state_round_trip_into_an_empty_target_completes_the_import() {
+        use crate::hosted_export::state_digest;
+        let rows = vec![kv("prefs.theme", "dark"), kv("counter", "3")];
+        let export = make_state_export(rows);
+        let verified = verify_import(&export, false).unwrap();
+        let (_dir, mut target) = open_store();
+        let blobs = blob_store();
+        let mut sink = MemoryStateSink::default();
+        let report =
+            ingest_import_with_state(&mut target, &blobs, &export, &verified, &mut sink, 0)
+                .await
+                .unwrap();
+        assert_eq!(report.refused(), 0);
+        assert_eq!(report.applied(), 4);
+        assert_eq!(report.state, Some(EntryOutcome::Applied));
+        assert_eq!(report.pending_state_watermark, None);
+        assert!(report.is_complete());
+        let landed = sink.get(&export.manifest.binding_id).unwrap();
+        let carried = export.state.as_ref().unwrap();
+        assert_eq!(landed, carried);
+        assert_eq!(Some(state_digest(&landed.kv)), export.manifest.state_digest);
+
+        // Re-importing the same export is a no-op that stays complete.
+        let again = ingest_import_with_state(&mut target, &blobs, &export, &verified, &mut sink, 1)
+            .await
+            .unwrap();
+        assert_eq!(again.state, Some(EntryOutcome::AlreadyPresent));
+        assert_eq!(again.already_present(), 4);
+        assert!(again.is_complete());
+    }
+
+    #[tokio::test]
+    async fn hosted_worker_two_source_fixture_round_trips_into_a_node() {
+        // The cross-language round trip (#15538): the hosted-worker
+        // suite pins a per-user export from the seed-7 key (four signed
+        // events, two blobs, three kv rows) and pins the whole
+        // `GET /v1/bridge/export` body to this fixture. The event set is
+        // residency-independent: the hosted-worker tests separately
+        // prove the D1 producer returns the same sets with a D1 event
+        // watermark. Assemble both residency variants here, then verify
+        // and ingest each into a fresh node. Every event, blob and kv row
+        // lands, and neither source remains pending.
+        use crate::hosted_export::{
+            EventLogResidency, ExportBlob, ExportObject, ExportState, ExportWatermarks,
+            build_two_source_export_with_state,
+        };
+        const FIXTURE_SEED: u8 = 7;
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/hosted-worker/test/fixtures/hosted-export-two-source.json"
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let fixture: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut imported_events = Vec::new();
+        let mut imported_states = Vec::new();
+
+        for residency in ["do", "d1"] {
+            let mut wire = fixture.clone();
+            wire["watermarks"]["events"]["residency"] = serde_json::json!(residency);
+            let objects: Vec<ExportObject> =
+                serde_json::from_value(wire["objects"].clone()).unwrap();
+            let blobs_in: Vec<ExportBlob> = serde_json::from_value(wire["blobs"].clone()).unwrap();
+            let watermarks: ExportWatermarks =
+                serde_json::from_value(wire["watermarks"].clone()).unwrap();
+            let state: ExportState = serde_json::from_value(wire["state"].clone()).unwrap();
+            assert_eq!(
+                watermarks.events.residency,
+                if residency == "do" {
+                    EventLogResidency::Do
+                } else {
+                    EventLogResidency::D1
+                }
+            );
+            assert_eq!(state.watermark, watermarks.state);
+            assert_eq!(state.kv.len(), 3);
+
+            let mut service = HostedBindingService::with_seed("hosted.example", [9u8; 32]);
+            service.signup_account(SUB, None, "free").unwrap();
+            let root = dalek_key(FIXTURE_SEED);
+            let binding = service.complete_browser_ceremony(SUB, &root, None).unwrap();
+            let export = build_two_source_export_with_state(
+                &service,
+                &binding,
+                Vec::new(),
+                objects,
+                blobs_in,
+                Some(&root),
+                "export-two-source-fixture",
+                CREATED,
+                watermarks.clone(),
+                Some(state.kv.clone()),
+            )
+            .unwrap();
+            assert_eq!(
+                export.manifest.objects_digest,
+                wire["objects_digest"].as_str().unwrap()
+            );
+            assert_eq!(export.state.as_ref(), Some(&state));
+
+            let verified = verify_import(&export, false).unwrap();
+            assert_eq!(verified.watermarks(), Some(&watermarks));
+            assert_eq!(verified.object_count(), 4);
+            assert_eq!(verified.blob_count(), 2);
+
+            let (_dir, mut target) = open_store();
+            let blobs = blob_store();
+            let mut sink = MemoryStateSink::default();
+            let report =
+                ingest_import_with_state(&mut target, &blobs, &export, &verified, &mut sink, 0)
+                    .await
+                    .unwrap();
+            assert_eq!(report.refused(), 0, "{residency} report: {report:?}");
+            assert_eq!(report.applied(), 6, "{residency}: 4 objects + 2 blobs");
+            assert_eq!(report.state, Some(EntryOutcome::Applied));
+            assert_eq!(report.pending_state_watermark, None);
+            assert!(report.is_complete(), "{residency} export is complete");
+            assert_eq!(sink.get(&binding.binding_id), Some(&state));
+            let author = *p2p_key(FIXTURE_SEED).verifying_key().as_bytes();
+            for seq in 0..4 {
+                assert!(
+                    target.event(&author, seq).unwrap().is_some(),
+                    "{residency} event {seq} landed"
+                );
+            }
+            imported_events.push(
+                (0..4)
+                    .map(|seq| target.event(&author, seq).unwrap())
+                    .collect::<Vec<_>>(),
+            );
+            imported_states.push(sink.get(&binding.binding_id).unwrap().clone());
+        }
+        assert_eq!(
+            imported_events[0], imported_events[1],
+            "DO and D1 imports land identically"
+        );
+        assert_eq!(
+            imported_states[0], imported_states[1],
+            "both imports replay the same state"
+        );
+    }
+
+    #[tokio::test]
+    async fn different_state_into_a_non_empty_target_is_refused_unchanged() {
+        // Same binding, different rows: the second export is not a
+        // re-import of the first.
+        let (service, binding) = state_binding();
+        let first = make_state_export_for(&service, &binding, vec![kv("a", "1")]);
+        let second = make_state_export_for(&service, &binding, vec![kv("a", "2"), kv("b", "3")]);
+        assert_eq!(first.manifest.binding_id, second.manifest.binding_id);
+        let (_dir, mut target) = open_store();
+        let blobs = blob_store();
+        let mut sink = MemoryStateSink::default();
+        let verified = verify_import(&first, false).unwrap();
+        ingest_import_with_state(&mut target, &blobs, &first, &verified, &mut sink, 0)
+            .await
+            .unwrap();
+        let before = sink.clone();
+
+        let verified = verify_import(&second, false).unwrap();
+        let report =
+            ingest_import_with_state(&mut target, &blobs, &second, &verified, &mut sink, 1)
+                .await
+                .unwrap();
+        match &report.state {
+            Some(EntryOutcome::Refused { rule }) => {
+                assert!(rule.starts_with(STATE_TARGET_NOT_EMPTY), "{rule}");
+                assert!(rule.contains(&second.manifest.binding_id), "{rule}");
+            }
+            other => panic!("expected a state refusal, got {other:?}"),
+        }
+        assert_eq!(report.pending_state_watermark, Some(11));
+        assert!(!report.is_complete());
+        assert_eq!(sink, before);
+    }
+
+    #[tokio::test]
+    async fn state_without_a_sink_stays_pending() {
+        let export = make_state_export(vec![kv("a", "1")]);
+        let verified = verify_import(&export, false).unwrap();
+        let (_dir, mut target) = open_store();
+        let blobs = blob_store();
+        let report = ingest_import(&mut target, &blobs, &export, &verified, 0)
+            .await
+            .unwrap();
+        assert_eq!(report.state, None);
+        assert_eq!(report.pending_state_watermark, Some(11));
+        assert!(!report.is_complete());
+    }
+
+    #[tokio::test]
+    async fn a_token_cannot_carry_swapped_state_into_the_sink() {
+        let export = make_state_export(vec![kv("a", "1")]);
+        let verified = verify_import(&export, false).unwrap();
+        let mut swapped = export.clone();
+        swapped.state.as_mut().unwrap().kv[0].value = "evil".to_owned();
+        assert_eq!(
+            verify_import(&swapped, false),
+            Err(ExportError::StateDigestMismatch)
+        );
+        let (_dir, mut target) = open_store();
+        let blobs = blob_store();
+        let mut sink = MemoryStateSink::default();
+        assert!(matches!(
+            ingest_import_with_state(&mut target, &blobs, &swapped, &verified, &mut sink, 0).await,
+            Err(ImportError::VerificationMismatch)
+        ));
+        assert_eq!(sink, MemoryStateSink::default());
+        let author = *p2p_key(SEED).verifying_key().as_bytes();
+        assert!(target.event(&author, 0).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_failing_sink_is_a_named_refusal() {
+        struct Broken;
+        impl StateSink for Broken {
+            fn current(&self, _: &str) -> Result<Vec<StateKvEntry>, String> {
+                Ok(Vec::new())
+            }
+            fn write(&mut self, _: &str, _: &ExportState) -> Result<(), String> {
+                Err("disk full".to_owned())
+            }
+        }
+        let export = make_state_export(vec![kv("a", "1")]);
+        let outcome = apply_state(&mut Broken, "b", export.state.as_ref().unwrap());
+        assert_eq!(
+            outcome,
+            EntryOutcome::Refused {
+                rule: "state sink error: disk full".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn dir_sink_keeps_the_payload_durably_and_verbatim() {
+        let dir = tempfile::tempdir().unwrap();
+        let export = make_state_export(vec![kv("a", "1"), kv("b", "2")]);
+        let state = export.state.as_ref().unwrap();
+        let binding = export.manifest.binding_id.as_str();
+        {
+            let mut sink = DirStateSink::open(dir.path().join("state")).unwrap();
+            assert_eq!(sink.get(binding).unwrap(), None);
+            assert_eq!(
+                apply_state(&mut sink, binding, state),
+                EntryOutcome::Applied
+            );
+        }
+        // A fresh sink over the same directory sees the same payload.
+        let mut reopened = DirStateSink::open(dir.path().join("state")).unwrap();
+        assert_eq!(reopened.get(binding).unwrap().as_ref(), Some(state));
+        assert_eq!(
+            apply_state(&mut reopened, binding, state),
+            EntryOutcome::AlreadyPresent
+        );
+        let other = make_state_export(vec![kv("c", "3")]);
+        assert!(matches!(
+            apply_state(&mut reopened, binding, other.state.as_ref().unwrap()),
+            EntryOutcome::Refused { rule } if rule.starts_with(STATE_TARGET_NOT_EMPTY)
+        ));
+        assert_eq!(reopened.get(binding).unwrap().as_ref(), Some(state));
+        // Another binding is independent, and no temp file is left behind.
+        assert_eq!(reopened.current("another-binding").unwrap(), Vec::new());
+        let leftovers = std::fs::read_dir(dir.path().join("state"))
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "tmp")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
     }
 }

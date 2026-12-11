@@ -18,7 +18,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -40,9 +46,16 @@ fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
 
 #[test]
 fn wire_header_bitflip_refused_on_decode_or_verify() {
-    let env = signed_env(DOMAIN, "alice", &key(11), "tenant-a", b"header-flip".to_vec());
+    let env = signed_env(
+        DOMAIN,
+        "alice",
+        &key(11),
+        "tenant-a",
+        b"header-flip".to_vec(),
+    );
     let mut wire = env.canonical_bytes().unwrap();
     wire[0] ^= 0x01;
-    let res = Envelope::decode(&wire).and_then(|e| e.verify(&ProfileDispatch::default()).map(|_| e));
+    let res =
+        Envelope::decode(&wire).and_then(|e| e.verify(&ProfileDispatch::default()).map(|_| e));
     assert!(res.is_err());
 }

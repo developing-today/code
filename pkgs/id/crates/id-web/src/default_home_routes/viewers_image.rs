@@ -173,9 +173,7 @@ fn parse_tiff_exif(tiff: &[u8]) -> (Option<u16>, Option<String>) {
         && let Some(sub_count) = read_u16_endian(tiff, sub_off, le).map(usize::from)
     {
         for idx in 0..sub_count.min(MAX_TIFF_ENTRIES) {
-            let Some(entry_off) = sub_off
-                .checked_add(2)
-                .and_then(|v| v.checked_add(idx * 12))
+            let Some(entry_off) = sub_off.checked_add(2).and_then(|v| v.checked_add(idx * 12))
             else {
                 break;
             };
@@ -957,7 +955,9 @@ fn decode_image_bytes(raw: &[u8]) -> Result<RgbGrid, &'static str> {
     Err("invalid_image_payload")
 }
 
-fn decode_rgb_grid(input: &TerminalLadderInput) -> Result<Option<(&'static str, RgbGrid)>, &'static str> {
+fn decode_rgb_grid(
+    input: &TerminalLadderInput,
+) -> Result<Option<(&'static str, RgbGrid)>, &'static str> {
     if let Some(ref b64) = input.image_base64 {
         let raw = BASE64_STD
             .decode(b64.as_bytes())
@@ -966,7 +966,8 @@ fn decode_rgb_grid(input: &TerminalLadderInput) -> Result<Option<(&'static str, 
         return Ok(Some(("image", grid)));
     }
     if let Some(ref rgba_b64) = input.rgba_base64 {
-        let w = usize::try_from(input.width.unwrap_or(0)).map_err(|_err| "invalid_image_payload")?;
+        let w =
+            usize::try_from(input.width.unwrap_or(0)).map_err(|_err| "invalid_image_payload")?;
         let h =
             usize::try_from(input.height.unwrap_or(0)).map_err(|_err| "invalid_image_payload")?;
         if w == 0
@@ -1044,10 +1045,14 @@ fn downsample_luma(grid: &RgbGrid, dst_w: usize, dst_h: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(dst_w * dst_h);
     for dy in 0..dst_h {
         let y0 = (dy * grid.height) / dst_h;
-        let y1 = (((dy + 1) * grid.height) / dst_h).max(y0 + 1).min(grid.height);
+        let y1 = (((dy + 1) * grid.height) / dst_h)
+            .max(y0 + 1)
+            .min(grid.height);
         for dx in 0..dst_w {
             let x0 = (dx * grid.width) / dst_w;
-            let x1 = (((dx + 1) * grid.width) / dst_w).max(x0 + 1).min(grid.width);
+            let x1 = (((dx + 1) * grid.width) / dst_w)
+                .max(x0 + 1)
+                .min(grid.width);
             let mut sum: u64 = 0;
             let mut count: u64 = 0;
             for sy in y0..y1 {

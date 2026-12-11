@@ -41,10 +41,18 @@
 //!   * paths and tool locations can be overridden by environment
 //!     (`ATLAS_BACKUP_DB`, `ATLAS_BACKUP_ROOT`, `ATLAS_BACKUP_R2_BUCKET`,
 //!     `ATLAS_BACKUP_R2_PREFIX`, `ATLAS_BACKUP_DRIVE_DIR`,
+//!     `ATLAS_BACKUP_EXTRACTS`,
 //!     `ATLAS_BACKUP_SQLITE3`, `ATLAS_BACKUP_RCLONE`,
 //!     `ATLAS_BACKUP_BWS`) — the defaults are the shell original's
 //!     values, and the overrides exist so the contract test can run
 //!     the verb end-to-end against stub tools.
+//!
+//! The `~/atlas/extracts` CAS store is archived independently from the
+//! canonical DB. A deterministic tar.gz of `cas/` and `manifests/` is
+//! filed to laptop + R2, then restored from the laptop copy and checked
+//! against every manifest-referenced content hash and byte count. DB
+//! and extracts dedupe independently, so new extracts are still filed
+//! when `atlas.db` is unchanged.
 //!
 //! Credentials come from Bitwarden Secrets Manager at runtime,
 //! referenced by key name only and never logged (the shell original's
@@ -67,10 +75,10 @@ use sha2::{Digest, Sha256};
 pub const BACKUP_USAGE: &str = "\
 usage: fleet search backup [--date YYYY-MM-DD] [--skip-dedupe] [DATE]
 
-Daily backup of the canonical local atlas.db: snapshot it
-consistently, gzip it deterministically, and file the same bytes to
-the laptop backups root, R2, and Google Drive, sha256-verified at
-every destination (the atlas-backup routine, #14129).
+Daily backup of the canonical local atlas.db and the Atlas extracts
+CAS store. File the DB archive to laptop, R2, and Google Drive; file
+the extracts archive to laptop and R2, restoring the laptop copy and
+verifying its CAS objects against manifests (#14129, #3125).
 
   --date YYYY-MM-DD   backup date (default: today, local time); a
                       bare positional DATE means the same
@@ -84,6 +92,7 @@ Exit codes: 0 ok/unchanged/skipped (another run holds the lock),
 const DEFAULT_R2_BUCKET: &str = "supabase-backups";
 const DEFAULT_R2_PREFIX: &str = "atlas";
 const DEFAULT_DRIVE_DIR: &str = "Cloud/cold-store/db-backups/local-atlas";
+const DEFAULT_EXTRACTS_DIR: &str = "atlas/extracts";
 const KEEP_LAPTOP_R2: usize = 7;
 const KEEP_DRIVE: usize = 4;
 const MIN_FREE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
@@ -95,6 +104,7 @@ const MIN_FREE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 pub struct BackupConfig {
     pub home: PathBuf,
     pub db_path: PathBuf,
+    pub extracts_path: PathBuf,
     pub root: PathBuf,
     pub r2_bucket: String,
     pub r2_prefix: String,
@@ -115,6 +125,9 @@ impl BackupConfig {
             db_path: pick("ATLAS_BACKUP_DB")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join("atlas/turso-atlas/data/atlas.db")),
+            extracts_path: pick("ATLAS_BACKUP_EXTRACTS")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(DEFAULT_EXTRACTS_DIR)),
             root: pick("ATLAS_BACKUP_ROOT")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join("backups/atlas")),
@@ -328,15 +341,65 @@ pub fn run_backup_w(cfg: &BackupConfig, date: &str, skip_dedupe: bool, out: &mut
         count_str(probe.counts[2])
     );
 
-    // --- dedupe against the last filed snapshot.
+    // Prepare the extracts archive before either dedupe decision. Its
+    // content can change while atlas.db remains unchanged, so the two
+    // stores keep independent digests and filing histories.
+    let extracts_archive = prepare_extracts_archive(&cfg.extracts_path, &stage);
+
+    // --- dedupe against the last filed DB and extracts archives.
     let (last_sha, filed_dates) = read_filed(&log_path);
+    let (last_extracts_digest, mut extracts_filed_dates) = read_extracts_filed(&log_path);
     if digest == last_sha && !skip_dedupe {
+        let extracts_status = match &extracts_archive {
+            Err(err) => {
+                let detail = short_err(&err);
+                let _ = append_log(&log_path, date, &format!("extracts FAILED: {detail}"));
+                let _ = writeln!(
+                    out,
+                    "ATLAS-BACKUP {date} FAILED legs=extracts sha256={digest} extracts=FAIL: {detail}"
+                );
+                return 1;
+            }
+            Ok(None) => "absent",
+            Ok(Some(archive))
+                if extracts_archive_is_filed(
+                    cfg,
+                    archive,
+                    &last_extracts_digest,
+                    &extracts_filed_dates,
+                ) =>
+            {
+                "unchanged"
+            }
+            Ok(Some(archive)) => {
+                match file_extracts_archive(cfg, &rclone, &r2.env, archive, &stage, date) {
+                    Ok(()) => {
+                        extracts_filed_dates.push(date.to_string());
+                        "ok"
+                    }
+                    Err(err) => {
+                        let detail = short_err(&err);
+                        let _ = append_log(&log_path, date, &format!("extracts FAILED: {detail}"));
+                        let _ = writeln!(
+                            out,
+                            "ATLAS-BACKUP {date} FAILED legs=extracts sha256={digest} extracts=FAIL: {detail}"
+                        );
+                        return 1;
+                    }
+                }
+            }
+        };
+        let keep_extracts = recent_dates(&extracts_filed_dates, cfg.keep_laptop_r2);
+        rotate_extracts(cfg, &rclone, &r2.env, &extracts_filed_dates, &keep_extracts);
         let _ = append_log(
             &log_path,
             date,
             &format!("sha256={digest} | unchanged — legs skipped | size={size}"),
         );
-        let _ = writeln!(out, "ATLAS-BACKUP {date} UNCHANGED sha256={digest}");
+        let _ = writeln!(
+            out,
+            "ATLAS-BACKUP {date} UNCHANGED sha256={digest} extracts={extracts_status}"
+        );
         return 0;
     }
 
@@ -377,10 +440,56 @@ pub fn run_backup_w(cfg: &BackupConfig, date: &str, skip_dedupe: bool, out: &mut
     .err()
     .map(|e| format!("FAIL: {}", short_err(&e)));
 
+    let extracts = match &extracts_archive {
+        Err(err) => Some(format!("FAIL: {}", short_err(&err))),
+        Ok(None) => None,
+        Ok(Some(archive))
+            if !skip_dedupe
+                && extracts_archive_is_filed(
+                    cfg,
+                    archive,
+                    &last_extracts_digest,
+                    &extracts_filed_dates,
+                ) =>
+        {
+            None
+        }
+        Ok(Some(archive)) => file_extracts_archive(cfg, &rclone, &r2.env, archive, &stage, date)
+            .err()
+            .map(|e| format!("FAIL: {}", short_err(&e))),
+    };
+
     let leg_str = |v: &Option<String>| v.clone().unwrap_or_else(|| "ok".to_string());
     let leg_laptop_s = leg_str(&laptop);
     let leg_r2_s = leg_str(&r2_leg);
     let leg_drive_s = leg_str(&drive);
+    let extracts_s = match (&extracts, &extracts_archive) {
+        (Some(err), _) => err.clone(),
+        (None, Ok(None)) => "absent".to_string(),
+        (None, Ok(Some(archive)))
+            if extracts_archive_is_filed(
+                cfg,
+                archive,
+                &last_extracts_digest,
+                &extracts_filed_dates,
+            ) =>
+        {
+            "unchanged".to_string()
+        }
+        (None, Ok(Some(_))) => "ok".to_string(),
+        (None, Err(err)) => format!("FAIL: {}", short_err(err)),
+    };
+    if let Some(err) = &extracts {
+        let _ = append_log(&log_path, date, &format!("extracts {err}"));
+    }
+
+    if extracts.is_none()
+        && matches!(&extracts_archive, Ok(Some(archive)) if skip_dedupe || !extracts_archive_is_filed(cfg, archive, &last_extracts_digest, &extracts_filed_dates))
+    {
+        extracts_filed_dates.push(date.to_string());
+    }
+    let keep_extracts = recent_dates(&extracts_filed_dates, cfg.keep_laptop_r2);
+    rotate_extracts(cfg, &rclone, &r2.env, &extracts_filed_dates, &keep_extracts);
 
     // --- rotation (only this routine's own artifacts; warnings
     // never fail the run; a destination rotates only when its leg
@@ -397,10 +506,10 @@ pub fn run_backup_w(cfg: &BackupConfig, date: &str, skip_dedupe: bool, out: &mut
         .cloned()
         .collect();
     if laptop.is_none() {
-        rotate_laptop(cfg, &keep_set);
+        rotate_laptop(cfg, &keep_set, &keep_extracts);
     }
     if r2_leg.is_none() {
-        rotate_r2(cfg, &rclone, &r2.env, &keep_set);
+        rotate_r2(cfg, &rclone, &r2.env, &keep_set, &keep_extracts);
     }
     if drive.is_none() {
         rotate_drive(cfg, &rclone, date);
@@ -417,6 +526,9 @@ pub fn run_backup_w(cfg: &BackupConfig, date: &str, skip_dedupe: bool, out: &mut
     if drive.is_some() {
         failed.push("drive");
     }
+    if extracts.is_some() {
+        failed.push("extracts");
+    }
     if !failed.is_empty() {
         let _ = append_log(
             &log_path,
@@ -427,7 +539,7 @@ pub fn run_backup_w(cfg: &BackupConfig, date: &str, skip_dedupe: bool, out: &mut
         );
         let _ = writeln!(
             out,
-            "ATLAS-BACKUP {date} FAILED legs={} sha256={digest} size={size} laptop={leg_laptop_s} r2={leg_r2_s} drive={leg_drive_s} counts={counts_csv}",
+            "ATLAS-BACKUP {date} FAILED legs={} sha256={digest} size={size} laptop={leg_laptop_s} r2={leg_r2_s} drive={leg_drive_s} counts={counts_csv} extracts={extracts_s}",
             failed.join(",")
         );
         return 1;
@@ -439,7 +551,7 @@ pub fn run_backup_w(cfg: &BackupConfig, date: &str, skip_dedupe: bool, out: &mut
     );
     let _ = writeln!(
         out,
-        "ATLAS-BACKUP {date} OK sha256={digest} size={size} laptop=ok r2=ok drive=ok counts={counts_csv}"
+        "ATLAS-BACKUP {date} OK sha256={digest} size={size} laptop=ok r2=ok drive=ok counts={counts_csv} extracts={extracts_s}"
     );
     0
 }
@@ -703,7 +815,23 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn sha256_file(path: &Path) -> Option<String> {
-    fs::read(path).ok().map(|b| sha256_hex(&b))
+    let mut file = fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 1 << 20];
+    loop {
+        let count = file.read(&mut buffer).ok()?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Some(
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
 }
 
 /// MD5 (RFC 1321), implemented in-crate: the manifest carries an md5
@@ -801,6 +929,378 @@ fn read_filed(log_path: &Path) -> (String, Vec<String>) {
     (sha, dates)
 }
 
+/// The extracts archive has its own dedupe record. Its `digest=` field
+/// deliberately differs from the DB log's `sha256=` field.
+fn read_extracts_filed(log_path: &Path) -> (String, Vec<String>) {
+    let mut digest = String::new();
+    let mut dates = Vec::new();
+    if let Ok(contents) = fs::read_to_string(log_path) {
+        for line in contents.lines() {
+            let parts: Vec<&str> = line.split('|').map(|p| p.trim()).collect();
+            if parts.len() >= 3
+                && parts[1].starts_with("extracts digest=")
+                && parts[2].starts_with("OK")
+            {
+                digest = parts[1]
+                    .split_once('=')
+                    .map(|(_, value)| value.trim().to_string())
+                    .unwrap_or_default();
+                dates.push(parts[0].to_string());
+            }
+        }
+    }
+    (digest, dates)
+}
+
+struct ExtractsArchive {
+    archive_path: PathBuf,
+    digest: String,
+    size: u64,
+}
+
+fn extracts_archive_is_filed(
+    cfg: &BackupConfig,
+    archive: &ExtractsArchive,
+    last_digest: &str,
+    filed_dates: &[String],
+) -> bool {
+    if archive.digest != last_digest {
+        return false;
+    }
+    filed_dates.last().is_some_and(|date| {
+        cfg.root
+            .join(date)
+            .join(format!("extracts-{date}.tar.gz"))
+            .is_file()
+    })
+}
+
+/// Create the deterministic CAS/manifests archive in the per-run staging
+/// directory. Other files at the store root are deliberately excluded.
+fn prepare_extracts_archive(root: &Path, stage: &Path) -> Result<Option<ExtractsArchive>, String> {
+    let cas = root.join("cas");
+    let manifests = root.join("manifests");
+    let has_cas = cas.is_dir();
+    let has_manifests = manifests.is_dir();
+    if !has_cas && !has_manifests {
+        return Ok(None);
+    }
+    if !has_cas || !has_manifests {
+        return Err("extracts store must contain both cas/ and manifests/".to_string());
+    }
+
+    let archive_path = stage.join("extracts.tar.gz");
+    let mut child = Command::new("tar")
+        .args([
+            "--sort=name",
+            "--numeric-owner",
+            "--owner=0",
+            "--group=0",
+            "--mtime=2020-01-01 00:00 UTC",
+            "-cf",
+            "-",
+            "-C",
+        ])
+        .arg(root)
+        .args(["cas", "manifests"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("start extracts tar failed: {e}"))?;
+    let mut tar_stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "extracts tar stdout unavailable".to_string())?;
+    let archive_file = fs::File::create(&archive_path)
+        .map_err(|e| format!("create extracts archive failed: {e}"))?;
+    let hash_writer = HashingWriter::new(archive_file);
+    let mut encoder = flate2::write::GzEncoder::new(hash_writer, flate2::Compression::new(6));
+    if let Err(err) = std::io::copy(&mut tar_stdout, &mut encoder) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("compress extracts archive failed: {err}"));
+    }
+    let hash_writer = encoder
+        .finish()
+        .map_err(|e| format!("finish extracts archive failed: {e}"))?;
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("wait for extracts tar failed: {e}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if detail.is_empty() {
+            "tar failed while archiving extracts".to_string()
+        } else {
+            format!("tar failed while archiving extracts: {detail}")
+        });
+    }
+    let (_, digest, size) = hash_writer.finish();
+    Ok(Some(ExtractsArchive {
+        archive_path,
+        digest,
+        size,
+    }))
+}
+
+/// A streaming SHA-256 writer keeps multi-gigabyte extracts archives out
+/// of memory while the deterministic gzip stream is created.
+struct HashingWriter<W> {
+    inner: W,
+    hasher: Sha256,
+    size: u64,
+}
+
+impl<W> HashingWriter<W> {
+    fn new(inner: W) -> Self {
+        Self {
+            inner,
+            hasher: Sha256::new(),
+            size: 0,
+        }
+    }
+
+    fn finish(self) -> (W, String, u64) {
+        let digest = self
+            .hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        (self.inner, digest, self.size)
+    }
+}
+
+impl<W: Write> Write for HashingWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.inner.write(bytes)?;
+        self.hasher.update(&bytes[..written]);
+        self.size += written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn verify_restored_extracts(root: &Path) -> Result<(u64, u64), String> {
+    if !root.join("cas").is_dir() || !root.join("manifests").is_dir() {
+        return Err("restored extracts archive is missing cas/ or manifests/".to_string());
+    }
+    let mut manifest_files = Vec::new();
+    for entry in fs::read_dir(root.join("manifests"))
+        .map_err(|e| format!("read restored manifests failed: {e}"))?
+    {
+        let path = entry
+            .map_err(|e| format!("read restored manifest entry failed: {e}"))?
+            .path();
+        if path.extension().is_some_and(|ext| ext == "json") {
+            manifest_files.push(path);
+        }
+    }
+    manifest_files.sort();
+    if manifest_files.is_empty() {
+        return Err("restored extracts archive contains no JSON manifests".to_string());
+    }
+
+    let mut entries = 0_u64;
+    let mut objects = BTreeSet::new();
+    let mut failures = Vec::new();
+    for manifest_path in manifest_files {
+        let contents = fs::read(&manifest_path)
+            .map_err(|e| format!("read manifest {} failed: {e}", manifest_path.display()))?;
+        let manifest: Json = serde_json::from_slice(&contents)
+            .map_err(|e| format!("parse manifest {} failed: {e}", manifest_path.display()))?;
+        let rows = manifest
+            .get("entries")
+            .and_then(Json::as_array)
+            .ok_or_else(|| format!("manifest {} has no entries array", manifest_path.display()))?;
+        for row in rows {
+            entries += 1;
+            let source = row
+                .get("source_path")
+                .and_then(Json::as_str)
+                .unwrap_or("<unknown source>");
+            let hash = row.get("sha256").and_then(Json::as_str).unwrap_or("");
+            if hash.len() != 64
+                || !hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                failures.push(format!("{source}: invalid SHA-256 in manifest"));
+                continue;
+            }
+            let expected_destination = format!("cas/{}/{}/{}", &hash[..2], &hash[2..4], hash);
+            let destination = row.get("destination").and_then(Json::as_str).unwrap_or("");
+            if destination != expected_destination {
+                failures.push(format!(
+                    "{source}: destination {destination} is not canonical CAS path"
+                ));
+                continue;
+            }
+            let expected_size = row.get("bytes").and_then(Json::as_u64);
+            let object = root.join(destination);
+            let metadata = match fs::metadata(&object) {
+                Ok(metadata) if metadata.is_file() => metadata,
+                _ => {
+                    failures.push(format!("{source}: CAS object {destination} is missing"));
+                    continue;
+                }
+            };
+            if Some(metadata.len()) != expected_size {
+                failures.push(format!(
+                    "{source}: CAS object {destination} has {} bytes, manifest says {expected_size:?}",
+                    metadata.len()
+                ));
+                continue;
+            }
+            if sha256_file(&object).as_deref() != Some(hash) {
+                failures.push(format!("{source}: CAS object {destination} hash mismatch"));
+                continue;
+            }
+            objects.insert(destination.to_string());
+        }
+    }
+    if let Some(failure) = failures.first() {
+        return Err(format!(
+            "restored extracts verify failed ({} failures, {entries} entries): {failure}",
+            failures.len()
+        ));
+    }
+    Ok((entries, objects.len() as u64))
+}
+
+fn file_extracts_archive(
+    cfg: &BackupConfig,
+    rclone: &Path,
+    r2_envs: &[(String, String)],
+    archive: &ExtractsArchive,
+    stage: &Path,
+    date: &str,
+) -> Result<(), String> {
+    let outdir = cfg.root.join(date);
+    fs::create_dir_all(&outdir).map_err(|e| format!("create backup date dir failed: {e}"))?;
+    let restore_bytes = directory_size(&cfg.extracts_path)?;
+    let required_space = archive
+        .size
+        .checked_add(restore_bytes)
+        .and_then(|bytes| bytes.checked_add(MIN_FREE_BYTES))
+        .ok_or_else(|| "extracts restore space calculation overflowed".to_string())?;
+    let available_space = free_bytes(&outdir);
+    if available_space < required_space {
+        return Err(format!(
+            "insufficient space for extracts archive + restore: need {required_space} bytes, have {available_space}"
+        ));
+    }
+    let archive_name = format!("extracts-{date}.tar.gz");
+    let manifest_name = format!("extracts-{date}.manifest.json");
+    let local_archive = outdir.join(&archive_name);
+    let local_manifest = outdir.join(&manifest_name);
+    let tmp = outdir.join(".extracts.tmp");
+    fs::copy(&archive.archive_path, &tmp)
+        .map_err(|e| format!("copy extracts archive to laptop failed: {e}"))?;
+    if sha256_file(&tmp).as_deref() != Some(archive.digest.as_str()) {
+        let _ = fs::remove_file(&tmp);
+        return Err("laptop extracts archive SHA-256 mismatch".to_string());
+    }
+    fs::rename(&tmp, &local_archive)
+        .map_err(|e| format!("file extracts archive on laptop failed: {e}"))?;
+
+    let restored = stage.join("extracts-restored");
+    fs::create_dir_all(&restored)
+        .map_err(|e| format!("create extracts restore directory failed: {e}"))?;
+    let output = Command::new("tar")
+        .arg("-xzf")
+        .arg(&local_archive)
+        .arg("-C")
+        .arg(&restored)
+        .output()
+        .map_err(|e| format!("restore extracts archive failed: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "restore extracts archive failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let (entries, objects) = verify_restored_extracts(&restored)?;
+    let manifest = json!({
+        "dataset": "local-atlas-extracts",
+        "date": date,
+        "file": archive_name,
+        "sha256": archive.digest,
+        "size": archive.size,
+        "source": cfg.extracts_path.display().to_string(),
+        "entries": entries,
+        "objects": objects,
+        "created_at": now_utc_string(),
+        "issue": "developing-today/code#3125",
+    });
+    fs::write(
+        &local_manifest,
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&manifest).unwrap_or_default()
+        ),
+    )
+    .map_err(|e| format!("write extracts archive manifest failed: {e}"))?;
+
+    leg_rclone(
+        rclone,
+        r2_envs,
+        &local_archive,
+        &local_manifest,
+        &format!(
+            "r2bak:{}/{}/{}/extracts-{date}.tar.gz",
+            cfg.r2_bucket, cfg.r2_prefix, date
+        ),
+        &format!(
+            "r2bak:{}/{}/{}/extracts-{date}.manifest.json",
+            cfg.r2_bucket, cfg.r2_prefix, date
+        ),
+        &archive.digest,
+        "R2 extracts",
+    )?;
+    let _ = append_log(
+        &cfg.root.join("backup-log.md"),
+        date,
+        &format!(
+            "extracts digest={} | OK laptop/r2/verify | size={} entries={} objects={}",
+            archive.digest, archive.size, entries, objects
+        ),
+    );
+    Ok(())
+}
+
+fn directory_size(root: &Path) -> Result<u64, String> {
+    let mut total = 0_u64;
+    let mut pending = [root.join("cas"), root.join("manifests")].to_vec();
+    while let Some(path) = pending.pop() {
+        let entries = fs::read_dir(&path)
+            .map_err(|e| format!("read extracts directory {} failed: {e}", path.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("read extracts entry failed: {e}"))?;
+            let metadata = entry
+                .path()
+                .symlink_metadata()
+                .map_err(|e| format!("stat extracts entry failed: {e}"))?;
+            if metadata.file_type().is_symlink() {
+                return Err(format!(
+                    "extracts store contains symlink {}",
+                    entry.path().display()
+                ));
+            }
+            if metadata.is_dir() {
+                pending.push(entry.path());
+            } else if metadata.is_file() {
+                total = total
+                    .checked_add(metadata.len())
+                    .ok_or_else(|| "extracts restore size overflowed".to_string())?;
+            }
+        }
+    }
+    Ok(total)
+}
+
 fn leg_laptop(
     gz: &Path,
     manifest: &Path,
@@ -836,6 +1336,51 @@ fn rclone_run(rclone: &Path, envs: &[(String, String)], args: &[&str]) -> Result
     }
 }
 
+fn rclone_sha256(
+    rclone: &Path,
+    envs: &[(String, String)],
+    args: &[&str],
+) -> Result<String, String> {
+    let mut cmd = Command::new(rclone);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "rclone stdout unavailable".to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 1 << 20];
+    loop {
+        let count = match stdout.read(&mut buffer) {
+            Ok(count) => count,
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err.to_string());
+            }
+        };
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
 /// One offsite leg (R2 or Drive): upload, read back and sha-verify,
 /// then upload the manifest — the shell original's leg shape.
 fn leg_rclone(
@@ -856,8 +1401,8 @@ fn leg_rclone(
     .map_err(|_| format!("{label} upload failed"))?;
     // A failed read-back reads as empty in the shell original and
     // surfaces as a sha mismatch with an empty `got`.
-    let got = match rclone_run(rclone, envs, &["cat", dest_gz]) {
-        Ok(bytes) => sha256_hex(&bytes),
+    let got = match rclone_sha256(rclone, envs, &["cat", dest_gz]) {
+        Ok(digest) => digest,
         Err(_) => String::new(),
     };
     if got != digest {
@@ -883,15 +1428,66 @@ fn looks_like_date_dir(name: &str) -> bool {
             .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
 }
 
-fn rotate_laptop(cfg: &BackupConfig, keep_set: &BTreeSet<String>) {
+fn recent_dates(dates: &[String], limit: usize) -> BTreeSet<String> {
+    let mut dates = dates.to_vec();
+    dates.sort();
+    dates.dedup();
+    dates.into_iter().rev().take(limit).collect()
+}
+
+fn rotate_extracts(
+    cfg: &BackupConfig,
+    rclone: &Path,
+    r2_envs: &[(String, String)],
+    filed_dates: &[String],
+    keep_set: &BTreeSet<String>,
+) {
+    for date in filed_dates.iter().collect::<BTreeSet<_>>() {
+        if keep_set.contains(date) {
+            continue;
+        }
+        let local_dir = cfg.root.join(date);
+        let _ = fs::remove_file(local_dir.join(format!("extracts-{date}.tar.gz")));
+        let _ = fs::remove_file(local_dir.join(format!("extracts-{date}.manifest.json")));
+        let base = format!("r2bak:{}/{}/{date}", cfg.r2_bucket, cfg.r2_prefix);
+        let _ = rclone_run(
+            rclone,
+            r2_envs,
+            &["deletefile", &format!("{base}/extracts-{date}.tar.gz")],
+        );
+        let _ = rclone_run(
+            rclone,
+            r2_envs,
+            &[
+                "deletefile",
+                &format!("{base}/extracts-{date}.manifest.json"),
+            ],
+        );
+    }
+}
+
+fn rotate_laptop(
+    cfg: &BackupConfig,
+    keep_set: &BTreeSet<String>,
+    keep_extracts: &BTreeSet<String>,
+) {
     if let Ok(entries) = fs::read_dir(&cfg.root) {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if e.path().is_dir()
-                && looks_like_date_dir(&name)
-                && !keep_set.contains(&name)
-                && fs::remove_dir_all(e.path()).is_err()
-            {
+            if !e.path().is_dir() || !looks_like_date_dir(&name) || keep_set.contains(&name) {
+                continue;
+            }
+            if keep_extracts.contains(&name) {
+                for file in [
+                    format!("atlas-{name}.db.gz"),
+                    format!("atlas-{name}.manifest.json"),
+                ] {
+                    let path = e.path().join(file);
+                    if path.exists() && fs::remove_file(path).is_err() {
+                        eprintln!("atlas-backup: WARN laptop DB rotation failed for {name}");
+                    }
+                }
+            } else if fs::remove_dir_all(e.path()).is_err() {
                 eprintln!("atlas-backup: WARN laptop rotation failed for {name}");
             }
         }
@@ -903,6 +1499,7 @@ fn rotate_r2(
     rclone: &Path,
     envs: &[(String, String)],
     keep_set: &BTreeSet<String>,
+    keep_extracts: &BTreeSet<String>,
 ) {
     let base = format!("r2bak:{}/{}", cfg.r2_bucket, cfg.r2_prefix);
     match rclone_run(rclone, envs, &["lsf", "--dirs-only", &base]) {
@@ -911,7 +1508,18 @@ fn rotate_r2(
                 let day = line.trim_end_matches('/');
                 if looks_like_date_dir(day) && !keep_set.contains(day) {
                     let target = format!("{base}/{day}");
-                    if rclone_run(rclone, envs, &["purge", &target]).is_err() {
+                    if keep_extracts.contains(day) {
+                        let _ = rclone_run(
+                            rclone,
+                            envs,
+                            &["deletefile", &format!("{target}/atlas-{day}.db.gz")],
+                        );
+                        let _ = rclone_run(
+                            rclone,
+                            envs,
+                            &["deletefile", &format!("{target}/atlas-{day}.manifest.json")],
+                        );
+                    } else if rclone_run(rclone, envs, &["purge", &target]).is_err() {
                         eprintln!("atlas-backup: WARN R2 rotation failed for {day}");
                     }
                 }

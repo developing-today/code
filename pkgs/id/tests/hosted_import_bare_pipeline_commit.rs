@@ -1,11 +1,17 @@
 //! Zero-hook bare pipeline commit oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -117,8 +123,16 @@ fn default_policy_gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -130,7 +144,11 @@ fn hosted_bare_pipeline_commits_with_empty_collections() {
         Arc::new(MemoryOutboxJournal::new()),
     ));
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-bare")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-bare")).unwrap(),
+    );
     let HostedImportAdmissionOutcome::Committed {
         annotations,
         pending_outbox,
@@ -138,9 +156,17 @@ fn hosted_bare_pipeline_commits_with_empty_collections() {
         policy_epoch,
         ..
     } = admission
-        .admit_import(OperationId::new("hi-bare-1").unwrap(), &env, false, &ctx(), |_e, _v| Ok(()))
+        .admit_import(
+            OperationId::new("hi-bare-1").unwrap(),
+            &env,
+            false,
+            &ctx(),
+            |_e, _v| Ok(()),
+        )
         .unwrap()
-    else { panic!("expected Committed"); };
+    else {
+        panic!("expected Committed");
+    };
     assert!(annotations.is_empty());
     assert!(pending_outbox.is_empty());
     assert!(follow_ups.is_empty());

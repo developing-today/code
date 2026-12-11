@@ -25,6 +25,7 @@ in
       machinePlacementPackage
       placementRecordPackage
     ];
+    imports = [ ./laptop-drift-census.nix ];
     # Shell-launched agents inherit the selector and record sink.
     home.sessionVariables = queuePlacementEnvironment;
     # User services and their child shells need the same machine identity.
@@ -118,5 +119,9 @@ in
 
     services.queue-coverage-reconcile.fleetPackage = fleetPackage;
     services.laptop-backups.fleetPackage = fleetPackage;
+    services.laptop-drift-census = {
+      enable = true;
+      inherit fleetPackage;
+    };
   };
 }

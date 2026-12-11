@@ -287,6 +287,7 @@ impl WorldService {
         Self {
             metrics: world.shared_metrics(),
             world,
+            member_read_replica: None,
             admin_token,
             blobs: None,
             module_pin: Arc::new(Mutex::new(None)),
@@ -309,6 +310,37 @@ impl WorldService {
             storage_quota: Arc::new(std::sync::Mutex::new(None)),
             storage_account: None,
         }
+    }
+
+    /// Configure a read-only service for member joins on this hosted world.
+    /// Keeping it as a separate service keeps its world, module store, and
+    /// read-only actor together at the routing boundary. Hub-level admin and
+    /// creation requests still use the primary service; join sessions strip
+    /// the replica service's admin token.
+    pub fn with_member_read_replica(mut self, replica: WorldService) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            replica.world.is_read_only(),
+            "member read replica must use a read-only world handle"
+        );
+        anyhow::ensure!(
+            replica.member_read_replica.is_none(),
+            "member read replica service cannot configure a nested replica"
+        );
+        self.member_read_replica = Some(Arc::new(replica));
+        Ok(self)
+    }
+
+    /// Return the configured replica service for a member join. The caller
+    /// passes the returned service only for the lifetime of that join; world
+    /// creation and admin frames continue to use the hub's primary service.
+    pub(crate) fn member_join_replica(&self) -> Option<WorldService> {
+        self.member_read_replica.as_deref().map(|replica| {
+            let mut replica = replica.clone();
+            // A member read session never inherits admin authority from the
+            // replica service's construction context.
+            replica.admin_token = None;
+            replica
+        })
     }
 
     /// The world's host metrics registry (F11.7), for metering the

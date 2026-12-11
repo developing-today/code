@@ -286,12 +286,14 @@ in
         };
       }
       {
-        # Dashboard backup, laptop leg (code#1459) — the older
-        # ~/tools job, distinct from pm-dashboard-backup above.
-        # Folded into the flake 2026-11-01 (code#3720).
+        # Dashboard backup: consolidated into pm-dashboard-backup
+        # (code#21059, option A). The older dashboard-backup job
+        # (code#1459) wrote the same archive at the same 04:30 minute;
+        # its sole extra coverage (meta-quota-export journal) now
+        # rides pm-dashboard-backup, so it is no longer enabled here.
         home-manager.users.user = {
           imports = [ ../home/dashboard-backup.nix ];
-          services.dashboard-backup.enable = true;
+          services.dashboard-backup.enable = false;
         };
       }
       {

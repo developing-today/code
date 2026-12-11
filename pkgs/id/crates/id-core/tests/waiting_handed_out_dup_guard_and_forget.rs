@@ -21,7 +21,8 @@ fn handed_out_duplicate_guard_blocks_reinsert_until_forget() {
     pool.insert(author(1), 5, [], "first", 100).unwrap();
     assert_eq!(pool.take_ready(), vec!["first"]);
 
-    pool.insert(author(1), 5, [], "dup-while-in-flight", 101).unwrap();
+    pool.insert(author(1), 5, [], "dup-while-in-flight", 101)
+        .unwrap();
     assert!(pool.take_ready().is_empty());
 
     pool.forget(&5);

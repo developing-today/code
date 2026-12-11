@@ -57,6 +57,7 @@ use crate::work_surfaces::{
 };
 use crate::world_agents::AgentPresence;
 use crate::world_caps::MAX_NAME_BYTES;
+use crate::world_powers::WorldPowers;
 use crate::world_scopes::WorldScopes;
 
 /// Audit event kind: the world profile was set.
@@ -197,6 +198,7 @@ pub fn starter_visitor_role() -> RoleDefinition {
             queue_above_ceiling: false,
             digest_every_refusals: 10,
         },
+        powers: WorldPowers::EMPTY,
     }
 }
 

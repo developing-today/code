@@ -31,6 +31,7 @@ pub mod event_sync;
 pub mod graph_admission;
 pub mod groups;
 pub mod idset;
+pub mod link_creation;
 pub mod local_claims;
 pub mod local_events;
 pub mod pull_policy;
