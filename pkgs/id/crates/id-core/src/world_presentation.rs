@@ -3111,7 +3111,10 @@ mod tests {
         let WorldSurface::Form(form) = parsed else {
             panic!("expected form surface")
         };
-        assert_eq!(form.revision, 1, "legacy form documents default to revision 1");
+        assert_eq!(
+            form.revision, 1,
+            "legacy form documents default to revision 1"
+        );
         assert_eq!(
             form.text_projection(),
             "Join\n1. Name (text, max 40)\n2. Role (choice: Builder, Guide)\n3. Age (number: 0..120)\n4. Start date (date: 2026-01-01..2027-12-31)\n5. Accept? (confirm)\n1. Continue"
@@ -3239,19 +3242,25 @@ mod tests {
             "actions": [{"id": "submit", "label": "Submit"}]
         });
         let parsed = parse_surface(&document.to_string()).unwrap().unwrap();
-        let WorldSurface::Form(form) = parsed else { panic!("expected form surface") };
+        let WorldSurface::Form(form) = parsed else {
+            panic!("expected form surface")
+        };
         let hidden = FormResult {
             form_id: "field-notes".into(),
             presentation_token: "fedcba9876543210fedcba9876543210".into(),
             action: "submit".into(),
             values: serde_json::json!({"needs_details": false})
-                .as_object().unwrap().clone(),
+                .as_object()
+                .unwrap()
+                .clone(),
         };
         assert!(form.validate_result(&hidden).is_ok());
 
         let stale_branch_value = FormResult {
             values: serde_json::json!({"needs_details": false, "details": "stale answer"})
-                .as_object().unwrap().clone(),
+                .as_object()
+                .unwrap()
+                .clone(),
             ..hidden.clone()
         };
         assert!(form.validate_result(&stale_branch_value).is_err());
@@ -3259,7 +3268,9 @@ mod tests {
         let old_revision_token = FormResult {
             presentation_token: "0123456789abcdef0123456789abcdef".into(),
             values: serde_json::json!({"needs_details": true, "details": "bridge is out"})
-                .as_object().unwrap().clone(),
+                .as_object()
+                .unwrap()
+                .clone(),
             ..hidden
         };
         assert!(form.validate_result(&old_revision_token).is_err());

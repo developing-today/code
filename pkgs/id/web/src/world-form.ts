@@ -389,34 +389,33 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         }
         return false;
       }
-      const form = surface as FormSurface;
+      let form = surface as FormSurface;
       if (pendingRevision && pendingRevision.next.form_id === form.form_id) {
         pendingRevision.next = form;
         renderRevisionWarning();
         return false;
       }
       if (pendingRevision && pendingRevision.next.form_id !== form.form_id) pendingRevision = null;
-      if (
-        active &&
-        active.form_id === form.form_id &&
-        formRevision(active) !== formRevision(form)
-      ) {
-        pendingRevision = { previous: active, next: form, draft: collect(active) };
-        active = null;
-        retryAlias = null;
-        renderRevisionWarning();
-        return false;
-      }
       // A redraw may still carry the program's pre-rejection token while a
       // retry token is in force; keep the host-issued token active.
       if (retryAlias && retryAlias.formId === form.form_id) {
         if (form.presentation_token === retryAlias.viewToken) {
-          form.presentation_token = retryAlias.currentToken;
+          form = { ...form, presentation_token: retryAlias.currentToken };
         } else {
           retryAlias = null;
         }
       }
-      if (active && active.form_id === form.form_id && active.presentation_token === form.presentation_token) {
+      if (active && active.form_id === form.form_id) {
+        if (formDefinitionKey(active) !== formDefinitionKey(form)) {
+          pendingRevision = { previous: active, next: form, draft: collect(active) };
+          active = null;
+          retryAlias = null;
+          renderRevisionWarning();
+          return false;
+        }
+        // A token may rotate while the active draft still belongs to the
+        // same definition. Keep its values and bind them to the new token.
+        active = { ...active, presentation_token: form.presentation_token };
         return true;
       }
       active = form;
@@ -591,7 +590,10 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
     const warning = document.createElement("section");
     warning.setAttribute("data-world-form-revision-warning", "true");
     const message = document.createElement("p");
-    message.textContent = `This form changed from revision ${formRevision(pending.previous)} to revision ${formRevision(pending.next)}. Your current answers stay with the older revision and will not be sent under the new one.`;
+    const sameRevision = formRevision(pending.previous) === formRevision(pending.next);
+    message.textContent = sameRevision
+      ? `This form definition changed without a revision increase (revision ${formRevision(pending.next)}). Your current answers stay with the earlier definition and will not be sent under this one.`
+      : `This form changed from revision ${formRevision(pending.previous)} to revision ${formRevision(pending.next)}. Your current answers stay with the older revision and will not be sent under the new one.`;
     const restart = document.createElement("button");
     restart.type = "button";
     restart.setAttribute("data-world-form-restart", "true");
@@ -623,6 +625,18 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
 
   function formRevision(form: FormSurface): number {
     return form.revision ?? 1;
+  }
+
+  function formDefinitionKey(form: FormSurface): string {
+    return JSON.stringify({
+      version: form.version,
+      revision: formRevision(form),
+      form_id: form.form_id,
+      title: form.title,
+      fields: form.fields,
+      branches: form.branches ?? [],
+      actions: form.actions,
+    });
   }
 
   return presenter;

@@ -251,7 +251,8 @@ impl FormSurface {
                 !branch.equals.is_null(),
                 "form branch cannot match a skipped value"
             );
-            self.fields[*source].validate_value(&branch.equals)
+            self.fields[*source]
+                .validate_value(&branch.equals)
                 .context("invalid form branch comparison value")?;
         }
         ensure!(
@@ -396,7 +397,10 @@ impl FormSurface {
             );
         }
         for field in &self.fields {
-            let branch = self.branches.iter().find(|branch| branch.field_id == field.id());
+            let branch = self
+                .branches
+                .iter()
+                .find(|branch| branch.field_id == field.id());
             let visible = branch.is_none_or(|branch| {
                 result
                     .values
@@ -439,12 +443,22 @@ impl FormField {
                 );
             }
             Self::Choice { options, .. } => {
-                let choice = value.as_str().context("choice form value must be a string")?;
-                ensure!(options.iter().any(|option| option == choice), "invalid choice value");
+                let choice = value
+                    .as_str()
+                    .context("choice form value must be a string")?;
+                ensure!(
+                    options.iter().any(|option| option == choice),
+                    "invalid choice value"
+                );
             }
             Self::Number { min, max, .. } => {
-                let number = value.as_i64().context("number form value must be an integer")?;
-                ensure!((*min..=*max).contains(&number), "number form value is out of range");
+                let number = value
+                    .as_i64()
+                    .context("number form value must be an integer")?;
+                ensure!(
+                    (*min..=*max).contains(&number),
+                    "number form value is out of range"
+                );
             }
             Self::Date { min, max, .. } => {
                 let date = value.as_str().context("date form value must be a string")?;
@@ -456,7 +470,9 @@ impl FormField {
                 );
             }
             Self::Confirm { .. } => {
-                value.as_bool().context("confirm form value must be a boolean")?;
+                value
+                    .as_bool()
+                    .context("confirm form value must be a boolean")?;
             }
         }
         Ok(())

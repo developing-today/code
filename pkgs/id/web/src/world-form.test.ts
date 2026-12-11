@@ -177,7 +177,7 @@ describe("form presenter", () => {
         { kind: "text", id: "details", label: "Details", required: true, max_length: 40 },
       ],
       branches: [{ field_id: "details", depends_on: "needs_details", equals: true }],
-    } as Partial<FormSurface>);
+    });
 
     expect(presenter.present(form)).toBe(true);
     const details = root.querySelector<HTMLElement>('[data-world-form-row="details"]')!;
@@ -196,11 +196,11 @@ describe("form presenter", () => {
 
   it("requires explicit discard before opening a changed revision over an active draft", () => {
     const { root, presenter } = mounted();
-    const first = signupForm({ revision: 1 } as Partial<FormSurface>);
+    const first = signupForm({ revision: 1 });
     expect(presenter.present(first)).toBe(true);
     root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada";
 
-    const revised = signupForm({ revision: 2, presentation_token: NEXT_TOKEN } as Partial<FormSurface>);
+    const revised = signupForm({ revision: 2, presentation_token: NEXT_TOKEN });
     expect(presenter.present(revised)).toBe(false);
     expect(root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')).toBeNull();
     expect(root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain("revision 1");
@@ -208,6 +208,29 @@ describe("form presenter", () => {
     root.querySelector<HTMLButtonElement>("[data-world-form-restart]")!.click();
     expect(presenter.active).toMatchObject({ revision: 2 });
     expect(root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe("");
+
+    const changedWithoutRevision = signupForm({
+      revision: 2,
+      presentation_token: TOKEN,
+      title: "Changed without a revision bump",
+    });
+    expect(presenter.present(changedWithoutRevision)).toBe(false);
+    expect(root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain(
+      "without a revision increase",
+    );
+  });
+
+  it("keeps an active draft when only the host presentation token rotates", () => {
+    const { root, sent, presenter } = mounted();
+    const first = signupForm({ revision: 1 });
+    expect(presenter.present(first)).toBe(true);
+    root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada";
+
+    expect(presenter.present(signupForm({ revision: 1, presentation_token: NEXT_TOKEN }))).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe("Ada");
+    root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    expect(sent[0]?.presentation_token).toBe(NEXT_TOKEN);
+    expect(sent[0]?.values).toMatchObject({ name: "Ada" });
   });
 
   it("sends a cancel frame with the view token and no values", () => {
