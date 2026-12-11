@@ -135,8 +135,8 @@ impl CallMetrics {
 /// that one test's second compile is not evicted by its neighbours.
 const COMPILED_MODULES_KEPT: usize = if cfg!(test) { 256 } else { 4 };
 
-/// Recently compiled guest modules, keyed by the BLAKE3 hash of their
-/// bytes, newest last (#13941). One dev-loop edit used to compile the
+/// Recently compiled guest modules, keyed by runtime profile and the
+/// BLAKE3 hash of their bytes, newest last (#13941). One dev-loop edit used to compile the
 /// same candidate three times (the compiler's output validation, the
 /// fixture gate and the candidate launch), and a Wasm compile is the
 /// costliest step of each. Only the compiled code is shared: every
@@ -1806,7 +1806,7 @@ mod tests {
         // Oracle: two resident core instances exhaust a two-slot pool;
         // dropping one releases admission and its bytes do not survive.
         let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 2).unwrap();
-        let wasm = wat::parse_str(JOURNAL_GUEST).unwrap();
+        let wasm = wat::parse_str(ECHO).unwrap();
         let runner = Sandbox {
             module: Module::new(&engine, &wasm).unwrap(),
             engine,
@@ -1814,17 +1814,48 @@ mod tests {
             profile: RuntimeProfile::PooledHubV1,
         };
         let mut first = runner.instantiate(7).unwrap();
-        first.update(1, b"\x03").unwrap();
-        assert_eq!(first.snapshot().unwrap().unwrap(), 10_u32.to_le_bytes());
+        // ECHO's init only touches its greeting; this tail region is not
+        // overwritten by initialization, so it observes allocator reset.
+        first
+            .memory
+            .write(&mut first.store, 60_000, &[0xa5; 32])
+            .unwrap();
         let second = runner.instantiate(9).unwrap();
         assert!(runner.instantiate(11).is_err());
         drop(first);
-        let mut replacement = runner.instantiate(11).unwrap();
-        assert_eq!(
-            replacement.snapshot().unwrap().unwrap(),
-            11_u32.to_le_bytes()
-        );
+        let replacement = runner.instantiate(11).unwrap();
+        let mut tail = [0xff; 32];
+        replacement
+            .memory
+            .read(&replacement.store, 60_000, &mut tail)
+            .unwrap();
+        assert_eq!(tail, [0; 32]);
         drop(second);
+    }
+
+    #[test]
+    fn pooled_memory_growth_respects_pool_and_store_ceilings() {
+        // Oracle: growth succeeds through the lower of the per-store
+        // limit and 16 MiB pool ceiling, then fails without growing.
+        let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 2).unwrap();
+        let wasm = wat::parse_str(ECHO.replace("1 1)", "1 512)")).unwrap();
+        let module = Module::new(&engine, &wasm).unwrap();
+        for ceiling in [8 * 1024 * 1024, 32 * 1024 * 1024] {
+            let runner = Sandbox {
+                engine: engine.clone(),
+                module: module.clone(),
+                limits: SandboxLimits {
+                    memory_bytes: ceiling,
+                    ..SandboxLimits::default()
+                },
+                profile: RuntimeProfile::PooledHubV1,
+            };
+            let mut world = runner.instantiate(1).unwrap();
+            let pages = (ceiling.min(POOLED_HUB_MEMORY_BYTES) / 65536) as u64;
+            assert_eq!(world.memory.grow(&mut world.store, pages - 1).unwrap(), 1);
+            assert!(world.memory.grow(&mut world.store, 1).is_err());
+            assert_eq!(world.memory.size(&world.store), pages);
+        }
     }
 
     #[test]
