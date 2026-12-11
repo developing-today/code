@@ -13,17 +13,17 @@ describe("bounded offline working sets", () => {
     ];
 
     const result = planOfflineWorkingSet(
-      { ids: ["public", "small", "unknown", "private", "evicted", "large", "count-limited"], maxObjects: 2, maxBytes: 5 },
+      { ids: ["public", "large", "small", "unknown", "private", "evicted", "count-limited"], maxObjects: 2, maxBytes: 5 },
       objects,
     );
 
     expect(result.items).toEqual([
       { id: "public", status: "ready" },
+      { id: "large", status: "over_budget" },
       { id: "small", status: "ready" },
       { id: "unknown", status: "missing" },
       { id: "private", status: "denied" },
       { id: "evicted", status: "missing" },
-      { id: "large", status: "over_budget" },
       { id: "count-limited", status: "over_budget" },
     ]);
     expect(result).toMatchObject({ requestedObjects: 7, readyObjects: 2, readyBytes: 4, maxObjects: 2, maxBytes: 5 });
