@@ -348,7 +348,7 @@
     },
     {
       "id": "id.examples.plaza-sdk",
-      "paths": ["pkgs/id/examples/rust-world/src/**"],
+      "paths": ["pkgs/id/examples/rust-world/src/**", "pkgs/id/examples/rust-world/tests/*.rs"],
       "invocation": "cargo test --manifest-path examples/rust-world/Cargo.toml (test-rust-examples flake check)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -396,6 +396,48 @@
       "status": "uncovered",
       "related_issues": [18102],
       "reason": "Registered by #18102 (boundary-external census, lane 0900-JV): the Zig guest SDK suite (#12596 — version guard, zig fmt --check, zig build test over the json/grid/screen/cap helpers, a wasm32-freestanding guest-target build, and the zig-counter example world's tests) is executed by no venue: repo-wide search finds it referenced only by its own package's README, which documents running it by hand with the pinned toolchain, and neither a workflow nor a pkgs/id flake check names it, unlike its sibling example suites (id.examples.plaza-sdk / rust-counter / rust-colony, mapped to the test-rust-examples flake check). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.web.signed-world-e2e",
+      "paths": [
+        "pkgs/id/e2e/signed-world/*.spec.ts",
+        "pkgs/id/e2e/signed-world-text/plain-counter.spec.ts"
+      ],
+      "invocation": "node node_modules/@playwright/test/cli.js test <spec> (test-e2e flake check; signed-world specs use Firefox, plain counter uses its dedicated config)",
+      "venue": {
+        "workflow": ".github/workflows/id-e2e-nightly.yml",
+        "job_step": "Run nix flake check (watchdog, log capture)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The test-e2e buildPhase invokes each signed-world/*.spec.ts file separately with signed-world.config.ts and the Firefox project, then invokes signed-world-text/plain-counter.spec.ts with the same config and the text-counter fixture. id-e2e-nightly.yml runs the full pkgs/id flake check."
+    },
+    {
+      "id": "id.rust.workspace-integration",
+      "paths": [
+        "pkgs/id/crates/id-core/tests/*.rs",
+        "pkgs/id/crates/id-store/tests/*.rs",
+        "pkgs/id/crates/id-worlds/tests/*.rs",
+        "pkgs/id/crates/id-web/tests/*.rs",
+        "pkgs/id/crates/id-caps/tests/*.rs",
+        "pkgs/id/crates/id-events/tests/*.rs",
+        "pkgs/id/crates/id-bridge-irc/tests/*.rs",
+        "pkgs/id/crates/id-client/tests/*.rs",
+        "pkgs/id/crates/id-currency-registry/tests/*.rs",
+        "pkgs/id/crates/id-platform-html/tests/*.rs",
+        "pkgs/id/crates/id-platform-gemini/tests/*.rs",
+        "pkgs/id/crates/id-worlds/src/shell_listing/tests/*.rs"
+      ],
+      "invocation": "cargo nextest run --all-features -E 'not test(serve_tests)' (test-sandbox flake check; default pkgs/id workspace members)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The listed crates are default workspace members. pkgs/id/justfile test-sandbox invokes cargo nextest over all features; id-check.yml runs the full flake check containing test-sandbox. id-worlds/src/shell_listing/tests is a unit-test module compiled by the same lib target. Non-default workspace members are deliberately excluded from this group."
     },
     {
       "id": "id.web.playwright",
@@ -508,6 +550,28 @@
       "status": "mapped",
       "related_issues": [6095],
       "notes": "The registry paths match every file in npm test, including canonical-cbor and currency; path coverage trued up 2026-11-17 while restoring the #6188 ratchet (#10329). Trued up again 2026-11-23 (#12230): the bridge suites and provisioning had joined npm test without registry rows, and admission-gate was added to the npm test script in the same change (it ran nowhere; verified 8/8 standalone before wiring). Trued up again 2026-11-28 (#12808 slice 6): nine suites had joined npm test without registry rows (storage-contract, sync-peer-auth, sync-coord, migration-fence, migration-snapshot, migration-coordinator, gc-sweep, publication, gc-revocation-conformance); full npm test verified 427/427 green on origin/main and the invocation re-synced to the package.json file list. Trued up again 2026-11-30 (#17791): four suites that had joined npm test without registry paths (front-door-auth, publication-entry, publish-index, tenancy-services-entry); paths and invocation re-synced to the package.json file list."
+    },
+    {
+      "id": "id.hosted-worker.d1-and-custody",
+      "paths": [
+        "pkgs/id/hosted-worker/test/custody.test.ts",
+        "pkgs/id/hosted-worker/test/d1-blob-dual-write.test.ts",
+        "pkgs/id/hosted-worker/test/d1-blob-refs.test.ts",
+        "pkgs/id/hosted-worker/test/d1-bridge-ingest-parity.test.ts",
+        "pkgs/id/hosted-worker/test/d1-bridge-session.test.ts",
+        "pkgs/id/hosted-worker/test/d1-provider.test.ts",
+        "pkgs/id/hosted-worker/test/d1-rehome-route.test.ts",
+        "pkgs/id/hosted-worker/test/d1-rehome.test.ts"
+      ],
+      "invocation": "cd pkgs/id/hosted-worker && npm test (package test script)",
+      "venue": {
+        "workflow": ".github/workflows/id-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The package test script names these eight test files, and the active hosted-worker-tests workflow runs npm test."
     },
     {
       "id": "id.hosted-worker.smoke",
@@ -846,6 +910,19 @@
       "status": "mapped",
       "phase2_issue": 6092,
       "notes": "Wired 2026-11-14 (#6092): the plugin job runs the v2 directory and asserts the six registered files exist. Verified locally at wiring time: 73 pass, 0 fail, 6 files. Extended 2026-11-23 (#12230): the seven #8472 effect-probe suites (annotate, backend, bin-args, bin, discovery-retry, plugin-tools, remember) had landed in the directory and were running under the directory invocation without registry rows; the workflow assertion list now names all thirteen files. Verified locally: 102 pass, 0 fail, 13 files. Extended 2026-11-30 (#17791): disabled-tools and instructions had landed in the directory and were running under the directory invocation without registry rows; the workflow assertion list and this row now name all fifteen files."
+    },
+    {
+      "id": "mcpx.worker.release-version",
+      "paths": ["pkgs/mcpx/worker/test/release-version.test.ts"],
+      "invocation": "cd pkgs/mcpx/worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-worker-tests.yml",
+        "job_step": "Run Worker tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The active workflow runs npm test in pkgs/mcpx/worker; that package script executes this Vitest test."
     },
     {
       "id": "mcpx.conformance.official",
