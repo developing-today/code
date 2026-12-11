@@ -108,7 +108,7 @@ test -s "$sketch_wasm" || {
   exit 1
 }
 
-id_expression="let flake = builtins.getFlake \"path:$repo_root/pkgs/id\"; in flake.packages.x86_64-linux.id-web.overrideAttrs (_: { doCheck = false; })"
+id_expression="let flake = builtins.getFlake \"path:$repo_root?dir=pkgs/id\"; in flake.packages.x86_64-linux.id-web.overrideAttrs (_: { doCheck = false; })"
 if ! id_package="$(nix build --impure --expr "$id_expression" --no-link --print-out-paths)"; then
   echo "godot-sketch-host-smoke: pinned ID runtime build failed; package tests are disabled for this smoke" >&2
   exit 1
