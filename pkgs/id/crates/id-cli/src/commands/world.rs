@@ -121,6 +121,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 expires_in,
                 uses,
                 share,
+                qr_svg,
                 ..
             } = args;
             id_worlds::world_session::check_invite_bounds(expires_in, uses)
@@ -146,7 +147,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     role.as_deref(),
                 )
                 .await?;
-            let output = if share {
+            let (output, qr_invitation) = if share {
                 let verified = join::verified_module(&mut client, &capability)
                     .await?
                     .context("--share requires an active signed release the host can verify")?;
@@ -165,12 +166,23 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 .map_err(anyhow::Error::msg)?
                 .encode()
                 .map_err(anyhow::Error::msg)?;
-                format!("Invitation (pasteable text and QR payload):\n{invitation}")
+                let output = if let Some(path) = &qr_svg {
+                    format!(
+                        "Invitation (pasteable text; QR SVG saved to {}):\n{invitation}",
+                        path.display()
+                    )
+                } else {
+                    format!("Invitation (pasteable text and QR payload):\n{invitation}")
+                };
+                (output, qr_svg.map(|path| (path, invitation)))
             } else {
-                capability
+                (capability, None)
             };
             client.close();
             endpoint.close().await;
+            if let Some((path, invitation)) = qr_invitation {
+                invitation::write_qr_svg(&path, &invitation)?;
+            }
             // The default remains the raw capability for script compatibility;
             // --share explicitly prints the complete paste/QR payload.
             println!("{output}");
@@ -1062,6 +1074,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 node,
                 capability,
                 invitation,
+                receipt,
                 after,
                 command_mode,
                 json,
@@ -1102,6 +1115,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     join::given_module(module_hash, release_identity),
                 )
             };
+            let receipt_data = parsed_invitation.as_ref().map(receipt_for_invitation);
             match via {
                 WorldVia::Iroh => {
                     if ssh_host_key.is_some() {
@@ -1158,6 +1172,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                         json,
                         &capability,
                         parsed_invitation.is_some(),
+                        receipt.zip(receipt_data),
                         replay,
                         presenter,
                     )
@@ -1341,6 +1356,7 @@ async fn join_over_ssh(
         json,
         capability,
         false,
+        None,
         replay,
         presenter,
     )
@@ -1894,6 +1910,7 @@ async fn pump<R, W>(
     json: bool,
     capability: &str,
     invitation_mode: bool,
+    receipt: Option<(PathBuf, JoinReceipt)>,
     replay: Vec<u8>,
     presenter: Option<id_worlds::world_terminal::TierPresenter>,
 ) -> Result<()>
@@ -1911,10 +1928,26 @@ where
     let presenter = std::sync::Arc::new(std::sync::Mutex::new(presenter));
     let reader_presenter = presenter.clone();
     let mut reader = tokio::spawn(async move {
+        let mut receipt = receipt;
         while let Some(body) = read_frame_from(&mut recv).await? {
             if invitation_mode && is_invitation_join_refusal(&body) {
                 eprintln!("{INVITATION_REFUSAL}");
                 anyhow::bail!("invitation refused; no access was granted");
+            }
+            if let Some((path, receipt_data)) = receipt.take() {
+                let frame: serde_json::Value = serde_json::from_slice(&body)
+                    .context("parse the first world response before writing the join receipt")?;
+                if frame["type"] == "snapshot" {
+                    anyhow::ensure!(
+                        frame["snapshot"]["world_id"] == receipt_data.world,
+                        "world snapshot does not match the invitation; no join receipt was written"
+                    );
+                    write_join_receipt(&path, &receipt_data)?;
+                } else if frame["type"] == "error" {
+                    anyhow::bail!("world refused the invitation; no join receipt was written");
+                } else {
+                    receipt = Some((path, receipt_data));
+                }
             }
             let rendered = {
                 let mut guard = reader_presenter
@@ -2021,6 +2054,47 @@ where
 }
 
 const INVITATION_REFUSAL: &str = "Invitation refused: it may name another world or be expired or revoked; check the invitation and ask the host for a fresh one.";
+
+#[derive(serde::Serialize)]
+struct JoinReceipt {
+    node: String,
+    world: String,
+    publisher: String,
+    module_hash: String,
+    release_identity: String,
+    command: String,
+}
+
+fn receipt_for_invitation(invitation: &invitation::WorldInvitation) -> JoinReceipt {
+    JoinReceipt {
+        node: invitation.node.clone(),
+        world: invitation.world.clone(),
+        publisher: invitation.publisher.clone(),
+        module_hash: invitation.module_hash.clone(),
+        release_identity: invitation.release_identity.clone(),
+        command: "id world join --invitation".to_owned(),
+    }
+}
+
+fn write_join_receipt(path: &std::path::Path, receipt: &JoinReceipt) -> Result<()> {
+    use std::fs::OpenOptions;
+    use std::io::Write as _;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let bytes = serde_json::to_vec_pretty(receipt)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("create join receipt {}", path.display()))?;
+    file.write_all(&bytes)
+        .with_context(|| format!("write join receipt {}", path.display()))?;
+    file.write_all(b"\n")
+        .with_context(|| format!("finish join receipt {}", path.display()))
+}
 
 fn is_invitation_join_refusal(body: &[u8]) -> bool {
     let Ok(frame) = serde_json::from_slice::<serde_json::Value>(body) else {
@@ -2436,20 +2510,33 @@ mod tests {
             "join",
             "--invitation",
             "idworld:invite:v1:opaque",
+            "--receipt",
+            "receipt.json",
         ]);
         assert!(
             parsed.is_ok(),
             "invitation-only join should parse: {parsed:?}"
         );
+        let Some(crate::cli::Command::World(command)) = parsed.unwrap().command else {
+            panic!("invitation join parsed to a different command");
+        };
+        let crate::cli::WorldCommand::Join(args) = *command else {
+            panic!("invitation join parsed to a different world command");
+        };
+        assert_eq!(
+            args.receipt.as_deref(),
+            Some(std::path::Path::new("receipt.json"))
+        );
     }
 
     use super::manifest_apply::{ordered_steps, read_compile_sources, step_is_applied};
     use super::{
-        INVITATION_REFUSAL, PumpLine, WorldClient, check_contract, check_invitation_world,
-        check_journal_bytes, check_suite_file, invitation, invitation_matches_release,
-        is_invitation_join_refusal, join, journal_backup, local_transcript_record,
-        print_journal_check, pump_command, read_execution_profile, read_presentation_policy,
-        render_view_frame, scaffold_world, world_list_plain_row, world_provenance,
+        INVITATION_REFUSAL, JoinReceipt, PumpLine, WorldClient, check_contract,
+        check_invitation_world, check_journal_bytes, check_suite_file, invitation,
+        invitation_matches_release, is_invitation_join_refusal, join, journal_backup,
+        local_transcript_record, print_journal_check, pump_command, read_execution_profile,
+        read_presentation_policy, receipt_for_invitation, render_view_frame, scaffold_world,
+        world_list_plain_row, world_provenance, write_join_receipt,
     };
 
     #[test]
@@ -2528,6 +2615,42 @@ mod tests {
         assert!(INVITATION_REFUSAL.contains("another world"));
         assert!(INVITATION_REFUSAL.contains("expired"));
         assert!(INVITATION_REFUSAL.contains("revoked"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn join_receipt_is_release_bound_private_create_only_and_redacted() {
+        // Oracle: the receipt names the joined release and command, never the
+        // bearer capability; a selected receipt path is private and cannot be
+        // overwritten by a later run.
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("join-receipt.json");
+        let invitation = invitation::WorldInvitation::new(
+            "11".repeat(32),
+            "arena".to_owned(),
+            "test-capability-not-a-secret".to_owned(),
+            "22".repeat(32),
+            "33".repeat(32),
+            "44".repeat(32),
+        )
+        .unwrap();
+        let receipt = receipt_for_invitation(&invitation);
+        write_join_receipt(&path, &receipt).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(parsed["world"], "arena");
+        assert_eq!(parsed["publisher"], "44".repeat(32));
+        assert_eq!(parsed["module_hash"], "22".repeat(32));
+        assert_eq!(parsed["release_identity"], "33".repeat(32));
+        assert_eq!(parsed["command"], "id world join --invitation");
+        assert!(!saved.contains(&invitation.capability));
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(write_join_receipt(&path, &receipt).is_err());
     }
 
     #[cfg(feature = "sandbox-exec")]
@@ -2661,6 +2784,14 @@ mod tests {
         let snapshot = second.recv_json().await.unwrap().unwrap();
         assert_eq!(snapshot["type"], "snapshot");
         assert_eq!(snapshot["snapshot"]["world_id"], "arena");
+        let receipt_dir = tempfile::tempdir().unwrap();
+        let receipt_path = receipt_dir.path().join("remote-receipt.json");
+        super::write_join_receipt(&receipt_path, &super::receipt_for_invitation(&parsed)).unwrap();
+        let receipt = std::fs::read_to_string(&receipt_path).unwrap();
+        assert!(receipt.contains("\"world\": \"arena\""));
+        assert!(receipt.contains(&parsed.publisher));
+        assert!(receipt.contains(&parsed.release_identity));
+        assert!(!receipt.contains(&parsed.capability));
         second.close();
         second_endpoint.close().await;
 
