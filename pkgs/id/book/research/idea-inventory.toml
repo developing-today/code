@@ -3924,12 +3924,12 @@ issues = [22337]
 [[idea]]
 id = "IDEA-0279"
 title = "Zig guest SDK conformance run"
-statement = "The Zig SDK's four helpers and example world are in; the F12.7 conformance run remains as the follow-up slice on #12596."
+statement = "The checked-in Zig counter joined the F12.7 guest conformance matrix in #14470; #12596 records five passing checks."
 area = "worlds-and-runtime"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/examples/zig-sdk/README.md:14"]
 depends_on = "#12596 slices 1–3 (landed)"
 unblocks = "Zig as a proven third guest language for worlds"
