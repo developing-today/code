@@ -58,6 +58,7 @@
  */
 import { createDashboardHandler } from "./dashboard/dashboard.ts";
 import { createAsyncReadApiHandler } from "./read-api/async-api.ts";
+import { createScheduledHandler, type CollectorDeps, type CollectorRunReport } from "./collector/collector.ts";
 import { d1AsyncDb, type D1DatabaseLike } from "./tenant-store/d1.ts";
 import { BoardDO, boardDoName } from "./board-do.ts";
 import { completeBrowserLogin, startBrowserLogin, type BrowserOAuthDeps } from "./oauth-pkce.ts";
@@ -103,6 +104,8 @@ export interface PmServiceEnv extends BrowserOAuthEnvironment {
   PM_TENANT_EU_D1?: D1DatabaseLike;
   PM_TENANT_FEDRAMP_D1?: D1DatabaseLike;
   BOARD_DO?: DurableObjectNamespace;
+  /** Optional runtime composition for an explicitly configured scheduled collector. */
+  HOSTED_COLLECTOR?: CollectorDeps;
   /** OAuth/session adapters are supplied by the deployment composition. */
   BROWSER_OAUTH?: BrowserOAuthDeps;
   /** Surface C adapters are supplied by the deployment composition. */
@@ -280,6 +283,18 @@ export async function handlePmServiceFetch(
   return withSessionCookie(await createAsyncReadApiHandler({ db })(req));
 }
 
+/** Run one hosted collector tick from an explicitly supplied composition.
+ * No cron is configured by this code-only seam; a deployment must deliberately
+ * provide the authoritative store, token provider and Durable Object adapters. */
+export async function handlePmServiceScheduled(
+  event: { cron: string; scheduledTime: number },
+  env: PmServiceEnv,
+): Promise<CollectorRunReport> {
+  if (!env.HOSTED_COLLECTOR) throw new Error("hosted collector is not configured");
+  return createScheduledHandler(env.HOSTED_COLLECTOR)(event);
+}
+
 export default {
   fetch: (req: Request, env: PmServiceEnv) => handlePmServiceFetch(req, env),
+  scheduled: (event: { cron: string; scheduledTime: number }, env: PmServiceEnv) => handlePmServiceScheduled(event, env),
 };
