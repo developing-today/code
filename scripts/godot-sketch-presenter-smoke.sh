@@ -10,6 +10,10 @@ if [[ "$#" -ne 0 ]]; then
   echo "Usage: bash scripts/godot-sketch-presenter-smoke.sh (no arguments; unexpected: $1)" >&2
   exit 2
 fi
+if [[ "${ID_GODOT_RED_GREEN:-0}" == 1 && "${ID_GODOT_OMIT_EXPECTED_HASH:-0}" == 1 ]]; then
+  echo 'godot-sketch-presenter-smoke: RED_GREEN and OMIT_EXPECTED_HASH are exclusive' >&2
+  exit 2
+fi
 repo_root="$(git rev-parse --show-toplevel)"
 if [[ "${ID_GODOT_PRESENTER_CALLBACK:-0}" == 1 ]]; then
   : "${ID_GODOT_SMOKE_TMP:?presenter preparation is missing}"
@@ -81,10 +85,6 @@ test -s "$tmp/export/web/index.wasm"
 # Optional before/after run reuses one host, engine and matching templates.
 # The only mutation is omission of expected_module_hash from the join frame.
 if [[ "${ID_GODOT_RED_GREEN:-0}" == 1 ]]; then
-  if [[ "${ID_GODOT_OMIT_EXPECTED_HASH:-0}" == 1 ]]; then
-    echo 'godot-sketch-presenter-smoke: RED_GREEN and OMIT_EXPECTED_HASH are exclusive' >&2
-    exit 2
-  fi
   cp -a "$tmp/project" "$tmp/project-red"
   omit_join_hash "$tmp/project-red"
   mkdir -p "$tmp/export-red/web"

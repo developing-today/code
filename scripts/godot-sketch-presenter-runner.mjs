@@ -70,7 +70,7 @@ function nativeScene() {
       if (expectedFailure) {
         if (line) return reject(new Error("negative desktop regression unexpectedly produced a drawn result"));
         if (!timedOut && code !== 0) return reject(new Error("negative desktop regression crashed"));
-        return done({ expected_failure: true, reason: "no drawn result before timeout after missing-hash join" });
+        return done({ expected_failure: true, reason: "no drawn result; refusal not observed (weaker native negative oracle)" });
       }
       if (timedOut || code !== 0 || !line) return reject(new Error("desktop scene did not return a drawn result"));
       try { done(validate(JSON.parse(line.slice("ID_GODOT_RESULT ".length)))); }
