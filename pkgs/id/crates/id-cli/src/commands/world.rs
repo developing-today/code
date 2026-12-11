@@ -150,7 +150,11 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 )
                 .await?;
             let (output, qr_invitation) = if share {
-                let verified = join::verified_module(&mut client, &capability)
+                // Admin invite ends its stream after replying. Release
+                // preflight needs a fresh session on the same named world,
+                // not another request on the finished admin stream.
+                let mut verifier = client.fresh_session().await?;
+                let verified = join::verified_module(&mut verifier, &capability)
                     .await?
                     .context("--share requires an active signed release the host can verify")?;
                 let invitation = invitation::WorldInvitation::new(
