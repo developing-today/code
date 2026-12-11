@@ -519,6 +519,35 @@ fn changes_in_unreadable_graphs_never_reach_the_view() {
 }
 
 #[test]
+fn unreadable_join_assertions_never_reach_the_live_view() {
+    let policy = reads(&[1], 0);
+    let known = fact(1, 1, "alice", "knows", "bea");
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+    feed.refresh(
+        &Snapshot::new(vec![known.clone()]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    let id = subscribe(&mut host, &feed);
+    snapshot(&mut host, id);
+
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(vec![known, fact(2, 2, "bea", "likes", "secret")]),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+    assert_eq!(outcome.head, None);
+    assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
+    assert!(feed.rows().is_empty());
+}
+
+#[test]
 fn join_matches_are_one_hashed_support_each() {
     let policy = reads(&[1], 0);
     let facts = vec![
