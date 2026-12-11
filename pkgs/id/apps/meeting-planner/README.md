@@ -19,6 +19,16 @@ python3 planner.py calendar --at 2026-03-12T08:30 --from-zone America/Chicago --
 
 The first common slot in that example is 09:00 in Chicago and 14:00 in London. Use a listed offset to export a suggestion, or leave it at zero to export the requested time. Both interfaces emit a UTC iCalendar event with a stable UID for the same start, end and title. Import the file into your preferred calendar. Local daylight-saving results depend on the installed timezone database.
 
+### Open a typed date selection
+
+The versioned selection contract is `pkgs/id/contract/calendar-date-selection.v1.schema.json`; a synthetic fixture is in `pkgs/id/contract/examples/calendar-date-selection.v1.json`. It carries one calendar date and an expiry, not a note body or account details. To preview a local draft from the fixture:
+
+```sh
+python3 planner.py draft --selection-file ../../contract/examples/calendar-date-selection.v1.json --from-zone America/Chicago
+```
+
+The browser entry point accepts a date and expiry at `/meeting-planner/draft?date=2026-03-08&expires_at=2030-03-08T18%3A00%3A00Z`. The draft stays local; use “Cancel draft” to return without changing the source. If no handler is installed, the original JSON selection remains the portable fallback. Multiple matching handlers require an explicit recipient.
+
 This app follows ID's unpacked local-service convention. Its browser interface binds to loopback. No private calendar credentials or hosted storage are needed.
 
 ## Prior art and verification

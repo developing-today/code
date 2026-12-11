@@ -65,6 +65,7 @@ mod login_client;
 pub use login_client::LoginHttpClient;
 pub mod login_wire;
 pub mod media;
+pub mod migration_record;
 pub mod name_candidates;
 pub mod name_lens;
 pub mod namespace_registry;

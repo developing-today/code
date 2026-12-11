@@ -79,6 +79,19 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.atlas-notes.shelf-persistence",
+      "paths": ["pkgs/id/apps/atlas-notes/verify_shelf.py"],
+      "invocation": "python3 pkgs/id/apps/atlas-notes/verify_shelf.py",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Run Atlas Notes shelf persistence oracle",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Proves that a citation retains memberships in multiple collections after reload, tag merging unions assignments, and removing one collection preserves the citation's other membership."
+    },
+    {
       "id": "id.roc.codenames",
       "paths": ["pkgs/id/apps/codenames/program/main.roc"],
       "invocation": "roc test pkgs/id/apps/codenames/program/main.roc",
@@ -89,6 +102,19 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "id.roc.study.host-parity",
+      "paths": ["pkgs/id/apps/study/core/App.roc", "pkgs/id/apps/study/verify.test.mjs"],
+      "invocation": "nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Verify compiled Study Cards Web and stdio hosts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Runs inline Roc model expects, builds the standalone WebAssembly and native stdio hosts, then exchanges a Unicode deck and private progress between both compiled hosts."
     },
     {
       "id": "id.rust.id-import-atproto.integration",
@@ -4540,7 +4566,7 @@
       },
       "status": "mapped",
       "related_issues": [17753, 17921],
-      "notes": "Boundary-external suites: wired by #17753 in fleet-python-tests.yml (push/PR on pkgs/fleet paths) alongside the registered fleet.python-client suites, but never entered in the registry themselves; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Stdlib unittest suites, no network or credentials; the venue step runs each file individually and fails loudly if the enumeration comes up empty. Registered by #17921 (boundary-external census, lane 0900-IA)."
+      "notes": "Boundary-external suites: wired by #17753 in fleet-python-tests.yml (main push on pkgs/fleet paths; no PR trigger per the CI policy) alongside the registered fleet.python-client suites, but never entered in the registry themselves; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Stdlib unittest suites, no network or credentials; the venue step runs each file individually and fails loudly if the enumeration comes up empty. Registered by #17921 (boundary-external census, lane 0900-IA)."
     },
     {
       "id": "bws.to-sops-check",
