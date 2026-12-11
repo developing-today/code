@@ -7,7 +7,7 @@ entire document before changing state.
 
 ## Commands
 
-- `add <front> | <back>` — add a card (use a literal `|` separator).
+- `add <front> | <back>` — add a card in the terminal (use a literal `|` separator).
 - `show` — reveal or hide the selected card's answer.
 - `remember` / `miss` — grade a revealed card using the deterministic box schedule.
 - `next` — select the first card due today.
@@ -29,4 +29,6 @@ the `build.sh` scripts beside their respective `main.roc` files.
 Run the end-to-end model and compiled-host scenario with `bash verify.sh`.
 It exercises the same add, reveal, miss, next-day recall, deck export, progress
 export, and independent restore flow against both the browser WebAssembly
-runtime and native stdio binary.
+runtime and native stdio binary. The browser presents forms for card creation,
+deck import, and separate private progress restore; both hosts call the same
+validated model operations.

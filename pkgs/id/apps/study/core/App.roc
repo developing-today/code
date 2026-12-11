@@ -16,18 +16,22 @@ Model : {
     selected : U64,
     revealed : Bool,
     next_id : U64,
+    front_input : Str,
+    back_input : Str,
+    import_input : Str,
+    progress_input : Str,
     steps : U64,
     last_msg : Str,
 }
 
-MAX_CARDS : U64
-MAX_CARDS = 100
-MAX_TEXT_BYTES : U64
-MAX_TEXT_BYTES = 2048
-MAX_DAY : U64
-MAX_DAY = 365000
-MAX_BOX : U64
-MAX_BOX = 5
+max_cards : U64
+max_cards = 100.U64
+max_text_bytes : U64
+max_text_bytes = 2048.U64
+max_day : U64
+max_day = 365000.U64
+max_box : U64
+max_box = 5.U64
 
 App := {}.{
     State : Model
@@ -60,6 +64,10 @@ init = |_seed| {
     selected: 0,
     revealed: Bool.False,
     next_id: 1,
+    front_input: "",
+    back_input: "",
+    import_input: "",
+    progress_input: "",
     steps: 0,
     last_msg: "READY study day=0 cards=0",
 }
@@ -68,11 +76,44 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| {
+update = |model, pid, raw| {
+    base = { ..model, steps: model.steps + 1 }
+    if pid == 0 {
+        base
+    } else {
+        match RocJson.decode(raw) {
+            Ok(doc) => apply_json_event(base, doc)
+            Err(_) => update_line(base, raw)
+        }
+    }
+}
+
+apply_json_event : Model, RocJson -> Model
+apply_json_event = |model, doc| {
+    action = json_str_or(doc, "action_id", "")
+    kind = json_str_or(doc, "kind", "")
+    values = json_value_or(doc, "values")
+    if action == "add_card" or kind == "add_card" {
+        front = json_str_or(values, "front", "")
+        back = json_str_or(values, "back", "")
+        add_card({ ..model, front_input: front, back_input: back }, front, back)
+    } else if action == "import_deck" or kind == "import_deck" {
+        raw = json_str_or(values, "deck", "")
+        import_deck({ ..model, import_input: raw }, raw)
+    } else if action == "restore_progress" or kind == "restore_progress" {
+        raw = json_str_or(values, "progress", "")
+        restore_progress({ ..model, progress_input: raw }, raw)
+    } else {
+        model
+    }
+}
+
+update_line : Model, Str -> Model
+update_line = |model, raw| {
     parsed = Line.parse_line(raw)
     cmd = parsed.command
     rest = tail_after_first_space(parsed.raw)
-    base = { ..model, steps: model.steps + 1 }
+    base = model
     if cmd == "add" {
         pair = split_front_back(rest)
         if pair.ok {
@@ -93,7 +134,7 @@ update = |model, _pid, raw| {
         grade(base, Bool.False)
     } else if cmd == "day" {
         requested = parse_u64_or(rest, model.day)
-        clamped = if requested > MAX_DAY { MAX_DAY } else { requested }
+        clamped = if requested > max_day { max_day } else { requested }
         next_day = if clamped < model.day { model.day } else { clamped }
         { ..base, day: next_day, last_msg: "DAY ${U64.to_str(next_day)}" }
     } else if cmd == "next" {
@@ -129,9 +170,9 @@ update = |model, _pid, raw| {
 
 add_card : Model, Str, Str -> Model
 add_card = |model, front, back| {
-    if List.len(model.cards) >= MAX_CARDS {
+    if List.len(model.cards) >= max_cards {
         { ..model, last_msg: "ERR deck_limit" }
-    } else if front == "" or back == "" or text_bytes(front) > MAX_TEXT_BYTES or text_bytes(back) > MAX_TEXT_BYTES {
+    } else if front == "" or back == "" or text_bytes(front) > max_text_bytes or text_bytes(back) > max_text_bytes {
         { ..model, last_msg: "ERR card_text" }
     } else {
         chosen = fresh_id(model.cards, model.next_id)
@@ -139,7 +180,7 @@ add_card = |model, front, back| {
         review = { card_id: chosen.id, box: 0, due_day: model.day, interval: 0 }
         cards = List.append(model.cards, card)
         reviews = List.append(model.reviews, review)
-        { ..model, cards: cards, reviews: reviews, selected: List.len(cards) - 1, revealed: Bool.False, next_id: chosen.next, last_msg: "ADDED ${chosen.id} due=${U64.to_str(model.day)}" }
+        { ..model, cards: cards, reviews: reviews, selected: List.len(cards) - 1, revealed: Bool.False, next_id: chosen.next, front_input: "", back_input: "", last_msg: "ADDED ${chosen.id} due=${U64.to_str(model.day)}" }
     }
 }
 
@@ -162,7 +203,7 @@ grade = |model, remembered| {
         } else {
             old = review_for(model.reviews, card.id)
             new_box = if remembered {
-                if old.box >= MAX_BOX { MAX_BOX } else { old.box + 1 }
+                if old.box >= max_box { max_box } else { old.box + 1 }
             } else {
                 0
             }
@@ -182,7 +223,7 @@ interval_for_box = |box| {
 }
 
 add_day_bounded : U64, U64 -> U64
-add_day_bounded = |day, interval| if day >= MAX_DAY - interval { MAX_DAY } else { day + interval }
+add_day_bounded = |day, interval| if day >= max_day - interval { max_day } else { day + interval }
 
 put_review : List(Review), Review -> List(Review)
 put_review = |reviews, changed| {
@@ -237,11 +278,10 @@ import_deck = |model, raw| match decode_deck(raw) {
     Ok(cards) => {
         kept_reviews = List.keep_if(model.reviews, |r| List.any(cards, |card| card.id == r.card_id))
         selected = if List.len(cards) == 0 { 0 } else { first_due_index(cards, kept_reviews, model.day, 0) }
-        { ..model, cards: cards, reviews: kept_reviews, selected: selected, revealed: Bool.False, last_msg: "IMPORTED cards=${U64.to_str(List.len(cards))}" }
+        { ..model, cards: cards, reviews: kept_reviews, selected: selected, revealed: Bool.False, import_input: "", last_msg: "IMPORTED cards=${U64.to_str(List.len(cards))}" }
     }
 }
 
-decode_deck : Str -> Result(List(Card), Str)
 decode_deck = |raw| match RocJson.decode(raw) {
     Err(_) => Err("invalid_json")
     Ok(doc) => {
@@ -252,7 +292,7 @@ decode_deck = |raw| match RocJson.decode(raw) {
                 Err(_) => Err("cards_missing")
                 Ok(value) => match RocJson.as_array(value) {
                     Err(_) => Err("cards_type")
-                    Ok(items) => if List.len(items) > MAX_CARDS {
+                    Ok(items) => if List.len(items) > max_cards {
                         Err("deck_limit")
                     } else {
                         parse_cards(items, 0, [])
@@ -263,7 +303,6 @@ decode_deck = |raw| match RocJson.decode(raw) {
     }
 }
 
-parse_cards : List(RocJson), U64, List(Card) -> Result(List(Card), Str)
 parse_cards = |items, idx, acc| {
     if idx >= List.len(items) {
         Ok(acc)
@@ -272,7 +311,7 @@ parse_cards = |items, idx, acc| {
         id = json_str_or(item, "id", "")
         front = json_str_or(item, "front", "")
         back = json_str_or(item, "back", "")
-        if id == "" or front == "" or back == "" or text_bytes(id) > 128 or text_bytes(front) > MAX_TEXT_BYTES or text_bytes(back) > MAX_TEXT_BYTES {
+        if id == "" or front == "" or back == "" or text_bytes(id) > 128.U64 or text_bytes(front) > max_text_bytes or text_bytes(back) > max_text_bytes {
             Err("card_fields")
         } else if List.any(acc, |card| card.id == id) {
             Err("duplicate_id")
@@ -285,24 +324,23 @@ parse_cards = |items, idx, acc| {
 restore_progress : Model, Str -> Model
 restore_progress = |model, raw| match decode_progress(raw) {
     Err(reason) => { ..model, last_msg: "ERR restore_${reason}" }
-    Ok(progress) => { ..model, day: progress.day, reviews: progress.reviews, selected: 0, revealed: Bool.False, last_msg: "RESTORED day=${U64.to_str(progress.day)} reviews=${U64.to_str(List.len(progress.reviews))}" }
+    Ok(progress) => { ..model, day: progress.day, reviews: progress.reviews, selected: 0, revealed: Bool.False, progress_input: "", last_msg: "RESTORED day=${U64.to_str(progress.day)} reviews=${U64.to_str(List.len(progress.reviews))}" }
 }
 
-decode_progress : Str -> Result(Progress, Str)
 decode_progress = |raw| match RocJson.decode(raw) {
     Err(_) => Err("invalid_json")
     Ok(doc) => {
-        day = json_u64_or(doc, "day", MAX_DAY + 1)
+        day = json_u64_or(doc, "day", max_day + 1.U64)
         if json_u64_or(doc, "v", 0) != 1 {
             Err("version")
-        } else if day > MAX_DAY {
+        } else if day > max_day {
             Err("day")
         } else {
             match RocJson.get(doc, "reviews") {
                 Err(_) => Err("reviews_missing")
                 Ok(value) => match RocJson.as_array(value) {
                     Err(_) => Err("reviews_type")
-                    Ok(items) => if List.len(items) > MAX_CARDS {
+                    Ok(items) => if List.len(items) > max_cards {
                         Err("review_limit")
                     } else {
                         match parse_reviews(items, 0, []) {
@@ -316,17 +354,16 @@ decode_progress = |raw| match RocJson.decode(raw) {
     }
 }
 
-parse_reviews : List(RocJson), U64, List(Review) -> Result(List(Review), Str)
 parse_reviews = |items, idx, acc| {
     if idx >= List.len(items) {
         Ok(acc)
     } else {
         item = List.get(items, idx) ?? RocJson.Null
         card_id = json_str_or(item, "card_id", "")
-        box = json_u64_or(item, "box", MAX_BOX + 1)
-        due = json_u64_or(item, "due_day", MAX_DAY + 1)
+        box = json_u64_or(item, "box", max_box + 1.U64)
+        due = json_u64_or(item, "due_day", max_day + 1.U64)
         interval = json_u64_or(item, "interval", 15)
-        if card_id == "" or text_bytes(card_id) > 128 or box > MAX_BOX or due > MAX_DAY or interval > 14 {
+        if card_id == "" or text_bytes(card_id) > 128.U64 or box > max_box or due > max_day or interval > 14.U64 {
             Err("review_fields")
         } else if List.any(acc, |r| r.card_id == card_id) {
             Err("duplicate_review")
@@ -360,10 +397,32 @@ progress_export = |day, reviews| encode_json_safe(RocJson.Object([
 ]))
 
 snapshot : Model -> Str
-snapshot = |model| progress_export(model.day, model.reviews)
+snapshot = |model| encode_json_safe(RocJson.Object([
+    { key: "v", value: RocJson.Number("1") },
+    { key: "deck", value: RocJson.String(deck_export(model.cards)) },
+    { key: "progress", value: RocJson.String(progress_export(model.day, model.reviews)) },
+]))
 
 restore : Str -> Model
-restore = |raw| restore_progress(init(0), raw)
+restore = |raw| match RocJson.decode(raw) {
+    Err(_) => init(0)
+    Ok(doc) => if json_u64_or(doc, "v", 0) != 1 {
+        init(0)
+    } else {
+        deck_raw = json_str_or(doc, "deck", "")
+        progress_raw = json_str_or(doc, "progress", "")
+        match decode_deck(deck_raw) {
+            Err(_) => init(0)
+            Ok(cards) => match decode_progress(progress_raw) {
+                Err(_) => init(0)
+                Ok(progress) => {
+                    selected = if due_count(cards, progress.reviews, progress.day) == 0 { 0 } else { first_due_index(cards, progress.reviews, progress.day, 0) }
+                    { ..init(0), cards: cards, reviews: progress.reviews, day: progress.day, selected: selected, last_msg: "RESTORED app snapshot" }
+                }
+            }
+        }
+    }
+}
 
 records : Model -> Str
 records = |model| {
@@ -384,7 +443,7 @@ records = |model| {
             { key: "due_day", value: RocJson.Number(U64.to_str(review_for(model.reviews, card.id).due_day)) },
         ]
     }
-    encode_json_safe(RocJson.Object(List.concat([
+    encode_json_safe(RocJson.Object(List.concat(
         [
             { key: "app_id", value: RocJson.String("study") },
             { key: "day", value: RocJson.Number(U64.to_str(model.day)) },
@@ -393,10 +452,13 @@ records = |model| {
             { key: "due_today", value: RocJson.Number(U64.to_str(due_count(model.cards, model.reviews, model.day))) },
             { key: "deck_export", value: RocJson.String(deck_export(model.cards)) },
             { key: "progress_export", value: RocJson.String(progress_export(model.day, model.reviews)) },
+            { key: "import_input", value: RocJson.String(model.import_input) },
+            { key: "progress_input", value: RocJson.String(model.progress_input) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ],
+        ],
         card_fields,
-    ])))
+    )))
 }
 
 view : Model -> Str
@@ -423,8 +485,27 @@ render_semantic = |model| {
         Ui.button("remember", "Remembered"),
         Ui.button("miss", "Missed"),
     ])
+    add_form = Ui.form("add_card", [
+        Ui.field("text", "Prompt", "front", model.front_input),
+        Ui.field("text", "Answer", "back", model.back_input),
+        Ui.button("add_card", "Add Card"),
+    ])
+    import_form = Ui.form("import_deck", [
+        Ui.field("text", "Portable deck JSON", "deck", model.import_input),
+        Ui.button("import_deck", "Import Deck"),
+    ])
+    progress_form = Ui.form("restore_progress", [
+        Ui.field("text", "Private progress JSON", "progress", model.progress_input),
+        Ui.button("restore_progress", "Restore Progress"),
+    ])
+    exchange_panel = Ui.section("Portable Exchange", [
+        Ui.note("Deck JSON: ${deck_export(model.cards)}"),
+        Ui.note("Private progress JSON: ${progress_export(model.day, model.reviews)}"),
+        import_form,
+        progress_form,
+    ])
     status = Ui.status_bar_text("Study Status", "Day ${U64.to_str(model.day)} · ${U64.to_str(due_count(model.cards, model.reviews, model.day))} due · ${model.last_msg}")
-    Ui.render_json(Ui.doc("Study Cards", Ui.document([Ui.page("Study Cards", [controls, card_panel, status])]), [
+    Ui.render_json(Ui.doc("Study Cards", Ui.document([Ui.page("Study Cards", [controls, add_form, card_panel, exchange_panel, status])]), [
         Ui.action("next", "next", "Select the next due card"),
         Ui.action("show", "show", "Reveal or hide the answer"),
         Ui.action("remember", "remember", "Remembered this card"),
@@ -443,10 +524,10 @@ stdio_view = |model| {
             "BOX: ${U64.to_str(review_for(model.reviews, card.id).box)} DUE: ${U64.to_str(review_for(model.reviews, card.id).due_day)}",
         ]
     }
-    Line.format_lines(List.concat([
+    Line.format_lines(List.concat(
         ["STUDY day=${U64.to_str(model.day)} cards=${U64.to_str(List.len(model.cards))} due=${U64.to_str(due_count(model.cards, model.reviews, model.day))}"],
         List.append(content, [model.last_msg]),
-    ]))
+    ))
 }
 
 status_line : Model -> Str
@@ -522,6 +603,12 @@ json_str_or = |doc, key, fallback| match RocJson.get(doc, key) {
     Err(_) => fallback
 }
 
+json_value_or : RocJson, Str -> RocJson
+json_value_or = |doc, key| match RocJson.get(doc, key) {
+    Ok(value) => value
+    Err(_) => RocJson.Null
+}
+
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |doc, key, fallback| match RocJson.get(doc, key) {
     Ok(value) => match RocJson.as_number(value) {
@@ -539,9 +626,9 @@ encode_json_safe = |value| match RocJson.encode(value) {
 
 # Model oracle: a varied sequence of day moves preserves monotonicity and the upper bound.
 expect {
-    days = [0, 1, 2, 13, 365000, 12, 365001, 14]
+    days = [0.U64, 1.U64, 2.U64, 13.U64, 365000.U64, 12.U64, 365001.U64, 14.U64]
     bounded = List.fold(days, init(0), |state, requested| update(state, 1, "day ${U64.to_str(requested)}"))
-    bounded.day == MAX_DAY
+    bounded.day == max_day
         and day_sequence_is_monotone(days, 0, 0)
 }
 
@@ -551,9 +638,17 @@ day_sequence_is_monotone = |days, idx, current| {
         Bool.True
     } else {
         requested = List.get(days, idx) ?? 0
-        next = if requested > MAX_DAY { MAX_DAY } else if requested < current { current } else { requested }
+        next = if requested > max_day { max_day } else if requested < current { current } else { requested }
         next >= current and day_sequence_is_monotone(days, idx + 1, next)
     }
+}
+
+# Browser form oracle: a submitted semantic form uses the same validated card creator as stdio.
+expect {
+    event = "{\"kind\":\"submit\",\"action_id\":\"add_card\",\"values\":{\"front\":\"猫\",\"back\":\"cat\"}}"
+    made = update(init(0), 1, event)
+    List.len(made.cards) == 1
+        and List.get(made.cards, 0) == Ok({ id: "card-1", front: "猫", back: "cat" })
 }
 
 # Scheduler model oracle: miss is due next day; a recall at box 0 advances to a one-day interval.
@@ -597,7 +692,7 @@ expect {
     start = update(init(0), 1, "add Unicode 猫 | cat")
     revealed = update(start, 1, "show")
     remembered = update(revealed, 1, "remember")
-    saved = snapshot(remembered)
+    saved = progress_export(remembered.day, remembered.reviews)
     exchanged = update(remembered, 1, "import {\"v\":1,\"cards\":[{\"id\":\"card-1\",\"front\":\"Nouveau\",\"back\":\"New answer\"}]}")
     restored = update(exchanged, 1, "restore ${saved}")
     card = selected_card(restored)
@@ -606,6 +701,18 @@ expect {
         and restored.day == remembered.day
         and state.box == 1
         and state.due_day == 1
+}
+
+# Host snapshot oracle: the local app snapshot round-trips both deck and progress while exports remain separate.
+expect {
+    start = update(init(0), 1, "add 猫 | cat")
+    marked = update(update(start, 1, "show"), 1, "remember")
+    round_trip = restore(snapshot(marked))
+    round_trip.cards == marked.cards
+        and round_trip.reviews == marked.reviews
+        and round_trip.day == marked.day
+        and !Str.contains(deck_export(marked.cards), "due_day")
+        and Str.contains(progress_export(marked.day, marked.reviews), "\"box\"")
 }
 
 # Invalid progress restore oracle: malformed snapshots leave day and grades intact.

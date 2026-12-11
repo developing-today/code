@@ -2,7 +2,7 @@
 // End-to-end parity verifier for the compiled Study Cards browser and terminal hosts.
 
 if (process.argv.length !== 2) {
-  console.error("usage: node verify.mjs");
+  console.error("usage: node verify.test.mjs");
   process.exit(2);
 }
 
@@ -34,9 +34,16 @@ const wasm = readFileSync(wasmPath);
 const browser = await WebWasmApp.instantiate(wasm, 0n);
 check(browser.abiVersion() === 1, "compiled browser module reports ABI version 1");
 check(parseView(browser.view()).kind === "semantic", "browser host renders Semantic JSON");
+check(browser.view().includes("add_card"), "browser view provides the card creation form");
+check(browser.view().includes("import_deck"), "browser view provides the deck import form");
+check(browser.view().includes("restore_progress"), "browser view provides the private progress restore form");
+browser.update(1, JSON.stringify({
+  kind: "submit",
+  action_id: "add_card",
+  values: { front: "こんにちは", back: "hello" },
+}));
 
 const studySequence = (app) => {
-  app.update(1, "add こんにちは | hello");
   app.update(1, "show");
   app.update(1, "miss");
   app.update(1, "day 1");
@@ -50,14 +57,29 @@ check(
   browserState.day === 1 && browserState.front === "こんにちは" && browserState.box === 1 && browserState.due_day === 2,
   `browser miss/recall flow records the same day and due date: ${JSON.stringify(browserState)}`,
 );
+const appSnapshot = browser.snapshot();
+const restoredApp = await WebWasmApp.instantiate(wasm, 0n);
+restoredApp.restore(appSnapshot);
+check(
+  JSON.stringify(restoredApp.records()) === JSON.stringify(browserState),
+  "browser host snapshot restores deck and progress together",
+);
 const deck = JSON.parse(browserState.deck_export);
 const progress = JSON.parse(browserState.progress_export);
 check(deck.cards.length === 1 && deck.cards[0].front === "こんにちは" && !("reviews" in deck), "portable deck contains card text without grades or due dates");
 check(progress.day === 1 && progress.reviews[0].box === 1 && progress.reviews[0].due_day === 2, "private progress contains the separate schedule state");
 
 const restoredBrowser = await WebWasmApp.instantiate(wasm, 0n);
-restoredBrowser.update(1, `import ${JSON.stringify(deck)}`);
-restoredBrowser.update(1, `restore ${JSON.stringify(progress)}`);
+restoredBrowser.update(1, JSON.stringify({
+  kind: "submit",
+  action_id: "import_deck",
+  values: { deck: JSON.stringify(deck) },
+}));
+restoredBrowser.update(1, JSON.stringify({
+  kind: "submit",
+  action_id: "restore_progress",
+  values: { progress: JSON.stringify(progress) },
+}));
 const restoredState = restoredBrowser.records();
 check(
   restoredState.front === "こんにちは" && restoredState.day === 1 && restoredState.box === 1 && restoredState.due_day === 2,
