@@ -266,6 +266,7 @@ ID_WORLD_NAME="$world" \
 
 output_dir="$repo_root/fleet-output/godot-sketch-host-smoke"
 mkdir -p "$output_dir"
+chmod 755 "$repo_root/fleet-output" "$output_dir"
 stop_host() {
   if [[ -n "$host_pid" ]] && kill -0 "$host_pid" 2>/dev/null; then
     kill "$host_pid" 2>/dev/null || true
@@ -297,6 +298,8 @@ report.update({
     "capability": "spectator; expires in 1h; 10 uses; not recorded",
     "cleanup": "host process and temporary data removed before receipt write",
 })
-Path(sys.argv[2]).write_text(json.dumps(report, indent=2) + "\n")
+receipt_path = Path(sys.argv[2])
+receipt_path.write_text(json.dumps(report, indent=2) + "\n")
+receipt_path.chmod(0o644)
 print(json.dumps(report))
 PY
