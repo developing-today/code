@@ -8,6 +8,10 @@ description = "Two-team word deduction with hidden spymaster keys, deterministic
 kind = "roc-world"
 source = "program/"
 
+[interfaces.web]
+mode = "adapter"
+route = "/codenames"
+
 [platforms]
 supported = ["roc-world", "roc-stdio"]
 default_surface = "semantic"
