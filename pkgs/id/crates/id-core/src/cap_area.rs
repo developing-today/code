@@ -14,10 +14,10 @@
 //! algebra is the one IdCapChain v2 attenuation needs: a delegated
 //! capability's area must be contained in its parent's, and the area a
 //! chain actually grants is the intersection of every link's area — an
-//! empty intersection grants nothing. Wiring areas into
-//! `graph::delegation` scopes and the `id-willow/v1` profile is later
-//! work on #21527; the oracle for the semantics here is the Meadowcap
-//! area model (namespace × path × time, component-wise).
+//! empty intersection grants nothing. This module provides the canonical
+//! `id-willow/v1` Area value; wiring it into `graph::delegation` scopes
+//! remains later work on #21527. The oracle for the semantics here is the
+//! Meadowcap area model (namespace × path × time, component-wise).
 //!
 //! Time bounds are seconds since the Unix epoch. A range is
 //! start-inclusive and end-exclusive; either bound may be open.
