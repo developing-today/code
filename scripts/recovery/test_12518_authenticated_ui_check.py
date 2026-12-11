@@ -17,9 +17,12 @@ DOC = Path("doc/2026-12-11_12518_authenticated-ui-check.md")
 class AuthenticatedUiCheckTests(unittest.TestCase):
     def test_receipt_records_the_exact_missing_browser_capability(self):
         text = " ".join(DOC.read_text().split())
-        self.assertIn("CUA inventory at 2026-12-11T04:35:22Z returned `apps: []` and `browsers: []`", text)
+        self.assertIn(
+            "At 2026-12-11T04:35:22Z, `cua.getState` returned `apps: []` and `browsers: []`",
+            text,
+        )
         self.assertIn("No connected Chrome or built-in browser tools were available", text)
-        self.assertIn("No already-authenticated pm.security.cab session was accessible", text)
+        self.assertIn("No already-authenticated `pm.security.cab` session was accessible", text)
 
     def test_receipt_does_not_claim_ui_or_prompt_reply_acceptance(self):
         text = " ".join(DOC.read_text().lower().split())
