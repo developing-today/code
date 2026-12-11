@@ -456,7 +456,6 @@ records = |model| {
             { key: "progress_input", value: RocJson.String(model.progress_input) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ],
-        ],
         card_fields,
     )))
 }
