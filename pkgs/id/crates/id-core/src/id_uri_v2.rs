@@ -33,6 +33,12 @@ pub enum IdUriV2Error {
     /// Capability tokens (`?cap=`, `?token=`, `?secret=`) must never ride in URIs.
     #[error("capability or secret query parameter forbidden in id:// v2 URI: {0}")]
     CapabilityInUri(String),
+    /// Query keys must use their exact canonical spelling and valid escapes.
+    #[error("invalid or non-canonical query key in id:// v2 URI: {0}")]
+    InvalidQueryKey(String),
+    /// The key is well-formed but is not part of the v2 query vocabulary.
+    #[error("undeclared query parameter in id:// v2 URI: {0}")]
+    UndeclaredQueryParameter(String),
     /// Byte-range segment is malformed or contains non-canonical leading zeros.
     #[error("non-canonical or invalid byte range segment: {0}")]
     NoncanonicalByteRange(String),
@@ -63,6 +69,54 @@ pub struct IdUriV2 {
 }
 
 const FORBIDDEN_QUERY_KEYS: &[&str] = &["cap", "capability", "token", "secret", "admin_token"];
+const DECLARED_QUERY_KEYS: &[&str] = &["via"];
+
+fn decode_query_key(raw: &str) -> Result<String, IdUriV2Error> {
+    fn hex_value(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+
+    let bytes = raw.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let (Some(high), Some(low)) = (
+                bytes.get(index + 1).copied().and_then(hex_value),
+                bytes.get(index + 2).copied().and_then(hex_value),
+            ) else {
+                return Err(IdUriV2Error::InvalidQueryKey(raw.to_owned()));
+            };
+            decoded.push((high << 4) | low);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+
+    String::from_utf8(decoded).map_err(|_| IdUriV2Error::InvalidQueryKey(raw.to_owned()))
+}
+
+fn validate_query_key(raw: &str) -> Result<(), IdUriV2Error> {
+    let decoded = decode_query_key(raw)?;
+    let lowercase = decoded.to_ascii_lowercase();
+    if FORBIDDEN_QUERY_KEYS.contains(&lowercase.as_str()) {
+        return Err(IdUriV2Error::CapabilityInUri(raw.to_owned()));
+    }
+    if raw != decoded || decoded != decoded.to_ascii_lowercase() {
+        return Err(IdUriV2Error::InvalidQueryKey(raw.to_owned()));
+    }
+    if !DECLARED_QUERY_KEYS.contains(&decoded.as_str()) {
+        return Err(IdUriV2Error::UndeclaredQueryParameter(raw.to_owned()));
+    }
+    Ok(())
+}
 
 fn parse_canonical_u64(raw: &str) -> Option<u64> {
     if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
@@ -80,7 +134,8 @@ impl IdUriV2 {
     /// # Errors
     ///
     /// Returns an [`IdUriV2Error`] if the URI violates scheme, authority,
-    /// capability-free query, dot-segment, or canonical byte-range rules.
+    /// the closed capability-free query grammar, dot-segment, or canonical
+    /// byte-range rules.
     pub fn parse(input: &str) -> Result<Self, IdUriV2Error> {
         if input.is_empty() || !input.bytes().all(|b| (0x21..=0x7E).contains(&b)) {
             return Err(IdUriV2Error::InvalidCharacter);
@@ -105,10 +160,7 @@ impl IdUriV2 {
                     continue;
                 }
                 let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                let lower = k.to_ascii_lowercase();
-                if FORBIDDEN_QUERY_KEYS.contains(&lower.as_str()) {
-                    return Err(IdUriV2Error::CapabilityInUri(k.to_owned()));
-                }
+                validate_query_key(k)?;
                 query.push((k.to_owned(), v.to_owned()));
             }
         }
@@ -210,27 +262,56 @@ mod tests {
     #[test]
     fn accepts_canonical_v2_uri_and_byte_range() {
         let uri = IdUriV2::parse(
-            "id://node.example/objects/abc123/bytes/0-9?via=broker:node.example",
+            "id://node.example/objects/abc123/bytes/0-9?via=broker:node.example&via=pkarr:key",
         )
         .unwrap();
         assert_eq!(uri.authority, "node.example");
         assert_eq!(uri.segments, vec!["objects", "abc123"]);
         assert_eq!(uri.byte_range, Some(ByteRange { start: 0, end: 9 }));
         assert_eq!(
+            uri.query,
+            vec![
+                ("via".to_owned(), "broker:node.example".to_owned()),
+                ("via".to_owned(), "pkarr:key".to_owned()),
+            ]
+        );
+        assert_eq!(
             uri.to_string(),
-            "id://node.example/objects/abc123/bytes/0-9?via=broker:node.example"
+            "id://node.example/objects/abc123/bytes/0-9?via=broker:node.example&via=pkarr:key"
         );
     }
 
     #[test]
     fn rejects_encoded_and_mixed_case_capability_query_keys() {
-        for key in ["%63ap", "to%6ben", "CAP", "AdMiN_ToKeN"] {
+        for key in FORBIDDEN_QUERY_KEYS {
+            let literal = format!("id://node.example/objects/abc?{key}=secret");
+            assert!(matches!(
+                IdUriV2::parse(&literal),
+                Err(IdUriV2Error::CapabilityInUri(_))
+            ));
+
+            // Oracle: every forbidden key remains forbidden when any one
+            // ASCII byte is percent-encoded; classification is performed on
+            // the decoded key, not only its raw spelling.
+            for index in 0..key.len() {
+                let encoded = format!(
+                    "{}%{:02X}{}",
+                    &key[..index],
+                    key.as_bytes()[index],
+                    &key[index + 1..]
+                );
+                let uri = format!("id://node.example/objects/abc?{encoded}=secret");
+                assert!(
+                    matches!(IdUriV2::parse(&uri), Err(IdUriV2Error::CapabilityInUri(_))),
+                    "accepted capability key {encoded:?}"
+                );
+            }
+        }
+
+        for key in ["%63ap", "to%6ben", "CAP", "ToKeN", "AdMiN_ToKeN"] {
             let uri = format!("id://node.example/objects/abc?{key}=secret");
             assert!(
-                matches!(
-                    IdUriV2::parse(&uri),
-                    Err(IdUriV2Error::CapabilityInUri(_))
-                ),
+                matches!(IdUriV2::parse(&uri), Err(IdUriV2Error::CapabilityInUri(_))),
                 "accepted capability key {key:?}"
             );
         }
@@ -238,13 +319,25 @@ mod tests {
 
     #[test]
     fn rejects_undeclared_and_malformed_query_keys() {
-        for uri in [
-            "id://node.example/objects/abc?view=raw",
-            "id://node.example/objects/abc?x=secret",
-            "id://node.example/objects/abc?via%3d=broker:node.example",
-            "id://node.example/objects/abc?via%=broker:node.example",
+        for (uri, expected) in [
+            (
+                "id://node.example/objects/abc?view=raw",
+                IdUriV2Error::UndeclaredQueryParameter("view".to_owned()),
+            ),
+            (
+                "id://node.example/objects/abc?x=secret",
+                IdUriV2Error::UndeclaredQueryParameter("x".to_owned()),
+            ),
+            (
+                "id://node.example/objects/abc?via%3d=broker:node.example",
+                IdUriV2Error::InvalidQueryKey("via%3d".to_owned()),
+            ),
+            (
+                "id://node.example/objects/abc?via%=broker:node.example",
+                IdUriV2Error::InvalidQueryKey("via%".to_owned()),
+            ),
         ] {
-            assert!(IdUriV2::parse(uri).is_err(), "accepted invalid query {uri:?}");
+            assert_eq!(IdUriV2::parse(uri).unwrap_err(), expected, "{uri:?}");
         }
     }
 
