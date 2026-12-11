@@ -2136,7 +2136,6 @@ fn tiers_all_from_lists(entries: &[(GhApp, Vec<String>)]) -> Vec<TokenSource> {
 // the `git_credential` submodule (split for the production-line guard,
 // #16255 slice 14). Re-exported so existing paths are unchanged.
 // ---------------------------------------------------------------------------
-
 mod closures;
 pub(super) use closures::closure_binding;
 mod raw;

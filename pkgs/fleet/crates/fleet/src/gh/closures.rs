@@ -15,7 +15,6 @@ pub(super) fn closure_binding(
     gh_closure::Binding::from_resolved_session_id(resolved_session_id)
 }
 
-
 /// `fleet gh closures [<item>]`: print closure records, one JSON
 /// object per line, optionally only those for one item number.
 pub(super) fn run_closures(tail: &[String]) -> i32 {
