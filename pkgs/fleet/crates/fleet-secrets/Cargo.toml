@@ -18,6 +18,7 @@ sha2 = { workspace = true }
 libc = "0.2"
 # Official Bitwarden Secrets Manager Rust SDK. 1.0.0 supports Rust 1.75,
 # preserving the workspace's declared MSRV; keep it opt-in at build time.
+# Cargo.lock keeps its serde_with range on 3.14 (MSRV 1.74); 3.25 needs 1.88.
 bitwarden = { version = "=1.0.0", default-features = false, features = ["secrets"], optional = true }
 # The SDK's API is async; this source owns a small bounded runtime because
 # SecretSource is synchronous. Enable only the runtime pieces it uses.
