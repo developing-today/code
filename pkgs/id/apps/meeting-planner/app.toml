@@ -9,14 +9,14 @@ kind = "local-service"
 source = "planner.py"
 
 [interfaces.cli]
-commands = ["plan", "calendar", "serve"]
+commands = ["plan", "calendar", "draft", "serve"]
 
 [interfaces.web]
 mode = "direct"
 route = "/meeting-planner"
 
 [resources]
-files = ["meeting.py"]
+files = ["meeting.py", "selection.py"]
 
 # The world-pane mux treats omitted platforms as legacy roc-world support.
 # This local service exposes its two real interfaces above.
