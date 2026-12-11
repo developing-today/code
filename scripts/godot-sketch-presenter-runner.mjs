@@ -14,6 +14,7 @@ const { createServer, request } = await import("node:http");
 const { readFile, writeFile, mkdir } = await import("node:fs/promises");
 const { resolve, extname, sep } = await import("node:path");
 const { websocketMetadata } = await import("./godot-websocket-metadata.mjs");
+const { webDiagnostic } = await import("./godot-web-diagnostics.mjs");
 const tmp = process.env.ID_GODOT_SMOKE_TMP;
 const exportRoot = process.env.ID_GODOT_EXPORT_DIR ?? `${tmp}/export`;
 const capability = process.env.ID_WORLD_CAPABILITY;
@@ -172,13 +173,26 @@ try {
   stage = "browser launch";
   browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-  const protocol = { join_sent: false, missing_hash: false, refused: false, snapshot: false };
+  const protocol = { join_sent: false, join_hash_present: false, missing_hash: false,
+    refused: false, snapshot: false, view: false };
+  const webDiagnostics = { preflight_status: null, page_errors: 0, request_failures: 0 };
+  page.on("pageerror", () => { webDiagnostics.page_errors += 1; });
+  page.on("requestfailed", () => { webDiagnostics.request_failures += 1; });
+  page.on("response", response => {
+    try {
+      if (new URL(response.url()).pathname === "/api/world/current-release") {
+        webDiagnostics.preflight_status = response.status();
+      }
+    } catch {}
+  });
   page.on("websocket", socket => {
     socket.on("framesent", event => {
       try {
         const frame = JSON.parse(String(event.payload));
         if (frame.type === "join") {
           protocol.join_sent = true;
+          protocol.join_hash_present = typeof frame.expected_module_hash === "string" &&
+            /^[0-9a-f]{64}$/.test(frame.expected_module_hash);
           protocol.missing_hash = !("expected_module_hash" in frame);
         }
       } catch {}
@@ -188,6 +202,7 @@ try {
         const frame = JSON.parse(String(event.payload));
         if (frame.type === "error") protocol.refused = true;
         if (frame.type === "snapshot") protocol.snapshot = true;
+        if (frame.type === "view") protocol.view = true;
       } catch {}
     });
   });
@@ -199,12 +214,15 @@ try {
   // Scene _ready consumes/deletes the runtime configuration. A browser startup
   // or script-import failure must not count as the expected negative result.
   await page.waitForFunction(() => window.__ID_GODOT_SMOKE === undefined, undefined, { timeout: 35_000 });
+  const smokeConfigConsumed = true;
   stage = "Web drawn result";
   let result;
   try {
     await page.waitForFunction(() => window.__ID_GODOT_RESULT !== undefined, undefined, { timeout: 35_000 });
     result = await page.evaluate(() => window.__ID_GODOT_RESULT);
   } catch {
+    console.log("ID_GODOT_WEB_DIAGNOSTIC " + JSON.stringify(
+      webDiagnostic(protocol, webDiagnostics, smokeConfigConsumed, false)));
     if (!expectedFailure) throw new Error("Web scene did not return a drawn result");
   }
   if (expectedFailure) {
@@ -225,7 +243,19 @@ try {
   console.error(`godot-sketch-presenter-smoke: ${stage} oracle failed; raw runtime diagnostics withheld`);
   process.exitCode = 1;
 } finally {
-  if (browser) await browser.close();
   for (const socket of sockets) socket.destroy();
+  server.closeAllConnections?.();
   server.close();
+  if (browser) {
+    let cleanupTimer;
+    const closeResult = await Promise.race([
+      browser.close().then(() => true),
+      new Promise(resolve => { cleanupTimer = setTimeout(() => resolve(false), 15_000); }),
+    ]);
+    clearTimeout(cleanupTimer);
+    if (!closeResult) {
+      console.error("godot-sketch-presenter-smoke: browser cleanup timed out");
+      process.exit(1);
+    }
+  }
 }
