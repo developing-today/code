@@ -51,5 +51,40 @@ missing API or compilation. Typed assertions follow implementation.
 - [Track D §4.3](../2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#43-example-3-combined-file--http-composition-non-escalation--exfiltration-honesty)
 - [Live issue](https://github.com/developing-today/code/issues/21498)
 - `pkgs/id/crates/id-caps/src/preflight.rs`
-- Atlas public-surface query `"fs.scoped" "http.fetch"`: no disclosed hits
+- Atlas public-surface query `"fs.scoped" "http.fetch"`, query_id
+  `01a265b2-6924-73cf-9ed2-202197a21594`: no disclosed hits
   (193 candidates withheld); repo design is primary evidence.
+
+---
+
+## 2026-12-11T15-40-00Z Update: executed failing-first evidence
+
+At `e3839ae52ec8c68c5a9d54c2a0026fc57fc689f8`, remote Linux Fleet
+[run 48814572000](https://github.com/dezren39/fleet/actions/runs/48814572000)
+compiled and executed the smoke test:
+
+```text
+test preflight::tests::test_compound_fs_http_disclosure_smoke ... FAILED
+assertion failed: format!("{report:?}").contains("ScopedFsPlusHttp")
+test result: FAILED. 0 passed; 1 failed; 667 filtered out
+```
+
+Command: `cd pkgs/id && cargo test -p id-caps --lib preflight::tests::test_compound_fs_http_disclosure_smoke`.
+Initial run 48813134128 used an abbreviated ref, failed during checkout, and
+is not counted as test evidence; the successful checkout used the full SHA.
+
+## 2026-12-11T15-46-00Z Update: executed green verification
+
+At `84c227bfe325e6387071d6bcd16e543bde1611d6`, remote Linux Fleet
+[run 48815053571](https://github.com/dezren39/fleet/actions/runs/48815053571)
+completed **Execute target command: success** for
+`cd pkgs/id && cargo test -p id-caps --lib preflight::tests`.
+The run was still saving post-job caches when that result was read; terminal
+workflow status and detailed log counts were not yet available. No local build
+or broad suite was run. Formatting and `git diff --check` passed.
+
+The parent reviewed the complete PR diff and requested no code changes. Main
+was merged without touching either changed code/book file; tested code is
+unchanged by that merge. This remains only a typed preflight reporting seam,
+not complete IDEA-0582 or the whole #21498 feature.
+
