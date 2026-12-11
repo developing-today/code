@@ -4,7 +4,7 @@
 
 Accept optional `[assets]` / `[[assets.slots]]` on the actual app-manifest parser path. Existing manifests remain valid. This is declaration validation only, not media admission, asset resolution, network visibility enforcement, opaque handles or Roc integration.
 
-Source: [Track F research, lines 325–392](../../../../doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md#1-app-declared-asset-slots-apptoml--pure-roc-manifest).
+Source: [Track F research, lines 325–392](../2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md#1-app-declared-asset-slots-apptoml--pure-roc-manifest).
 
 ## Decisions
 
