@@ -5,9 +5,10 @@ Run on Linux, once per fresh process:
 ```sh
 cd pkgs/id
 cargo build -p id-worlds --example compaction_rss
+binary="${CARGO_TARGET_DIR:-target}/debug/examples/compaction_rss"
 for old in 2000 100000; do
   for replacement in 64 100000; do
-    target/debug/examples/compaction_rss "$old" "$replacement"
+    "$binary" "$old" "$replacement"
   done
 done
 ```
@@ -65,3 +66,22 @@ slice should run the same probe before/after bounded streaming serialization,
 plus the existing compaction failure/atomicity tests. Full issue completion
 still needs shared post-fdatasync group commit, crash trials, and end-to-end
 2k/100k/1M checkpoint memory and replay-hash evidence.
+
+## Execution record (2026-12-11)
+
+- Source `21236969dc7a`: Fleet run
+  <https://github.com/dezren39/fleet/actions/runs/48815288054>, GitHub Actions
+  `ubuntu-24.04`, runner `GitHub Actions 1000033261`, Rust 1.99.1.
+  The example compiled successfully (`dev` profile, 2m43s). Execution then
+  failed because the submitted command assumed `target/debug` despite Fleet's
+  shared `CARGO_TARGET_DIR`. **No RSS number was produced.** This is not a
+  product red failure or a numerical baseline. The command above honors the
+  target-directory override.
+- Corrected follow-up handle `fp_c7d586328eb4f736c3c5370b3bdde62f` is queued
+  at the time of this record. It captures source SHA, kernel, CPU and compiler
+  in `target/fleet-output/compaction-rss-host.txt`, and four observations in
+  `target/fleet-output/compaction-rss-baseline.jsonl` (repository-root paths).
+  Retrieve its run with `fleet queue session status HANDLE --json` and report
+  actual terminal status and numbers before calling this a measured baseline.
+- Independent static review agreed with the harness and metric boundaries;
+  local `rustfmt` and `git diff --check` passed. No local build/tests ran.
