@@ -29,6 +29,8 @@ Decided (IDEA-0285, #22342): keep by default; hiding concurrent content requires
 
 Counts do not converge across partitions. Drop them, or keep them as local enforcement by the hosting node. Decide, and document the choice.
 
+Decided (IDEA-0291, #22349): dropped from the protocol; kept only as local enforcement by the hosting node. A capability grant carries no use-count bound and no use counter, so replicas converge on the grant itself; a host that wants a limit keeps its own local policy and counter, which never travel with the grant, and two hosts may admit differently for the same grant without either corrupting protocol state. Implemented in the store layer as `use_count_bounds` in `pkgs/id/crates/id-store` (lane 1737-D slice): the protocol grant record, the host-local policy and enforcer, and the single per-use admission decision.
+
 ## 6. Live editing
 
 The ProseMirror collab server stays the live authority. A document event comes from a snapshot. The trigger is open: on idle close, on a timer, or on explicit save. Decide before task 06's document work.
