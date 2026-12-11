@@ -40,6 +40,10 @@ struct TestHost {
 
 impl TestHost {
     async fn start() -> Self {
+        Self::start_with_signed_release(true).await
+    }
+
+    async fn start_with_signed_release(signed: bool) -> Self {
         let publisher_key = SigningKey::from_bytes(&[7; 32]);
         let bundle = export_with_capability_release(
             include_bytes!("../../../../../examples/roc-counter/counter.wasm").to_vec(),
@@ -64,10 +68,12 @@ impl TestHost {
         let service = WorldService::new(world, Some(ADMIN_TOKEN.to_owned()))
             .with_blob_store(MemStore::new().into())
             .with_module_trust_keys(vec![publisher_key.verifying_key().to_bytes()]);
-        service
-            .install_bundle(Some(ADMIN_TOKEN), &bundle.to_bytes(), 1)
-            .await
-            .unwrap();
+        if signed {
+            service
+                .install_bundle(Some(ADMIN_TOKEN), &bundle.to_bytes(), 1)
+                .await
+                .unwrap();
+        }
 
         let endpoint = Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
@@ -90,16 +96,18 @@ impl TestHost {
             journal,
             module: None,
         };
-        let metadata_reader = host.issue_raw("release-reader", 300, None).await;
-        let (metadata_endpoint, mut metadata_client) = host.connect().await;
-        host.module = Some(
-            join::verified_module(&mut metadata_client, &metadata_reader)
-                .await
-                .unwrap()
-                .unwrap(),
-        );
-        metadata_client.close();
-        metadata_endpoint.close().await;
+        if signed {
+            let metadata_reader = host.issue_raw("release-reader", 300, None).await;
+            let (metadata_endpoint, mut metadata_client) = host.connect().await;
+            host.module = Some(
+                join::verified_module(&mut metadata_client, &metadata_reader)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+            metadata_client.close();
+            metadata_endpoint.close().await;
+        }
         host
     }
 
@@ -303,6 +311,71 @@ async fn signed_app_refuses_wrong_world_expired_and_consumed_invitations() {
     assert_eq!(host.cursor(&audit).await, before_consumed);
 
     host.stop().await;
+}
+
+/// Oracle: the public share adapter reaches signed-release minting and the
+/// existing private/create-only QR writer, while a host without a signed
+/// release returns an error without producing a QR or raw-capability fallback.
+#[tokio::test]
+async fn top_level_share_requires_signed_release_and_keeps_private_qr() {
+    let directory = TempDir::new().unwrap();
+    for signed in [false, true] {
+        let host = TestHost::start_with_signed_release(signed).await;
+        let path = directory.path().join(format!("share-{signed}.svg"));
+        let make_args = || {
+            crate::cli::ShareTicketArgs {
+                node: host.endpoint.id().to_string(),
+                admin_token: ADMIN_TOKEN.to_owned(),
+                name: "share-friend".to_owned(),
+                world: "arena".to_owned(),
+                role: None,
+                expires_in: None,
+                uses: None,
+                addrs: vec![host.addr],
+                no_relay: true,
+                qr_svg: Some(path.clone()),
+            }
+            .into_world_invite()
+        };
+        let result = tokio::time::timeout(
+            Duration::from_secs(20),
+            cmd_world(WorldCommand::Invite(make_args())),
+        )
+        .await
+        .expect("share issuance did not return promptly");
+        if signed {
+            result.expect("a trusted signed release must support share issuance");
+            let svg = std::fs::read_to_string(&path).unwrap();
+            assert!(svg.contains("<svg"));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
+            let second = tokio::time::timeout(
+                Duration::from_secs(20),
+                cmd_world(WorldCommand::Invite(make_args())),
+            )
+            .await
+            .expect("repeat share issuance did not return promptly");
+            assert!(second.is_err(), "share must not overwrite an existing QR");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), svg);
+        } else {
+            let error = result.expect_err("share cannot fall back to a raw capability");
+            assert!(
+                error
+                    .to_string()
+                    .contains("requires an active signed release"),
+                "{error}"
+            );
+            assert!(!error.to_string().contains(ADMIN_TOKEN));
+            assert!(!path.exists());
+        }
+        host.stop().await;
+    }
 }
 
 #[tokio::test]
