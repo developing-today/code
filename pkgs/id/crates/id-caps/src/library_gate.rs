@@ -528,6 +528,28 @@ mod tests {
         );
     }
 
+    proptest::proptest! {
+        // Oracle: certification policy §2 plus the existing subset checks.
+        // Unknown analysis never passes; certified covered sets still pass.
+        #[test]
+        fn uncertified_used_sets_always_fail_closed(mask in 0_u8..8) {
+            let names = ["records.read", "time.now", "chat.say"];
+            let used: Vec<&str> = names.iter().enumerate()
+                .filter(|(bit, _)| mask & (1 << bit) != 0)
+                .map(|(_, name)| *name)
+                .collect();
+            let rec = record(used.iter().map(|name| req(name, None)).collect());
+            let mut gate = inputs(&used, &used, &used);
+            let certified = check_import(&rec, &PROVIDER_REGISTRY, &gate);
+            proptest::prop_assert_eq!(certified.outcome, GateOutcome::Accepted);
+            gate.discovered_used_certified = false;
+            let verdict = check_import(&rec, &PROVIDER_REGISTRY, &gate);
+            proptest::prop_assert_eq!(
+                failure(&verdict, GateSubreason::UncertifiedUsedSet).excess.len(), 0
+            );
+        }
+    }
+
     #[test]
     fn covered_requirements_are_accepted() {
         let rec = record(vec![req("records.read", None), req("time.now", Some(1))]);

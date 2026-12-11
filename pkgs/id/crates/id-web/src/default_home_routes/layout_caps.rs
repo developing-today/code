@@ -1444,6 +1444,8 @@ async fn api_caps_classify(Json(req): Json<CapsClassifyReq>) -> Response {
     )
 }
 
+// Descriptive input for a diagnostic gate, not authenticated certification or
+// runtime authority. Production analyzer/provenance wiring remains deferred.
 #[derive(Debug, Deserialize)]
 struct LibraryGateReq {
     #[serde(default)]
