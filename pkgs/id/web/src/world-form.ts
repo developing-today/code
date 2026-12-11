@@ -42,7 +42,7 @@ export type FormResultFrame = {
   form_id: string;
   presentation_token: string;
   action: string;
-  values: Record<string, string | number | boolean>;
+  values: Record<string, string | number | boolean | null>;
 };
 
 /** This presenter's own input affordances (`DeviceManifest.input`). */
@@ -201,7 +201,7 @@ export function validateFormForPresenter(form: FormSurface, manifest: FormInputM
 export function formResultFrame(
   form: FormSurface,
   actionId: string,
-  values: Record<string, string | number | boolean>,
+  values: Record<string, string | number | boolean | null>,
 ): FormResultFrame | null {
   const token = form.presentation_token;
   if (!token || !safeFormToken(token)) return null;
@@ -381,13 +381,19 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
     },
   };
 
-  function collect(form: FormSurface): Record<string, string | number | boolean> {
-    const values: Record<string, string | number | boolean> = {};
+  function collect(form: FormSurface): Record<string, string | number | boolean | null> {
+    const values: Record<string, string | number | boolean | null> = {};
     for (const field of form.fields) {
       const input = root.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-world-form-field="${field.id}"]`);
-      if (!input) continue;
+      if (!input) {
+        if (!field.required) values[field.id] = null;
+        continue;
+      }
       const raw = input.value;
-      if (raw === "") continue;
+      if (raw === "") {
+        if (!field.required) values[field.id] = null;
+        continue;
+      }
       if (field.kind === "number") {
         const parsed = Number(raw);
         if (Number.isFinite(parsed)) values[field.id] = parsed;

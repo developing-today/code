@@ -366,11 +366,15 @@ First wave of the CF-5 programme's M5 surfaces. Per-surface record:
   `captureAuthoritativeEventsPage` is an explicit fetch-and-land adapter for
   the aggregator's `/api/events.json` page: it validates the page-level source
   snapshot timestamp, preserves the full JSON page verbatim, and sends it
-  through the async atomic writer. It has no runtime caller or production
-  schedule; endpoint credentials and deployment wiring remain outside this
-  code-only slice. It adds one insert per explicit invocation and no writes to
-  the existing collector/read path (#14865); production binding and live
-  cutover remain gated by #14969.
+  through the async atomic writer. Receipt time is sampled only after the
+  source page has been read and validated; snapshot IDs combine that timestamp
+  with a UUID so same-millisecond captures do not collide. It has no runtime
+  caller or production schedule; `PM_AGGREGATOR_EVENTS_URL` names the source and an optional
+  `PM_AGGREGATOR_EVENTS_TOKEN` secret binding is used only in the request
+  header, never stored or returned. Endpoint credentials and deployment wiring
+  remain outside this code-only slice. It adds one insert per explicit
+  invocation and no writes to the existing collector/read path (#14865);
+  production binding and live cutover remain gated by #14969.
 - **Stayed (later waves):** board and roadmap already serve as the
   §6 routes above; quota/events writers, full events query parity, today, digest, reports,
   /aa, and /chat remain on their current stacks. Their data is not
