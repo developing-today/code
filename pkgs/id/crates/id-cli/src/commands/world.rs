@@ -2713,7 +2713,7 @@ mod tests {
             .accept(
                 id_worlds::world_net::WORLD_ALPN,
                 id_worlds::world_net::WorldProtocol::new(
-                    id_worlds::world_hub::WorldHub::single_named("arena", service),
+                    id_worlds::world_hub::WorldHub::single_named("arena", service.clone()),
                 ),
             )
             .spawn();
