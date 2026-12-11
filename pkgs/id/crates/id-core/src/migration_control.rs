@@ -198,12 +198,23 @@ impl Lease {
     /// Return the migration operator lease in the unified relative-time wire
     /// form. The durable migration record keeps its absolute deadline for
     /// recovery and CAS; only this boundary value crosses machines.
-    pub fn wire_form(&self, migration_id: &MigrationId, now_ms: u64) -> WireLease {
+    pub fn wire_form(
+        &self,
+        migration_id: &MigrationId,
+        account: &str,
+        now_ms: u64,
+    ) -> WireLease {
         let mut scope_hasher = blake3::Hasher::new();
         scope_hasher.update(b"id/migration-operator-lease/scope/v1\0");
+        scope_hasher.update(&(account.len() as u64).to_be_bytes());
+        scope_hasher.update(account.as_bytes());
+        scope_hasher.update(&(migration_id.0.len() as u64).to_be_bytes());
         scope_hasher.update(migration_id.0.as_bytes());
         let mut id_hasher = blake3::Hasher::new();
         id_hasher.update(b"id/migration-operator-lease/id/v1\0");
+        id_hasher.update(&(account.len() as u64).to_be_bytes());
+        id_hasher.update(account.as_bytes());
+        id_hasher.update(&(migration_id.0.len() as u64).to_be_bytes());
         id_hasher.update(migration_id.0.as_bytes());
         id_hasher.update(&self.fencing_token.to_be_bytes());
         let mut id_bytes = [0; 8];
@@ -1073,7 +1084,7 @@ mod tests {
         // fencing token. Durable recovery still retains the absolute lease.
         let mut rec = record();
         let original = rec.lease().unwrap().clone();
-        let first = original.wire_form(&rec.id, 2_500);
+        let first = original.wire_form(&rec.id, &rec.account, 2_500);
         assert_eq!(first.granted_ttl_ms, original.expires_at_ms - 2_500);
         assert_eq!(first.epoch, original.fencing_token);
         assert_eq!(first.holder, original.holder);
@@ -1084,10 +1095,11 @@ mod tests {
         let new_lease = rec
             .acquire_lease(rec.version(), "op-b", 1_000 + TTL, TTL)
             .unwrap();
-        let second = new_lease.wire_form(&rec.id, 1_000 + TTL);
+        let second = new_lease.wire_form(&rec.id, &rec.account, 1_000 + TTL);
         assert!(second.epoch > first.epoch);
         assert_eq!(second.granted_ttl_ms, TTL);
         assert_eq!(first.scope, second.scope);
+        assert_ne!(first.scope, original.wire_form(&rec.id, "acct-2", 2_500).scope);
         assert_eq!(rec.lease().unwrap().expires_at_ms, 1_000 + 2 * TTL);
     }
 
@@ -1104,7 +1116,7 @@ mod tests {
                 fencing_token: 7,
                 expires_at_ms,
             };
-            let wire = lease.wire_form(&MigrationId("migration".to_string()), now_ms);
+            let wire = lease.wire_form(&MigrationId("migration".to_string()), "account", now_ms);
             proptest::prop_assert_eq!(wire.granted_ttl_ms, expires_at_ms.saturating_sub(now_ms));
         }
     }
