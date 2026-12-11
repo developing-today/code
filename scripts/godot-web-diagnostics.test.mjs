@@ -12,8 +12,9 @@ test("oracle: Web failure diagnostics retain only allowlisted state and counts",
   }, {
     preflight_status: 200, page_errors: 2, request_failures: 1,
     presenter_preflight_result: 0, presenter_preflight_status: 200,
-    presenter_hash_valid: true, connect_result: 0, peer_state: 1, peer_packets: 2,
+    presenter_hash_valid: true, connect_result: 0, peer_state: 1, peer_packets: 2, peer_close_code: -1,
     join_marker: true, frame_error: false, frame_snapshot: true, frame_view: true,
+    upgrade_received: true, path_rejected: false, upstream_upgraded: false, upstream_status: 403, proxy_error: false,
     capability: secret, active_module_hash: hash,
     url: `https://example.invalid/?capability=${secret}`,
   }, true, false);
@@ -22,8 +23,9 @@ test("oracle: Web failure diagnostics retain only allowlisted state and counts",
     refused: false, snapshot: true, view: false,
     preflight_status: 200, page_errors: 2, request_failures: 1,
     presenter_preflight_result: 0, presenter_preflight_status: 200,
-    presenter_hash_valid: true, connect_result: 0, peer_state: 1, peer_packets: 2,
+    presenter_hash_valid: true, connect_result: 0, peer_state: 1, peer_packets: 2, peer_close_code: -1,
     join_marker: true, frame_error: false, frame_snapshot: true, frame_view: true,
+    upgrade_received: true, path_rejected: false, upstream_upgraded: false, upstream_status: 403, proxy_error: false,
     smoke_config_consumed: true, result_seen: false,
   });
   assert.equal(JSON.stringify(diagnostic).includes(secret), false);

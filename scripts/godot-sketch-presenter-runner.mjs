@@ -123,14 +123,25 @@ const server = createServer(async (req, res) => {
   } catch { res.writeHead(404); res.end(); }
 });
 const nativeWire = { outbound: websocketMetadata(), inbound: websocketMetadata(), upgraded: false, closed: false };
+const webWire = { upgrade_received: false, path_rejected: false, upstream_upgraded: false,
+  upstream_status: null, proxy_error: false };
 let nativePhase = false;
+let webPhase = false;
 const sockets = new Set();
 server.on("connection", socket => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
 server.on("upgrade", (req, socket, head) => {
-  if (req.url !== "/ws/world") { socket.destroy(); return; }
+  if (webPhase) webWire.upgrade_received = true;
+  if (req.url !== "/ws/world") {
+    if (webPhase) webWire.path_rejected = true;
+    socket.destroy(); return;
+  }
   const proxy = request({ hostname: upstream.hostname, port: upstream.port, path: upstream.pathname,
     headers: { ...req.headers, host: upstream.host } });
   proxy.on("upgrade", (response, peer, peerHead) => {
+    if (webPhase) {
+      webWire.upstream_upgraded = response.statusCode === 101;
+      webWire.upstream_status = Number.isInteger(response.statusCode) ? response.statusCode : null;
+    }
     sockets.add(peer); peer.on("close", () => sockets.delete(peer));
     socket.write(`HTTP/1.1 ${response.statusCode} Switching Protocols\r\n`);
     for (const [key, value] of Object.entries(response.headers)) socket.write(`${key}: ${value}\r\n`);
@@ -149,8 +160,14 @@ server.on("upgrade", (req, socket, head) => {
     socket.on("error", () => peer.destroy()); peer.on("error", () => socket.destroy());
     socket.on("close", () => peer.destroy()); peer.on("close", () => socket.destroy());
   });
-  proxy.on("error", () => socket.destroy());
-  proxy.on("response", () => socket.destroy());
+  proxy.on("error", () => {
+    if (webPhase) webWire.proxy_error = true;
+    socket.destroy();
+  });
+  proxy.on("response", response => {
+    if (webPhase) webWire.upstream_status = Number.isInteger(response.statusCode) ? response.statusCode : null;
+    socket.destroy();
+  });
   proxy.end();
 });
 let browser;
@@ -171,14 +188,17 @@ try {
       closed: nativeWire.closed, outbound: nativeWire.outbound.report, inbound: nativeWire.inbound.report }));
   }
   stage = "browser launch";
+  webPhase = true;
   browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   const protocol = { join_sent: false, join_hash_present: false, missing_hash: false,
     refused: false, snapshot: false, view: false };
   const webDiagnostics = { preflight_status: null, page_errors: 0, request_failures: 0,
     presenter_preflight_result: null, presenter_preflight_status: null, presenter_hash_valid: false,
-    connect_result: null, peer_state: null, peer_packets: null, join_marker: false,
-    frame_error: false, frame_snapshot: false, frame_view: false };
+    connect_result: null, peer_state: null, peer_packets: null, peer_close_code: null, join_marker: false,
+    frame_error: false, frame_snapshot: false, frame_view: false,
+    upgrade_received: false, path_rejected: false, upstream_upgraded: false,
+    upstream_status: null, proxy_error: false };
   page.on("pageerror", () => { webDiagnostics.page_errors += 1; });
   page.on("requestfailed", () => { webDiagnostics.request_failures += 1; });
   page.on("console", message => {
@@ -199,10 +219,12 @@ try {
       if (Number.isInteger(value) && value >= 0 && value <= 255) webDiagnostics.connect_result = value;
     } else if (text.startsWith("ID_GODOT_WEB_PEER_STATE ")) {
       const values = text.slice("ID_GODOT_WEB_PEER_STATE ".length).split(" ").map(Number);
-      if (values.length === 2 && Number.isInteger(values[0]) && values[0] >= 0 && values[0] <= 3 &&
-          Number.isInteger(values[1]) && values[1] >= 0 && values[1] <= 4096) {
+      if (values.length === 3 && Number.isInteger(values[0]) && values[0] >= 0 && values[0] <= 3 &&
+          Number.isInteger(values[1]) && values[1] >= 0 && values[1] <= 4096 &&
+          Number.isInteger(values[2]) && values[2] >= -2 && values[2] <= 65_535) {
         webDiagnostics.peer_state = values[0];
         webDiagnostics.peer_packets = values[1];
+        webDiagnostics.peer_close_code = values[2];
       }
     }
   });
@@ -250,7 +272,7 @@ try {
     result = await page.evaluate(() => window.__ID_GODOT_RESULT);
   } catch {
     console.log("ID_GODOT_WEB_DIAGNOSTIC " + JSON.stringify(
-      webDiagnostic(protocol, webDiagnostics, smokeConfigConsumed, false)));
+      webDiagnostic(protocol, { ...webDiagnostics, ...webWire }, smokeConfigConsumed, false)));
     if (!expectedFailure) throw new Error("Web scene did not return a drawn result");
   }
   if (expectedFailure) {

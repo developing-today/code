@@ -192,7 +192,10 @@ func _process(_delta: float) -> void:
 	var ready_state := peer.get_ready_state()
 	if smoke_mode and OS.has_feature("web") and ready_state != smoke_last_peer_state:
 		smoke_last_peer_state = ready_state
-		print("ID_GODOT_WEB_PEER_STATE %d %d" % [ready_state, peer.get_available_packet_count()])
+		var close_code := -2
+		if ready_state == WebSocketPeer.STATE_CLOSED:
+			close_code = peer.get_close_code()
+		print("ID_GODOT_WEB_PEER_STATE %d %d %d" % [ready_state, peer.get_available_packet_count(), close_code])
 	match ready_state:
 		WebSocketPeer.STATE_OPEN:
 			if not join_sent:
