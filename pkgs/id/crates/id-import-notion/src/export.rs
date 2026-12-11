@@ -356,6 +356,9 @@ pub fn parse_csv(text: &str) -> Result<Vec<Vec<String>>> {
                     field.push('"');
                     chars.next();
                 } else {
+                    if !matches!(chars.peek().copied(), None | Some(',' | '\r' | '\n')) {
+                        bail!("CSV has an unexpected character after a closing quote");
+                    }
                     quoted = false;
                 }
             } else {
@@ -1459,6 +1462,28 @@ mod tests {
                 .to_string()
                 .contains("bare carriage return")
         );
+    }
+
+    #[test]
+    fn csv_rejects_characters_after_a_closing_quote() {
+        for input in ["\"a\"x,b", "\"a\" ,b", "\"a\"b,c", "\"\"x,b", "\"a\"\t,b"] {
+            let error = parse_csv(input).unwrap_err();
+            assert!(error.to_string().contains("after a closing quote"), "{input:?}: {error}");
+        }
+        assert_eq!(parse_csv("\"a\"").unwrap(), vec![vec!["a"]]);
+        assert_eq!(parse_csv("\"\"").unwrap(), vec![vec![""]]);
+        assert!(parse_csv("\"a\"\r").unwrap_err().to_string().contains("bare carriage return"));
+    }
+
+    #[test]
+    fn csv_export_archive_rejects_a_malformed_quoted_field() {
+        let archive = ExportArchive::from_files(BTreeMap::from([(
+            "Table.csv".to_owned(),
+            b"Name,Status\r\n\"First\"x,Open\r\n".to_vec(),
+        )]))
+        .unwrap();
+        let error = archive.csv("Table.csv").unwrap_err();
+        assert!(error.to_string().contains("after a closing quote"));
     }
 
     #[test]
