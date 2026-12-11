@@ -224,12 +224,11 @@ jobs:
             # throttles (HTTP 418), fall back to building from source
             # instead of hard-failing the check on the narinfo fetch.
             fallback = true
-            # #20442: the full check lost the runner ("received a shutdown
-            # signal") while several Rust workspace derivations compiled
-            # at once under max-jobs 4 / cores 0 (all 4 vCPUs each). Two
-            # builds of two cores each keep about the same CPU in use with
-            # half as many rustc processes resident.
-            max-jobs = 2
+            # #20442 capped this at two concurrent builds, but main lost the
+            # hosted runner again twice on the same full check (#21916), with
+            # no Nix verdict or uploaded log. One build at a time bounds the
+            # resident Rust compiler set further; keep its two-core limit.
+            max-jobs = 1
             cores = 2
       # #20442: drop preinstalled toolchains this job never uses (the
       # same reclaim as id-e2e-nightly.yml, ~20-30 GB) so the swap file
