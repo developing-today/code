@@ -5,7 +5,7 @@
 //! no snapshot, and creates no receipt. A valid one-use invitation succeeds
 //! once and is refused on its second use.
 
-use std::process::{Command, Output};
+use std::process::Output;
 
 use ed25519_dalek::SigningKey;
 use id_worlds::{
@@ -21,6 +21,7 @@ use iroh::{
     protocol::Router,
 };
 use iroh_blobs::store::mem::MemStore;
+use tokio::process::Command;
 
 const ADMIN_TOKEN: &str = "invitation-refusal-test-admin";
 const REFUSAL: &str = "Invitation refused: it may name another world or be expired or revoked; check the invitation and ask the host for a fresh one.";
@@ -86,7 +87,7 @@ impl TestHost {
         }
     }
 
-    fn invite(&self, name: &str, expires: &str) -> String {
+    async fn invite(&self, name: &str, expires: &str) -> String {
         let output = Command::new(env!("CARGO_BIN_EXE_id"))
             .args(["world", "invite"])
             .arg(self.endpoint.id().to_string())
@@ -107,6 +108,7 @@ impl TestHost {
                 expires,
             ])
             .output()
+            .await
             .unwrap();
         assert!(
             output.status.success(),
@@ -121,7 +123,12 @@ impl TestHost {
             .to_owned()
     }
 
-    fn join(&self, invitation: &str, world: Option<&str>, receipt: &std::path::Path) -> Output {
+    async fn join(
+        &self,
+        invitation: &str,
+        world: Option<&str>,
+        receipt: &std::path::Path,
+    ) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_id"));
         command
             .args(["world", "join", "--invitation", invitation])
@@ -137,7 +144,7 @@ impl TestHost {
         if let Some(world) = world {
             command.args(["--world", world]);
         }
-        command.output().unwrap()
+        command.output().await.unwrap()
     }
 
     async fn journal_cursor(&self, capability: &str) -> u64 {
@@ -161,13 +168,15 @@ impl TestHost {
 async fn signed_app_invitation_refusals_are_non_oracular_and_write_no_receipt() {
     let host = TestHost::start().await;
     let receipts = tempfile::tempdir().unwrap();
-    let audit_invitation = host.invite("journal-reader", "60s");
+    let audit_invitation = host.invite("journal-reader", "60s").await;
     let audit_capability = invitation_capability(&audit_invitation);
 
-    let expiring = host.invite("expiring", "1s");
+    let expiring = host.invite("expiring", "1s").await;
     let wrong_world_receipt = receipts.path().join("wrong-world.json");
     let before_wrong_world = host.journal_cursor(&audit_capability).await;
-    let wrong_world = host.join(&expiring, Some("elsewhere"), &wrong_world_receipt);
+    let wrong_world = host
+        .join(&expiring, Some("elsewhere"), &wrong_world_receipt)
+        .await;
     assert!(!wrong_world.status.success());
     let wrong_world_text = String::from_utf8_lossy(&wrong_world.stderr);
     assert!(wrong_world_text.contains("invitation names world arena"));
@@ -182,7 +191,7 @@ async fn signed_app_invitation_refusals_are_non_oracular_and_write_no_receipt() 
     tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
     let expired_receipt = receipts.path().join("expired.json");
     let before_expired = host.journal_cursor(&audit_capability).await;
-    let expired = host.join(&expiring, None, &expired_receipt);
+    let expired = host.join(&expiring, None, &expired_receipt).await;
     assert!(!expired.status.success());
     let expired_text = String::from_utf8_lossy(&expired.stderr);
     assert!(expired_text.contains(REFUSAL), "{expired_text}");
@@ -195,9 +204,9 @@ async fn signed_app_invitation_refusals_are_non_oracular_and_write_no_receipt() 
         "expired invitation refusal must not write to the host journal"
     );
 
-    let single_use = host.invite("single-use", "60s");
+    let single_use = host.invite("single-use", "60s").await;
     let first_receipt = receipts.path().join("first-use.json");
-    let first_use = host.join(&single_use, None, &first_receipt);
+    let first_use = host.join(&single_use, None, &first_receipt).await;
     assert!(
         first_use.status.success(),
         "valid invitation failed: {}",
@@ -210,7 +219,7 @@ async fn signed_app_invitation_refusals_are_non_oracular_and_write_no_receipt() 
 
     let consumed_receipt = receipts.path().join("consumed.json");
     let before_consumed = host.journal_cursor(&audit_capability).await;
-    let consumed = host.join(&single_use, None, &consumed_receipt);
+    let consumed = host.join(&single_use, None, &consumed_receipt).await;
     assert!(!consumed.status.success());
     let consumed_text = String::from_utf8_lossy(&consumed.stderr);
     assert!(consumed_text.contains(REFUSAL), "{consumed_text}");
