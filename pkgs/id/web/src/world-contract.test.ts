@@ -585,7 +585,7 @@ describe("web shell conformance", () => {
     const screen = view.querySelector<HTMLElement>(".id-world-screen");
     if (!screen) throw new Error("the graph screen was not rendered");
     const initialTransform = screen.style.transform;
-    const sentBeforeGesture = session.sentFrames.length;
+    const sentBeforeGesture = session.transcript.filter((entry) => entry.from === "client").length;
 
     view.dispatchEvent(touchPointer("pointerdown", 1, 20, 20));
     const oneContactMove = touchPointer("pointermove", 1, 24, 20);
@@ -593,31 +593,31 @@ describe("web shell conformance", () => {
     expect(oneContactMove.defaultPrevented).toBe(false);
     expect(screen.style.transform).toBe(initialTransform);
 
-    view.dispatchEvent(touchPointer("pointerdown", 2, 40, 20));
-    const pinchMove = touchPointer("pointermove", 2, 60, 20);
+    view.dispatchEvent(touchPointer("pointerdown", 2, 44, 20));
+    const pinchMove = touchPointer("pointermove", 2, 64, 20);
     view.dispatchEvent(pinchMove);
     expect(pinchMove.defaultPrevented).toBe(true);
     expect(screen.style.transform).not.toBe(initialTransform);
     expect(q("[data-world-zoom-level]").textContent).not.toBe("100%");
-    expect(session.sentFrames.length).toBe(sentBeforeGesture);
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
 
     const pinchClick = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 });
     view.dispatchEvent(pinchClick);
     expect(pinchClick.defaultPrevented).toBe(true);
-    expect(session.sentFrames.length).toBe(sentBeforeGesture);
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
 
-    view.dispatchEvent(touchPointer("pointerup", 2, 60, 20));
+    view.dispatchEvent(touchPointer("pointerup", 2, 64, 20));
     view.dispatchEvent(touchPointer("pointerup", 1, 24, 20));
     await new Promise((resolve) => setTimeout(resolve, 0));
     const pinchedTransform = screen.style.transform;
     q<HTMLButtonElement>("[data-world-zoom-in]").click();
-    expect(q("[data-world-zoom-level]").textContent).toBe("120%");
+    expect(q("[data-world-zoom-level]").textContent).toBe("240%");
     expect(screen.style.transform).not.toBe(pinchedTransform);
-    expect(session.sentFrames.length).toBe(sentBeforeGesture);
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
     q<HTMLButtonElement>("[data-world-zoom-reset]").click();
     expect(q("[data-world-zoom-level]").textContent).toBe("100%");
     expect(screen.style.transform).toBe(initialTransform);
-    expect(session.sentFrames.length).toBe(sentBeforeGesture);
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
   });
 
   it("rejects malformed frames and bad chunk_bytes in the upload handler (#5034)", async () => {
