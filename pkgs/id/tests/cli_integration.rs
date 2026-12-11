@@ -1980,8 +1980,13 @@ mod serve_tests {
             args.extend(["--no-relay", "--no-gossip", "--no-mdns"]);
             args.extend(extra_args);
 
-            let mut process = StdCommand::new(get_binary_path())
-                .args(&args)
+            let mut command = StdCommand::new(get_binary_path());
+            command.args(&args);
+            Self::spawn_command(work_dir, command)
+        }
+
+        fn spawn_command(work_dir: &std::path::Path, mut command: StdCommand) -> Self {
+            let mut process = command
                 .current_dir(work_dir)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -5860,6 +5865,48 @@ mod serve_tests {
         );
 
         server.stop();
+    }
+
+    /// Oracle: a real server with a child-only soft limit below the documented
+    /// 128-FD baseline still starts, but emits the limit, estimate, and remedy.
+    #[test]
+    #[cfg(unix)]
+    #[allow(unsafe_code)]
+    fn test_serve_low_nofile_warning() {
+        use std::os::unix::process::CommandExt as _;
+
+        let tmp = TempDir::new().unwrap();
+        let mut command = StdCommand::new(get_binary_path());
+        command.args([
+            "serve", "--ephemeral", "--no-relay", "--no-gossip", "--no-mdns",
+        ]);
+        // SAFETY: runs only in the forked child, touches stack storage and
+        // async-signal-safe libc resource-limit calls, and never alters the
+        // test runner's limits (other tests run concurrently).
+        unsafe {
+            command.pre_exec(|| {
+                let mut limit = std::mem::zeroed::<libc::rlimit>();
+                if libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                limit.rlim_cur = 64;
+                if libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut server = ServerHandle::spawn_command(tmp.path(), command);
+        server.wait_ready();
+        server.stop();
+        // Join the drain before inspecting stderr so there is no logging race.
+        server._stderr_thread.take().unwrap().join().unwrap();
+        let stderr = server.captured_stderr();
+        assert!(stderr.contains("RLIMIT_NOFILE"), "{stderr}");
+        assert!(stderr.contains("soft limit 64"), "{stderr}");
+        assert!(stderr.contains("estimated FD budget 128"), "{stderr}");
+        assert!(stderr.contains("ulimit -n"), "{stderr}");
+        assert!(stderr.contains("LimitNOFILE"), "{stderr}");
     }
 
     /// Test that a stale lock file (dead PID) is overwritten by a new server.
