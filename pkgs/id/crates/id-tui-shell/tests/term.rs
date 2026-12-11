@@ -3,7 +3,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_tui_shell::keys::Key;
+use id_tui_shell::frames;
+use id_tui_shell::keys::{Action, Key, Keys};
+use id_tui_shell::render::Focus;
 use id_tui_shell::term;
 use ratatui::crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers,
@@ -48,8 +50,41 @@ fn bound_control_keys_map_and_others_are_dropped() {
         term::key(&press(KeyCode::Char('r'), control)),
         Some(Key::CtrlR)
     );
+    assert_eq!(
+        term::key(&press(KeyCode::Char('g'), control)),
+        Some(Key::CtrlG)
+    );
+    assert_eq!(
+        term::key(&press(KeyCode::Char('g'), control | KeyModifiers::ALT)),
+        None
+    );
     assert_eq!(term::key(&press(KeyCode::Char('x'), control)), None);
     assert_eq!(term::key(&press(KeyCode::F(1), KeyModifiers::NONE)), None);
+}
+
+#[test]
+fn physical_arrows_reach_document_input_once_per_plain_press() {
+    let mut keys = Keys::new("test");
+    keys.prompt.focus = Focus::Document;
+    for (code, sequence) in [
+        (KeyCode::Up, b"\x1b[A"),
+        (KeyCode::Down, b"\x1b[B"),
+        (KeyCode::Right, b"\x1b[C"),
+        (KeyCode::Left, b"\x1b[D"),
+    ] {
+        let key = term::key(&press(code, KeyModifiers::NONE)).unwrap();
+        assert_eq!(
+            keys.handle(key).unwrap(),
+            Action::Send(frames::input(sequence, None).unwrap())
+        );
+        for modifier in [KeyModifiers::SHIFT, KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            assert_eq!(term::key(&press(code, modifier)), None);
+        }
+        for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
+            let event = Event::Key(KeyEvent::new_with_kind(code, KeyModifiers::NONE, kind));
+            assert_eq!(term::key(&event), None);
+        }
+    }
 }
 
 #[test]
