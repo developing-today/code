@@ -57,35 +57,34 @@ test("captures the authoritative events page verbatim with source and receipt ti
     });
 
     expect(requested).toEqual(["https://aggregator.test/api/events.json"]);
-    expect(result).toEqual({
-      snapshotId: "events-2026-12-11T05:31:00.000Z",
+    expect(result).toMatchObject({
       source: "aggregator-events",
       generatedAt: "2026-12-11T10:30:00.000Z",
       recordedAt: "2026-12-11T05:31:00.000Z",
     });
+    expect(result.snapshotId).toMatch(/^events-2026-12-11T05:31:00\.000Z-[0-9a-f-]+$/);
     const rows = sql.all<{ snapshot_id: string; generated_at: string; source: string; events_json: string; recorded_at: string }>(
       "SELECT snapshot_id, generated_at, source, events_json, recorded_at FROM pm_events_snapshots",
     );
-    expect(rows).toEqual([
-      {
-        snapshot_id: "events-2026-12-11T05:31:00.000Z",
-        generated_at: "2026-12-11T10:30:00.000Z",
-        source: "aggregator-events",
-        events_json: JSON.stringify(page),
-        recorded_at: "2026-12-11T05:31:00.000Z",
-      },
-    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      generated_at: "2026-12-11T10:30:00.000Z",
+      source: "aggregator-events",
+      events_json: JSON.stringify(page),
+      recorded_at: "2026-12-11T05:31:00.000Z",
+    });
+    expect(rows[0]!.snapshot_id).toBe(result.snapshotId);
     expect(JSON.parse(rows[0]!.events_json)).toEqual(page);
     const served = await createReadApiHandler({ db: sql, now: () => "2026-12-11T06:00:00.000Z" })(
       new Request("https://pm.test/api/events.json"),
     );
     expect(served.status).toBe(200);
-    expect(await served.json()).toEqual({
-      generatedAt: "2026-12-11T06:00:00.000Z",
-      source: "aggregator-events",
-      freshness: { latestSnapshotAt: "2026-12-11T10:30:00.000Z", snapshotId: "events-2026-12-11T05:31:00.000Z" },
-      page,
-    });
+    const body = await served.json();
+    expect(body.generatedAt).toBe("2026-12-11T06:00:00.000Z");
+    expect(body.source).toBe("aggregator-events");
+    expect(body.page).toEqual(page);
+    expect(body.freshness.latestSnapshotAt).toBe("2026-12-11T10:30:00.000Z");
+    expect(body.freshness.snapshotId).toBe(result.snapshotId);
   } finally {
     db.close();
   }
@@ -108,12 +107,12 @@ test("later receipt wins ties on the same source snapshot time", async () => {
       });
     await capture();
     clock = "2026-12-11T00:32:00Z";
-    await capture();
+    const captured = await capture();
     const served = await createReadApiHandler({ db: sql, now: () => "2026-12-11T01:00:00.000Z" })(
       new Request("https://pm.test/api/events.json"),
     );
     expect(await served.json()).toMatchObject({
-      freshness: { latestSnapshotAt: "2026-12-11T00:30:00.000Z", snapshotId: "events-2026-12-11T00:32:00.000Z" },
+      freshness: { latestSnapshotAt: "2026-12-11T00:30:00.000Z", snapshotId: captured.snapshotId },
       page: second,
     });
   } finally {
