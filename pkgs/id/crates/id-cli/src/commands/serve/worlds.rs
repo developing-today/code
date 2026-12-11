@@ -341,7 +341,11 @@ mod member_replica_config_tests {
             .chat(join_token.clone(), "replica prefix")
             .await
             .unwrap();
-        let replica_sequence = writer.records().0;
+        let replica_sequence = writer
+            .snapshot(join_token.clone())
+            .await
+            .unwrap()
+            .current_sequence;
         let verified_journal = std::fs::read(&writer_journal_path).unwrap();
         let header_line = verified_journal
             .split(|byte| *byte == b'\n')
@@ -436,7 +440,11 @@ mod member_replica_config_tests {
             .chat(join_token.clone(), "writer is newer")
             .await
             .unwrap();
-        let writer_sequence = writer.records().0;
+        let writer_sequence = writer
+            .snapshot(join_token.clone())
+            .await
+            .unwrap()
+            .current_sequence;
         assert!(
             writer_sequence > replica_sequence,
             "writer sequence {writer_sequence} must advance beyond replica sequence {replica_sequence}"
@@ -496,10 +504,15 @@ mod member_replica_config_tests {
         assert!(refusal["message"].as_str().unwrap().contains("read-only"));
         assert_eq!(writer.records().0, writer_sequence);
         primary_world
-            .input(join_token, b"primary remains writable".to_vec())
+            .input(join_token.clone(), b"primary remains writable".to_vec())
             .await
             .unwrap();
-        assert!(primary_world.records().0 > writer_sequence);
+        let primary_sequence = primary_world
+            .snapshot(join_token)
+            .await
+            .unwrap()
+            .current_sequence;
+        assert!(primary_sequence > writer_sequence);
 
         drop(to_server);
         server.await.unwrap();
