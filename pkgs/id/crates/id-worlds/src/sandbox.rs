@@ -31,10 +31,10 @@ pub use crate::world_limits::SandboxLimits;
 pub enum AbiRefusal {
     /// The getter did not have the required function signature.
     #[error("guest `plaza_abi_version` must be `() -> i32`: {0}")]
-    MalformedGetter(#[source] anyhow::Error),
+    MalformedGetter(String),
     /// The getter trapped or exhausted the shared startup fuel budget.
     #[error("guest `plaza_abi_version` failed (trap or fuel exhausted): {0}")]
-    GetterFailed(#[source] anyhow::Error),
+    GetterFailed(String),
     /// The getter returned an ABI version this runner does not support.
     #[error("unsupported guest ABI version {version}; this runner supports v{supported} only")]
     UnsupportedVersion {
@@ -642,10 +642,10 @@ impl Sandbox {
         {
             let getter = instance
                 .get_typed_func::<(), i32>(&mut store, "plaza_abi_version")
-                .map_err(|e| AbiRefusal::MalformedGetter(anyhow::Error::from(e)))?;
+                .map_err(|e| AbiRefusal::MalformedGetter(e.to_string()))?;
             let version = getter
                 .call(&mut store, ())
-                .map_err(|e| AbiRefusal::GetterFailed(anyhow::Error::from(e)))?;
+                .map_err(|e| AbiRefusal::GetterFailed(e.to_string()))?;
             if version != crate::program_bundle::PLAZA_ABI_VERSION as i32 {
                 return Err(AbiRefusal::UnsupportedVersion {
                     version,
