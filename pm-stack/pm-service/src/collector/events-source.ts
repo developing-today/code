@@ -19,6 +19,36 @@ export interface AuthoritativeEventsSource {
   url: string;
   /** Stable provenance name stored with the snapshot. */
   name: string;
+  /** Optional bearer token for the source endpoint. Used only in the request
+   * header; never stored in the snapshot, returned, or logged. */
+  token?: string;
+}
+
+export interface AuthoritativeEventsEnvironment {
+  PM_AGGREGATOR_EVENTS_URL?: string;
+  PM_AGGREGATOR_EVENTS_TOKEN?: string;
+}
+
+/** Resolve the deployed caller's source from environment bindings. A missing
+ * URL means capture is not configured (undefined, so the caller skips it);
+ * a configured but unusable URL fails before any fetch or write. The token
+ * stays a secret binding — this seam never persists or returns it. */
+export function authoritativeEventsSourceFromEnvironment(
+  env: AuthoritativeEventsEnvironment,
+): AuthoritativeEventsSource | undefined {
+  const raw = env.PM_AGGREGATOR_EVENTS_URL?.trim();
+  if (!raw) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error("PM_AGGREGATOR_EVENTS_URL must be an absolute HTTP(S) URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("PM_AGGREGATOR_EVENTS_URL must be an absolute HTTP(S) URL");
+  }
+  const token = env.PM_AGGREGATOR_EVENTS_TOKEN?.trim();
+  return { url: parsed.toString(), name: "aggregator-events", ...(token ? { token } : {}) };
 }
 
 export interface CaptureAuthoritativeEventsInput {
@@ -55,7 +85,10 @@ export async function captureAuthoritativeEventsPage(
   const recordedAt = normalizedUtcTimestamp((input.now ?? (() => new Date().toISOString()))(), "now");
   const response = await input.fetchFn(input.source.url, {
     method: "GET",
-    headers: { Accept: "application/json" },
+    headers: {
+      Accept: "application/json",
+      ...(input.source.token ? { Authorization: `Bearer ${input.source.token}` } : {}),
+    },
     signal: AbortSignal.timeout(20_000),
   });
   if (!response.ok) throw new Error(`authoritative events page HTTP ${response.status}`);
