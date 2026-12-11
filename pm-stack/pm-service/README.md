@@ -343,15 +343,21 @@ First wave of the CF-5 programme's M5 surfaces. Per-surface record:
   not loaded; neither reports invented zero usage. This slice adds no
   writer or dashboard cutover.
 - **Events — captured-page reader implemented (not full service parity).**
-  `GET /api/events.json` reads the latest `pm_events_snapshots` row by source
-  timestamp, receipt timestamp, then snapshot ID (descending). It returns
+  `GET /api/events.json` and the read-only `/events` HTML page read the latest
+  `pm_events_snapshots` row by source
+  timestamp, receipt timestamp, then snapshot ID (descending). The API returns
   `{generatedAt, source, freshness: {latestSnapshotAt, snapshotId}, page}`;
   `page` preserves the copied source events, health, activity coverage/gaps
   and pagination unchanged. Source cursors are evidence only, not hosted
   continuation tokens. All query parameters return 400 rather than silently
-  ignoring filtering/pagination; POST remains 404. Missing projection returns
-  503 with null freshness; malformed JSON or a missing/non-array `events`
-  field fails loudly (individual event/health fields are opaque source data).
+  ignoring filtering/pagination; API POST remains 404 (HTML POST is 405).
+  Missing projection returns API 503 with null freshness; the HTML page answers
+  200 with explicit unloaded/null freshness instead of an empty history. The HTML
+  escapes metadata and the complete captured page, labels source evidence as not
+  hosted guarantees, and offers no pagination controls. Malformed JSON or a
+  missing/non-array `events` field fails loudly (individual event/health fields
+  are opaque source data). This HTML slice adds zero writes (#14865); rollback
+  removes its dashboard route/rendering, with no schema or route flip performed.
   The code-only writer adapter `landEventsSnapshot` / `landEventsSnapshotAsync`
   now inserts one copied page atomically; it requires explicit-offset timestamps
   and normalizes source and receipt times to UTC ISO-8601 with fixed
