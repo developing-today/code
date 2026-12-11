@@ -4764,12 +4764,12 @@ issues = [22394]
 [[idea]]
 id = "IDEA-0339"
 title = "Superseded signed-artifacts reconciliation"
-statement = "Link the October signed-artifacts design to its partial-supersession note at the affected clauses before reusing author-tag, tip/chain or history rules in federation work."
+statement = "The October signed-artifacts record links superseded signing, removal, history and author-tag clauses to the sibling note and distinguishes the retained chain rules."
 area = "platform-and-language"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/book/research/archive-review.md"]
 depends_on = "supersession note"
 unblocks = "correct federation history claims"
