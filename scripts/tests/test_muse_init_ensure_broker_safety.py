@@ -89,6 +89,7 @@ class SecretsBrokerSafetyTest(unittest.TestCase):
                        EXIT_ON="term", AFTER_EXIT="absent", PGREP_ERROR="0",
                        ARRIVE_AT_LOCK="0")
             present = overrides.pop("socket_present", False)
+            expect_log = overrides.pop("expect_log", False)
             env.update({key: str(value) for key, value in overrides.items()})
             sock = socket.socket(socket.AF_UNIX)
             try:
@@ -100,6 +101,11 @@ class SecretsBrokerSafetyTest(unittest.TestCase):
                     env=env, capture_output=True, text=True, timeout=5,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
+                if expect_log:
+                    self.assertIn(
+                        "keeping socket and skipping respawn",
+                        (root / ".cache/secrets-broker/broker.log").read_text(),
+                    )
                 return trace.read_text().splitlines()
             finally:
                 sock.close()
@@ -145,7 +151,7 @@ class SecretsBrokerSafetyTest(unittest.TestCase):
     def test_ps_failure_or_empty_does_not_prove_exit(self):
         for mode in ["error", "empty", "normal"]:
             with self.subTest(mode=mode):
-                events = self.run_leg(PS_MODE=mode, EXIT_ON="never")
+                events = self.run_leg(PS_MODE=mode, EXIT_ON="never", expect_log=True)
                 self.assertEqual(events.count("sleep"), 20)
                 self.assertIn("kill -9 101", events)
                 self.assertFalse(any(e.startswith("rm ") or e == "spawn" for e in events))

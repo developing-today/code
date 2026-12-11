@@ -286,7 +286,7 @@ except (ValueError, AttributeError):
       if [ "$SB_EXITED" = 1 ] && sb_brokers_absent; then
         rm -f "$SB_SOCK"
       else
-        echo "init-ensure: secrets broker exit not verified for all PIDs; keeping socket and skipping respawn" >&2
+        echo "init-ensure: secrets broker exit not verified for all PIDs; keeping socket and skipping respawn" >>"$SB_LOG"
         SB_RESTART_BLOCKED=1
       fi
     fi
