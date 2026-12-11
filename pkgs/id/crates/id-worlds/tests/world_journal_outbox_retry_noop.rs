@@ -117,7 +117,7 @@ fn world_journal_retry_outbox_after_clean_delivery_is_noop() {
 
     let _ = admission.admit_append(&mut journal, op("wj-obn-1"), &env, &ctx("alice", TENANT_A)).unwrap();
     for _ in 0..3 {
-        assert!(admission.pipeline().retry_outbox(&op("wj-obn-1")).unwrap().is_empty());
+        assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     }
     assert_eq!(c.load(Ordering::SeqCst), 1);
 }
