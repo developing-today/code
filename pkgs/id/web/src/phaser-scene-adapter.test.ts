@@ -100,13 +100,21 @@ describe("Phaser ID world scene adapter", () => {
     expect(scene.events.listenerCount("start")).toBe(0);
     expect(scene.events.listenerCount("shutdown")).toBe(0);
     expect(scene.events.listenerCount("destroy")).toBe(0);
+    scene.events.emit("start");
+    expect(scene.input.listenerCount("pointerdown")).toBe(0);
+    expect(host.activeRegistrations).toBe(0);
   });
 
   it("forwards frames only while the scene is active", () => {
     const scene = fakeScene();
     const host = new FakeWorldHost();
     const frames: string[] = [];
-    bindPhaserSceneToWorld({ scene, session: host, pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }), onFrame: (frame) => frames.push(frame) });
+    bindPhaserSceneToWorld({
+      scene,
+      session: host,
+      pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
+      onFrame: (frame) => frames.push(frame),
+    });
 
     host.emit("first");
     scene.events.emit("shutdown");

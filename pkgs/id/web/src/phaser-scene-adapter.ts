@@ -38,17 +38,46 @@ export function bindPhaserSceneToWorld<Frame, Intent>(
   options: PhaserSceneAdapterOptions<Frame, Intent>,
 ): { destroy(): void } {
   const { scene, session, pointerToIntent, onFrame } = options;
+  let active = false;
+  let destroyed = false;
+  let unsubscribe: (() => void) | null = null;
+
   const handlePointer = (...args: unknown[]): void => {
+    if (!active || destroyed) return;
     const pointer = args[0] as PhaserPointerLike | undefined;
     if (pointer) session.sendIntent(pointerToIntent(pointer));
   };
-  const handleFrame = (frame: Frame): void => onFrame?.(frame);
-  const handleStart = (): void => {
-    scene.input.on("pointerdown", handlePointer);
-    session.subscribe(handleFrame);
+  const handleFrame = (frame: Frame): void => {
+    if (active && !destroyed) onFrame?.(frame);
   };
-  const handleShutdown = (): void => {};
-  const handleDestroy = (): void => {};
+  const handleStart = (): void => {
+    if (active || destroyed) return;
+    active = true;
+    scene.input.on("pointerdown", handlePointer);
+    try {
+      unsubscribe = session.subscribe(handleFrame);
+    } catch (error) {
+      active = false;
+      scene.input.off("pointerdown", handlePointer);
+      throw error;
+    }
+  };
+  const handleShutdown = (): void => {
+    if (!active) return;
+    active = false;
+    scene.input.off("pointerdown", handlePointer);
+    const release = unsubscribe;
+    unsubscribe = null;
+    release?.();
+  };
+  const handleDestroy = (): void => {
+    if (destroyed) return;
+    handleShutdown();
+    destroyed = true;
+    scene.events.off("start", handleStart);
+    scene.events.off("shutdown", handleShutdown);
+    scene.events.off("destroy", handleDestroy);
+  };
 
   scene.events.on("start", handleStart);
   scene.events.on("shutdown", handleShutdown);
