@@ -391,6 +391,60 @@ describe("hosted collector (#12826)", () => {
     expect(findings[0]?.summary).toContain("forks-main");
   });
 
+  test("oracle: commit-before-cursor invariant retries failed landing and isolates other boards", async () => {
+    const sql = await migratedDb();
+    const h = harness(sql, new Map([["devtoday-main", MAIN_ITEMS], ["forks-main", FORKS_ITEMS]]));
+    // A transaction failure must leave the committed cursor untouched, not
+    // merely restore it after publication (which leaves a crash window).
+    let rejectLanding = true;
+    h.deps.db = {
+      ...sql,
+      transaction: (body) => sql.transaction(() => {
+        body();
+        if (rejectLanding) {
+          rejectLanding = false;
+          const state = h.storages.get("devtoday-main")?.snapshot()["ingest-state"] as IngestState;
+          expect(state.etag).toBeNull();
+          expect(state.lastSnapshotId).toBeNull();
+          throw new Error("forced landing rollback");
+        }
+      }),
+    };
+    const report = await runHostedCollector(h.deps);
+    expect(report.failedBoardIds).toEqual(["devtoday-main"]);
+    expect(report.landedBoardIds).toEqual(["forks-main"]);
+    expect(count(sql, "SELECT COUNT(*) AS n FROM pm_items WHERE board_id = 'devtoday-main'")).toBe(0);
+    expect(count(sql, "SELECT COUNT(*) AS n FROM pm_items WHERE board_id = 'forks-main'")).toBe(1);
+    const state = await h.deps.ingestDoFor("devtoday-main").state();
+    expect(state.etag).toBeNull();
+    expect(state.lastSnapshotId).toBeNull();
+    expect(state.lastOutcome).toBe("failed");
+    h.setNow(T2);
+    h.requests.length = 0;
+    h.setHandler("devtoday-main", (etag) => etag
+      ? new Response(null, { status: 304 })
+      : new Response(JSON.stringify(gqlPage(BOARDS[0]!, MAIN_ITEMS)), { headers: { etag: '"retry"' } }));
+    const retry = await runHostedCollector(h.deps);
+    expect(h.requests[0]?.ifNoneMatch).toBeNull();
+    expect(retry.landedBoardIds).toContain("devtoday-main");
+    expect(count(sql, "SELECT COUNT(*) AS n FROM pm_items WHERE board_id = 'devtoday-main'")).toBe(2);
+  });
+
+  test("oracle: notification failure cannot undo committed landing or abort another board", async () => {
+    const sql = await migratedDb();
+    const h = harness(sql, new Map([["devtoday-main", MAIN_ITEMS], ["forks-main", FORKS_ITEMS]]));
+    const notify = h.deps.boardDoFor;
+    h.deps.boardDoFor = (id) => id === "devtoday-main"
+      ? { snapshotLanded: async () => { throw new Error("notification unavailable"); } }
+      : notify(id);
+    const report = await runHostedCollector(h.deps);
+    expect(report.failedBoardIds).toEqual([]);
+    expect(report.landedBoardIds).toEqual(["devtoday-main", "forks-main"]);
+    expect(count(sql, "SELECT COUNT(*) AS n FROM pm_snapshots")).toBe(2);
+    expect((await h.deps.ingestDoFor("devtoday-main").state()).lastSnapshotId).toBe(`snap-devtoday-main-${T1}`);
+    expect(h.notifications.map((n) => n.boardId)).toEqual(["forks-main"]);
+  });
+
   test("ingest cursors make a second run incremental: a 304 ends the board's run with no re-fetch and no writes", async () => {
     const sql = await migratedDb();
     const h = harness(
