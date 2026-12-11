@@ -4089,6 +4089,20 @@
       "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "scripts.muse-pinned-binaries",
+      "paths": ["scripts/muse/test-pinned-binaries.sh"],
+      "invocation": "bash scripts/muse/test-pinned-binaries.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run Muse pinned-binary reader tests (#18344)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18344],
+      "notes": "Stubbed pin-table validator/drift oracle. Runs in a pristine checkout, with an explicit executable-bit assertion so packaging regressions cannot hide behind a local chmod. Registration records configuration, not a completed run."
+    },
+    {
       "id": "scripts.muse-bootstrap-pins",
       "paths": ["scripts/tests/test_muse_bootstrap_pins.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_pins.py' -v",
