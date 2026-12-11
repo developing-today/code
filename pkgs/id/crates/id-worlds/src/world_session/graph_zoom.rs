@@ -237,6 +237,7 @@ impl GraphZoomModel {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
     use serde::Deserialize;
 
     #[derive(Deserialize)]
@@ -324,6 +325,29 @@ mod tests {
                     case.name, checkpoint.after
                 );
             }
+        }
+    }
+
+    proptest! {
+        // Oracle: for every finite starting pair and movement, presentation
+        // scale remains finite and within the model's declared bounds.
+        #[test]
+        fn zoom_scale_stays_bounded_for_finite_contact_motion(
+            first_x in -10_000.0f64..10_000.0,
+            first_y in -10_000.0f64..10_000.0,
+            second_x in -10_000.0f64..10_000.0,
+            second_y in -10_000.0f64..10_000.0,
+            moved_x in -1_000_000.0f64..1_000_000.0,
+            moved_y in -1_000_000.0f64..1_000_000.0,
+        ) {
+            let mut model = GraphZoomModel::default();
+            let _ = model.handle(ZoomInput::Down { pointer_id: 1, x: first_x, y: first_y });
+            let _ = model.handle(ZoomInput::Down { pointer_id: 2, x: second_x, y: second_y });
+            let snapshot = model.handle(ZoomInput::Move { pointer_id: 2, x: moved_x, y: moved_y });
+            prop_assert!(snapshot.transform.scale.is_finite());
+            prop_assert!((MIN_GRAPH_SCALE..=MAX_GRAPH_SCALE).contains(&snapshot.transform.scale));
+            prop_assert!(snapshot.transform.offset_x.is_finite());
+            prop_assert!(snapshot.transform.offset_y.is_finite());
         }
     }
 }

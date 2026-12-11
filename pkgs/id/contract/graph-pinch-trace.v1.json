@@ -13,6 +13,7 @@
         { "type": "down", "id": 7, "x": 0, "y": 0 },
         { "type": "down", "id": 42, "x": 0, "y": 10 },
         { "type": "move", "id": 42, "x": 0, "y": 20 },
+        { "type": "move", "id": 42, "x": 0, "y": 100 },
         { "type": "cancel" }
       ],
       "checkpoints": [
@@ -20,7 +21,8 @@
         { "after": 5, "gesture": { "kind": "single", "pointer_id": 7 }, "transform": { "offset_x": 5, "offset_y": 0, "scale": 2 } },
         { "after": 6, "gesture": { "kind": "idle" }, "transform": { "offset_x": 5, "offset_y": 0, "scale": 2 } },
         { "after": 9, "gesture": { "kind": "pinch", "pointer_ids": [7, 42] }, "transform": { "offset_x": 10, "offset_y": 0, "scale": 4 } },
-        { "after": 10, "gesture": { "kind": "idle" }, "transform": { "offset_x": 10, "offset_y": 0, "scale": 4 } }
+        { "after": 10, "gesture": { "kind": "pinch", "pointer_ids": [7, 42] }, "transform": { "offset_x": 10, "offset_y": 40, "scale": 4 } },
+        { "after": 11, "gesture": { "kind": "idle" }, "transform": { "offset_x": 10, "offset_y": 40, "scale": 4 } }
       ]
     },
     {
@@ -39,6 +41,17 @@
         { "after": 4, "gesture": { "kind": "cancelled" }, "transform": { "offset_x": 0, "offset_y": 0, "scale": 2 } },
         { "after": 5, "gesture": { "kind": "cancelled" }, "transform": { "offset_x": 0, "offset_y": 0, "scale": 2 } },
         { "after": 8, "gesture": { "kind": "idle" }, "transform": { "offset_x": 0, "offset_y": 0, "scale": 2 } }
+      ]
+    },
+    {
+      "name": "minimum zoom scale is clamped",
+      "events": [
+        { "type": "down", "id": 1, "x": 0, "y": 0 },
+        { "type": "down", "id": 2, "x": 10, "y": 0 },
+        { "type": "move", "id": 2, "x": 0.1, "y": 0 }
+      ],
+      "checkpoints": [
+        { "after": 3, "gesture": { "kind": "pinch", "pointer_ids": [1, 2] }, "transform": { "offset_x": -2.45, "offset_y": 0, "scale": 0.5 } }
       ]
     }
   ]
