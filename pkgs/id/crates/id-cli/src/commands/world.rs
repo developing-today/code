@@ -2779,7 +2779,17 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(issued.status.success(), "normal share command failed");
+            // Keep failure diagnostics useful without publishing any long
+            // bearer-like token from the host-side command's private capture.
+            let issuer_error = String::from_utf8_lossy(&issued.stderr)
+                .split_whitespace()
+                .map(|word| if word.len() > 48 { "<redacted>" } else { word })
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                issued.status.success(),
+                "normal share command failed: {issuer_error}"
+            );
             let issued_text = String::from_utf8(issued.stdout).unwrap();
             let paste = issued_text
                 .lines()
