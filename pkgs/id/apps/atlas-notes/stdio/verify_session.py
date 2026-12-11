@@ -28,9 +28,14 @@ def read_prompt(master, timeout=20):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True, type=int)
+    parser.add_argument("--binary", type=Path, help="installed id-atlas-notes binary")
     args = parser.parse_args()
     master, slave = pty.openpty()
-    command = [sys.executable, str(Path(__file__).with_name("main.py")), "--port", str(args.port)]
+    if args.binary:
+        command = [str(args.binary.resolve()), "text"]
+    else:
+        command = [sys.executable, str(Path(__file__).with_name("main.py"))]
+    command.extend(["--port", str(args.port)])
     output = []
     with subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave) as terminal:
         os.close(slave)
