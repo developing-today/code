@@ -28,6 +28,7 @@ fn client_frame_variants() -> BTreeSet<String> {
 fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
     match frame {
         ServerFrame::Snapshot { .. } => "snapshot",
+        ServerFrame::PreflightManifest { .. } => "preflight_manifest",
         ServerFrame::Event { .. } => "event",
         ServerFrame::FormResultStatus { .. } => "form_result_status",
         ServerFrame::View { .. } => "view",
@@ -77,6 +78,7 @@ fn server_frame_type(frame: &ServerFrame<'_>) -> &'static str {
 
 const SERVER_FRAME_TYPES: &[&str] = &[
     "snapshot",
+    "preflight_manifest",
     "event",
     "form_result_status",
     "view",
@@ -460,6 +462,13 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
             active_module_hash: None,
             active_module_provenance: None,
             current_sequence: 0,
+        },
+        ServerFrame::PreflightManifest {
+            manifest: serde_json::json!({"schema_version": 1, "world_id": "w"}),
+            manifest_digest: "a".repeat(64),
+            etag: format!("\"{}\"", "a".repeat(64)),
+            agreement_digest: Some("b".repeat(64)),
+            parity_card: Some("[cli_terminal] world w — cosmetic-only\n".to_owned()),
         },
     ] {
         let value = serde_json::to_value(&frame).unwrap();

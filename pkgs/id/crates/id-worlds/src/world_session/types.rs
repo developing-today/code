@@ -243,6 +243,13 @@ pub(crate) const SEMANTIC_EVENT_CLASSES: &[&str] = &[
     "program_changed",
 ];
 
+/// Pre-flight agreement confirmation fields carried on `ClientFrame::Join`.
+#[derive(Debug, Default)]
+pub(crate) struct JoinPreflight {
+    pub(crate) expected_agreement_digest: Option<String>,
+    pub(crate) preflight_surface: Option<String>,
+}
+
 // Install frames are only produced/consumed with the `sandbox` feature.
 #[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Deserialize)]
@@ -259,6 +266,15 @@ pub(crate) enum ClientFrame {
         /// the capability declaration and publisher to the same preflight.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_release_identity: Option<String>,
+        /// Expected BLAKE3 `agreement_hash` synthesized during pre-flight
+        /// (`IDEA-0536` / `IDEA-0579`). Checked fail-closed before snapshot or
+        /// suffix replay when present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_agreement_digest: Option<String>,
+        /// Surface identifier used when synthesizing `expected_agreement_digest`
+        /// (e.g. `cli_terminal`, `web_wasm`, `world_session`, `roc-world`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preflight_surface: Option<String>,
         after: Option<u64>,
         /// Opt in to revisioned JSON screen patches. Omitted by v1 clients.
         #[serde(default)]
@@ -299,6 +315,14 @@ pub(crate) enum ClientFrame {
     },
     Info {
         capability: String,
+    },
+    /// Read-only pre-connect capability pre-flight query (`IDEA-0579`):
+    /// returns the canonical `WorldPreflightManifest` without writing to the
+    /// journal or closing the stream so the client may immediately `join`.
+    PreflightQuery {
+        capability: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        surface: Option<String>,
     },
     /// Read the world's host metrics (F11.7): the same snapshot
     /// `id world stats` prints under `metrics`.
@@ -794,6 +818,20 @@ pub(crate) struct SelectedRecordOutcome {
 pub(crate) enum ServerFrame<'a> {
     Snapshot {
         snapshot: &'a WorldSnapshot,
+        /// Confirmed BLAKE3 `agreement_hash` echoed back when the client
+        /// joined with `expected_agreement_digest` (omitted when `None`).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agreement_digest: Option<&'a str>,
+    },
+    /// Read-only pre-flight manifest reply (`IDEA-0579`).
+    PreflightManifest {
+        manifest: serde_json::Value,
+        manifest_digest: String,
+        etag: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agreement_digest: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parity_card: Option<String>,
     },
     Event {
         event: &'a WorldEvent,

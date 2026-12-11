@@ -130,11 +130,12 @@ impl TestHost {
     async fn issue(&self, name: &str, expires_secs: u64, uses: Option<u32>) -> (String, String) {
         let capability = self.issue_raw(name, expires_secs, uses).await;
         let module = self.module.as_ref().unwrap();
+        assert!(module.module_hash.is_some());
         let invitation = invitation::WorldInvitation::new(
             self.endpoint.id().to_string(),
             "arena".to_owned(),
             capability.clone(),
-            module.module_hash.clone(),
+            module.module_hash.clone().unwrap_or_default(),
             module.release_identity.clone().unwrap(),
             module.publisher.clone().unwrap(),
         )

@@ -98,11 +98,20 @@
 
 #[cfg(test)]
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
+use id_caps::cap_expr::{
+    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, collect_referenced_caps,
+};
+use id_caps::composition_purity::CompositionMode;
+use id_caps::session_synth::{CapRequirementsToml, StorageScopePolicy, WorldPreflightManifest};
+use id_caps::specialization::{SpecializationManifest, validate_specializations};
+use id_caps::world_caps::{
+    PROVIDER_REGISTRY, ProviderRegistry, PurityLevel, UNKNOWN_CAP_USAGE_KEY,
+};
 use serde::{Deserialize, Serialize};
 
 /// The strict, version-one description of one unpacked app folder.
@@ -138,6 +147,31 @@ pub struct AppManifest {
     /// carries it.
     #[serde(default)]
     pub bridge: Option<Bridge>,
+    /// Optional platform specialization declaration (`[specializations]`,
+    /// `IDEA-0447` / `IDEA-0533`). Validated against [`PROVIDER_REGISTRY`]
+    /// and `[platforms].supported`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specializations: Option<SpecializationManifest>,
+    /// Optional structured purity and composition declaration (`[purity]`,
+    /// `IDEA-0451` / `IDEA-0536`). Cross-checked against `platforms.purity`,
+    /// `app.purity`, `app.default_composition_mode`, and `[capabilities.expr]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purity: Option<PurityDeclaration>,
+}
+
+/// Structured Track G purity declaration (`[purity]` in `app.toml`,
+/// `IDEA-0451` / `IDEA-0536`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PurityDeclaration {
+    /// Declared upper-bound Track G purity level.
+    pub level: PurityLevel,
+    /// Optional declared composition mode (`embed` or `integrate`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composition_mode: Option<CompositionMode>,
+    /// Optional maximum envelope purity ceiling when embedding child apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_envelope_level: Option<PurityLevel>,
 }
 
 /// Bridge declaration (`[bridge]` in `app.toml`, #18845): the namespace
@@ -300,6 +334,14 @@ pub struct WebInterface {
 pub struct Capabilities {
     #[serde(default)]
     pub request: Vec<String>,
+    /// Optional bounded capability-requirements expression (`[capabilities.expr]`
+    /// or `[capabilities.requirements]`, `IDEA-0446` / `IDEA-0536`).
+    #[serde(
+        default,
+        alias = "requirements",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expr: Option<CapRequirementsToml>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -521,7 +563,256 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
             "app.default_composition_mode must be embed or integrate"
         );
     }
+
+    let parsed_expr_doc = if let Some(expr_toml) = manifest
+        .capabilities
+        .as_ref()
+        .and_then(|caps| caps.expr.as_ref())
+    {
+        let doc = expr_toml
+            .to_requirements_doc()
+            .context("invalid [capabilities.expr]")?;
+        validate_cap_expr_registry(&doc, &PROVIDER_REGISTRY)?;
+        Some(doc)
+    } else {
+        None
+    };
+
+    if let Some(spec) = &manifest.specializations {
+        let supported_set: Option<BTreeSet<String>> = manifest
+            .platforms
+            .as_ref()
+            .filter(|platforms| !platforms.supported.is_empty())
+            .map(|platforms| platforms.supported.iter().cloned().collect());
+        validate_specializations(spec, supported_set.as_ref(), &PROVIDER_REGISTRY)
+            .context("invalid [specializations]")?;
+    }
+
+    if let Some(purity) = &manifest.purity {
+        if let Some(max_env) = purity.max_envelope_level {
+            ensure!(
+                max_env >= purity.level,
+                "[purity].max_envelope_level ({}) cannot be lower than [purity].level ({})",
+                max_env.wire_name(),
+                purity.level.wire_name()
+            );
+        }
+        if let Some(legacy_plat_purity) = manifest
+            .platforms
+            .as_ref()
+            .and_then(|platforms| platforms.purity.as_deref())
+        {
+            validate_legacy_purity_consistency(
+                "platforms.purity",
+                legacy_plat_purity,
+                purity.level,
+            )?;
+        }
+        if let Some(legacy_app_purity) = manifest.app.purity.as_deref() {
+            validate_legacy_purity_consistency("app.purity", legacy_app_purity, purity.level)?;
+        }
+        if let (Some(decl_mode), Some(legacy_mode)) = (
+            purity.composition_mode,
+            manifest.app.default_composition_mode.as_deref(),
+        ) {
+            let expected_legacy = match decl_mode {
+                CompositionMode::Embed => "embed",
+                CompositionMode::Integrate => "integrate",
+            };
+            ensure!(
+                legacy_mode == expected_legacy,
+                "[purity].composition_mode ({expected_legacy}) contradicts app.default_composition_mode ({legacy_mode})"
+            );
+        }
+        if let Some(doc) = &parsed_expr_doc {
+            let min_req = min_required_purity(&doc.required, &PROVIDER_REGISTRY);
+            ensure!(
+                min_req <= purity.level,
+                "[capabilities.expr] requires at least purity `{}` which exceeds declared [purity].level `{}`",
+                min_req.wire_name(),
+                purity.level.wire_name()
+            );
+        }
+    } else if let Some(doc) = &parsed_expr_doc {
+        let declares_pure = manifest.app.purity.as_deref() == Some("pure")
+            || manifest
+                .platforms
+                .as_ref()
+                .and_then(|platforms| platforms.purity.as_deref())
+                == Some("pure");
+        if declares_pure {
+            let min_req = min_required_purity(&doc.required, &PROVIDER_REGISTRY);
+            ensure!(
+                min_req == PurityLevel::L1Pure,
+                "[capabilities.expr] requires purity `{}` which contradicts declared `pure` posture",
+                min_req.wire_name()
+            );
+        }
+    }
+
     Ok(manifest)
+}
+
+fn validate_cap_expr_registry(doc: &CapRequirementsDoc, registry: &ProviderRegistry) -> Result<()> {
+    for cap in collect_referenced_caps(&doc.required) {
+        ensure_registered_expr_cap(&cap, "capabilities.expr.required", registry)?;
+    }
+    for clause in &doc.optional {
+        for cap in collect_referenced_caps(&clause.expr) {
+            ensure_registered_expr_cap(&cap, "capabilities.expr.optional", registry)?;
+        }
+    }
+    Ok(())
+}
+
+fn ensure_registered_expr_cap(cap: &str, context: &str, registry: &ProviderRegistry) -> Result<()> {
+    ensure!(
+        cap != "*" && cap != UNKNOWN_CAP_USAGE_KEY && cap != "RegistryProbe",
+        "{context} forbids wildcard, unknown, or test-probe capability {cap:?}"
+    );
+    ensure!(
+        registry.get(cap).is_some(),
+        "{context} references unregistered capability {cap:?}"
+    );
+    Ok(())
+}
+
+fn validate_legacy_purity_consistency(field: &str, legacy: &str, level: PurityLevel) -> Result<()> {
+    match legacy {
+        "pure" => ensure!(
+            level == PurityLevel::L1Pure,
+            "{field} = \"pure\" contradicts [purity].level = \"{}\"",
+            level.wire_name()
+        ),
+        "impure" => ensure!(
+            level != PurityLevel::L1Pure,
+            "{field} = \"impure\" contradicts [purity].level = \"pure\""
+        ),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn min_required_purity(expr: &CapExpr, registry: &ProviderRegistry) -> PurityLevel {
+    match expr {
+        CapExpr::Atom { cap, .. } => registry.min_purity_level_for_name(cap),
+        CapExpr::AllOf(items) => items.iter().fold(PurityLevel::L1Pure, |acc, item| {
+            acc.join(min_required_purity(item, registry))
+        }),
+        CapExpr::AnyOf(items) | CapExpr::Prefer(items) => items
+            .iter()
+            .map(|item| min_required_purity(item, registry))
+            .min()
+            .unwrap_or(PurityLevel::UnscopedImpure),
+    }
+}
+
+impl AppManifest {
+    /// Resolve this app's declarative [`CapRequirementsDoc`] from
+    /// `[capabilities.expr]` when present, or synthesize a deterministic
+    /// fallback from registered `[platforms].permissions` / `[capabilities].request`.
+    pub fn capability_requirements_doc(&self) -> Result<CapRequirementsDoc> {
+        if let Some(expr) = self
+            .capabilities
+            .as_ref()
+            .and_then(|caps| caps.expr.as_ref())
+        {
+            return expr
+                .to_requirements_doc()
+                .context("invalid [capabilities.expr]");
+        }
+        let mut caps = BTreeSet::new();
+        if let Some(platforms) = &self.platforms {
+            for name in &platforms.permissions {
+                if PROVIDER_REGISTRY.get(name).is_some() {
+                    caps.insert(name.clone());
+                }
+            }
+        }
+        if let Some(capabilities) = &self.capabilities {
+            for name in &capabilities.request {
+                if PROVIDER_REGISTRY.get(name).is_some() {
+                    caps.insert(name.clone());
+                }
+            }
+        }
+        let items = caps.into_iter().map(CapExpr::atom).collect();
+        Ok(CapRequirementsDoc {
+            schema_version: CAP_EXPR_SCHEMA_VERSION,
+            required: CapExpr::AllOf(items),
+            optional: Vec::new(),
+        })
+    }
+
+    /// Resolve this app's upper-bound Track G [`PurityLevel`].
+    #[must_use]
+    pub fn resolved_purity_level(&self) -> PurityLevel {
+        if let Some(purity) = &self.purity {
+            return purity.level;
+        }
+        if let Ok(doc) = self.capability_requirements_doc() {
+            let derived = min_required_purity(&doc.required, &PROVIDER_REGISTRY);
+            if derived != PurityLevel::L1Pure {
+                return derived;
+            }
+        }
+        let legacy = self
+            .platforms
+            .as_ref()
+            .and_then(|platforms| platforms.purity.as_deref())
+            .or(self.app.purity.as_deref());
+        if legacy == Some("impure") {
+            PurityLevel::UnscopedImpure
+        } else {
+            PurityLevel::L1Pure
+        }
+    }
+
+    /// Build a canonical, content-addressed [`WorldPreflightManifest`] from
+    /// this validated [`AppManifest`] (`IDEA-0536` / `IDEA-0579`).
+    pub fn to_preflight_manifest(
+        &self,
+        release_digest: impl Into<String>,
+        host_ceiling: Option<&CapOfferSet>,
+        storage_scope: Option<StorageScopePolicy>,
+    ) -> Result<WorldPreflightManifest> {
+        let doc = self.capability_requirements_doc()?;
+        let supported_platforms = self
+            .platforms
+            .as_ref()
+            .map(|platforms| platforms.supported.clone())
+            .unwrap_or_default();
+        let default_ceiling = if let Some(ceiling) = host_ceiling {
+            ceiling.clone()
+        } else {
+            let mut names = PROVIDER_REGISTRY.default_ceiling_names();
+            names.extend(collect_referenced_caps(&doc.required));
+            for opt in &doc.optional {
+                names.extend(collect_referenced_caps(&opt.expr));
+            }
+            names.retain(|cap| {
+                cap != "*"
+                    && cap != UNKNOWN_CAP_USAGE_KEY
+                    && cap != "RegistryProbe"
+                    && PROVIDER_REGISTRY.get(cap).is_some()
+            });
+            CapOfferSet::from_owned_names(names)
+        };
+        let manifest = WorldPreflightManifest::build(
+            self.app.id.clone(),
+            release_digest,
+            self.resolved_purity_level(),
+            supported_platforms,
+            &doc,
+            &default_ceiling,
+            self.specializations.clone(),
+            Vec::new(),
+            storage_scope,
+            &PROVIDER_REGISTRY,
+        )
+        .context("build preflight manifest from app.toml")?;
+        Ok(manifest)
+    }
 }
 
 /// Return the design's explicit refusal reason when an event is not
@@ -1885,5 +2176,268 @@ commands = ["play"]
             layout.manifest.app.default_composition_mode.as_deref(),
             Some("embed")
         );
+        // Every discovered packaged app converts cleanly to a validated WorldPreflightManifest.
+        for app in &discovery.apps {
+            let release = format!("app:{}:{}", app.manifest.app.id, app.manifest.app.version);
+            let preflight = app
+                .manifest
+                .to_preflight_manifest(release, None, None)
+                .expect("checked-in app converts to WorldPreflightManifest");
+            preflight.verify_digest().unwrap();
+        }
+    }
+
+    #[test]
+    fn parses_capabilities_expr_specializations_and_purity_sections_and_builds_preflight() {
+        let source = r#"
+[app]
+id = "demo-app"
+name = "Demo App"
+version = "0.2.0"
+purity = "impure"
+default_composition_mode = "embed"
+
+[interfaces.cli]
+commands = ["demo-app"]
+
+[platforms]
+supported = ["roc-world", "roc-gemini", "roc-html"]
+default_surface = "semantic"
+purity = "impure"
+
+[capabilities]
+request = ["store.read"]
+
+[capabilities.expr]
+schema_version = 1
+
+[capabilities.expr.required]
+op = "all_of"
+items = [
+    { cap = "Ui" },
+    { cap = "time.tick", params = { min_interval_ms = 250 } },
+]
+
+[[capabilities.expr.optional]]
+id = "chat"
+degrade_note = "Chat disabled on read-only surfaces"
+expr = { cap = "chat.say" }
+
+[purity]
+level = "journal_pure"
+composition_mode = "embed"
+max_envelope_level = "fetch_impure"
+
+[specializations]
+schema_version = 1
+portable_core = "semantic/1"
+default_equivalence = "identical-rules"
+
+[[specializations.entries]]
+id = "gemini-view"
+platform = "roc-gemini"
+kind = "gemini-client-cert"
+divergence = "cosmetic-only"
+summary = "Renders compact Gemtext headings"
+affects_other_platforms = false
+other_platform_behavior = "Standard semantic/1 headings"
+requires_capabilities = ["Ui"]
+"#;
+        let parsed = parse_app_manifest(source, "demo-app").unwrap();
+        assert_eq!(parsed.resolved_purity_level(), PurityLevel::L3JournalPure);
+        assert!(parsed.specializations.is_some());
+        let preflight = parsed
+            .to_preflight_manifest("release:demo-app@0.2.0", None, None)
+            .unwrap();
+        assert_eq!(preflight.world_id, "demo-app");
+        assert_eq!(preflight.purity_level, PurityLevel::L3JournalPure);
+        assert!(preflight.verify_digest().is_ok());
+    }
+
+    #[test]
+    fn m_s9_rejects_purity_contradictions_and_unregistered_expr_caps() {
+        // 1. [purity].level = "journal_pure" contradicts platforms.purity = "pure"
+        let plat_mismatch = r#"
+[app]
+id = "bad-plat"
+name = "Bad"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[platforms]
+supported = ["roc-world"]
+purity = "pure"
+[purity]
+level = "journal_pure"
+"#;
+        assert!(parse_app_manifest(plat_mismatch, "bad-plat").is_err());
+
+        // 2. [purity].level = "pure" contradicts [capabilities.expr] requiring time.now (L3)
+        let expr_mismatch = r#"
+[app]
+id = "bad-expr"
+name = "Bad Expr"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[capabilities.expr]
+schema_version = 1
+required = { cap = "time.now" }
+[purity]
+level = "pure"
+"#;
+        assert!(parse_app_manifest(expr_mismatch, "bad-expr").is_err());
+
+        // 3. [purity].max_envelope_level < [purity].level fails closed
+        let env_mismatch = r#"
+[app]
+id = "bad-env"
+name = "Bad Env"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[purity]
+level = "fetch_impure"
+max_envelope_level = "pure"
+"#;
+        assert!(parse_app_manifest(env_mismatch, "bad-env").is_err());
+
+        // 4. [purity].composition_mode contradicts app.default_composition_mode
+        let mode_mismatch = r#"
+[app]
+id = "bad-mode"
+name = "Bad Mode"
+version = "0.1.0"
+default_composition_mode = "embed"
+[interfaces.cli]
+commands = ["bad"]
+[purity]
+level = "pure"
+composition_mode = "integrate"
+"#;
+        assert!(parse_app_manifest(mode_mismatch, "bad-mode").is_err());
+
+        // 5. Wildcard / unknown / RegistryProbe in [capabilities.expr] rejected fail-closed
+        for bad_cap in ["*", "<unknown>", "RegistryProbe", "not.a.real.cap"] {
+            let src = format!(
+                r#"
+[app]
+id = "bad-cap"
+name = "Bad Cap"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[capabilities.expr]
+schema_version = 1
+required = {{ cap = "{bad_cap}" }}
+"#
+            );
+            assert!(
+                parse_app_manifest(&src, "bad-cap").is_err(),
+                "expected `{bad_cap}` to be rejected in [capabilities.expr]"
+            );
+        }
+
+        // 6. Unknown field inside [purity] fails closed via deny_unknown_fields
+        let unknown_field = r#"
+[app]
+id = "bad-field"
+name = "Bad Field"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[purity]
+level = "pure"
+extra = true
+"#;
+        assert!(parse_app_manifest(unknown_field, "bad-field").is_err());
+
+        // 7. app.purity = "impure" contradicts [purity].level = "pure"
+        let app_purity_mismatch = r#"
+[app]
+id = "bad-app-purity"
+name = "Bad App Purity"
+version = "0.1.0"
+purity = "impure"
+[interfaces.cli]
+commands = ["bad"]
+[purity]
+level = "pure"
+"#;
+        assert!(parse_app_manifest(app_purity_mismatch, "bad-app-purity").is_err());
+
+        // 8. Legacy app.purity = "pure" or platforms.purity = "pure" + impure [capabilities.expr] without [purity]
+        let legacy_app_pure_expr_impure = r#"
+[app]
+id = "bad-legacy-app"
+name = "Bad Legacy App"
+version = "0.1.0"
+purity = "pure"
+[interfaces.cli]
+commands = ["bad"]
+[capabilities.expr]
+schema_version = 1
+required = { cap = "http.fetch" }
+"#;
+        assert!(parse_app_manifest(legacy_app_pure_expr_impure, "bad-legacy-app").is_err());
+
+        let legacy_plat_pure_expr_impure = r#"
+[app]
+id = "bad-legacy-plat"
+name = "Bad Legacy Plat"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[platforms]
+supported = ["roc-world"]
+purity = "pure"
+[capabilities.expr]
+schema_version = 1
+required = { cap = "http.fetch" }
+"#;
+        assert!(parse_app_manifest(legacy_plat_pure_expr_impure, "bad-legacy-plat").is_err());
+
+        // 9. Disallowed / unregistered caps inside [[capabilities.expr.optional]] rejected fail-closed
+        for bad_cap in ["*", "<unknown>", "RegistryProbe", "not.a.real.cap"] {
+            let src = format!(
+                r#"
+[app]
+id = "bad-opt-cap"
+name = "Bad Opt Cap"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["bad"]
+[capabilities.expr]
+schema_version = 1
+required = {{ cap = "Ui" }}
+[[capabilities.expr.optional]]
+id = "opt-bad"
+expr = {{ cap = "{bad_cap}" }}
+"#
+            );
+            assert!(
+                parse_app_manifest(&src, "bad-opt-cap").is_err(),
+                "expected `{bad_cap}` to be rejected in [[capabilities.expr.optional]]"
+            );
+        }
+
+        // 10. Legacy manifest omitting [purity], [capabilities.expr], app.purity, platforms.purity
+        //     but listing registered impure cap in [capabilities].request derives L5FetchImpure
+        let legacy_impure_req = r#"
+[app]
+id = "legacy-fetch"
+name = "Legacy Fetch"
+version = "0.1.0"
+[interfaces.cli]
+commands = ["fetch"]
+[capabilities]
+request = ["http.fetch"]
+"#;
+        let parsed = parse_app_manifest(legacy_impure_req, "legacy-fetch").unwrap();
+        assert_eq!(parsed.resolved_purity_level(), PurityLevel::L5FetchImpure);
+        let preflight = parsed
+            .to_preflight_manifest("release:legacy-fetch@0.1.0", None, None)
+            .unwrap();
+        assert_eq!(preflight.purity_level, PurityLevel::L5FetchImpure);
     }
 }

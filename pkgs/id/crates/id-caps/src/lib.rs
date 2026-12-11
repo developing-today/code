@@ -54,6 +54,7 @@ pub mod query_cap;
 pub mod query_ceiling;
 pub mod quota_cap;
 pub mod role_config;
+pub mod session_synth;
 pub mod shared_review;
 pub mod specialization;
 pub mod storage_binding;
