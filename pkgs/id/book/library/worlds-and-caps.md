@@ -63,6 +63,10 @@ The modules fall into families:
 - **The MCP bridge:** `mcp_bridge` and `mcp_policy` (#7914) — the translator and policy point that map MCP tool calls onto world-session frames. The bridge holds no credentials; the full tool list and policy rules are in [The MCP bridge](../reference/mcp.md).
 - **Singles:** `declaration` (the provider declaration lifecycle: `Filed`, `Admitted`, `Live`, `Suspended`, `Superseded`, `Stale`, `Tombstoned`), `http_fetch_url` (URL handling for the `http.fetch` provider), and `portal`.
 
+### Provider declaration admission
+
+`declaration::DeclarationRegistry` keeps provider identity bound to the signing key: a rotated key is a new identity, and reusing another key's registered name is refused. For `DeclarationScope::Federation(intent)`, each registry must enable that exact intent with `allow_federation_scope` and independently call `admit`; otherwise admission returns `declaration.federation_scope_not_configured`. A home registry's admission does not follow the signed manifest to a peer. Runtime admission starts at `excluded`, and discovery still requires a separate `mark_live` transition. This is an in-memory policy boundary, not a federation membership or transport protocol.
+
 ### The provider catalog
 
 `world_caps` registers the providers a guest can request through the `wants` protocol: `time.now`, `time.tick`, `random.u64`, `players`, `players.list`, `chat.say`, `chat.history`, `records.read`, `kv.get`, `kv.set`, `kv.delete`, `blob.put`, `blob.get`, `blob.delete`, `http.fetch`, `notify`, `schedule.at`, `schedule.cancel`, `world.info`, `device.info`, `form.present`, `form.result`, `form.cancel`, `loc.position`, `loc.watch`, `net.connect`, `http.request`, and `ws.connect`, each with argument schemas and bounds. The client-provider namespace constant is `CLIENT_PROVIDER_NAMESPACE = "client."` at `crates/id-caps/src/world_caps.rs:312`. Grants and ceilings are enforced host-side: a known but ungranted request returns a refusal event with a stable error code, never silent execution. The error codes are `cap_denied`, `unknown_cap`, `bad_args`, `failed`, `actor_denied`, `outside_ceiling`, and `result_too_large`.
