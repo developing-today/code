@@ -125,7 +125,9 @@ fn test_cursor_binds_clearance_origin_authority_and_effective_scope() {
         origin: QueryOrigin::Local,
     };
     let mut q = query();
-    q.cursor = run(&q, &snapshot, &policy, &Profile::INITIAL).unwrap().next;
+    q.cursor = run(&q, &snapshot, &policy, &Profile::INITIAL)
+        .unwrap()
+        .next_cursor;
     assert!(q.cursor.is_some());
     assert_eq!(
         run(&q, &snapshot, &policy, &Profile::INITIAL)
@@ -190,7 +192,7 @@ proptest! {
             let left = run(&q, &baseline, &policy, &Profile::INITIAL).unwrap();
             let right = run(&q, &expanded, &policy, &Profile::INITIAL).unwrap();
             prop_assert_eq!(&left, &right);
-            q.cursor = left.next;
+            q.cursor = left.next_cursor;
             if q.cursor.is_none() { break; }
         }
         // Explicit hidden graphs are as absent graphs, not an error signal.
