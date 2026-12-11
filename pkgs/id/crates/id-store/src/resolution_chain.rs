@@ -61,6 +61,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use ed25519_dalek::SigningKey;
+    use proptest::prop_assert_eq;
 
     use super::{UpstreamCandidates, resolve_priority};
     use crate::name_candidates::{ComparisonProfile, NameCandidate, NameCandidateStore, NamePath};
