@@ -570,7 +570,7 @@ describe("web shell conformance", () => {
     );
   });
 
-  it("zooms the browser graph locally without emitting remote input", () => {
+  it("zooms the browser graph locally without emitting remote input", async () => {
     root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
     const session = FakeSocket.all.find((candidate) => candidate.sent("join").length > 0);
     if (!session) throw new Error("the browser world session was not opened");
@@ -601,11 +601,18 @@ describe("web shell conformance", () => {
     expect(q("[data-world-zoom-level]").textContent).not.toBe("100%");
     expect(session.sentFrames.length).toBe(sentBeforeGesture);
 
+    const pinchClick = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 });
+    view.dispatchEvent(pinchClick);
+    expect(pinchClick.defaultPrevented).toBe(true);
+    expect(session.sentFrames.length).toBe(sentBeforeGesture);
+
     view.dispatchEvent(touchPointer("pointerup", 2, 60, 20));
     view.dispatchEvent(touchPointer("pointerup", 1, 24, 20));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const pinchedTransform = screen.style.transform;
     q<HTMLButtonElement>("[data-world-zoom-in]").click();
     expect(q("[data-world-zoom-level]").textContent).toBe("120%");
-    expect(screen.style.transform).not.toBe(initialTransform);
+    expect(screen.style.transform).not.toBe(pinchedTransform);
     expect(session.sentFrames.length).toBe(sentBeforeGesture);
     q<HTMLButtonElement>("[data-world-zoom-reset]").click();
     expect(q("[data-world-zoom-level]").textContent).toBe("100%");
