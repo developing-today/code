@@ -836,6 +836,12 @@ export function authorOptionsHtml(identities: AuthorIdentity[]): string {
     .join("");
 }
 
+/** The first-visit token entry shared by standalone and per-card comment forms. */
+function operatorTokenControlHtml(): string {
+  return `<label>Operator token <span class="muted">(needed for verified Drew/Muse posts after setup; saved only in this browser)</span></label><input type="password" name="operatorToken" autocomplete="off" placeholder="Paste operator token when issued">
+<button type="button" data-forget-operator-token>Forget saved token</button>`;
+}
+
 export function commentFormHtml(objectRef: string, opts: CommentFormOpts): string {
   const ghRefs = opts.githubRefs ?? [];
   const authorOptions = authorOptionsHtml(opts.identities);
@@ -847,8 +853,7 @@ export function commentFormHtml(objectRef: string, opts: CommentFormOpts): strin
     : "";
   return `<form class="cform" data-object="${esc(objectRef)}">
 <label>Comment as</label><select name="author" data-author-picker>${authorOptions}</select>
-<label>Operator token <span class="muted">(needed for verified Drew/Muse posts after setup; saved only in this browser)</span></label><input type="password" name="operatorToken" autocomplete="off" placeholder="Paste operator token when issued">
-<button type="button" data-forget-operator-token>Forget saved token</button>
+${operatorTokenControlHtml()}
 <label>Kind</label><div class="kinds">
 <label><input type="radio" name="kind" value="note" checked> Note — read when this is next picked up</label>
 <label><input type="radio" name="kind" value="message"> ✉ Message to Muse — the orchestrator triages it on its next pass</label>
@@ -1040,6 +1045,7 @@ export function cardCommentHtml(
   return `<div class="cbox"><details><summary>💬 Comments for the orchestrator${comments?.length ? ` (${comments.length})` : ""}</summary>${list}<form class="cform" data-object="${esc(objectRef)}"${ghRef ? ` data-ghref="${esc(ghRef)}"` : ""}>
 <input type="hidden" name="kind" value="message">
 <label>Comment as</label><select name="author" data-author-picker>${authorOptions}</select>
+${operatorTokenControlHtml()}
 <label>Comment</label><textarea name="body" rows="2" required placeholder="Note for the orchestrator…"></textarea>
 <div class="kinds">${ghBox}</div>
 <button type="submit">Send comment</button><div class="err"></div></form></details></div>`;

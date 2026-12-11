@@ -5166,6 +5166,7 @@ dependencies = [
  "rand 0.10.4",
  "rcgen",
  "redb 5.0.1",
+ "reqwest",
  "rpassword",
  "rusqlite",
  "russh",

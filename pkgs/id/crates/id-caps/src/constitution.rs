@@ -394,6 +394,8 @@ pub enum Outcome {
 ///
 /// # Errors
 ///
+/// The charter in force's own error when it is out of range (its fields are
+/// public, so a hand-built charter is checked here rather than trusted),
 /// [`ConstitutionError::AmendmentMismatch`] when the proposal's power and
 /// its `amended` field disagree, or the new charter's own error when it is
 /// out of range.
@@ -403,6 +405,7 @@ pub fn ratify(
     tally: Tally,
     now_ms: u64,
 ) -> Result<Outcome, ConstitutionError> {
+    charter.validate()?;
     let amends = proposal.power == Power::AmendCharter;
     match (&proposal.amended, amends) {
         (Some(next), true) => next.validate()?,
@@ -436,6 +439,7 @@ pub fn ratify(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     const fn tally(eligible: u64, approve: u64, reject: u64) -> Tally {
         Tally {
@@ -644,5 +648,84 @@ mod tests {
             serde_json::to_string(&Power::AmendCharter).unwrap(),
             r#""amend_charter""#
         );
+    }
+
+    #[test]
+    fn an_out_of_range_charter_in_force_never_ratifies() {
+        let charter = Charter {
+            ordinary: Threshold {
+                quorum_percent: 0,
+                approve_percent: 51,
+            },
+            ..Charter::default()
+        };
+        let proposal = Proposal {
+            power: Power::ContentRules,
+            opened_at_ms: 0,
+            amended: None,
+        };
+        assert_eq!(
+            ratify(&charter, &proposal, tally(10, 0, 0), LATER),
+            Err(ConstitutionError::BadThreshold { field: "ordinary" })
+        );
+    }
+
+    /// Reference oracle for `Threshold::met_by`, written as exact rational
+    /// comparisons rather than the scaled integer form.
+    fn reference_met(t: Threshold, eligible: u64, approve: u64, reject: u64) -> bool {
+        let cast = u128::from(approve) + u128::from(reject);
+        let eligible = u128::from(eligible);
+        if eligible == 0 || cast > eligible {
+            return false;
+        }
+        let turnout_ok = cast * 100 >= eligible * u128::from(t.quorum_percent);
+        let share_ok = if cast == 0 {
+            t.approve_percent == 0
+        } else {
+            u128::from(approve) * 100 >= cast * u128::from(t.approve_percent)
+        };
+        turnout_ok && share_ok
+    }
+
+    fn any_valid_threshold() -> impl Strategy<Value = Threshold> {
+        (1u8..=100, 51u8..=100).prop_map(|(quorum_percent, approve_percent)| Threshold {
+            quorum_percent,
+            approve_percent,
+        })
+    }
+
+    fn any_tally() -> impl Strategy<Value = Tally> {
+        (0u64..=1_000)
+            .prop_flat_map(|eligible| (Just(eligible), 0..=eligible))
+            .prop_flat_map(|(eligible, cast)| (Just(eligible), Just(cast), 0..=cast))
+            .prop_map(|(eligible, cast, approve)| tally(eligible, approve, cast - approve))
+    }
+
+    proptest! {
+        #[test]
+        fn met_by_matches_the_reference(t in any_valid_threshold(), v in any_tally()) {
+            prop_assert_eq!(t.met_by(v), reference_met(t, v.eligible, v.approve, v.reject));
+        }
+
+        #[test]
+        fn a_stricter_threshold_never_passes_what_a_weaker_one_refuses(
+            weak in any_valid_threshold(),
+            strict in any_valid_threshold(),
+            v in any_tally(),
+        ) {
+            prop_assume!(strict.at_least(weak));
+            prop_assert!(!strict.met_by(v) || weak.met_by(v));
+        }
+
+        #[test]
+        fn a_valid_amendment_threshold_never_passes_what_ordinary_refuses(
+            ordinary in any_valid_threshold(),
+            amendment in any_valid_threshold(),
+            v in any_tally(),
+        ) {
+            let charter = Charter { ordinary, amendment, ..Charter::default() };
+            prop_assume!(charter.validate().is_ok());
+            prop_assert!(!amendment.met_by(v) || ordinary.met_by(v));
+        }
     }
 }

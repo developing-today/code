@@ -1,4 +1,4 @@
-# Signed platform performance evidence
+# Design: signed platform performance evidence
 
 ## Decision
 

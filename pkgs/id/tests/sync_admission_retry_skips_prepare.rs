@@ -1,7 +1,13 @@
 //! Commit retry prepare-cursor resume oracle for SyncAdmission
 //! (P-ING-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -137,8 +143,12 @@ struct AnnotatingPrepare {
 }
 
 impl PrepareHook for AnnotatingPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { "ns/cp" }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        "ns/cp"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.calls.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Annotate(vec![Annotation::new("ns/cp", "ok", b"1".to_vec()).unwrap()])
@@ -175,7 +185,8 @@ fn retry_after_transient_reauth_denial_skips_completed_prepare() {
             &env,
             &context("alice", TENANT_A),
             1000,
-        ).unwrap_err();
+        )
+        .unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
     assert_eq!(prep_calls.load(Ordering::SeqCst), 1);
 
@@ -187,7 +198,8 @@ fn retry_after_transient_reauth_denial_skips_completed_prepare() {
             &env,
             &context("alice", TENANT_A),
             1000,
-        ).unwrap();
+        )
+        .unwrap();
     match res {
         SyncAdmissionOutcome::Committed { annotations, .. } => {
             assert_eq!(annotations.len(), 1);

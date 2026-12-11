@@ -192,3 +192,140 @@ fn prepare_hook_follow_ups_are_returned_without_inline_recursion() {
     assert_eq!(follow_ups.len(), 1);
     assert_eq!(follow_ups[0].operation_id, follow_op);
 }
+
+#[test]
+fn lifecycle_rejection_labels_cover_lifecycle_owned_failures() {
+    use id::admission::LifecycleRejection as R;
+
+    let op = OperationId::new("op-1").unwrap();
+    let hook = HookId::new("hook-1").unwrap();
+    let cases = [
+        (
+            R::InvalidLabel {
+                field: "operation_id",
+                problem: "bad",
+            },
+            "input",
+            "malformed",
+        ),
+        (
+            R::Replay {
+                operation_id: op.clone(),
+                problem: "rebound".into(),
+            },
+            "replay",
+            "replay",
+        ),
+        (
+            R::ReentrantOperation { operation_id: op },
+            "replay",
+            "reentrant",
+        ),
+        (
+            R::Vetoed {
+                hook: hook.clone(),
+                reason: "policy".into(),
+            },
+            "prepare",
+            "vetoed",
+        ),
+        (
+            R::HookContract {
+                hook,
+                problem: "over budget".into(),
+            },
+            "prepare",
+            "hook_contract",
+        ),
+        (
+            R::CommitFailed {
+                problem: "store busy".into(),
+            },
+            "commit",
+            "commit_failed",
+        ),
+        (
+            R::OutboxUnavailable {
+                problem: "unreadable journal".into(),
+            },
+            "outbox",
+            "outbox_unavailable",
+        ),
+    ];
+
+    for (rejection, stage, class) in cases {
+        assert_eq!(
+            (rejection.stage(), rejection.class()),
+            (stage, class),
+            "{rejection:?}"
+        );
+    }
+}
+
+#[test]
+fn lifecycle_rejection_labels_preserve_gate_classes_at_both_stages() {
+    use id::admission::LifecycleRejection;
+    use id_core::signed_envelope::EnvelopeError;
+
+    let cases = [
+        (
+            AdmissionRejection::InvalidContext {
+                field: "principal",
+                problem: "empty",
+            },
+            "malformed",
+        ),
+        (
+            AdmissionRejection::Malformed(EnvelopeError::Field {
+                field: "domain",
+                problem: "missing",
+            }),
+            "malformed",
+        ),
+        (
+            AdmissionRejection::Unsupported(EnvelopeError::UnsupportedVersion(99)),
+            "unsupported",
+        ),
+        (
+            AdmissionRejection::Payload(EnvelopeError::PayloadLength {
+                declared: 10,
+                actual: 4,
+            }),
+            "payload",
+        ),
+        (AdmissionRejection::BadSignature, "bad_signature"),
+        (
+            AdmissionRejection::SignerBinding {
+                signer_id: "alice".into(),
+                problem: "unknown signer",
+            },
+            "signer_binding",
+        ),
+        (
+            AdmissionRejection::Unauthorized {
+                problem: "tenant mismatch".into(),
+            },
+            "unauthorized",
+        ),
+        (
+            AdmissionRejection::Policy {
+                problem: "domain denied".into(),
+            },
+            "policy",
+        ),
+    ];
+
+    for (cause, class) in cases {
+        let stages = [
+            (LifecycleRejection::Gate(cause.clone()), "gate"),
+            (LifecycleRejection::Reauthorization(cause), "reauthorize"),
+        ];
+        for (rejection, stage) in stages {
+            assert_eq!(
+                (rejection.stage(), rejection.class()),
+                (stage, class),
+                "{rejection:?}"
+            );
+        }
+    }
+}

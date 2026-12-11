@@ -116,6 +116,16 @@ def evaluate(before, during, after, window):
                     "%s: observation %s has no ordered startedAt/finishedAt"
                     % (name, observation.get("url"))
                 )
+            elif name == "during" and not (
+                window["--outage-start"]
+                <= started
+                <= finished
+                <= window["--outage-end"]
+            ):
+                gaps.append(
+                    "during: observation %s is not inside the outage window"
+                    % observation["url"]
+                )
             urls.append(observation["url"])
         if len(set(urls)) != len(urls):
             gaps.append("%s: duplicate observation urls" % name)
@@ -143,7 +153,7 @@ def evaluate(before, during, after, window):
             gaps.append("before: record finishes after the outage started")
     if bounds.get("during") and bounds["during"][0] is not None:
         started, finished = bounds["during"]
-        if not outage_start <= started and finished <= outage_end:
+        if not outage_start <= started <= finished <= outage_end:
             gaps.append("during: record is not inside the outage window")
     if bounds.get("after") and bounds["after"][0] is not None:
         if not bounds["after"][0] >= restored_at:
