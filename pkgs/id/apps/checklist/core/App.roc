@@ -1034,3 +1034,50 @@ expect {
     and snapshot(restore("not json")) == snapshot(init(0))
     and update(back, 1, "as bob").last_msg == "AS bob ops=6"
 }
+
+# VTODO export reads the selected reconciled list, ignores the display filter
+# and tombstones, and uses the caller's persistent namespace and UTC stamp.
+expect {
+    m = run(init(0), [
+        "list groceries",
+        "add m1 Milk, cheese",
+        "check m1",
+        "add d1 Deleted item",
+        "delete d1",
+        "list errands",
+        "add e1 Call Zoë",
+        "list groceries",
+        "filter open",
+        "export_vtodo household-01 20261211T090807Z",
+    ])
+    again = run(m, ["export_vtodo household-01 20261211T090807Z"])
+    Str.contains(m.last_msg, "UID:household-01.groceries.m1")
+    and Str.contains(m.last_msg, "DTSTAMP:20261211T090807Z")
+    and Str.contains(m.last_msg, "SUMMARY:Milk\\, cheese")
+    and Str.contains(m.last_msg, "STATUS:COMPLETED")
+    and !Str.contains(m.last_msg, "Deleted item")
+    and !Str.contains(m.last_msg, "Call Zoë")
+    and !Str.contains(m.last_msg, "alice")
+    and m.last_msg == again.last_msg
+}
+
+# An unresolved concurrent completion edit exports the reconciled visible
+# value only; conflict heads and replica operation metadata stay private.
+expect {
+    base = run(init(0), ["add m1 Milk", "sync alice bob"])
+    conflicted = run(base, ["as bob", "check m1", "as alice", "uncheck m1", "syncall", "export_vtodo household-01 20261211T090807Z"])
+    shown = list_items(current_ops(conflicted), "todo")
+    chosen = List.first(shown)
+    exported_status = match chosen {
+        Ok(item) => if item.done { "STATUS:COMPLETED" } else { "STATUS:NEEDS-ACTION" }
+        Err(_) => "missing"
+    }
+    Str.contains(conflicted.last_msg, "UID:household-01.todo.m1")
+    and Str.contains(conflicted.last_msg, exported_status)
+    and !Str.contains(conflicted.last_msg, "conflict")
+    and !Str.contains(conflicted.last_msg, "bob")
+    and (match chosen {
+        Ok(item) => item.done_conflict
+        Err(_) => Bool.False
+    })
+}
