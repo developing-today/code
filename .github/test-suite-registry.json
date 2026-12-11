@@ -3566,6 +3566,19 @@
       "notes": "Native-redb row oracle for E6 shared event/body/chain/fork persistence, generated keys/bodies and aborted partial writes; tenant protocol and row-layer tests. This is not EventStoreBackend conformance."
     },
     {
+      "id": "id.rust.id-store.resolution-chain.unit",
+      "paths": ["pkgs/id/crates/id-store/src/resolution_chain.rs"],
+      "invocation": "cargo test --manifest-path pkgs/id/Cargo.toml -p id-store --lib resolution_chain",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Pure ordered-upstream priority selection, preserving all matching candidates from the winning authority."
+    },
+    {
       "id": "id.rust.id-currency-registry.integration",
       "paths": [
         "pkgs/id/crates/id-currency-registry/tests/acceptance.rs",
