@@ -72,6 +72,11 @@ reader.update(1, "miss");
 reader.update(1, "progress");
 const progress = privateDoc(reader.view());
 const progressLine = JSON.stringify(progress);
+const byCard = new Map(progress.reviews.map((r) => [r.card_id, r]));
+assert.equal(byCard.get(deck.cards[0].id).box, 1);
+assert.equal(byCard.get(deck.cards[0].id).due_day, 1);
+assert.equal(byCard.get(deck.cards[1].id).box, 0);
+assert.equal(byCard.get(deck.cards[1].id).due_day, 1);
 assert.equal(progress.reviews.length, 2);
 assert.ok(!progressLine.includes("milli") && !progressLine.includes("0.000003"), "personal snapshot copied deck content");
 reader.update(1, "deck");
@@ -85,8 +90,17 @@ const restored = await web(resume);
 const nativeState = restored.snapshot();
 const reopened = await web([]);
 reopened.restore(nativeState);
+reopened.update(1, "deck");
+assert.deepEqual(publicDoc(reopened.view()), deck, "runtime restore silently dropped the deck");
 reopened.update(1, "progress");
 assert.deepEqual(privateDoc(reopened.view()), progress, "wasm runtime snapshot did not resume the same session");
+
+for (const cmd of ["day 1", "next", "show", "remember", "day 0", "progress"]) reopened.update(1, cmd);
+const later = privateDoc(reopened.view());
+assert.equal(later.day, 1, "study day moved backward");
+const again = later.reviews.find((r) => r.card_id === deck.cards[0].id);
+assert.equal(again.box, 2);
+assert.equal(again.due_day, 3, "second successful recall should be due two days later");
 
 // Corrupt only the final element so a partially applied replacement is observable.
 const bad = structuredClone(deck);
