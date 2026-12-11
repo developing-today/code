@@ -448,9 +448,7 @@ function splitImportRecord(record: unknown): Record<string, unknown>[] | null {
   if (!Array.isArray(rec.items) || rec.items.length === 0) return null;
   if (utf8ByteLength(JSON.stringify(record)) <= IMPORT_PART_MAX_BYTES) return null;
   const envelopeBytes = (items: unknown[]): number =>
-    utf8ByteLength(
-      JSON.stringify({ record: { ...rec, items }, part: { index: 999999, of: 999999, final: true } }),
-    );
+    utf8ByteLength(JSON.stringify({ record: { ...rec, items }, part: { index: 999999, of: 999999, final: true } }));
   const parts: Record<string, unknown>[] = [];
   let current: unknown[] = [];
   for (const item of rec.items) {
@@ -504,9 +502,7 @@ async function runImport(args: ParsedArgs): Promise<void> {
         : "(unknown)";
     const splitParts = splitImportRecord(record);
     if (args.dryRun) {
-      console.log(
-        JSON.stringify({ setId, result: "dry-run", ...(splitParts ? { parts: splitParts.length } : {}) }),
-      );
+      console.log(JSON.stringify({ setId, result: "dry-run", ...(splitParts ? { parts: splitParts.length } : {}) }));
       continue;
     }
     if (splitParts) {
@@ -679,9 +675,7 @@ async function main(): Promise<void> {
     return;
   }
   if (args.verb === "draft") {
-    console.log(
-      JSON.stringify(await doorCall(`/v1/decisions/sets/${encodeURIComponent(args.setId!)}/draft`, "GET")),
-    );
+    console.log(JSON.stringify(await doorCall(`/v1/decisions/sets/${encodeURIComponent(args.setId!)}/draft`, "GET")));
     return;
   }
   if (args.verb === "draft-put") {

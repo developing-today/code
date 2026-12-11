@@ -18,7 +18,9 @@ import unittest
 from unittest.mock import patch
 
 HERE = pathlib.Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("override_ledger", HERE / "override_ledger.py")
+_spec = importlib.util.spec_from_file_location(
+    "override_ledger", HERE / "override_ledger.py"
+)
 ledger = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ledger)
 
@@ -51,15 +53,21 @@ class HomeManagerApplyTests(unittest.TestCase):
             root = pathlib.Path(tmp)
             ledger_dir = root / "overrides"
             record_path = self.write_record(root, valid_record())
-            expected_command = ["/nix/store/home-manager/bin/home-manager", "switch", "--flake", ".#user"]
+            expected_command = [
+                "/nix/store/home-manager/bin/home-manager",
+                "switch",
+                "--flake",
+                ".#user",
+            ]
 
             def run(command, check=False):
                 self.assertEqual(command, expected_command)
                 self.assertEqual(len(ledger.load_ledger(ledger_dir)), 1)
                 return subprocess.CompletedProcess(command, 0)
 
-            with patch.object(shutil, "which", return_value=expected_command[0]), patch.object(
-                subprocess, "run", side_effect=run
+            with (
+                patch.object(shutil, "which", return_value=expected_command[0]),
+                patch.object(subprocess, "run", side_effect=run),
             ):
                 result = ledger.main(
                     [
@@ -85,9 +93,10 @@ class HomeManagerApplyTests(unittest.TestCase):
             record = valid_record()
             del record["probe"]
             record_path = self.write_record(root, record)
-            with patch.object(shutil, "which", return_value="/bin/home-manager"), patch.object(
-                subprocess, "run"
-            ) as run:
+            with (
+                patch.object(shutil, "which", return_value="/bin/home-manager"),
+                patch.object(subprocess, "run") as run,
+            ):
                 result = ledger.main(
                     [
                         "apply",
@@ -109,10 +118,13 @@ class HomeManagerApplyTests(unittest.TestCase):
             ledger_dir = root / "overrides"
             record_path = self.write_record(root, valid_record())
             command = ["/bin/home-manager", "switch", "--flake", ".#user"]
-            with patch.object(shutil, "which", return_value=command[0]), patch.object(
-                subprocess,
-                "run",
-                return_value=subprocess.CompletedProcess(command, 7),
+            with (
+                patch.object(shutil, "which", return_value=command[0]),
+                patch.object(
+                    subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(command, 7),
+                ),
             ):
                 result = ledger.main(
                     [
@@ -136,9 +148,10 @@ class HomeManagerApplyTests(unittest.TestCase):
             root = pathlib.Path(tmp)
             ledger_dir = root / "overrides"
             record_path = self.write_record(root, valid_record())
-            with patch.object(shutil, "which", return_value="/bin/home-manager"), patch.object(
-                subprocess, "run"
-            ) as run:
+            with (
+                patch.object(shutil, "which", return_value="/bin/home-manager"),
+                patch.object(subprocess, "run") as run,
+            ):
                 with self.assertRaises(SystemExit) as raised:
                     ledger.main(
                         [

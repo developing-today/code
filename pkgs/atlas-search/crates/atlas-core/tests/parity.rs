@@ -622,8 +622,7 @@ fn explicit_publish_file_keeps_labels_and_vectors_in_the_selected_database() {
         .unwrap();
     drop(writable);
 
-    let backend =
-        LocalBackend::open_publish_file(db.to_str().unwrap(), DEFAULT_VEC_TABLE).unwrap();
+    let backend = LocalBackend::open_publish_file(db.to_str().unwrap(), DEFAULT_VEC_TABLE).unwrap();
     assert_eq!(backend.has_vector_store(), Some(false));
     let (opts, filters) = case_request("fts_default");
     let embedder = FixedEmbedder { raw: Vec::new() };

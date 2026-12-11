@@ -1,6 +1,6 @@
 #![cfg(feature = "queue-broker")]
 
-use fleet_queue::turso_queue::{dedupe_key_base, kind_family, WorkIdentity};
+use fleet_queue::turso_queue::{WorkIdentity, dedupe_key_base, kind_family};
 
 #[test]
 fn kind_family_maps_known_kinds_and_rejects_unknown() {

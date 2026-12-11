@@ -87,6 +87,7 @@
 use std::fmt;
 
 use id_core::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
+use id_core::id_namespace::ServerAuthority;
 use id_core::namespace_definition::{
     CoreKind, LocalRegistry, NamespaceDefinition, NamespaceError, NamespaceId, RegistryId,
 };
@@ -637,6 +638,55 @@ fn string_field<'a>(
     }
 }
 
+/// Immutable key for one successful namespace resolution.
+///
+/// Equality covers every contextual dimension: normalized server authority,
+/// local registry, namespace, handler/schema contract, and registry generation.
+/// This is a snapshot only; callers compare it with a fresh value when they
+/// need to check whether their prior resolution is still current.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamespaceResolutionContext {
+    server_authority: ServerAuthority,
+    registry_id: RegistryId,
+    namespace_id: NamespaceId,
+    handler: id_core::namespace_definition::Token,
+    schema_version: u64,
+    registry_generation: u64,
+}
+
+impl NamespaceResolutionContext {
+    /// The normalized server authority used for this resolution.
+    #[must_use]
+    pub const fn server_authority(&self) -> &ServerAuthority {
+        &self.server_authority
+    }
+    /// The local registry that resolved the namespace.
+    #[must_use]
+    pub const fn registry_id(&self) -> &RegistryId {
+        &self.registry_id
+    }
+    /// The namespace selected in that registry.
+    #[must_use]
+    pub const fn namespace_id(&self) -> &NamespaceId {
+        &self.namespace_id
+    }
+    /// The registered handler identifier.
+    #[must_use]
+    pub const fn handler(&self) -> &id_core::namespace_definition::Token {
+        &self.handler
+    }
+    /// The handler schema version.
+    #[must_use]
+    pub const fn schema_version(&self) -> u64 {
+        self.schema_version
+    }
+    /// The registry generation captured at resolution time.
+    #[must_use]
+    pub const fn registry_generation(&self) -> u64 {
+        self.registry_generation
+    }
+}
+
 /// A local registry's versioned state: its definitions, the
 /// generation they are at, and the audit log of how they got there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -689,6 +739,28 @@ impl RegistryState {
         namespace: &NamespaceId,
     ) -> Result<&NamespaceDefinition, RegistryStateError> {
         Ok(self.registry.resolve(namespace)?)
+    }
+
+    /// Resolves a namespace and captures the complete contextual key for that
+    /// result. The supplied authority is normalized by `ServerAuthority`'s
+    /// parser; this state does not infer it from the registry ID.
+    ///
+    /// This has the same definition-presence semantics as [`Self::resolve`];
+    /// time-aware directory reads should continue to use [`Self::resolve_live`].
+    pub fn resolve_context(
+        &self,
+        server_authority: ServerAuthority,
+        namespace: &NamespaceId,
+    ) -> Result<NamespaceResolutionContext, RegistryStateError> {
+        let definition = self.resolve(namespace)?;
+        Ok(NamespaceResolutionContext {
+            server_authority,
+            registry_id: self.registry_id().clone(),
+            namespace_id: definition.namespace.clone(),
+            handler: definition.handler.clone(),
+            schema_version: definition.schema_version,
+            registry_generation: self.generation,
+        })
     }
 
     /// Every definition at the current generation, by name.

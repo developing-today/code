@@ -19,11 +19,16 @@ import { eventsProjectionJson } from "./events-projection.ts";
 import { searchItemsAsync } from "./search.ts";
 import {
   loadBoardSummariesAsync,
+  loadDesignMatchAsync,
+  loadItemCopiesAsync,
   loadPoolAsync,
+  loadPrimaryEpicAsync,
   loadQuotaProjectionAsync,
   loadReleaseSnapshotsAsync,
   loadRoadmapRowsAsync,
 } from "./async-store.ts";
+import type { ProjectPoolItem } from "../collector/pool.ts";
+import type { PoolItemCopy } from "./store.ts";
 import { freshnessFromSummaries, overviewFromPool, programFromPool, queueFromPool } from "./waves.ts";
 
 export interface AsyncReadApiDeps {
@@ -42,14 +47,86 @@ export async function projectsJsonAsync(deps: AsyncReadApiDeps) {
 }
 
 export async function itemJsonAsync(deps: AsyncReadApiDeps, ref: string): Promise<{ status: number; body: unknown }> {
-  // CF-7 (#14947): negative lookups use pm_items_ref_idx (migration 0001)
-  // without materialising the pool. Existing refs retain the whole-pool
-  // genealogy oracle until a behavior-preserving indexed traversal lands.
-  const exists = await deps.db.all<{ present: number }>("SELECT 1 AS present FROM pm_items WHERE ref = ? LIMIT 1", [ref]);
-  if (exists.length === 0) return { status: 404, body: { error: `no pool item with ref ${ref}` } };
-  const pool = await loadPoolAsync(deps.db);
-  const item = pool.find((entry) => entry.ref === ref);
-  if (!item) return { status: 404, body: { error: `no pool item with ref ${ref}` } };
+  // CF-7 (#14947): the indexed genealogy traversal. A known ref no
+  // longer materialises the whole pool: the item's board copies come
+  // from pm_items_ref_idx, the parent chain is walked ref by ref,
+  // historical parents are fetched by ref, and the derivation's two
+  // label finds (primary epic, spawned-by design) run as bounded
+  // first-match reads. The rows gathered are exactly the rows
+  // deriveGenealogy can consult — every board copy of every ref it
+  // can reach, plus the two first-match rows — re-ordered into pool
+  // order, so the derivation runs over the same effective pool and
+  // the served body is the whole-pool oracle's, byte for byte
+  // (pinned by test/read-api-async.test.ts against the sync handler,
+  // duplicate-board copies included). Negative lookups stay the
+  // single indexed probe they were: zero rows, no traversal.
+  const copies = await loadItemCopiesAsync(deps.db, ref);
+  if (copies.length === 0) return { status: 404, body: { error: `no pool item with ref ${ref}` } };
+  const item = (copies[0] as PoolItemCopy).item;
+
+  const included = new Map<string, PoolItemCopy>();
+  const copiesByRef = new Map<string, PoolItemCopy[]>();
+  const addCopies = (rows: readonly PoolItemCopy[]) => {
+    for (const row of rows) {
+      const key = `${row.boardId}\n${row.item.ref}`;
+      if (included.has(key)) continue;
+      included.set(key, row);
+      const list = copiesByRef.get(row.item.ref) ?? [];
+      list.push(row);
+      copiesByRef.set(row.item.ref, list);
+    }
+  };
+  addCopies(copies);
+  const fetchCopies = async (target: string) => {
+    if (!copiesByRef.has(target)) addCopies(await loadItemCopiesAsync(deps.db, target));
+    return copiesByRef.get(target) ?? [];
+  };
+  // The derivation's byRef merge over one ref's copies, in pool
+  // order: the first copy wins, a populated Kind fills from a later
+  // satellite copy that omits it (genealogy.ts).
+  const merged = (rows: readonly PoolItemCopy[]): ProjectPoolItem | undefined => {
+    let current: ProjectPoolItem | undefined;
+    for (const row of rows) {
+      current = current ? { ...current, kind: current.kind ?? row.item.kind } : row.item;
+    }
+    return current;
+  };
+
+  // Walk the parent chain exactly as the derivation does, fetching
+  // each ancestor's copies by ref; the walk also collects the chain
+  // so the design fallback below knows whether the chain already
+  // carries a design, as the derivation checks the chain first.
+  const chain: ProjectPoolItem[] = [];
+  const seen = new Set<string>([item.ref]);
+  let cursor = item.parentRef ? merged(await fetchCopies(item.parentRef)) : undefined;
+  while (cursor && !seen.has(cursor.ref)) {
+    chain.push(cursor);
+    seen.add(cursor.ref);
+    cursor = cursor.parentRef ? merged(await fetchCopies(cursor.parentRef)) : undefined;
+  }
+  for (const historicalRef of item.historicalParentRefs ?? []) await fetchCopies(historicalRef);
+
+  const labelTarget = (labels: string[], prefix: string): string | null =>
+    labels.find((label) => label.startsWith(prefix))?.slice(prefix.length) ?? null;
+  const primarySlug = labelTarget(item.labels ?? [], "primary-parent/");
+  if (primarySlug) {
+    const epic = await loadPrimaryEpicAsync(deps.db, `epic/${primarySlug}`);
+    if (epic) addCopies([epic]);
+  }
+  const chainHasDesign = chain.some(
+    (entry) => (entry.labels ?? []).includes("kind/design") || entry.kind === "Design",
+  );
+  if (!chainHasDesign) {
+    const designLabel = labelTarget(item.labels ?? [], "design/");
+    if (designLabel) {
+      const design = await loadDesignMatchAsync(deps.db, `design/${designLabel}`);
+      if (design) addCopies([design]);
+    }
+  }
+
+  const pool = [...included.values()]
+    .sort((a, b) => a.boardId.localeCompare(b.boardId) || a.item.ref.localeCompare(b.item.ref))
+    .map((row) => row.item);
   const genealogy = deriveGenealogy(item, pool);
   return {
     status: 200,
@@ -169,7 +246,11 @@ export function createAsyncReadApiHandler(deps: AsyncReadApiDeps): (req: Request
     if (req.method === "GET" && path === "/api/roadmap.json") return json(await roadmapJsonAsync(deps));
     if (req.method === "GET" && path === "/api/releases.json") return json(await releasesJsonAsync(deps));
     if (req.method === "GET" && path === "/api/events.json") {
-      const { status, body } = await eventsProjectionJson(deps.db, new URL(req.url).searchParams, deps.now ?? (() => new Date().toISOString()));
+      const { status, body } = await eventsProjectionJson(
+        deps.db,
+        new URL(req.url).searchParams,
+        deps.now ?? (() => new Date().toISOString()),
+      );
       return json(body, status);
     }
     if (req.method === "GET" && path === "/api/quota.json") {
