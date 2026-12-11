@@ -2,14 +2,14 @@
 id = "atlas-notes"
 name = "Atlas Notes"
 version = "0.1.0"
-description = "Find and open an exact note revision in a reader-scoped synthetic notebook."
+description = "Publish sample notes in an ID session, grant one revision, then search and open it as another reader."
 
 [program]
 kind = "local-service"
 source = "serve.py"
 
 [interfaces.cli]
-commands = ["search", "inspect", "open"]
+commands = ["reader", "publish", "search", "inspect", "open"]
 
 [interfaces.web]
 mode = "direct"
