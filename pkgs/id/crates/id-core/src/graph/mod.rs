@@ -9,6 +9,7 @@
 
 pub mod append_list;
 pub mod attribute;
+pub mod blob_migration;
 pub mod blob_object;
 pub mod board_view;
 pub mod comment_projection;
