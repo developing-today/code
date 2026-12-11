@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -106,12 +106,40 @@ fn world_journal_signer_key_replacement_invalidates_old_key() {
         ScopeBindingAuthorizer,
     );
     let admission = WorldJournalAdmission::durable(tmp.path(), gate, AllowReauth::new(1));
-    let old_e = carrier(WORLD_JOURNAL_DOMAIN, "alice", &old_k, TENANT_A, serde_json::to_vec(&sample_entry(4)).unwrap());
-    let new_e = carrier(WORLD_JOURNAL_DOMAIN, "alice", &new_k, TENANT_A, serde_json::to_vec(&sample_entry(5)).unwrap());
+    let old_e = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &old_k,
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(4)).unwrap(),
+    );
+    let new_e = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &new_k,
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(5)).unwrap(),
+    );
 
-    assert!(admission.admit_append(&mut journal, op("wj-rot-old"), &old_e, &ctx("alice", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(
+                &mut journal,
+                op("wj-rot-old"),
+                &old_e,
+                &ctx("alice", TENANT_A)
+            )
+            .is_err()
+    );
     assert!(matches!(
-        admission.admit_append(&mut journal, op("wj-rot-new"), &new_e, &ctx("alice", TENANT_A)).unwrap(),
+        admission
+            .admit_append(
+                &mut journal,
+                op("wj-rot-new"),
+                &new_e,
+                &ctx("alice", TENANT_A)
+            )
+            .unwrap(),
         WorldJournalAdmissionOutcome::Committed { .. }
     ));
 }
