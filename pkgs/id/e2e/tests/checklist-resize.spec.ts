@@ -50,12 +50,21 @@ async function records(page: import("@playwright/test").Page, sessionId: string)
   }).checklistRecords(id), sessionId);
 }
 
+async function expectWasmReady(page: import("@playwright/test").Page) {
+  const host = page.locator("roc-wasm-app");
+  await expect.poll(() => host.evaluate((element: HTMLElement & { sessionState: string }) => ({
+    state: element.sessionState,
+    shadowText: element.shadowRoot?.textContent?.trim() ?? "",
+  }))).toMatchObject({ state: "ready" });
+}
+
 test("Checklist keeps the selected draft through resize and writes one edit per window", async ({ browser }) => {
   const context = await browser.newContext();
   const first = await context.newPage();
   const second = await context.newPage();
 
   await first.goto(`${baseUrl}/apps/checklist/tests/web-resume.html`);
+  await expectWasmReady(first);
   await expect(first.getByRole("heading", { name: "Checklist: todo" })).toBeVisible();
 
   await first.getByRole("textbox", { name: "New task" }).fill("Morning plan");
@@ -92,6 +101,7 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
   await expect(first.getByRole("table")).toContainText("Reconcile the weekly plan");
 
   await second.goto(`${baseUrl}/apps/checklist/tests/web-resume.html?window=second`);
+  await expectWasmReady(second);
   await expect(second.getByRole("heading", { name: "Checklist: todo" })).toBeVisible();
   await expect.poll(async () => records(second, "checklist-second")).toMatchObject({ ops: 0, items: 0, selected: "" });
   await second.getByRole("textbox", { name: "New task" }).fill("Separate window");
