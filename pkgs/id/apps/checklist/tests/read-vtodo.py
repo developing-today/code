@@ -36,6 +36,8 @@ def main():
         raise ValueError("Invalid physical line length or line ending")
     if not any(line.startswith(b" ") for line in lines):
         raise ValueError("The acceptance fixture must exercise UTF-8 folding")
+    if any(marker in data for marker in (b"alice", b"bob", b"Unrelated private", b"Obsolete task")):
+        raise ValueError("An unrelated task or replica leaked into the snapshot")
     decoded = read_icalendar(data)
     if decoded != read_vobject(data):
         raise ValueError("Independent readers disagree on UID, summary or completion")
