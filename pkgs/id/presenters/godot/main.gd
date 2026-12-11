@@ -13,6 +13,7 @@ var pending_grant := ""
 var selected_world := "lobby"
 var active_module_hash := ""
 var snapshot_id: Dictionary = {}
+var smoke_snapshot_received := false
 var smoke_mode := false
 var smoke_finished := false
 
@@ -241,6 +242,7 @@ func _read_packets() -> void:
 func _handle_frame(frame: Dictionary) -> void:
 	match str(frame.get("type", "")):
 		"snapshot":
+			smoke_snapshot_received = true
 			var snapshot: Variant = frame.get("snapshot")
 			var sequence: Variant = snapshot.get("current_sequence") if snapshot is Dictionary else null
 			if snapshot is Dictionary and snapshot.get("world_id") == selected_world and (sequence is int or sequence is float) and sequence >= 0 and float(sequence) == floor(float(sequence)):
@@ -258,8 +260,13 @@ func _handle_frame(frame: Dictionary) -> void:
 			else:
 				_set_status("Received a view without text data", true)
 		"error":
-			if smoke_mode:
-				print("ID_GODOT_REFUSAL " + str(frame.get("code", "join-refused")))
+			if smoke_mode and not smoke_finished:
+				smoke_finished = true
+				# Never serialize host error text/code; it is not trusted output.
+				var refusal := {"reason": "host-error", "snapshot_received": smoke_snapshot_received}
+				if not OS.has_feature("web"):
+					print("ID_GODOT_REFUSAL " + JSON.stringify(refusal))
+					get_tree().quit()
 			_set_status("World error: %s" % frame.get("message", "unspecified"), true)
 		_:
 			# Other contract frames (events, replies and future additions) are
