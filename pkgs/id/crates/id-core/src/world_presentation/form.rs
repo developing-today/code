@@ -342,7 +342,10 @@ impl FormSurface {
                 ensure!(!field.required(), "required form value is missing");
                 continue;
             };
-            ensure!(!value.is_null(), "form value must not be null");
+            if value.is_null() {
+                ensure!(!field.required(), "required form value must not be skipped");
+                continue;
+            }
             match field {
                 FormField::Text { max_length, .. } => {
                     let text = value.as_str().context("text form value must be a string")?;
