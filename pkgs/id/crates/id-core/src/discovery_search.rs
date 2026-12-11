@@ -192,7 +192,7 @@ pub fn search_local_exact(_corpus: &[SearchDocument], request: &SearchRequest) -
         reader_id: request.reader.reader_id.clone(),
         policy_epoch: request.reader.policy_epoch,
         generation: request.generation.clone(),
-        hits,
+        hits: Vec::new(),
     }
 }
 
