@@ -121,7 +121,10 @@ fn shared_bridge_ingest_cut_matches_native_decisions_and_projection() {
     );
     let mut expected_invalid = a.clone();
     expected_invalid[40] ^= 0xff;
-    assert_eq!(invalid, expected_invalid, "fixture changes only a signature byte");
+    assert_eq!(
+        invalid, expected_invalid,
+        "fixture changes only a signature byte"
+    );
     assert!(
         id::chain::decode(&invalid).is_err(),
         "bad signature is not a verified event"
@@ -152,7 +155,9 @@ fn shared_bridge_ingest_cut_matches_native_decisions_and_projection() {
                     .join(",")
             ),
             Ingest::Duplicate { .. } => "duplicate".to_owned(),
-            Ingest::Refused(id::event_store::Refusal::Malformed(_)) => "refused:malformed".to_owned(),
+            Ingest::Refused(id::event_store::Refusal::Malformed(_)) => {
+                "refused:malformed".to_owned()
+            }
             other => format!("unexpected:{other:?}"),
         })
         .collect();
@@ -165,18 +170,27 @@ fn shared_bridge_ingest_cut_matches_native_decisions_and_projection() {
     assert_eq!(labels, expected_outcomes);
 
     let authors = common::ingest::authors_of(&[a.clone(), b.clone()]);
-    let canonical = common::ingest::canonical(&store, &authors).expect("native canonical projection");
-    let expected: Vec<Hash> = cut["expected_applied"]
+    let canonical =
+        common::ingest::canonical(&store, &authors).expect("native canonical projection");
+    let expected: Vec<&str> = cut["expected_applied"]
         .as_array()
         .expect("pinned applied IDs")
         .iter()
-        .map(|id| Hash::from_slice(&unhex(id.as_str().expect("hex ID"))).expect("32-byte ID"))
+        .map(|id| id.as_str().expect("hex ID"))
         .collect();
-    assert_eq!(canonical.applied, expected.iter().copied().collect());
+    let actual: std::collections::BTreeSet<String> = canonical
+        .applied
+        .iter()
+        .map(|id| hex(id.as_bytes()))
+        .collect();
+    assert_eq!(actual, expected.iter().map(|id| (*id).to_owned()).collect());
     assert_eq!(canonical.chains.len(), 1);
     let chain = canonical.chains.get(&authors[0]).expect("author chain");
     assert_eq!(chain.next_seq, 2);
-    assert_eq!(chain.head, expected.last().copied());
+    assert_eq!(
+        chain.head.map(|id| hex(id.as_bytes())),
+        expected.last().map(|id| (*id).to_owned())
+    );
     assert!(!chain.frozen);
     assert!(canonical.proofs.is_empty());
 }

@@ -10,9 +10,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore, type WaitingLimits } from "../src/bridge-store.ts";
-import { importIdKey, type IdKey } from "../src/ed25519.ts";
+import { hexToBytes, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { decodeEvent, signEvent, type SignedEvent } from "../src/event.ts";
-import { hexToBytes } from "../src/ed25519.ts";
 import { encodeCanonical, type CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
 
 function fakeSql() {
@@ -257,12 +256,11 @@ test("waiting entries expire at the age cap", async () => {
 test("native/hosted equivalence fixture has the same bounded ingest cut", async () => {
   // Oracle: the shared fixture's pinned decision sequence and canonical
   // BridgeStore record; every valid byte string passes the production decoder.
-  const fixture = JSON.parse(
+  const shared = JSON.parse(
     readFileSync(new URL("../../tests/fixtures/hosted-second-version-g1.json", import.meta.url), "utf8"),
-  ).bridge_equivalence;
-  const vectors = JSON.parse(
-    readFileSync(new URL("../../tests/fixtures/hosted-second-version-g1.json", import.meta.url), "utf8"),
-  ).bridge_events.typescript_signed;
+  );
+  const fixture = shared.bridge_equivalence;
+  const vectors = shared.bridge_events.typescript_signed;
   const store = makeStore({
     perAuthor: fixture.waiting_limits.per_author,
     total: fixture.waiting_limits.total,
@@ -271,6 +269,9 @@ test("native/hosted equivalence fixture has the same bounded ingest cut", async 
   const a = await decodeEvent(hexToBytes(vectors[0].bytes_hex));
   const b = await decodeEvent(hexToBytes(vectors[1].bytes_hex));
   const invalid = hexToBytes(fixture.invalid_signature_A_hex);
+  const expectedInvalid = new Uint8Array(a.bytes);
+  expectedInvalid[40] ^= 0xff;
+  assert.deepEqual(invalid, expectedInvalid, "fixture changes only a signature byte");
   await assert.rejects(() => decodeEvent(invalid), /signature/);
 
   const first = store.ingestBatch([b], fixture.now_ms);
