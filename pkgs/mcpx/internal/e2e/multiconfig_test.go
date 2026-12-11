@@ -85,17 +85,17 @@ func TestAutostartConfigsDoNotCompeteForConfiguredPort(t *testing.T) {
 					// deliberate single-file bypass.
 					e.setenv("MCPX_CONFIG=", "HOME="+filepath.Join(a.dir, "home"))
 				} else {
-					e.writeConfig(t, fmt.Sprintf(`{"settings":{"daemon":{"port":%d}},"mcpServers":{"demo":{"command":"%s"}}}`, port, e.fake))
+					e.writeConfig(t, fmt.Sprintf(`{"daemon":{"port":%d},"mcpServers":{"demo":{"command":"%s"}}}`, port, e.fake))
 				}
 			}
 			if !shared {
-				b.writeConfig(t, fmt.Sprintf(`{"settings":{"daemon":{"port":%d}},"mcpServers":{"other":{"command":"%s"}}}`, port, b.fake))
+				b.writeConfig(t, fmt.Sprintf(`{"daemon":{"port":%d},"mcpServers":{"other":{"command":"%s"}}}`, port, b.fake))
 			} else {
 				path := filepath.Join(a.dir, "home", ".config", "mcpx", "config.json")
 				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"settings":{"daemon":{"port":%d}}}`, port)), 0o644); err != nil {
+				if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"daemon":{"port":%d}}`, port)), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -146,10 +146,35 @@ func TestAutostartExplicitPortCollisionIsStrict(t *testing.T) {
 	server := newEnv(t, oneServer)
 	server.run("ls")
 	endpoint := endpointOf(t, server)
-	e := newEnv(t, oneServer)
-	e.setenv("MCPX_DAEMON_PORT=" + strings.TrimPrefix(endpoint, "http://127.0.0.1:"))
-	if out, err := e.try("ls"); err == nil || !strings.Contains(out, "address already in use") {
-		t.Fatalf("explicit occupied port must fail, got %v: %s", err, out)
+	port := strings.TrimPrefix(endpoint, "http://127.0.0.1:")
+	tests := []struct {
+		name string
+		env  string
+		args []string
+	}{
+		{"environment", "MCPX_DAEMON_PORT=" + port, []string{"ls"}},
+		{"foreground-file", "", []string{"daemon"}},
+	}
+	for _, flag := range []string{"--port", "-port", "--daemon-port", "-daemon-port"} {
+		for _, separator := range []string{",", "="} {
+			tests = append(tests, struct {
+				name string
+				env  string
+				args []string
+			}{flag + separator, "MCPX_AUTOSTART_ARGS=daemon,--detached," + flag + separator + port, []string{"ls"}})
+		}
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, oneServer)
+			e.writeConfig(t, fmt.Sprintf(`{"daemon":{"port":%s},"mcpServers":{"demo":{"command":"%s"}}}`, port, e.fake))
+			if tt.env != "" {
+				e.setenv(tt.env)
+			}
+			if out, err := e.try(tt.args...); err == nil || !strings.Contains(out, "address already in use") {
+				t.Fatalf("explicit occupied port must fail, got %v: %s", err, out)
+			}
+		})
 	}
 	resp, err := http.Get(endpoint + "/v1/health")
 	if err != nil {
