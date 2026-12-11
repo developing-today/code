@@ -38,6 +38,16 @@ not select a universal performance class, benchmark multiple hosts, or add the
 evidence to platform preflight. Those results remain unknown until a later slice
 publishes reproducible measurements and integrates them into diagnostics.
 
+## Reference fixture
+
+The deterministic `entity-iteration-query` fixture models one query that reads
+velocity and writes position across a fixed entity set. Its versioned digest
+binds the entity count, update steps, query profile and component access profile.
+The measurement runner repeats the same batch for each minimum-duration sample
+window and signs the lowest observed updates/second with the named guest/runtime
+and host profile. These observations apply to that fixture and host profile;
+they do not imply a bound for other ECS workloads.
+
 ## Compatibility
 
 `PlatformDeclaration::canonical_bytes()` and all v1 signatures remain unchanged.
