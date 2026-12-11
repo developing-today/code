@@ -13,7 +13,8 @@ sandbox-exec = ["world-state"]
 # Compatibility aliases for existing downstream feature selections.
 world = ["world-state"]
 sandbox = ["sandbox-exec"]
-web = ["dep:qrcode"]
+qr = ["dep:qrcode"]
+web = ["qr"]
 test-utils = []
 # Registry exit proof for #1061: registers one test-only provider through the
 # provider registry alone (pkgs/id/tests/provider_registry_exit_proof.rs).
@@ -90,6 +91,8 @@ unicode-width = "0.2"
 
 [dev-dependencies]
 # Chunk-number ranges for the #2261 live-holder PoC test (swarm_live.rs).
+# Must match the bao-tree that iroh-blobs uses: the test hands ChunkNum
+# ranges to iroh-blobs, and a second version is a different type.
 bao-tree = "0.16"
 # Decodes the QR images rendered by the extracted module's round-trip tests.
 rqrr = { version = "0.11.0", default-features = false }

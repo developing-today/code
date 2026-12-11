@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -39,8 +45,17 @@ fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
 
 #[test]
 fn envelope_decode_rejects_corrupt_cbor_garbage_matrix() {
-    let cases: [&[u8]; 5] = [b"", b"\xFF", b"not-cbor-at-all", b"\xA1aa\x01", b"\x80\x80\x80"];
+    let cases: [&[u8]; 5] = [
+        b"",
+        b"\xFF",
+        b"not-cbor-at-all",
+        b"\xA1aa\x01",
+        b"\x80\x80\x80",
+    ];
     for (idx, raw) in cases.iter().enumerate() {
-        assert!(Envelope::decode(raw).is_err(), "garbage case {idx} must fail decode");
+        assert!(
+            Envelope::decode(raw).is_err(),
+            "garbage case {idx} must fail decode"
+        );
     }
 }

@@ -13,7 +13,7 @@ The lifecycle verbs fall into three groups:
 - **Read-only** — `list`, `inspect`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
 - **Host-file editors** — `pin`, `wake-mode`, and `snapshots` act on the running host when one answers on `host.sock` in the data root; otherwise they edit the host file directly, which `id serve --world-host` and the next `id host run` pick up.
 - **Adoption** — `adopt` records a world directory copied into the data root as an asleep world. It reaches the running host when one answers; otherwise it records the world in the host file directly.
-- **Running-host verbs** — `start`, `stop`, `archive`, `restore`, and `export` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
+- **Running-host verbs** — `start`, `stop`, `archive`, `restore`, `export`, `migrate-out`, and `abort-migration` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
 - **Offline verbs** — `drill` works on the data root directly, without the running host, so it can drill only a world no host holds live.
 
 Every verb takes the data root as its first positional argument. The transition verbs take `--actor` (default `operator`), recorded on the transition they make, and most take `--json` to print the host's answer as JSON instead of a line.
@@ -91,6 +91,16 @@ id host import <ROOT> <FILE> --source <KEY> [--actor <ACTOR>] [--json]
 
 - `export` — export a live world on the running host to a new file: its journal, directory facts, and active module as signed replication frames. The world keeps serving, and the file must not already exist. Start an asleep world first.
 - `import` — restore an export file as a new asleep world in a data root, verifying every frame against the signing key pinned with `--source` (the exporting host's `id host key` output). Goes through the running host when one answers; otherwise writes the world directory and the host file itself. A tampered, cut, or wrongly signed file restores nothing.
+
+### `id host migrate-out` / `abort-migration`
+
+```
+id host migrate-out <ROOT> <WORLD> <FILE> [--actor <ACTOR>] [--json]
+id host abort-migration <ROOT> <WORLD> [--actor <ACTOR>] [--json]
+```
+
+- `migrate-out` — hand a world on the running host (`id host run`) to another host (#20627). The host stops the world if it is live, records it archived so nothing wakes or writes it, exports it signed to `<FILE>` (which must not exist), and records the handoff head in the world's host-file record. It prints `migrated-out <world> entries=<n> source=<key> <file>` and the `id host import` line to run on the target. While the record stands, `restore` refuses the world. Running it again writes a fresh export of the same head to a new file, so a failed transfer is redone. A node run by `id serve --world-host` refuses this verb for now.
+- `abort-migration` — take back a migration on the running host: clear the handoff record and restore the world asleep, so this host serves it again. Only correct when the target host never imported the world: two hosts serving one world would fork it.
 
 ### `id host drill`
 

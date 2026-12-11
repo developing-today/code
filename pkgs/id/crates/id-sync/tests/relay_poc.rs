@@ -126,6 +126,17 @@ impl Delivery {
     }
 }
 
+/// One fan-out send as it resolved: which neighbour it went to, which
+/// message, and the receiver's answer. The answer is the receiver's
+/// own evidence that the copy arrived (a duplicate answers
+/// `Delivered` too: the message has been delivered there once).
+#[derive(Clone, Debug)]
+struct Sent {
+    to: String,
+    message_id: String,
+    outcome: Outcome,
+}
+
 /// The PoC forwarding sink: records the delivery, then fans the
 /// forwarded message out to this node's visible neighbours, excluding
 /// the neighbour it arrived from (and itself). This is the
@@ -137,6 +148,7 @@ struct ForwardingSink {
     endpoint: Endpoint,
     neighbours: Arc<Vec<(String, EndpointAddr)>>,
     delivered: Arc<Mutex<Vec<Delivery>>>,
+    sent: Arc<Mutex<Vec<Sent>>>,
 }
 
 impl ChainedSink for ForwardingSink {
@@ -161,8 +173,15 @@ impl ChainedSink for ForwardingSink {
             let endpoint = self.endpoint.clone();
             let addr = addr.clone();
             let msg = forwarded.clone();
+            let sent = Arc::clone(&self.sent);
+            let to = neighbour_id.clone();
             tokio::spawn(async move {
-                let _ = forward_message(&endpoint, addr, &msg).await;
+                let outcome = forward_message(&endpoint, addr, &msg).await;
+                sent.lock().unwrap().push(Sent {
+                    to,
+                    message_id: msg.message_id().unwrap(),
+                    outcome,
+                });
             });
         }
     }
@@ -177,6 +196,7 @@ struct PocNode {
     endpoint: Endpoint,
     addr: EndpointAddr,
     delivered: Arc<Mutex<Vec<Delivery>>>,
+    sent: Arc<Mutex<Vec<Sent>>>,
     protocol: ChainedRelayProtocol<AllowlistFrontier, ForwardingSink>,
     _router: Router,
 }
@@ -197,11 +217,13 @@ impl PocNode {
         neighbours: Arc<Vec<(String, EndpointAddr)>>,
     ) -> Self {
         let delivered = Arc::new(Mutex::new(Vec::new()));
+        let sent = Arc::new(Mutex::new(Vec::new()));
         let sink = ForwardingSink {
             self_id: key_id(seed),
             endpoint: endpoint.clone(),
             neighbours,
             delivered: Arc::clone(&delivered),
+            sent: Arc::clone(&sent),
         };
         let mut frontier = AllowlistFrontier::new();
         frontier.allow(GROUP, &key_id(origin_seed));
@@ -215,6 +237,7 @@ impl PocNode {
             endpoint,
             addr,
             delivered,
+            sent,
             protocol,
             _router: router,
         }
@@ -229,6 +252,17 @@ impl PocNode {
             .iter()
             .filter(|d| d.message_id() == message_id)
             .count()
+    }
+
+    /// The resolved fan-out sends of `message_id` from this node to `to`.
+    fn sent_to(&self, to: &str, message_id: &str) -> Vec<Sent> {
+        self.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.to == to && s.message_id == message_id)
+            .cloned()
+            .collect()
     }
 }
 
@@ -301,6 +335,24 @@ async fn wait_for_delivery(node: &PocNode, message_id: &str) {
     );
 }
 
+/// Wait until `from`'s fan-out send of `message_id` to `to` has
+/// resolved (the receiver answered), or fail the test. Returns the
+/// resolved sends.
+async fn wait_for_sent(from: &PocNode, to: &PocNode, message_id: &str) -> Vec<Sent> {
+    let deadline = Instant::now() + DELIVERY_TIMEOUT;
+    while Instant::now() < deadline {
+        let sent = from.sent_to(&to.id, message_id);
+        if !sent.is_empty() {
+            return sent;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+    panic!(
+        "{}'s send of message {message_id} to {} never resolved within {DELIVERY_TIMEOUT:?}",
+        from.name, to.name
+    );
+}
+
 fn median(mut values: Vec<Duration>) -> Duration {
     values.sort_unstable();
     values[values.len() / 2]
@@ -360,23 +412,28 @@ async fn five_node_bridge_delivery_with_latency() {
             );
         }
         // The hop chain records the path actually taken: D is
-        // always the last relay before E, but the message may reach
-        // D directly from A ([D, E]) or via B/C's fan-out racing
-        // A's direct send ([B|C, D, E]) — both are valid; the chain
-        // ends [..., D, E] either way, and check_hops below
-        // verifies linkage.
+        // always the last relay before E, but the copy D accepts
+        // first may come straight from A ([D, E]) or through the core
+        // members' fan-out racing A's direct send. B and C each fan
+        // out to the other and to D, so [B, D, E], [C, D, E],
+        // [B, C, D, E] and [C, B, D, E] are all reachable. What the
+        // test needs is that the chain ends [D, E], that every relay
+        // before D is a distinct core member, and that check_hops
+        // below verifies linkage.
         let hops = e_delivery.hops();
         assert!(
-            hops.len() == 2 || hops.len() == 3,
-            "hop chain at E must be [D, E] or [B|C, D, E], got {hops:?}"
+            (2..=4).contains(&hops.len()),
+            "hop chain at E must be [D, E] preceded by at most B and C, got {hops:?}"
         );
         assert_eq!(hops[hops.len() - 2], d.id);
         assert_eq!(hops[hops.len() - 1], e.id);
-        if hops.len() == 3 {
-            assert!(
-                hops[0] == b.id || hops[0] == c.id,
-                "a 3-hop chain must start at B or C, got {hops:?}"
-            );
+        let before_d = &hops[..hops.len() - 2];
+        assert!(
+            before_d.iter().all(|hop| *hop == b.id || *hop == c.id),
+            "relays before D must be core members B or C, got {hops:?}"
+        );
+        if let [first, second] = before_d {
+            assert_ne!(first, second, "a relay appears twice in {hops:?}");
         }
         // The delivered copy verifies: envelope byte-identical to
         // what A sent (same message ID), origin signature valid,
@@ -386,9 +443,13 @@ async fn five_node_bridge_delivery_with_latency() {
         e_delivery.message.check_hops().unwrap();
         assert_eq!(d.protocol.forwarded() as u64, sequence + 1);
     }
+    // Both samples run from the start of A's sends to B, C and D in the
+    // same iteration, so they are arrival times, not isolated route
+    // latencies: B's is one direct hop, E's includes A's earlier sends
+    // plus the bridge hop through D.
     eprintln!(
-        "poc relay latencies over {LATENCY_MESSAGES} messages: \
-         direct A->B median {:?}, bridged A->D->E median {:?}",
+        "poc relay arrival times over {LATENCY_MESSAGES} messages, from A's first send: \
+         B (direct) median {:?}, E (via D) median {:?}",
         median(direct),
         median(bridged)
     );
@@ -412,13 +473,31 @@ async fn two_bridges_collapse_to_one_delivery() {
             );
         }
         wait_for_delivery(e, &id).await;
+        // Both bridges forwarded it (each exactly once), and E answered
+        // each bridge's copy: one arrival delivered, the other answered
+        // as a duplicate (which the transport reports as delivered).
+        // Only once both sends have resolved does E's single delivery
+        // show the dedupe rather than a copy still in flight.
+        for bridge in [d, d2] {
+            let sent = wait_for_sent(bridge, e, &id).await;
+            assert_eq!(
+                sent.len(),
+                1,
+                "{} must send message {sequence} to E once, got {sent:?}",
+                bridge.name
+            );
+            assert!(
+                matches!(sent[0].outcome, Outcome::Delivered),
+                "E must answer {}'s copy of message {sequence}, got {:?}",
+                bridge.name,
+                sent[0].outcome
+            );
+        }
         assert_eq!(
             e.delivered_count(&id),
             1,
             "E must deliver message {sequence} exactly once despite two bridges"
         );
-        // Both bridges forwarded it (each exactly once); E's single
-        // delivery is the dedupe, not a lost copy.
         assert_eq!(d.protocol.forwarded() as u64, sequence + 1);
         assert_eq!(d2.protocol.forwarded() as u64, sequence + 1);
     }

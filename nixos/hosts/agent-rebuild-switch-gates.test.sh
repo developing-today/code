@@ -216,7 +216,7 @@ reset_case
 ACTIVE_SESSION=yes
 agent_rebuild_run github:developing-today/code/main || fail 'active-session deferral should be successful'
 [[ ${#CALLS[@]} == 0 ]] || fail 'active session reached build/switch commands'
-has_message 'active interactive session' || fail 'active-session deferral was not reported'
+has_message 'policy keep-active-session-guard' || fail 'active-session deferral did not name the selected policy'
 echo 'PASS: active interactive session defers before build'
 
 reset_case

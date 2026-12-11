@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Decisions client (#18224): the seat-side submit/read client for
 // Decision Sets v2 (#9335), with the laptop-free Cloudflare
-// decisions door as its middle route.
+// decisions door as its first route.
 //
 // Command line (the whole contract — anything else is a usage
 // error, exit 2, before any file, network or subprocess work;
@@ -10,22 +10,31 @@
 //   decisions-cli.ts feed
 //   decisions-cli.ts show <setId>
 //   decisions-cli.ts retire <setId>
+//   decisions-cli.ts list
+//   decisions-cli.ts import --store <path> [--dry-run]
+//   decisions-cli.ts draft <setId>
+//   decisions-cli.ts draft-put <setId> --payload <path>
 // <leg> is aggregator | door | laptop; without it, submit tries
-// the legs in resolution order and uses the first that serves:
+// the legs in resolution order and uses the first that serves.
+// Since the decisions-store Cloudflare migration (2026-12-10) the
+// hosted door is the store of record for every set, so the
+// default order is door first; the aggregator and laptop legs
+// remain as explicit --route choices and as fallbacks only when
+// the door cannot serve:
 //
-//   1. aggregator — the laptop PM aggregator's submit API
+//   1. door — this package's decisions door on the fleet-hosted
+//      Worker (POST /v1/decisions/sets). Base URL:
+//      DECISIONS_DOOR_URL, else ~/.config/fleet/decisions-door-url,
+//      else https://fleet-hosted.developing-today.workers.dev.
+//      Door token resolved BY NAME: `fleet.hosted-decisions-token`
+//      (DECISIONS_DOOR_TOKEN wins when set).
+//   2. aggregator — the laptop PM aggregator's submit API
 //      (POST /api/decision-sets), exactly as
 //      pm-stack/aggregator/scripts/submit-decision-set.ts calls
 //      it. Base URL: ALERTS_INTAKE_URL (default
 //      http://127.0.0.1:4870 — the aggregator itself, on a seat
 //      where it runs). Intake token resolved BY NAME from the
 //      vaults: `pm-aggregator.alerts-intake-token`.
-//   2. door — this package's decisions door on the fleet-hosted
-//      Worker (POST /v1/decisions/sets). Base URL:
-//      DECISIONS_DOOR_URL, else ~/.config/fleet/decisions-door-url,
-//      else https://fleet-hosted.developing-today.workers.dev.
-//      Door token resolved BY NAME: `fleet.hosted-decisions-token`
-//      (DECISIONS_DOOR_TOKEN wins when set).
 //   3. laptop — the aggregator's own submit script run on the
 //      laptop over ~/tools/laptop-ssh.sh, with the payload carried
 //      across as base64 chunks (the laptop route's argv limits).
@@ -39,9 +48,27 @@
 // the doors run (src/decisions-door.ts), so a malformed set never
 // reaches any leg.
 //
-// feed / show / retire are door-only: the read-back the ledger
-// pipeline consumes exists only at the door (the aggregator's copy
-// is its laptop store and its fleet-feed publisher).
+// feed / show / retire / list / draft / draft-put are door-only:
+// the read-back the ledger pipeline consumes exists only at the
+// door (the aggregator's copy is its laptop store and its
+// fleet-feed publisher).
+//
+// import is the migration verb (door route only, no leg
+// fallback): it reads a laptop-store-shaped JSON file ({sets:
+// [...] | {setId: record}, drafts: {setId: draft}}), posts every
+// set to the door's full-record import route and every draft to
+// the draft route, prints one JSON line per record ({setId,
+// result: imported|exists|merged|error|draft-imported} — merged
+// lines also carry resolutionsCopied and the conflict count) and
+// a summary line ({sets, drafts, imported, exists, merged,
+// conflicts, errors}). A set the door already holds is never
+// replaced: the door merges the record's resolutions into its
+// own copy and reports per-question conflicts (a differing
+// resolution already at the door always wins). Exit is 1 when
+// any record errored or any conflict was reported — a conflict
+// means a ruling exists on both sides and a human reconciles.
+// --dry-run prints the per-record lines without contacting the
+// door at all.
 //
 // Tokens are resolved through `fleet secrets get <name>` (the
 // seat's broker-first fetch route), used only as Authorization
@@ -68,6 +95,10 @@ const USAGE = [
   "  decisions-cli.ts feed",
   "  decisions-cli.ts show <setId>",
   "  decisions-cli.ts retire <setId>",
+  "  decisions-cli.ts list",
+  "  decisions-cli.ts import --store <path> [--dry-run]",
+  "  decisions-cli.ts draft <setId>",
+  "  decisions-cli.ts draft-put <setId> --payload <path>",
 ].join("\n");
 
 function usageError(message: string): never {
@@ -82,7 +113,7 @@ function fail(message: string): never {
 }
 
 type Leg = "aggregator" | "door" | "laptop";
-const LEGS: readonly Leg[] = ["aggregator", "door", "laptop"];
+const LEGS: readonly Leg[] = ["door", "aggregator", "laptop"];
 
 interface ParsedArgs {
   verb: string;
@@ -90,35 +121,83 @@ interface ParsedArgs {
   refresh: boolean;
   route?: Leg;
   setId?: string;
+  store?: string;
+  dryRun: boolean;
+}
+
+/** Consume a `--flag <value>` pair at rest[i]: the value must
+ * exist and must not itself be a flag (#3352 discipline). */
+function flagValue(rest: string[], i: number, flag: string, seen: Set<string>): string {
+  if (seen.has(flag)) usageError(`duplicate ${flag}`);
+  seen.add(flag);
+  const value = rest[i + 1];
+  if (value === undefined || value === "" || value.startsWith("--")) {
+    usageError(`${flag} requires a value that is not a flag`);
+  }
+  return value;
 }
 
 /** Strict parse of the declared command line (#3352): every token
  * must be accounted for by the contract above. */
 function parseArgs(argv: string[]): ParsedArgs {
   const [verb, ...rest] = argv;
-  if (verb !== "submit" && verb !== "feed" && verb !== "show" && verb !== "retire") {
+  const VERBS = ["submit", "feed", "show", "retire", "list", "import", "draft", "draft-put"];
+  if (!VERBS.includes(verb ?? "")) {
     usageError(verb === undefined ? "a verb is required" : `unknown verb ${JSON.stringify(verb)}`);
   }
-  if (verb === "feed") {
-    if (rest.length) usageError("feed takes no arguments");
-    return { verb, refresh: false };
+  if (verb === "feed" || verb === "list") {
+    if (rest.length) usageError(`${verb} takes no arguments`);
+    return { verb, refresh: false, dryRun: false };
   }
-  if (verb === "show" || verb === "retire") {
+  if (verb === "show" || verb === "retire" || verb === "draft") {
     if (rest.length !== 1 || rest[0]!.startsWith("--")) usageError(`${verb} takes exactly one <setId>`);
-    return { verb, refresh: false, setId: rest[0] };
+    return { verb, refresh: false, dryRun: false, setId: rest[0] };
+  }
+  if (verb === "draft-put") {
+    const [setId, ...flags] = rest;
+    if (setId === undefined || setId.startsWith("--")) usageError("draft-put takes a <setId> then --payload <path>");
+    const parsed: ParsedArgs = { verb, refresh: false, dryRun: false, setId };
+    const seen = new Set<string>();
+    for (let i = 0; i < flags.length; i++) {
+      if (flags[i] === "--payload") {
+        parsed.payload = flagValue(flags, i, "--payload", seen);
+        i++;
+        continue;
+      }
+      usageError(`unknown argument ${JSON.stringify(flags[i])}`);
+    }
+    if (!parsed.payload) usageError("draft-put requires --payload <path>");
+    return parsed;
+  }
+  if (verb === "import") {
+    const parsed: ParsedArgs = { verb, refresh: false, dryRun: false };
+    const seen = new Set<string>();
+    for (let i = 0; i < rest.length; i++) {
+      const token = rest[i] as string;
+      if (token === "--store") {
+        parsed.store = flagValue(rest, i, "--store", seen);
+        i++;
+        continue;
+      }
+      if (token === "--dry-run") {
+        if (seen.has(token)) usageError("duplicate --dry-run");
+        seen.add(token);
+        parsed.dryRun = true;
+        continue;
+      }
+      usageError(`unknown argument ${JSON.stringify(token)}`);
+    }
+    if (!parsed.store) usageError("import requires --store <path>");
+    return parsed;
   }
   // submit
-  const parsed: ParsedArgs = { verb, refresh: false };
+  const parsed: ParsedArgs = { verb, refresh: false, dryRun: false };
   const seen = new Set<string>();
   for (let i = 0; i < rest.length; i++) {
     const token = rest[i] as string;
     if (token === "--payload" || token === "--route") {
-      if (seen.has(token)) usageError(`duplicate ${token}`);
-      seen.add(token);
-      const value = rest[++i];
-      if (value === undefined || value === "" || value.startsWith("--")) {
-        usageError(`${token} requires a value that is not a flag`);
-      }
+      const value = flagValue(rest, i, token, seen);
+      i++;
       if (token === "--payload") parsed.payload = value;
       else {
         if (!(LEGS as readonly string[]).includes(value)) {
@@ -274,17 +353,139 @@ async function tryLaptop(payloadJson: string, refresh: boolean): Promise<LegResu
   }
 }
 
-async function doorCall(path: string, method: string): Promise<unknown> {
+/** One raw door call: resolves the door token BY NAME and returns
+ * the Response for the caller to judge — import reads the answer
+ * body itself (imported / exists / merged are all answers, not
+ * failures). */
+async function doorFetch(path: string, method: string, body?: unknown): Promise<Response> {
   const token = await doorToken();
   if (!token) fail("door token unavailable (fleet.hosted-decisions-token)");
-  const res = await fetch(`${doorBaseUrl()}${path}`, {
+  return fetch(`${doorBaseUrl()}${path}`, {
     method,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    ...(method === "POST" ? { body: "{}" } : {}),
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(30_000),
   }).catch(() => fail(`door unreachable at ${doorBaseUrl()}`));
+}
+
+async function doorCall(path: string, method: string, body?: unknown): Promise<unknown> {
+  const res = await doorFetch(path, method, body !== undefined ? body : method === "POST" ? {} : undefined);
   if (!res.ok) fail(`door: HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
   return res.json().catch(() => null);
+}
+
+/** The import verb: read a laptop-store-shaped file and move
+ * every set and draft into the door, one JSON line per record.
+ * The door validates each record; this verb only carries them and
+ * reports the door's verdicts. */
+async function runImport(args: ParsedArgs): Promise<void> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(args.store!, "utf8"));
+  } catch (err) {
+    fail(`cannot read/parse store file: ${err instanceof Error ? err.message : err}`);
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    fail("store file must be a JSON object with sets and drafts");
+  }
+  const storeFile = raw as Record<string, unknown>;
+  const setsRaw = storeFile.sets;
+  const setRecords: unknown[] = Array.isArray(setsRaw)
+    ? setsRaw
+    : setsRaw && typeof setsRaw === "object"
+      ? Object.values(setsRaw)
+      : [];
+  const draftsRaw = storeFile.drafts;
+  const draftEntries: [string, unknown][] =
+    draftsRaw && typeof draftsRaw === "object" && !Array.isArray(draftsRaw)
+      ? Object.entries(draftsRaw as Record<string, unknown>)
+      : [];
+
+  let imported = 0;
+  let exists = 0;
+  let merged = 0;
+  let conflicts = 0;
+  let errors = 0;
+  for (const record of setRecords) {
+    const setId =
+      record && typeof record === "object" && typeof (record as { setId?: unknown }).setId === "string"
+        ? (record as { setId: string }).setId
+        : "(unknown)";
+    if (args.dryRun) {
+      console.log(JSON.stringify({ setId, result: "dry-run" }));
+      continue;
+    }
+    const res = await doorFetch("/v1/decisions/import", "POST", record);
+    if (res.status === 201) {
+      imported++;
+      console.log(JSON.stringify({ setId, result: "imported" }));
+    } else if (res.status === 200) {
+      const answer = (await res.json().catch(() => null)) as {
+        result?: string;
+        resolutionsCopied?: number;
+        conflicts?: unknown[];
+      } | null;
+      if (answer?.result === "merged") {
+        merged++;
+        const setConflicts = answer.conflicts?.length ?? 0;
+        conflicts += setConflicts;
+        console.log(
+          JSON.stringify({
+            setId,
+            result: "merged",
+            resolutionsCopied: answer.resolutionsCopied ?? 0,
+            conflicts: setConflicts,
+          }),
+        );
+      } else if (answer?.result === "exists") {
+        exists++;
+        console.log(JSON.stringify({ setId, result: "exists" }));
+      } else {
+        errors++;
+        console.log(JSON.stringify({ setId, result: "error", error: "the door's answer carried no result" }));
+      }
+    } else {
+      errors++;
+      console.log(
+        JSON.stringify({
+          setId,
+          result: "error",
+          error: `HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`,
+        }),
+      );
+    }
+  }
+  for (const [setId, draft] of draftEntries) {
+    if (args.dryRun) {
+      console.log(JSON.stringify({ setId, result: "dry-run" }));
+      continue;
+    }
+    const res = await doorFetch(`/v1/decisions/sets/${encodeURIComponent(setId)}/draft`, "PUT", draft);
+    if (res.ok) {
+      console.log(JSON.stringify({ setId, result: "draft-imported" }));
+    } else {
+      errors++;
+      console.log(
+        JSON.stringify({
+          setId,
+          result: "error",
+          error: `HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`,
+        }),
+      );
+    }
+  }
+  console.log(
+    JSON.stringify({
+      sets: setRecords.length,
+      drafts: draftEntries.length,
+      imported,
+      exists,
+      merged,
+      conflicts,
+      errors,
+    }),
+  );
+  if (errors > 0 || conflicts > 0) process.exit(1);
 }
 
 async function main(): Promise<void> {
@@ -300,6 +501,32 @@ async function main(): Promise<void> {
   }
   if (args.verb === "retire") {
     console.log(JSON.stringify(await doorCall(`/v1/decisions/sets/${encodeURIComponent(args.setId!)}/retire`, "POST")));
+    return;
+  }
+  if (args.verb === "list") {
+    console.log(JSON.stringify(await doorCall("/v1/decisions/sets", "GET")));
+    return;
+  }
+  if (args.verb === "draft") {
+    console.log(
+      JSON.stringify(await doorCall(`/v1/decisions/sets/${encodeURIComponent(args.setId!)}/draft`, "GET")),
+    );
+    return;
+  }
+  if (args.verb === "draft-put") {
+    let draft: unknown;
+    try {
+      draft = JSON.parse(await readFile(args.payload!, "utf8"));
+    } catch (err) {
+      fail(`cannot read/parse payload: ${err instanceof Error ? err.message : err}`);
+    }
+    console.log(
+      JSON.stringify(await doorCall(`/v1/decisions/sets/${encodeURIComponent(args.setId!)}/draft`, "PUT", draft)),
+    );
+    return;
+  }
+  if (args.verb === "import") {
+    await runImport(args);
     return;
   }
 

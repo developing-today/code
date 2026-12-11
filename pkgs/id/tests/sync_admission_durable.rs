@@ -114,7 +114,10 @@ fn durable_sync_shared_survives_restart_as_already_committed() {
 
     let first_receipt = {
         let adm = SyncAdmission::durable(dir.path(), gate(), Arc::new(AlwaysOk), rev.clone());
-        match adm.admit_shared(&shared, op.clone(), &env, &ctx("peer-a"), 100).unwrap() {
+        match adm
+            .admit_shared(&shared, op.clone(), &env, &ctx("peer-a"), 100)
+            .unwrap()
+        {
             SyncAdmissionOutcome::Committed {
                 receipt,
                 ingest: Ingest::Accepted { .. },
@@ -125,7 +128,10 @@ fn durable_sync_shared_survives_restart_as_already_committed() {
     };
 
     let adm2 = SyncAdmission::durable(dir.path(), gate(), Arc::new(AlwaysOk), rev);
-    match adm2.admit_shared(&shared, op, &env, &ctx("peer-a"), 200).unwrap() {
+    match adm2
+        .admit_shared(&shared, op, &env, &ctx("peer-a"), 200)
+        .unwrap()
+    {
         SyncAdmissionOutcome::AlreadyCommitted { receipt } => {
             assert_eq!(receipt.envelope_id(), first_receipt.envelope_id());
         }
@@ -183,7 +189,12 @@ fn revoked_author_key_and_revoked_peer_are_refused_before_store() {
         )
         .unwrap_err();
     assert_eq!(err1.stage(), "gate");
-    assert!(shared.read(|s| Ok(s.event_by_id(&author_ev.id)?)).unwrap().is_none());
+    assert!(
+        shared
+            .read(|s| Ok(s.event_by_id(&author_ev.id)?))
+            .unwrap()
+            .is_none()
+    );
 
     // Revoked peer relaying a good author's event is refused at gate.
     let good_ev = signed_event(66, 0, None);
@@ -198,5 +209,10 @@ fn revoked_author_key_and_revoked_peer_are_refused_before_store() {
         )
         .unwrap_err();
     assert_eq!(err2.stage(), "gate");
-    assert!(shared.read(|s| Ok(s.event_by_id(&good_ev.id)?)).unwrap().is_none());
+    assert!(
+        shared
+            .read(|s| Ok(s.event_by_id(&good_ev.id)?))
+            .unwrap()
+            .is_none()
+    );
 }

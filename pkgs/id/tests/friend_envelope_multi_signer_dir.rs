@@ -1,7 +1,13 @@
 //! Multi-signer directory isolation oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -16,7 +22,9 @@ use id::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id_core::id_shape::HashProfile;
-use id_core::signed_envelope::{Body, Envelope as SignedEnvelope, EnvelopeId, PayloadId, SUITE_ED25519};
+use id_core::signed_envelope::{
+    Body, Envelope as SignedEnvelope, EnvelopeId, PayloadId, SUITE_ED25519,
+};
 use id_sync::envelope::{
     Envelope as FriendEnvelope, EnvelopeKind, FRIEND_ENVELOPE_DOMAIN, FriendEnvelopeAdmission,
     FriendEnvelopeAdmissionOutcome,
@@ -93,8 +101,16 @@ fn gate_multi() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct ToggleOutbox {
@@ -103,7 +119,9 @@ struct ToggleOutbox {
     delivered: Arc<AtomicUsize>,
 }
 impl OutboxHook for ToggleOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail.load(Ordering::SeqCst) {
             Err("transient-err".to_string())
@@ -127,7 +145,11 @@ fn multi_signer_directory_admits_matching_and_refuses_cross_signer() {
     let signers = [("alice", key(11)), ("bob", key(22)), ("carol", key(33))];
 
     for (idx, (name, sk)) in signers.iter().enumerate() {
-        let env = carrier(name, sk, serde_json::to_vec(&signed_friend(sk, &target, 20 + idx as u64)).unwrap());
+        let env = carrier(
+            name,
+            sk,
+            serde_json::to_vec(&signed_friend(sk, &target, 20 + idx as u64)).unwrap(),
+        );
         for (cidx, (cname, _)) in signers.iter().enumerate() {
             let res = admission.admit(
                 OperationId::new(format!("fe-ms-{idx}-{cidx}")).unwrap(),
@@ -136,7 +158,10 @@ fn multi_signer_directory_admits_matching_and_refuses_cross_signer() {
                 |_| Ok(()),
             );
             if name == cname {
-                assert!(matches!(res.unwrap(), FriendEnvelopeAdmissionOutcome::Committed { .. }));
+                assert!(matches!(
+                    res.unwrap(),
+                    FriendEnvelopeAdmissionOutcome::Committed { .. }
+                ));
             } else {
                 let err = res.unwrap_err();
                 assert_eq!(err.stage(), "gate");

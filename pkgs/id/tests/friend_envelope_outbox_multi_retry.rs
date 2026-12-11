@@ -1,11 +1,17 @@
 //! Multi-attempt OutboxHook retry convergence oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -90,8 +96,16 @@ fn default_policy_gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct CountdownOutbox {
@@ -100,7 +114,9 @@ struct CountdownOutbox {
     delivered: Arc<AtomicUsize>,
 }
 impl OutboxHook for CountdownOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         let prev = self.failures_left.load(Ordering::SeqCst);
         if prev > 0 {
@@ -119,20 +135,33 @@ fn outbox_fails_twice_then_converges_on_second_retry() {
     let delivered = Arc::new(AtomicUsize::new(0));
     let hook_id = HookId::new("cd-ob").unwrap();
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
     pipeline.register_outbox(Arc::new(CountdownOutbox {
-        id: hook_id.clone(), failures_left, delivered: delivered.clone(),
+        id: hook_id.clone(),
+        failures_left,
+        delivered: delivered.clone(),
     }));
     let admission = FriendEnvelopeAdmission::new(pipeline);
 
     let alice = key(11);
     let bob = key(22);
-    let env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 403)).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 403)).unwrap(),
+    );
     let FriendEnvelopeAdmissionOutcome::Committed { pending_outbox, .. } = admission
-        .admit(OperationId::new("fe-mr-1").unwrap(), &env, &ctx(), |_| Ok(()))
+        .admit(OperationId::new("fe-mr-1").unwrap(), &env, &ctx(), |_| {
+            Ok(())
+        })
         .unwrap()
-    else { panic!("expected Committed"); };
+    else {
+        panic!("expected Committed");
+    };
     assert_eq!(pending_outbox, vec![hook_id.clone()]);
     assert_eq!(admission.pipeline().retry_outbox().unwrap(), vec![hook_id]);
     assert_eq!(delivered.load(Ordering::SeqCst), 0);
