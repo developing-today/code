@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr as _;
 
-use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
+use fluent_bundle::types::{FluentNumber, FluentNumberOptions, FluentValue};
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use fluent_syntax::ast::{Entry, Expression, InlineExpression, Pattern, PatternElement};
 use serde::{Deserialize, Serialize};
@@ -301,20 +301,65 @@ impl MessageCatalog {
     pub fn resolve(
         &self,
         requested_locale: &str,
-        _selected_overlay: Option<&ValidatedOverlay>,
+        selected_overlay: Option<&ValidatedOverlay>,
         message_id: &str,
-        _arguments: &MessageArguments,
+        arguments: &MessageArguments,
     ) -> Result<ResolvedMessage, LocalizationError> {
         if !self.variables_by_id.contains_key(message_id) {
             return Err(LocalizationError::UnknownMessage(message_id.to_owned()));
         }
+        let requested = LanguageIdentifier::from_str(requested_locale).ok();
+        let overlay_matches = selected_overlay.filter(|overlay| {
+            requested
+                .as_ref()
+                .is_some_and(|locale| locale == &overlay.locale)
+        });
+        if let Some(overlay) = overlay_matches {
+            if overlay.message_ids.contains(message_id) {
+                let text = format_message(
+                    &overlay.overlay.source,
+                    &overlay.locale,
+                    message_id,
+                    arguments,
+                )?;
+                return Ok(ResolvedMessage {
+                    message_id: message_id.to_owned(),
+                    requested_locale: requested_locale.to_owned(),
+                    resolved_locale: overlay.locale.to_string(),
+                    status: ResolutionStatus::CommunityOverlay,
+                    provenance: MessageProvenance::Community {
+                        overlay_id: overlay.overlay.overlay_id.clone(),
+                        publisher_id: overlay.overlay.publisher_id.clone(),
+                        app_release: overlay.overlay.app_release.clone(),
+                        format_version: overlay.overlay.format_version.clone(),
+                        locale: overlay.locale.to_string(),
+                    },
+                    text,
+                });
+            }
+            let text = format_message(&self.base_source, &self.base_locale, message_id, arguments)?;
+            return Ok(ResolvedMessage {
+                message_id: message_id.to_owned(),
+                requested_locale: requested_locale.to_owned(),
+                resolved_locale: self.base_locale.to_string(),
+                status: ResolutionStatus::MissingMessageFallback,
+                provenance: self.packaged_provenance(),
+                text,
+            });
+        }
+        let status = if requested.as_ref() == Some(&self.base_locale) {
+            ResolutionStatus::PackagedBase
+        } else {
+            ResolutionStatus::UnsupportedLocaleFallback
+        };
+        let text = format_message(&self.base_source, &self.base_locale, message_id, arguments)?;
         Ok(ResolvedMessage {
             message_id: message_id.to_owned(),
             requested_locale: requested_locale.to_owned(),
             resolved_locale: self.base_locale.to_string(),
-            status: ResolutionStatus::UnsupportedLocaleFallback,
+            status,
             provenance: self.packaged_provenance(),
-            text: String::new(),
+            text,
         })
     }
 
@@ -370,8 +415,10 @@ fn resource_message_variables(
                     term.id.name.to_owned(),
                 ));
             }
-            Entry::Junk(junk) => {
-                return Err(LocalizationError::InvalidResource(junk.content.to_owned()));
+            Entry::Junk { .. } => {
+                return Err(LocalizationError::InvalidResource(
+                    "Fluent parser returned a junk entry".to_owned(),
+                ));
             }
             Entry::Comment(_) | Entry::GroupComment(_) | Entry::ResourceComment(_) => {}
         }
@@ -439,6 +486,52 @@ fn inline_variables(
             message_id.to_owned(),
         )),
     }
+}
+
+fn format_message(
+    source: &str,
+    locale: &LanguageIdentifier,
+    message_id: &str,
+    arguments: &MessageArguments,
+) -> Result<String, LocalizationError> {
+    let resource = parse_resource(source)?;
+    let mut bundle = FluentBundle::new(vec![locale.clone()]);
+    bundle
+        .add_builtins()
+        .map_err(|error| LocalizationError::InvalidResource(format!("{error:?}")))?;
+    bundle
+        .add_resource(resource)
+        .map_err(|errors| LocalizationError::InvalidResource(format!("{errors:?}")))?;
+    let message = bundle
+        .get_message(message_id)
+        .ok_or_else(|| LocalizationError::UnknownMessage(message_id.to_owned()))?;
+    let pattern = message
+        .value()
+        .ok_or_else(|| LocalizationError::UnsupportedConstruct(message_id.to_owned()))?;
+    let mut fluent_arguments = FluentArgs::new();
+    for (key, value) in arguments {
+        match value {
+            MessageArgument::Text(value) => fluent_arguments.set(key.as_str(), value.as_str()),
+            MessageArgument::Number(value) => fluent_arguments.set(
+                key.as_str(),
+                FluentValue::Number(FluentNumber::new(
+                    f64::from(*value),
+                    FluentNumberOptions::default(),
+                )),
+            ),
+        }
+    }
+    let mut errors = Vec::new();
+    let formatted = bundle
+        .format_pattern(pattern, Some(&fluent_arguments), &mut errors)
+        .into_owned();
+    if !errors.is_empty() {
+        return Err(LocalizationError::FormatFailure {
+            message: message_id.to_owned(),
+            details: format!("{errors:?}"),
+        });
+    }
+    Ok(formatted)
 }
 
 fn format_message(
@@ -644,6 +737,32 @@ long-label = عنوان عربي طويل { $value }
             Err(LocalizationError::UndeclaredVariable { message, variable })
                 if message == "checklist-title" && variable == "private_note"
         ));
+        let record_key = CommunityOverlay {
+            source: "checklist-item-id = replacement-id\nchecklist-event-id = forged-event"
+                .to_owned(),
+            ..arabic_overlay()
+        };
+        assert!(matches!(
+            catalog.validate_overlay(record_key),
+            Err(LocalizationError::NonTranslatableMessage(id)) if id == "checklist-item-id"
+        ));
+    }
+
+    proptest! {
+        #[test]
+        fn arbitrary_overlay_text_cannot_add_host_record_keys(value in "[A-Za-z0-9_-]{1,48}") {
+            // Oracle: message keys outside the packaged allow-list are
+            // rejected regardless of the translated value they contain.
+            let catalog = catalog();
+            let overlay = CommunityOverlay {
+                source: format!("checklist-event-id = {value}"),
+                ..arabic_overlay()
+            };
+            prop_assert!(matches!(
+                catalog.validate_overlay(overlay),
+                Err(LocalizationError::NonTranslatableMessage(_))
+            ));
+        }
     }
 
     #[test]
