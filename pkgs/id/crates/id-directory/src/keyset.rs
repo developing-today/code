@@ -862,6 +862,7 @@ impl<'a> Fold<'a> {
             .get(state.head_hash.as_str())
             .into_iter()
             .flatten()
+            .copied()
             .filter(|record| {
                 record.lamport > head_lamport
                     && !matches!(
