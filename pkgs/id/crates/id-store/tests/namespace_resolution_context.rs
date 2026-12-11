@@ -45,6 +45,7 @@ fn authority(text: &str) -> ServerAuthority {
 fn context_equality_covers_every_resolution_dimension() {
     let mut base = RegistryState::new(RegistryId::server("srv-a").unwrap());
     add(&mut base, 0, definition("docs", "files", 1));
+    add(&mut base, 1, definition("wiki", "files", 1));
     let name = NamespaceId::new("docs").unwrap();
     let original = base
         .resolve_context(authority("EXAMPLE.test"), &name)
@@ -67,16 +68,13 @@ fn context_equality_covers_every_resolution_dimension() {
             .unwrap()
     );
 
-    let mut other_namespace = RegistryState::new(RegistryId::server("srv-a").unwrap());
-    add(&mut other_namespace, 0, definition("wiki", "files", 1));
     assert_ne!(
         original,
-        other_namespace
-            .resolve_context(
-                authority("example.test"),
-                &NamespaceId::new("wiki").unwrap()
-            )
-            .unwrap()
+        base.resolve_context(
+            authority("example.test"),
+            &NamespaceId::new("wiki").unwrap()
+        )
+        .unwrap()
     );
 
     let mut other_handler = RegistryState::new(RegistryId::server("srv-a").unwrap());
@@ -98,7 +96,7 @@ fn context_equality_covers_every_resolution_dimension() {
     );
 
     let mut other_generation = base.clone();
-    add(&mut other_generation, 1, definition("wiki", "files", 1));
+    add(&mut other_generation, 2, definition("images", "files", 1));
     assert_ne!(
         original,
         other_generation
