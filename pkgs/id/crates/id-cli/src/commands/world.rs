@@ -2544,6 +2544,7 @@ mod tests {
             endpoint::{RelayMode, presets},
             protocol::Router,
         };
+        use iroh_blobs::store::mem::MemStore;
 
         let publisher_key = SigningKey::from_bytes(&[7; 32]);
         let bundle = export_with_capability_release(
@@ -2569,6 +2570,7 @@ mod tests {
                 .unwrap(),
         );
         let service = id_worlds::world_session::WorldService::new(world, Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
             .with_module_trust_keys(vec![publisher_key.verifying_key().to_bytes()]);
         service
             .install_bundle(Some("admin"), &bundle.to_bytes(), 1)
