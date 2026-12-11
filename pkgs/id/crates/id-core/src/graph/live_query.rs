@@ -32,9 +32,9 @@
 //!   that crossed the policy change, and re-snapshots the new result.
 //!
 //! One feed owns one view: run at most one [`QueryFeed`] per visibility
-//! key on a host. Incremental evaluation (instead of re-running the query
-//! and diffing) and wiring the feed to the store's commit path are later
-//! slices of #21460.
+//! key on a host. Single-pattern feeds maintain only changed assertions;
+//! incremental multi-pattern joins and wiring the feed to the store's commit
+//! path are later slices of #21460.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -193,6 +193,7 @@ pub struct QueryFeed {
     vis_key: VisKey,
     max_rows: usize,
     rows: Rows,
+    previous_assertions: Option<Vec<query::StoredAssertion>>,
     authority: Option<u64>,
 }
 
@@ -208,6 +209,7 @@ impl QueryFeed {
             vis_key,
             max_rows,
             rows: Rows::new(),
+            previous_assertions: None,
             authority: None,
         }
     }
@@ -228,8 +230,10 @@ impl QueryFeed {
             .collect()
     }
 
-    /// Re-evaluates the query against `snapshot` under `policy` and
-    /// commits the difference to the feed's view on `host`.
+    /// Refreshes the query against `snapshot` under `policy` and commits
+    /// the difference to the feed's view on `host`. Single-pattern queries
+    /// evaluate only assertions added or removed since the previous refresh;
+    /// joins and authority changes use a full evaluation.
     ///
     /// # Errors
     ///
@@ -243,7 +247,29 @@ impl QueryFeed {
         profile: &Profile,
         host: &mut LiveSubHost,
     ) -> Result<FeedOutcome, FeedError> {
-        let next = evaluate(&self.query, snapshot, policy, profile, self.max_rows)?;
+        let generation = policy.authority_generation();
+        let policy_reset = self.authority.is_some_and(|prev| prev != generation);
+        let next = if !policy_reset && self.query.patterns.len() == 1 {
+            match &self.previous_assertions {
+                Some(previous)
+                    if !snapshot.has_duplicate_supports()
+                        && !previous_supports_are_duplicated(previous) =>
+                {
+                    evaluate_single_pattern_delta(
+                        &self.query,
+                        &self.rows,
+                        previous,
+                        snapshot,
+                        policy,
+                        profile,
+                        self.max_rows,
+                    )?
+                }
+                Some(_) | None => evaluate(&self.query, snapshot, policy, profile, self.max_rows)?,
+            }
+        } else {
+            evaluate(&self.query, snapshot, policy, profile, self.max_rows)?
+        };
         let changes = diff(&self.rows, &next);
         let asserted = changes
             .iter()
@@ -252,8 +278,7 @@ impl QueryFeed {
         let withdrawn = changes.len() - asserted;
         let head = host.commit(self.vis_key, changes)?;
         self.rows = next;
-        let generation = policy.authority_generation();
-        let policy_reset = self.authority.is_some_and(|prev| prev != generation);
+        self.previous_assertions = Some(snapshot.stored_assertions());
         if policy_reset {
             host.bump_policy_epoch(&self.vis_key);
         }
@@ -265,6 +290,77 @@ impl QueryFeed {
             policy_reset,
         })
     }
+}
+
+fn previous_supports_are_duplicated(assertions: &[query::StoredAssertion]) -> bool {
+    let mut seen = BTreeSet::new();
+    assertions
+        .iter()
+        .any(|assertion| !seen.insert(assertion_support(assertion)))
+}
+
+/// Apply one-pattern assertion deltas to the materialized result.
+fn evaluate_single_pattern_delta(
+    query: &Query,
+    current: &Rows,
+    previous: &[query::StoredAssertion],
+    snapshot: &Snapshot,
+    policy: &dyn GraphReadPolicy,
+    profile: &Profile,
+    max_rows: usize,
+) -> Result<Rows, FeedError> {
+    let (added, removed) = snapshot.changed_assertions(previous);
+    if added.is_empty() && removed.is_empty() {
+        return Ok(current.clone());
+    }
+
+    // Keep polarity separate: a support's public identity is only its digest
+    // and assertion index, while snapshot identity also includes its hash
+    // profile and graph. A support can therefore leave one row and appear in
+    // another during the same refresh.
+    let added_rows = if added.is_empty() {
+        Rows::new()
+    } else {
+        evaluate(query, &Snapshot::new(added), policy, profile, usize::MAX)?
+    };
+    let removed_rows = if removed.is_empty() {
+        Rows::new()
+    } else {
+        evaluate(query, &Snapshot::new(removed), policy, profile, usize::MAX)?
+    };
+    let mut next = current.clone();
+    for (key, supports) in removed_rows {
+        let empty = if let Some(current_supports) = next.get_mut(&key) {
+            for support in supports {
+                current_supports.remove(&support);
+            }
+            current_supports.is_empty()
+        } else {
+            false
+        };
+        if empty {
+            next.remove(&key);
+        }
+    }
+    for (key, supports) in added_rows {
+        next.entry(key).or_default().extend(supports);
+    }
+
+    let row_count = next.values().fold(0usize, |total, supports| {
+        total.saturating_add(supports.len())
+    });
+    if row_count > max_rows {
+        return Err(FeedError::TooManyRows { limit: max_rows });
+    }
+    Ok(next)
+}
+
+fn assertion_support(assertion: &query::StoredAssertion) -> Support {
+    support_of(&[Matched {
+        record: assertion.record,
+        index: assertion.index,
+        source_record: assertion.source_record,
+    }])
 }
 
 /// Evaluate `query` to completion, collecting each row's supports.

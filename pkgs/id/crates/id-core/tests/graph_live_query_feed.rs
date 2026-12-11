@@ -24,6 +24,7 @@ use id_core::graph::query::{
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
+use proptest::prelude::*;
 
 struct Reads {
     graphs: BTreeSet<u8>,
@@ -190,6 +191,21 @@ fn base() -> Vec<StoredAssertion> {
     ]
 }
 
+fn liked_facts(mask: u8) -> Vec<StoredAssertion> {
+    (0u8..8)
+        .filter(|index| mask & (1 << index) != 0)
+        .map(|index| {
+            fact(
+                1,
+                u32::from(index) + 1,
+                &format!("subject-{index}"),
+                "likes",
+                &format!("object-{}", index % 3),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn first_refresh_seeds_the_view_and_later_ones_commit_only_changes() {
     let policy = reads(&[1], 0);
@@ -246,6 +262,139 @@ fn first_refresh_seeds_the_view_and_later_ones_commit_only_changes() {
     assert_eq!((same.asserted, same.withdrawn), (0, 0));
     assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
     assert_eq!(feed.rows().len(), 2);
+}
+
+#[test]
+fn one_pattern_refresh_spends_query_budget_only_on_changed_assertions() {
+    let policy = reads(&[1], 0);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(base()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+
+    // One old assertion is removed and one new assertion is added. A full
+    // evaluation of the three-row snapshot exceeds this budget; evaluating
+    // only the two changed assertions does not.
+    let next = Snapshot::new(vec![
+        fact(1, 1, "alice", "likes", "x"),
+        fact(1, 2, "bob", "likes", "x"),
+        fact(1, 4, "carol", "likes", "z"),
+    ]);
+    let profile = Profile {
+        max_steps: 2,
+        ..Profile::INITIAL
+    };
+    let outcome = feed.refresh(&next, &policy, &profile, &mut host).unwrap();
+
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
+    assert_eq!(feed.rows(), vec![(key(&["x"]), 2), (key(&["z"]), 1)]);
+}
+
+#[test]
+fn duplicate_cross_graph_supports_fall_back_to_full_evaluation() {
+    let policy = reads(&[1, 2], 0);
+    let first = fact(1, 1, "alice", "likes", "x");
+    let mut second_graph = first.clone();
+    second_graph.graph = LogicalGraphId::new([2; 32]);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(vec![first, second_graph.clone()]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(vec![second_graph]),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+
+    assert_eq!(outcome.head, None);
+    assert_eq!(feed.rows(), vec![(key(&["x"]), 1)]);
+}
+
+#[test]
+fn reused_support_id_moves_between_result_rows_without_stale_row() {
+    let policy = reads(&[1], 0);
+    let first = fact(1, 1, "alice", "likes", "x");
+    let mut replacement = fact(1, 1, "alice", "likes", "z");
+    // Deliberately reuse the support digest and index across distinct
+    // assertion identities, matching the host's support identity contract.
+    replacement.record = EnvelopeId::from_content_id(ContentId::new(
+        HashProfile::AtlasChunkSha256Utf8,
+        *first.record.content_id().digest(),
+    ));
+
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(vec![first]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(vec![replacement]),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
+    assert_eq!(feed.rows(), vec![(key(&["z"]), 1)]);
+}
+
+proptest! {
+    #[test]
+    fn one_pattern_incremental_rows_match_full_evaluation(before in any::<u8>(), after in any::<u8>()) {
+        let policy = reads(&[1], 0);
+        let mut incremental_host = host();
+        let mut incremental = QueryFeed::new(&[9; 32], liked(), 1_000);
+        incremental
+            .refresh(
+                &Snapshot::new(liked_facts(before)),
+                &policy,
+                &Profile::INITIAL,
+                &mut incremental_host,
+            )
+            .unwrap();
+        incremental
+            .refresh(
+                &Snapshot::new(liked_facts(after)),
+                &policy,
+                &Profile::INITIAL,
+                &mut incremental_host,
+            )
+            .unwrap();
+
+        // The oracle is a fresh feed, which computes the complete query result
+        // from the target snapshot without using incremental state.
+        let mut oracle_host = host();
+        let mut oracle = QueryFeed::new(&[9; 32], liked(), 1_000);
+        oracle
+            .refresh(
+                &Snapshot::new(liked_facts(after)),
+                &policy,
+                &Profile::INITIAL,
+                &mut oracle_host,
+            )
+            .unwrap();
+        prop_assert_eq!(incremental.rows(), oracle.rows());
+    }
 }
 
 #[test]
