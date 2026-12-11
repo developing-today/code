@@ -164,6 +164,8 @@ func _on_release_completed(result: int, response_code: int, _headers: PackedStri
 		_set_status("Active module preflight omitted a valid module hash", true)
 		return
 	active_module_hash = hash_value
+	if smoke_mode and not OS.has_feature("web"):
+		print("ID_GODOT_HASH_VALID")
 	peer = WebSocketPeer.new()
 	var error := peer.connect_to_url(endpoint.text.strip_edges())
 	if error != OK:
@@ -187,8 +189,12 @@ func _process(_delta: float) -> void:
 			if peer != null:
 				_read_packets()
 		WebSocketPeer.STATE_CLOSING:
+			# Admission can send its refusal and close in one poll. Consume the
+			# queued application frame instead of treating closure as evidence.
+			_read_packets()
 			_set_status("Closing…")
 		WebSocketPeer.STATE_CLOSED:
+			_read_packets()
 			var code := peer.get_close_code()
 			var reason := peer.get_close_reason()
 			_close_peer()
@@ -213,6 +219,8 @@ func _send_join() -> void:
 		_set_status("Could not send join frame (%s)" % error, true)
 		return
 	join_sent = true
+	if smoke_mode and not OS.has_feature("web"):
+		print("ID_GODOT_JOIN_SENT")
 	var size := get_viewport_rect().size
 	var resize_frame := {
 		"type": "resize",

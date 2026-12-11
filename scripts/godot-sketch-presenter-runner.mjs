@@ -69,6 +69,7 @@ function nativeScene() {
       try { preflight = JSON.parse(output.split(/\r?\n/).find(line => line.startsWith("ID_GODOT_PREFLIGHT "))?.slice("ID_GODOT_PREFLIGHT ".length)); } catch {}
       const httpStatus = Number.isInteger(preflight?.http_status) ? preflight.http_status : null;
       console.log("ID_GODOT_NATIVE_DIAGNOSTIC " + JSON.stringify({
+        preflight_hash_valid: /^ID_GODOT_HASH_VALID$/m.test(output), join_sent: /^ID_GODOT_JOIN_SENT$/m.test(output),
         preflight_http_status: httpStatus, display_error: /Xvfb failed|Failed to open display|cannot open display/i.test(output),
         expected_failure: expectedFailure, exit_code: code, timed_out: timedOut,
         output_overflow: tooMuch, script_error: /SCRIPT ERROR|Parse Error/i.test(output),
