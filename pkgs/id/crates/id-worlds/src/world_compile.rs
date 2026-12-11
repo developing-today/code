@@ -2543,6 +2543,16 @@ restore = |text| match U64.from_str(text) {
         assert_eq!(build.target, "wasm32");
         assert_eq!(build.arguments[0], "build");
         assert_eq!(build.compiler_blake3.len(), 64);
+        // #22327: the compiler's self-reported version is recorded
+        // alongside its digest in the source-build provenance, so each
+        // installed module names the compiler that built it.
+        assert_eq!(
+            build.compiler_version,
+            probe_compiler_version(
+                std::path::Path::new(&compiler.roc_bin),
+                VERSION_PROBE_TIMEOUT
+            )
+        );
         assert_eq!(build.platform_blake3.len(), 64);
         assert_eq!(build.source_blake3.len(), 64);
         // The compiled module behaves like the checked-in one.
