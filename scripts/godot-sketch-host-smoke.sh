@@ -132,7 +132,7 @@ host_pid=$!
 
 host_ready=0
 for _attempt in $(seq 1 30); do
-  if curl --max-time 1 -fsS -o /dev/null "http://127.0.0.1:$web_port/"; then
+  if curl --max-time 1 -fsS -o /dev/null "http://127.0.0.1:$web_port/" 2>/dev/null; then
     host_ready=1
     break
   fi
@@ -166,7 +166,8 @@ fi
 cat >"$tmp/ws-smoke.mjs" <<'JS'
 const url = process.env.ID_WORLD_WS_URL;
 const capability = process.env.ID_WORLD_CAPABILITY;
-if (!url || !capability) throw new Error("host URL or capability is missing");
+const world = process.env.ID_WORLD_NAME;
+if (!url || !capability || !world) throw new Error("host URL, world, or capability is missing");
 
 const ws = new WebSocket(url);
 const report = { ws_url: url, snapshot: null, view_data: null };
@@ -185,6 +186,7 @@ ws.addEventListener("open", () => {
   ws.send(JSON.stringify({
     type: "join",
     capability,
+    world,
     after: null,
     screen_patches: false,
     screen_msgpack: false,
@@ -202,7 +204,14 @@ ws.addEventListener("message", async (event) => {
 
   let frame;
   try { frame = JSON.parse(text); } catch { return fail("received invalid JSON from /ws/world"); }
-  if (frame.type === "error") return fail("host refused the shell session");
+  if (frame.type === "error") {
+    const detail = String(frame.code ?? frame.message ?? frame.error ?? "").toLowerCase();
+    const reason = detail.includes("capability") ? "capability" :
+      detail.includes("world") ? "world-routing" :
+      detail.includes("join") ? "join-frame" :
+      detail.includes("admin") ? "admin" : "unspecified";
+    return fail(`host refused the shell session (${reason})`);
+  }
   if (frame.type === "snapshot" && frame.snapshot && typeof frame.snapshot === "object") {
     report.snapshot = {
       world_id: frame.snapshot.world_id ?? null,
@@ -229,6 +238,7 @@ JS
 
 report_json="$(ID_WORLD_WS_URL="ws://127.0.0.1:$web_port/ws/world" \
 ID_WORLD_CAPABILITY="$capability" \
+ID_WORLD_NAME="$world" \
   bun "$tmp/ws-smoke.mjs")"
 
 output_dir="${FLEET_OUTPUT_DIR:-$repo_root/target/fleet-output}/godot-sketch-host-smoke"
