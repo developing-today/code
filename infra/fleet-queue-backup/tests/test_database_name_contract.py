@@ -4,8 +4,8 @@
 Oracle: README, runbook, and schedule registry consistently name the live
 database `fleet-queue` and the backup copy `fleet-queue-backup`. The
 runbook labels the current Turso source separately from the post-CF-2 D1
-source; post-CF-3 (#14943) the registry records D1 `fleet-queue` as the
-live source and the Turso leg as the retired former source.
+source. The registry records the configured D1 export and the retired
+Turso leg without claiming that CF-2's live-source cutover is verified.
 
 Run: python3 -I tests/test_database_name_contract.py
 """
