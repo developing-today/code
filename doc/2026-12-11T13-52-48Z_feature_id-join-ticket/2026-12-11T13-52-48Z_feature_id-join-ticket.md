@@ -23,6 +23,12 @@ Verified when:
 
 The test oracle is the existing CLI parser and invitation verification contract: a canonical ticket is accepted as an invitation; non-canonical or conflicting input is rejected; the legacy command remains parse-compatible. Remote runner output will be linked from the implementation PR.
 
+## Verification scope and command-count correction
+
+The format-only string in parser tests is not a valid canonical envelope. A separate test now encodes a real `WorldInvitation`, parses the top-level command, converts via the same adapter as main, decodes it with the existing decoder, and retains the existing publisher-mismatch assertions. The sandbox refusal test exercises `cmd_world` with that adapter on a consumed canonical invitation and checks no receipt or bearer disclosure.
+
+Remote run [48807532165](https://github.com/dezren39/fleet/actions/runs/48807532165) at `56448d6c839e` compiled the parser tests: 175 passed, and only the new live-count guard failed because Clap counted **45 top-level commands and 185 leaves**, exposing the book's stale 176-leaf total. The book now names the non-web profile explicitly. The guard excludes the web-only `login serve` leaf under either feature selection, so enabling `web` cannot create false drift. A corrected run is required; the failed run did not execute its subsequent `&&`-chained checks.
+
 ## Change log
 
 - 2026-12-11T13:52:48Z — initial scope and design recorded before implementation (lane code-g; #22017).

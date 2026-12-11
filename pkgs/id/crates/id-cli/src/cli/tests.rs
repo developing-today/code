@@ -4603,13 +4603,15 @@ fn test_legacy_world_join_keeps_identity_and_invitation_options() {
 }
 
 /// Oracle: command counts in the book come from Clap's live command tree,
-/// excluding generated help commands and counting only terminal commands.
+/// excluding generated help commands and the web-only `login serve` leaf.
+/// This normalizes to the book's non-web profile under either feature set.
 #[test]
 fn test_book_command_counts_match_live_clap() {
     fn leaves(command: &clap::Command) -> usize {
         let children: Vec<_> = command
             .get_subcommands()
             .filter(|child| child.get_name() != "help")
+            .filter(|child| !(command.get_name() == "login" && child.get_name() == "serve"))
             .collect();
         if children.is_empty() {
             1
