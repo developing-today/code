@@ -406,7 +406,8 @@
         "pkgs/id/e2e/checklist-resize.config.ts",
         "pkgs/id/e2e/checklist-resize.spec.ts",
         "pkgs/id/examples/roc-web-wasm/web/embed.mjs",
-        "pkgs/id/examples/roc-web-wasm/web/renderer.mjs"
+        "pkgs/id/examples/roc-web-wasm/web/renderer.mjs",
+        "pkgs/id/nix-common.nix"
       ],
       "invocation": "Build pkgs/id/apps/checklist/web/checklist-web.wasm, then node node_modules/@playwright/test/cli.js test --config=checklist-resize.config.ts --project=chromium checklist-resize.spec.ts (from pkgs/id/e2e)",
       "venue": {
