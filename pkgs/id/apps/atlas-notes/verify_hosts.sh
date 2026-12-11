@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build both production binaries, then exercise the same running app with both hosts.
-# Use a Fleet runner with the ID/Atlas pinned toolchain, Bun, Node and Chromium.
+# Use a Fleet runner with the ID/Atlas pinned toolchain, Bun and Chromium.
 # Command line: no arguments.
 set -euo pipefail
 if (($# != 0)); then
@@ -46,4 +46,4 @@ python3 "$app_dir/stdio/verify_session.py" --binary "$id_binary" --port "${base_
 cd "$id_workspace/e2e"
 bun install --frozen-lockfile
 export ATLAS_NOTES_BASE_URL="$base_url"
-./node_modules/.bin/playwright test -c atlas-notes.config.ts
+bun ./node_modules/@playwright/test/cli.js test -c atlas-notes.config.ts
