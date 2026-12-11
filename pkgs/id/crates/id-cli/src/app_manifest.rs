@@ -1835,6 +1835,52 @@ commands = ["play"]
     }
 
     #[cfg(unix)]
+    proptest::proptest! {
+        #[test]
+        fn discovery_manifest_containment_isolates_apps(
+            target_location in 0u8..3,
+            suffix in "[a-z]{1,12}",
+        ) {
+            use std::os::unix::fs::symlink;
+            // Oracle: design_id2028 §5.3–4. A manifest must resolve
+            // inside its own app folder (not merely inside apps/), and
+            // rejecting it must not affect another valid app.
+            let root = tempfile::tempdir().unwrap();
+            let outside = tempfile::tempdir().unwrap();
+            let candidate = root.path().join("a-candidate");
+            let sibling = root.path().join("storage");
+            fs::create_dir_all(&candidate).unwrap();
+            fs::create_dir_all(&sibling).unwrap();
+            let target_dir = match target_location {
+                0 => &candidate,
+                1 => &sibling,
+                _ => outside.path(),
+            };
+            let target = target_dir.join(format!("manifest-{suffix}.toml"));
+            fs::write(&target, CLI_MANIFEST.replace("tic-tac-toe", "a-candidate")).unwrap();
+            symlink(&target, candidate.join("app.toml")).unwrap();
+            write_discoverable_app(
+                root.path(),
+                "z-valid",
+                &CLI_MANIFEST.replace("tic-tac-toe", "z-valid"),
+            );
+
+            let discovery = discover_apps(root.path());
+            let ids: Vec<_> = discovery.apps.iter()
+                .map(|app| app.manifest.app.id.as_str()).collect();
+            if target_location == 0 {
+                proptest::prop_assert_eq!(ids, vec!["a-candidate", "z-valid"]);
+                proptest::prop_assert!(discovery.errors.is_empty());
+            } else {
+                proptest::prop_assert_eq!(ids, vec!["z-valid"]);
+                proptest::prop_assert_eq!(discovery.errors.len(), 1);
+                proptest::prop_assert!(discovery.errors[0].contains("a-candidate/app.toml"));
+                proptest::prop_assert!(discovery.errors[0].contains("outside the app folder"));
+            }
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn discovery_registers_symlinked_app_folder_resolving_inside_root() {
         use std::os::unix::fs::symlink;
