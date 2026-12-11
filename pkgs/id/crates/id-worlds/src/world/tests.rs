@@ -7414,7 +7414,7 @@ mod tests {
     }
 
     #[test]
-    fn a_host_issued_limit_draws_down_through_every_delegation() {
+    fn a_host_issued_limit_draws_down_through_every_delegation_and_closes_snapshots() {
         let mut core = world(8);
         let (_, owner) = core
             .issue_capability(
@@ -7434,6 +7434,7 @@ mod tests {
                 "Bo",
             )
             .unwrap();
+        assert!(core.snapshot(&owner).is_ok(), "a read does not spend a use");
         core.chat(&child, "one").unwrap();
         core.chat(&child, "two").unwrap();
         core.chat(&owner, "last").unwrap();
@@ -7442,7 +7443,39 @@ mod tests {
             "the host's limit bounds the delegate"
         );
         assert!(core.chat(&owner, "over").is_err());
-        assert!(core.snapshot(&owner).is_ok(), "reading is not a use");
+        assert!(
+            core.snapshot(&owner).is_err(),
+            "an exhausted capability cannot receive a new snapshot"
+        );
+    }
+
+    #[test]
+    fn snapshot_access_matches_remaining_committed_action_budget() {
+        use proptest::prelude::*;
+
+        proptest!(|(budget in 1_u32..=4, actions in 0_u32..=6, reads in 0_u8..=4)| {
+            let mut core = world(16);
+            let (_, token) = core.issue_capability(
+                "Ada",
+                WorldScopes::GUEST,
+                CapabilityBounds {
+                    uses: Some(budget),
+                    ..CapabilityBounds::default()
+                },
+            ).unwrap();
+
+            for _ in 0..reads {
+                prop_assert!(core.snapshot(&token).is_ok(), "reads do not spend uses");
+            }
+            for action in 0..actions {
+                if action < budget {
+                    core.chat(&token, "committed action").unwrap();
+                } else {
+                    prop_assert!(core.chat(&token, "over budget").is_err());
+                }
+                prop_assert_eq!(core.snapshot(&token).is_ok(), action + 1 < budget);
+            }
+        });
     }
 
     #[test]
