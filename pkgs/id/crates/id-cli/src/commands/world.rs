@@ -2864,14 +2864,14 @@ mod tests {
             .unwrap();
         let second_event = loop {
             let frame = second.recv_json().await.unwrap().unwrap();
-            if frame["type"] == "event" && frame["event"]["kind"] == "input" {
+            if frame["type"] == "event" && frame["event"]["kind"]["kind"] == "input" {
                 break frame;
             }
         };
         let second_view = second.recv_json().await.unwrap().unwrap();
         let observer_event = loop {
             let frame = observer.recv_json().await.unwrap().unwrap();
-            if frame["type"] == "event" && frame["event"]["kind"] == "input" {
+            if frame["type"] == "event" && frame["event"]["kind"]["kind"] == "input" {
                 break frame;
             }
         };
@@ -2881,7 +2881,7 @@ mod tests {
             observer_event["event"]["sequence"]
         );
         assert_eq!(
-            second_event["event"]["data"],
+            second_event["event"]["kind"]["data"],
             serde_json::json!([105, 110, 99])
         );
         assert!(second_view["data"].as_str().unwrap().contains("count=1"));
