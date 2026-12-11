@@ -23,6 +23,28 @@ use wasmtime::{
 /// crate split (#3447); re-exported here at its historical path.
 pub use crate::world_limits::SandboxLimits;
 
+/// Why an explicit guest ABI getter was refused before `plaza_init`.
+///
+/// Returned through [`Sandbox::instantiate`]'s `anyhow::Error`; callers can
+/// downcast to this type without parsing Wasmtime diagnostics.
+#[derive(Debug, thiserror::Error)]
+pub enum AbiRefusal {
+    /// The getter did not have the required function signature.
+    #[error("guest `plaza_abi_version` must be `() -> i32`: {0}")]
+    MalformedGetter(String),
+    /// The getter trapped or exhausted the shared startup fuel budget.
+    #[error("guest `plaza_abi_version` failed (trap or fuel exhausted): {0}")]
+    GetterFailed(String),
+    /// The getter returned an ABI version this runner does not support.
+    #[error("unsupported guest ABI version {version}; this runner supports v{supported} only")]
+    UnsupportedVersion {
+        /// Version returned by the guest, including negative values.
+        version: i32,
+        /// The runner's supported ABI version.
+        supported: u32,
+    },
+}
+
 /// One kind of guest invocation, as counted by [`CallMetrics`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GuestCall {
@@ -714,17 +736,17 @@ impl Sandbox {
         {
             let getter = instance
                 .get_typed_func::<(), i32>(&mut store, "plaza_abi_version")
-                .map_err(|e| {
-                    anyhow::anyhow!("guest `plaza_abi_version` must be `() -> i32`: {e}")
-                })?;
-            let version = getter.call(&mut store, ()).map_err(|e| {
-                anyhow::anyhow!("guest `plaza_abi_version` failed (trap or fuel exhausted): {e}")
-            })?;
-            ensure!(
-                i64::from(version) == i64::from(crate::program_bundle::PLAZA_ABI_VERSION),
-                "unsupported guest ABI version {version}; this runner supports v{} only",
-                crate::program_bundle::PLAZA_ABI_VERSION
-            );
+                .map_err(|e| AbiRefusal::MalformedGetter(e.to_string()))?;
+            let version = getter
+                .call(&mut store, ())
+                .map_err(|e| AbiRefusal::GetterFailed(e.to_string()))?;
+            if version != crate::program_bundle::PLAZA_ABI_VERSION as i32 {
+                return Err(AbiRefusal::UnsupportedVersion {
+                    version,
+                    supported: crate::program_bundle::PLAZA_ABI_VERSION,
+                }
+                .into());
+            }
         }
         let memory = instance
             .get_memory(&mut store, "memory")
@@ -1817,6 +1839,55 @@ mod tests {
             .instantiate(7)
             .unwrap();
         assert_eq!(world.view().unwrap(), b"hello");
+    }
+
+    #[test]
+    fn test_abi_negotiation_refusals_are_classified() {
+        // Oracle: ABI.md admits only explicit v1 with exactly () -> i32;
+        // each rejected benign fixture must expose its reason by type.
+        let error = compile(
+            &abi_guest(
+                r#"(func (export "plaza_abi_version") (result i32) (i32.const 2))"#,
+            ),
+            SandboxLimits::default(),
+        )
+        .unwrap()
+        .instantiate(7)
+        .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<AbiRefusal>(),
+            Some(AbiRefusal::UnsupportedVersion {
+                version: 2,
+                supported: 1,
+            })
+        ), "{error:#}");
+
+        for export in [
+            r#"(global (export "plaza_abi_version") i32 (i32.const 1))"#,
+            r#"(func (export "plaza_abi_version") (result i64) (i64.const 1))"#,
+            r#"(func (export "plaza_abi_version") (param i32) (result i32) (i32.const 1))"#,
+        ] {
+            let error = compile(&abi_guest(export), SandboxLimits::default())
+                .unwrap()
+                .instantiate(7)
+                .unwrap_err();
+            assert!(matches!(
+                error.downcast_ref::<AbiRefusal>(),
+                Some(AbiRefusal::MalformedGetter(_))
+            ), "{error:#}");
+        }
+
+        let error = compile(
+            &abi_guest(r#"(func (export "plaza_abi_version") (result i32) unreachable)"#),
+            SandboxLimits::default(),
+        )
+        .unwrap()
+        .instantiate(7)
+        .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<AbiRefusal>(),
+            Some(AbiRefusal::GetterFailed(_))
+        ), "{error:#}");
     }
 
     #[test]
