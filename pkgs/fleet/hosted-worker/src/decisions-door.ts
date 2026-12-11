@@ -11,11 +11,22 @@
 // is the hosted producer path:
 //
 //   POST /v1/decisions/sets                 submit (create / refresh)
+//   POST /v1/decisions/import               full-record import (migration)
+//   GET  /v1/decisions/sets                 the set index (no tokens)
 //   GET  /v1/decisions/sets/<setId>         one stored set, read back
+//   GET  /v1/decisions/sets/<setId>/draft   one set's draft, read back
+//   PUT  /v1/decisions/sets/<setId>/draft   store a set's draft verbatim
+//   GET  /v1/decisions/drafts               the drafts index
 //   GET  /v1/decisions/feed                 {decisionResolutions: [...]}
 //   POST /v1/decisions/sets/<setId>/retire  retire a set (no deletes)
 //   GET  /decisions/<setId>?t=<token>       the set page (public)
 //   POST /decisions/<setId>/answers?t=<token>  page submissions (public)
+//
+// The import route and the drafts surface are the decisions-store
+// Cloudflare migration's additive pieces (2026-12-10): the laptop
+// aggregator store's sets — with their page tokens, createdAt and
+// resolutions intact — move into this door, and drafts gain a
+// hosted home, so no consumer has to read the laptop store first.
 //
 // The wire contract mirrors the aggregator's own
 // (pm-stack/aggregator/src/decisions.ts — validateDecisionSet,
@@ -155,6 +166,41 @@ export interface DecisionSet {
  * it) stays readable, the page closes. */
 export interface StoredDecisionSet extends DecisionSet {
   retiredAt?: string;
+}
+
+/** One stored draft: the laptop store's draft shape verbatim —
+ * Drew's in-progress answers on a set's page ({questions, bulk,
+ * updatedAt}), keyed by setId. Drafts are watch-data, never
+ * resolutions: the door stores and returns them verbatim and
+ * interprets nothing in them. */
+export interface DecisionDraft {
+  questions: Record<string, unknown>;
+  bulk: unknown[];
+  updatedAt: string;
+}
+
+/** One row of the set index (GET /v1/decisions/sets): identity
+ * plus counts for coverage consumers. The per-set token NEVER
+ * appears here — it is a page credential, not index data. */
+export interface DecisionSetIndexEntry {
+  setId: string;
+  title: string;
+  createdAt: string;
+  source: string;
+  retiredAt?: string;
+  items: number;
+  questions: number;
+  resolved: number;
+}
+
+/** One row of the drafts index (GET /v1/decisions/drafts):
+ * presence and freshness only — hasContent is true when the draft
+ * carries any in-progress answer (a non-empty questions object or
+ * a non-empty bulk list). */
+export interface DecisionDraftIndexEntry {
+  setId: string;
+  updatedAt: string;
+  hasContent: boolean;
 }
 
 export interface DecisionQuestionInput {
@@ -501,6 +547,196 @@ export function validateDecisionSet(
 }
 
 // ---------------------------------------------------------------------
+// Full-record validation for import, and draft validation. An
+// import record is HISTORY, not intake: qids, the page token,
+// createdAt, source and per-question resolutions ride verbatim, so
+// these validators check shape only and normalize NOTHING — the
+// value that passes is the value that is stored, byte for byte.
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === "string");
+}
+
+/** Why a recorded resolution is malformed, or null when it is
+ * well-formed: a known kind, the at/via stamps every recorded
+ * ruling carries, and correctly-typed optional fields. */
+function resolutionError(raw: unknown): string | null {
+  if (!isPlainObject(raw)) return "must be an object";
+  if (raw.kind !== "answered" && raw.kind !== "deferred" && raw.kind !== "request-info") {
+    return "kind must be answered|deferred|request-info";
+  }
+  if (typeof raw.at !== "string" || !raw.at) return "requires at";
+  if (typeof raw.via !== "string" || !raw.via) return "requires via";
+  for (const field of ["optionId", "optionLabel", "freeText", "customAnswer", "note", "comment"] as const) {
+    if (raw[field] !== undefined && typeof raw[field] !== "string") return `${field} must be a string`;
+  }
+  for (const field of ["optionIds", "optionLabels"] as const) {
+    if (raw[field] !== undefined && !isStringArray(raw[field])) return `${field} must be an array of strings`;
+  }
+  if (raw.lean !== undefined && !isDeferLean(raw.lean)) return "lean must be none|skeptical|approve";
+  return null;
+}
+
+/** Structural validation of one full stored record for import
+ * (the laptop store's set shape): setId/title/token/createdAt/
+ * source present, items with well-formed questions and options,
+ * resolutions well-formed. Deliberately NOT the intake validator:
+ * no qid minting, no version seeding, no trimming — the record is
+ * stored verbatim. */
+export function validateStoredDecisionSet(
+  value: unknown,
+): { ok: true; value: StoredDecisionSet } | { ok: false; error: string } {
+  if (!isPlainObject(value)) return { ok: false, error: "import record must be an object" };
+  const b = value;
+  if (typeof b.setId !== "string" || !SET_ID_RE.test(b.setId)) {
+    return { ok: false, error: "record.setId required (slug, <= 80 chars)" };
+  }
+  const at = `record ${b.setId}`;
+  if (typeof b.title !== "string" || !b.title.trim()) return { ok: false, error: `${at} requires title` };
+  if (typeof b.token !== "string" || !b.token) return { ok: false, error: `${at} requires token` };
+  if (typeof b.createdAt !== "string" || !b.createdAt) return { ok: false, error: `${at} requires createdAt` };
+  if (typeof b.source !== "string" || !b.source) return { ok: false, error: `${at} requires source` };
+  if (b.retiredAt !== undefined && typeof b.retiredAt !== "string") {
+    return { ok: false, error: `${at} retiredAt must be a string` };
+  }
+  if (!Array.isArray(b.items) || b.items.length < 1 || b.items.length > 64) {
+    return { ok: false, error: `${at} items must be an array of 1-64 entries` };
+  }
+  const seenLedgerIds = new Set<string>();
+  for (const rawItem of b.items) {
+    if (!isPlainObject(rawItem)) return { ok: false, error: `${at} items entries must be objects` };
+    const it = rawItem;
+    const ledgerId = typeof it.ledgerId === "string" ? it.ledgerId : "";
+    if (!ledgerId) return { ok: false, error: `${at} items entries require ledgerId` };
+    if (seenLedgerIds.has(ledgerId)) return { ok: false, error: `${at} items duplicates ledgerId ${ledgerId}` };
+    seenLedgerIds.add(ledgerId);
+    const itemAt = `${at} item ${ledgerId}`;
+    if (typeof it.title !== "string" || !it.title.trim()) return { ok: false, error: `${itemAt} requires title` };
+    if (typeof it.group !== "string" || !it.group) return { ok: false, error: `${itemAt} requires group` };
+    if (it.order !== undefined && (typeof it.order !== "number" || !Number.isFinite(it.order))) {
+      return { ok: false, error: `${itemAt} order must be a number` };
+    }
+    if (!isStringArray(it.links)) return { ok: false, error: `${itemAt} links must be an array of strings` };
+    if (!Array.isArray(it.questions) || it.questions.length < 1 || it.questions.length > 16) {
+      return { ok: false, error: `${itemAt} questions must be an array of 1-16 entries` };
+    }
+    const seenQids = new Set<string>();
+    for (const rawQ of it.questions) {
+      if (!isPlainObject(rawQ)) return { ok: false, error: `${itemAt} questions entries must be objects` };
+      const q = rawQ;
+      if (typeof q.qid !== "string" || !q.qid) return { ok: false, error: `${itemAt} questions require qid` };
+      if (seenQids.has(q.qid)) return { ok: false, error: `${itemAt} duplicates qid ${q.qid}` };
+      seenQids.add(q.qid);
+      const qAt = `${itemAt} question ${q.qid}`;
+      if (typeof q.question !== "string" || !q.question.trim()) return { ok: false, error: `${qAt} has no text` };
+      for (const field of ["context", "description", "infoProvided", "group"] as const) {
+        if (q[field] !== undefined && typeof q[field] !== "string") {
+          return { ok: false, error: `${qAt} ${field} must be a string` };
+        }
+      }
+      if (q.mode !== undefined && !isDecisionAnswerMode(q.mode)) {
+        return { ok: false, error: `${qAt} mode must be single|multi` };
+      }
+      if (q.order !== undefined && (typeof q.order !== "number" || !Number.isFinite(q.order))) {
+        return { ok: false, error: `${qAt} order must be a number` };
+      }
+      if (q.currentVersion !== undefined && (typeof q.currentVersion !== "number" || !Number.isFinite(q.currentVersion))) {
+        return { ok: false, error: `${qAt} currentVersion must be a number` };
+      }
+      if (q.tags !== undefined && !parseTagList(q.tags)) {
+        return { ok: false, error: `${qAt} tags must be an array of up to ${TAG_MAX} short strings` };
+      }
+      if (q.recommendedOptionIds !== undefined && !isStringArray(q.recommendedOptionIds)) {
+        return { ok: false, error: `${qAt} recommendedOptionIds must be an array of strings` };
+      }
+      if (q.versions !== undefined && !sanitizeQuestionVersions(q.versions)) {
+        return { ok: false, error: `${qAt} versions must be an array of {version, question, editedAt}` };
+      }
+      if (!Array.isArray(q.options) || q.options.length > 12) {
+        return { ok: false, error: `${qAt} options must be an array of 0-12 entries` };
+      }
+      const seenOptionIds = new Set<string>();
+      for (const rawO of q.options) {
+        if (!isPlainObject(rawO)) return { ok: false, error: `${qAt} options entries must be objects` };
+        const o = rawO;
+        if (typeof o.id !== "string" || !o.id.trim() || typeof o.label !== "string" || !o.label.trim()) {
+          return { ok: false, error: `${qAt} options entries require id and label` };
+        }
+        if (seenOptionIds.has(o.id)) return { ok: false, error: `${qAt} duplicates option id ${o.id}` };
+        seenOptionIds.add(o.id);
+        if (o.tags !== undefined && !parseTagList(o.tags)) {
+          return { ok: false, error: `${qAt} option ${o.id} tags must be an array of up to ${TAG_MAX} short strings` };
+        }
+        if (o.combinationOf !== undefined && !isStringArray(o.combinationOf)) {
+          return { ok: false, error: `${qAt} option ${o.id} combinationOf must be an array of strings` };
+        }
+      }
+      if (q.resolution !== undefined) {
+        const err = resolutionError(q.resolution);
+        if (err) return { ok: false, error: `${qAt} resolution ${err}` };
+      }
+    }
+  }
+  return { ok: true, value: value as unknown as StoredDecisionSet };
+}
+
+/** Validate one draft record (the laptop store's draft shape):
+ * an object whose questions is a plain object, bulk an array and
+ * updatedAt a string. The contents are watch-data — validated for
+ * shape, stored verbatim, never interpreted. */
+export function validateDecisionDraft(
+  value: unknown,
+): { ok: true; value: DecisionDraft } | { ok: false; error: string } {
+  if (!isPlainObject(value)) return { ok: false, error: "draft must be an object" };
+  if (!isPlainObject(value.questions)) return { ok: false, error: "draft.questions must be a plain object" };
+  if (!Array.isArray(value.bulk)) return { ok: false, error: "draft.bulk must be an array" };
+  if (typeof value.updatedAt !== "string" || !value.updatedAt) {
+    return { ok: false, error: "draft.updatedAt required (string)" };
+  }
+  return { ok: true, value: value as unknown as DecisionDraft };
+}
+
+/** Whether a draft carries any in-progress answer. */
+export function draftHasContent(draft: DecisionDraft): boolean {
+  return Object.keys(draft.questions).length > 0 || draft.bulk.length > 0;
+}
+
+/** Canonical JSON for content comparison: object keys sorted
+ * recursively (undefined fields dropped, as JSON storage drops
+ * them), so two records with identical content compare — and
+ * hash — alike regardless of key order. */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v)).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+}
+
+/** SHA-256 over a record's canonical JSON — the content hash the
+ * set.imported event records (never the record, never its token). */
+export async function contentHashHex(value: unknown): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson(value)));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The counts the set index and the import answers report. */
+export function setCounts(set: StoredDecisionSet): { items: number; questions: number; resolved: number } {
+  let questions = 0;
+  let resolved = 0;
+  for (const item of set.items) {
+    questions += item.questions.length;
+    for (const q of item.questions) if (q.resolution) resolved++;
+  }
+  return { items: set.items.length, questions, resolved };
+}
+
+// ---------------------------------------------------------------------
 // Raise / refresh mapping: the aggregator's mapDecisionItems,
 // raiseDecisionSet and refreshDecisionSet semantics over a stored
 // record instead of the laptop file.
@@ -745,14 +981,17 @@ export function resolutionRecords(sets: StoredDecisionSet[]): DecisionResolution
 /** One door event: the audit trail of the door's own lifecycle —
  * set.created is recorded exactly once per fresh set (the one
  * push-equivalent the submit contract promises), set.refreshed and
- * set.retired when they happen, resolutions.recorded per applied
- * batch. Records never carry the set's page token. */
+ * set.retired when they happen, set.imported per import that
+ * stores a record (its record carries the content hash and
+ * counts), resolutions.recorded per applied batch. Records never
+ * carry the set's page token. */
 export interface DecisionsDoorEvent {
   setId: string;
   kind:
     | "set.created"
     | "set.refreshed"
     | "set.retired"
+    | "set.imported"
     | "resolutions.recorded"
     | "definitions.published"
     | "definitions.publish_failed"
@@ -766,6 +1005,9 @@ export interface DecisionsStore {
   getSet(setId: string): Promise<StoredDecisionSet | null>;
   putSet(set: StoredDecisionSet): Promise<void>;
   listSets(): Promise<StoredDecisionSet[]>;
+  getDraft(setId: string): Promise<DecisionDraft | null>;
+  putDraft(setId: string, draft: DecisionDraft): Promise<void>;
+  listDrafts(): Promise<{ setId: string; draft: DecisionDraft }[]>;
   appendEvent(event: DecisionsDoorEvent): Promise<void>;
   listEvents(setId?: string): Promise<DecisionsDoorEvent[]>;
 }
@@ -774,12 +1016,17 @@ function cloneSet(set: StoredDecisionSet): StoredDecisionSet {
   return JSON.parse(JSON.stringify(set)) as StoredDecisionSet;
 }
 
+function cloneDraft(draft: DecisionDraft): DecisionDraft {
+  return JSON.parse(JSON.stringify(draft)) as DecisionDraft;
+}
+
 /** Fixture-backed store (see the seam note above): records are
  * copied in and out as JSON, so a caller can never mutate the
  * store's copy through a returned record — the D1 store's
  * read-from-storage semantics, in memory. */
 export class FixtureDecisionsStore implements DecisionsStore {
   private readonly sets = new Map<string, StoredDecisionSet>();
+  private readonly drafts = new Map<string, DecisionDraft>();
   private readonly events: DecisionsDoorEvent[] = [];
 
   async getSet(setId: string): Promise<StoredDecisionSet | null> {
@@ -793,6 +1040,19 @@ export class FixtureDecisionsStore implements DecisionsStore {
 
   async listSets(): Promise<StoredDecisionSet[]> {
     return [...this.sets.values()].map(cloneSet);
+  }
+
+  async getDraft(setId: string): Promise<DecisionDraft | null> {
+    const draft = this.drafts.get(setId);
+    return draft ? cloneDraft(draft) : null;
+  }
+
+  async putDraft(setId: string, draft: DecisionDraft): Promise<void> {
+    this.drafts.set(setId, cloneDraft(draft));
+  }
+
+  async listDrafts(): Promise<{ setId: string; draft: DecisionDraft }[]> {
+    return [...this.drafts.entries()].map(([setId, draft]) => ({ setId, draft: cloneDraft(draft) }));
   }
 
   async appendEvent(event: DecisionsDoorEvent): Promise<void> {
@@ -1043,6 +1303,187 @@ export async function handleDecisionsRetire(req: Request, _ctx: CallerContext, d
   await store.putSet(set);
   await store.appendEvent({ setId, kind: "set.retired", at: now, record: { route: DECISIONS_ROUTE_NAME } });
   return json({ route: DECISIONS_ROUTE_NAME, setId, retired: true, retiredAt: now });
+}
+
+/** POST /v1/decisions/import — the full-record import (migration
+ * decision 2a, refined 2026-12-10 against the live stores). The
+ * body is one StoredDecisionSet record (the laptop store's set
+ * shape), bare or in a `{decisionSet}` envelope. A malformed
+ * record is refused 400 before anything is stored; content
+ * divergence is never refused — it is merged or reported:
+ *
+ * - No set at the door with this setId: the record is stored
+ *   VERBATIM (result "imported") — its own token (existing page
+ *   links keep working), createdAt, source and per-question
+ *   resolutions are the history being moved, so no
+ *   first-resolution-wins is re-run and NO push is sent — but
+ *   definitions ARE published through the same seam a raise uses,
+ *   so the /decisions index sees imported sets.
+ * - A set with this setId already exists (a dual-held set: raised
+ *   on both sides): identical content is a no-op success (result
+ *   "exists"). Differing content is a RESOLUTION MERGE, never a
+ *   replacement — the door record is the live one (its token is
+ *   what current page links carry), so its token, createdAt and
+ *   items stay untouched and only resolutions move: for each
+ *   imported question (matched by ledgerId + qid) carrying a
+ *   resolution, the resolution is copied in when the door's
+ *   question has none; when the door's question has a DIFFERENT
+ *   resolution (or no such question exists at the door), that is
+ *   a conflict — reported in the answer, never overwritten, and
+ *   the non-conflicting copies still land. Result "merged" when
+ *   anything was copied or any conflict was found, else "exists".
+ *
+ * Each import that stores or merges a record appends a
+ * set.imported event carrying the stored record's content hash
+ * and counts (merges add their resolutionsCopied/conflicts
+ * counts) — never the token. */
+export async function handleDecisionsImport(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const body = await readJsonBody(req);
+  const envelope = isPlainObject(body) ? body : {};
+  const candidate = envelope.decisionSet !== undefined ? envelope.decisionSet : body;
+  const v = validateStoredDecisionSet(candidate);
+  if (!v.ok) {
+    throw new FailClosed(400, "decision_set_import_invalid", v.error);
+  }
+  const incoming = v.value;
+  const now = new Date().toISOString();
+  const existing = await store.getSet(incoming.setId);
+  if (!existing) {
+    await store.putSet(incoming);
+    const counts = setCounts(incoming);
+    await store.appendEvent({
+      setId: incoming.setId,
+      kind: "set.imported",
+      at: now,
+      record: { route: DECISIONS_ROUTE_NAME, contentHash: await contentHashHex(incoming), ...counts },
+    });
+    await publishDefinitions(deps.decisionEvents, store, incoming, now);
+    return json({ route: DECISIONS_ROUTE_NAME, setId: incoming.setId, result: "imported", ...counts }, 201);
+  }
+  if (canonicalJson(existing) === canonicalJson(incoming)) {
+    return json({ route: DECISIONS_ROUTE_NAME, setId: incoming.setId, result: "exists", ...setCounts(existing) });
+  }
+  // Dual-held: merge resolutions into the door record, which is
+  // otherwise left exactly as it stands.
+  const merged = cloneSet(existing);
+  const doorQuestions = new Map<string, DecisionQuestion>();
+  for (const item of merged.items) {
+    for (const q of item.questions) doorQuestions.set(`${item.ledgerId}\n${q.qid}`, q);
+  }
+  let resolutionsCopied = 0;
+  const conflicts: { ledgerId: string; qid: string }[] = [];
+  for (const item of incoming.items) {
+    for (const q of item.questions) {
+      if (!q.resolution) continue;
+      const doorQuestion = doorQuestions.get(`${item.ledgerId}\n${q.qid}`);
+      if (!doorQuestion) {
+        conflicts.push({ ledgerId: item.ledgerId, qid: q.qid });
+        continue;
+      }
+      if (!doorQuestion.resolution) {
+        doorQuestion.resolution = q.resolution;
+        resolutionsCopied++;
+        continue;
+      }
+      if (canonicalJson(doorQuestion.resolution) !== canonicalJson(q.resolution)) {
+        conflicts.push({ ledgerId: item.ledgerId, qid: q.qid });
+      }
+    }
+  }
+  if (resolutionsCopied === 0 && conflicts.length === 0) {
+    return json({ route: DECISIONS_ROUTE_NAME, setId: incoming.setId, result: "exists", ...setCounts(existing) });
+  }
+  if (resolutionsCopied > 0) {
+    await store.putSet(merged);
+    await publishDefinitions(deps.decisionEvents, store, merged, now);
+  }
+  const counts = setCounts(merged);
+  await store.appendEvent({
+    setId: merged.setId,
+    kind: "set.imported",
+    at: now,
+    record: {
+      route: DECISIONS_ROUTE_NAME,
+      merged: true,
+      resolutionsCopied,
+      conflicts: conflicts.length,
+      contentHash: await contentHashHex(merged),
+      ...counts,
+    },
+  });
+  return json({
+    route: DECISIONS_ROUTE_NAME,
+    setId: merged.setId,
+    result: "merged",
+    resolutionsCopied,
+    conflicts,
+    ...counts,
+  });
+}
+
+/** GET /v1/decisions/sets — the set index: every stored set's
+ * identity plus counts, for coverage consumers enumerating the
+ * door store without the laptop. The per-set token NEVER appears. */
+export async function handleDecisionsListSets(_req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const sets = await store.listSets();
+  const index: DecisionSetIndexEntry[] = sets.map((set) => ({
+    setId: set.setId,
+    title: set.title,
+    createdAt: set.createdAt,
+    source: set.source,
+    ...(set.retiredAt ? { retiredAt: set.retiredAt } : {}),
+    ...setCounts(set),
+  }));
+  return json({ route: DECISIONS_ROUTE_NAME, sets: index });
+}
+
+/** GET /v1/decisions/sets/<setId>/draft — one set's stored draft,
+ * verbatim, or 404 when the door holds none for it. */
+export async function handleDecisionsGetDraft(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const setId = checkedPathSetId(new URL(req.url).pathname, "/v1/decisions/sets/", "/draft");
+  const draft = await store.getDraft(setId);
+  if (!draft) {
+    throw new FailClosed(404, "decision_draft_not_found", `no draft for set ${setId} at this door`);
+  }
+  return json({ route: DECISIONS_ROUTE_NAME, setId, draft });
+}
+
+/** PUT /v1/decisions/sets/<setId>/draft — store a set's draft
+ * verbatim (shape-validated only). The set itself need not exist
+ * at the door: drafts are keyed by setId, exactly as the laptop
+ * store keys them. */
+export async function handleDecisionsPutDraft(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const setId = checkedPathSetId(new URL(req.url).pathname, "/v1/decisions/sets/", "/draft");
+  const body = await readJsonBody(req);
+  const v = validateDecisionDraft(body);
+  if (!v.ok) {
+    throw new FailClosed(400, "decision_draft_invalid", v.error);
+  }
+  await store.putDraft(setId, v.value);
+  return json({
+    route: DECISIONS_ROUTE_NAME,
+    setId,
+    updatedAt: v.value.updatedAt,
+    hasContent: draftHasContent(v.value),
+  });
+}
+
+/** GET /v1/decisions/drafts — the drafts index: {setId, updatedAt,
+ * hasContent} per stored draft, so draft watchers can poll
+ * freshness without pulling every draft body. */
+export async function handleDecisionsListDrafts(_req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
+  const store = requireStore(deps);
+  const drafts = await store.listDrafts();
+  const index: DecisionDraftIndexEntry[] = drafts.map(({ setId, draft }) => ({
+    setId,
+    updatedAt: draft.updatedAt,
+    hasContent: draftHasContent(draft),
+  }));
+  return json({ route: DECISIONS_ROUTE_NAME, drafts: index });
 }
 
 // ---------------------------------------------------------------------

@@ -75,7 +75,6 @@
           buildWasmHost
           testSslCertFile
           ;
-        inherit (nixCommon) nativeBuildInputs;
 
         # Check derivations use focused tool closures instead of the full
         # development shell (which includes Playwright browsers, deployment

@@ -1,7 +1,13 @@
 //! Multi-attempt OutboxHook retry convergence oracle for EventsAdmission
 //! (P-ING-04, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -137,7 +143,9 @@ struct CountingOutbox {
 }
 
 impl OutboxHook for CountingOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         let n = self.attempts.fetch_add(1, Ordering::SeqCst) + 1;
         if n <= self.fail_until {
@@ -175,8 +183,11 @@ fn outbox_retry_converges_after_multiple_transient_failures() {
             &env,
             &context("alice", TENANT_A),
             1000,
-        ).unwrap();
-    assert!(matches!(res, EventsAdmissionOutcome::Committed { ref pending_outbox, .. } if pending_outbox.len() == 1));
+        )
+        .unwrap();
+    assert!(
+        matches!(res, EventsAdmissionOutcome::Committed { ref pending_outbox, .. } if pending_outbox.len() == 1)
+    );
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
 
     let still_pending = admission.pipeline().retry_outbox().unwrap();

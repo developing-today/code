@@ -125,8 +125,10 @@ fn search(shard_dir: &Path) -> Vec<(i64, f64)> {
         &set,
         &FanoutQuery {
             qvec: &[1.0, 0.0, 0.0],
-            shard_top_k: 10,
-            global_top_k: 10,
+            // Above the live snapshot's 17 contracts, so the
+            // every-chunk-is-searchable assertion is not capped by k.
+            shard_top_k: 64,
+            global_top_k: 64,
             filters: &filters,
             topics: None,
             ceiling: TierCeiling(Tier::Internal),

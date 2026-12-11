@@ -43,6 +43,7 @@ subtle = "2"
 tracing = "0.1"
 
 [dev-dependencies]
+id-grants = { path = "../id-grants" }
 id-core = { path = "../id-core", default-features = false, features = [
   "test-utils",
 ] }

@@ -27,6 +27,7 @@ pub mod announcement_relay;
 pub mod artifact;
 pub mod bridge;
 pub mod bridge_http;
+pub mod canonical_envelope;
 pub mod chained_message;
 mod checked_json;
 pub mod dht;
@@ -56,6 +57,7 @@ pub mod relay_ingest;
 pub mod serving_limits;
 pub mod snapshot_serving;
 pub mod transfer;
+pub mod wire_frame;
 #[cfg(feature = "dht")]
 pub mod world_dht;
 pub mod world_facts_pkarr;

@@ -6,6 +6,617 @@
 
 use super::*;
 
+/// Operator-owned selection of one already-synchronized read replica.
+/// Paths in this file are resolved relative to the config file itself.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemberReadReplicaConfigFile {
+    world: String,
+    replica_directory: PathBuf,
+    writer_source_key_hex: String,
+    admission_lease: id_worlds::world::SignedAdmissionLease,
+}
+
+/// Read and validate a hosted member replica configuration. The replica
+/// journal and lease are verified again by `open_replica_with_admission`
+/// whenever the hosted opener opens that world's read service.
+#[cfg(feature = "world-state")]
+pub(super) fn load_member_read_replica_config(
+    path: &Path,
+    runtime: id_caps::world_limits::RuntimeLimits,
+) -> Result<MemberReadReplicaOpener> {
+    use anyhow::Context;
+
+    let bytes = std::fs::read(path)
+        .with_context(|| format!("reading hosted member replica config {}", path.display()))?;
+    let mut config: MemberReadReplicaConfigFile = serde_json::from_slice(&bytes)
+        .with_context(|| format!("parsing hosted member replica config {}", path.display()))?;
+    id_worlds::world_hub::validate_world_name(&config.world)
+        .map_err(|error| anyhow::anyhow!("invalid hosted member replica world: {error}"))?;
+    let source_key = id_worlds::world_session::decode_hex(&config.writer_source_key_hex)
+        .ok_or_else(|| anyhow::anyhow!("writer_source_key_hex must be 32-byte hex"))?;
+    let source_key: [u8; 32] = source_key
+        .as_slice()
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("writer_source_key_hex must be 32-byte hex"))?;
+    if config.replica_directory.is_relative() {
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        config.replica_directory = parent.join(config.replica_directory);
+    }
+    anyhow::ensure!(
+        config.replica_directory.is_dir(),
+        "hosted member replica directory {} does not exist or is not a directory",
+        config.replica_directory.display()
+    );
+    Ok(MemberReadReplicaOpener {
+        world: config.world,
+        directory: config.replica_directory,
+        source_key,
+        admission_lease: config.admission_lease,
+        runtime,
+    })
+}
+
+#[cfg(feature = "world-state")]
+pub(super) struct MemberReadReplicaOpener {
+    world: String,
+    directory: PathBuf,
+    source_key: [u8; 32],
+    admission_lease: id_worlds::world::SignedAdmissionLease,
+    runtime: id_caps::world_limits::RuntimeLimits,
+}
+
+#[cfg(feature = "world-state")]
+impl id_worlds::world_hub::WorldOpener for MemberReadReplicaOpener {
+    fn open<'a>(&'a self, name: &'a str, create: bool) -> id_worlds::world_hub::OpenFuture<'a> {
+        Box::pin(async move {
+            if create || name != self.world {
+                return Ok(None);
+            }
+            let (service, _, _, _) = id_worlds::world_store::open_replica_with_admission(
+                &self.directory,
+                name,
+                self.source_key,
+                id_worlds::world::WorldLimits::default(),
+                self.runtime,
+                |world| id_worlds::world_session::WorldService::new(world, None),
+                Some(self.admission_lease.clone()),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis()
+                    .try_into()
+                    .unwrap_or(u64::MAX),
+            )
+            .await?;
+            Ok(Some(service))
+        })
+    }
+
+    fn exists(&self, name: &str) -> bool {
+        name == self.world
+    }
+
+    fn list(&self) -> Vec<String> {
+        vec![self.world.clone()]
+    }
+
+    fn durable(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(all(test, feature = "world-state"))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod member_replica_config_tests {
+    use super::*;
+    use id_worlds::world_hub::WorldOpener;
+
+    // Oracle: the named config opens its verified read-only replica, while
+    // a differently named world and create/admin-first access stay primary-only.
+    #[tokio::test]
+    async fn hosted_serve_installs_member_replica_from_config() {
+        use ed25519_dalek::SigningKey;
+        use id_worlds::world::{
+            DurableReceiver, JournalEntry, MAX_JOURNAL_VERSION, ReplicationEnvelope,
+            SignedAdmissionLease, SignedReplicationEnvelope, frame_digest, journal_entry_line,
+        };
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let replica_dir = temp.path().join("replica");
+        std::fs::create_dir_all(&replica_dir).unwrap();
+        let world = "arena";
+        let writer_key = SigningKey::from_bytes(&[43; 32]);
+        let source_key = *writer_key.verifying_key().as_bytes();
+        let entries = [JournalEntry::Created {
+            world_id: world.to_owned(),
+            version: MAX_JOURNAL_VERSION,
+        }];
+        let journal: Vec<u8> = entries.iter().flat_map(journal_entry_line).collect();
+        let nonce = [19; id_worlds::world::SESSION_NONCE_BYTES];
+        let mut receiver = DurableReceiver::open(&replica_dir, world, source_key).unwrap();
+        receiver.begin_session(nonce);
+        let snapshot = ReplicationEnvelope::snapshot(
+            world,
+            source_key,
+            MAX_JOURNAL_VERSION,
+            nonce,
+            [0; 32],
+            journal,
+        )
+        .unwrap();
+        let cursor = snapshot.cursor_after;
+        let snapshot_frame = SignedReplicationEnvelope::sign(snapshot, &writer_key)
+            .unwrap()
+            .encode_frame()
+            .unwrap();
+        let previous = frame_digest(&snapshot_frame);
+        receiver.accept_frame(&snapshot_frame).unwrap();
+        let terminal = ReplicationEnvelope::terminal(
+            world,
+            source_key,
+            MAX_JOURNAL_VERSION,
+            nonce,
+            cursor,
+            previous,
+        );
+        let terminal_frame = SignedReplicationEnvelope::sign(terminal, &writer_key)
+            .unwrap()
+            .encode_frame()
+            .unwrap();
+        receiver.accept_frame(&terminal_frame).unwrap();
+        drop(receiver);
+
+        let lease = SignedAdmissionLease::issue(
+            world,
+            &writer_key,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64,
+            60_000,
+        )
+        .unwrap();
+        let config_path = temp.path().join("member-replica.json");
+        std::fs::write(
+            &config_path,
+            serde_json::json!({
+                "world": world,
+                "replica_directory": "replica",
+                "writer_source_key_hex": id_worlds::world_session::encode_hex(&source_key),
+                "admission_lease": lease,
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let opener = load_member_read_replica_config(
+            &config_path,
+            id_caps::world_limits::RuntimeLimits::default(),
+        )
+        .unwrap();
+        let replica = id_worlds::world_hub::WorldOpener::open(&opener, world, false)
+            .await
+            .unwrap()
+            .expect("configured hosted world selects its replica");
+        assert!(replica.world().is_read_only());
+        assert!(
+            id_worlds::world_hub::WorldOpener::open(&opener, "another-world", false)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            id_worlds::world_hub::WorldOpener::open(&opener, world, true)
+                .await
+                .unwrap()
+                .is_none(),
+            "world creation must remain on the primary"
+        );
+
+        struct Primary(id_worlds::world_session::WorldService);
+        impl id_worlds::world_hub::WorldOpener for Primary {
+            fn open<'a>(
+                &'a self,
+                _name: &'a str,
+                _create: bool,
+            ) -> id_worlds::world_hub::OpenFuture<'a> {
+                Box::pin(async move { Ok(Some(self.0.clone())) })
+            }
+
+            fn exists(&self, _name: &str) -> bool {
+                true
+            }
+
+            fn list(&self) -> Vec<String> {
+                vec!["arena".to_owned()]
+            }
+
+            fn durable(&self) -> bool {
+                false
+            }
+        }
+
+        let host_root = temp.path().join("host");
+        std::fs::create_dir_all(&host_root).unwrap();
+        let host = std::sync::Arc::new(id_worlds::host::HostLifecycle::open(&host_root).unwrap());
+        host.admit_create(world).unwrap();
+        let primary = id_worlds::world_session::WorldService::new(
+            id_worlds::world::WorldHandle::spawn_durable(
+                id_worlds::world::WorldCore::new(world, id_worlds::world::WorldLimits::default())
+                    .unwrap(),
+                Box::<id_worlds::world::EmptyWorldProgram>::default(),
+                None,
+            ),
+            Some("primary-admin".to_owned()),
+        );
+        let primary_world = primary.world().clone();
+        let hosted = id_worlds::host_opener::HostedOpener::new(Primary(primary), host)
+            .with_member_read_replica_opener(std::sync::Arc::new(opener));
+        let opened = hosted
+            .open(world, false)
+            .await
+            .unwrap()
+            .expect("hosted opener returns the writable primary service");
+        assert!(!opened.world().is_read_only());
+        opened.authorize_admin(Some("primary-admin")).unwrap();
+        primary_world.shutdown().await.unwrap();
+        replica.world().shutdown().await.unwrap();
+    }
+
+    // Oracle: route the config-loaded opener through HostedOpener and an
+    // actual member join. The replica's verified cursor must be visible in
+    // the join snapshot, while the primary keeps admin and write authority.
+    #[tokio::test]
+    async fn hosted_serve_config_routes_member_join_to_replica_snapshot() {
+        use ed25519_dalek::SigningKey;
+        use id_worlds::world::{
+            DurableReceiver, EmptyWorldProgram, JoinCapability, JournalEntry, ReplicationEnvelope,
+            SignedAdmissionLease, SignedReplicationEnvelope, WorldCore, WorldHandle, WorldLimits,
+            WorldScopes, frame_digest,
+        };
+        use id_worlds::world_hub::{OpenFuture, WorldHub, WorldOpener};
+        use id_worlds::world_session::{Inbound, SessionConfig, SessionIo, WorldService};
+        use id_worlds::world_store::FileJournal;
+        use tokio::sync::mpsc;
+
+        struct Primary(WorldService);
+        impl WorldOpener for Primary {
+            fn open<'a>(&'a self, _name: &'a str, _create: bool) -> OpenFuture<'a> {
+                Box::pin(async move { Ok(Some(self.0.clone())) })
+            }
+
+            fn exists(&self, _name: &str) -> bool {
+                true
+            }
+
+            fn list(&self) -> Vec<String> {
+                vec!["arena".to_owned()]
+            }
+
+            fn durable(&self) -> bool {
+                true
+            }
+        }
+
+        struct ChannelIo {
+            inbound: mpsc::Receiver<Inbound>,
+            outbound: mpsc::Sender<String>,
+        }
+
+        impl SessionIo for ChannelIo {
+            async fn recv(&mut self) -> Inbound {
+                self.inbound.recv().await.unwrap_or(Inbound::Closed)
+            }
+
+            async fn send(&mut self, frame: String) -> bool {
+                self.outbound.send(frame).await.is_ok()
+            }
+        }
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let world = "arena";
+        let writer_dir = temp.path().join("writer");
+        std::fs::create_dir_all(&writer_dir).unwrap();
+        let writer_journal_path = writer_dir.join("journal.jsonl");
+        let (writer_journal, _) = FileJournal::open(&writer_journal_path, world).unwrap();
+        let writer = WorldHandle::spawn_durable(
+            WorldCore::new(world, WorldLimits::default()).unwrap(),
+            Box::<EmptyWorldProgram>::default(),
+            Some(Box::new(writer_journal)),
+        );
+        let primary = WorldService::new(writer.clone(), Some("primary-admin".to_owned()));
+        let invite = primary
+            .invite_scoped(
+                Some("primary-admin"),
+                "replica member".to_owned(),
+                None,
+                Some(8),
+                WorldScopes::GUEST,
+            )
+            .await
+            .unwrap();
+        let join_token = JoinCapability::from_wire(invite.capability.clone());
+        writer
+            .chat(join_token.clone(), "replica prefix")
+            .await
+            .unwrap();
+        let replica_sequence = writer
+            .snapshot(join_token.clone())
+            .await
+            .unwrap()
+            .current_sequence;
+        let verified_journal = std::fs::read(&writer_journal_path).unwrap();
+        let header_line = verified_journal
+            .split(|byte| *byte == b'\n')
+            .next()
+            .unwrap();
+        let journal_version = match serde_json::from_slice::<JournalEntry>(header_line).unwrap() {
+            JournalEntry::Created { version, .. } => version,
+            entry => panic!("writer journal must begin with Created, found {entry:?}"),
+        };
+
+        let replica_dir = temp.path().join("replica");
+        std::fs::create_dir_all(&replica_dir).unwrap();
+        let writer_key = SigningKey::from_bytes(&[61; 32]);
+        let source_key = *writer_key.verifying_key().as_bytes();
+        let nonce = [29; id_worlds::world::SESSION_NONCE_BYTES];
+        let mut receiver = DurableReceiver::open(&replica_dir, world, source_key).unwrap();
+        receiver.begin_session(nonce);
+        let snapshot = ReplicationEnvelope::snapshot(
+            world,
+            source_key,
+            journal_version,
+            nonce,
+            [0; 32],
+            verified_journal,
+        )
+        .unwrap();
+        let snapshot_cursor = snapshot.cursor_after;
+        let snapshot_frame = SignedReplicationEnvelope::sign(snapshot, &writer_key)
+            .unwrap()
+            .encode_frame()
+            .unwrap();
+        let previous = frame_digest(&snapshot_frame);
+        receiver.accept_frame(&snapshot_frame).unwrap();
+        let terminal = ReplicationEnvelope::terminal(
+            world,
+            source_key,
+            journal_version,
+            nonce,
+            snapshot_cursor,
+            previous,
+        );
+        let terminal_frame = SignedReplicationEnvelope::sign(terminal, &writer_key)
+            .unwrap()
+            .encode_frame()
+            .unwrap();
+        receiver.accept_frame(&terminal_frame).unwrap();
+        drop(receiver);
+
+        let lease = SignedAdmissionLease::issue(
+            world,
+            &writer_key,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64,
+            60_000,
+        )
+        .unwrap();
+        let config_path = temp.path().join("member-replica.json");
+        std::fs::write(
+            &config_path,
+            serde_json::json!({
+                "world": world,
+                "replica_directory": "replica",
+                "writer_source_key_hex": id_worlds::world_session::encode_hex(&source_key),
+                "admission_lease": lease,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let replica_opener = load_member_read_replica_config(
+            &config_path,
+            id_caps::world_limits::RuntimeLimits::default(),
+        )
+        .unwrap();
+
+        let host_root = temp.path().join("host");
+        std::fs::create_dir_all(&host_root).unwrap();
+        let host = std::sync::Arc::new(id_worlds::host::HostLifecycle::open(&host_root).unwrap());
+        host.admit_create(world).unwrap();
+        let primary_world = writer.clone();
+        let hosted = id_worlds::host_opener::HostedOpener::new(Primary(primary), host)
+            .with_member_read_replica_opener(std::sync::Arc::new(replica_opener));
+        let opened = hosted.open(world, false).await.unwrap().unwrap();
+        assert!(!opened.world().is_read_only());
+        opened.authorize_admin(Some("primary-admin")).unwrap();
+        let hub = WorldHub::single_named(world, opened.clone());
+
+        // The writer advances after the signed replica snapshot, making the
+        // source of the member join observable rather than equal by accident.
+        writer
+            .chat(join_token.clone(), "writer is newer")
+            .await
+            .unwrap();
+        let writer_sequence = writer
+            .snapshot(join_token.clone())
+            .await
+            .unwrap()
+            .current_sequence;
+        assert!(
+            writer_sequence > replica_sequence,
+            "writer sequence {writer_sequence} must advance beyond replica sequence {replica_sequence}"
+        );
+
+        let (to_server, inbound) = mpsc::channel(16);
+        let (outbound, mut from_server) = mpsc::channel(64);
+        let server = tokio::spawn(async move {
+            let mut io = ChannelIo { inbound, outbound };
+            id_worlds::world_session::run_session_with(&hub, &mut io, SessionConfig::default())
+                .await;
+        });
+        to_server
+            .send(Inbound::Text(
+                serde_json::json!({
+                    "type": "join",
+                    "capability": invite.capability,
+                    "after": null
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+        let snapshot = loop {
+            let text = tokio::time::timeout(std::time::Duration::from_secs(2), from_server.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let frame: serde_json::Value = serde_json::from_str(&text).unwrap();
+            if frame["type"] == "snapshot" {
+                break frame;
+            }
+        };
+        assert_eq!(snapshot["snapshot"]["current_sequence"], replica_sequence);
+        assert_eq!(
+            snapshot["snapshot"]["replica"]["verified_through_sequence"],
+            replica_sequence
+        );
+        assert_ne!(snapshot["snapshot"]["current_sequence"], writer_sequence);
+
+        // The member's mutating input is refused by the read service; a
+        // primary write with the same capability still commits.
+        to_server
+            .send(Inbound::Text(
+                serde_json::json!({"type": "input", "data_hex": "6e"}).to_string(),
+            ))
+            .await
+            .unwrap();
+        let refusal: serde_json::Value = serde_json::from_str(
+            &tokio::time::timeout(std::time::Duration::from_secs(2), from_server.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            refusal["type"] == "error",
+            "expected member mutation refusal from the replica, received {refusal}"
+        );
+        assert!(
+            refusal["message"]
+                .as_str()
+                .is_some_and(|message| !message.is_empty())
+        );
+        assert_eq!(
+            writer
+                .snapshot(join_token.clone())
+                .await
+                .unwrap()
+                .current_sequence,
+            writer_sequence,
+            "a rejected member write must leave the primary unchanged"
+        );
+        primary_world
+            .input(join_token.clone(), b"primary remains writable".to_vec())
+            .await
+            .unwrap();
+        let primary_sequence = primary_world
+            .snapshot(join_token)
+            .await
+            .unwrap()
+            .current_sequence;
+        assert!(primary_sequence > writer_sequence);
+
+        drop(to_server);
+        server.await.unwrap();
+        primary_world.shutdown().await.unwrap();
+    }
+}
+
+/// Runtime settings for the two outbound HTTP providers. Secret values stay
+/// in owner-only files; this configuration holds only names and paths.
+#[cfg(feature = "world-state")]
+pub(super) struct HttpRequestOperatorSettings {
+    pub(super) hosts: std::collections::BTreeSet<String>,
+    pub(super) bindings: Vec<id_caps::http_request::HostHeaderBinding>,
+    pub(super) secret_dir: Option<PathBuf>,
+}
+
+/// Normalize the shared allowlist and read the operator's host-header binding
+/// names. Binding values never come from CLI arguments or this config file.
+#[cfg(feature = "world-state")]
+pub(super) fn http_request_settings(
+    hosts: &[String],
+    bindings_file: Option<&Path>,
+    secret_dir: Option<PathBuf>,
+) -> Result<HttpRequestOperatorSettings> {
+    use anyhow::{Context, ensure};
+    use id_caps::http_request::{HostHeaderBinding, validate_host_header_bindings};
+
+    ensure!(
+        bindings_file.is_some() || secret_dir.is_none(),
+        "--world-http-request-secret-dir requires --world-http-request-bindings"
+    );
+
+    let hosts: std::collections::BTreeSet<String> = hosts
+        .iter()
+        .map(|host| id_caps::http_fetch_url::validate_http_fetch_entry(host))
+        .collect::<Result<_>>()?;
+    let bindings: Vec<HostHeaderBinding> = match bindings_file {
+        Some(path) => {
+            let bytes = std::fs::read(path).with_context(|| {
+                format!("reading http.request bindings from {}", path.display())
+            })?;
+            let bindings: Vec<HostHeaderBinding> =
+                serde_json::from_slice(&bytes).with_context(|| {
+                    format!("parsing http.request bindings from {}", path.display())
+                })?;
+            validate_host_header_bindings(&bindings)
+                .context("validating http.request host-header bindings")?
+        }
+        None => Vec::new(),
+    };
+    for binding in &bindings {
+        ensure!(
+            hosts.contains(&binding.entry),
+            "http.request binding entry {:?} must also appear in --world-http-fetch-host",
+            binding.entry
+        );
+    }
+    ensure!(
+        bindings.is_empty() || secret_dir.is_some(),
+        "--world-http-request-bindings needs --world-http-request-secret-dir"
+    );
+    if !bindings.is_empty() {
+        let secret_dir = secret_dir
+            .as_deref()
+            .context("http.request secret directory is required for configured bindings")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let metadata = std::fs::symlink_metadata(secret_dir).with_context(|| {
+                format!(
+                    "reading http.request secret directory {}",
+                    secret_dir.display()
+                )
+            })?;
+            ensure!(
+                metadata.file_type().is_dir() && metadata.permissions().mode() & 0o077 == 0,
+                "http.request secret directory must be a non-symlink directory with owner-only permissions"
+            );
+        }
+        #[cfg(not(unix))]
+        anyhow::bail!("http.request secret files require Unix permission support");
+    }
+    Ok(HttpRequestOperatorSettings {
+        hosts,
+        bindings,
+        secret_dir,
+    })
+}
+
 /// Build the write-access policy for a server.
 ///
 /// Trusted automatically: the server's own key and this data directory's
@@ -273,6 +884,9 @@ pub(super) struct ServeWorlds {
     pub(super) default_module: Option<PathBuf>,
     pub(super) grant_on_use: bool,
     pub(super) server_caps: std::collections::BTreeSet<String>,
+    pub(super) http_fetch_hosts: std::collections::BTreeSet<String>,
+    pub(super) http_request_bindings: Vec<id_caps::http_request::HostHeaderBinding>,
+    pub(super) http_request_secret_dir: Option<PathBuf>,
     pub(super) compiler: Option<id_worlds::world_compile::Compiler>,
     pub(super) native: bool,
     pub(super) source_only: bool,
@@ -408,6 +1022,9 @@ impl ServeWorlds {
             checkpoint_every: self.checkpoint_every,
             grant_on_use: self.grant_on_use,
             server_caps: self.server_caps.clone(),
+            http_fetch_hosts: self.http_fetch_hosts.clone(),
+            http_request_bindings: self.http_request_bindings.clone(),
+            http_request_secret_dir: self.http_request_secret_dir.clone(),
             ..WorldLimits::default()
         };
         let runtime = self.runtime;
@@ -672,4 +1289,51 @@ pub(super) fn resolve_network_overrides(
     };
     let gossip = gossip || (default_gossip && !no_gossip);
     (relay, gossip)
+}
+
+#[cfg(all(test, feature = "world-state", unix))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod http_request_settings_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn binding_file_is_normalized_and_must_use_the_shared_host_allowlist() {
+        // Oracle: id-caps' host-entry normalizer and binding validator define
+        // the exact operator configuration accepted by the runtime.
+        let root = tempfile::tempdir().unwrap();
+        let bindings_path = root.path().join("bindings.json");
+        let secret_dir = root.path().join("secrets");
+        std::fs::create_dir(&secret_dir).unwrap();
+        std::fs::set_permissions(&secret_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let bindings = serde_json::json!([{
+            "entry": "API.Example.test:443",
+            "header": "Authorization",
+            "secret": "api-token"
+        }]);
+        std::fs::write(&bindings_path, serde_json::to_vec(&bindings).unwrap()).unwrap();
+
+        let settings = http_request_settings(
+            &["api.example.test:443".to_owned()],
+            Some(&bindings_path),
+            Some(secret_dir.clone()),
+        )
+        .unwrap();
+        assert_eq!(
+            settings.hosts,
+            std::collections::BTreeSet::from(["api.example.test:443".to_owned()])
+        );
+        assert_eq!(settings.bindings.len(), 1);
+        assert_eq!(settings.bindings[0].entry, "api.example.test:443");
+        assert_eq!(settings.bindings[0].header, "authorization");
+        assert_eq!(settings.bindings[0].secret, "api-token");
+        assert_eq!(settings.secret_dir.as_deref(), Some(secret_dir.as_path()));
+
+        let refused = http_request_settings(
+            &["other.example.test:443".to_owned()],
+            Some(&bindings_path),
+            Some(secret_dir),
+        );
+        assert!(refused.is_err(), "binding outside the allowlist must fail");
+    }
 }

@@ -23,7 +23,10 @@ fn payload_id_is_deterministic_collision_free_and_roundtrips_content_id() {
         }
         for i in 0..ids.len() {
             for j in (i + 1)..ids.len() {
-                assert_ne!(ids[i], ids[j], "distinct payloads must have distinct PayloadIds");
+                assert_ne!(
+                    ids[i], ids[j],
+                    "distinct payloads must have distinct PayloadIds"
+                );
             }
         }
     }

@@ -1,17 +1,22 @@
 //! Equal-priority PrepareHook tie-break oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK,
-    MAX_ANNOTATIONS_PER_HOOK, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK, MAX_ANNOTATIONS_PER_HOOK,
+    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent,
+    OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -82,8 +87,16 @@ fn gate_with_budget(max_bytes: u64) -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct EqualPrioPrepare {
@@ -93,9 +106,15 @@ struct EqualPrioPrepare {
 }
 
 impl PrepareHook for EqualPrioPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { self.ns }
-    fn priority(&self) -> i32 { 7 }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        self.ns
+    }
+    fn priority(&self) -> i32 {
+        7
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.log.lock().unwrap().push(self.id.as_str().to_string());
         PrepareDecision::Proceed
@@ -111,16 +130,37 @@ fn meta_equal_priority_prepare_hooks_tiebreak_by_hook_id() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(EqualPrioPrepare { id: HookId::new("z-hook").unwrap(), ns: "ns/z", log: log.clone() }));
-    pipeline.register_prepare(Arc::new(EqualPrioPrepare { id: HookId::new("a-hook").unwrap(), ns: "ns/a", log: log.clone() }));
-    pipeline.register_prepare(Arc::new(EqualPrioPrepare { id: HookId::new("m-hook").unwrap(), ns: "ns/m", log: log.clone() }));
+    pipeline.register_prepare(Arc::new(EqualPrioPrepare {
+        id: HookId::new("z-hook").unwrap(),
+        ns: "ns/z",
+        log: log.clone(),
+    }));
+    pipeline.register_prepare(Arc::new(EqualPrioPrepare {
+        id: HookId::new("a-hook").unwrap(),
+        ns: "ns/a",
+        log: log.clone(),
+    }));
+    pipeline.register_prepare(Arc::new(EqualPrioPrepare {
+        id: HookId::new("m-hook").unwrap(),
+        ns: "ns/m",
+        log: log.clone(),
+    }));
     let admission = MetaProtocolAdmission::new(pipeline);
 
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     assert!(matches!(
         admission
-            .admit_request(OperationId::new("mp-eq-prep").unwrap(), &env, &ctx(), |_| Ok(()))
+            .admit_request(
+                OperationId::new("mp-eq-prep").unwrap(),
+                &env,
+                &ctx(),
+                |_| Ok(())
+            )
             .unwrap(),
         MetaProtocolAdmissionOutcome::Committed { .. }
     ));

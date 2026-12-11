@@ -235,6 +235,8 @@ pub enum ArgumentType {
     UnsignedInteger,
     /// JSON object payload.
     Object,
+    /// JSON array payload.
+    Array,
 }
 
 /// A recognized field in a provider's request arguments.
@@ -2595,6 +2597,8 @@ mod tests {
                 "layout.inspect.pages",
                 "layout.inspect.background",
                 "net.connect",
+                "http.request",
+                "ws.connect",
                 "exec.python",
                 "ipc.call",
                 "ipc.subscribe",
@@ -2677,6 +2681,8 @@ mod tests {
             "layout.inspect.pages",
             "layout.inspect.background",
             "net.connect",
+            "http.request",
+            "ws.connect",
             "exec.python",
             "ipc.call",
             "ipc.subscribe",

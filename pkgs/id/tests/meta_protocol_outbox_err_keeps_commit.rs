@@ -1,11 +1,17 @@
 //! Outbox failure non-rollback and retry oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -62,8 +68,16 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct FlakyOutbox {
@@ -72,7 +86,9 @@ struct FlakyOutbox {
     delivered: Arc<AtomicUsize>,
 }
 impl OutboxHook for FlakyOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail.load(Ordering::SeqCst) {
             Err("transient outbox failure".to_string())
@@ -88,20 +104,33 @@ fn meta_outbox_error_keeps_commit_and_clears_on_retry() {
     let fail = Arc::new(AtomicBool::new(true));
     let delivered = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
     let hook_id = HookId::new("flaky-ob").unwrap();
     pipeline.register_outbox(Arc::new(FlakyOutbox {
-        id: hook_id.clone(), fail: fail.clone(), delivered: delivered.clone(),
+        id: hook_id.clone(),
+        fail: fail.clone(),
+        delivered: delivered.clone(),
     }));
     let admission = MetaProtocolAdmission::new(pipeline);
 
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let MetaProtocolAdmissionOutcome::Committed { pending_outbox, .. } = admission
-        .admit_request(OperationId::new("mp-ob-err").unwrap(), &env, &ctx(), |_| Ok(()))
+        .admit_request(OperationId::new("mp-ob-err").unwrap(), &env, &ctx(), |_| {
+            Ok(())
+        })
         .unwrap()
-    else { panic!("expected Committed"); };
+    else {
+        panic!("expected Committed");
+    };
     assert_eq!(pending_outbox, vec![hook_id]);
     assert_eq!(delivered.load(Ordering::SeqCst), 0);
 
