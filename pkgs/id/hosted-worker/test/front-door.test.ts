@@ -748,9 +748,9 @@ test("migration routing reads only projection metadata and uses the binding key 
     await directory.inventoryLegacy({ subjectKey: "central-subject", bindingId: A });
     const { env, calls } = makeEnv();
     const response = await worker.fetch(front("/v1/state"), { ...env, HOSTED_DIRECTORY: adapter } as never);
-    assert.equal(response.status, 403);
-    assert.equal(((await response.json()) as { error: string }).error, "legacy_subject_requires_migration");
-    assert.equal(calls.stub, 0, "projection subject-key changes cannot hide binding-keyed legacy inventory");
+    assert.equal(response.status, 503);
+    assert.equal(((await response.json()) as { error: string }).error, "invalid_directory_record");
+    assert.equal(calls.stub, 0, "overlapping projection and binding-keyed legacy inventory fail closed");
   } finally {
     db.close();
   }
