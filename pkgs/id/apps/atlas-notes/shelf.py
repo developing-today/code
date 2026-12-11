@@ -5,6 +5,7 @@ source excerpts or grants; callers must resolve every reference with current ID
 session authority before showing or exporting its source.
 """
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ class Shelf:
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.state = self._read()
+        self._read()  # Validate an existing file before admitting any operation.
 
     @staticmethod
     def _name(value):
@@ -26,6 +27,31 @@ class Shelf:
         if any(ord(char) < 0x20 for char in value):
             raise ValueError("IDs and names cannot contain control characters")
         return value
+
+    @classmethod
+    def _reference(cls, record):
+        required = {"source_id", "revision_id"}
+        if (not isinstance(record, dict) or not required <= record.keys()
+                or record.keys() - (required | {"provenance_id"})):
+            raise ValueError("expected source_id, revision_id and optionally provenance_id")
+        return {key: cls._name(value) for key, value in record.items()}
+
+    @contextmanager
+    def _edit(self):
+        # The data file is atomically replaced, so lock a stable sibling inode.
+        # Closing the handle also releases the lock if a writer exits early.
+        lock_path = self.path.with_name(self.path.name + ".lock")
+        with lock_path.open("a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            state = self._read()
+            yield state
+            self._save(state)
 
     def _read(self):
         if not self.path.exists():
@@ -55,9 +81,7 @@ class Shelf:
             self._name(collection["name"])
         for citation_id, record in state["citations"].items():
             self._name(citation_id)
-            if not isinstance(record, dict) or not record:
-                raise ValueError("invalid citation reference")
-            json.dumps(record, ensure_ascii=False, allow_nan=False)
+            self._reference(record)
         memberships = state["memberships"]
         if any(
             not isinstance(pair, list)
@@ -79,23 +103,23 @@ class Shelf:
                 raise ValueError("invalid citation tag")
         return state
 
-    def _save(self):
+    def _save(self, state):
         data = json.dumps(
-            self.state, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+            state, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
         )
         fd, temporary = tempfile.mkstemp(prefix=".shelf-", dir=self.path.parent)
         try:
-            os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.path)
-            directory_fd = os.open(self.path.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
+            if os.name != "nt":
+                directory_fd = os.open(self.path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
         except BaseException:
             try:
                 os.unlink(temporary)
@@ -106,81 +130,72 @@ class Shelf:
     def create_collection(self, collection_id, name):
         self._name(collection_id)
         self._name(name)
-        if collection_id in self.state["collections"]:
-            raise ValueError("collection already exists")
-        self.state["collections"][collection_id] = {"name": name}
-        self._save()
+        with self._edit() as state:
+            if collection_id in state["collections"]:
+                raise ValueError("collection already exists")
+            state["collections"][collection_id] = {"name": name}
 
     def save_citation(self, citation_id, record):
         self._name(citation_id)
-        if not isinstance(record, dict) or not record:
-            raise ValueError("citation reference must be a non-empty object")
-        json.dumps(record, ensure_ascii=False, allow_nan=False)
-        existing = self.state["citations"].get(citation_id)
-        if existing is not None and existing != record:
-            raise ValueError("citation ID already names a different reference")
-        self.state["citations"][citation_id] = record
-        self._save()
+        reference = self._reference(record)
+        with self._edit() as state:
+            existing = state["citations"].get(citation_id)
+            if existing is not None and existing != reference:
+                raise ValueError("citation ID already names a different reference")
+            state["citations"][citation_id] = reference
 
     def add_to_collection(self, citation_id, collection_id):
-        if (
-            citation_id not in self.state["citations"]
-            or collection_id not in self.state["collections"]
-        ):
-            raise ValueError("unknown citation or collection")
-        pair = [citation_id, collection_id]
-        if pair not in self.state["memberships"]:
-            self.state["memberships"].append(pair)
-            self.state["memberships"].sort()
-            self._save()
+        with self._edit() as state:
+            if citation_id not in state["citations"] or collection_id not in state["collections"]:
+                raise ValueError("unknown citation or collection")
+            pair = [citation_id, collection_id]
+            if pair not in state["memberships"]:
+                state["memberships"].append(pair)
+                state["memberships"].sort()
 
     def remove_collection(self, collection_id):
-        if collection_id not in self.state["collections"]:
-            raise ValueError("unknown collection")
-        del self.state["collections"][collection_id]
-        self.state["memberships"] = [
-            pair for pair in self.state["memberships"] if pair[1] != collection_id
-        ]
-        self._save()
+        with self._edit() as state:
+            if collection_id not in state["collections"]:
+                raise ValueError("unknown collection")
+            del state["collections"][collection_id]
+            state["memberships"] = [pair for pair in state["memberships"] if pair[1] != collection_id]
 
     def add_tag(self, citation_id, tag):
         self._name(tag)
-        if citation_id not in self.state["citations"]:
-            raise ValueError("unknown citation")
-        citation_ids = self.state["tags"].setdefault(tag, [])
-        if citation_id not in citation_ids:
-            citation_ids.append(citation_id)
-            citation_ids.sort()
-            self._save()
+        with self._edit() as state:
+            if citation_id not in state["citations"]:
+                raise ValueError("unknown citation")
+            citation_ids = state["tags"].setdefault(tag, [])
+            if citation_id not in citation_ids:
+                citation_ids.append(citation_id)
+                citation_ids.sort()
 
     def merge_tags(self, source, target):
         self._name(source)
         self._name(target)
         if source == target:
             return
-        if source not in self.state["tags"]:
-            raise ValueError("unknown source tag")
-        merged = set(self.state["tags"].get(target, [])) | set(self.state["tags"][source])
-        del self.state["tags"][source]
-        self.state["tags"][target] = sorted(merged)
-        self._save()
+        with self._edit() as state:
+            if source not in state["tags"]:
+                raise ValueError("unknown source tag")
+            merged = set(state["tags"].get(target, [])) | set(state["tags"][source])
+            del state["tags"][source]
+            state["tags"][target] = sorted(merged)
 
     def collections_for(self, citation_id):
-        if citation_id not in self.state["citations"]:
+        state = self._read()
+        if citation_id not in state["citations"]:
             raise ValueError("unknown citation")
-        return sorted(
-            collection_id
-            for saved_id, collection_id in self.state["memberships"]
-            if saved_id == citation_id
-        )
+        return sorted(collection for saved, collection in state["memberships"] if saved == citation_id)
 
     def tags_for(self, citation_id):
-        if citation_id not in self.state["citations"]:
+        state = self._read()
+        if citation_id not in state["citations"]:
             raise ValueError("unknown citation")
-        return sorted(tag for tag, citation_ids in self.state["tags"].items() if citation_id in citation_ids)
+        return sorted(tag for tag, assigned in state["tags"].items() if citation_id in assigned)
 
     def citation(self, citation_id):
         try:
-            return self.state["citations"][citation_id]
+            return self._read()["citations"][citation_id]
         except KeyError as exc:
             raise ValueError("unknown citation") from exc

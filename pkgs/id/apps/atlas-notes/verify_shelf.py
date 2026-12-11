@@ -6,7 +6,10 @@ Oracle: exact shelf state after reload equals the requested state; deleting a
 collection removes only its memberships, and merging tags preserves the union.
 """
 
+from concurrent.futures import ThreadPoolExecutor
+import json
 import tempfile
+from unittest.mock import patch
 from pathlib import Path
 import sys
 
@@ -39,6 +42,65 @@ def main():
         assert restarted_again.citation("citation:alpha") == {
             "source_id": "src-a", "revision_id": "rev-2"
         }
+        # Existing and concurrent handles must merge distinct updates. A cached
+        # read/replace cycle here would silently restore superseded memberships.
+        writers = [Shelf(path) for _ in range(8)]
+        with ThreadPoolExecutor(max_workers=len(writers)) as pool:
+            futures = [
+                pool.submit(writer.add_tag, "citation:alpha", f"tag:{n}")
+                for n, writer in enumerate(writers)
+            ]
+            for future in futures:
+                future.result()
+        assert shelf.tags_for("citation:alpha") == ["field-notes", *(f"tag:{n}" for n in range(8))]
+        assert shelf.collections_for("citation:alpha") == ["research"]
+
+        # An unsuccessful replace leaves neither uncommitted memory nor a
+        # partially written file; a retry on the same handle can still succeed.
+        committed = path.read_bytes()
+        with patch("shelf.os.replace", side_effect=OSError("simulated write failure")):
+            try:
+                shelf.add_tag("citation:alpha", "retry")
+            except OSError:
+                pass
+            else:
+                raise AssertionError("write failure was swallowed")
+        assert path.read_bytes() == committed and "retry" not in shelf.tags_for("citation:alpha")
+        assert not list(path.parent.glob(".shelf-*"))
+        shelf.add_tag("citation:alpha", "retry")
+        assert "retry" in Shelf(path).tags_for("citation:alpha")
+
+        valid = {"source_id": "src-a", "revision_id": "rev-2", "provenance_id": "publication:a2"}
+        shelf.save_citation("citation:beta", valid)
+        valid["source_id"] = "changed by caller"
+        assert shelf.citation("citation:beta")["source_id"] == "src-a"
+        shelf.citation("citation:beta")["revision_id"] = "changed by reader"
+        assert shelf.citation("citation:beta")["revision_id"] == "rev-2"
+        committed = path.read_bytes()
+        for bad in [
+            {"source_id": "src-a"},
+            {"source_id": "src-a", "revision_id": []},
+            {"source_id": "src-a", "revision_id": "rev-2", "text": "private source"},
+            {"source_id": "src-a", "revision_id": "rev-2", "grant": "private grant"},
+            {"source_id": "src-a", "revision_id": "rev-2", "session": "private session"},
+        ]:
+            try:
+                shelf.save_citation("citation:bad", bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid reference admitted")
+            assert path.read_bytes() == committed
+            invalid_state = json.loads(committed)
+            invalid_state["citations"]["citation:bad"] = bad
+            path.write_text(json.dumps(invalid_state), encoding="utf-8")
+            try:
+                Shelf(path)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid persisted reference admitted")
+            path.write_bytes(committed)
     print("atlas shelf oracle: passed")
 
 
