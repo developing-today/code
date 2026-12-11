@@ -94,7 +94,7 @@ apply_json_cmd = |model, doc| {
         name = str_field(doc, "name")
         content = str_field(doc, "content")
         pol = str_field(doc, "policy")
-        note_name = if name == "" { "note-${U64.to_str(List.len(model.notes) + 1)}" } else { name }
+        note_name = if name == "" { free_note_name(model.notes, List.len(model.notes) + 1) } else { name }
         policy = if pol == "private" { "private" } else { "public" }
         save_note(model, note_name, content, policy)
     } else if kind == "Select" or kind == "open" {
@@ -111,7 +111,7 @@ apply_json_cmd = |model, doc| {
 
 apply_raw_note_or_cmd : Model, Str -> Model
 apply_raw_note_or_cmd = |model, ev| {
-    note_name = if model.active_note == "" { "note-1" } else { model.active_note }
+    note_name = if model.active_note == "" { free_note_name(model.notes, 1) } else { model.active_note }
     save_note(model, note_name, ev, "public")
 }
 
@@ -187,6 +187,20 @@ save_note = |model, name, content, policy| {
 
 has_note : List(Note), Str -> Bool
 has_note = |notes, name| List.any(notes, |n| n.name == name)
+
+## First unused generated name at or after `note-${start}`. Generated
+## names must never collide with an existing note: `save_note` updates
+## by name, so a collision would silently overwrite that note (#22430).
+## Note count is not a uniqueness guarantee (explicit names are free).
+free_note_name : List(Note), U64 -> Str
+free_note_name = |notes, start| {
+    candidate = "note-${U64.to_str(start)}"
+    if has_note(notes, candidate) {
+        free_note_name(notes, start + 1)
+    } else {
+        candidate
+    }
+}
 
 find_note : List(Note), Str -> Try(Note, [NotFound])
 find_note = |notes, name| match List.find_first(notes, |n| n.name == name) {
@@ -617,4 +631,47 @@ expect {
     and List.is_empty(backlinks_for(restored.notes, "Example"))
     and stdio_view(stdio_update(restored, "backlinks Real")) == "BACKLINKS Real count=1 sources=sample"
     and backlinks_for(restored.notes, "Another") == ["sample"]
+}
+
+expect {
+    # #22430 regression: an unnamed save must not overwrite note-2.
+    first = update(init(0), 1, "{\"kind\":\"SaveNote\",\"name\":\"note-2\",\"content\":\"---\\ntitle: Keep\\n---\\n\\nKeep this [[Target]]\",\"policy\":\"private\"}")
+    second = update(first, 1, "{\"kind\":\"SaveNote\",\"content\":\"New note\"}")
+    kept = match find_note(second.notes, "note-2") {
+        Ok(n) => n.content == "---\ntitle: Keep\n---\n\nKeep this [[Target]]" and n.frontmatter == "title: Keep\n" and n.links == ["Target"] and n.policy == "private"
+        Err(_) => Bool.False
+    }
+    kept
+    and List.len(second.notes) == 2
+    and second.active_note == "note-3"
+    and match find_note(second.notes, "note-3") {
+        Ok(n) => n.content == "New note" and n.policy == "public"
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    # Empty name + `save` spelling also allocate; several occupied
+    # candidates are skipped, including after snapshot/restore; an
+    # explicit-name save still updates in place (#22430).
+    m1 = update(init(0), 1, "{\"kind\":\"save\",\"name\":\"note-1\",\"content\":\"one\"}")
+    m2 = update(m1, 1, "{\"kind\":\"SaveNote\",\"name\":\"note-2\",\"content\":\"two\"}")
+    m3 = update(m2, 1, "{\"kind\":\"SaveNote\",\"name\":\"note-3\",\"content\":\"three\"}")
+    restored = restore(snapshot(m3))
+    m4 = update(restored, 1, "{\"kind\":\"save\",\"name\":\"\",\"content\":\"four\"}")
+    m5 = update(m4, 1, "{\"kind\":\"SaveNote\",\"content\":\"five\"}")
+    m6 = update(m5, 1, "{\"kind\":\"SaveNote\",\"name\":\"note-2\",\"content\":\"two-updated\"}")
+    List.len(m4.notes) == 4
+    and m4.active_note == "note-4"
+    and List.len(m5.notes) == 5
+    and m5.active_note == "note-5"
+    and List.len(m6.notes) == 5
+    and match find_note(m6.notes, "note-2") {
+        Ok(n) => n.content == "two-updated"
+        Err(_) => Bool.False
+    }
+    and match find_note(m6.notes, "note-1") {
+        Ok(n) => n.content == "one"
+        Err(_) => Bool.False
+    }
 }
