@@ -18,7 +18,9 @@ class FirstPruneReceiptBoundaryTest(unittest.TestCase):
         self.assertIn("not evidence that the invocation ran or failed", receipt)
         self.assertIn("No prune was invoked manually", receipt)
         self.assertIn("SELECT count(*)", receipt)
-        self.assertNotRegex(receipt, re.compile(r"(?im)^\s*(DELETE|UPDATE|INSERT|REPLACE)\s+"))
+        self.assertNotRegex(
+            receipt, re.compile(r"(?im)^\s*(DELETE|UPDATE|INSERT|REPLACE)\s+")
+        )
         self.assertIn("criterion remains open", receipt)
         self.assertIn("82,583", receipt)
         self.assertIn("0 |", receipt)
