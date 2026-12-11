@@ -362,10 +362,11 @@ mod tests {
             let result = synthetic_gtfs_feed_with_holiday_and_dst()
                 .next_departures("stop-a", date("2024-07-04"), limit)
                 .expect("fixture schedule is valid");
+            let chronological = result
+                .windows(2)
+                .all(|rows| rows[0].departure_utc <= rows[1].departure_utc);
             proptest::prop_assert!(result.len() <= limit);
-            proptest::prop_assert!(result.windows(2).all(|rows| {
-                rows[0].departure_utc <= rows[1].departure_utc
-            }));
+            proptest::prop_assert!(chronological);
         }
     }
 
