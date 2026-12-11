@@ -73,6 +73,7 @@ def sandbox_version_argv(name: str) -> list[str]:
     """Read-only version-probe argv for one sandbox binary."""
     return [shutil.which(name) or name, *SANDBOX_VERSION_ARGS[name]]
 
+
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)*)")
 
 UPDATE_EXCEPTION_PROBES = {
