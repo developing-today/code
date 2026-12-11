@@ -378,10 +378,11 @@ impl RecordStore for FileRecordStore {
 impl BlobStore for FileRecordStore {
     fn put_blob(&mut self, did: &str, cid: &Cid, bytes: &[u8]) -> Result<()> {
         // The CID is the content address: refuse bytes that do not
-        // hash to it, so the blob directory can never hold a blob
-        // under a name its bytes do not earn.
-        let actual = Cid::for_bytes(bytes);
-        if actual != *cid {
+        // hash to it under its own codec (raw 0x55 for blob CIDs per
+        // the AT Protocol blob spec), so the blob directory can never
+        // hold a blob under a name its bytes do not earn.
+        if !cid.verify_bytes(bytes) {
+            let actual = Cid::for_bytes_as(cid.codec(), bytes);
             return Err(Error::Blob(format!(
                 "refusing to store bytes hashing to {actual} under blob {cid}"
             )));
@@ -407,7 +408,7 @@ impl BlobStore for FileRecordStore {
         }
         let bytes = fs::read(&path)
             .map_err(|e| Error::Blob(format!("cannot read blob {}: {e}", path.display())))?;
-        if Cid::for_bytes(&bytes) != *cid {
+        if !cid.verify_bytes(&bytes) {
             return Err(Error::Blob(format!(
                 "blob file {} does not hash to {cid}",
                 path.display()
@@ -570,6 +571,33 @@ mod tests {
                 .to_string()
                 .contains("not did:plc:subject")
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Oracle: the AT Protocol blob specification — blob CIDs are raw
+    /// (0x55), so the file blob store round-trips bytes under a raw CID
+    /// (verified under the raw codec, not dag-cbor), and still refuses
+    /// bytes that do not hash to the CID they are filed under.
+    #[test]
+    fn file_blob_store_roundtrips_raw_cid_blobs_and_rejects_wrong_bytes() {
+        let dir = tempfile_dir("blobs");
+        let mut store = FileRecordStore::open(&dir).unwrap();
+        let bytes = b"raw blob bytes".to_vec();
+        let cid = Cid::for_blob_bytes(&bytes);
+        store.put_blob("did:plc:subject", &cid, &bytes).unwrap();
+        assert_eq!(
+            store.get_blob("did:plc:subject", &cid).unwrap(),
+            Some(bytes.clone())
+        );
+        // Wrong bytes under the same CID are refused at write time.
+        assert!(store
+            .put_blob("did:plc:subject", &cid, b"forged bytes")
+            .is_err());
+        // The dag-cbor CID over the same bytes is a different address:
+        // nothing is stored under it.
+        let repo_cid = Cid::for_bytes(&bytes);
+        assert_ne!(repo_cid, cid);
+        assert_eq!(store.get_blob("did:plc:subject", &repo_cid).unwrap(), None);
         fs::remove_dir_all(&dir).unwrap();
     }
 

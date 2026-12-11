@@ -4089,6 +4089,20 @@
       "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "scripts.muse-bootstrap-pins",
+      "paths": ["scripts/tests/test_muse_bootstrap_pins.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_pins.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run muse bootstrap pins contract tests (#18344)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18344],
+      "notes": "Fixture URL and installed-byte oracle for TSV-driven tools bootstrap, standalone table fetch and fail-closed validation. Wired into the existing nightly/manual main-tier scripts-test workflow; registration is configuration, not evidence of a completed run."
+    },
+    {
       "id": "scripts.dependabot-npm-targets",
       "paths": ["scripts/tests/test_dependabot_npm_targets.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_dependabot_npm_targets.py' -v",
