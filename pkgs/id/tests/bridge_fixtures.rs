@@ -168,6 +168,7 @@ fn shared_bridge_ingest_cut_matches_native_decisions_and_projection() {
         .map(|outcome| outcome.as_str().expect("outcome label"))
         .collect();
     assert_eq!(labels, expected_outcomes);
+    assert_eq!(store.waiting_ids().expect("read waiting IDs"), [] as [Hash; 0]);
 
     let authors = common::ingest::authors_of(&[a.clone(), b.clone()]);
     let canonical =
