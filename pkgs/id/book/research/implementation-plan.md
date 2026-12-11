@@ -1,6 +1,6 @@
 # Integrated implementation plan
 
-Use the [Current ID issue map](current-issue-map.md) for the latest published issue census and blocker changes.
+For current work, start with the [ordered issue map](current-issue-map.md) and the [December 10 product sequence](https://github.com/developing-today/code/blob/main/doc/2026-12-11_id-pickup-review/README.md). The plan below preserves the original design rationale and its November evidence dates.
 
 **Evidence date.** The tables below use the November 23, 2026 morning code and issue census. The reference book was delivered by [PR #13358](https://github.com/developing-today/code/pull/13358) for [#13332](https://github.com/developing-today/code/issues/13332). The [combined Pages run](https://github.com/developing-today/code/actions/runs/45191802593) publishes to the [ID section of the shared site](https://developing-today.github.io/code/id/).
 
