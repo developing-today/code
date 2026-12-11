@@ -84,8 +84,18 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2898.md"]
+status = "landed"
+sources = [
+  "pkgs/id/book/design/foundations.md",
+  "doc/2026-11-01_design_id2898.md",
+  "https://github.com/developing-today/code/pull/3493",
+  "https://github.com/developing-today/code/pull/3508",
+  "https://github.com/developing-today/code/pull/4254",
+  "https://github.com/developing-today/code/pull/4261",
+  "https://github.com/developing-today/code/pull/4518",
+  "https://github.com/developing-today/code/pull/4949",
+]
+issues = [22056, 2898, 2894, 2890, 2863, 2868, 2882, 2876]
 depends_on = "signed event graph, receipt contract; Event admission gates"
 unblocks = "capability admission, federation ingest, currency artifact validity; Safe replay; replica correctness; IDEA-0558, IDEA-0569, IDEA-0594, IDEA-0618, IDEA-0620"
 
