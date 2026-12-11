@@ -201,14 +201,19 @@ export async function handleAlertIntakeRoutes(
         if (!hv.ok) return json({ error: hv.error }, 400);
         healthHook = hv.value;
       }
-      const { incident, created } = await store.postIncident(parsed.value, healthHook ? { healthHook } : undefined);
-      const status = created ? 201 : 200;
       // #8568/#8766 producer extensions: exactly one needsUser or
       // legacy needsDrew / stackHealth / decisionSet may ride an incident
       // post. #12602 adds healthHook, which may co-ride with stackHealth
       // (health-hook source only, gated above) and with nothing else. An
       // extension validation failure is a 400; a store failure is logged
       // and never fails the incident post.
+      //
+      // #22061: extension compatibility and EVERY extension value are
+      // validated here, BEFORE postIncident persists anything.
+      // postIncident inserts the incident (or increments occurrences)
+      // durably, so a 400 returned after it left the rejected
+      // submission behind in the ledger. Only extension *storage*
+      // below stays post-insert and best-effort.
       if ([hasNeedsUserQuestion, hasStackHealth, hasDecisionSet].filter(Boolean).length > 1) {
         return json(
           { error: "needsUser/needsDrew, stackHealth and decisionSet extensions are mutually exclusive" },
@@ -218,9 +223,25 @@ export async function handleAlertIntakeRoutes(
       if (hasHealthHook && (hasNeedsUserQuestion || hasDecisionSet)) {
         return json({ error: "healthHook extension may only co-ride with stackHealth" }, 400);
       }
+      let needsUserCheck: ReturnType<typeof validateNeedsUser> | undefined;
       if (needsUserExtension.kind === "selected") {
-        const v = validateNeedsUser(needsUserExtension.value);
-        if (!v.ok) return json({ error: v.error }, 400);
+        needsUserCheck = validateNeedsUser(needsUserExtension.value);
+        if (!needsUserCheck.ok) return json({ error: needsUserCheck.error }, 400);
+      }
+      let stackHealthCheck: ReturnType<typeof validateStackHealth> | undefined;
+      if (hasStackHealth) {
+        stackHealthCheck = validateStackHealth(ext.stackHealth);
+        if (!stackHealthCheck.ok) return json({ error: stackHealthCheck.error }, 400);
+      }
+      let decisionSetCheck: ReturnType<typeof validateDecisionSet> | undefined;
+      if (hasDecisionSet) {
+        decisionSetCheck = validateDecisionSet(ext.decisionSet);
+        if (!decisionSetCheck.ok) return json({ error: decisionSetCheck.error }, 400);
+      }
+      const { incident, created } = await store.postIncident(parsed.value, healthHook ? { healthHook } : undefined);
+      const status = created ? 201 : 200;
+      if (needsUserCheck?.ok) {
+        const v = needsUserCheck;
         try {
           const item = await raiseNeedsUser(cfg.needsDrewFile, v.value, parsed.value.source, parsed.value.key);
           // #14084 S1: the question enters the staged pipeline at
@@ -245,9 +266,8 @@ export async function handleAlertIntakeRoutes(
           return json({ incident, created }, status);
         }
       }
-      if (hasStackHealth) {
-        const v = validateStackHealth(ext.stackHealth);
-        if (!v.ok) return json({ error: v.error }, 400);
+      if (stackHealthCheck?.ok) {
+        const v = stackHealthCheck;
         try {
           await setStackHealth(cfg.stackHealthFile, v.value);
           const auditEvent = healthHookAuditEvent({
@@ -279,9 +299,8 @@ export async function handleAlertIntakeRoutes(
         }
         return json({ incident, created }, status);
       }
-      if (hasDecisionSet) {
-        const v = validateDecisionSet(ext.decisionSet);
-        if (!v.ok) return json({ error: v.error }, 400);
+      if (decisionSetCheck?.ok) {
+        const v = decisionSetCheck;
         try {
           const beforeSet = await getDecisionSet(cfg.decisionsFile, v.value.setId).catch(() => null);
           const set = await raiseDecisionSet(cfg.decisionsFile, v.value, parsed.value.source);

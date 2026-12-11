@@ -644,7 +644,10 @@ export function validateStoredDecisionSet(
       if (q.order !== undefined && (typeof q.order !== "number" || !Number.isFinite(q.order))) {
         return { ok: false, error: `${qAt} order must be a number` };
       }
-      if (q.currentVersion !== undefined && (typeof q.currentVersion !== "number" || !Number.isFinite(q.currentVersion))) {
+      if (
+        q.currentVersion !== undefined &&
+        (typeof q.currentVersion !== "number" || !Number.isFinite(q.currentVersion))
+      ) {
         return { ok: false, error: `${qAt} currentVersion must be a number` };
       }
       if (q.tags !== undefined && !parseTagList(q.tags)) {
