@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -231,8 +231,33 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     await expect(reader.getByRole("status")).toHaveText("Revision opened.");
     await expect(reader.locator("#text")).toHaveText("The orchard ledger records spring grafts.");
 
+    const downloadStarted = reader.waitForEvent("download");
+    await reader.getByRole("button", { name: "Export revision as JSON" }).click();
+    const download = await downloadStarted;
+    expect(download.suggestedFilename()).toBe("atlas-note.json");
+    const downloaded = join(work, "browser.json");
+    await download.saveAs(downloaded);
+    const terminal = spawnSync(process.env.ID_ATLAS_NOTES_CONTRACT!, ["text", "--port", String(service.port)], {
+      cwd: work, encoding: "utf8", timeout: 15000,
+      input: "reader b\nsearch orchard\nexport 1 terminal.json\nexport 1 terminal.json\nquit\n",
+    });
+    expect(terminal.status, terminal.stderr).toBe(0);
+    expect(terminal.stdout).toContain("Exported: note-a @ r2");
+    expect(terminal.stdout).toContain("Could not save export:");
+    const exported = readFileSync(downloaded);
+    expect(exported.equals(readFileSync(join(work, "terminal.json")))).toBe(true);
+    expect(JSON.parse(exported.toString("utf8"))).toEqual({
+      format: "id.atlas-note.v1", source: { source_id: "note-a", revision_id: "r2" },
+      provenance_id: "pub-a2", text: "The orchard ledger records spring grafts.",
+    });
+    console.log("Browser download and terminal export match exactly for pub-a2.");
+
     await owner.getByRole("button", { name: "Revoke Reader B grant" }).click();
     await expect(owner.getByRole("status")).toContainText("Revoked Reader B's note-a@r2 grant");
+    const staleExport = reader.waitForResponse((response) => response.url().endsWith("/export"));
+    await reader.getByRole("button", { name: "Export revision as JSON" }).click();
+    expect((await staleExport).status()).toBe(409);
+    await expect(reader.getByRole("status")).toHaveText("Export refused. Search again to check current access.");
     const staleOpen = reader.waitForResponse((response) => response.url().endsWith("/open"));
     await reader.getByRole("button", { name: "Open exact revision" }).click();
     expect((await staleOpen).status()).toBe(409);

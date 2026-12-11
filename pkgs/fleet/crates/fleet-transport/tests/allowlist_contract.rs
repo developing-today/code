@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use fleet_transport::{
-    Allowlist, BindingState, BuildError, Decision, Enrollment, RefusalReason,
-};
+use fleet_transport::{Allowlist, BindingState, BuildError, Decision, Enrollment, RefusalReason};
 
 #[test]
 fn allowlist_build_validation_and_authorization_decisions() {
@@ -40,15 +38,21 @@ fn allowlist_build_validation_and_authorization_decisions() {
     ));
     assert!(matches!(
         allowlist.authorize("node-1", "other/1"),
-        Decision::Refused { reason: RefusalReason::AlpnNotEnrolled }
+        Decision::Refused {
+            reason: RefusalReason::AlpnNotEnrolled
+        }
     ));
     assert!(matches!(
         allowlist.authorize("node-2", "fleet/1"),
-        Decision::Refused { reason: RefusalReason::RevokedNodeId }
+        Decision::Refused {
+            reason: RefusalReason::RevokedNodeId
+        }
     ));
     assert!(matches!(
         allowlist.authorize("node-missing", "fleet/1"),
-        Decision::Refused { reason: RefusalReason::UnknownNodeId }
+        Decision::Refused {
+            reason: RefusalReason::UnknownNodeId
+        }
     ));
 
     assert_eq!(allowlist.refusals().len(), 3);

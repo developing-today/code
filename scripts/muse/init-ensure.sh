@@ -215,7 +215,7 @@ except Exception:
     if ! kill -0 "$1" 2>/dev/null; then return 0; fi
     if state=$(ps -o stat= -p "$1" 2>/dev/null); then
       state=${state//[[:space:]]/}
-      [[ "$state" == Z* ]] && return 0
+      [[ $state == Z* ]] && return 0
     fi
     return 1
   }
@@ -253,12 +253,12 @@ try:
 except (ValueError, AttributeError):
     pass' 2>/dev/null)
       case "$SB_FLAGS" in
-        "0 0" | "0 1" | "1 0" | "1 1")
-          SB_HEALTH_KNOWN=1
-          # Both flags are sticky: any leg that answers positively wins.
-          [[ "$SB_FLAGS" == 1* ]] && SB_SERVING=1
-          [[ "$SB_FLAGS" == *1 ]] && SB_REFRESHING=1
-          ;;
+      "0 0" | "0 1" | "1 0" | "1 1")
+        SB_HEALTH_KNOWN=1
+        # Both flags are sticky: any leg that answers positively wins.
+        [[ $SB_FLAGS == 1* ]] && SB_SERVING=1
+        [[ $SB_FLAGS == *1 ]] && SB_REFRESHING=1
+        ;;
       esac
     done
     SB_AGE=$(ps -o etimes= -p "$SB_PID" 2>/dev/null | tr -d ' ')
@@ -273,13 +273,19 @@ except (ValueError, AttributeError):
       kill "$SB_PID" 2>/dev/null || true
       SB_EXITED=0
       for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-        if sb_process_exited "$SB_PID"; then SB_EXITED=1; break; fi
+        if sb_process_exited "$SB_PID"; then
+          SB_EXITED=1
+          break
+        fi
         sleep 1
       done
       if [ "$SB_EXITED" = 0 ]; then
         kill -9 "$SB_PID" 2>/dev/null || true
         for _ in 1 2 3 4 5; do
-          if sb_process_exited "$SB_PID"; then SB_EXITED=1; break; fi
+          if sb_process_exited "$SB_PID"; then
+            SB_EXITED=1
+            break
+          fi
           sleep 1
         done
       fi
