@@ -430,6 +430,49 @@ describe("hosted collector (#12826)", () => {
     expect(count(sql, "SELECT COUNT(*) AS n FROM pm_items WHERE board_id = 'devtoday-main'")).toBe(2);
   });
 
+  test("oracle: concurrent run model never replaces newer committed rows or cursors with an older candidate", async () => {
+    const sql = await migratedDb();
+    const h = harness(sql, new Map([["devtoday-main", MAIN_ITEMS], ["forks-main", FORKS_ITEMS]]));
+    let release!: () => void;
+    let paused!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const ready = new Promise<void>((resolve) => { paused = resolve; });
+    let first = true;
+    const mint = h.deps.tokens;
+    h.deps.tokens = async (org) => {
+      if (org === "developing-today-forks" && first) {
+        first = false;
+        paused();
+        await gate;
+      }
+      return mint(org);
+    };
+    const older = runHostedCollector(h.deps);
+    await ready;
+    h.setNow(T2);
+    // The later run can fetch main, but forks is serialized behind the
+    // earlier fetch. Release forks only after the newer main fetch is done.
+    let newerMainFetched!: () => void;
+    const fetched = new Promise<void>((resolve) => { newerMainFetched = resolve; });
+    const fetch = h.deps.fetchFn;
+    h.deps.fetchFn = async (input, init) => {
+      const response = await fetch(input, init);
+      if (JSON.parse(String(init?.body)).variables.id === BOARDS[0]!.nodeId) newerMainFetched();
+      return response;
+    };
+    const newer = runHostedCollector(h.deps);
+    await fetched;
+    release();
+    await Promise.all([older, newer]);
+    for (const board of BOARDS) {
+      const state = await h.deps.ingestDoFor(board.id).state();
+      expect(state.lastSnapshotAt).toBe(T2);
+      expect(state.lastSnapshotId).toBe(`snap-${board.id}-${T2}`);
+      expect(sql.all<{ snapshot_id: string }>("SELECT DISTINCT snapshot_id FROM pm_items WHERE board_id = ?", [board.id]))
+        .toEqual([{ snapshot_id: `snap-${board.id}-${T2}` }]);
+    }
+  });
+
   test("oracle: notification failure cannot undo committed landing or abort another board", async () => {
     const sql = await migratedDb();
     const h = harness(sql, new Map([["devtoday-main", MAIN_ITEMS], ["forks-main", FORKS_ITEMS]]));
