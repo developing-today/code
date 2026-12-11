@@ -27,6 +27,26 @@ host lists and interface table names. Its manifest hash covers all inputs,
 including excluded apps. A table name alone says nothing about its completeness.
 Run each candidate through its normal entry point before recording a pass.
 
+## Inspect evidence by app
+
+Run `python3 -I pkgs/id/scripts/app_roster.py --matrix` with any of the same
+filters. Filters select apps. Each matching app retains every declared host and
+interface, including untested ones. An empty surface list means the manifest
+declares neither. A receipt for a WebAssembly runtime does not certify a web
+interface, even when both are in the same package.
+
+The `id.app-evidence/1` JSON distinguishes `unverified` from `historical-receipt`.
+Read the task, run and source revision before using a receipt. These are
+selected successful observations. They do not predict the current build.
+The manifest digest identifies the candidate set only.
+
+To record another observation, append a table to the [receipt ledger](app-receipts.toml).
+Use the exact app ID, a declared `host:name` or `interface:name`, a specific
+task, the full source commit and the Fleet run URL. Confirm the target
+command and observed result in that run first. The roster check validates the
+record shape offline. Removed surfaces retain their history in the ledger and
+disappear from the current matrix.
+
 ## Coverage and receipts
 
 The [QOTD manifest](../../apps/qotd/app.toml) and
