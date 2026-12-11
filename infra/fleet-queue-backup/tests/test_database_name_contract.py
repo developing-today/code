@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """The backup docs distinguish the live queue from its D1 backup copy.
 
-Oracle: README, runbook, and schedule registry consistently name the live
-database `fleet-queue` and the backup copy `fleet-queue-backup`. The
-runbook labels the current Turso source separately from the post-CF-2 D1
-source. The registry records the retired Turso leg and the D1 exporter without
-claiming D1 is live while CF-2 cutover remains unverified.
+Oracle: README, runbook, and schedule registry consistently distinguish
+the queue database `fleet-queue` from the backup copy
+`fleet-queue-backup`. The registry records the retired Turso export and
+the D1-to-D1 export mapping, while noting that CF-2 (#14942) is still open
+and live-source authority is unresolved.
 
 Run: python3 -I tests/test_database_name_contract.py
 """
@@ -35,17 +35,15 @@ class DatabaseNameContractTests(unittest.TestCase):
         self.assertTrue("After CF-2: live source is D1 `fleet-queue`" in runbook)
         self.assertTrue("Backup target remains D1 `fleet-queue-backup`" in runbook)
 
-    def test_schedule_registry_labels_source_and_backup_database(self):
+    def test_schedule_registry_labels_export_source_and_backup_database(self):
         registry = _normalized(ROOT / "doc" / "fleet-schedule-registry.md")
-        # CF-2 authority is unresolved: the retired Turso leg and active D1
-        # exporter must remain distinct, without claiming the exporter is live.
+        # The registry describes the configured export mapping. CF-2 is
+        # still open, so this must not assert that D1 is the live authority.
         self.assertTrue("former source: Turso `fleet-queue`" in registry)
+        self.assertTrue("D1 `fleet-queue` → backup D1 `fleet-queue-backup`" in registry)
+        self.assertTrue("backup D1 `fleet-queue-backup`" in registry)
         self.assertTrue(
-            "D1 `fleet-queue` → backup D1 `fleet-queue-backup`" in registry
-        )
-        self.assertTrue(
-            "do not count the D1 export as the live queue backup until CF-2 cutover is verified"
-            in registry
+            "CF-2 #14942 remains OPEN, so live-source authority is unresolved" in registry
         )
 
 
