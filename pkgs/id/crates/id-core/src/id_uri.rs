@@ -19,8 +19,9 @@
 //!   unreserved characters are decoded; every other percent-encoding is
 //!   kept with uppercase hex. Path case is preserved, and a trailing
 //!   slash is significant (an empty final segment is a segment).
-//! - **Length.** Input longer than [`MAX_ID_URI_LEN`] (8 KiB) is rejected
-//!   with [`IdUriError::TooLong`], never truncated.
+//! - **Length.** Input or canonical text longer than [`MAX_ID_URI_LEN`]
+//!   (8 KiB) is rejected with [`IdUriError::TooLong`], never truncated.
+//!   The canonical check also covers host expansion during IDNA mapping.
 //! - **Named errors.** Every rejection class has its own
 //!   [`IdUriError`] variant.
 //! - **Round trip.** `parse(s).to_string()` is the canonical form, and
@@ -215,14 +216,24 @@ impl IdUri {
             .map(|f| normalise(f, Component::Fragment, is_query_char))
             .transpose()?;
 
-        Ok(Self {
+        let parsed = Self {
             host,
             port,
             namespace,
             segments,
             query,
             fragment,
-        })
+        };
+        // IDNA can expand a host even when the input fits. Keep every
+        // admitted value's canonical text within the parser's own cap.
+        let len = parsed.to_string().len();
+        if len > MAX_ID_URI_LEN {
+            return Err(IdUriError::TooLong {
+                len,
+                max: MAX_ID_URI_LEN,
+            });
+        }
+        Ok(parsed)
     }
 
     /// The host: lowercase, IDNA names as punycode, IPv6 in brackets.
@@ -828,6 +839,32 @@ mod tests {
         }
 
         proptest! {
+            // Oracle: #9117 §3's cap and round-trip identity. The listed
+            // equivalent hosts are known IDNA vectors; accepted values
+            // must remain parseable around both input/output boundaries.
+            #[test]
+            fn idna_length_boundary_is_a_fixed_point(
+                host in proptest::sample::select(vec![
+                    "Host.Example", "bücher.example", "b%C3%BCcher.example",
+                    "xn--bcher-kva.example", "[2001:db8::1]",
+                ]),
+                padding in (MAX_ID_URI_LEN - 64)..=(MAX_ID_URI_LEN + 1),
+            ) {
+                let input = format!("id://{host}/ns/{}", "a".repeat(padding));
+                match IdUri::parse(&input) {
+                    Ok(parsed) => {
+                        let text = parsed.to_string();
+                        prop_assert!(text.len() <= MAX_ID_URI_LEN);
+                        prop_assert_eq!(IdUri::parse(&text).unwrap(), parsed);
+                    }
+                    Err(IdUriError::TooLong { len, max }) => {
+                        prop_assert!(len > max);
+                        prop_assert_eq!(max, MAX_ID_URI_LEN);
+                    }
+                    Err(other) => prop_assert!(false, "unexpected error: {other}"),
+                }
+            }
+
             // Invariant: any URL built from valid parts parses, its
             // canonical form is a fixed point, and the decoded segment
             // bytes survive the round trip.
