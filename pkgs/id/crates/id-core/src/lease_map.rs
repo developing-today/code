@@ -199,26 +199,31 @@ impl LeaseMap {
         dropped
     }
 
-    /// Keys of leases that are not cancelled and have not expired at `now`.
-    /// Returned in key order so a batch request has deterministic ordering.
-    #[must_use]
-    pub fn live_keys(&self, now: u64) -> Vec<LeaseKey> {
+    /// Live (key, expected epoch) pairs for the bridge, in key order.
+    pub(crate) fn live_entries(&self, now: u64) -> Vec<(LeaseKey, u64)> {
         self.entries
             .iter()
-            .filter(|(_, entry)| !entry.cancelled && entry.expires_at > now)
-            .map(|(key, _)| *key)
+            .filter(|(key, entry)| {
+                !entry.cancelled
+                    && entry.expires_at > now
+                    && self.epoch_high_water.get(key) == Some(&entry.epoch)
+            })
+            .map(|(key, entry)| (*key, entry.epoch))
             .collect()
     }
 
-    /// Update a tracked lease's local expiry from a grantor response.
-    /// Returns false for a key that is not currently tracked.
-    pub fn set_expiry(&mut self, key: LeaseKey, expires_at: u64) -> bool {
+    /// Apply a bridge answer only to the same uncancelled generation.
+    pub(crate) fn apply_expiry(&mut self, key: LeaseKey, epoch: u64, expires_at: u64) -> bool {
         match self.entries.get_mut(&key) {
-            Some(entry) => {
+            Some(entry)
+                if !entry.cancelled
+                    && entry.epoch == epoch
+                    && self.epoch_high_water.get(&key) == Some(&epoch) =>
+            {
                 entry.expires_at = expires_at;
                 true
             }
-            None => false,
+            _ => false,
         }
     }
 
