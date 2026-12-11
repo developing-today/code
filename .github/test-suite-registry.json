@@ -91,6 +91,19 @@
       "status": "mapped"
     },
     {
+      "id": "id.roc.study.host-parity",
+      "paths": ["pkgs/id/apps/study/core/App.roc", "pkgs/id/apps/study/verify.mjs"],
+      "invocation": "nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Verify compiled Study Cards Web and stdio hosts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Runs inline Roc model expects, builds the standalone WebAssembly and native stdio hosts, then exchanges a Unicode deck and private progress between both compiled hosts."
+    },
+    {
       "id": "id.rust.id-import-atproto.integration",
       "paths": ["pkgs/id/crates/id-import-atproto/tests/live_file_inventory.rs"],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",

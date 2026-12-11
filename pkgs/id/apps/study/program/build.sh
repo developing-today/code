@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
+# Usage: bash build.sh (no arguments)
 set -euo pipefail
+if (($# != 0)); then
+  printf 'usage: bash build.sh\n' >&2
+  exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export PATH="/home/antigravity/.local/bin:/usr/local/bun/bin:/opt/cargo/bin:/opt/nvm/current/bin:$PATH"
 export ROC="${ROC:-roc}"
