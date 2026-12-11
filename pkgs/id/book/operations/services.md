@@ -196,6 +196,22 @@ Serve reads three environment variables outside the flag parser:
 
 For `--world-mail-command`, serve sets `ID_MAIL_TO`, `ID_MAIL_SUBJECT` and `ID_MAIL_BODY` in the child process environment. Those are outputs of serve, not settings an operator provides.
 
+## File-descriptor headroom (Unix)
+
+Before opening stores or listeners, `id serve` checks the inherited soft
+`RLIMIT_NOFILE`. It warns to stderr if a finite limit is below the planning
+estimate: **128 baseline FDs plus two per `--world-max-open` when `--world` is
+on** (journal and journal lock). For example, 256 open worlds estimate 640
+FDs. QUIC sessions share sockets and do not add one FD per session here.
+This estimate is not an exact census or a guarantee against exhaustion.
+
+The warning does not prevent startup or change limits. Raise the shell's
+`ulimit -n` within its hard limit, or configure the service's systemd
+`LimitNOFILE`; reducing `--world-max-open` also reduces the estimate. Infinite
+soft limits do not warn; a failed limit probe warns but permits startup.
+Non-Unix platforms do not run this check. Idle journal FD pooling is not
+implemented by this warning. See the [slice decision and verification oracle](../../../../doc/2026-12-11T11-42-00Z_feature_serve_nofile_warning/2026-12-11T11-42-00Z_feature_serve_nofile_warning.md).
+
 ## The serve lock
 
 While serve runs, the data directory holds `.iroh-serve.lock`. Two readers depend on it:
