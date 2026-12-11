@@ -46,13 +46,13 @@ unblocks = "First ID apps; app discovery; IDEA-0588"
 [[idea]]
 id = "IDEA-0003"
 title = "SQL/PGQ graph query as a capability boundary"
-statement = "Graph query access over ID triples is a capability with a boundary (#5909), not a store login; table queries carry a sensitivity classification (#5817)."
+statement = "Graph query access over ID triples is a capability with a boundary (#5909), not a store login; table queries carry a sensitivity classification (#5817). Graph-wide classification composition now has a direct evaluator policy seam; classified bearer-cap serving, row/field filtering and table-query notices remain."
 area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "pkgs/id/crates/id-caps/src/query_policy.rs", "pkgs/id/crates/id-caps/tests/query_policy.rs", "doc/2026-12-11T15-45-00Z_feature_graph_query_classification/README.md"]
 depends_on = "capability model, triple model"
 unblocks = "query front doors, Atlas projectors; IDEA-0497, IDEA-0500, IDEA-0551, IDEA-0566, IDEA-0567, IDEA-0571"
 
