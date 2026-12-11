@@ -4512,12 +4512,12 @@ issues = [22378]
 [[idea]]
 id = "IDEA-0321"
 title = "Proper read-only web view page"
-statement = "The /view/*name handler is a read-only view stub that redirects to the editor; it will be enhanced to provide a proper read-only view in the future."
+statement = "The existing /view route renders bounded escaped text without edit controls, using the same tagged-name lookup and router policy as the editor."
 area = "platform-and-language"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/crates/id-web/src/routes.rs:1057"]
 depends_on = "—"
 unblocks = "shareable read-only document links"

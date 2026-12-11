@@ -1083,14 +1083,52 @@ async fn hash_redirect_handler(
     }
 }
 
-/// Handler for `/view/*name` — read-only view stub.
-///
-/// Currently redirects to the editor at `/edit/{name}`.
-/// Will be enhanced to provide a proper read-only view in the future.
-async fn view_handler(Path(name): Path<String>) -> impl IntoResponse {
-    let encoded_name = urlencoding::encode(&name);
-    let redirect_url = format!("/edit/{encoded_name}");
-    Redirect::to(&redirect_url)
+/// Maximum complete blob size rendered inline by the read-only file page.
+const MAX_READ_ONLY_PREVIEW_BYTES: u64 = 256 * 1024;
+
+/// Resolve the same tagged name as the editor without loading any edit controls.
+async fn view_handler(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let Some(hash) = get_hash_for_name(&state.store, &name).await else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+    let Ok(parsed) = id_core::iroh_hash::parse_hash(&hash) else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+    let Ok(iroh_blobs::api::blobs::BlobStatus::Complete { size }) =
+        state.store.blobs().status(parsed).await
+    else {
+        return (StatusCode::NOT_FOUND, "File not found").into_response();
+    };
+
+    let filename = urlencoding::encode(&name);
+    let preview = if size <= MAX_READ_ONLY_PREVIEW_BYTES {
+        let Ok(bytes) = state.store.blobs().get_bytes(parsed).await else {
+            return (StatusCode::NOT_FOUND, "File not found").into_response();
+        };
+        std::str::from_utf8(&bytes).ok().filter(|text| !text.contains('\0')).map(|text| {
+            format!("<pre>{}</pre>", html_escape_inline(text))
+        })
+    } else {
+        None
+    };
+    let content = preview.unwrap_or_else(|| {
+        format!(
+            "<p>No inline text preview. <a href=\"/blob/{hash}?filename={filename}\">Open original file</a>.</p>"
+        )
+    });
+    let title = html_escape_inline(&name);
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title><main><h1>{title}</h1>{content}</main></html>"
+    );
+    (
+        [
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; base-uri 'none'; form-action 'none'"),
+        ],
+        Html(page),
+    )
+        .into_response()
 }
 
 /// Content type a blob may be served with, and whether it may be
@@ -3979,6 +4017,42 @@ mod upload_router_tests {
         let headers = response.headers().clone();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, headers, bytes.to_vec())
+    }
+
+    #[tokio::test]
+    async fn read_only_view_renders_plain_text_without_the_editor() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        add_tagged_blob(&state, "notes & ideas.md", "text/markdown", b"A & B <C>").await;
+
+        let (status, headers, body) = get_blob(router, "/view/notes%20%26%20ideas.md").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!headers.contains_key(axum::http::header::LOCATION));
+        assert_eq!(headers[axum::http::header::CACHE_CONTROL], "private, no-store");
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.contains("<h1>notes &amp; ideas.md</h1>"));
+        assert!(text.contains("<pre>A &amp; B &lt;C&gt;</pre>"));
+        assert!(!text.contains("<script"));
+        assert!(!text.contains("<form"));
+    }
+
+    #[tokio::test]
+    async fn read_only_view_handles_missing_and_nonpreviewable_files() {
+        let (router, state, _dir, _endpoint, _docs) = router_with_state().await;
+        add_tagged_blob(&state, "sample.bin", "application/octet-stream", b"\0\xff").await;
+        let large = vec![b'x'; usize::try_from(MAX_READ_ONLY_PREVIEW_BYTES).unwrap() + 1];
+        add_tagged_blob(&state, "large.txt", "text/plain", &large).await;
+
+        for name in ["sample.bin", "large.txt"] {
+            let (status, _, body) = get_blob(router.clone(), &format!("/view/{name}")).await;
+            assert_eq!(status, StatusCode::OK);
+            let text = String::from_utf8(body).unwrap();
+            assert!(text.contains("href=\"/blob/"));
+            assert!(text.contains("Open original file"));
+            assert!(!text.contains("<pre>"));
+        }
+
+        let (status, _, _) = get_blob(router, "/view/missing.md").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     // `iroh_blobs::Hash::from_str` panics on text that is not 52 or 64
