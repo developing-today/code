@@ -10,7 +10,9 @@
 #   decision-events.jsonl since #10293), meta-quota-export files are
 #   OPTIONAL, db-dumps and the Turso store exports are
 #   required when their step ran (optional when it did not). The
-#   snapshots tree + 2 journal logs are OPTIONAL.
+#   snapshots tree + 3 journal logs are OPTIONAL (the meta-quota-export
+#   journal rides this backup since the #21059 consolidation, #21725 —
+#   it was dashboard-backup.sh's sole extra coverage).
 #   manifest.json records every member's status, and the verify step
 #   fails the run — naming the member, before any upload, cursor
 #   unchanged — when a required member is missing.
@@ -238,19 +240,26 @@ assert_member missing-optional aggregator/actions.json required present
 assert_member missing-optional meta-quota-export/latest.json optional missing
 assert_member missing-optional meta-quota-export/history.jsonl optional missing
 assert_member missing-optional journals/pm-aggregator.log optional present
+# The meta-quota-export journal is this backup's coverage since the
+# #21059 consolidation (#21725): dashboard-backup was disabled and its
+# sole extra coverage — this journal — moved here. (Before the
+# consolidation the exporter was treated as retired, #e6e6189b53, and
+# this test asserted the journal was NOT queried; that assertion went
+# stale when #21725 landed.)
+assert_member missing-optional journals/meta-quota-export.log optional present
 if grep -q -- 'meta-quota-export.service' "$RUN_HOME/.journalctl-calls"; then
-  fail "missing-optional: retired meta-quota-export journal was queried"
+  ok "missing-optional: meta-quota-export journal was queried (consolidation coverage, #21059)"
 else
-  ok "missing-optional: retired meta-quota-export journal was not queried"
+  fail "missing-optional: meta-quota-export journal was not queried — consolidation coverage lost (#21059)"
 fi
 if manifest_json missing-optional | python3 -c '
 import json, sys
 m = json.load(sys.stdin)
-sys.exit(0 if len(m.get("expected", [])) == 48 else 1)
+sys.exit(0 if len(m.get("expected", [])) == 49 else 1)
 '; then
-  ok "missing-optional: manifest lists all 48 expected members"
+  ok "missing-optional: manifest lists all 49 expected members"
 else
-  fail "missing-optional: manifest expected list is not the full 48-member set"
+  fail "missing-optional: manifest expected list is not the full 49-member set"
 fi
 
 # --- decisions ledger is required (#10293) -----------------------------------
