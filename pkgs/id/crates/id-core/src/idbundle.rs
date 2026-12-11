@@ -58,7 +58,7 @@ pub enum IdBundleError {
         name: String,
         /// Declared payload size.
         expected: u64,
-        /// Bytes actually read before EOF, or `expected + 1` for an oversized stream.
+        /// Bytes actually read before EOF.
         actual: u64,
     },
     /// Reading an entry source or writing the archive failed.
@@ -303,10 +303,12 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
         Ok(writer)
     }
 
-    /// Stream one entry from `source`, requiring exactly `length` payload bytes.
+    /// Stream exactly `length` payload bytes from `source`.
     ///
     /// The source is read in fixed-size chunks and is never buffered in full.
-    /// Entry names use the same path safety rules as `IDBUNDLE/1`.
+    /// Returns an error if it reaches EOF before `length` bytes. Any bytes
+    /// after that length remain unread. Entry names use the same path safety
+    /// rules as `IDBUNDLE/1`.
     pub fn add_entry<R: std::io::Read>(
         &mut self,
         name: &str,
@@ -351,18 +353,6 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
             hasher.update(&buffer[..count]);
             self.write_bytes(&buffer[..count])?;
             remaining -= count as u64;
-        }
-        let mut extra = [0_u8; 1];
-        if source
-            .read(&mut extra)
-            .map_err(|error| IdBundleError::IoError(error.to_string()))?
-            != 0
-        {
-            return Err(IdBundleError::EntryLengthMismatch {
-                name: name.to_owned(),
-                expected: length,
-                actual: length.saturating_add(1),
-            });
         }
         self.entries.push(IdBundleV2IndexEntry {
             name: name.to_owned(),
@@ -453,6 +443,27 @@ mod tests {
             blake3::hash(index).as_bytes()
         );
         assert!(encoded.ends_with(b"IDB2END!"));
+    }
+
+    #[test]
+    fn v2_writer_rejects_a_source_shorter_than_declared_length() {
+        use std::io::Cursor;
+
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        assert_eq!(
+            writer.add_entry(
+                "short.bin",
+                "application/octet-stream",
+                8,
+                Cursor::new(b"1234567")
+            ),
+            Err(IdBundleError::EntryLengthMismatch {
+                name: "short.bin".into(),
+                expected: 8,
+                actual: 7,
+            })
+        );
     }
 
     #[test]
