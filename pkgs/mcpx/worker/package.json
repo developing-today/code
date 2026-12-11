@@ -1,11 +1,11 @@
 {
   "description": "Self-hosted mcpx MCP endpoint: Access-gated Worker front door proxying to the laptop bridge (developing-today/code#13657).",
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261203.1",
-    "cf": "1.0.0-rc.7",
+    "@cloudflare/workers-types": "^5.20261205.1",
+    "cf": "1.0.0-rc.8",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
-    "wrangler": "4.171.0"
+    "wrangler": "4.171.1"
   },
   "name": "mcpx-worker",
   "private": true,

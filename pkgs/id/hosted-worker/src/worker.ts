@@ -56,6 +56,8 @@ import {
 import { FENCE_RETRY_AFTER_SECONDS, HDR_MIGRATION } from "./migration-fence.ts";
 import { HDR_ACTOR_ID, HDR_ACTOR_ROLE, HDR_TRIGGER } from "./tenant-ops.ts";
 import type { D1Binding } from "./d1-bridge-store.ts";
+import { handleInitialBindingRequest } from "./initial-binding-route.ts";
+import { handleRebindRequest } from "./rebind-route.ts";
 
 export { UserDO } from "./user-do.ts";
 // The tenancy control plane's per-tenant operations object (E2 of
@@ -91,6 +93,10 @@ interface Env extends BlobsEnv {
   MIGRATION_OPERATOR_TOKEN?: string;
   /** The central account/binding registry. Missing configuration fails closed. */
   TENANCY_DB?: TenancyDatabase;
+  /** Pinned binding-service key for signed central-registry rebind writes. */
+  REBIND_SERVICE_PUBLIC_KEY?: string;
+  /** Shared write token for the login service's verified initial account/binding records. */
+  TENANCY_REGISTRY_WRITE_TOKEN?: string;
   /** Transitional route projection; consulted only for migration state. */
   HOSTED_DIRECTORY?: HostedDirectoryDatabase;
   /** The front-door caller directory (#15479): a JSON array of
@@ -254,6 +260,12 @@ export default {
     try {
       if (env.TENANT_DB_ID !== undefined) return await tenantWorkerFetch(req, env);
       const url = new URL(req.url);
+      if (url.pathname.startsWith("/v1/internal/bindings/")) {
+        return await handleRebindRequest(req, env);
+      }
+      if (url.pathname.startsWith("/v1/internal/tenancy/")) {
+        return await handleInitialBindingRequest(req, env);
+      }
       if (url.pathname.startsWith("/v1/internal/migrations/")) {
         if (!migrationOperatorEnabled(env)) {
           throw new FailClosed(503, "migration_operator_disabled", "migration operator route is disabled");
@@ -273,7 +285,6 @@ export default {
       // operator credential (MIGRATION_OPERATOR_TOKEN).
       const caller = authenticateFrontDoor(req, frontDoorCallersFromEnv(env.FRONT_DOOR_CALLERS));
       const bindingId = caller.bindingId;
-      const jurisdiction = caller.jurisdiction;
       const binding = await new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
       if (binding === null) {
         throw new FailClosed(403, "registry_binding_missing", "no central binding record exists; failing closed");
@@ -284,43 +295,54 @@ export default {
       if (binding.accountState !== "active") {
         throw new FailClosed(403, "registry_account_inactive", "central account is not active; failing closed");
       }
+      // The central tenant row owns the active routing jurisdiction. The
+      // authenticated caller's jurisdiction is a consistency check and the
+      // pre-tenant-row fallback; HOSTED_DIRECTORY never chooses the route.
+      if (binding.tenantJurisdiction !== null && binding.tenantJurisdiction !== undefined &&
+          binding.tenantJurisdiction !== caller.jurisdiction) {
+        throw new FailClosed(
+          403,
+          "registry_jurisdiction_mismatch",
+          "authenticated caller jurisdiction differs from the central tenant registry; failing closed",
+        );
+      }
+      const jurisdiction = binding.tenantJurisdiction ?? caller.jurisdiction;
       if (env.HOSTED_DIRECTORY) {
-        // The central registry decides whether the binding/account exists
-        // and is active. The legacy directory is only a migration routing
-        // projection; it cannot grant access without the central row.
+        // Central TENANCY_DB owns account/binding identity, status and the
+        // active jurisdiction. HOSTED_DIRECTORY retains only operational
+        // migration phase and unknown-residency legacy inventory: those
+        // facts have no central equivalent yet. Its copied subject key is
+        // never used to select or authorize a route.
         const directory = new PersistentHostedAccountDirectory(env.HOSTED_DIRECTORY);
         try {
-          const routeRecord = await directory.findByBindingId(bindingId);
-          if (routeRecord) {
-            if (
-              (await directory.legacyInventory(routeRecord.subjectKey)) ||
-              (await directory.findLegacyByBindingId(bindingId))
-            ) {
-              throw new FailClosed(
-                503,
-                "invalid_directory_record",
-                "account conflicts with legacy inventory; failing closed",
-              );
-            }
-            if (routeRecord.phase === "switched") {
-              return json(
-                { error: "migration_switching", message: "account is switching jurisdiction; retry shortly" },
-                503,
-                { "retry-after": String(FENCE_RETRY_AFTER_SECONDS) },
-              );
-            }
-            if (routeRecord.jurisdiction !== jurisdiction) {
-              throw new FailClosed(
-                403,
-                "directory_jurisdiction_mismatch",
-                "request jurisdiction does not match the migration route projection; failing closed",
-              );
-            }
-          } else if (await directory.findLegacyByBindingId(bindingId)) {
+          const routeMetadata = await directory.findRoutingMetadataByBindingId(bindingId);
+          const legacyRecord = await directory.findLegacyByBindingId(bindingId);
+          if (legacyRecord && routeMetadata) {
+            throw new FailClosed(
+              503,
+              "invalid_directory_record",
+              "binding appears in both the routing projection and legacy inventory; failing closed",
+            );
+          }
+          if (legacyRecord) {
             throw new FailClosed(
               403,
               "legacy_subject_requires_migration",
               "legacy binding has no central account record; failing closed",
+            );
+          }
+          if (routeMetadata?.phase === "switched") {
+            return json(
+              { error: "migration_switching", message: "account is switching jurisdiction; retry shortly" },
+              503,
+              { "retry-after": String(FENCE_RETRY_AFTER_SECONDS) },
+            );
+          }
+          if (routeMetadata && routeMetadata.jurisdiction !== jurisdiction) {
+            throw new FailClosed(
+              403,
+              "directory_jurisdiction_mismatch",
+              "migration projection jurisdiction disagrees with the central route; failing closed",
             );
           }
         } catch (error) {

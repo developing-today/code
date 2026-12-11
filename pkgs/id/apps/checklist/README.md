@@ -26,6 +26,22 @@ All replicas live in one app instance, and `sync` stands in for the network. The
 - `move <id> top|bottom|after <id>`
 - `delete <id>`, `clear`
 - `filter all|open`
+- `export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ>`
 - `sync <from> <to>`, `syncall`
 - `conflicts`
 - `quit`
+
+`export_vtodo` returns a CRLF iCalendar snapshot for the selected list in the
+current replica. An export displays the calendar text directly on the terminal and web; the next command returns to the checklist view. The caller supplies a globally unique UID namespace and an
+explicit UTC `DTSTAMP`; reuse both on later exports so task UIDs and bytes stay
+stable. UIDs combine the namespace, list and checklist item ID. The namespace
+is not generated or persisted by the app. Dots separate components; a plus-delimited decimal byte escapes punctuation that would collide with a separator. The same item ID in a different list or namespace remains distinct.
+
+The export includes every non-deleted item in the selected list, even when
+`filter open` hides completed items on screen. It maps the current reconciled
+completion value to `STATUS:COMPLETED` or `STATUS:NEEDS-ACTION` and never
+fabricates a due date or completion timestamp. The snapshot intentionally
+omits list ordering, unresolved conflict heads, writer identities and private
+replica operations; conflicting fields use the same deterministic value the
+checklist currently displays. The same command runs through the shared core
+from both the stdio and web hosts.

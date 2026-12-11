@@ -163,10 +163,18 @@ impl GatePolicy {
         }
     }
 
-    /// Narrows the payload budget.
+    /// Narrows the payload budget. A value above the hard
+    /// budget compiled into the profile dispatch
+    /// ([`DEFAULT_MAX_CONTENT_BYTES`]) is clamped to that
+    /// budget: a deployment narrows the policy, it never widens
+    /// it past the hard budget.
     #[must_use]
     pub const fn with_max_payload_bytes(mut self, max_payload_bytes: u64) -> Self {
-        self.max_payload_bytes = max_payload_bytes;
+        self.max_payload_bytes = if max_payload_bytes > DEFAULT_MAX_CONTENT_BYTES {
+            DEFAULT_MAX_CONTENT_BYTES
+        } else {
+            max_payload_bytes
+        };
         self
     }
 
@@ -682,5 +690,28 @@ impl AdmissionGate {
             tenant_scope: body.context.clone(),
             payload_length: body.payload_length,
         })
+    }
+}
+
+#[cfg(test)]
+mod gate_policy_budget_tests {
+    use super::{DEFAULT_MAX_CONTENT_BYTES, GatePolicy};
+
+    #[test]
+    fn policy_budget_cannot_exceed_the_hard_budget() {
+        let policy = GatePolicy::default().with_max_payload_bytes(u64::MAX);
+        assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
+        let policy =
+            GatePolicy::default().with_max_payload_bytes(DEFAULT_MAX_CONTENT_BYTES + 1);
+        assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
+    }
+
+    #[test]
+    fn policy_budget_at_or_below_the_hard_budget_is_kept() {
+        let policy =
+            GatePolicy::default().with_max_payload_bytes(DEFAULT_MAX_CONTENT_BYTES);
+        assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
+        let policy = GatePolicy::default().with_max_payload_bytes(1024);
+        assert_eq!(policy.max_payload_bytes(), 1024);
     }
 }

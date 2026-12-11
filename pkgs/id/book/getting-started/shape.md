@@ -48,12 +48,14 @@ Five binaries exist in the workspace: three by Cargo's implicit
 declared by explicit `[[bin]]` sections in their `Cargo.toml`
 (`id-bevy-presenter`, `id-import-atproto`).
 
-- **The CLI** (`id`, from the root package). 40 top-level commands and
-  158 leaf commands with 230 distinct long flags (recounted 2026-12-03;
-  the flag count by a balanced scan of every `#[arg(... long ...)]`
-  field in `crates/id-cli/src/cli/*.rs`, test modules excluded: an
-  explicit `long =` name wins, other fields are kebab-cased; visible
-  aliases and clap's automatic `--help` are not counted).
+- **The CLI** (`id`, from the root package). 44 top-level commands and
+  175 leaf commands (recounted 2026-12-10, from the clap enums in
+  `crates/id-cli/src/cli/`). The 2026-12-03 recount found 230 distinct
+  long flags by a balanced scan of every `#[arg(... long ...)]` field
+  in `crates/id-cli/src/cli/*.rs`, test modules excluded: an explicit
+  `long =` name wins, other fields are kebab-cased; visible aliases
+  and clap's automatic `--help` are not counted; that flag count has
+  not been re-derived since.
   `id serve` is the only command that hosts: blobs, optionally a world,
   and optionally the web UI. Every other command is a client or a local
   operation. Running `id` with no subcommand starts the REPL.

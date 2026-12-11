@@ -2873,10 +2873,65 @@ fn test_cli_parse_world_lock_and_tag() {
                     ),
                     ("add", "ada", "muted")
                 );
+                assert_eq!(args.petnames, None);
             }
             other => panic!("unexpected: {other:?}"),
         },
         other => panic!("unexpected: {other:?}"),
+    }
+    // Petnames come as a pair: the journal and whose names to read.
+    let owner = "b".repeat(64);
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "tag",
+        &node,
+        "add",
+        "alice",
+        "vip",
+        "--petnames",
+        "petnames.jsonl",
+        "--owner",
+        &owner,
+        "--admin-token",
+        "t",
+    ]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::World(cmd))
+            if matches!(&*cmd, WorldCommand::Tag(args)
+                if args.petnames.as_deref() == Some(std::path::Path::new("petnames.jsonl"))
+                    && args.owner.as_deref() == Some(owner.as_str()))
+    ));
+    for bad in [
+        vec![
+            "id",
+            "world",
+            "lock",
+            &node,
+            "set",
+            "--file",
+            "locks.toml",
+            "--petnames",
+            "petnames.jsonl",
+            "--admin-token",
+            "t",
+        ],
+        vec![
+            "id",
+            "world",
+            "tag",
+            &node,
+            "add",
+            "alice",
+            "vip",
+            "--owner",
+            &owner,
+            "--admin-token",
+            "t",
+        ],
+    ] {
+        assert!(try_parse_on_big_stack(bad).is_err());
     }
 }
 
@@ -4391,4 +4446,38 @@ fn test_cli_parse_setup() {
     assert!(try_parse_on_big_stack(["id", "setup", "--variant", "a"]).is_err());
     assert!(try_parse_on_big_stack(["id", "setup", "--variant", "e"]).is_err());
     assert!(try_parse_on_big_stack(["id", "setup", "--resume", "--abort"]).is_err());
+}
+
+#[test]
+fn test_cli_parse_http_request_operator_credentials() {
+    // Oracle: the ServeArgs parser must accept the operator's shared host
+    // allowlist, binding file and host-only secret directory.
+    let parsed = try_parse_on_big_stack([
+        "id",
+        "serve",
+        "--world",
+        "--world-admin-token",
+        "synthetic-admin-token",
+        "--world-http-fetch-host",
+        "127.0.0.1:43210",
+        "--world-http-request-bindings",
+        "bindings.json",
+        "--world-http-request-secret-dir",
+        "secrets",
+    ]);
+    let Some(Command::Serve(args)) = parsed.unwrap().command else {
+        panic!("expected serve command");
+    };
+    assert_eq!(
+        args.world_http_fetch_hosts,
+        vec!["127.0.0.1:43210".to_owned()]
+    );
+    assert_eq!(
+        args.world_http_request_bindings,
+        Some(std::path::PathBuf::from("bindings.json"))
+    );
+    assert_eq!(
+        args.world_http_request_secret_dir,
+        Some(std::path::PathBuf::from("secrets"))
+    );
 }

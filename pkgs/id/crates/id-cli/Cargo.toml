@@ -9,6 +9,7 @@ license = "MIT OR Apache-2.0"
 default = ["world-state", "sandbox-exec"]
 world-state = [
   "id-core/world-state",
+  "id-core/qr",
   "id-worlds/world-state",
   "dep:id-platform-gemini",
   "dep:id-platform-gopher",
@@ -49,8 +50,8 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 blake3 = "1"
 clap = { version = "4", features = ["derive", "env"] }
-# Bounded <0.3.7 by the iroh-gossip 0.101 type-identity constraint —
-# see the note in pkgs/id/Cargo.toml (#21640).
+# Newest release compatible with iroh-gossip 0.101; see the evidence and
+# constraint note in the workspace Cargo.toml (#21640).
 distributed-topic-tracker = ">=0.3.6, <0.3.7"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 futures-lite = "2"

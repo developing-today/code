@@ -1780,6 +1780,7 @@ let
                     fi''
               }
               grep -q "quota-recorder" list.txt
+              grep -q "sandbox-drift-census" list.txt
               grep -q "session-proxy" list.txt
               grep -q "mcpx" list.txt
               grep -q "laptop" list.txt

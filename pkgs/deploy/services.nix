@@ -16,6 +16,7 @@
   mcpx,
   routeProxy,
   quotaRecorder,
+  driftCensus,
   idMailDeploy,
   pkarrDeploy,
   developingTodayBackupDeploy,
@@ -177,6 +178,31 @@
       onCalendar = "*:0/5";
       persistent = true;
       randomizedDelaySec = 20;
+    };
+  };
+
+  # Read-only sandbox plane of the #14134 U1 census. The package carries
+  # the pin source from its own generation and reports held or drifted
+  # rows; converged and pending runs stay silent. This uses the generic
+  # sandbox deploy restorer, so the timer is re-linked after seat recycle.
+  sandbox-drift-census = {
+    package = driftCensus;
+    entryPoint = "bin/sandbox-drift-census";
+    args = [ ];
+    environment = {
+      HOME = "/home/hatch";
+    };
+    secrets = [ ];
+    user = "root";
+    ports = [ ];
+    restart = "no";
+    healthCheck = null;
+    targets = [ "sandbox" ];
+    class = "sandbox";
+    timer = {
+      onCalendar = "*-*-* 06:47:00";
+      persistent = true;
+      randomizedDelaySec = 600;
     };
   };
 

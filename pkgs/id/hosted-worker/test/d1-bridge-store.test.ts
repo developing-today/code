@@ -10,7 +10,10 @@
 // object by construction, exactly as per-tenant D1 databases are.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { hexToBytes } from "../src/ed25519.ts";
+import { decodeEvent } from "../src/event.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 
 function fakeD1Binding(): D1Binding {
@@ -169,6 +172,97 @@ test("eventsFrom reads only the binding it was given (#15538)", async () => {
   assert.equal((await store.eventsFrom(new Map(), 100)).events.length, 6);
   assert.deepEqual(await other.eventsFrom(new Map(), 100), { events: [], more: false });
   assert.deepEqual(await other.knownAuthors(), []);
+});
+
+test("topic authors match the shared native TopicStore fixture before and after a fork", async () => {
+  const fixture = JSON.parse(
+    readFileSync(new URL("../../tests/fixtures/tenant-d1-topic-author.json", import.meta.url), "utf8"),
+  ) as {
+    schema: string;
+    topic_hex: string;
+    other_topic_hex: string;
+    expected: {
+      topic_before_fork: string[];
+      topic_after_fork: string[];
+      other_topic_before_fork: string[];
+      other_topic_after_fork: string[];
+    };
+    events: { name: string; bytes_hex: string }[];
+  };
+  assert.equal(fixture.schema, "tenant-d1-topic-author/v1");
+
+  const events = await Promise.all(
+    fixture.events.map(async ({ name, bytes_hex }) => ({ name, event: await decodeEvent(hexToBytes(bytes_hex)) })),
+  );
+  const byName = new Map(events.map(({ name, event }) => [name, event]));
+  const d1 = new D1BridgeStore(fakeD1Binding());
+  await d1.ensureSchema();
+
+  const beforeFork = events.filter(({ name }) => name !== "alice_rival1").map(({ event }) => event);
+  assert.ok((await d1.ingestBatch(beforeFork, 0)).every((outcome) => outcome.kind === "accepted"));
+  const topic = hexToBytes(fixture.topic_hex);
+  const otherTopic = hexToBytes(fixture.other_topic_hex);
+  assert.deepEqual(await d1.authorsIn(topic), fixture.expected.topic_before_fork);
+  assert.deepEqual(await d1.authorsIn(otherTopic), fixture.expected.other_topic_before_fork);
+
+  const rival = byName.get("alice_rival1");
+  assert.ok(rival);
+  assert.deepEqual(await d1.ingestBatch([rival], 1), [{ kind: "fork", author: rival.authorHex, seq: 1 }]);
+  assert.deepEqual(await d1.authorsIn(topic), fixture.expected.topic_after_fork);
+  assert.deepEqual(await d1.authorsIn(otherTopic), fixture.expected.other_topic_after_fork);
+  await assert.rejects(d1.authorsIn(new Uint8Array(31)), /32-byte hash/);
+});
+
+// Oracle: the same fixture the native store-traits test consumes; every listed operation must
+// reject with the declared code, operation id, and reason at the hosted D1 boundary.
+test("unsupported store-trait operations use the shared typed refusal contract", async () => {
+  const fixture = JSON.parse(
+    readFileSync(new URL("../../tests/fixtures/tenant-d1-topic-author.json", import.meta.url), "utf8"),
+  ) as {
+    unsupported_trait_contract: {
+      schema: string;
+      operations: {
+        operation: string;
+        hosted_method: string;
+        native_result: string;
+        hosted_code: string;
+        reason: string;
+      }[];
+    };
+  };
+  const contract = fixture.unsupported_trait_contract;
+  assert.equal(contract.schema, "tenant-d1-store-traits-unsupported/v1");
+  assert.equal(contract.operations.length, 5, "matrix covers every unsupported trait method");
+  const store = new D1BridgeStore(fakeD1Binding());
+  const args: Record<string, unknown[]> = {
+    pruneEntriesTx: [AUTHOR, 0],
+    associateTx: [new Uint8Array(32), AUTHOR],
+    removeTx: [new Uint8Array(32), AUTHOR],
+    resolveTopics: [AUTHOR],
+    topics: [],
+  };
+  const dynamicStore = store as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+  for (const operation of contract.operations) {
+    assert.equal(operation.native_result, "TraitStoreError::Unsupported");
+    const method = dynamicStore[operation.hosted_method];
+    if (typeof method !== "function") {
+      assert.fail(`${operation.hosted_method} is exposed at the D1 boundary`);
+    }
+    await assert.rejects(
+      method.apply(store, args[operation.hosted_method] ?? []),
+      (error: unknown) => {
+        if (!(error instanceof Error)) return false;
+        const typed = error as Error & { code?: unknown; operation?: unknown; reason?: unknown };
+        return (
+          typed.code === operation.hosted_code &&
+          typed.operation === operation.operation &&
+          typed.reason === operation.reason
+        );
+      },
+      `${operation.hosted_method} returns the shared typed unsupported refusal`,
+    );
+  }
 });
 
 const RIVAL_ID = "ff".repeat(32);

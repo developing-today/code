@@ -89,7 +89,7 @@ agent_rebuild_run() {
   fi
 
   if agent_rebuild_has_active_interactive_session; then
-    say "agent-rebuild-switch: an active interactive session is present; deferring to the next maintenance window"
+    say "agent-rebuild-switch: policy keep-active-session-guard: an active interactive session is present; deferring the system switch to the next maintenance window"
     return 0
   else
     gate_rc=$?

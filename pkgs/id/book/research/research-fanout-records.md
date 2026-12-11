@@ -33,6 +33,10 @@ The supplement pass deepens individual track topics with deployed-history eviden
 | [Append-only log precedents for graph-native journals](https://github.com/developing-today/code/blob/main/doc/2026-12-09T17-31-00Z_research_supplement-journal-append-only-precedents/README.md) | Track B record §5 (`id.journal/v1`, IDEA-0449) | Secure Scuttlebutt feeds, Hypercore, and the Certificate Transparency ecosystem (Trillian, Sigsum, Rekor) mapped onto §5's four-layer defence; annotations A1–A4, incl. the retention/shortening position §5 lacks. |
 | [From Earthstar to Willow](https://github.com/developing-today/code/blob/main/doc/2026-12-09T17-31-00Z_research_supplement-earthstar-to-willow/README.md) | Track C record §3 (Willow/Meadowcap interop) | Earthstar's deployed history and how its shortcomings produced Willow's design (Meadowcap, 3D areas, range-based set reconciliation); annotations C1–C2, incl. the lineage's deletion/ephemerality lesson. |
 
+## December 10 supplements
+
+The [pickup review](https://github.com/developing-today/code/blob/main/doc/2026-12-11_id-pickup-review/README.md) follows Tracks A, C, D, F, H and I into shipped code and executable work. It covers independent game-engine presenters, input and small devices, a useful Atlas-backed app, and hosted placement measurements. The accompanying patch ledger checks producer research against existing filings and merged work.
+
 ## Reflection: what a routine reader will want next
 
 - **After 3 months:** each book chapter links its own record section by section, so this index is needed less.

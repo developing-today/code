@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 pub(super) struct JoinModule {
     pub(super) module_hash: String,
     pub(super) release_identity: Option<String>,
+    pub(super) publisher: Option<String>,
 }
 
 /// The `join` frame: `capability`, `after`, and the module identity
@@ -52,6 +53,7 @@ pub(super) fn given_module(
     module_hash.map(|module_hash| JoinModule {
         module_hash,
         release_identity,
+        publisher: None,
     })
 }
 
@@ -79,7 +81,10 @@ pub(super) async fn bound_module(
 ///
 /// The query fails, or the active module has no verifiable signed
 /// release; the message names `--module-hash` as the way to trust one.
-async fn verified_module(client: &mut WorldClient, capability: &str) -> Result<Option<JoinModule>> {
+pub(super) async fn verified_module(
+    client: &mut WorldClient,
+    capability: &str,
+) -> Result<Option<JoinModule>> {
     let info = client
         .info_details(capability)
         .await
@@ -96,6 +101,7 @@ async fn verified_module(client: &mut WorldClient, capability: &str) -> Result<O
     Ok(Some(JoinModule {
         module_hash: release.module_hash,
         release_identity: Some(release.release_identity),
+        publisher: Some(release.publisher),
     }))
 }
 
@@ -119,6 +125,7 @@ mod tests {
         let module = JoinModule {
             module_hash: "m1".to_owned(),
             release_identity: Some("r1".to_owned()),
+            publisher: Some("p1".to_owned()),
         };
         let join = join_frame("cap", None, Some(&module));
         assert_eq!(join["expected_module_hash"], json!("m1"));

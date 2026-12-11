@@ -1,7 +1,13 @@
 //! Three-hook partial OutboxHook failure isolation oracle for SyncAdmission
 //! (P-ING-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -139,13 +145,20 @@ struct FlakyOutbox {
 }
 
 impl OutboxHook for FlakyOutbox {
-    fn id(&self) -> &HookId { &self.id }
-    fn priority(&self) -> i32 { self.prio }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn priority(&self) -> i32 {
+        self.prio
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail {
             Err(format!("transient failure in {}", self.id.as_str()))
         } else {
-            self.delivered.lock().unwrap().push(self.id.as_str().to_string());
+            self.delivered
+                .lock()
+                .unwrap()
+                .push(self.id.as_str().to_string());
             Ok(())
         }
     }
@@ -181,7 +194,8 @@ fn middle_outbox_hook_failure_leaves_only_middle_pending() {
             &env,
             &context("alice", TENANT_A),
             1000,
-        ).unwrap();
+        )
+        .unwrap();
     match res {
         SyncAdmissionOutcome::Committed { pending_outbox, .. } => {
             let pending: Vec<&str> = pending_outbox.iter().map(HookId::as_str).collect();

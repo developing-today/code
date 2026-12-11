@@ -254,11 +254,6 @@ pub struct Command {
     pub verb: Verb,
     /// The resource the verb acts on.
     pub resource: ResourceRef,
-    /// The parsed verb arguments exactly as forwarded (already
-    /// trimmed; empty when the command has none, for example the
-    /// `high` of `/fleet priority high`). Only an empty value is
-    /// accepted on this path until REL-03 §3.2's digest lands.
-    pub arguments: String,
     /// Provenance only: the GitHub delivery that carried this
     /// attempt. Recorded on the effect for audit; never part of
     /// acceptance identity, so projector delivery dedupe state can
@@ -409,7 +404,6 @@ mod tests {
             principal: Principal::authenticated(login),
             verb,
             resource: ResourceRef::parse(&format!("{repo}#754")).unwrap(),
-            arguments: String::new(),
             delivery_id: delivery.to_string(),
             arguments: BTreeMap::new(),
         }
@@ -518,7 +512,9 @@ mod tests {
         // The same key edited to carry an argument is refused, not a
         // duplicate of the stored acceptance, and changes nothing.
         let mut edited = command(key, "dezren39", Verb::Park, "developing-today/code", "d-2");
-        edited.arguments = "until friday".to_string();
+        edited
+            .arguments
+            .insert("value".to_string(), "until friday".to_string());
         assert_eq!(
             ledger.accept(&policy, &edited),
             Err(AuthorizationError::UndigestedArguments)
@@ -536,7 +532,9 @@ mod tests {
             "developing-today/code",
             "d-3",
         );
-        with_args.arguments = "now".to_string();
+        with_args
+            .arguments
+            .insert("value".to_string(), "now".to_string());
         assert_eq!(
             ledger.accept(&policy, &with_args),
             Err(AuthorizationError::UndigestedArguments)

@@ -92,8 +92,12 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
 
 struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "cnt" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "cnt"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -102,7 +106,9 @@ impl PrepareHook for CntPrep {
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -122,11 +128,24 @@ fn web_route_replay_skips_prepare_and_outbox_hooks() {
     pipeline.register_prepare(Arc::new(CntPrep(HookId::new("wp").unwrap(), pc.clone())));
     pipeline.register_outbox(Arc::new(CntOut(HookId::new("wo").unwrap(), oc.clone())));
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/r"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/r"),
+    );
 
-    let _ = admission.admit_route(op("w-rsh-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
-    let r = admission.admit_route(op("w-rsh-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
-    assert!(matches!(r, WebRouteAdmissionOutcome::AlreadyCommitted { .. }));
+    let _ = admission
+        .admit_route(op("w-rsh-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
+    let r = admission
+        .admit_route(op("w-rsh-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
+    assert!(matches!(
+        r,
+        WebRouteAdmissionOutcome::AlreadyCommitted { .. }
+    ));
     assert_eq!(pc.load(Ordering::SeqCst), 1);
     assert_eq!(oc.load(Ordering::SeqCst), 1);
 }

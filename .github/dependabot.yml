@@ -169,6 +169,7 @@ updates:
   - package-ecosystem: "bun"
     directories:
       - "/pkgs/fleet/conductor-hosted"
+      - "/pkgs/fleet/drive-door"
       - "/pkgs/id/web"
       - "/pkgs/mcpx/plugin/opencode"
       - "/pm-stack/aggregator"
@@ -177,6 +178,7 @@ updates:
       - "/pm-stack/pm-service"
       - "/pm-stack/projector"
       - "/pm-stack/voice-line-worker"
+      - "/pm-stack/voice-line-worker/ci"
     schedule:
       interval: "weekly"
     groups:

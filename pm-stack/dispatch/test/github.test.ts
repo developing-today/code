@@ -14,7 +14,7 @@
 // never triggers the gh fallback create; malformed installation/token
 // replies still fall back with the reason preserved; well-formed
 // controls are unchanged.
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,6 +70,21 @@ async function withStub<T>(bodies: Bodies, fn: () => Promise<T>): Promise<T> {
     globalThis.fetch = realFetch;
   }
 }
+
+// #21698: never spawn the real fleet binary from unit tests. fleetBin()
+// is resolved at spawn time from PM_DISPATCH_FLEET_BIN, so point it at a
+// fake that fails immediately and deterministically (no network, no
+// token rotation, no dangling subprocess, well inside Bun's 5 s timeout).
+const fakeFleetDir = mkdtempSync(join(tmpdir(), "dispatch-fleet-test-"));
+const fakeFleetBin = join(fakeFleetDir, "fleet");
+writeFileSync(fakeFleetBin, "#!/bin/sh\necho fake-fleet-gh-failure >&2\nexit 1\n", { mode: 0o755 });
+const previousFleetBin = process.env.PM_DISPATCH_FLEET_BIN;
+process.env.PM_DISPATCH_FLEET_BIN = fakeFleetBin;
+afterAll(() => {
+  if (previousFleetBin === undefined) delete process.env.PM_DISPATCH_FLEET_BIN;
+  else process.env.PM_DISPATCH_FLEET_BIN = previousFleetBin;
+  rmSync(fakeFleetDir, { recursive: true, force: true });
+});
 
 const client = () => new GitHubClient("12345", pem);
 
@@ -284,6 +299,7 @@ describe("GitHubClient create-issue timeout (#10849)", () => {
     // The fallback ran (and failed on the unroutable test slug).
     expect(err).toBeInstanceOf(GitHubError);
     expect((err as Error).message).toContain("via fleet gh");
+    expect((err as Error).message).toContain("fake-fleet-gh-failure");
   });
 });
 

@@ -311,8 +311,15 @@ First wave of the CF-5 programme's M5 surfaces. Per-surface record:
   HTML shows per-board snapshot stamps and absence, distinct from render
   time. This is the Project-pool view, **not** the laptop's full editorial
   program or health summaries; those inputs are not in this projection.
+- **Quota — read contract landed.** `GET /api/quota.json` reads the
+  latest `pm_quota_snapshots` row and carries its `latestSnapshotAt`
+  and `snapshotId` as freshness. Until the quota projection writer
+  lands its first row, it returns 503 with a null freshness stamp;
+  it never reports invented zero usage. This slice adds no writer or
+  dashboard cutover, so the `/quota` page remains explicit that the
+  tenant projection is not loaded.
 - **Stayed (later waves):** board and roadmap already serve as the
-  §6 routes above; quota, events, today, digest, reports,
+  §6 routes above; the quota writer plus events, today, digest, reports,
   /aa, and /chat remain on their current stacks. Their data is not
   in the tenant projections yet, so their waves land their
   projection first — nothing here fabricates them.

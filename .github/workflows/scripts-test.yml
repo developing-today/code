@@ -346,6 +346,8 @@ jobs:
             test -f "scripts/recovery/$t"
             python3 -I -m unittest discover -s scripts/recovery -p "$t" -v
           done
+      - name: Run #12518 authenticated UI capability-gap receipt test
+        run: python3 -I scripts/recovery/test_12518_authenticated_ui_check.py
       - name: Run ainventory interpretation tests (#17720)
         run: python3 -m unittest discover -s scripts/tests -p 'test_ainventory_interpretation.py' -v
       - name: Run fleet turso helper tests (#17720)

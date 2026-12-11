@@ -92,8 +92,12 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
 
 struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "cnt" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "cnt"
+    }
     fn prepare(&self, _input: &PrepareInput) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -102,7 +106,9 @@ impl PrepareHook for CntPrep {
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -123,14 +129,32 @@ fn web_route_rebind_refusal_short_circuits_hooks() {
     pipeline.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
     let admission = WebRouteAdmission::new(pipeline);
 
-    let e1 = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/r1"));
-    let e2 = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/r2"));
+    let e1 = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/r1"),
+    );
+    let e2 = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/r2"),
+    );
 
-    let _ = admission.admit_route(op("web-rsh-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let _ = admission
+        .admit_route(op("web-rsh-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
     assert_eq!(p_cnt.load(Ordering::SeqCst), 1);
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 
-    assert!(admission.admit_route(op("web-rsh-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
+    assert!(
+        admission
+            .admit_route(op("web-rsh-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
     assert_eq!(p_cnt.load(Ordering::SeqCst), 1);
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 }

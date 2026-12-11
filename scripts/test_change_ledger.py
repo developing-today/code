@@ -162,6 +162,51 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(report["defects"], [])
         self.assertEqual(report["exit_code"], 0)
 
+    def test_markdown_events_with_second_precision_timestamps_stay_separate(self):
+        # Oracle: each dated configuration change has its own complete ledger event;
+        # the checker must match both PRs rather than merging their Change fields.
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        write(
+            self.changes,
+            json.dumps(
+                changes_doc(
+                    [
+                        change(pr=13838, date="2026-11-20T10:00:00Z"),
+                        change(pr=13839, date="2026-11-20T11:00:00Z"),
+                    ]
+                )
+            ),
+        )
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "## 2026-11-20T09:00:01Z — no-change — first snapshot",
+                    '- Pools before: {"workhorse": {"remaining_pct": 62}}',
+                    "## 2026-11-20T10:00:01Z — change — first config change",
+                    "- Pools before: captured before PR 13838",
+                    "- Change: PR #13838",
+                    "- Rationale: first change rationale",
+                    "- Expected effect: first effect",
+                    "- Review-by: 2026-11-20T10:30Z",
+                    "## 2026-11-20T11:00:01Z — change — second config change",
+                    "- Pools before: captured before PR 13839",
+                    "- Change: PR #13839",
+                    "- Rationale: second change rationale",
+                    "- Expected effect: second effect",
+                    "- Review-by: 2026-11-20T11:30Z",
+                ]
+            )
+            + "\n",
+        )
+        report = self.run_check()
+        self.assertEqual(report["matched"], 2)
+        self.assertEqual(
+            [item["change"]["pr"] for item in report["matches"]], [13838, 13839]
+        )
+        self.assertEqual(report["defects"], [])
+        self.assertEqual(report["exit_code"], 0)
+
     def test_hash_ref_and_pull_path_match(self):
         write(
             self.changes, json.dumps(changes_doc([change(pr=13838), change(pr=13784)]))

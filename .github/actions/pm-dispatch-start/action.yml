@@ -135,6 +135,10 @@ runs:
            + (if $model != "" then {model: $model} else {} end)
            + (if $priority != "" then {priority: $priority} else {} end)
            + (if $kind != "" then {kind: $kind} else {} end)')"
+        # One key belongs to this action invocation, not to each attempt.
+        # The server persists its receipt so a gateway 502 can be retried
+        # without creating another issue, queue task or session.
+        idempotency_key="$(python3 -c 'import uuid; print(uuid.uuid4())')"
         # POST /v1/sessions with bounded retries on transient gateway
         # failures. dispatch.security.cab sits behind a gateway that
         # intermittently answers 502/503/504 (or drops the connection)
@@ -153,6 +157,7 @@ runs:
           response="$(curl -sS -w $'\n%{http_code}' -X POST "https://dispatch.security.cab/v1/sessions" \
             -H "Authorization: Bearer $oidc_token" \
             -H "Content-Type: application/json" \
+            -H "Idempotency-Key: $idempotency_key" \
             -d "$payload")" || curl_rc=$?
           if [ "$curl_rc" -ne 0 ]; then
             http_code="000"

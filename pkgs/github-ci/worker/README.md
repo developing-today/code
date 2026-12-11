@@ -121,19 +121,20 @@ The flip is complete and the Edge Function is retired:
 
 ## Retention (90 days hot)
 
-`ci_events` keeps 90 days hot in Turso, per the #5693 design.
-The prune is `scripts/prune-ci-events.py` in this package:
+`ci_events` keeps 90 days hot in Turso, per the #5693 design. The
+Worker's daily `17 4 * * *` cron prunes rows older than 90 days when
+deployed. The manual `scripts/prune-ci-events.py` remains available
+for an operator-run dry-run or repair:
 
 ```sh
 python3 scripts/prune-ci-events.py            # delete past 90 days
 python3 scripts/prune-ci-events.py --dry-run  # count only
 ```
 
-It resolves the Turso token by name (`turso.fleet-platform-rw-token`)
-and prints counts only. First run 2026-11-14 deleted 0 rows — the
-ledger's oldest row is the 2026-10-30 backfill head, so the window
-first binds in late January 2027; run the prune on fleet maintenance
-cadence so the window is enforced from then on.
+The script resolves the Turso token by name (`turso.fleet-platform-rw-token`);
+`--dry-run` prints counts without deleting. The Worker uses its existing
+`TURSO_PLATFORM_*` binding through the D1 gateway; its daily prune is
+idempotent.
 
 ## GitHub mirror (#8580)
 

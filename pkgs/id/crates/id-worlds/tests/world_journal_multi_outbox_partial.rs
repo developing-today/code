@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -126,9 +126,21 @@ fn partial_outbox_failure_after_journal_append_retries_only_failed_hook() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(SelOutbox { id: HookId::new("a").unwrap(), fail: Arc::new(AtomicBool::new(false)), n: n1.clone() }));
-    pipeline.register_outbox(Arc::new(SelOutbox { id: HookId::new("b").unwrap(), fail: fail2.clone(), n: n2.clone() }));
-    pipeline.register_outbox(Arc::new(SelOutbox { id: HookId::new("c").unwrap(), fail: Arc::new(AtomicBool::new(false)), n: n3.clone() }));
+    pipeline.register_outbox(Arc::new(SelOutbox {
+        id: HookId::new("a").unwrap(),
+        fail: Arc::new(AtomicBool::new(false)),
+        n: n1.clone(),
+    }));
+    pipeline.register_outbox(Arc::new(SelOutbox {
+        id: HookId::new("b").unwrap(),
+        fail: fail2.clone(),
+        n: n2.clone(),
+    }));
+    pipeline.register_outbox(Arc::new(SelOutbox {
+        id: HookId::new("c").unwrap(),
+        fail: Arc::new(AtomicBool::new(false)),
+        n: n3.clone(),
+    }));
     let admission = WorldJournalAdmission::new(pipeline);
 
     let env = carrier(
@@ -147,9 +159,23 @@ fn partial_outbox_failure_after_journal_append_retries_only_failed_hook() {
         }
         WorldJournalAdmissionOutcome::AlreadyCommitted { .. } => panic!("unexpected replay"),
     }
-    assert_eq!((n1.load(Ordering::SeqCst), n2.load(Ordering::SeqCst), n3.load(Ordering::SeqCst)), (1, 0, 1));
+    assert_eq!(
+        (
+            n1.load(Ordering::SeqCst),
+            n2.load(Ordering::SeqCst),
+            n3.load(Ordering::SeqCst)
+        ),
+        (1, 0, 1)
+    );
 
     fail2.store(false, Ordering::SeqCst);
     assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
-    assert_eq!((n1.load(Ordering::SeqCst), n2.load(Ordering::SeqCst), n3.load(Ordering::SeqCst)), (1, 1, 1));
+    assert_eq!(
+        (
+            n1.load(Ordering::SeqCst),
+            n2.load(Ordering::SeqCst),
+            n3.load(Ordering::SeqCst)
+        ),
+        (1, 1, 1)
+    );
 }

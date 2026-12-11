@@ -8,11 +8,11 @@ the entry states what changed (unit / package / config), where (host,
 user, path), why, the issue link, when, and a verification probe that
 proves the fix is live.
 
-This slice is the standalone ledger unit only: the record schema, the
-append-on-apply writer, and fail-closed validation. The pre-switch gate,
-reapply/rectify, post-switch probe closure and the three-cycle escalation
-sequence after U2 (#18338) lands its rebuild/switch engine; they are NOT
-implemented here and this module never pretends to run them.
+This CLI provides the record schema, fail-closed validation, and a
+Home Manager switch wrapper that records before applying. The pre-switch
+gate, reapply/rectify, post-switch probe closure and the three-cycle
+escalation sequence after U2 (#18338) lands its rebuild/switch engine;
+they are NOT implemented here and this module never pretends to run them.
 
 Form (picked by this slice, per section 3.2's delegation to U4): one
 small JSON file per override under `nixos/overrides/`, named
@@ -37,6 +37,8 @@ Fail-closed contract:
 CLI:
   override_ledger.py record --ledger-dir PATH --record PATH|-
       Validate a JSON record and append it as a new entry file.
+  override_ledger.py apply --ledger-dir PATH --record PATH -- switch [ARGS...]
+      Validate and record before running `home-manager switch`.
   override_ledger.py validate --ledger-dir PATH
       Load the whole ledger fail-closed; print the entry count.
   override_ledger.py list --ledger-dir PATH [--open-only]
@@ -51,6 +53,8 @@ import argparse
 import json
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
 from datetime import datetime
 
@@ -194,13 +198,59 @@ def load_ledger(ledger_dir: pathlib.Path) -> list[dict]:
     return records
 
 
+def apply_with_home_manager(
+    ledger_dir: pathlib.Path,
+    record: object,
+    switch_args: list[str],
+) -> tuple[pathlib.Path, int]:
+    """Record first so a partial or uncertain switch cannot go untracked.
+
+    A failed switch retains the open record. Home Manager can apply some
+    changes before returning non-zero, so deleting the record here could
+    make a live fix invisible to the later rebuild gate.
+    """
+    if not switch_args or switch_args[0] != "switch":
+        raise LedgerError("apply requires a Home Manager 'switch' command")
+    validate_record(record)
+    if ledger_dir.exists():
+        load_ledger(ledger_dir)
+    executable = shutil.which("home-manager")
+    if executable is None:
+        raise LedgerError("home-manager is not available on PATH; no override was applied")
+    written = append_record(ledger_dir, record)
+    try:
+        result = subprocess.run([executable, *switch_args], check=False)
+    except OSError as exc:
+        raise LedgerError(
+            f"could not start Home Manager switch; record retained at {written}: {exc}"
+        ) from exc
+    return written, result.returncode
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    parse_argv = raw_argv
+    switch_args: list[str] = []
+    if raw_argv and raw_argv[0] == "apply":
+        if "--" not in raw_argv:
+            if "--help" not in raw_argv and "-h" not in raw_argv:
+                parser.error("apply requires '--' before Home Manager switch arguments")
+        else:
+            separator = raw_argv.index("--")
+            parse_argv = raw_argv[:separator]
+            switch_args = raw_argv[separator + 1 :]
+            if not switch_args or switch_args[0] != "switch":
+                parser.error("apply requires a Home Manager 'switch' command after '--'")
 
     p_record = sub.add_parser("record", help="validate + append one record")
     p_record.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
     p_record.add_argument("--record", required=True, help="JSON file, or - for stdin")
+
+    p_apply = sub.add_parser("apply", help="record an override, then run Home Manager switch")
+    p_apply.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
+    p_apply.add_argument("--record", required=True, help="JSON record file to validate and append")
 
     p_validate = sub.add_parser("validate", help="load the ledger fail-closed")
     p_validate.add_argument(
@@ -211,7 +261,9 @@ def main(argv: list[str] | None = None) -> int:
     p_list.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
     p_list.add_argument("--open-only", action="store_true")
 
-    args = parser.parse_args(argv)
+    args = parser.parse_args(parse_argv)
+    if args.command == "apply":
+        args.switch_args = switch_args
     try:
         if args.command == "record":
             raw = (
@@ -225,6 +277,24 @@ def main(argv: list[str] | None = None) -> int:
                 raise LedgerError(f"record is not valid JSON: {exc}") from exc
             written = append_record(args.ledger_dir, record)
             print(f"recorded {written}")
+        elif args.command == "apply":
+            try:
+                record = json.loads(pathlib.Path(args.record).read_text())
+            except (OSError, json.JSONDecodeError) as exc:
+                raise LedgerError(f"record could not be read as JSON: {exc}") from exc
+            written, status = apply_with_home_manager(
+                args.ledger_dir,
+                record,
+                args.switch_args,
+            )
+            if status == 0:
+                print(f"Home Manager switch applied; recorded {written}")
+            else:
+                print(
+                    f"Home Manager switch exited {status}; record retained at {written}",
+                    file=sys.stderr,
+                )
+            return status
         elif args.command == "validate":
             records = load_ledger(args.ledger_dir)
             print(f"ledger ok: {len(records)} entries")

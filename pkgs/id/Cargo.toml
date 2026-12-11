@@ -170,15 +170,12 @@ chrono = "0.4"
 chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 libc = "0.2"
-# Bounded below 0.3.7 by a live type-identity constraint (#21640,
-# evidence checked 2026-12-09): distributed-topic-tracker 0.3.7 and
-# 0.3.8 both require iroh-gossip ^0.103, but the workspace gossip stays
-# on 0.101 until iroh-docs — newest release 0.101.0, whose Docs::spawn
-# takes the 0.101 Gossip type — ships against a newer gossip. Mixing
-# the two gossip versions leaves DTT's AutoDiscoveryGossip trait
-# unimplemented for our Gossip type (that broke id-cli in #21435).
-# 0.3.6 is the last DTT release on iroh-gossip 0.101. Drop the bound
-# once iroh-docs moves past 0.101.
+# Bounded to the newest release compatible with our iroh-gossip type
+# (#21640; crates.io metadata checked 2026-12-10). DTT 0.3.7 and 0.3.8
+# require gossip ^0.103; iroh-docs 0.101.0 requires gossip ^0.101.0 and
+# Docs::spawn takes that Gossip type. Mixing the versions breaks the
+# AutoDiscoveryGossip call sites (#21435), so keep the resolver below 0.3.7
+# until iroh-docs moves to the newer gossip line.
 distributed-topic-tracker = ">=0.3.6, <0.3.7"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 futures-lite = "2"
@@ -187,14 +184,11 @@ iroh = "1"
 iroh-mdns-address-lookup = "0.6"
 iroh-base = "1"
 iroh-tickets = "1"
-# iroh-blobs and iroh-gossip stay on the versions the newest iroh-docs
-# is built against (#21640, evidence checked 2026-12-09): iroh-docs
-# 0.101.0 is the latest release and its published requirements are
-# iroh-blobs ^0.103 and iroh-gossip ^0.101.0. Docs::spawn takes their
-# Store and Gossip types, so the newer iroh-blobs 0.105 and iroh-gossip
-# 0.103 cannot be mixed in until iroh-docs moves to them. Everything
-# else in the family (iroh, iroh-base, tickets, address lookups) tracks
-# the newest release.
+# iroh-docs 0.101.0 is still the newest release (crates.io metadata
+# checked 2026-12-10) and declares iroh-blobs ^0.103 and iroh-gossip
+# ^0.101.0. Docs::spawn takes those Store and Gossip types, so newer
+# blobs/gossip releases cannot be mixed into these call sites until
+# iroh-docs moves. Keep both at their newest compatible versions.
 iroh-blobs = "0.103"
 iroh-docs = "0.101"
 iroh-gossip = { version = "0.101", features = ["net"] }
@@ -218,6 +212,7 @@ redb = "=5.0.1"
 rustyline = "19"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 tempfile = "3"
 tigerbeetle = { version = "=0.18.0", optional = true }
 tokio = { version = "1", features = ["full"] }

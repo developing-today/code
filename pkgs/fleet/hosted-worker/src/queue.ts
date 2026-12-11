@@ -1078,6 +1078,30 @@ async function finishClaim(store: QueueStore, env: QueueEnv, row: TaskRow, opts:
   return (await store.getTask(current.id)) ?? current;
 }
 
+/** #20770: claim-path rows without an allTasks() load. Pages the
+ *  bounded listTasksPage reader (queue+status in SQL, 100 rows per
+ *  D1 response) so no single D1 result can exceed the 50 MB cap,
+ *  however large the terminal history grows. Offset paging is safe
+ *  here: the pick re-scans after a race and the conditional update
+ *  decides the claim. */
+async function claimScanTasks(store: QueueStore, queue: string | null, statuses: string[]): Promise<TaskRow[]> {
+  const out: TaskRow[] = [];
+  for (const status of statuses) {
+    for (let offset = 0; ; offset += 100) {
+      const page = await store.listTasksPage({
+        ...(queue !== null ? { queue } : {}),
+        status,
+        order: "list",
+        limit: 100,
+        offset,
+      });
+      out.push(...page.rows);
+      if (page.rows.length < 100) break;
+    }
+  }
+  return out;
+}
+
 const MAX_CLAIM_RACE_LOSSES = 32;
 const MAX_CLAIM_QUARANTINES_PER_CALL = 512;
 
@@ -1098,7 +1122,11 @@ async function claimPickOnce(
       return null;
     }
     const candidates: TaskRow[] = [];
-    for (const t of await store.allTasks()) {
+    for (const t of await claimScanTasks(
+      store,
+      scope.queue,
+      pickMode === "handoff" ? ["handed_off"] : ["queued", "parked", "handed_off"],
+    )) {
       if (
         !t.manual_only &&
         payloadNonEmpty(t) &&
@@ -1434,7 +1462,7 @@ async function claimTransfer(
 async function budgetSkipSummary(store: QueueStore, scope: ClaimScope, now: string): Promise<Resp> {
   const remaining = scope.claimer.remaining ?? -1;
   const rows: TaskRow[] = [];
-  for (const t of await store.allTasks()) {
+  for (const t of await claimScanTasks(store, scope.queue, ["queued", "parked"])) {
     if (!payloadNonEmpty(t)) continue;
     // The native budget query applies queue/filter/requirements
     // scope but not the platform-limit clause.
@@ -1457,7 +1485,7 @@ async function budgetSkipSummary(store: QueueStore, scope: ClaimScope, now: stri
 
 async function noClaimCounts(store: QueueStore, scope: ClaimScope, now: string): Promise<Resp> {
   const rows: TaskRow[] = [];
-  for (const t of await store.allTasks()) {
+  for (const t of await claimScanTasks(store, scope.queue, ["queued", "parked"])) {
     if (payloadNonEmpty(t) && (await scopeMatch(store, t, scope, true))) rows.push(t);
   }
   return {

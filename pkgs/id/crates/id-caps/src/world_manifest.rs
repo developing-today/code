@@ -530,6 +530,18 @@ pub fn plan(desired: &WorldManifest, current: &WorldState) -> Vec<ApplyStep> {
 /// module hash that is not 1 to `MAX_NAME_BYTES` hex digits (a manifest
 /// should be validated first; this is a defensive re-check, #4769).
 pub fn apply(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
+    // Atomic (#21712): fold into a clone and only publish it when every
+    // step succeeds, so a failing later step (e.g. the state-dependent
+    // schedule cap) leaves the caller state untouched.
+    let mut next = state.clone();
+    let outcome = apply_to(steps, &mut next);
+    if outcome.is_ok() {
+        *state = next;
+    }
+    outcome
+}
+
+fn apply_to(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
     let mut changed = 0;
     for step in steps {
         match step {
@@ -1209,7 +1221,12 @@ native_memory_bytes = 16777216",
         let mut state = WorldState::default();
         let err = apply(&steps, &mut state).unwrap_err();
         assert!(format!("{err}").contains("too many schedules"), "{err}");
-        assert_eq!(state.schedules.len(), MAX_PENDING_SCHEDULES);
+        // Atomic (#21712): the failed apply left nothing behind.
+        assert_eq!(state, WorldState::default());
+        assert_eq!(
+            apply(&steps[..MAX_PENDING_SCHEDULES], &mut state).unwrap(),
+            MAX_PENDING_SCHEDULES
+        );
         // Replacing an existing schedule at the cap is not growth and
         // still folds.
         let replace = [ApplyStep::ScheduleAt {
@@ -1218,6 +1235,26 @@ native_memory_bytes = 16777216",
         }];
         assert_eq!(apply(&replace, &mut state).unwrap(), 1);
         assert_eq!(state.schedules.len(), MAX_PENDING_SCHEDULES);
+    }
+
+    #[test]
+    fn apply_is_atomic_when_a_later_step_fails() {
+        // #21712: earlier steps must not stay folded when a later step errs.
+        let mut state = WorldState::default();
+        let before = state.clone();
+        let steps = [
+            ApplyStep::InstallModule {
+                hash: Some("abc123".to_owned()),
+                source: None,
+                seed: 7,
+            },
+            ApplyStep::ScheduleAt {
+                id: "s0".to_owned(),
+                at_ms: 0,
+            },
+        ];
+        assert!(apply(&steps, &mut state).is_err());
+        assert_eq!(state, before);
     }
 
     #[test]

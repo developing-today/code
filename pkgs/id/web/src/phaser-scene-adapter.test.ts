@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import {
+  bindPhaserSceneToWorld,
+  type IdWorldSessionBinding,
+  type PhaserPointerLike,
+  type PhaserSceneEventSource,
+  type PhaserSceneLike,
+} from "./phaser-scene-adapter";
+
+type Listener = (...args: unknown[]) => void;
+
+class FakeEventSource implements PhaserSceneEventSource {
+  private readonly listeners = new Map<string, Set<Listener>>();
+
+  on(event: string, listener: Listener): this {
+    const listeners = this.listeners.get(event) ?? new Set<Listener>();
+    listeners.add(listener);
+    this.listeners.set(event, listeners);
+    return this;
+  }
+
+  off(event: string, listener: Listener): this {
+    this.listeners.get(event)?.delete(listener);
+    return this;
+  }
+
+  emit(event: string, ...args: unknown[]): void {
+    for (const listener of [...(this.listeners.get(event) ?? [])]) listener(...args);
+  }
+
+  listenerCount(event: string): number {
+    return this.listeners.get(event)?.size ?? 0;
+  }
+}
+
+class FakeWorldHost implements IdWorldSessionBinding<string, { type: string; x: number; y: number }> {
+  readonly registrations: string[] = [];
+  readonly intents: Array<{ type: string; x: number; y: number }> = [];
+  private readonly subscribers = new Set<(frame: string) => void>();
+
+  subscribe(listener: (frame: string) => void): () => void {
+    this.registrations.push("subscribe");
+    this.subscribers.add(listener);
+    return () => {
+      this.registrations.push("unsubscribe");
+      this.subscribers.delete(listener);
+    };
+  }
+
+  sendIntent(intent: { type: string; x: number; y: number }): void {
+    this.intents.push(intent);
+  }
+
+  get activeRegistrations(): number {
+    return this.subscribers.size;
+  }
+
+  emit(frame: string): void {
+    for (const listener of [...this.subscribers]) listener(frame);
+  }
+}
+
+function fakeScene(): PhaserSceneLike & { events: FakeEventSource; input: FakeEventSource } {
+  return { events: new FakeEventSource(), input: new FakeEventSource() };
+}
+
+describe("Phaser ID world scene adapter", () => {
+  it("releases handlers on shutdown and leaves one handler and intent after restart", () => {
+    const scene = fakeScene();
+    const host = new FakeWorldHost();
+    const adapter = bindPhaserSceneToWorld({
+      scene,
+      session: host,
+      pointerToIntent: (pointer: PhaserPointerLike) => ({
+        type: "pointer_down",
+        x: pointer.x,
+        y: pointer.y,
+      }),
+    });
+
+    expect(scene.input.listenerCount("pointerdown")).toBe(1);
+    expect(host.activeRegistrations).toBe(1);
+
+    scene.events.emit("shutdown");
+    expect(scene.input.listenerCount("pointerdown")).toBe(0);
+    expect(host.activeRegistrations).toBe(0);
+
+    scene.events.emit("start");
+    expect(scene.input.listenerCount("pointerdown")).toBe(1);
+    expect(host.activeRegistrations).toBe(1);
+    scene.input.emit("pointerdown", { x: 14, y: 27, button: 0 });
+
+    expect(host.intents).toEqual([{ type: "pointer_down", x: 14, y: 27 }]);
+    expect(host.registrations).toEqual(["subscribe", "unsubscribe", "subscribe"]);
+
+    scene.events.emit("destroy");
+    expect(scene.input.listenerCount("pointerdown")).toBe(0);
+    expect(host.activeRegistrations).toBe(0);
+    adapter.destroy();
+    expect(scene.events.listenerCount("start")).toBe(0);
+    expect(scene.events.listenerCount("shutdown")).toBe(0);
+    expect(scene.events.listenerCount("destroy")).toBe(0);
+    scene.events.emit("start");
+    expect(scene.input.listenerCount("pointerdown")).toBe(0);
+    expect(host.activeRegistrations).toBe(0);
+  });
+
+  it("forwards frames only while the scene is active", () => {
+    const scene = fakeScene();
+    const host = new FakeWorldHost();
+    const frames: string[] = [];
+    bindPhaserSceneToWorld({
+      scene,
+      session: host,
+      pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
+      onFrame: (frame) => frames.push(frame),
+    });
+
+    host.emit("first");
+    scene.events.emit("shutdown");
+    host.emit("stale");
+
+    expect(frames).toEqual(["first"]);
+    expect(host.activeRegistrations).toBe(0);
+  });
+});
