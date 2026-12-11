@@ -50,6 +50,10 @@ describe("browser tilt activation", () => {
       listener({ rotationRate: { alpha: 180, beta: 90, gamma: 0 } });
     }
     expect(samples).toEqual([{ xRadS: 0, yRadS: Math.PI / 2, zRadS: Math.PI, elapsedSinceActivationUs: 25_000 }]);
+    for (const listener of listeners) {
+      listener({ rotationRate: { alpha: 180, beta: 90, gamma: null } });
+    }
+    expect(samples).toHaveLength(1);
     provider.stop();
     expect(listeners.size).toBe(0);
   });
