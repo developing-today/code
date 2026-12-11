@@ -39,6 +39,8 @@ echo "=== roc-cap-demo: capability-dependent library + app, both negative tests 
 bash examples/roc-cap-demo/roc-cap-demo-test.sh
 echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) ==="
 roc test packages/id-currency-quote/tests/package.roc
+echo "=== id-journal: immutable typed append descriptor model (#21986) ==="
+roc test packages/id-journal/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
 if command -v cargo >/dev/null 2>&1; then
   bash examples/roc-import-policy/roc-import-policy-test.sh
