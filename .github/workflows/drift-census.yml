@@ -8,14 +8,17 @@ name: drift census
 # silent (no comment). The census never fixes: no restarts, swaps,
 # deploys, or writes to a running system.
 #
-# Venue scoping: the GitHub-hosted runner can only observe repo-recorded
-# state. The laptop plane needs `nixos-version` on the laptop and the
+# Venue scoping: the GitHub-hosted runner reads the active Cloudflare
+# deployment and version metadata with the read-only API token. The laptop
+# plane needs `nixos-version` on the laptop and the
 # sandbox plane needs the seat binaries; from this venue both would read
 # "unreadable" and report venue noise as drift. So this schedule censuses
-# the cloudflare plane, whose snapshot is built read-only from
-# `pm-stack/platform/workers.json` deploy records (workers without a
-# record are skipped — never guessed). The census `--plane` flag exists
-# for exactly this scoping; on-host schedules may add their planes later.
+# the cloudflare plane, using the registry only to discover in-service
+# Workers. Each running revision comes from the active deployment's release
+# metadata; an unavailable or malformed response is reported as unreadable
+# rather than replaced with `lastDeployedCommit`. The census
+# `--plane` flag exists for exactly this scoping; on-host schedules may add
+# their planes later.
 #
 # Cadence 08:17 UTC sits after the daily flake sync (05:00 UTC) and
 # flake-inputs-update (07:23 UTC) so the pins being compared have landed.
@@ -40,22 +43,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Running Worker commits may predate HEAD; their age needs history.
+          fetch-depth: 0
 
-      - name: Build the cloudflare snapshot from deploy records
+      - name: Build the cloudflare snapshot from live Worker versions
+        env:
+          MAIN_REV: ${{ github.sha }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -eu
-          python3 -I -c "
-          import json
-          doc = json.load(open('pm-stack/platform/workers.json'))
-          workers = {
-              w['name']: w['lastDeployedCommit']
-              for w in doc['workers']
-              if w.get('lastDeployedCommit')
-          }
-          fixture = {'cloudflare': {'main_rev': '${{ github.sha }}', 'workers': workers}}
-          json.dump(fixture, open('census-fixture.json', 'w'), indent=2, sort_keys=True)
-          print(f'snapshot: {len(workers)} workers with deploy records')
-          "
+          python3 -I scripts/fleet/drift-census-snapshot.py \
+            --workers-json pm-stack/platform/workers.json \
+            --main-rev "$MAIN_REV" \
+            --output census-fixture.json
 
       - name: Run the read-only census
         run: |

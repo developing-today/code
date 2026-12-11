@@ -134,6 +134,7 @@ mod session_host;
 pub mod shell_contract;
 pub mod shell_listing;
 pub mod world;
+pub mod world_caller_context;
 pub mod world_cache;
 pub mod world_compile;
 #[cfg(feature = "sandbox-exec")]

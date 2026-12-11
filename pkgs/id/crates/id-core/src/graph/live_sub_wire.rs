@@ -139,7 +139,7 @@ pub enum HostFrame {
         /// The subscription.
         sub_id: SubId,
         /// The batch.
-        batch: DeltaBatch,
+        batch: std::sync::Arc<DeltaBatch>,
         /// Credits left after this batch.
         credits_remaining: u64,
     },
@@ -698,7 +698,7 @@ impl ClientMirror {
         }
         tracker.accept(batch)?;
         let mut next = self.rows.clone();
-        for op in &batch.ops {
+        for op in batch.ops.iter() {
             apply_op(&mut next, op)?;
         }
         self.rows = next;
@@ -1187,7 +1187,7 @@ mod tests {
         assert_eq!(
             mirror.apply(&HostFrame::Delta {
                 sub_id,
-                batch: lying,
+                batch: std::sync::Arc::new(lying),
                 credits_remaining: 0
             }),
             Err(MirrorError::Diverged)
