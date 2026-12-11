@@ -30,7 +30,7 @@ timer="$(cd "$repo_root" && NIXPKGS_ALLOW_UNFREE=1 nix eval --json --impure \
 jq -e '
   .serviceDescription == "Daily laptop drift census (#14134 U1)"
   and .serviceType == "oneshot"
-  and (.serviceExecStart | contains("laptop-drift-census"))
+  and (.serviceExecStart | tostring | contains("laptop-drift-census"))
   and .timerDescription == "Run the laptop drift census daily after rebuild gates"
   and .wantedBy == ["timers.target"]
   and .timerConfig.OnCalendar == "*-*-* 07:30:00"
