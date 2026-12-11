@@ -719,7 +719,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       if (!fieldVisible(form, field.id, values) || !Object.hasOwn(record.values, field.id)) continue;
       const value = record.values[field.id];
       if (value === null && !field.required) values[field.id] = null;
-      else if (validFieldValue(field, value)) values[field.id] = value;
+      else if (validFieldValue(field, value)) values[field.id] = value as string | number | boolean;
     }
     return { kind: "match", values };
   }
