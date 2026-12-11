@@ -220,8 +220,8 @@ function collectorHarness(sql: SqlDb) {
   const requests: { boardId: string; etag: string | null }[] = [];
   let now = NOW;
   const pages = new Map<string, ProjectPoolItem[]>([
-    ["a", [{ ...item(1), parentRef: `${REPO}#2`, epicRef: null, spawnRollup: null }]],
-    ["b", [{ ...item(2), parentRef: null, epicRef: null, kind: "Epic", spawnRollup: null }]],
+    ["a", [{ ...item(1), parentRef: `${REPO}#2`, epicRef: undefined, spawnRollup: undefined }]],
+    ["b", [{ ...item(2), parentRef: undefined, epicRef: undefined, kind: "Epic", spawnRollup: undefined }]],
   ]);
   const deps: CollectorDeps = {
     store,
