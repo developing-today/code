@@ -81,7 +81,12 @@ fn low_disclosure_hides_unauthorized_graph_existence_and_cost() {
         disclosure: DisclosureProfile::DiscloseUnauthorized,
     };
     assert_eq!(
-        run(&named_secret_query, &snap_with_secret, &disclose, &Profile::INITIAL),
+        run(
+            &named_secret_query,
+            &snap_with_secret,
+            &disclose,
+            &Profile::INITIAL
+        ),
         Err(QueryError::UnauthorizedGraph)
     );
 
@@ -90,9 +95,20 @@ fn low_disclosure_hides_unauthorized_graph_existence_and_cost() {
         allowed: public_g,
         disclosure: DisclosureProfile::LowDisclosure,
     };
-    let p_with = run(&named_secret_query, &snap_with_secret, &low, &Profile::INITIAL).unwrap();
-    let p_without =
-        run(&named_secret_query, &snap_without_secret, &low, &Profile::INITIAL).unwrap();
+    let p_with = run(
+        &named_secret_query,
+        &snap_with_secret,
+        &low,
+        &Profile::INITIAL,
+    )
+    .unwrap();
+    let p_without = run(
+        &named_secret_query,
+        &snap_without_secret,
+        &low,
+        &Profile::INITIAL,
+    )
+    .unwrap();
     assert!(p_with.rows.is_empty());
     assert!(p_with.complete);
     assert_eq!(p_with.cost.scanned, 0);

@@ -1,0 +1,1509 @@
+{
+  "schema": "id-phase2-filing-join/v1",
+  "observed_utc": "2026-12-11T00:09:02.646121+00:00",
+  "basis_commit": "5ce210fd622b6f04fde6cc5181f67118a1690e5b",
+  "query": "repo:developing-today/code is:issue created:2026-12-09T06:00:00Z..2026-12-11T05:59:59Z",
+  "calendar_zone": "America/Chicago",
+  "read_through": "Current API result at observed_utc; December 10 Central is still in progress.",
+  "total_issues_scanned": 114,
+  "filing_count": 47,
+  "states": {
+    "open": 42,
+    "closed": 5
+  },
+  "distinct_mapped_ideas": 69,
+  "inventory_source": "https://github.com/developing-today/code/blob/5ce210fd622b6f04fde6cc5181f67118a1690e5b/pkgs/id/book/research/idea-inventory.toml",
+  "candidate_manifest_source": "https://github.com/developing-today/code/blob/5ce210fd622b6f04fde6cc5181f67118a1690e5b/doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/candidate-issues.toml",
+  "attribution": "Include dated Phase 2 pass footer and parse its Inventory/also covers declaration; cross-check bracketed primary and candidate placeholder/additional_idea_ids. Related ideas, dependencies, range prose, title matches and PM metadata do not confer ownership. GitHub issue state and historical idea status are independent. Missing issue links at basis revision are recorded separately from attribution conflicts.",
+  "filings": [
+    {
+      "issue": 21451,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(graph,web): optional feature-gated id-graphql read/subscription server adapter with capability filtering, AST DoS caps, and pure-Roc client",
+      "created_at": "2026-12-09T17:13:35Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21451",
+      "primary_idea": "IDEA-0467",
+      "ideas": [
+        "IDEA-0467",
+        "IDEA-0593"
+      ],
+      "manifest_ideas": [
+        "IDEA-0467",
+        "IDEA-0593"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0467",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0593",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21453,
+      "state": "open",
+      "state_reason": null,
+      "title": "id-worlds: specify and implement ID-PCAP-v1 Phase Capture and Offline Replay Verifier for L6 Gatherer Pipelines",
+      "created_at": "2026-12-09T17:14:19Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21453",
+      "primary_idea": "IDEA-0475",
+      "ideas": [
+        "IDEA-0475"
+      ],
+      "manifest_ideas": [
+        "IDEA-0475"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0475",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21455,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id-apps): Starter Conformance Library Slice 3 — Hidden-Information Card & Deduction Games (Poker, Hearts, Spades, Bridge, Hanabi, Codenames, Solitaire, Battleship, Liar's Dice)",
+      "created_at": "2026-12-09T17:14:48Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21455",
+      "primary_idea": "IDEA-0485",
+      "ideas": [
+        "IDEA-0485"
+      ],
+      "manifest_ideas": [
+        "IDEA-0485"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0485",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21458,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id-apps): new graph-manipulating app kinds (Live Dashboard, External Creator, Namespace Curator, External Bridge, L6 Tournament Gatherer)",
+      "created_at": "2026-12-09T17:16:16Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21458",
+      "primary_idea": "IDEA-0486",
+      "ideas": [
+        "IDEA-0486",
+        "IDEA-0597",
+        "IDEA-0599",
+        "IDEA-0600"
+      ],
+      "manifest_ideas": [
+        "IDEA-0486",
+        "IDEA-0597",
+        "IDEA-0599",
+        "IDEA-0600"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0486",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0597",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0599",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0600",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": [
+        "IDEA-0487",
+        "IDEA-0598"
+      ]
+    },
+    {
+      "issue": 21460,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(graph): GraphSub v1 live subscriptions with causal watermarks, credit backpressure, and capability-cohort coalesced fan-out",
+      "created_at": "2026-12-09T17:18:37Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21460",
+      "primary_idea": "IDEA-0505",
+      "ideas": [
+        "IDEA-0505",
+        "IDEA-0567"
+      ],
+      "manifest_ideas": [
+        "IDEA-0505",
+        "IDEA-0567"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0505",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0567",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21464,
+      "state": "open",
+      "state_reason": null,
+      "title": "id(caps): honest platform specialization declarations (id.specialization-manifest.v1) and 4-transport pre-connect API",
+      "created_at": "2026-12-09T17:19:10Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21464",
+      "primary_idea": "IDEA-0533",
+      "ideas": [
+        "IDEA-0533",
+        "IDEA-0579"
+      ],
+      "manifest_ideas": [
+        "IDEA-0533",
+        "IDEA-0579"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0533",
+          "historical_status": "partially-landed",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0579",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21467,
+      "state": "open",
+      "state_reason": null,
+      "title": "id(conformance): 6-suite Platform Conformance Test Kit (id-platform-conformance) and id world test-matrix app shortfall runner",
+      "created_at": "2026-12-09T17:19:50Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21467",
+      "primary_idea": "IDEA-0539",
+      "ideas": [
+        "IDEA-0539",
+        "IDEA-0634"
+      ],
+      "manifest_ideas": [
+        "IDEA-0539",
+        "IDEA-0634"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0539",
+          "historical_status": "partially-landed",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0634",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21470,
+      "state": "open",
+      "state_reason": null,
+      "title": "id: design & implement unified Jini-style distributed leasing (id-lease) across capabilities, grants, sessions, and namespaces",
+      "created_at": "2026-12-09T17:20:30Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21470",
+      "primary_idea": "IDEA-0542",
+      "ideas": [
+        "IDEA-0542"
+      ],
+      "manifest_ideas": [
+        "IDEA-0542"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0542",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21473,
+      "state": "closed",
+      "state_reason": "completed",
+      "title": "id: design Plan 9-style per-session private namespace mount tables unifying Track D capability composition and Track B storage abstraction",
+      "created_at": "2026-12-09T17:21:35Z",
+      "closed_at": "2026-12-10T12:54:12Z",
+      "issue_source": "https://github.com/developing-today/code/issues/21473",
+      "primary_idea": "IDEA-0543",
+      "ideas": [
+        "IDEA-0543"
+      ],
+      "manifest_ideas": [
+        "IDEA-0543"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0543",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21477,
+      "state": "open",
+      "state_reason": null,
+      "title": "id: add KeyKOS Discreet Factory pre-flight verifier and transitive Sense-Key read-only capability attenuation",
+      "created_at": "2026-12-09T17:22:02Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21477",
+      "primary_idea": "IDEA-0544",
+      "ideas": [
+        "IDEA-0544"
+      ],
+      "manifest_ideas": [
+        "IDEA-0544"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0544",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21479,
+      "state": "open",
+      "state_reason": null,
+      "title": "id: implement E-style Membrane transitive revocation across embedded sub-worlds and capability bridges",
+      "created_at": "2026-12-09T17:22:40Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21479",
+      "primary_idea": "IDEA-0545",
+      "ideas": [
+        "IDEA-0545"
+      ],
+      "manifest_ideas": [
+        "IDEA-0545"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0545",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21481,
+      "state": "open",
+      "state_reason": null,
+      "title": "id: define VRChat-style static Performance Rank ceilings and petname-trust-tiered client safety shields",
+      "created_at": "2026-12-09T17:23:13Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21481",
+      "primary_idea": "IDEA-0546",
+      "ideas": [
+        "IDEA-0546"
+      ],
+      "manifest_ideas": [
+        "IDEA-0546"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0546",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21484,
+      "state": "closed",
+      "state_reason": "completed",
+      "title": "id: specify OpenDoc/Bento compound-part lifecycle, focus/shortcut negotiation, and crash-contained closure export for id-layout",
+      "created_at": "2026-12-09T17:23:41Z",
+      "closed_at": "2026-12-10T08:38:35Z",
+      "issue_source": "https://github.com/developing-today/code/issues/21484",
+      "primary_idea": "IDEA-0547",
+      "ideas": [
+        "IDEA-0547"
+      ],
+      "manifest_ideas": [
+        "IDEA-0547"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0547",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21488,
+      "state": "open",
+      "state_reason": null,
+      "title": "id: design declarative PennMUSH-style boolean admission locks (@lock) and granular @power scopes",
+      "created_at": "2026-12-09T17:24:07Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21488",
+      "primary_idea": "IDEA-0548",
+      "ideas": [
+        "IDEA-0548"
+      ],
+      "manifest_ideas": [
+        "IDEA-0548"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0548",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": [
+        "IDEA-0549"
+      ]
+    },
+    {
+      "issue": 21492,
+      "state": "open",
+      "state_reason": null,
+      "title": "id: add PARC Smalltalk/Masterscope live read-only inspector and Inform/Glk gestalt semantic I/O + Quetzal snapshot profile",
+      "created_at": "2026-12-09T17:24:43Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21492",
+      "primary_idea": "IDEA-0551",
+      "ideas": [
+        "IDEA-0551",
+        "IDEA-0481",
+        "IDEA-0550",
+        "IDEA-0552",
+        "IDEA-0553"
+      ],
+      "manifest_ideas": [
+        "IDEA-0551",
+        "IDEA-0481",
+        "IDEA-0550",
+        "IDEA-0552",
+        "IDEA-0553"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0551",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0481",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0550",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0552",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0553",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21495,
+      "state": "open",
+      "state_reason": null,
+      "title": "id: implement #6015 land/parcel capability domains and LambdaMOO/Habitat world-constitution governance template",
+      "created_at": "2026-12-09T17:25:33Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21495",
+      "primary_idea": "IDEA-0554",
+      "ideas": [
+        "IDEA-0554"
+      ],
+      "manifest_ideas": [
+        "IDEA-0554"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0554",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21498,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id-caps): operator-chosen [storage.needs], isolated fs.scoped (cap-std/openat2), fs.host.explicit, and compound FS+HTTP disclosure",
+      "created_at": "2026-12-09T17:26:36Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21498",
+      "primary_idea": "IDEA-0555",
+      "ideas": [
+        "IDEA-0555",
+        "IDEA-0556",
+        "IDEA-0581",
+        "IDEA-0582"
+      ],
+      "manifest_ideas": [
+        "IDEA-0555",
+        "IDEA-0556",
+        "IDEA-0581",
+        "IDEA-0582"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0555",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0556",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0581",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0582",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21500,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id-graph-blas): prototype optional capability-masked GraphAcceleratorPort over Apache-2.0 SuiteSparse:GraphBLAS + LAGraph",
+      "created_at": "2026-12-09T17:27:26Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21500",
+      "primary_idea": "IDEA-0557",
+      "ideas": [
+        "IDEA-0557"
+      ],
+      "manifest_ideas": [
+        "IDEA-0557"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0557",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21503,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id-worlds): add flat-file high-frequency capture to graph-journal batch-ingest bridge",
+      "created_at": "2026-12-09T17:28:03Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21503",
+      "primary_idea": "IDEA-0559",
+      "ideas": [
+        "IDEA-0559"
+      ],
+      "manifest_ideas": [
+        "IDEA-0559"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0559",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21506,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id-store): define generic graph BlobObject (id.blob/v1) with typed lineage links and unified Bao/GC wiring",
+      "created_at": "2026-12-09T17:28:49Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21506",
+      "primary_idea": "IDEA-0560",
+      "ideas": [
+        "IDEA-0560"
+      ],
+      "manifest_ideas": [
+        "IDEA-0560"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0560",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21508,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id-store): generalized petnames, multi-upstream namespace resolver chains, Jini-leased bindings, UTS #39 confusables, and anti-hijack diffing",
+      "created_at": "2026-12-09T17:29:42Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21508",
+      "primary_idea": "IDEA-0561",
+      "ideas": [
+        "IDEA-0561",
+        "IDEA-0562"
+      ],
+      "manifest_ideas": [
+        "IDEA-0561",
+        "IDEA-0562"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0561",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0562",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21512,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id-store): implement tiered Parquet + Iceberg cold-history compactor and S3/R2 SQLite Litestream/HTTP-VFS adapters",
+      "created_at": "2026-12-09T17:30:38Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21512",
+      "primary_idea": "IDEA-0563",
+      "ideas": [
+        "IDEA-0563",
+        "IDEA-0564"
+      ],
+      "manifest_ideas": [
+        "IDEA-0563",
+        "IDEA-0564"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0563",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0564",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21516,
+      "state": "closed",
+      "state_reason": "completed",
+      "title": "docs(id): refresh stale research-media.md:11 ceiling finding and clarify MediaStream oversize abort semantics",
+      "created_at": "2026-12-09T17:31:21Z",
+      "closed_at": "2026-12-09T21:21:59Z",
+      "issue_source": "https://github.com/developing-today/code/issues/21516",
+      "primary_idea": "IDEA-0565",
+      "ideas": [
+        "IDEA-0565"
+      ],
+      "manifest_ideas": [
+        "IDEA-0565"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0565",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": [
+        "IDEA-0068"
+      ]
+    },
+    {
+      "issue": 21519,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(graph): wire GraphQueryIR onto GraphIndex with authority-bound KeysetCursorV2 and retraction table",
+      "created_at": "2026-12-09T17:31:53Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21519",
+      "primary_idea": "IDEA-0568",
+      "ideas": [
+        "IDEA-0568",
+        "IDEA-0566"
+      ],
+      "manifest_ideas": [
+        "IDEA-0568",
+        "IDEA-0566"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0568",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0566",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21521,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(graph): external typed object/entity/link creation pipeline with open versioned schema registry and AppendAdmission",
+      "created_at": "2026-12-09T17:32:41Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21521",
+      "primary_idea": "IDEA-0569",
+      "ideas": [
+        "IDEA-0569"
+      ],
+      "manifest_ideas": [
+        "IDEA-0569"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0569",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21524,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(graph): add bounded stratified Datalog rule surface over GraphQueryIR",
+      "created_at": "2026-12-09T17:33:44Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21524",
+      "primary_idea": "IDEA-0570",
+      "ideas": [
+        "IDEA-0570"
+      ],
+      "manifest_ideas": [
+        "IDEA-0570"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0570",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21527,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(caps): unify IdCapChain v2 and id-willow/v1 profile (Meadowcap 3D areas + delegation.rs + 4-layer distributed revocation)",
+      "created_at": "2026-12-09T17:35:12Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21527",
+      "primary_idea": "IDEA-0572",
+      "ideas": [
+        "IDEA-0572",
+        "IDEA-0574"
+      ],
+      "manifest_ideas": [
+        "IDEA-0572",
+        "IDEA-0574"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0572",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0574",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21531,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(sync): implement WGPS Confidential Sync (PIO + 3D-RBSR) on /id-sync/1 and CapTP promise-pipelining stream (/id-captp/1)",
+      "created_at": "2026-12-09T17:36:18Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21531",
+      "primary_idea": "IDEA-0573",
+      "ideas": [
+        "IDEA-0573"
+      ],
+      "manifest_ideas": [
+        "IDEA-0573"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0573",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21533,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(web,sync): sender-constrained REST/WS capability gateway (RFC 9421/DPoP), ActivityPub bridge, and plain-web fragment-to-DPoP gateway",
+      "created_at": "2026-12-09T17:37:01Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21533",
+      "primary_idea": "IDEA-0575",
+      "ideas": [
+        "IDEA-0575",
+        "IDEA-0576"
+      ],
+      "manifest_ideas": [
+        "IDEA-0575",
+        "IDEA-0576"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0575",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0576",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21535,
+      "state": "open",
+      "state_reason": null,
+      "title": "id(render): reconcile #5849 vocabulary.rs with runtime semantic/1 kinds and complete 10 fallthrough lowerers",
+      "created_at": "2026-12-09T17:38:11Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21535",
+      "primary_idea": "IDEA-0577",
+      "ideas": [
+        "IDEA-0577"
+      ],
+      "manifest_ideas": [
+        "IDEA-0577"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0577",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21537,
+      "state": "open",
+      "state_reason": null,
+      "title": "id(render): design and implement semantic/2 cross-platform component kinds (12 portable components + 7-platform degradation)",
+      "created_at": "2026-12-09T17:39:08Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21537",
+      "primary_idea": "IDEA-0578",
+      "ideas": [
+        "IDEA-0578"
+      ],
+      "manifest_ideas": [
+        "IDEA-0578"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0578",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21539,
+      "state": "open",
+      "state_reason": null,
+      "title": "id(caps): implement Capability-Requirement Expression Language (id-cap-expr/1) and RocCap runtime probe ABI",
+      "created_at": "2026-12-09T17:40:59Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21539",
+      "primary_idea": "IDEA-0580",
+      "ideas": [
+        "IDEA-0580"
+      ],
+      "manifest_ideas": [
+        "IDEA-0580"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0580",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21541,
+      "state": "open",
+      "state_reason": null,
+      "title": "id(tui): Kitty graphics fast-path extensions (POSIX SHM t=s, dirty-rect a=f/a=c, sync output ?2026, keyboard CSI > 3 u) and id-companion/1 two-process protocol",
+      "created_at": "2026-12-09T17:43:06Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21541",
+      "primary_idea": "IDEA-0584",
+      "ideas": [
+        "IDEA-0584",
+        "IDEA-0585"
+      ],
+      "manifest_ideas": [
+        "IDEA-0584",
+        "IDEA-0585"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0584",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0585",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21542,
+      "state": "open",
+      "state_reason": null,
+      "title": "id(worlds): two-plane ECS execution, hybrid spatial+graph interest management, zone/instance handoff, and multi-bot scale harness",
+      "created_at": "2026-12-09T17:45:26Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21542",
+      "primary_idea": "IDEA-0586",
+      "ideas": [
+        "IDEA-0586",
+        "IDEA-0549",
+        "IDEA-0587"
+      ],
+      "manifest_ideas": [
+        "IDEA-0586",
+        "IDEA-0549",
+        "IDEA-0587"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0586",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0549",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        },
+        {
+          "id": "IDEA-0587",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21543,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(web): support credentialed remote access on /v1/runs and /v1/sessions/*",
+      "created_at": "2026-12-09T17:46:49Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21543",
+      "primary_idea": "IDEA-0588",
+      "ideas": [
+        "IDEA-0588"
+      ],
+      "manifest_ideas": [
+        "IDEA-0588"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0588",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21544,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(web): standardize /api/* and /v1/* REST contracts beyond world routes (RFC 9457 errors, cursor pagination, Idempotency-Key)",
+      "created_at": "2026-12-09T17:47:53Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21544",
+      "primary_idea": "IDEA-0589",
+      "ideas": [
+        "IDEA-0589"
+      ],
+      "manifest_ideas": [
+        "IDEA-0589"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0589",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": [
+        "IDEA-0461"
+      ]
+    },
+    {
+      "issue": 21545,
+      "state": "closed",
+      "state_reason": "completed",
+      "title": "feat(caps,worlds): add async http.request v2 world capability (methods, allowlisted headers, bodies, response headers)",
+      "created_at": "2026-12-09T17:49:13Z",
+      "closed_at": "2026-12-10T17:00:09Z",
+      "issue_source": "https://github.com/developing-today/code/issues/21545",
+      "primary_idea": "IDEA-0590",
+      "ideas": [
+        "IDEA-0590"
+      ],
+      "manifest_ideas": [
+        "IDEA-0590"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0590",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21546,
+      "state": "open",
+      "state_reason": null,
+      "title": "fix(web): harden all WebSocket routes (frame caps, /ws/stream auth & lag) and add binary #5808 postcard + Sec-WebSocket-Protocol routing",
+      "created_at": "2026-12-09T17:50:23Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21546",
+      "primary_idea": "IDEA-0591",
+      "ideas": [
+        "IDEA-0591"
+      ],
+      "manifest_ideas": [
+        "IDEA-0591"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0591",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": [
+        "IDEA-0462"
+      ]
+    },
+    {
+      "issue": 21547,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(caps,worlds): implement outbound ws.connect world capability and net.connect executor",
+      "created_at": "2026-12-09T17:51:26Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21547",
+      "primary_idea": "IDEA-0592",
+      "ideas": [
+        "IDEA-0592"
+      ],
+      "manifest_ideas": [
+        "IDEA-0592"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0592",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21548,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(sync,worlds): canonical wire-invariant envelope (ID-ENV/1) over #5808 postcard schema with signed asymmetric reply_route",
+      "created_at": "2026-12-09T17:52:13Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21548",
+      "primary_idea": "IDEA-0594",
+      "ideas": [
+        "IDEA-0594"
+      ],
+      "manifest_ideas": [
+        "IDEA-0594"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0594",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": [
+        "IDEA-0464",
+        "IDEA-0465"
+      ]
+    },
+    {
+      "issue": 21549,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(cli,caps): additive [platforms.transport] suitability declarations in app.toml and pre-flight upgrade advisories",
+      "created_at": "2026-12-09T17:53:07Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21549",
+      "primary_idea": "IDEA-0596",
+      "ideas": [
+        "IDEA-0596"
+      ],
+      "manifest_ideas": [
+        "IDEA-0596"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0596",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": [
+        "IDEA-0464",
+        "IDEA-0465"
+      ]
+    },
+    {
+      "issue": 21550,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id): define id.label/1 moderation labeler protocol and composable Level 4 Roc moderation apps (queues, mute lists, appeals)",
+      "created_at": "2026-12-09T17:54:21Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21550",
+      "primary_idea": "IDEA-0598",
+      "ideas": [
+        "IDEA-0598"
+      ],
+      "manifest_ideas": [
+        "IDEA-0598"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0598",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21551,
+      "state": "closed",
+      "state_reason": "completed",
+      "title": "feat(id-apps): Starter Conformance Library Slice 1 — 5-app Calculator Family (L1/L3/L5 + Braille/SVG plotting)",
+      "created_at": "2026-12-09T17:56:17Z",
+      "closed_at": "2026-12-10T11:46:40Z",
+      "issue_source": "https://github.com/developing-today/code/issues/21551",
+      "primary_idea": "IDEA-0601",
+      "ideas": [
+        "IDEA-0601"
+      ],
+      "manifest_ideas": [
+        "IDEA-0601"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0601",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21552,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id-apps): Starter Conformance Library Slice 2 — Personal iCalendar & Shared CRDT Free/Busy Calendar Family",
+      "created_at": "2026-12-09T17:57:24Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21552",
+      "primary_idea": "IDEA-0602",
+      "ideas": [
+        "IDEA-0602"
+      ],
+      "manifest_ideas": [
+        "IDEA-0602"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0602",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21553,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id-apps): Starter Conformance Library Slice 4 — Board, Dice & Real-Time Multiplayer Arcade Gap Games",
+      "created_at": "2026-12-09T17:58:12Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21553",
+      "primary_idea": "IDEA-0603",
+      "ideas": [
+        "IDEA-0603"
+      ],
+      "manifest_ideas": [
+        "IDEA-0603"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0603",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21554,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id-apps): everyday utility gap suite (checklists, iroh file drop, collaborative whiteboard, standalone polls, timers, pastebin, RSS reader, contact book)",
+      "created_at": "2026-12-09T17:58:46Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21554",
+      "primary_idea": "IDEA-0604",
+      "ideas": [
+        "IDEA-0604"
+      ],
+      "manifest_ideas": [
+        "IDEA-0604"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0604",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    },
+    {
+      "issue": 21555,
+      "state": "open",
+      "state_reason": null,
+      "title": "feat(id): bidirectional Website Equivalents — 3-tier site ingestion + explicit public-anonymous id-platform-html mode",
+      "created_at": "2026-12-09T18:02:29Z",
+      "closed_at": null,
+      "issue_source": "https://github.com/developing-today/code/issues/21555",
+      "primary_idea": "IDEA-0605",
+      "ideas": [
+        "IDEA-0605"
+      ],
+      "manifest_ideas": [
+        "IDEA-0605"
+      ],
+      "flags": [],
+      "pinned_inventory_rows": [
+        {
+          "id": "IDEA-0605",
+          "historical_status": "recorded",
+          "historical_issue_field": null,
+          "filing_not_in_historical_issue_field": true
+        }
+      ],
+      "excluded_incidental_ids": []
+    }
+  ],
+  "flagged_filings": [],
+  "manifest_candidates_without_observed_filing_in_window": [
+    "IDEA-0443",
+    "IDEA-0449",
+    "IDEA-0453",
+    "IDEA-0456",
+    "IDEA-0571",
+    "IDEA-0583",
+    "IDEA-0606",
+    "IDEA-0608",
+    "IDEA-0609",
+    "IDEA-0610",
+    "IDEA-0611",
+    "IDEA-0612",
+    "IDEA-0613",
+    "IDEA-0614",
+    "IDEA-0615",
+    "IDEA-0616",
+    "IDEA-0617",
+    "IDEA-0619",
+    "IDEA-0624",
+    "IDEA-0625",
+    "IDEA-0626",
+    "IDEA-0627",
+    "IDEA-0629",
+    "IDEA-0630",
+    "IDEA-0631",
+    "IDEA-0635",
+    "IDEA-0636",
+    "IDEA-0637",
+    "IDEA-0638",
+    "IDEA-0639",
+    "IDEA-0640",
+    "IDEA-0641",
+    "IDEA-0642",
+    "IDEA-0643",
+    "IDEA-0644",
+    "IDEA-0647",
+    "IDEA-0649",
+    "IDEA-0650"
+  ],
+  "coverage_note": "A candidate absent from this reporting window may have been filed at another time or by another process. Handle the separate pickup filings through the December review inventory update.",
+  "separate_or_incidental_idea_bodies": [
+    {
+      "issue": 21847,
+      "source": "https://github.com/developing-today/code/issues/21847",
+      "state": "open",
+      "reason": "Separate filing source; outside dated aggregation when explicitly assigned, otherwise reference only."
+    },
+    {
+      "issue": 21848,
+      "source": "https://github.com/developing-today/code/issues/21848",
+      "state": "open",
+      "reason": "Separate filing source; outside dated aggregation when explicitly assigned, otherwise reference only."
+    },
+    {
+      "issue": 21849,
+      "source": "https://github.com/developing-today/code/issues/21849",
+      "state": "open",
+      "reason": "Separate filing source; outside dated aggregation when explicitly assigned, otherwise reference only."
+    },
+    {
+      "issue": 21850,
+      "source": "https://github.com/developing-today/code/issues/21850",
+      "state": "open",
+      "reason": "Separate filing source; outside dated aggregation when explicitly assigned, otherwise reference only."
+    },
+    {
+      "issue": 21851,
+      "source": "https://github.com/developing-today/code/issues/21851",
+      "state": "open",
+      "reason": "Separate filing source; outside dated aggregation when explicitly assigned, otherwise reference only."
+    }
+  ]
+}

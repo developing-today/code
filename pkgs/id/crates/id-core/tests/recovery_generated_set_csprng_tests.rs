@@ -6,10 +6,10 @@
     missing_debug_implementations
 )]
 
-use std::collections::BTreeSet;
 use id_core::recovery_codes::{
     GeneratedRecoveryCodes, RECOVERY_CODE_LEN, RECOVERY_SLOT_COUNT, RecoverySeed, RecoverySlot,
 };
+use std::collections::BTreeSet;
 
 #[test]
 fn csprng_generated_set_produces_ten_unique_valid_codes() {

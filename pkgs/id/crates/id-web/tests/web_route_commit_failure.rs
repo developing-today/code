@@ -11,8 +11,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OpState, OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OpState,
+    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
     PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
@@ -153,7 +153,9 @@ fn commit_callback_error_leaves_resumable_entry_and_allows_retry() {
     assert_eq!(outbox_calls.load(Ordering::SeqCst), 0);
 
     let ok = admission
-        .admit_route(op_id.clone(), &env, &ctx("alice", TENANT_A), |_| Ok("saved"))
+        .admit_route(op_id.clone(), &env, &ctx("alice", TENANT_A), |_| {
+            Ok("saved")
+        })
         .unwrap();
     match ok {
         WebRouteAdmissionOutcome::Committed { result, .. } => assert_eq!(result, "saved"),

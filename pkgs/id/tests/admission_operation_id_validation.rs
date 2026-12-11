@@ -95,8 +95,13 @@ impl Reauthorizer for FlexReauth {
 fn operation_id_validation_rejects_empty_and_preserves_valid_ids() {
     assert!(OperationId::new("").is_err());
     assert!(OperationId::new("   ").is_err());
-    assert!(OperationId::new("op
-newline").is_err());
+    assert!(
+        OperationId::new(
+            "op
+newline"
+        )
+        .is_err()
+    );
 
     let id = OperationId::new("op-valid_01.alpha").unwrap();
     assert_eq!(id.as_str(), "op-valid_01.alpha");

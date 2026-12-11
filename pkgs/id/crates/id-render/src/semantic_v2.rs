@@ -1,0 +1,606 @@
+//! `semantic/2` component kinds and their deterministic degradation into
+//! `semantic/1` (#21537, first slice).
+//!
+//! `semantic/2` adds component kinds to the `semantic/1` vocabulary. This
+//! slice carries four of the twelve kinds named in the Track D research
+//! (`doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs`):
+//!
+//! - `meter`: a bounded quantity (`value`, `max`, optional `min`, `label`,
+//!   `unit`).
+//! - `badge` and `toast`: a short status marker or a transient status
+//!   message (`tone` is `info`, `success`, `warning` or `error`).
+//! - `sparkline`: a compact series (`points` as comma-separated numbers,
+//!   optional `title` and `unit`). The raw points always survive, so a
+//!   reader without graphics can inspect every value.
+//! - `tree` with nested `tree-item` children (`label`, optional
+//!   `expanded`).
+//!
+//! Every lowerer that has no native form for a kind gets the output of
+//! [`degrade`], which rewrites each `semantic/2` element into `semantic/1`
+//! elements it already knows. The rewrite is a pure function of the node
+//! and the [`Charset`], so a Gopher client and a plain terminal see the
+//! same values, and collapsing a tree is never applied in text: whether a
+//! branch is open is presentation state, not content.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use crate::lower_semantic::SemanticDocNode;
+
+/// Element kinds added by `semantic/2` in this slice.
+pub const SEMANTIC_V2_KINDS: &[&str] =
+    &["meter", "badge", "toast", "sparkline", "tree", "tree-item"];
+
+/// Accepted values of the `tone` attribute on `badge` and `toast`.
+pub const TONES: &[&str] = &["info", "success", "warning", "error"];
+
+/// Most points a `sparkline` may carry.
+pub const MAX_SPARKLINE_POINTS: usize = 512;
+
+/// Width, in cells, of the text bar drawn for a `meter`.
+pub const METER_BAR_CELLS: usize = 10;
+
+/// Character repertoire a degraded document may use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Charset {
+    /// Unicode block elements (terminal, Gemini).
+    Unicode,
+    /// Printable ASCII only (Gopher).
+    Ascii,
+}
+
+const UNICODE_RAMP: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+const ASCII_RAMP: [char; 8] = ['_', '.', ',', '-', '=', '+', '*', '#'];
+
+/// True if `kind` is one of the `semantic/2` kinds in [`SEMANTIC_V2_KINDS`].
+#[must_use]
+pub fn is_v2_kind(kind: &str) -> bool {
+    SEMANTIC_V2_KINDS.contains(&kind)
+}
+
+/// True if any element in the tree under `node` has a `semantic/2` kind.
+#[must_use]
+pub fn contains_v2(node: &SemanticDocNode) -> bool {
+    match node {
+        SemanticDocNode::Text(_) => false,
+        SemanticDocNode::Element { kind, children, .. } => {
+            is_v2_kind(kind) || children.iter().any(contains_v2)
+        }
+    }
+}
+
+/// Rewrite `node` so it uses only `semantic/1` kinds, borrowing it
+/// unchanged when it holds no `semantic/2` element.
+#[must_use]
+pub fn degrade_cow(node: &SemanticDocNode, charset: Charset) -> Cow<'_, SemanticDocNode> {
+    if contains_v2(node) {
+        Cow::Owned(degrade(node, charset))
+    } else {
+        Cow::Borrowed(node)
+    }
+}
+
+/// Rewrite every `semantic/2` element under `node` into `semantic/1`
+/// elements. Elements of other kinds keep their kind, attributes and text;
+/// only their children are rewritten.
+#[must_use]
+pub fn degrade(node: &SemanticDocNode, charset: Charset) -> SemanticDocNode {
+    match node {
+        SemanticDocNode::Text(s) => SemanticDocNode::Text(s.clone()),
+        SemanticDocNode::Element {
+            kind,
+            attrs,
+            text,
+            children,
+        } => match kind.as_str() {
+            "meter" => text_element("text", meter_line(attrs, charset)),
+            "badge" => text_element("strong", badge_line(attrs, text.as_deref(), children)),
+            "toast" => text_element("alert", badge_line(attrs, text.as_deref(), children)),
+            "sparkline" => degrade_sparkline(attrs, charset),
+            "tree" => element(
+                "list",
+                title_attrs(attrs.get("label").or_else(|| attrs.get("title"))),
+                None,
+                tree_items(children, charset),
+            ),
+            "tree-item" => degrade_tree_item(attrs, text.as_deref(), children, charset),
+            _ => SemanticDocNode::Element {
+                kind: kind.clone(),
+                attrs: attrs.clone(),
+                text: text.clone(),
+                children: children.iter().map(|c| degrade(c, charset)).collect(),
+            },
+        },
+    }
+}
+
+fn element(
+    kind: &str,
+    attrs: BTreeMap<String, String>,
+    text: Option<String>,
+    children: Vec<SemanticDocNode>,
+) -> SemanticDocNode {
+    SemanticDocNode::Element {
+        kind: kind.to_owned(),
+        attrs,
+        text,
+        children,
+    }
+}
+
+fn text_element(kind: &str, text: String) -> SemanticDocNode {
+    element(kind, BTreeMap::new(), Some(text), Vec::new())
+}
+
+fn title_attrs(title: Option<&String>) -> BTreeMap<String, String> {
+    title
+        .filter(|t| !t.trim().is_empty())
+        .map(|t| BTreeMap::from([("title".to_owned(), t.clone())]))
+        .unwrap_or_default()
+}
+
+fn inline_text(text: Option<&str>, children: &[SemanticDocNode]) -> String {
+    let mut out = text.unwrap_or_default().to_owned();
+    for child in children {
+        collect_text(child, &mut out);
+    }
+    out.trim().to_owned()
+}
+
+fn collect_text(node: &SemanticDocNode, out: &mut String) {
+    match node {
+        SemanticDocNode::Text(s) => out.push_str(s),
+        SemanticDocNode::Element { text, children, .. } => {
+            if let Some(t) = text {
+                out.push_str(t);
+            }
+            for child in children {
+                collect_text(child, out);
+            }
+        }
+    }
+}
+
+/// Parse a numeric attribute, accepting only finite values.
+#[must_use]
+pub fn parse_number(raw: Option<&String>) -> Option<f64> {
+    raw.and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+}
+
+/// Parse a `sparkline`'s `points` attribute: comma-separated finite
+/// numbers, at least one and at most [`MAX_SPARKLINE_POINTS`].
+#[must_use]
+pub fn parse_points(raw: &str) -> Option<Vec<f64>> {
+    let points: Option<Vec<f64>> = raw
+        .split(',')
+        .map(|p| p.trim().parse::<f64>().ok().filter(|v| v.is_finite()))
+        .collect();
+    points.filter(|p| !p.is_empty() && p.len() <= MAX_SPARKLINE_POINTS)
+}
+
+/// Format a number without trailing zeros: integers print bare, other
+/// values with at most three decimals.
+#[must_use]
+pub fn format_number(v: f64) -> String {
+    let rounded = (v * 1000.0).round() / 1000.0;
+    let mut s = format!("{rounded:.3}");
+    while s.ends_with('0') {
+        s.pop();
+    }
+    if s.ends_with('.') {
+        s.pop();
+    }
+    if s == "-0" { "0".to_owned() } else { s }
+}
+
+/// The resolved numbers of a `meter`: `(min, value, max)`, with `value`
+/// clamped into range and `min` defaulting to zero. `None` when `value`
+/// or `max` is missing or `max <= min`.
+#[must_use]
+pub fn meter_values(attrs: &BTreeMap<String, String>) -> Option<(f64, f64, f64)> {
+    let min = parse_number(attrs.get("min")).unwrap_or(0.0);
+    let max = parse_number(attrs.get("max"))?;
+    let value = parse_number(attrs.get("value"))?;
+    (max > min).then(|| (min, value.clamp(min, max), max))
+}
+
+/// Whole percent of `value` between `min` and `max`, rounded down.
+#[must_use]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the ratio is clamped to 0..=1 before scaling, so the result fits in 0..=100"
+)]
+pub fn meter_percent(min: f64, value: f64, max: f64) -> u8 {
+    let ratio = ((value - min) / (max - min)).clamp(0.0, 1.0);
+    (ratio * 100.0).floor() as u8
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "cell counts are tiny and the ratio is clamped to 0..=1"
+)]
+fn meter_bar(min: f64, value: f64, max: f64, charset: Charset) -> String {
+    let ratio = ((value - min) / (max - min)).clamp(0.0, 1.0);
+    let filled = ((ratio * METER_BAR_CELLS as f64).round() as usize).min(METER_BAR_CELLS);
+    let (on, off) = match charset {
+        Charset::Unicode => ('█', '░'),
+        Charset::Ascii => ('#', '-'),
+    };
+    let mut bar = String::from("[");
+    bar.extend(std::iter::repeat_n(on, filled));
+    bar.extend(std::iter::repeat_n(off, METER_BAR_CELLS - filled));
+    bar.push(']');
+    bar
+}
+
+fn meter_line(attrs: &BTreeMap<String, String>, charset: Charset) -> String {
+    let label = attrs
+        .get("label")
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .unwrap_or("Meter");
+    let unit = attrs.get("unit").map(|u| u.trim()).unwrap_or_default();
+    let Some((min, value, max)) = meter_values(attrs) else {
+        return format!("{label}: unknown");
+    };
+    let unit = if unit.is_empty() {
+        String::new()
+    } else {
+        format!(" {unit}")
+    };
+    format!(
+        "{label}: {} {}/{}{unit} ({}%)",
+        meter_bar(min, value, max, charset),
+        format_number(value),
+        format_number(max),
+        meter_percent(min, value, max),
+    )
+}
+
+/// The `tone` of a `badge` or `toast`, if it is one of [`TONES`].
+#[must_use]
+pub fn tone(attrs: &BTreeMap<String, String>) -> Option<&'static str> {
+    let raw = attrs.get("tone")?;
+    TONES.iter().copied().find(|t| *t == raw.trim())
+}
+
+fn badge_line(
+    attrs: &BTreeMap<String, String>,
+    text: Option<&str>,
+    children: &[SemanticDocNode],
+) -> String {
+    let body = inline_text(text, children);
+    match tone(attrs) {
+        Some(t) if body.is_empty() => format!("[{t}]"),
+        Some(t) => format!("[{t}] {body}"),
+        None => format!("[{body}]"),
+    }
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the level is clamped to 0..=7 before the cast"
+)]
+fn ramp_char(v: f64, lo: f64, hi: f64, charset: Charset) -> char {
+    let ramp = match charset {
+        Charset::Unicode => &UNICODE_RAMP,
+        Charset::Ascii => &ASCII_RAMP,
+    };
+    if hi <= lo {
+        return ramp[ramp.len() / 2];
+    }
+    let level = (((v - lo) / (hi - lo)) * 7.0).round().clamp(0.0, 7.0) as usize;
+    ramp[level]
+}
+
+/// Render `points` as one character per point on the [`Charset`]'s ramp.
+#[must_use]
+pub fn sparkline_glyphs(points: &[f64], charset: Charset) -> String {
+    let lo = points.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    points
+        .iter()
+        .map(|&v| ramp_char(v, lo, hi, charset))
+        .collect()
+}
+
+/// `min`, `max` and `last` of a non-empty series.
+#[must_use]
+pub fn sparkline_summary(points: &[f64]) -> Option<(f64, f64, f64)> {
+    let last = *points.last()?;
+    let lo = points.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    Some((lo, hi, last))
+}
+
+fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> SemanticDocNode {
+    let title = attrs
+        .get("title")
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .unwrap_or("Series");
+    let unit = attrs
+        .get("unit")
+        .map(|u| u.trim())
+        .filter(|u| !u.is_empty())
+        .map(|u| format!(" {u}"))
+        .unwrap_or_default();
+    let Some(points) = attrs.get("points").and_then(|p| parse_points(p)) else {
+        return text_element("text", format!("{title}: no data"));
+    };
+    let Some((lo, hi, last)) = sparkline_summary(&points) else {
+        return text_element("text", format!("{title}: no data"));
+    };
+    let mut values = String::new();
+    for (i, v) in points.iter().enumerate() {
+        if i > 0 {
+            values.push(' ');
+        }
+        let _ = write!(values, "{}", format_number(*v));
+    }
+    element(
+        "section",
+        BTreeMap::new(),
+        None,
+        vec![
+            text_element(
+                "text",
+                format!(
+                    "{title}: {} (min {}, max {}, last {}{unit})",
+                    sparkline_glyphs(&points, charset),
+                    format_number(lo),
+                    format_number(hi),
+                    format_number(last),
+                ),
+            ),
+            text_element("pre", values),
+        ],
+    )
+}
+
+fn tree_items(children: &[SemanticDocNode], charset: Charset) -> Vec<SemanticDocNode> {
+    children
+        .iter()
+        .filter_map(|child| match child {
+            SemanticDocNode::Element { kind, .. } if kind == "tree-item" => {
+                Some(degrade(child, charset))
+            }
+            SemanticDocNode::Text(s) if s.trim().is_empty() => None,
+            other => Some(element(
+                "item",
+                BTreeMap::new(),
+                None,
+                vec![degrade(other, charset)],
+            )),
+        })
+        .collect()
+}
+
+fn degrade_tree_item(
+    attrs: &BTreeMap<String, String>,
+    text: Option<&str>,
+    children: &[SemanticDocNode],
+    charset: Charset,
+) -> SemanticDocNode {
+    let label = attrs
+        .get("label")
+        .map(|l| l.trim().to_owned())
+        .filter(|l| !l.is_empty())
+        .or_else(|| text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()))
+        .unwrap_or_else(|| "(item)".to_owned());
+    let nested = tree_items(children, charset);
+    let kids = if nested.is_empty() {
+        Vec::new()
+    } else {
+        vec![element("list", BTreeMap::new(), None, nested)]
+    };
+    element("item", BTreeMap::new(), Some(label), kids)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn el(
+        kind: &str,
+        attrs: &[(&str, &str)],
+        text: Option<&str>,
+        children: Vec<SemanticDocNode>,
+    ) -> SemanticDocNode {
+        SemanticDocNode::Element {
+            kind: kind.into(),
+            attrs: attrs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            text: text.map(str::to_owned),
+            children,
+        }
+    }
+
+    fn kinds(node: &SemanticDocNode, out: &mut Vec<String>) {
+        if let SemanticDocNode::Element { kind, children, .. } = node {
+            out.push(kind.clone());
+            for c in children {
+                kinds(c, out);
+            }
+        }
+    }
+
+    fn text_of(node: &SemanticDocNode) -> String {
+        let mut s = String::new();
+        collect_text(node, &mut s);
+        s
+    }
+
+    #[test]
+    fn numbers_format_without_trailing_zeros() {
+        assert_eq!(format_number(3.0), "3");
+        assert_eq!(format_number(2.5), "2.5");
+        assert_eq!(format_number(1.0 / 3.0), "0.333");
+        assert_eq!(format_number(-0.0001), "0");
+        assert_eq!(format_number(-12.25), "-12.25");
+    }
+
+    #[test]
+    fn meter_degrades_to_one_text_line_in_both_charsets() {
+        let m = el(
+            "meter",
+            &[
+                ("label", "Disk"),
+                ("value", "3"),
+                ("max", "10"),
+                ("unit", "GB"),
+            ],
+            None,
+            vec![],
+        );
+        let uni = degrade(&m, Charset::Unicode);
+        assert_eq!(text_of(&uni), "Disk: [███░░░░░░░] 3/10 GB (30%)");
+        let ascii = degrade(&m, Charset::Ascii);
+        assert_eq!(text_of(&ascii), "Disk: [###-------] 3/10 GB (30%)");
+        assert!(text_of(&ascii).is_ascii());
+    }
+
+    #[test]
+    fn meter_clamps_and_reports_unknown() {
+        let over = el("meter", &[("value", "15"), ("max", "10")], None, vec![]);
+        assert_eq!(
+            text_of(&degrade(&over, Charset::Ascii)),
+            "Meter: [##########] 10/10 (100%)"
+        );
+        let ranged = el(
+            "meter",
+            &[("value", "15"), ("min", "10"), ("max", "20")],
+            None,
+            vec![],
+        );
+        assert_eq!(
+            text_of(&degrade(&ranged, Charset::Ascii)),
+            "Meter: [#####-----] 15/20 (50%)"
+        );
+        let bad = el("meter", &[("value", "x"), ("max", "10")], None, vec![]);
+        assert_eq!(text_of(&degrade(&bad, Charset::Ascii)), "Meter: unknown");
+        let inverted = el(
+            "meter",
+            &[("value", "1"), ("min", "5"), ("max", "5")],
+            None,
+            vec![],
+        );
+        assert_eq!(
+            text_of(&degrade(&inverted, Charset::Ascii)),
+            "Meter: unknown"
+        );
+    }
+
+    #[test]
+    fn badge_and_toast_carry_tone_in_text() {
+        let b = el("badge", &[("tone", "warning")], Some("3 stale"), vec![]);
+        let d = degrade(&b, Charset::Unicode);
+        assert_eq!(text_of(&d), "[warning] 3 stale");
+        let mut k = Vec::new();
+        kinds(&d, &mut k);
+        assert_eq!(k, ["strong"]);
+
+        let t = el(
+            "toast",
+            &[("tone", "bogus")],
+            None,
+            vec![SemanticDocNode::Text("Saved".into())],
+        );
+        let d = degrade(&t, Charset::Unicode);
+        assert_eq!(text_of(&d), "[Saved]");
+        let mut k = Vec::new();
+        kinds(&d, &mut k);
+        assert_eq!(k, ["alert"]);
+    }
+
+    #[test]
+    fn sparkline_keeps_every_point_and_summary() {
+        let s = el(
+            "sparkline",
+            &[("title", "Load"), ("points", "1, 4,2,8"), ("unit", "ms")],
+            None,
+            vec![],
+        );
+        let d = degrade(&s, Charset::Unicode);
+        let txt = text_of(&d);
+        assert!(
+            txt.starts_with("Load: ▁▄▂█ (min 1, max 8, last 8 ms)"),
+            "{txt}"
+        );
+        assert!(txt.ends_with("1 4 2 8"), "{txt}");
+        let a = text_of(&degrade(&s, Charset::Ascii));
+        assert!(a.is_ascii(), "{a}");
+        assert!(a.contains("_-.#"), "{a}");
+    }
+
+    #[test]
+    fn sparkline_flat_and_invalid_series() {
+        let flat = el("sparkline", &[("points", "5,5,5")], None, vec![]);
+        assert!(text_of(&degrade(&flat, Charset::Unicode)).starts_with("Series: ▅▅▅"));
+        let bad = el("sparkline", &[("points", "1,,2")], None, vec![]);
+        assert_eq!(text_of(&degrade(&bad, Charset::Unicode)), "Series: no data");
+        let too_many = vec!["1"; MAX_SPARKLINE_POINTS + 1].join(",");
+        assert!(parse_points(&too_many).is_none());
+        assert!(parse_points("nan").is_none());
+    }
+
+    #[test]
+    fn tree_becomes_nested_lists_and_ignores_collapse() {
+        let tree = el(
+            "tree",
+            &[("label", "Files")],
+            None,
+            vec![
+                el(
+                    "tree-item",
+                    &[("label", "src"), ("expanded", "false")],
+                    None,
+                    vec![el("tree-item", &[], Some("main.rs"), vec![])],
+                ),
+                el("tree-item", &[("label", "README.md")], None, vec![]),
+            ],
+        );
+        let d = degrade(&tree, Charset::Unicode);
+        let mut k = Vec::new();
+        kinds(&d, &mut k);
+        assert_eq!(k, ["list", "item", "list", "item", "item"]);
+        assert_eq!(text_of(&d), "srcmain.rsREADME.md");
+        let title = match &d {
+            SemanticDocNode::Element { attrs, .. } => attrs.get("title").cloned(),
+            SemanticDocNode::Text(_) => None,
+        };
+        assert_eq!(title.as_deref(), Some("Files"));
+    }
+
+    #[test]
+    fn v1_documents_are_borrowed_untouched() {
+        let doc = el(
+            "page",
+            &[("title", "x")],
+            None,
+            vec![el("text", &[], Some("hi"), vec![])],
+        );
+        assert!(matches!(
+            degrade_cow(&doc, Charset::Ascii),
+            Cow::Borrowed(_)
+        ));
+        let mixed = el(
+            "page",
+            &[],
+            None,
+            vec![el("badge", &[], Some("new"), vec![])],
+        );
+        let out = degrade_cow(&mixed, Charset::Ascii);
+        assert!(matches!(out, Cow::Owned(_)));
+        assert!(!contains_v2(&out));
+    }
+}

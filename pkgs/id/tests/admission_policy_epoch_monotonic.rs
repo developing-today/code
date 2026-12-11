@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,7 +96,9 @@ impl Reauthorizer for FlexReauth {
 
 struct DynReauth(AtomicU64);
 impl Reauthorizer for DynReauth {
-    fn policy_epoch(&self) -> u64 { self.0.load(Ordering::SeqCst) }
+    fn policy_epoch(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
     fn reauthorize(
         &self,
         _receipt: &AdmissionReceipt,
@@ -117,16 +119,28 @@ fn advancing_policy_epoch_recorded_across_commits() {
     );
 
     let e1 = signed_env("alice", &key(11), TENANT_A, b"ep-a".to_vec());
-    let o1 = p.run(op("st-ep-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
-    let PipelineOutcome::Committed { policy_epoch: epoch1, .. } = o1 else {
+    let o1 = p
+        .run(op("st-ep-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
+    let PipelineOutcome::Committed {
+        policy_epoch: epoch1,
+        ..
+    } = o1
+    else {
         panic!("expected Committed");
     };
     assert_eq!(epoch1, 3);
 
     reauth.0.store(12, Ordering::SeqCst);
     let e2 = signed_env("alice", &key(11), TENANT_A, b"ep-b".to_vec());
-    let o2 = p.run(op("st-ep-2"), &e2, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
-    let PipelineOutcome::Committed { policy_epoch: epoch2, .. } = o2 else {
+    let o2 = p
+        .run(op("st-ep-2"), &e2, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
+    let PipelineOutcome::Committed {
+        policy_epoch: epoch2,
+        ..
+    } = o2
+    else {
         panic!("expected Committed");
     };
     assert_eq!(epoch2, 12);

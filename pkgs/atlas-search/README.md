@@ -98,3 +98,13 @@ Atlas, in the shape of the fleet package's DOC-01 (#10728):
   new model-tagged vector space, a shadow index, and a golden-set
   evaluation; cutover happens on the eval result, not on completion
   (see the book's "Change the embedding model" chapter).
+
+
+### Serve a local publish database
+
+Run `atlas-search serve --local-db ./notebook.db --config ./service.json`
+to search a SQLite publish database through the regular loopback HTTP service.
+The service uses its configured client tokens and sensitivity ceilings. Use
+`mode: "fts"` for keyword search without an embedding model. This option opens
+the database read-only and uses only its embedded labels and vectors for the
+monolithic backend. With no `--local-db`, the service uses Turso.

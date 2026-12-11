@@ -9,7 +9,9 @@ async fn stream_roundtrips_text_empty_and_binary_frames_then_eof() {
     let bin_expected = bin.clone();
 
     let send_task = tokio::spawn(async move {
-        write_frame_to(&mut writer, br#"{"ok":true}"#).await.unwrap();
+        write_frame_to(&mut writer, br#"{"ok":true}"#)
+            .await
+            .unwrap();
         write_frame_to(&mut writer, b"").await.unwrap();
         write_frame_to(&mut writer, &bin).await.unwrap();
     });
@@ -18,7 +20,10 @@ async fn stream_roundtrips_text_empty_and_binary_frames_then_eof() {
         read_frame_from(&mut reader).await.unwrap(),
         Some(br#"{"ok":true}"#.to_vec())
     );
-    assert_eq!(read_frame_from(&mut reader).await.unwrap(), Some(Vec::new()));
+    assert_eq!(
+        read_frame_from(&mut reader).await.unwrap(),
+        Some(Vec::new())
+    );
     let got_bin = read_frame_from(&mut reader).await.unwrap().unwrap();
     assert_eq!(got_bin, bin_expected);
     assert_eq!(unmark_binary_frame(&got_bin), Some(&[1, 2, 3, 4][..]));

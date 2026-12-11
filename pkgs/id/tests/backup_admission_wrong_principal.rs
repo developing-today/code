@@ -96,22 +96,58 @@ fn backup_admission_refuses_wrong_principal_on_upload_and_delete() {
         .envelope;
     let kh = key_hash(&alice_pub);
     let upload_sig = sign_upload(&alice, &blob, 1).unwrap();
-    let up_env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", &key(51), TENANT_A, blob.clone());
+    let up_env = carrier(
+        BACKUP_UPLOAD_DOMAIN,
+        "alice",
+        &key(51),
+        TENANT_A,
+        blob.clone(),
+    );
 
-    assert!(admission
-        .admit_upload(&mut store, op("bk-wp-up"), &up_env, &alice_pub, 1, &upload_sig, &ctx("mallory", TENANT_A), 1000)
-        .is_err());
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-wp-up"),
+                &up_env,
+                &alice_pub,
+                1,
+                &upload_sig,
+                &ctx("mallory", TENANT_A),
+                1000
+            )
+            .is_err()
+    );
     assert!(store.record(&alice_pub).is_none());
 
     let _ = admission
-        .admit_upload(&mut store, op("bk-ok-up"), &up_env, &alice_pub, 1, &upload_sig, &ctx("alice", TENANT_A), 1000)
+        .admit_upload(
+            &mut store,
+            op("bk-ok-up"),
+            &up_env,
+            &alice_pub,
+            1,
+            &upload_sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
         .unwrap();
     let del_msg = delete_message(&kh, 1);
     let del_sig = sign_delete(&alice, 1);
     let del_env = carrier(BACKUP_DELETE_DOMAIN, "alice", &key(51), TENANT_A, del_msg);
 
-    assert!(admission
-        .admit_delete(&mut store, op("bk-wp-del"), &del_env, &alice_pub, 1, &del_sig, &ctx("mallory", TENANT_A))
-        .is_err());
+    assert!(
+        admission
+            .admit_delete(
+                &mut store,
+                op("bk-wp-del"),
+                &del_env,
+                &alice_pub,
+                1,
+                &del_sig,
+                &ctx("mallory", TENANT_A)
+            )
+            .is_err()
+    );
     assert!(store.record(&alice_pub).is_some());
 }

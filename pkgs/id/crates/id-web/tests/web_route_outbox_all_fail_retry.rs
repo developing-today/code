@@ -132,10 +132,25 @@ fn web_route_three_outbox_hooks_all_fail_then_recover_on_single_retry() {
     }
 
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/notify"));
-    let out = admission.admit_route(op("web-outbox-all-1"), &env, &ctx("alice", TENANT_A), |_| Ok(42)).unwrap();
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/notify"),
+    );
+    let out = admission
+        .admit_route(
+            op("web-outbox-all-1"),
+            &env,
+            &ctx("alice", TENANT_A),
+            |_| Ok(42),
+        )
+        .unwrap();
     match out {
-        WebRouteAdmissionOutcome::Committed { pending_outbox, .. } => assert_eq!(pending_outbox.len(), 3),
+        WebRouteAdmissionOutcome::Committed { pending_outbox, .. } => {
+            assert_eq!(pending_outbox.len(), 3)
+        }
         other => panic!("expected Committed, got {other:?}"),
     }
 

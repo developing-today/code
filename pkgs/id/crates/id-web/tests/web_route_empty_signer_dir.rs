@@ -104,6 +104,16 @@ fn web_route_empty_signer_directory_refuses_all_envelopes() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/x"));
-    assert!(admission.admit_route(op("w-edir-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/x"),
+    );
+    assert!(
+        admission
+            .admit_route(op("w-edir-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
 }

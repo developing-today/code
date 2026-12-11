@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -98,7 +98,9 @@ use id::admission::FileOutboxJournal;
 
 struct FlakyOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -114,7 +116,11 @@ fn file_outbox_journal_three_hook_all_fail_recovers_after_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let ldir = tmp.path().join("ledger");
     let odir = tmp.path().join("outbox");
-    let counts = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
+    let counts = [
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicUsize::new(0)),
+    ];
     let env = signed_env("alice", &key(11), TENANT_A, b"all-fail-rst".to_vec());
 
     {
@@ -126,10 +132,19 @@ fn file_outbox_journal_three_hook_all_fail_recovers_after_restart() {
             Arc::new(FileOutboxJournal::new(&odir)),
         );
         for i in 0..3 {
-            p.register_outbox(Arc::new(FlakyOut(HookId::new(format!("h{i}")).unwrap(), fail.clone(), counts[i].clone())));
+            p.register_outbox(Arc::new(FlakyOut(
+                HookId::new(format!("h{i}")).unwrap(),
+                fail.clone(),
+                counts[i].clone(),
+            )));
         }
-        match p.run(op("st-afr-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap() {
-            PipelineOutcome::Committed { pending_outbox, .. } => assert_eq!(pending_outbox.len(), 3),
+        match p
+            .run(op("st-afr-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap()
+        {
+            PipelineOutcome::Committed { pending_outbox, .. } => {
+                assert_eq!(pending_outbox.len(), 3)
+            }
             other => panic!("expected Committed, got {other:?}"),
         }
     }
@@ -142,7 +157,11 @@ fn file_outbox_journal_three_hook_all_fail_recovers_after_restart() {
         Arc::new(FileOutboxJournal::new(&odir)),
     );
     for i in 0..3 {
-        p.register_outbox(Arc::new(FlakyOut(HookId::new(format!("h{i}")).unwrap(), ok.clone(), counts[i].clone())));
+        p.register_outbox(Arc::new(FlakyOut(
+            HookId::new(format!("h{i}")).unwrap(),
+            ok.clone(),
+            counts[i].clone(),
+        )));
     }
     assert!(p.retry_outbox().unwrap().is_empty());
     for c in counts {

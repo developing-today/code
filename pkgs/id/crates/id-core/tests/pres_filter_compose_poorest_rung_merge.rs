@@ -38,7 +38,11 @@ fn multiple_failing_filters_fall_to_poorest_rung() {
         has: BTreeSet::new(),
     };
     assert_eq!(
-        reg.compose(&[fref("a@1"), fref("b@1"), fref("c@1")], Target::Whole, &empty_client),
+        reg.compose(
+            &[fref("a@1"), fref("b@1"), fref("c@1")],
+            Target::Whole,
+            &empty_client
+        ),
         Composition::Falls {
             to: Rung::Glyph,
             issues: vec![

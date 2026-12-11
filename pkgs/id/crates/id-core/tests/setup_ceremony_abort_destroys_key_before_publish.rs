@@ -118,12 +118,11 @@ fn abort_before_publish_destroys_key_and_publishes_nothing() {
     for target_step in 0..4 {
         let custody = MemCustody::default();
         let publisher = MemPublisher::default();
-        let mut ceremony = match SetupCeremony::begin(custody.clone(), publisher.clone(), &mut entropy)
-            .unwrap()
-        {
-            Begin::Fresh(c) => *c,
-            other => panic!("expected Fresh, got {other:?}"),
-        };
+        let mut ceremony =
+            match SetupCeremony::begin(custody.clone(), publisher.clone(), &mut entropy).unwrap() {
+                Begin::Fresh(c) => *c,
+                other => panic!("expected Fresh, got {other:?}"),
+            };
         assert!(custody.held().is_some());
 
         if target_step >= 1 {

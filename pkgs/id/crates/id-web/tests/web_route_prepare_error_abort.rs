@@ -92,8 +92,12 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
 
 struct ErrPrep(HookId);
 impl PrepareHook for ErrPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "err" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "err"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         PrepareDecision::Veto {
             reason: "prepare failed".to_string(),
@@ -111,13 +115,23 @@ fn web_route_prepare_error_aborts_before_handler() {
     );
     pipeline.register_prepare(Arc::new(ErrPrep(HookId::new("wep").unwrap())));
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/e"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/e"),
+    );
     let runs = Arc::new(AtomicUsize::new(0));
     let rc = runs.clone();
 
-    assert!(admission.admit_route(op("w-perr-1"), &env, &ctx("alice", TENANT_A), move |_| {
-        rc.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }).is_err());
+    assert!(
+        admission
+            .admit_route(op("w-perr-1"), &env, &ctx("alice", TENANT_A), move |_| {
+                rc.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+            .is_err()
+    );
     assert_eq!(runs.load(Ordering::SeqCst), 0);
 }

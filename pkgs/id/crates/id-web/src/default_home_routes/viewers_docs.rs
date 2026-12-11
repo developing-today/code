@@ -174,10 +174,7 @@ async fn api_docs_pdf(Json(req): Json<DocsPdfRequest>) -> Response {
         .into_iter()
         .filter_map(|v| match v {
             Value::String(s) => Some(s),
-            Value::Object(map) => map
-                .get("text")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            Value::Object(map) => map.get("text").and_then(Value::as_str).map(str::to_owned),
             _ => None,
         })
         .collect();
@@ -341,8 +338,7 @@ fn extract_pdf_text(raw: &[u8]) -> Vec<String> {
         .and_then(|r| r.windows(6).position(|w| w == b"stream"))
     {
         let (pos, after_kw) = (cursor + rel, cursor + rel + 6);
-        let boundary_ok =
-            pos == 0 || raw.get(pos - 1).is_some_and(|&p| is_pdf_ws(p) || p == b'>');
+        let boundary_ok = pos == 0 || raw.get(pos - 1).is_some_and(|&p| is_pdf_ws(p) || p == b'>');
         let skip_eol = match raw.get(after_kw..after_kw + 2) {
             Some(b"\r\n") => 2,
             _ if matches!(raw.get(after_kw), Some(b'\n' | b'\r')) => 1,
@@ -611,12 +607,10 @@ fn decode_xml_entities(raw: &str) -> String {
                 "quot" => Some('"'),
                 "apos" => Some('\''),
                 "nbsp" => Some('\u{00A0}'),
-                s if s.starts_with("#x") || s.starts_with("#X") => {
-                    u32::from_str_radix(&s[2..], 16)
-                        .ok()
-                        .and_then(char::from_u32)
-                        .filter(|&c| c != '\0')
-                }
+                s if s.starts_with("#x") || s.starts_with("#X") => u32::from_str_radix(&s[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .filter(|&c| c != '\0'),
                 s if s.starts_with('#') => s[1..]
                     .parse::<u32>()
                     .ok()
@@ -1191,7 +1185,8 @@ fn parse_genuine_epub(raw: &[u8]) -> Result<ParsedEpub, &'static str> {
         item.properties
             .split_whitespace()
             .any(|p| p.eq_ignore_ascii_case("nav"))
-    }) && let Some((_, nav_bytes)) = archive.get(&nav_item.resolved_path)
+    }) && let Some((_, nav_bytes)) =
+        archive.get(&nav_item.resolved_path)
         && let Ok(nav_xml) = std::str::from_utf8(nav_bytes)
     {
         extract_nav_toc(nav_xml)
@@ -1374,9 +1369,7 @@ const DECK_SLIDES: [DeckSlide; 3] = [
 ];
 
 fn clamp_slide_index(raw: Option<&str>) -> (i64, usize) {
-    let requested = raw
-        .and_then(|s| s.trim().parse::<i64>().ok())
-        .unwrap_or(0);
+    let requested = raw.and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0);
     let max_idx = i64::try_from(DECK_SLIDES.len().saturating_sub(1)).unwrap_or(0);
     let clamped_i64 = requested.clamp(0, max_idx);
     let clamped_usize = usize::try_from(clamped_i64).unwrap_or(0);

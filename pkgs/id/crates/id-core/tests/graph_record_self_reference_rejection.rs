@@ -11,10 +11,7 @@ use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 #[test]
 fn self_reference_via_source_envelope_or_payload_content_id_is_rejected() {
     let graph = LogicalGraphId::new([0x42; 32]);
-    let own = EnvelopeId::from_content_id(ContentId::new(
-        HashProfile::RawBlake3_256,
-        [0x55; 32],
-    ));
+    let own = EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [0x55; 32]));
 
     let via_source = GraphRecord {
         graph,

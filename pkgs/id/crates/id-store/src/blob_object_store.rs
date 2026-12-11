@@ -161,7 +161,8 @@ impl BlobObjectStore {
     ) -> Result<PutOutcome, BlobObjectStoreError> {
         // Re-verify canonical envelope bytes before persisting.
         let env_bytes = opened.envelope.canonical_bytes()?;
-        let verified = open_blob_object(Envelope::decode(&env_bytes)?, &ProfileDispatch::default())?;
+        let verified =
+            open_blob_object(Envelope::decode(&env_bytes)?, &ProfileDispatch::default())?;
         if verified.id != opened.id {
             return Err(BlobObjectStoreError::Conflict(opened.id));
         }
@@ -214,7 +215,8 @@ impl BlobObjectStore {
     ) -> Result<PutBlobOutcome, BlobObjectStoreError> {
         opened.blob.verify_bytes(bytes)?;
         let env_bytes = opened.envelope.canonical_bytes()?;
-        let verified = open_blob_object(Envelope::decode(&env_bytes)?, &ProfileDispatch::default())?;
+        let verified =
+            open_blob_object(Envelope::decode(&env_bytes)?, &ProfileDispatch::default())?;
         if verified.id != opened.id {
             return Err(BlobObjectStoreError::Conflict(opened.id));
         }
@@ -226,32 +228,31 @@ impl BlobObjectStore {
         let txn = self.db.begin_write().map_err(storage_err)?;
         let (metadata, newly_stored_bytes) = {
             let mut objects = txn.open_table(BLOB_OBJECTS).map_err(storage_err)?;
-            let meta_outcome = if let Some(existing) =
-                objects.get(id_bytes.as_slice()).map_err(storage_err)?
-            {
-                if existing.value() != env_bytes.as_slice() {
-                    return Err(BlobObjectStoreError::Conflict(verified.id));
-                }
-                PutOutcome::AlreadyPresent
-            } else {
-                objects
-                    .insert(id_bytes.as_slice(), env_bytes.as_slice())
-                    .map_err(storage_err)?;
-                let mut by_content = txn.open_table(BLOB_BY_CONTENT).map_err(storage_err)?;
-                let ck = TupleEncoder::new()
-                    .bytes(content_bytes)
-                    .bytes(id_bytes)
-                    .build();
-                by_content.insert(ck.as_slice(), ()).map_err(storage_err)?;
+            let meta_outcome =
+                if let Some(existing) = objects.get(id_bytes.as_slice()).map_err(storage_err)? {
+                    if existing.value() != env_bytes.as_slice() {
+                        return Err(BlobObjectStoreError::Conflict(verified.id));
+                    }
+                    PutOutcome::AlreadyPresent
+                } else {
+                    objects
+                        .insert(id_bytes.as_slice(), env_bytes.as_slice())
+                        .map_err(storage_err)?;
+                    let mut by_content = txn.open_table(BLOB_BY_CONTENT).map_err(storage_err)?;
+                    let ck = TupleEncoder::new()
+                        .bytes(content_bytes)
+                        .bytes(id_bytes)
+                        .build();
+                    by_content.insert(ck.as_slice(), ()).map_err(storage_err)?;
 
-                let mut by_logical = txn.open_table(BLOB_BY_LOGICAL).map_err(storage_err)?;
-                let lk = TupleEncoder::new()
-                    .bytes(logical_bytes)
-                    .bytes(id_bytes)
-                    .build();
-                by_logical.insert(lk.as_slice(), ()).map_err(storage_err)?;
-                PutOutcome::Inserted
-            };
+                    let mut by_logical = txn.open_table(BLOB_BY_LOGICAL).map_err(storage_err)?;
+                    let lk = TupleEncoder::new()
+                        .bytes(logical_bytes)
+                        .bytes(id_bytes)
+                        .build();
+                    by_logical.insert(lk.as_slice(), ()).map_err(storage_err)?;
+                    PutOutcome::Inserted
+                };
 
             let mut payloads = txn.open_table(BLOB_PAYLOADS).map_err(storage_err)?;
             let newly_stored = if payloads
@@ -460,7 +461,9 @@ impl BlobObjectStore {
 
     /// Export the complete GC reachability root set of 32-byte `raw-blake3-256`
     /// content digests referenced by live `BlobObjectV1` records or active pins.
-    pub fn reachable_content_ids(&self) -> Result<BTreeSet<[u8; DIGEST_BYTES]>, BlobObjectStoreError> {
+    pub fn reachable_content_ids(
+        &self,
+    ) -> Result<BTreeSet<[u8; DIGEST_BYTES]>, BlobObjectStoreError> {
         let read = self.db.begin_read().map_err(storage_err)?;
         let mut roots = BTreeSet::new();
 
@@ -602,7 +605,13 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(store.versions_of(&LogicalBlobId::new([5; 32])).unwrap().len(), 2);
+        assert_eq!(
+            store
+                .versions_of(&LogicalBlobId::new([5; 32]))
+                .unwrap()
+                .len(),
+            2
+        );
         assert_eq!(
             store.heads_of(&LogicalBlobId::new([5; 32]), None).unwrap(),
             HeadView::Single(id_core::graph::term::ObjectRef::Envelope(v2.id))
@@ -645,7 +654,12 @@ mod tests {
             assert!(roots.contains(obj_a.blob.content_id.digest()));
             assert!(roots.contains(orphan_cid.digest()));
             assert!(store.unpin_content(&orphan_cid, "upload-lease-1").unwrap());
-            assert!(!store.reachable_content_ids().unwrap().contains(orphan_cid.digest()));
+            assert!(
+                !store
+                    .reachable_content_ids()
+                    .unwrap()
+                    .contains(orphan_cid.digest())
+            );
         }
 
         // Re-open from disk and verify durability + detect on-disk corruption.
@@ -686,7 +700,12 @@ mod tests {
         let store = BlobObjectStore::open(&path).unwrap();
         let k = key(3);
 
-        let src = make_signed(1, b"original high resolution video bytes here", "video/mp4", &k);
+        let src = make_signed(
+            1,
+            b"original high resolution video bytes here",
+            "video/mp4",
+            &k,
+        );
         let deriv = make_signed(2, b"transcoded audio track", "audio/opus", &k);
         let thumb = make_signed(3, b"small preview", "image/webp", &k);
         let caption = make_signed(4, b"WEBVTT\n\n00:00.000 --> 00:02.000\nHi", "text/vtt", &k);

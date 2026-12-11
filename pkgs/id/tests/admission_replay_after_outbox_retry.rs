@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,7 +96,9 @@ impl Reauthorizer for FlexReauth {
 
 struct FlakyOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -118,23 +120,31 @@ fn replay_after_outbox_retry_skips_commit_and_outbox() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    p.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), o_cnt.clone())));
+    p.register_outbox(Arc::new(FlakyOut(
+        HookId::new("o1").unwrap(),
+        fail.clone(),
+        o_cnt.clone(),
+    )));
     let env = signed_env("alice", &key(11), TENANT_A, b"r-after-retry".to_vec());
 
     let c1 = c_cnt.clone();
-    let _ = p.run(op("st-rar-1"), &env, &ctx("alice", TENANT_A), |_| {
-        c1.fetch_add(1, Ordering::SeqCst);
-        Ok::<_, String>(())
-    }).unwrap();
+    let _ = p
+        .run(op("st-rar-1"), &env, &ctx("alice", TENANT_A), |_| {
+            c1.fetch_add(1, Ordering::SeqCst);
+            Ok::<_, String>(())
+        })
+        .unwrap();
     fail.store(false, Ordering::SeqCst);
     let _ = p.retry_outbox().unwrap();
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 
     let c2 = c_cnt.clone();
-    let replay = p.run(op("st-rar-1"), &env, &ctx("alice", TENANT_A), |_| {
-        c2.fetch_add(1, Ordering::SeqCst);
-        Ok::<_, String>(())
-    }).unwrap();
+    let replay = p
+        .run(op("st-rar-1"), &env, &ctx("alice", TENANT_A), |_| {
+            c2.fetch_add(1, Ordering::SeqCst);
+            Ok::<_, String>(())
+        })
+        .unwrap();
     assert!(matches!(replay, PipelineOutcome::AlreadyCommitted { .. }));
     assert_eq!(c_cnt.load(Ordering::SeqCst), 1);
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);

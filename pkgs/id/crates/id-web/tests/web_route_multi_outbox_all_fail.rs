@@ -92,7 +92,9 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
 
 struct FlakyOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("offline".to_string())
@@ -110,7 +112,13 @@ fn web_route_durable_outbox_failure_recovers_after_restart() {
     let odir = tmp.path().join("outbox");
     let fail = Arc::new(AtomicBool::new(true));
     let cnt = Arc::new(AtomicUsize::new(0));
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/dur-ob"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/dur-ob"),
+    );
 
     {
         let mut p = AdmissionPipeline::new(
@@ -119,9 +127,15 @@ fn web_route_durable_outbox_failure_recovers_after_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+        p.register_outbox(Arc::new(FlakyOut(
+            HookId::new("o1").unwrap(),
+            fail.clone(),
+            cnt.clone(),
+        )));
         let adm = WebRouteAdmission::new(p);
-        let out = adm.admit_route(op("web-dob-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+        let out = adm
+            .admit_route(op("web-dob-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap();
         assert!(matches!(out, WebRouteAdmissionOutcome::Committed { .. }));
         assert_eq!(cnt.load(Ordering::SeqCst), 0);
     }
@@ -133,7 +147,11 @@ fn web_route_durable_outbox_failure_recovers_after_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+    p2.register_outbox(Arc::new(FlakyOut(
+        HookId::new("o1").unwrap(),
+        fail.clone(),
+        cnt.clone(),
+    )));
     let still_pending = p2.retry_outbox().unwrap();
     assert!(still_pending.is_empty());
     assert_eq!(cnt.load(Ordering::SeqCst), 1);

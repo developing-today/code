@@ -11,9 +11,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -101,7 +101,14 @@ impl Reauthorizer for FlexReauth {
 #[test]
 fn relative_and_parent_traversal_paths_are_refused_before_commit() {
     let alice = key(11);
-    let bad_paths = ["", "api/items", "../etc/passwd", "/api/../secret", "/a/b/..", "/.."];
+    let bad_paths = [
+        "",
+        "api/items",
+        "../etc/passwd",
+        "/api/../secret",
+        "/a/b/..",
+        "/..",
+    ];
     for (idx, path) in bad_paths.iter().enumerate() {
         let ledger = Arc::new(MemoryOperationLedger::new());
         let pipeline = AdmissionPipeline::new(
@@ -136,7 +143,12 @@ fn relative_and_parent_traversal_paths_are_refused_before_commit() {
 #[test]
 fn valid_nested_absolute_paths_commit_with_exact_path_preserved() {
     let alice = key(11);
-    let paths = ["/", "/health", "/api/v1/docs/123", "/search?q=alpha&limit=10"];
+    let paths = [
+        "/",
+        "/health",
+        "/api/v1/docs/123",
+        "/search?q=alpha&limit=10",
+    ];
     let pipeline = AdmissionPipeline::new(
         gate_with_alice_bob(),
         FlexReauth::new(4),

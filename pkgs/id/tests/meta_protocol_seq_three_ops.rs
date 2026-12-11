@@ -1,11 +1,17 @@
 //! Sequential multi-operation ledger independence oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -68,14 +74,26 @@ fn default_policy_gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct CountPrepare(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CountPrepare {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/cp" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/cp"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Annotate(vec![Annotation::new("ns/cp", "ok", b"1".to_vec()).unwrap()])
@@ -84,8 +102,14 @@ impl PrepareHook for CountPrepare {
 
 struct CountReauth(Arc<AtomicUsize>);
 impl Reauthorizer for CountReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> {
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
@@ -93,7 +117,9 @@ impl Reauthorizer for CountReauth {
 
 struct CountOutbox(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CountOutbox {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -105,21 +131,31 @@ fn meta_three_sequential_operations_produce_distinct_receipts_and_ledger_entries
     let ledger = Arc::new(MemoryOperationLedger::new());
     let ob = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), ledger.clone(), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        ledger.clone(),
+        Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(CountOutbox(HookId::new("ob1").unwrap(), ob.clone())));
+    pipeline.register_outbox(Arc::new(CountOutbox(
+        HookId::new("ob1").unwrap(),
+        ob.clone(),
+    )));
     let admission = MetaProtocolAdmission::new(pipeline);
 
     let alice = key(11);
     let mut ids = Vec::new();
     for i in 0..3 {
         let op = OperationId::new(format!("mp-seq-{i}")).unwrap();
-        let req = MetaRequest::Get { filename: format!("f{i}.txt") };
+        let req = MetaRequest::Get {
+            filename: format!("f{i}.txt"),
+        };
         let env = carrier("alice", &alice, postcard::to_allocvec(&req).unwrap());
         let MetaProtocolAdmissionOutcome::Committed { receipt, .. } = admission
             .admit_request(op.clone(), &env, &ctx(), |_| Ok(()))
             .unwrap()
-        else { panic!("expected Committed"); };
+        else {
+            panic!("expected Committed");
+        };
         assert!(ledger.entry(&op).is_some());
         ids.push(*receipt.envelope_id());
     }

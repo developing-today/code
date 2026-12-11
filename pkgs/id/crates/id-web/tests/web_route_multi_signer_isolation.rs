@@ -109,14 +109,42 @@ fn web_route_multi_signer_enforces_per_principal_isolation() {
     );
     let admission = WebRouteAdmission::new(pipeline);
 
-    let env_a = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/a"));
-    let env_b = carrier(WEB_ROUTE_DOMAIN, "bob", &key(12), TENANT_A, route_payload("POST", "/b"));
+    let env_a = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/a"),
+    );
+    let env_b = carrier(
+        WEB_ROUTE_DOMAIN,
+        "bob",
+        &key(12),
+        TENANT_A,
+        route_payload("POST", "/b"),
+    );
 
-    assert!(admission.admit_route(op("iso-a-bad"), &env_a, &ctx("bob", TENANT_A), |_| Ok(())).is_err());
-    assert!(admission.admit_route(op("iso-b-bad"), &env_b, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
+    assert!(
+        admission
+            .admit_route(op("iso-a-bad"), &env_a, &ctx("bob", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
+    assert!(
+        admission
+            .admit_route(op("iso-b-bad"), &env_b, &ctx("alice", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
 
-    let out_a = admission.admit_route(op("iso-a-ok"), &env_a, &ctx("alice", TENANT_A), |r| Ok(r.path.clone())).unwrap();
-    let out_b = admission.admit_route(op("iso-b-ok"), &env_b, &ctx("bob", TENANT_A), |r| Ok(r.path.clone())).unwrap();
+    let out_a = admission
+        .admit_route(op("iso-a-ok"), &env_a, &ctx("alice", TENANT_A), |r| {
+            Ok(r.path.clone())
+        })
+        .unwrap();
+    let out_b = admission
+        .admit_route(op("iso-b-ok"), &env_b, &ctx("bob", TENANT_A), |r| {
+            Ok(r.path.clone())
+        })
+        .unwrap();
     assert!(matches!(out_a, WebRouteAdmissionOutcome::Committed { result, .. } if result == "/a"));
     assert!(matches!(out_b, WebRouteAdmissionOutcome::Committed { result, .. } if result == "/b"));
 }

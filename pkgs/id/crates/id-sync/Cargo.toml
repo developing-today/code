@@ -26,6 +26,9 @@ test-utils = []
 
 [dependencies]
 anyhow = "1"
+# Text-carrier armor for #5808 frames (wire_frame::carrier, #21548); the
+# same version the rest of the workspace already uses.
+base64 = "0.23"
 blake3 = "1"
 cbor-core = { version = "=0.10.1", features = ["serde"] }
 futures-lite = "2"

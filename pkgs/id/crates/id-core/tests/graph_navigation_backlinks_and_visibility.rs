@@ -77,14 +77,28 @@ fn backlinks_returns_only_incoming_backlink_kinds_and_ignores_direction() {
     )
     .unwrap();
     assert_eq!(
-        narrowed.items.iter().map(|s| s.node.id.as_str()).collect::<Vec<_>>(),
+        narrowed
+            .items
+            .iter()
+            .map(|s| s.node.id.as_str())
+            .collect::<Vec<_>>(),
         vec!["thread"]
     );
 
     let hide_thread = |id: &NodeId| id.as_str() != "thread";
-    let visible = backlinks(&g, &Request::new(NodeId::new("post"), 10), &hide_thread, &bounds).unwrap();
+    let visible = backlinks(
+        &g,
+        &Request::new(NodeId::new("post"), 10),
+        &hide_thread,
+        &bounds,
+    )
+    .unwrap();
     assert_eq!(
-        visible.items.iter().map(|s| s.node.id.as_str()).collect::<Vec<_>>(),
+        visible
+            .items
+            .iter()
+            .map(|s| s.node.id.as_str())
+            .collect::<Vec<_>>(),
         vec!["note1"]
     );
 }

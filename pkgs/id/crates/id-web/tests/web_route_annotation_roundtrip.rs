@@ -122,10 +122,20 @@ fn web_route_preserves_prepare_annotations_across_commit_and_replay() {
         id: HookId::new("tag-prepare").unwrap(),
     }));
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/tagged"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/tagged"),
+    );
 
-    let committed = admission.admit_route(op("web-ann-1"), &env, &ctx("alice", TENANT_A), |_| Ok(7)).unwrap();
-    let replayed = admission.admit_route(op("web-ann-1"), &env, &ctx("alice", TENANT_A), |_| Ok(99)).unwrap();
+    let committed = admission
+        .admit_route(op("web-ann-1"), &env, &ctx("alice", TENANT_A), |_| Ok(7))
+        .unwrap();
+    let replayed = admission
+        .admit_route(op("web-ann-1"), &env, &ctx("alice", TENANT_A), |_| Ok(99))
+        .unwrap();
 
     match committed {
         WebRouteAdmissionOutcome::Committed { annotations, .. } => {

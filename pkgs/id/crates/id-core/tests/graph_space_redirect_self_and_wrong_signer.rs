@@ -34,7 +34,10 @@ fn self_redirect_wrong_signer_and_bad_redirect_version_are_rejected() {
     let to = SpaceAddress::for_key(new_key.verifying_key().to_bytes()).unwrap();
     let dispatch = ProfileDispatch::default();
 
-    assert_eq!(sign_redirect(&old_key, &from, "owner"), Err(SpaceError::SelfRedirect));
+    assert_eq!(
+        sign_redirect(&old_key, &from, "owner"),
+        Err(SpaceError::SelfRedirect)
+    );
 
     // Signed by `new_key` instead of `old_key`
     let payload = encode_canonical(&Value::Array(vec![
@@ -44,7 +47,10 @@ fn self_redirect_wrong_signer_and_bad_redirect_version_are_rejected() {
     ]))
     .unwrap();
     let wrong_signer_env = sign_raw_redirect(payload, &new_key);
-    assert_eq!(verify_redirect(&wrong_signer_env, &dispatch), Err(SpaceError::WrongSigner));
+    assert_eq!(
+        verify_redirect(&wrong_signer_env, &dispatch),
+        Err(SpaceError::WrongSigner)
+    );
 
     // Redirect payload version 2
     let v2_payload = encode_canonical(&Value::Array(vec![
@@ -56,6 +62,8 @@ fn self_redirect_wrong_signer_and_bad_redirect_version_are_rejected() {
     let v2_env = sign_raw_redirect(v2_payload, &old_key);
     assert_eq!(
         verify_redirect(&v2_env, &dispatch),
-        Err(SpaceError::UnsupportedProfile("redirect version 2".to_owned()))
+        Err(SpaceError::UnsupportedProfile(
+            "redirect version 2".to_owned()
+        ))
     );
 }

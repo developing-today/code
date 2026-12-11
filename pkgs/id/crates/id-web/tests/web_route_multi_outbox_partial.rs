@@ -114,9 +114,21 @@ fn partial_outbox_failure_retries_only_the_failed_hook() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(SelOutbox { id: HookId::new("o1").unwrap(), fail: Arc::new(AtomicBool::new(false)), n: n1.clone() }));
-    pipeline.register_outbox(Arc::new(SelOutbox { id: HookId::new("o2").unwrap(), fail: fail2.clone(), n: n2.clone() }));
-    pipeline.register_outbox(Arc::new(SelOutbox { id: HookId::new("o3").unwrap(), fail: Arc::new(AtomicBool::new(false)), n: n3.clone() }));
+    pipeline.register_outbox(Arc::new(SelOutbox {
+        id: HookId::new("o1").unwrap(),
+        fail: Arc::new(AtomicBool::new(false)),
+        n: n1.clone(),
+    }));
+    pipeline.register_outbox(Arc::new(SelOutbox {
+        id: HookId::new("o2").unwrap(),
+        fail: fail2.clone(),
+        n: n2.clone(),
+    }));
+    pipeline.register_outbox(Arc::new(SelOutbox {
+        id: HookId::new("o3").unwrap(),
+        fail: Arc::new(AtomicBool::new(false)),
+        n: n3.clone(),
+    }));
     let admission = WebRouteAdmission::new(pipeline);
 
     let payload = serde_json::to_vec(&WebRouteRequest {
@@ -135,9 +147,23 @@ fn partial_outbox_failure_retries_only_the_failed_hook() {
         }
         WebRouteAdmissionOutcome::AlreadyCommitted { .. } => panic!("unexpected replay"),
     }
-    assert_eq!((n1.load(Ordering::SeqCst), n2.load(Ordering::SeqCst), n3.load(Ordering::SeqCst)), (1, 0, 1));
+    assert_eq!(
+        (
+            n1.load(Ordering::SeqCst),
+            n2.load(Ordering::SeqCst),
+            n3.load(Ordering::SeqCst)
+        ),
+        (1, 0, 1)
+    );
 
     fail2.store(false, Ordering::SeqCst);
     assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
-    assert_eq!((n1.load(Ordering::SeqCst), n2.load(Ordering::SeqCst), n3.load(Ordering::SeqCst)), (1, 1, 1));
+    assert_eq!(
+        (
+            n1.load(Ordering::SeqCst),
+            n2.load(Ordering::SeqCst),
+            n3.load(Ordering::SeqCst)
+        ),
+        (1, 1, 1)
+    );
 }

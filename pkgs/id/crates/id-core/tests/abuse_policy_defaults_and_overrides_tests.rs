@@ -21,8 +21,13 @@ fn default_policies_and_counterparty_override_lookup() {
     let peer_default = [1u8; 32];
     let custom = vec![BudgetLimit::bytes(5_000, 1024)];
     let mut budgets = BudgetPolicy::default();
-    budgets.counterparty_overrides.push((peer_special, custom.clone()));
+    budgets
+        .counterparty_overrides
+        .push((peer_special, custom.clone()));
 
     assert_eq!(budgets.limits_for_peer(&peer_special), custom.as_slice());
-    assert_eq!(budgets.limits_for_peer(&peer_default), budgets.per_peer.as_slice());
+    assert_eq!(
+        budgets.limits_for_peer(&peer_default),
+        budgets.per_peer.as_slice()
+    );
 }

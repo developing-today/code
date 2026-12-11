@@ -37,7 +37,10 @@ fn challenge_expiry_and_wrong_signer_consume_nonce() {
     let sk = key(16);
     let wrong_sk = key(17);
     registry
-        .enrol(&session, SignedBinding::enrol(gen1_statement(acct.clone(), &sk), &sk).unwrap())
+        .enrol(
+            &session,
+            SignedBinding::enrol(gen1_statement(acct.clone(), &sk), &sk).unwrap(),
+        )
         .unwrap();
 
     let mut issuer = ChallengeIssuer::new("https://rp.example", 30).unwrap();
@@ -45,7 +48,10 @@ fn challenge_expiry_and_wrong_signer_consume_nonce() {
         .issue(&registry, &acct, ChallengePurpose::PasswordReplacement, 500)
         .unwrap();
     let r1 = c1.sign(&sk).unwrap();
-    assert_eq!(issuer.verify(&registry, &r1, 530), Err(BindingError::Expired));
+    assert_eq!(
+        issuer.verify(&registry, &r1, 530),
+        Err(BindingError::Expired)
+    );
     assert_eq!(issuer.outstanding(), 0);
 
     let c2 = issuer

@@ -5,7 +5,7 @@
 # Every upstream row (IDEA-0001..IDEA-0541) is upstream-verbatim except for additive IDEA-#### tokens in
 # depends_on/unblocks that make each edge symmetric; IDEA-0542..IDEA-0650 are the 109 Phase 1-2 ideas this branch's aggregation adds on top
 # (renumbered from the next free upstream ID; the old->new table is in doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md §8).
-# 652 entries, 516 symmetric DAG edges; 446 recorded, 171 open-issue, 17 partially-landed, 9 inferred, 9 set-aside.
+# 660 entries, 531 symmetric DAG edges; 446 recorded, 178 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 0 landed.
 # IDEA-#### IDs are stable: never renumber; append new entries at the end. Fields: id, title, statement,
 # area, kind, size (S/M/L/XL), tier (1 foundation, 2 programme, 3 item, 4 set-aside),
 # status (open-issue | recorded | partially-landed | landed | set-aside | inferred), sources, issues,
@@ -61,7 +61,7 @@ tier = 1
 status = "recorded"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "capability model, provider security model (#5905)"
-unblocks = "all provider families, gallery/provider admission; IDEA-0556, IDEA-0590, IDEA-0592, IDEA-0650"
+unblocks = "all provider families, gallery/provider admission; IDEA-0556, IDEA-0590, IDEA-0592, IDEA-0650; IDEA-0660; IDEA-0661"
 
 [[idea]]
 id = "IDEA-0005"
@@ -260,7 +260,7 @@ tier = 1
 status = "recorded"
 sources = ["pkgs/id/book/design/foundations.md"]
 depends_on = "content addressing"
-unblocks = "graph apps item 15, federation addressing, walk skeleton; IDEA-0561, IDEA-0597, IDEA-0629"
+unblocks = "graph apps item 15, federation addressing, walk skeleton; IDEA-0561, IDEA-0597, IDEA-0629; IDEA-0661"
 
 [[idea]]
 id = "IDEA-0020"
@@ -1234,7 +1234,7 @@ tier = 3
 status = "recorded"
 sources = ["pkgs/id/book/research/research-discovery-search.md"]
 depends_on = "Atlas retrieval pipeline"
-unblocks = "local-first search design"
+unblocks = "local-first search design; IDEA-0663"
 
 [[idea]]
 id = "IDEA-0094"
@@ -3469,7 +3469,7 @@ tier = 3
 status = "recorded"
 sources = ["pkgs/id/crates/id-worlds/src/world_session/gesture.rs:27"]
 depends_on = "gesture design Decision 4 revisit"
-unblocks = "multi-touch interaction in worlds on touch shells"
+unblocks = "multi-touch interaction in worlds on touch shells; IDEA-0662"
 
 [[idea]]
 id = "IDEA-0264"
@@ -3984,7 +3984,7 @@ tier = 3
 status = "recorded"
 sources = ["pkgs/id/crates/id-store/src/search.rs:12"]
 depends_on = "Phase 5 tag search (landed)"
-unblocks = "content search across notes and documents"
+unblocks = "content search across notes and documents; IDEA-0663"
 
 [[idea]]
 id = "IDEA-0303"
@@ -4861,8 +4861,9 @@ area = "apps"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-graph.md"]
+issues = [21852]
 depends_on = "partial replication #5800"
 unblocks = "offline graph apps, travel workflows"
 
@@ -5896,7 +5897,7 @@ tier = 3
 status = "partially-landed"
 sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/examples/tutorials/notes-wall/specializations.toml (sidecar declaration in the Track D format, validated by verify_specializations.py and id-caps::specialization; not enforced by runtime hosts yet)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "—"
-unblocks = "—; IDEA-0544, IDEA-0546, IDEA-0552, IDEA-0556, IDEA-0579, IDEA-0583, IDEA-0596, IDEA-0605, IDEA-0621, IDEA-0631, IDEA-0634, IDEA-0649, IDEA-0652"
+unblocks = "—; IDEA-0544, IDEA-0546, IDEA-0552, IDEA-0556, IDEA-0579, IDEA-0583, IDEA-0596, IDEA-0605, IDEA-0621, IDEA-0631, IDEA-0634, IDEA-0649, IDEA-0652; IDEA-0660"
 
 [[idea]]
 id = "IDEA-0448"
@@ -5961,7 +5962,7 @@ tier = 3
 status = "partially-landed"
 sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "—; IDEA-0552, IDEA-0578, IDEA-0634"
-unblocks = "—; IDEA-0484, IDEA-0601, IDEA-0602, IDEA-0603"
+unblocks = "—; IDEA-0484, IDEA-0601, IDEA-0602, IDEA-0603; IDEA-0667"
 
 [[idea]]
 id = "IDEA-0453"
@@ -6933,8 +6934,9 @@ area = "platforms"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+issues = [21853]
 depends_on = "IDEA-0524; IDEA-0525"
 unblocks = "honest performance expectations for game and swarm apps"
 
@@ -6974,6 +6976,7 @@ size = "M"
 tier = 1
 status = "partially-landed"
 sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+issues = [21464]
 depends_on = "IDEA-0473; IDEA-0471"
 unblocks = "client pre-flight; conformance capability-honesty checks; IDEA-0534, IDEA-0536, IDEA-0579, IDEA-0652"
 
@@ -7052,8 +7055,9 @@ size = "M"
 tier = 2
 status = "partially-landed"
 sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+issues = [21467]
 depends_on = "IDEA-0532; IDEA-0534; IDEA-0577, IDEA-0583"
-unblocks = "third-party platforms users can trust; IDEA-0634"
+unblocks = "third-party platforms users can trust; IDEA-0634; IDEA-0657; IDEA-0658; IDEA-0659"
 
 [[idea]]
 id = "IDEA-0540"
@@ -7595,7 +7599,7 @@ status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#14-part-b--12-proposed-new-cross-platform-component-kinds-semantic2-candidates", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
 issues = [21537]
 depends_on = "IDEA-0357, IDEA-0577"
-unblocks = "IDEA-0039, IDEA-0448, IDEA-0452"
+unblocks = "IDEA-0039, IDEA-0448, IDEA-0452; IDEA-0657; IDEA-0658; IDEA-0659"
 
 [[idea]]
 id = "IDEA-0579"
@@ -7927,7 +7931,7 @@ size = "L"
 tier = 3
 status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
-issues = [21552]
+issues = [21552, 21871]
 depends_on = "IDEA-0484; IDEA-0449, IDEA-0452, IDEA-0609"
 unblocks = "—"
 
@@ -7955,7 +7959,7 @@ size = "L"
 tier = 3
 status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
-issues = [21554]
+issues = [21554, 21871]
 depends_on = "IDEA-0009, IDEA-0449, IDEA-0450, IDEA-0487, IDEA-0599, IDEA-0600"
 unblocks = "—"
 
@@ -7967,8 +7971,9 @@ area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "doc/2026-11-01_design_id2146.md"]
+issues = [21555]
 depends_on = "IDEA-0320, IDEA-0447, IDEA-0450, IDEA-0451"
 unblocks = "—"
 
@@ -8305,8 +8310,9 @@ area = "clients-and-shells"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "pkgs/id/book/research/research-operations.md"]
+issues = [21855]
 depends_on = "IDEA-0447, IDEA-0455"
 unblocks = "—"
 
@@ -8436,8 +8442,9 @@ area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#53-internationalization-i18n-bidi--rtl--community-translation-overlays", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+issues = [21857]
 depends_on = "IDEA-0450, IDEA-0561, IDEA-0640"
 unblocks = "—"
 
@@ -8504,7 +8511,7 @@ tier = 2
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#73-capability-preserving-graph-search-zero-authority-leaks", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
 depends_on = "IDEA-0008, IDEA-0222, IDEA-0227, IDEA-0240, IDEA-0639"
-unblocks = "—"
+unblocks = "IDEA-0663"
 
 [[idea]]
 id = "IDEA-0647"
@@ -8634,4 +8641,115 @@ tier = 3
 status = "recorded"
 sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
 depends_on = "IDEA-0126, IDEA-0449"
+unblocks = "—"
+[[idea]]
+id = "IDEA-0657"
+title = "Godot presenter for Sketch on desktop and web"
+statement = "Present one unchanged Sketch world through Godot desktop and web exports, measuring session, authority and reconnect parity against the reference shell."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21847"]
+issues = [21847]
+depends_on = "IDEA-0539, IDEA-0578"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0658"
+title = "Phaser scene lifecycle and input parity for Sketch"
+statement = "Run Sketch as a Phaser scene against the same world host and prove scene restart releases its input and session subscriptions."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21848"]
+issues = [21848]
+depends_on = "IDEA-0539, IDEA-0578"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0659"
+title = "Unity and Unreal export qualification for ID worlds"
+statement = "Qualify native and web packaging, transport and licensing against recorded ID sessions and an exported player or packaged plugin for each available target."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21849"]
+issues = [21849]
+depends_on = "IDEA-0539, IDEA-0578"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0660"
+title = "Optional gyroscope navigation across Android and web"
+statement = "Map bounded local motion samples to graph navigation with common axis/unit fixtures, lifecycle checks and equivalent key and onscreen controls."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21844"]
+issues = [21844]
+depends_on = "IDEA-0004, IDEA-0447"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0661"
+title = "NDEF label to reader-authorized object preview"
+statement = "Open the same permitted graph reference from an NDEF tag or pasted reference through the ordinary URI reader, preserving permissions and offline resolution."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21845"]
+issues = [21845]
+depends_on = "IDEA-0004, IDEA-0019"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0662"
+title = "Cross-shell pinch zoom as a graph viewport action"
+statement = "Replay a two-contact trace across Android and browser graph viewports; preserve single-contact refusal for v1 remote sessions and demonstrate equivalent keyboard zoom."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21846"]
+issues = [21846]
+depends_on = "IDEA-0263"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0663"
+title = "Find a past note through Atlas and reopen the permitted source"
+statement = "Drive text and web readers from the same manifest and reader-scoped query, returning stable provenance and opening the exact permitted source revision."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "partially-landed"
+sources = ["https://github.com/developing-today/code/issues/21851", "https://github.com/developing-today/code/pull/21883", "https://github.com/dezren39/fleet/actions/runs/48693732966/job/149675477487", "https://github.com/dezren39/fleet/actions/runs/48695437064/job/149681294907"]
+issues = [21851, 21887]
+depends_on = "IDEA-0093, IDEA-0302, IDEA-0646"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0667"
+title = "Manifest-derived ID app roster and per-surface evidence"
+statement = "Derive the packaged app roster from tracked manifests and distinguish declared shell support from dated runtime evidence for each surface."
+area = "apps"
+kind = "proposal"
+size = "S"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21850"]
+issues = [21850]
+depends_on = "IDEA-0452"
 unblocks = "—"

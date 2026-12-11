@@ -38,7 +38,10 @@ fn transfer_verification_enforces_matching_payload_signers_same_key_and_expiry()
         expires: 2_100,
     };
 
-    assert_eq!(stmt.sign_offer("bad", &new_k), Err(DelegationError::WrongSigner));
+    assert_eq!(
+        stmt.sign_offer("bad", &new_k),
+        Err(DelegationError::WrongSigner)
+    );
     assert_eq!(
         stmt.sign_acceptance("bad", &old_k),
         Err(DelegationError::WrongSigner)

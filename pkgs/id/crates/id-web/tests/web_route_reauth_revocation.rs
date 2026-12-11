@@ -102,7 +102,9 @@ impl Reauthorizer for DenyReauth {
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized { problem: "revoked".to_string() })
+        Err(AdmissionRejection::Unauthorized {
+            problem: "revoked".to_string(),
+        })
     }
 }
 
@@ -116,14 +118,25 @@ fn web_route_reauth_revocation_blocks_handler_and_commit() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("DELETE", "/v1/x"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("DELETE", "/v1/x"),
+    );
     let runs = Arc::new(AtomicUsize::new(0));
     let runs_c = runs.clone();
 
-    let res = admission.admit_route(op("web-revoked-1"), &env, &ctx("alice", TENANT_A), move |_| {
-        runs_c.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    });
+    let res = admission.admit_route(
+        op("web-revoked-1"),
+        &env,
+        &ctx("alice", TENANT_A),
+        move |_| {
+            runs_c.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+    );
 
     assert!(res.is_err());
     assert_eq!(runs.load(Ordering::SeqCst), 0);

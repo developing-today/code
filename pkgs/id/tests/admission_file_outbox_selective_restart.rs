@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -98,7 +98,9 @@ use id::admission::FileOutboxJournal;
 
 struct CondOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for CondOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -127,10 +129,23 @@ fn file_outbox_partial_delivery_persists_across_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f.clone(), c1.clone())));
-        p.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f.clone(), c2.clone())));
-        let _ = p.run(op("st-fop-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
-        assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)), (1, 0));
+        p.register_outbox(Arc::new(CondOut(
+            HookId::new("o1").unwrap(),
+            ok_f.clone(),
+            c1.clone(),
+        )));
+        p.register_outbox(Arc::new(CondOut(
+            HookId::new("o2").unwrap(),
+            fail_f.clone(),
+            c2.clone(),
+        )));
+        let _ = p
+            .run(op("st-fop-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap();
+        assert_eq!(
+            (c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)),
+            (1, 0)
+        );
     }
 
     fail_f.store(false, Ordering::SeqCst);
@@ -140,9 +155,20 @@ fn file_outbox_partial_delivery_persists_across_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_f, c1.clone())));
-    p2.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_f, c2.clone())));
+    p2.register_outbox(Arc::new(CondOut(
+        HookId::new("o1").unwrap(),
+        ok_f,
+        c1.clone(),
+    )));
+    p2.register_outbox(Arc::new(CondOut(
+        HookId::new("o2").unwrap(),
+        fail_f,
+        c2.clone(),
+    )));
     let remaining = p2.retry_outbox().unwrap();
     assert!(remaining.is_empty());
-    assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)), (1, 1));
+    assert_eq!(
+        (c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst)),
+        (1, 1)
+    );
 }

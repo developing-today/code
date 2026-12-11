@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -123,6 +123,11 @@ fn pipeline_reusing_operation_id_with_different_graph_refused() {
     let e1 = make(1);
     let e2 = make(2);
 
-    let _ = p.run(op("st-gr-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
-    assert!(p.run(op("st-gr-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
+    let _ = p
+        .run(op("st-gr-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
+    assert!(
+        p.run(op("st-gr-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
 }

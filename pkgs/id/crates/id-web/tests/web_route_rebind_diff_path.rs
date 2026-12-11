@@ -99,12 +99,30 @@ fn web_route_refuses_operation_id_rebind_with_different_path() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let e1 = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/alpha"));
-    let e2 = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/beta"));
+    let e1 = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/alpha"),
+    );
+    let e2 = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/beta"),
+    );
 
     assert!(matches!(
-        admission.admit_route(op("w-path-reb"), &e1, &ctx("alice", TENANT_A), |_| Ok(1)).unwrap(),
+        admission
+            .admit_route(op("w-path-reb"), &e1, &ctx("alice", TENANT_A), |_| Ok(1))
+            .unwrap(),
         WebRouteAdmissionOutcome::Committed { .. }
     ));
-    assert!(admission.admit_route(op("w-path-reb"), &e2, &ctx("alice", TENANT_A), |_| Ok(2)).is_err());
+    assert!(
+        admission
+            .admit_route(op("w-path-reb"), &e2, &ctx("alice", TENANT_A), |_| Ok(2))
+            .is_err()
+    );
 }

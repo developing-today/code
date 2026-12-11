@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -123,7 +129,17 @@ fn events_admission_refuses_truncated_wire_envelopes() {
     for cut in [0, 1, wire.len() / 2, wire.len() - 1] {
         let ok = Envelope::decode(&wire[..cut])
             .ok()
-            .and_then(|e| admission.admit(&mut store, op(&format!("ev-tw-{cut}")), &e, &ctx("alice", TENANT_A), 0).ok())
+            .and_then(|e| {
+                admission
+                    .admit(
+                        &mut store,
+                        op(&format!("ev-tw-{cut}")),
+                        &e,
+                        &ctx("alice", TENANT_A),
+                        0,
+                    )
+                    .ok()
+            })
             .is_some();
         assert!(!ok, "truncated len {cut} must fail");
     }

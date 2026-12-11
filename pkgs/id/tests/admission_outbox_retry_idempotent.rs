@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,7 +96,9 @@ impl Reauthorizer for FlexReauth {
 
 struct OkOutbox(HookId, Arc<AtomicUsize>);
 impl OutboxHook for OkOutbox {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -112,10 +114,20 @@ fn retry_outbox_after_clean_delivery_is_idempotent_noop() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(OkOutbox(HookId::new("ok-ob").unwrap(), count.clone())));
+    pipeline.register_outbox(Arc::new(OkOutbox(
+        HookId::new("ok-ob").unwrap(),
+        count.clone(),
+    )));
     let env = signed_env("alice", &key(11), TENANT_A, b"ob-noop".to_vec());
 
-    let _ = pipeline.run(op("st-ob-noop-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let _ = pipeline
+        .run(
+            op("st-ob-noop-1"),
+            &env,
+            &ctx("alice", TENANT_A),
+            |_| Ok(()),
+        )
+        .unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 1);
 
     for _ in 0..3 {

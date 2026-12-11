@@ -248,3 +248,42 @@ export function releaseSnapshotsFromRows(
 export function loadReleaseSnapshots(db: SqlDb, pool: readonly ProjectPoolItem[]): ReleaseSnapshot[] {
   return releaseSnapshotsFromRows(db.all<StoredSnapshotRow>(RELEASE_SNAPSHOTS_SQL), pool);
 }
+
+export interface QuotaProjectionRow {
+  snapshot_id: string;
+  generated_at: string;
+  source: string;
+  quota_json: string;
+  recorded_at: string;
+}
+
+export interface QuotaProjectionSnapshot {
+  snapshotId: string;
+  generatedAt: string;
+  source: string;
+  quota: Record<string, unknown>;
+}
+
+export const LATEST_QUOTA_PROJECTION_SQL = `SELECT snapshot_id, generated_at, source, quota_json, recorded_at
+     FROM pm_quota_snapshots ORDER BY generated_at DESC, recorded_at DESC LIMIT 1`;
+
+/** The latest quota projection, or null until the separate writer
+ * slice has landed a snapshot. Malformed stored JSON fails loudly. */
+export function quotaProjectionFromRows(rows: readonly QuotaProjectionRow[]): QuotaProjectionSnapshot | null {
+  const row = rows[0];
+  if (!row) return null;
+  const quota: unknown = JSON.parse(row.quota_json);
+  if (typeof quota !== "object" || quota === null || Array.isArray(quota)) {
+    throw new Error("stored quota projection is not a JSON object");
+  }
+  return {
+    snapshotId: row.snapshot_id,
+    generatedAt: row.generated_at,
+    source: row.source,
+    quota: quota as Record<string, unknown>,
+  };
+}
+
+export function loadQuotaProjection(db: SqlDb): QuotaProjectionSnapshot | null {
+  return quotaProjectionFromRows(db.all<QuotaProjectionRow>(LATEST_QUOTA_PROJECTION_SQL));
+}

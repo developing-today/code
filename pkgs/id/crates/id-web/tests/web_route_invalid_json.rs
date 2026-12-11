@@ -97,10 +97,15 @@ fn invalid_json_payloads_are_refused_before_commit() {
         let env = carrier(WEB_ROUTE_DOMAIN, "alice", &alice, TENANT_A, bytes.to_vec());
         let mut called = false;
         let err = admission
-            .admit_route(op(&format!("op-json-{idx}")), &env, &ctx("alice", TENANT_A), |_| {
-                called = true;
-                Ok(())
-            })
+            .admit_route(
+                op(&format!("op-json-{idx}")),
+                &env,
+                &ctx("alice", TENANT_A),
+                |_| {
+                    called = true;
+                    Ok(())
+                },
+            )
             .unwrap_err();
         assert_eq!(err.stage(), "gate");
         assert_eq!(err.class(), "malformed");

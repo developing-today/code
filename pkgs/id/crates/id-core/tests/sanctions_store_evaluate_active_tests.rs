@@ -6,11 +6,11 @@
     missing_debug_implementations
 )]
 
-use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_core::boundary::EnforcementPoint;
 use id_core::sanctions::{ListSource, ListVersion, SanctionsBoundary, SanctionsEntry};
 use id_core::sanctions_store::sign_list;
+use std::collections::BTreeSet;
 
 fn supplier_key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -77,9 +77,17 @@ fn evaluate_active_requires_active_version_and_stamps_version_ref() {
     );
 
     store
-        .stage(signed_version(&key, "live-list", 1, 100, vec![country("CU")]))
+        .stage(signed_version(
+            &key,
+            "live-list",
+            1,
+            100,
+            vec![country("CU")],
+        ))
         .unwrap();
-    store.validate("live-list", 1, &key.verifying_key()).unwrap();
+    store
+        .validate("live-list", 1, &key.verifying_key())
+        .unwrap();
     store.activate("live-list", 1, 100).unwrap();
 
     let decision = store

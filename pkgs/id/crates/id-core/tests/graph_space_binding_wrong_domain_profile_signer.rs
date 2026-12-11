@@ -31,20 +31,37 @@ fn verify_binding_rejects_wrong_domain_profile_and_foreign_signer() {
     let owner_addr = SpaceAddress::for_key(owner.verifying_key().to_bytes()).unwrap();
     let dispatch = ProfileDispatch::default();
 
-    let wrong_domain = make_env("id/other", SPACE_BINDING_PROFILE, owner_addr.to_bytes(), &owner);
+    let wrong_domain = make_env(
+        "id/other",
+        SPACE_BINDING_PROFILE,
+        owner_addr.to_bytes(),
+        &owner,
+    );
     assert_eq!(
         verify_binding(&wrong_domain, &dispatch),
         Err(SpaceError::WrongDomain("id/other".to_owned()))
     );
 
-    let wrong_profile = make_env(SPACE_BINDING_DOMAIN, "space-binding/v2", owner_addr.to_bytes(), &owner);
+    let wrong_profile = make_env(
+        SPACE_BINDING_DOMAIN,
+        "space-binding/v2",
+        owner_addr.to_bytes(),
+        &owner,
+    );
     assert_eq!(
         verify_binding(&wrong_profile, &dispatch),
-        Err(SpaceError::UnsupportedProfile("space-binding/v2".to_owned()))
+        Err(SpaceError::UnsupportedProfile(
+            "space-binding/v2".to_owned()
+        ))
     );
 
     // Valid signature by `other`, but payload names `owner`'s space address.
-    let wrong_signer = make_env(SPACE_BINDING_DOMAIN, SPACE_BINDING_PROFILE, owner_addr.to_bytes(), &other);
+    let wrong_signer = make_env(
+        SPACE_BINDING_DOMAIN,
+        SPACE_BINDING_PROFILE,
+        owner_addr.to_bytes(),
+        &other,
+    );
     assert_eq!(
         verify_binding(&wrong_signer, &dispatch),
         Err(SpaceError::WrongSigner)

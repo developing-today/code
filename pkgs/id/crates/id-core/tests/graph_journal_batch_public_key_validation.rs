@@ -31,13 +31,18 @@ fn batch_constants_and_public_key_validation_rules() {
     order2[31] = 0x7F;
     assert!(matches!(
         validate_ed25519_public_key(&order2, "writer_set.writers"),
-        Err(JournalError::WeakKey { field: "writer_set.writers" })
+        Err(JournalError::WeakKey {
+            field: "writer_set.writers"
+        })
     ));
 
     // All-0xFF is not a valid canonical compressed EdwardsY encoding.
     let invalid = [0xFFu8; 32];
     assert!(matches!(
         validate_ed25519_public_key(&invalid, "body.key"),
-        Err(JournalError::InvalidField { field: "body.key", .. })
+        Err(JournalError::InvalidField {
+            field: "body.key",
+            ..
+        })
     ));
 }

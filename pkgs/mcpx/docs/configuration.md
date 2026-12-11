@@ -1116,6 +1116,7 @@ No registry install or project link is performed unless prepare is requested.
 | `script.permissions` | string | `all` | client | no | `--script-permissions`, `--permissions` | `MCPX_SCRIPT_PERMISSIONS`, `MCPX_PERMISSIONS` | permission profiles, composed in order, or raw: flags | `TestScriptPermissionsSandboxesNode` |
 | `script.prefix` | source | *(empty)* | client | no | `--script-prefix` | `MCPX_SCRIPT_PREFIX` | runs after globals are installed, before the script | `TestScriptPrefixIsReachableFromTheEnvironment` |
 | `script.profiles` | string | *(empty)* | client | no | `--script-profiles` | `MCPX_SCRIPT_PROFILES` | user profiles: {name: {deno: [flags], node: [flags]}} or {name: "raw flags"} | `TestScriptProfilesDefinesAProfile` |
+| `script.resultBudget` | bytes | `0` | call | yes | `--script-result-budget` | `MCPX_SCRIPT_RESULT_BUDGET` | spill an emitted or final value over this size to an artifact | `TestScriptResultBudgetSpillsALargeEmitFromTheEnvironment` |
 | `script.runtime` | string | `auto` | client | no | `--script-runtime`, `--runtime` | `MCPX_SCRIPT_RUNTIME` | which JavaScript runtime executes the script | `TestScriptRuntimeSelectsTheRuntime` |
 | `script.runtimeOrder` | list | `deno,bun,node` | client | no | `--script-runtime-order` | `MCPX_SCRIPT_RUNTIME_ORDER` | the runtimes auto tries, in order | `TestScriptRuntimeOrderRanksTheAutoPick` |
 | `script.runtimes` | string | *(empty)* | client | no | `--script-runtimes` | `MCPX_SCRIPT_RUNTIMES` | named runtime binaries: {name: {kind, bin, args}} | `TestScriptRuntimesDeclaresARuntime` |

@@ -185,6 +185,7 @@ func (a *App) localService(store *artifacts.Store, c *Client, cfg *config.Config
 	lim.ChunkBytes = set.Bytes("artifacts.chunkBytes")
 	lim.InterceptImages = set.Bool("artifacts.interceptImages")
 	lim.StdoutLimit = set.Bytes("exec.maxOutputBytes")
+	lim.ResultBudget = set.Bytes("script.resultBudget")
 	svc := &execsvc.Service{
 		Store: store,
 		// The script runs in this process's machine, and the daemon whose

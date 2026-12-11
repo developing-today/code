@@ -92,8 +92,12 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
 
 struct OkPrep(HookId);
 impl PrepareHook for OkPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ok" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ok"
+    }
     fn prepare(&self, _input: &PrepareInput) -> PrepareDecision {
         PrepareDecision::Proceed
     }
@@ -101,10 +105,16 @@ impl PrepareHook for OkPrep {
 
 struct VetoPrep(HookId);
 impl PrepareHook for VetoPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "veto" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "veto"
+    }
     fn prepare(&self, _input: &PrepareInput) -> PrepareDecision {
-        PrepareDecision::Veto { reason: "policy".to_string() }
+        PrepareDecision::Veto {
+            reason: "policy".to_string(),
+        }
     }
 }
 
@@ -121,13 +131,21 @@ fn web_route_second_prepare_hook_veto_aborts_handler() {
     pipeline.register_prepare(Arc::new(OkPrep(HookId::new("p1").unwrap())));
     pipeline.register_prepare(Arc::new(VetoPrep(HookId::new("p2").unwrap())));
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v2"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v2"),
+    );
 
-    assert!(admission
-        .admit_route(op("web-v2-1"), &env, &ctx("alice", TENANT_A), |_| {
-            called_c.store(true, Ordering::SeqCst);
-            Ok(())
-        })
-        .is_err());
+    assert!(
+        admission
+            .admit_route(op("web-v2-1"), &env, &ctx("alice", TENANT_A), |_| {
+                called_c.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .is_err()
+    );
     assert!(!called.load(Ordering::SeqCst));
 }

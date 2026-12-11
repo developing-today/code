@@ -99,15 +99,27 @@ fn web_route_handler_error_leaves_operation_retryable() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/retry"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/retry"),
+    );
 
-    let first = admission.admit_route::<u32>(op("web-err-1"), &env, &ctx("alice", TENANT_A), |_| {
-        Err("db busy".to_string())
-    });
+    let first =
+        admission.admit_route::<u32>(op("web-err-1"), &env, &ctx("alice", TENANT_A), |_| {
+            Err("db busy".to_string())
+        });
     assert!(first.is_err());
 
     let second = admission
-        .admit_route(op("web-err-1"), &env, &ctx("alice", TENANT_A), |_| Ok(200u32))
+        .admit_route(op("web-err-1"), &env, &ctx("alice", TENANT_A), |_| {
+            Ok(200u32)
+        })
         .unwrap();
-    assert!(matches!(second, WebRouteAdmissionOutcome::Committed { result: 200, .. }));
+    assert!(matches!(
+        second,
+        WebRouteAdmissionOutcome::Committed { result: 200, .. }
+    ));
 }

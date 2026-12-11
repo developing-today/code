@@ -99,13 +99,31 @@ fn web_route_handler_err_leaves_operation_id_retryable() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/retry"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/retry"),
+    );
 
-    assert!(admission
-        .admit_route(op("web-herr-1"), &env, &ctx("alice", TENANT_A), |_| Err::<(), _>("boom".to_string()))
-        .is_err());
+    assert!(
+        admission
+            .admit_route(op("web-herr-1"), &env, &ctx("alice", TENANT_A), |_| Err::<
+                (),
+                _,
+            >(
+                "boom".to_string()
+            ))
+            .is_err()
+    );
     let ok = admission
-        .admit_route(op("web-herr-1"), &env, &ctx("alice", TENANT_A), |_| Ok("ok"))
+        .admit_route(op("web-herr-1"), &env, &ctx("alice", TENANT_A), |_| {
+            Ok("ok")
+        })
         .unwrap();
-    assert!(matches!(ok, WebRouteAdmissionOutcome::Committed { result: "ok", .. }));
+    assert!(matches!(
+        ok,
+        WebRouteAdmissionOutcome::Committed { result: "ok", .. }
+    ));
 }

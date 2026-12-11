@@ -3,8 +3,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -116,8 +116,17 @@ fn full_backup_lifecycle_enforces_tombstone_and_purge_invariants() {
     let sig1 = sign_upload(&alice, &blob, 1).unwrap();
     let env1 = carrier(BACKUP_UPLOAD_DOMAIN, &alice, blob.clone());
     assert!(matches!(
-        adm.admit_upload(&mut store, op("op-1"), &env1, &alice_pub, 1, &sig1, &ctx(), 100)
-            .unwrap(),
+        adm.admit_upload(
+            &mut store,
+            op("op-1"),
+            &env1,
+            &alice_pub,
+            1,
+            &sig1,
+            &ctx(),
+            100
+        )
+        .unwrap(),
         BackupAdmissionOutcome::Committed { .. }
     ));
 
@@ -125,8 +134,17 @@ fn full_backup_lifecycle_enforces_tombstone_and_purge_invariants() {
     let sig2 = sign_upload(&alice, &blob, 2).unwrap();
     let env2 = carrier(BACKUP_UPLOAD_DOMAIN, &alice, blob.clone());
     assert!(matches!(
-        adm.admit_upload(&mut store, op("op-2"), &env2, &alice_pub, 2, &sig2, &ctx(), 200)
-            .unwrap(),
+        adm.admit_upload(
+            &mut store,
+            op("op-2"),
+            &env2,
+            &alice_pub,
+            2,
+            &sig2,
+            &ctx(),
+            200
+        )
+        .unwrap(),
         BackupAdmissionOutcome::Committed { .. }
     ));
     assert_eq!(store.record(&alice_pub).unwrap().epoch(), 2);
@@ -139,8 +157,16 @@ fn full_backup_lifecycle_enforces_tombstone_and_purge_invariants() {
     );
     let del2_sig = sign_delete(&alice, 2);
     assert!(matches!(
-        adm.admit_delete(&mut store, op("op-del-2"), &del2, &alice_pub, 2, &del2_sig, &ctx())
-            .unwrap(),
+        adm.admit_delete(
+            &mut store,
+            op("op-del-2"),
+            &del2,
+            &alice_pub,
+            2,
+            &del2_sig,
+            &ctx()
+        )
+        .unwrap(),
         BackupAdmissionOutcome::Committed { .. }
     ));
     assert!(store.tombstone(&alice_pub).is_some());
@@ -148,7 +174,16 @@ fn full_backup_lifecycle_enforces_tombstone_and_purge_invariants() {
 
     // 4. Replay of epoch 2 upload under fresh op fails at commit (Tombstoned); no outbox fire.
     let err = adm
-        .admit_upload(&mut store, op("op-2-replay"), &env2, &alice_pub, 2, &sig2, &ctx(), 300)
+        .admit_upload(
+            &mut store,
+            op("op-2-replay"),
+            &env2,
+            &alice_pub,
+            2,
+            &sig2,
+            &ctx(),
+            300,
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "commit");
     assert_eq!(outbox_count.load(Ordering::SeqCst), 3);
@@ -157,8 +192,17 @@ fn full_backup_lifecycle_enforces_tombstone_and_purge_invariants() {
     let sig3 = sign_upload(&alice, &blob, 3).unwrap();
     let env3 = carrier(BACKUP_UPLOAD_DOMAIN, &alice, blob.clone());
     assert!(matches!(
-        adm.admit_upload(&mut store, op("op-3"), &env3, &alice_pub, 3, &sig3, &ctx(), 400)
-            .unwrap(),
+        adm.admit_upload(
+            &mut store,
+            op("op-3"),
+            &env3,
+            &alice_pub,
+            3,
+            &sig3,
+            &ctx(),
+            400
+        )
+        .unwrap(),
         BackupAdmissionOutcome::Committed { .. }
     ));
     let del3 = carrier(
@@ -167,8 +211,16 @@ fn full_backup_lifecycle_enforces_tombstone_and_purge_invariants() {
         delete_message(&key_hash(&alice_pub), 3),
     );
     let del3_sig = sign_delete(&alice, 3);
-    adm.admit_delete(&mut store, op("op-del-3"), &del3, &alice_pub, 3, &del3_sig, &ctx())
-        .unwrap();
+    adm.admit_delete(
+        &mut store,
+        op("op-del-3"),
+        &del3,
+        &alice_pub,
+        3,
+        &del3_sig,
+        &ctx(),
+    )
+    .unwrap();
     assert!(store.purge_tombstone(&alice_pub));
     assert_eq!(outbox_count.load(Ordering::SeqCst), 5);
 
@@ -176,7 +228,16 @@ fn full_backup_lifecycle_enforces_tombstone_and_purge_invariants() {
     let sig4 = sign_upload(&alice, &blob, 4).unwrap();
     let env4 = carrier(BACKUP_UPLOAD_DOMAIN, &alice, blob);
     let purged_err = adm
-        .admit_upload(&mut store, op("op-4"), &env4, &alice_pub, 4, &sig4, &ctx(), 500)
+        .admit_upload(
+            &mut store,
+            op("op-4"),
+            &env4,
+            &alice_pub,
+            4,
+            &sig4,
+            &ctx(),
+            500,
+        )
         .unwrap_err();
     assert_eq!(purged_err.stage(), "commit");
     assert_eq!(outbox_count.load(Ordering::SeqCst), 5);

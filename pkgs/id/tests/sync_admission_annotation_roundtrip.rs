@@ -54,7 +54,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -108,10 +114,16 @@ use id::admission::{Annotation, HookId, PrepareDecision, PrepareHook, PrepareInp
 
 struct TagPrep(HookId);
 impl PrepareHook for TagPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "sync" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "sync"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new("sync", "peer", b"p1".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("sync", "peer", b"p1".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -131,11 +143,19 @@ fn sync_admission_preserves_prepare_annotations_on_commit_and_replay() {
     let ev = signed_event(22, 0, None);
     let env = carrier_domain(SYNC_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
 
-    match admission.admit(&mut store, op("sy-ann-1"), &env, &ctx("alice", TENANT_A), 0).unwrap() {
-        SyncAdmissionOutcome::Committed { annotations, .. } => assert_eq!(annotations[0].value(), b"p1"),
+    match admission
+        .admit(&mut store, op("sy-ann-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap()
+    {
+        SyncAdmissionOutcome::Committed { annotations, .. } => {
+            assert_eq!(annotations[0].value(), b"p1")
+        }
         other => panic!("expected Committed, got {other:?}"),
     }
-    match admission.admit(&mut store, op("sy-ann-1"), &env, &ctx("alice", TENANT_A), 0).unwrap() {
+    match admission
+        .admit(&mut store, op("sy-ann-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap()
+    {
         SyncAdmissionOutcome::AlreadyCommitted { .. } => {
             // AlreadyCommitted carries only the receipt; the annotations are
             // resolved by ledger readback (production contract).

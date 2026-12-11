@@ -9,7 +9,13 @@
 use ed25519_dalek::SigningKey;
 use id_core::transport_advertisement::{TransportAdvertisement, select_freshest};
 
-fn signed_ad(key: &SigningKey, subject: &str, seq: u64, issued_at: u64, ttl: u64) -> id_core::transport_advertisement::SignedAdvertisement {
+fn signed_ad(
+    key: &SigningKey,
+    subject: &str,
+    seq: u64,
+    issued_at: u64,
+    ttl: u64,
+) -> id_core::transport_advertisement::SignedAdvertisement {
     TransportAdvertisement {
         subject: subject.to_string(),
         transports: vec![],

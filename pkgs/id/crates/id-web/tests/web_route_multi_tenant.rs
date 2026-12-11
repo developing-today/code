@@ -11,9 +11,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -126,7 +126,12 @@ fn multi_tenant_and_multi_signer_isolation_holds() {
     let env_b = carrier(WEB_ROUTE_DOMAIN, "bob", &bob, TENANT_B, pb);
 
     let cross_tenant = admission
-        .admit_route(op("op-cross-t"), &env_a, &ctx("alice", TENANT_B), |_| Ok(()))
+        .admit_route(
+            op("op-cross-t"),
+            &env_a,
+            &ctx("alice", TENANT_B),
+            |_| Ok(()),
+        )
         .unwrap_err();
     assert_eq!(cross_tenant.stage(), "gate");
     assert_eq!(cross_tenant.class(), "unauthorized");
@@ -143,6 +148,12 @@ fn multi_tenant_and_multi_signer_isolation_holds() {
     let ok_b = admission
         .admit_route(op("op-b"), &env_b, &ctx("bob", TENANT_B), |_| Ok("b"))
         .unwrap();
-    assert!(matches!(ok_a, WebRouteAdmissionOutcome::Committed { result: "a", .. }));
-    assert!(matches!(ok_b, WebRouteAdmissionOutcome::Committed { result: "b", .. }));
+    assert!(matches!(
+        ok_a,
+        WebRouteAdmissionOutcome::Committed { result: "a", .. }
+    ));
+    assert!(matches!(
+        ok_b,
+        WebRouteAdmissionOutcome::Committed { result: "b", .. }
+    ));
 }

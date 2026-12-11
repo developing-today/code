@@ -13,8 +13,12 @@ use id_core::signed_envelope::EnvelopeId;
 
 #[test]
 fn writer_set_validates_strict_chain_vs_causal_dag_and_contains() {
-    let k1 = SigningKey::from_bytes(&[1u8; 32]).verifying_key().to_bytes();
-    let k2 = SigningKey::from_bytes(&[2u8; 32]).verifying_key().to_bytes();
+    let k1 = SigningKey::from_bytes(&[1u8; 32])
+        .verifying_key()
+        .to_bytes();
+    let k2 = SigningKey::from_bytes(&[2u8; 32])
+        .verifying_key()
+        .to_bytes();
 
     let empty = WriterSetSpec {
         epoch: 0,
@@ -22,7 +26,10 @@ fn writer_set_validates_strict_chain_vs_causal_dag_and_contains() {
     };
     assert!(matches!(
         empty.validate(JournalMode::StrictChain),
-        Err(JournalError::InvalidField { field: "writer_set.writers", .. })
+        Err(JournalError::InvalidField {
+            field: "writer_set.writers",
+            ..
+        })
     ));
 
     let one = WriterSetSpec {
@@ -40,14 +47,19 @@ fn writer_set_validates_strict_chain_vs_causal_dag_and_contains() {
     };
     assert!(matches!(
         two.validate(JournalMode::StrictChain),
-        Err(JournalError::InvalidField { field: "writer_set.writers", .. })
+        Err(JournalError::InvalidField {
+            field: "writer_set.writers",
+            ..
+        })
     ));
     assert!(two.validate(JournalMode::CausalDag).is_ok());
 }
 
 #[test]
 fn checkpoint_policy_and_payload_validation_enforce_bounds() {
-    let w1 = SigningKey::from_bytes(&[3u8; 32]).verifying_key().to_bytes();
+    let w1 = SigningKey::from_bytes(&[3u8; 32])
+        .verifying_key()
+        .to_bytes();
 
     let zero_cadence = JournalCheckpointPolicy {
         max_entries: 0,
@@ -56,7 +68,10 @@ fn checkpoint_policy_and_payload_validation_enforce_bounds() {
     };
     assert!(matches!(
         zero_cadence.validate(),
-        Err(JournalError::InvalidField { field: "checkpoint_policy.max_entries", .. })
+        Err(JournalError::InvalidField {
+            field: "checkpoint_policy.max_entries",
+            ..
+        })
     ));
 
     let bad_quorum = JournalCheckpointPolicy {
@@ -66,7 +81,10 @@ fn checkpoint_policy_and_payload_validation_enforce_bounds() {
     };
     assert!(matches!(
         bad_quorum.validate(),
-        Err(JournalError::InvalidField { field: "checkpoint_policy.quorum_m", .. })
+        Err(JournalError::InvalidField {
+            field: "checkpoint_policy.quorum_m",
+            ..
+        })
     ));
 
     let good_policy = JournalCheckpointPolicy {

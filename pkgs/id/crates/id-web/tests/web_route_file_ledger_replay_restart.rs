@@ -95,7 +95,13 @@ fn web_route_file_ledger_replay_after_restart_skips_handler() {
     let tmp = tempfile::tempdir().unwrap();
     let ldir = tmp.path().join("ledger");
     let odir = tmp.path().join("outbox");
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/flrep"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/flrep"),
+    );
 
     {
         let p = AdmissionPipeline::new(
@@ -105,7 +111,9 @@ fn web_route_file_ledger_replay_after_restart_skips_handler() {
             Arc::new(FileOutboxJournal::new(&odir)),
         );
         let adm = WebRouteAdmission::new(p);
-        let first = adm.admit_route(op("web-flr-1"), &env, &ctx("alice", TENANT_A), |_| Ok(1)).unwrap();
+        let first = adm
+            .admit_route(op("web-flr-1"), &env, &ctx("alice", TENANT_A), |_| Ok(1))
+            .unwrap();
         assert!(matches!(first, WebRouteAdmissionOutcome::Committed { .. }));
     }
 
@@ -124,6 +132,9 @@ fn web_route_file_ledger_replay_after_restart_skips_handler() {
             Ok(2)
         })
         .unwrap();
-    assert!(matches!(replay, WebRouteAdmissionOutcome::AlreadyCommitted { .. }));
+    assert!(matches!(
+        replay,
+        WebRouteAdmissionOutcome::AlreadyCommitted { .. }
+    ));
     assert!(!called.load(Ordering::SeqCst));
 }

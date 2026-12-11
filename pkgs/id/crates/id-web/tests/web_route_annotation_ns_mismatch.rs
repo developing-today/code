@@ -94,12 +94,14 @@ use id_store::admission::Annotation;
 
 struct BadNsPrep(HookId);
 impl PrepareHook for BadNsPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "owned" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "owned"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![
-            Annotation::new("other", "k", b"v".to_vec()).unwrap(),
-        ])
+        PrepareDecision::Annotate(vec![Annotation::new("other", "k", b"v".to_vec()).unwrap()])
     }
 }
 
@@ -113,13 +115,23 @@ fn web_route_rejects_foreign_annotation_namespace_before_handler() {
     );
     pipeline.register_prepare(Arc::new(BadNsPrep(HookId::new("wbns").unwrap())));
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/ns"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/ns"),
+    );
     let runs = Arc::new(AtomicUsize::new(0));
     let rc = runs.clone();
 
-    assert!(admission.admit_route(op("w-bns-1"), &env, &ctx("alice", TENANT_A), move |_| {
-        rc.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }).is_err());
+    assert!(
+        admission
+            .admit_route(op("w-bns-1"), &env, &ctx("alice", TENANT_A), move |_| {
+                rc.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+            .is_err()
+    );
     assert_eq!(runs.load(Ordering::SeqCst), 0);
 }

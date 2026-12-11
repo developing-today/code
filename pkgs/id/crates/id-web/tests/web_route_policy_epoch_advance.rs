@@ -100,16 +100,32 @@ fn web_route_advancing_policy_epoch_admits_subsequent_requests() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let e1 = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/ep/1"));
-    let e2 = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/ep/2"));
+    let e1 = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/ep/1"),
+    );
+    let e2 = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/ep/2"),
+    );
 
     assert!(matches!(
-        admission.admit_route(op("web-ep-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(1)).unwrap(),
+        admission
+            .admit_route(op("web-ep-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(1))
+            .unwrap(),
         WebRouteAdmissionOutcome::Committed { .. }
     ));
     reauth.0.store(9, Ordering::SeqCst);
     assert!(matches!(
-        admission.admit_route(op("web-ep-2"), &e2, &ctx("alice", TENANT_A), |_| Ok(2)).unwrap(),
+        admission
+            .admit_route(op("web-ep-2"), &e2, &ctx("alice", TENANT_A), |_| Ok(2))
+            .unwrap(),
         WebRouteAdmissionOutcome::Committed { .. }
     ));
 }

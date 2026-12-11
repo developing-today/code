@@ -122,11 +122,26 @@ fn web_route_admits_predecessor_linked_envelopes_with_distinct_ids() {
     let id2 = e2.id(RAW).unwrap();
     assert_ne!(id1, id2);
 
-    let o1 = admission.admit_route(op("chain-1"), &e1, &ctx("alice", TENANT_A), |r| Ok(r.path.clone())).unwrap();
-    let o2 = admission.admit_route(op("chain-2"), &e2, &ctx("alice", TENANT_A), |r| Ok(r.path.clone())).unwrap();
-    let r2 = admission.admit_route(op("chain-2"), &e2, &ctx("alice", TENANT_A), |_| Ok("dup".to_string())).unwrap();
+    let o1 = admission
+        .admit_route(op("chain-1"), &e1, &ctx("alice", TENANT_A), |r| {
+            Ok(r.path.clone())
+        })
+        .unwrap();
+    let o2 = admission
+        .admit_route(op("chain-2"), &e2, &ctx("alice", TENANT_A), |r| {
+            Ok(r.path.clone())
+        })
+        .unwrap();
+    let r2 = admission
+        .admit_route(op("chain-2"), &e2, &ctx("alice", TENANT_A), |_| {
+            Ok("dup".to_string())
+        })
+        .unwrap();
 
     assert!(matches!(o1, WebRouteAdmissionOutcome::Committed { .. }));
     assert!(matches!(o2, WebRouteAdmissionOutcome::Committed { .. }));
-    assert!(matches!(r2, WebRouteAdmissionOutcome::AlreadyCommitted { .. }));
+    assert!(matches!(
+        r2,
+        WebRouteAdmissionOutcome::AlreadyCommitted { .. }
+    ));
 }

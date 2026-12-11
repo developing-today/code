@@ -22,8 +22,9 @@ version request, or a caller-supplied snapshot); the module has no write path, a
 
 States:
   converged  pinned == running.
-  pending    running is behind, but inside the drift window (normal lag
-             between a pin landing and a converge pass picking it up).
+  pending    running is behind, but the running side converged inside
+             the drift window (its last activation falls within the
+             window, so a pass may still be settling).
   drifted    running is behind and beyond the drift window, or reports a
              version that cannot be read (the census never assumes a
              match it did not observe).
@@ -54,7 +55,41 @@ DEFAULT_WINDOW_S = 24 * 60 * 60
 
 # The seed inventory the design's §4 census names (section 7 inventory).
 LAPTOP_SERVICES = ("system-generation",)
+# The laptop plane's running side: the active generation's activation time.
+# lstat of this seam is read-only; following it would read the store path,
+# whose mtime is epoch 1.
+RUNNING_SYSTEM = Path("/run/current-system")
 SANDBOX_BINARIES = ("fleet", "tailscale", "bws", "op", "restic")
+
+# Version-probe arguments are per-binary: restic rejects --version and
+# uses the `version` subcommand (#21329). Every SANDBOX_BINARIES entry
+# must appear here explicitly, so a new binary cannot silently inherit
+# the wrong flag form.
+SANDBOX_VERSION_ARGS = {
+    # `version` includes Source rev, which matches the fleet-static pin
+    # in bootstrap.sh. `--version` prints Cargo package version instead.
+    "fleet": ("version",),
+    "tailscale": ("--version",),
+    "bws": ("--version",),
+    "op": ("--version",),
+    "restic": ("version",),
+}
+
+
+def sandbox_version_argv(name: str) -> list[str]:
+    """Read-only version-probe argv for one sandbox binary."""
+    return [shutil.which(name) or name, *SANDBOX_VERSION_ARGS[name]]
+
+
+def sandbox_running_version(name: str, output: str | None) -> str:
+    """Normalize a seat probe to the same value as its bootstrap pin."""
+    if name == "fleet":
+        match = re.search(r"^Source rev:\s*([0-9a-f]{7,40})\s*$", output or "", re.M)
+        # bootstrap.sh pins the published release's seven-character tag;
+        # Fleet embeds the full source SHA in release builds.
+        return match.group(1)[:7] if match else "unreadable"
+    return _version_of(output)
+
 
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)*)")
 
@@ -211,7 +246,15 @@ def sandbox_pins(root: Path) -> dict[str, str]:
             rf'{url_key}="\$\{{{url_key}:-([^}}]+)\}}"', text
         ) or re.search(rf'{url_key}="([^"]+)"', text)
         if match:
-            pinned[name] = _pin_of(match.group(1))
+            url = match.group(1)
+            if name == "fleet":
+                fleet_pin = re.search(
+                    r"/releases/download/fleet-static-([0-9a-f]{7,40})/", url
+                )
+                if fleet_pin:
+                    pinned[name] = fleet_pin.group(1)
+            else:
+                pinned[name] = _pin_of(url)
     return pinned
 
 
@@ -224,6 +267,22 @@ def _lag_since(root: Path, rev: str, now: datetime) -> int | None:
     if not ts or not ts.isdigit():
         return None
     return max(0, int(now.timestamp()) - int(ts))
+
+
+def _running_generation_age_s(now: datetime) -> int | None:
+    """Age of the active system generation, in seconds.
+
+    §4 lag age is the running side's lag. The pin commit's own age is
+    main's activity, not the machine's staleness: a fresh commit used to
+    reset the row to `pending` for a full window while the generation
+    stayed days old. The activation time of `/run/current-system` is the
+    read-only record of when the machine last converged.
+    """
+    try:
+        activated = os.lstat(RUNNING_SYSTEM).st_mtime
+    except OSError:
+        return None
+    return max(0, int(now.timestamp() - activated))
 
 
 def collect_laptop(
@@ -244,7 +303,9 @@ def collect_laptop(
                 running = json.loads(out).get("configurationRevision") or "unreadable"
             except ValueError:
                 pass
-        lag = _lag_since(root, pin, now) if pin != "unreadable" else None
+        lag = (
+            _running_generation_age_s(now) if running != "unreadable" else None
+        )
     rows = [
         evaluate(
             "laptop",
@@ -407,12 +468,12 @@ def collect_vendor_exceptions(root: Path, fixture: dict | None = None) -> list[R
 
 
 def collect_sandbox(root: Path, window_s: int) -> list[Row]:
-    """Seat binaries vs the bootstrap pin (read-only --version probes)."""
+    """Seat binaries vs the bootstrap pin (read-only version probes)."""
     pinned = sandbox_pins(root)
     rows = []
     for name in SANDBOX_BINARIES:
         pin = pinned.get(name, "unreadable")
-        running = _version_of(_run([shutil.which(name) or name, "--version"]))
+        running = sandbox_running_version(name, _run(sandbox_version_argv(name)))
         rows.append(evaluate("sandbox", name, pin, running, None, window_s, [], []))
     return rows
 
