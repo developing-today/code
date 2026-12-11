@@ -136,6 +136,7 @@ import type { QueueSnapshot } from "./queue.ts";
 import { projectQueuePanelData } from "./project-queue-panel.ts";
 export { buildProjectWorkViews, projectQueuePanelData } from "./project-queue-panel.ts";
 export type { ProjectQueuePanelData } from "./project-queue-panel.ts";
+import { readPushCensusForHealth } from "./push-census-health.ts";
 import { deriveSoleDoorPoolIds, type NotificationSnapshot } from "./notifications.ts";
 import { readJsonBody } from "./request-body.ts";
 import { parseRegistryQuery, queryRegistry } from "./registry-view.ts";
@@ -401,14 +402,6 @@ const metadataWebhookHandler = createMetadataWebhookHandler({
     });
   },
 });
-
-/** #14084 S2: the census read behind /api/push-census.json and the
- * /api/health pushCensus field. Null store reads as unavailable. */
-async function readPushCensusForHealth(): Promise<unknown> {
-  const store = await getAlertsStore();
-  if (!store) return { available: false };
-  return readPushCensus(store.registryClient(), store.itemStages());
-}
 
 async function handler(req: Request, remoteAddress?: string): Promise<Response> {
   const url = new URL(req.url);
@@ -1984,7 +1977,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // surface. Fail-soft: a store failure reports unavailable, never a
     // 500 for the whole health read.
     try {
-      body.pushCensus = await readPushCensusForHealth();
+      body.pushCensus = await readPushCensusForHealth(getAlertsStore, readPushCensus);
     } catch {
       body.pushCensus = { available: false };
     }
@@ -1996,7 +1989,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // #14084 S2: the one census read — endpoints by transport/client,
     // last successful send, needs-user backlog with blocked-by totals.
     try {
-      return json(await readPushCensusForHealth());
+      return json(await readPushCensusForHealth(getAlertsStore, readPushCensus));
     } catch {
       return json({ available: false, error: "push registry unavailable" }, 503);
     }
