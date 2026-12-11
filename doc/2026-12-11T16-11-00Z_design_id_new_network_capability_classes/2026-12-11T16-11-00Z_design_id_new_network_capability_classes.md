@@ -39,3 +39,9 @@ The shipped tests already pin both assignments in `section_22_assignments_hold_f
 - `pkgs/id/crates/id-caps/src/world_caps/catalog.rs` — the two manifest entries and their default-ceiling settings.
 - `doc/2026-11-08T10-12-00Z_design_id_capability_diff_semantics/2026-11-08T10-12-00Z_design_id_capability_diff_semantics.md` — the user-meaningful class and subsumption rules.
 - `doc/2026-11-23T07-06-00Z_design_id_capability_class_assignments/2026-11-23T07-06-00Z_design_id_capability_class_assignments.md` — #13004 precedent and class table versioning rules.
+
+---
+
+## 2026-12-11T16-30-00Z Verification: existing assignment tests pass
+
+Fleet run [48823052531](https://github.com/dezren39/fleet/actions/runs/48823052531) completed successfully for `agent-next-26-local/22112-cap-class`. The command `cd pkgs/id && cargo test -p id-caps cap_class::tests` passed all six `cap_class` unit tests, including the explicit assignments for `http.request` and `ws.connect`, the exact `net.out` membership, and fail-closed class resolution.
