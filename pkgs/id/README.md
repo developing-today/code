@@ -313,6 +313,7 @@ it is — a valid world capability, minted by the host's admin with
 | `petname`       |                                | List the petnames one owner gave, read-only             |
 | `login`         |                                | Login bindings, challenge proofs and key unlock         |
 | `match-audit`   |                                | Export and verify signed match-audit v0 logs            |
+| `moderation`    |                                | Sign, inspect and resolve moderation labels             |
 | `walk`          |                                | The #9106 walking skeleton, driven by hand              |
 | `host`          |                                | Host mode: run a data root of worlds and operate it     |
 | `mcp`           |                                | Serve ID's general MCP gateway over stdio               |

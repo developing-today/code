@@ -696,6 +696,21 @@ pub struct ServeArgs {
     /// `*` is refused here.
     #[arg(long, value_name = "NAMES", value_delimiter = ',', requires = "world")]
     pub world_allowed_caps: Option<Vec<String>>,
+    /// Host[:port] entries admitted for `http.fetch` and `http.request`.
+    /// Repeat for additional exact host entries.
+    #[arg(
+        long = "world-http-fetch-host",
+        value_name = "HOST[:PORT]",
+        requires = "world"
+    )]
+    pub world_http_fetch_hosts: Vec<String>,
+    /// JSON array of host-bound `http.request` header bindings. Contains
+    /// secret names only; secret values live in separate private files.
+    #[arg(long, value_name = "FILE", requires = "world")]
+    pub world_http_request_bindings: Option<PathBuf>,
+    /// Private directory containing one 0600 file per bound secret name.
+    #[arg(long, value_name = "DIR", requires = "world")]
+    pub world_http_request_secret_dir: Option<PathBuf>,
     /// The Roc binary used to compile sources sent to `id world compile`
     /// (default: $`ID_ROC_BIN` or `roc` from PATH).
     #[arg(long, env = "ID_ROC_BIN")]
