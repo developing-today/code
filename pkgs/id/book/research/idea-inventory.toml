@@ -32,8 +32,12 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
+status = "partially-landed"
 sources = ["doc/2026-11-01_design_id2028.md"]
+issues = ["https://github.com/developing-today/code/issues/22046"]
+# oc-code-05: discovery confines app.toml to its own canonical app folder;
+# property oracle covers contained/sibling/external targets and failure isolation.
+# Explicit reload and the full core acceptance bundle remain tracked by #22046.
 depends_on = "Capability taxonomy; app packaging"
 unblocks = "First ID apps; app discovery; IDEA-0588"
 

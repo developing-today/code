@@ -7,6 +7,9 @@
 //! so a symlinked folder cannot smuggle an external folder in as a
 //! local app. A symlink whose resolved target stays inside the apps
 //! root registers normally, under the symlink's own folder name.
+//! The manifest file itself must resolve inside that app's canonical
+//! folder; in-folder symlinks are supported, sibling/external targets
+//! are rejected before discovery reads the manifest.
 //! Symlinks *inside* a real app folder are dispositioned in the
 //! Phase 4 table below (issue #4203).
 //!
@@ -782,6 +785,28 @@ pub fn discover_apps(root: impl AsRef<Path>) -> AppDiscovery {
                 folder.display(),
                 resolved.display(),
                 canonical_root.display()
+            ));
+            continue;
+        }
+        // Unlike program.source (existence-only here), discovery reads
+        // app.toml itself. Resolve it against this app's boundary before
+        // opening it; an in-root sibling is still outside this app.
+        let resolved_manifest = match fs::canonicalize(&manifest_path) {
+            Ok(path) => path,
+            Err(error) => {
+                discovery.errors.push(format!(
+                    "{}: cannot resolve app manifest: {error}",
+                    manifest_path.display()
+                ));
+                continue;
+            }
+        };
+        if !resolved_manifest.starts_with(&resolved) {
+            discovery.errors.push(format!(
+                "{}: app manifest resolves to {} outside the app folder {}",
+                manifest_path.display(),
+                resolved_manifest.display(),
+                resolved.display()
             ));
             continue;
         }
@@ -1851,7 +1876,7 @@ commands = ["play"]
             let sibling = root.path().join("storage");
             fs::create_dir_all(&candidate).unwrap();
             fs::create_dir_all(&sibling).unwrap();
-            let target_dir = match target_location {
+            let target_dir: &Path = match target_location {
                 0 => &candidate,
                 1 => &sibling,
                 _ => outside.path(),
