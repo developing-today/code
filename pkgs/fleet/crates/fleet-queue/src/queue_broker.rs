@@ -2209,7 +2209,9 @@ mod tests {
         }
     }
 
-    fn start_test_broker(fixture: &crate::turso_queue::hrana_double::Double) -> (String, Arc<State>) {
+    fn start_test_broker(
+        fixture: &crate::turso_queue::hrana_double::Double,
+    ) -> (String, Arc<State>) {
         let state = Arc::new(test_state());
         state
             .turso
@@ -2343,7 +2345,9 @@ mod tests {
         assert_eq!(no_task_count, 7, "seven explicit no-task envelopes");
         let conn = crate::turso_queue::hrana_double::direct(&fixture);
         let worker: String = conn
-            .query_row("SELECT worker_id FROM tasks WHERE id = ?1", [id], |row| row.get(0))
+            .query_row("SELECT worker_id FROM tasks WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
             .expect("durable holder");
         assert!(worker.starts_with("worker-"), "unexpected holder: {worker}");
         assert_durable_claim(&fixture, id, &worker);
@@ -2382,7 +2386,9 @@ mod tests {
         for id in ids {
             let conn = crate::turso_queue::hrana_double::direct(&fixture);
             let worker: String = conn
-                .query_row("SELECT worker_id FROM tasks WHERE id = ?1", [id], |row| row.get(0))
+                .query_row("SELECT worker_id FROM tasks WHERE id = ?1", [id], |row| {
+                    row.get(0)
+                })
                 .expect("durable holder");
             assert_durable_claim(&fixture, id, &worker);
         }
