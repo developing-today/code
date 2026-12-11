@@ -145,7 +145,7 @@ kind = "half-design"
 size = "M"
 tier = 1
 status = "recorded"
-sources = ["pkgs/id/book/research/lifecycle.md"]
+sources = ["pkgs/id/book/research/lifecycle.md", "pkgs/id/crates/id-store/src/namespace_registry.rs", "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs", "pkgs/id/docs/2026-12-11T16-30-00Z_design_namespace_resolution_context/2026-12-11T16-30-00Z_design_namespace_resolution_context.md"]
 depends_on = "namespace registry, URI scheme #9117"
 unblocks = "#9107/#9116/#9122 namespace work; IDEA-0542, IDEA-0561, IDEA-0562, IDEA-0597, IDEA-0604, IDEA-0629"
 
