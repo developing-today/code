@@ -296,9 +296,10 @@ area = "hosting"
 kind = "proposal"
 size = "L"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/charter.md"]
-depends_on = "signed inputs, policy snapshots"
+status = "partial"
+sources = ["pkgs/id/book/research/charter.md", "pkgs/id/tests/bridge_fixtures.rs", "pkgs/id/hosted-worker/test/bridge-store.test.ts"]
+depends_on = "signed inputs, bounded waiting policy, fixed clock and finite causal cut"
+evidence = "#22076 adds one byte-exact native/hosted ingest cut covering out-of-order wait/release, duplicate delivery, invalid signature refusal and canonical chain projection. This is partial: no full authorization policy snapshot, visible application projection, fork/frozen equivalence, or broad policy matrix."
 unblocks = "cross-backend conformance, operations parity scripts; IDEA-0630"
 
 [[idea]]
