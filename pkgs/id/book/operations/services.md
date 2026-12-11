@@ -219,7 +219,7 @@ While serve runs, the data directory holds `.iroh-serve.lock`. Two readers depen
 - a second `id serve` in the same data directory cannot take the store while the first holds it;
 - the REPL detects the lock at startup and switches to its Remote mode, proxying operations to the running serve instead of opening the store directly. See [The interactive REPL](../reference/repl.md).
 
-The lock file name is `.iroh-serve.lock`, from the constant `SERVE_LOCK` in `id-core`. A module comment in `serve.rs` spells a different name, `.id-serve-lock`; that spelling is wrong and no file with that name is created. This is disagreement CLI-5 in the survey record. Deleting a lock file by hand is not a procedure this book documents: stop the serve process that owns the directory. What to do when a lock outlives its process is in [Troubleshooting](troubleshooting.md), marked there as unverified because the surveys record no stale-lock recovery path in the code.
+The lock file name is `.iroh-serve.lock`, from the constant `SERVE_LOCK` in `id-core`. A module comment in `serve.rs` spells a different name, `.id-serve-lock`; that spelling is wrong and no file with that name is created. This is disagreement CLI-5 in the survey record. Deleting a lock file by hand is not normally needed: the next serve start and the REPL's lock read both probe the recorded PID and process start time and remove a lock whose owner is dead, so an ordinary crash does not require operator cleanup. What to do when a lock outlives its process, including the narrow manual-removal fallback, is in [Troubleshooting](troubleshooting.md).
 
 ## Publications on a running serve
 

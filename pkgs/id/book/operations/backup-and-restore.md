@@ -78,7 +78,7 @@ Keys have their own export path, separate from file copying: `id key export <OUT
 
 1. Install an `id` binary of a build that reads the backed-up formats. Format versions are real constraints here: an event store at `id.events.store.v9` is read by a binary that knows v9 (v8 is also accepted by the current code); a world journal written in a newer format than the binary reads fails `journal check`. An old store binary is a known failure shape in the other direction too; see [Troubleshooting](troubleshooting.md).
 2. Place the copied data directory where the restored node will run, with the hidden files intact and the key files access-controlled.
-3. Do not restore `.iroh-serve.lock` as a live lock. If a copied lock file is present and no serve is running, the surveys record no code path that clears or ignores a stale lock; that gap is listed in [Troubleshooting](troubleshooting.md) as unverified. **Unverified:** whether a leftover lock blocks the next serve or the REPL's mode detection only.
+3. Do not restore `.iroh-serve.lock` as a live lock. If a copied lock file is present and no serve is running, it does not block the restored node: the next serve start and the REPL's lock read both probe the recorded PID and process start time and remove a lock whose owner is dead, so the leftover is reclaimed automatically. You may also delete it before starting. See [Troubleshooting](troubleshooting.md) for the stale-lock path and its manual-removal fallback.
 4. Start the node pointed at the restored directory:
 
 ```text
