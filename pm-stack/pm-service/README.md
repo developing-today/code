@@ -343,22 +343,30 @@ First wave of the CF-5 programme's M5 surfaces. Per-surface record:
   not loaded; neither reports invented zero usage. This slice adds no
   writer or dashboard cutover.
 - **Events — captured-page reader implemented (not full service parity).**
-  `GET /api/events.json` reads the latest `pm_events_snapshots` row by source
-  timestamp, receipt timestamp, then snapshot ID (descending). It returns
+  `GET /api/events.json` and the read-only `/events` HTML page read the latest
+  `pm_events_snapshots` row by source
+  timestamp, receipt timestamp, then snapshot ID (descending). The API returns
   `{generatedAt, source, freshness: {latestSnapshotAt, snapshotId}, page}`;
   `page` preserves the copied source events, health, activity coverage/gaps
   and pagination unchanged. Source cursors are evidence only, not hosted
   continuation tokens. All query parameters return 400 rather than silently
-  ignoring filtering/pagination; POST remains 404. Missing projection returns
-  503 with null freshness; malformed JSON or a missing/non-array `events`
-  field fails loudly (individual event/health fields are opaque source data).
-  Future writers must normalize both timestamps to UTC ISO-8601 with fixed
-  millisecond precision so text ordering agrees with chronological ordering.
-  No writer,
-  complete ledger, HTML page, production binding or live cutover is included.
-  #14865: zero new runtime writes; the migration creates only an empty table
-  and latest-snapshot index. Before any writer/cutover, record its measured
-  amplification here and on #14970; deploy/rollback remains gated by #14969.
+  ignoring filtering/pagination; API POST remains 404 (HTML POST is 405).
+  Missing projection returns API 503 with null freshness; the HTML page answers
+  200 with explicit unloaded/null freshness instead of an empty history. The HTML
+  escapes metadata and the complete captured page, labels source evidence as not
+  hosted guarantees, and offers no pagination controls. Malformed JSON or a
+  missing/non-array `events` field fails loudly (individual event/health fields
+  are opaque source data). This HTML slice adds zero writes (#14865); rollback
+  removes its dashboard route/rendering, with no schema or route flip performed.
+  The code-only writer adapter `landEventsSnapshot` / `landEventsSnapshotAsync`
+  now inserts one copied page atomically; it requires explicit-offset timestamps
+  and normalizes source and receipt times to UTC ISO-8601 with fixed
+  millisecond precision. The fixture oracle compares the JSON round-trip to the
+  source page, including health, pagination, and activity coverage/gaps. This
+  adapter is not yet wired to the aggregator's event page or a production
+  schedule. It adds one insert per captured page and no writes to the existing
+  collector/read path (#14865); production binding and live cutover remain
+  gated by #14969.
 - **Stayed (later waves):** board and roadmap already serve as the
   §6 routes above; quota/events writers, full events query parity, today, digest, reports,
   /aa, and /chat remain on their current stacks. Their data is not
@@ -400,7 +408,7 @@ dashboard paths first and falls through to the API for the rest.
 | `/program`    | Epic groups, missing headers and unassigned pool rows, with snapshot freshness      |
 | `/releases`   | milestone close-out cards with carried-over epics                                   |
 | `/attention`  | open reconcile findings plus the coverage checks over each board's snapshot         |
-| `/quota`      | latest quota projection with source and snapshot freshness; honest absence           |
+| `/quota`      | latest quota projection with source and snapshot freshness; honest absence          |
 
 GETs only (anything else is a 405), SELECTs only, no token on the
 path. Absence renders as absence: a board with no snapshot says so,

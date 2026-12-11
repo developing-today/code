@@ -72,7 +72,22 @@ sed 's/f59ee150/ZZZZe150/' "$HERE/pinned-binaries.tsv" >"$WORK/bad.tsv"
 "$TOOL" --validate --table "$WORK/bad.tsv" >/dev/null 2>&1
 check_rc "bad-sha-rejected" 1 $?
 
-# --- case 6: usage errors exit 2 --------------------------------------
+# --- case 6: repeated headers fail closed ------------------------------
+header="$(awk -F '\t' '$1 == "binary" { print; exit }' "$HERE/pinned-binaries.tsv")"
+data="$(awk -F '\t' '$1 != "binary" && $0 !~ /^#/ && NF { print }' "$HERE/pinned-binaries.tsv")"
+{ printf '%s\n' "$header" "$header" "$data"; } >"$WORK/repeated-header.tsv"
+"$TOOL" --validate --table "$WORK/repeated-header.tsv" >/dev/null 2>&1
+check_rc "repeated-header-rejected" 1 $?
+
+{ printf '%s\n' "${header/version/versioned}" "$data"; } >"$WORK/malformed-header.tsv"
+"$TOOL" --validate --table "$WORK/malformed-header.tsv" >/dev/null 2>&1
+check_rc "malformed-header-rejected" 1 $?
+
+printf '%s\n' "$data" >"$WORK/missing-header.tsv"
+"$TOOL" --validate --table "$WORK/missing-header.tsv" >/dev/null 2>&1
+check_rc "missing-header-rejected" 1 $?
+
+# --- case 7: usage errors exit 2 ---------------------------------------
 "$TOOL" >/dev/null 2>&1
 check_rc "no-mode-is-usage-error" 2 $?
 "$TOOL" --report --bogus >/dev/null 2>&1

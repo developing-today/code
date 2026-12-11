@@ -58,6 +58,7 @@
  */
 import { createDashboardHandler } from "./dashboard/dashboard.ts";
 import { createAsyncReadApiHandler } from "./read-api/async-api.ts";
+import { createScheduledHandler, type CollectorDeps, type CollectorRunReport } from "./collector/collector.ts";
 import { d1AsyncDb, type D1DatabaseLike } from "./tenant-store/d1.ts";
 import { BoardDO, boardDoName } from "./board-do.ts";
 import { completeBrowserLogin, startBrowserLogin, type BrowserOAuthDeps } from "./oauth-pkce.ts";
@@ -74,6 +75,7 @@ import {
   type BrowserOAuthEnvironment,
 } from "./browser-oauth-composition.ts";
 import { createD1TenantJurisdictionResolver, routeTenantStore, type TenantStoreRoute } from "./tenant-routing.ts";
+import { createHostedCollectorComposition, type HostedCollectorConfiguration } from "./collector/composition.ts";
 
 export { BoardDO };
 
@@ -103,6 +105,10 @@ export interface PmServiceEnv extends BrowserOAuthEnvironment {
   PM_TENANT_EU_D1?: D1DatabaseLike;
   PM_TENANT_FEDRAMP_D1?: D1DatabaseLike;
   BOARD_DO?: DurableObjectNamespace;
+  /** Optional runtime composition for an explicitly configured scheduled collector. */
+  HOSTED_COLLECTOR?: CollectorDeps;
+  /** Select an authoritative registry through central tenancy and atomic D1. */
+  HOSTED_COLLECTOR_CONFIG?: HostedCollectorConfiguration;
   /** OAuth/session adapters are supplied by the deployment composition. */
   BROWSER_OAUTH?: BrowserOAuthDeps;
   /** Surface C adapters are supplied by the deployment composition. */
@@ -280,6 +286,24 @@ export async function handlePmServiceFetch(
   return withSessionCookie(await createAsyncReadApiHandler({ db })(req));
 }
 
+/** Run one hosted collector tick from an explicitly supplied composition.
+ * No cron is configured by this code-only seam; a deployment must deliberately
+ * provide the authoritative store, token provider and Durable Object adapters. */
+export async function handlePmServiceScheduled(
+  event: { cron: string; scheduledTime: number },
+  env: PmServiceEnv,
+): Promise<CollectorRunReport> {
+  if (env.HOSTED_COLLECTOR && env.HOSTED_COLLECTOR_CONFIG) {
+    throw new Error("hosted collector composition is ambiguous");
+  }
+  const collector = env.HOSTED_COLLECTOR_CONFIG
+    ? await createHostedCollectorComposition(env, env.HOSTED_COLLECTOR_CONFIG)
+    : env.HOSTED_COLLECTOR;
+  if (!collector) throw new Error("hosted collector is not configured");
+  return createScheduledHandler(collector)(event);
+}
+
 export default {
   fetch: (req: Request, env: PmServiceEnv) => handlePmServiceFetch(req, env),
+  scheduled: (event: { cron: string; scheduledTime: number }, env: PmServiceEnv) => handlePmServiceScheduled(event, env),
 };

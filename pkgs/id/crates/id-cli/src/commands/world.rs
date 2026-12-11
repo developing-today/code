@@ -28,7 +28,7 @@ mod announce;
 mod connection;
 use connection::{client_endpoint, connect};
 mod invitation;
-#[cfg(test)]
+#[cfg(all(test, feature = "sandbox-exec"))]
 mod invitation_refusal_tests;
 mod join;
 mod journal;

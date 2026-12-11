@@ -45,7 +45,9 @@ export async function itemJsonAsync(deps: AsyncReadApiDeps, ref: string): Promis
   // CF-7 (#14947): negative lookups use pm_items_ref_idx (migration 0001)
   // without materialising the pool. Existing refs retain the whole-pool
   // genealogy oracle until a behavior-preserving indexed traversal lands.
-  const exists = await deps.db.all<{ present: number }>("SELECT 1 AS present FROM pm_items WHERE ref = ? LIMIT 1", [ref]);
+  const exists = await deps.db.all<{ present: number }>("SELECT 1 AS present FROM pm_items WHERE ref = ? LIMIT 1", [
+    ref,
+  ]);
   if (exists.length === 0) return { status: 404, body: { error: `no pool item with ref ${ref}` } };
   const pool = await loadPoolAsync(deps.db);
   const item = pool.find((entry) => entry.ref === ref);
@@ -169,7 +171,11 @@ export function createAsyncReadApiHandler(deps: AsyncReadApiDeps): (req: Request
     if (req.method === "GET" && path === "/api/roadmap.json") return json(await roadmapJsonAsync(deps));
     if (req.method === "GET" && path === "/api/releases.json") return json(await releasesJsonAsync(deps));
     if (req.method === "GET" && path === "/api/events.json") {
-      const { status, body } = await eventsProjectionJson(deps.db, new URL(req.url).searchParams, deps.now ?? (() => new Date().toISOString()));
+      const { status, body } = await eventsProjectionJson(
+        deps.db,
+        new URL(req.url).searchParams,
+        deps.now ?? (() => new Date().toISOString()),
+      );
       return json(body, status);
     }
     if (req.method === "GET" && path === "/api/quota.json") {

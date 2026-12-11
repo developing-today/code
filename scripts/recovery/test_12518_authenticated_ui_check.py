@@ -21,14 +21,20 @@ class AuthenticatedUiCheckTests(unittest.TestCase):
             "At 2026-12-11T04:35:22Z, `cua.getState` returned `apps: []` and `browsers: []`",
             text,
         )
-        self.assertIn("No connected Chrome or built-in browser tools were available", text)
-        self.assertIn("No already-authenticated `pm.security.cab` session was accessible", text)
+        self.assertIn(
+            "No connected Chrome or built-in browser tools were available", text
+        )
+        self.assertIn(
+            "No already-authenticated `pm.security.cab` session was accessible", text
+        )
 
     def test_receipt_does_not_claim_ui_or_prompt_reply_acceptance(self):
         text = " ".join(DOC.read_text().lower().split())
         self.assertIn("no signed-in page was inspected", text)
         self.assertIn("no prompt reply was sent", text)
-        self.assertIn("console service and redeploy timer were not stopped or changed", text)
+        self.assertIn(
+            "console service and redeploy timer were not stopped or changed", text
+        )
         self.assertIn("acceptance remains unverified", text)
 
 
