@@ -11,7 +11,7 @@ usage() {
   exit 2
 }
 
-if [[ "$#" -ne 0 ]]; then
+if [[ $# -ne 0 ]]; then
   usage
 fi
 
@@ -27,7 +27,7 @@ umask 077
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/godot-sketch-host.XXXXXXXX")"
 host_pid=""
 cleanup() {
-  if [[ -n "$host_pid" ]] && kill -0 "$host_pid" 2>/dev/null; then
+  if [[ -n $host_pid ]] && kill -0 "$host_pid" 2>/dev/null; then
     kill "$host_pid" 2>/dev/null || true
     wait "$host_pid" 2>/dev/null || true
   fi
@@ -38,7 +38,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 admin_token="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-roc_tag="$(tr -d '\n' < "$repo_root/pkgs/id/nix/roc-version")"
+roc_tag="$(tr -d '\n' <"$repo_root/pkgs/id/nix/roc-version")"
 roc_asset="roc_nightly-linux_x86_64-${roc_tag#nightly-}.tar.gz"
 roc_archive="$tmp/$roc_asset"
 roc_bin_dir="$tmp/roc"
@@ -48,7 +48,7 @@ curl --fail --silent --show-error --location \
   --output "$roc_archive"
 roc_expected="$(printf '%s' 'iTyG0toKTDkMvb1CWM5F1obl7BW0Lu64Ef0axEU3cU8=' | base64 -d | od -An -tx1 | tr -d ' \n')"
 roc_actual="$(sha256sum "$roc_archive" | cut -d ' ' -f1)"
-if [[ "$roc_actual" != "$roc_expected" ]]; then
+if [[ $roc_actual != "$roc_expected" ]]; then
   echo "godot-sketch-host-smoke: pinned Roc archive checksum mismatch" >&2
   exit 1
 fi
@@ -63,12 +63,13 @@ nixpkgs_rev="6510408d147d8c5e6d76043e899e9251756f6a75"
 zig_package="$(nix build "github:NixOS/nixpkgs/$nixpkgs_rev#zig_0_16" --no-link --print-out-paths)"
 zig_bin="$zig_package/bin/zig"
 zig_version="$("$zig_bin" version)"
-if [[ "$zig_version" != "0.16.0" ]]; then
+if [[ $zig_version != "0.16.0" ]]; then
   echo "godot-sketch-host-smoke: expected pinned Zig 0.16.0, got $zig_version" >&2
   exit 1
 fi
 world="lobby"
-port_pair="$(python3 - <<'PY'
+port_pair="$(
+  python3 - <<'PY'
 import socket
 
 sockets = [socket.socket(socket.AF_INET, socket.SOCK_STREAM) for _ in range(2)]
@@ -89,13 +90,13 @@ sketch_root="$tmp/pkgs/id/apps/sketch"
 mkdir -p "$tmp/pkgs/id/apps" "$tmp/pkgs/id/examples"
 cp -a "$repo_root/pkgs/id/apps/sketch" "$tmp/pkgs/id/apps/sketch"
 cp -a "$repo_root/pkgs/id/examples/roc-world" "$tmp/pkgs/id/examples/roc-world"
-if ! (cd "$tmp/pkgs/id/examples/roc-world" && \
+if ! (cd "$tmp/pkgs/id/examples/roc-world" &&
   ZIG_GLOBAL_CACHE_DIR="$tmp/zig-cache" ZIG="$zig_bin" bash ./build-host.sh) >"$tmp/sketch-build.log" 2>&1; then
   echo "godot-sketch-host-smoke: Roc host adapter build failed; diagnostics follow" >&2
   tail -n 80 "$tmp/sketch-build.log" >&2
   exit 1
 fi
-if ! (cd "$sketch_root/program" && \
+if ! (cd "$sketch_root/program" &&
   "$roc_bin" build main.roc --target=wasm32 --wasm-memory=8454144 --output=sketch.wasm) \
   >"$tmp/sketch-build.log" 2>&1; then
   echo "godot-sketch-host-smoke: Sketch Roc build failed; diagnostics follow" >&2
@@ -141,7 +142,7 @@ for _attempt in $(seq 1 30); do
   fi
   sleep 1
 done
-if [[ "$host_ready" -ne 1 ]]; then
+if [[ $host_ready -ne 1 ]]; then
   echo "godot-sketch-host-smoke: temporary ID Web host did not become ready" >&2
   tail -n 80 "$tmp/host.log" >&2
   exit 1
@@ -157,7 +158,7 @@ if ! capability="$(ID_WORLD_ADMIN_TOKEN="$admin_token" "$id_bin" \
   tail -n 80 "$tmp/invite.log" >&2
   exit 1
 fi
-if [[ -z "$capability" ]]; then
+if [[ -z $capability ]]; then
   echo "godot-sketch-host-smoke: ID invite command returned an empty capability" >&2
   tail -n 80 "$tmp/invite.log" >&2
   exit 1
@@ -260,15 +261,15 @@ ws.addEventListener("close", (event) => {
 JS
 
 report_json="$(ID_WORLD_WS_URL="ws://127.0.0.1:$web_port/ws/world" \
-ID_WORLD_CAPABILITY="$capability" \
-ID_WORLD_NAME="$world" \
+  ID_WORLD_CAPABILITY="$capability" \
+  ID_WORLD_NAME="$world" \
   bun "$tmp/ws-smoke.mjs")"
 
 output_dir="$repo_root/fleet-output/godot-sketch-host-smoke"
 mkdir -p "$output_dir"
 chmod 755 "$repo_root/fleet-output" "$output_dir"
 stop_host() {
-  if [[ -n "$host_pid" ]] && kill -0 "$host_pid" 2>/dev/null; then
+  if [[ -n $host_pid ]] && kill -0 "$host_pid" 2>/dev/null; then
     kill "$host_pid" 2>/dev/null || true
     wait "$host_pid" 2>/dev/null || true
   fi
