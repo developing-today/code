@@ -20,6 +20,12 @@ In the browser, keep the Reader A ID session selected and choose **Create Reader
 
 Build the launcher and its session authority with `cargo build --locked -p id-core --bin id-atlas-notes -p id-directory --bin id-atlas-notes-access`. The Atlas workspace builds the optional search service with `cargo build --locked -p atlas-search --bin atlas-search`. To install the launcher from a source checkout, install both `id-atlas-notes` and `id-atlas-notes-access` and retain the unpacked app directory. Run the builds through Fleet when working in this repository.
 
+## Export one revision
+
+After searching, expand the result and choose **Export revision as JSON**. In the terminal, use `export 1 my-note.json` and select a new filename. Both hosts request a fresh permission check and save the same UTF-8 JSON bytes. Each record includes the format identifier `id.atlas-note.v1`, source and revision IDs, publication ID, and the original Unicode text. Downloaded snapshots stay with their recipients if the source grant is later revoked.
+
+The format uses [RFC 8259 JSON](https://www.rfc-editor.org/rfc/rfc8259) and `application/json`. Keep the source, revision and publication identities together. The [Web Annotation Data Model](https://www.w3.org/TR/annotation-model/) distinguishes a source from a more specific target. An annotation exchange adapter would need an explicit identifier and selector mapping.
+
 ## Retrieval and authority
 
 The default launches the local ID session/grant helper when it is installed beside the app launcher. Its session tokens are checked by `DirectoryAuth` for every search and open; the `note-a@r2` grant is checked by `GrantSet` to construct Reader B's scope. Opaque search receipts bind to the exact session that produced them. In this mode, the service filters the local corpus through ID's exact Rust reader-scoped search/open interfaces. The optional `--atlas-binary /path/to/atlas-search` mode retains the isolated SQLite FTS fixture. The `--fixture` mode exercises ID's exact Rust reference with no Atlas process.
@@ -43,3 +49,9 @@ python3 pkgs/id/apps/atlas-notes/verify_grant.py --binary /path/to/id-atlas-note
 The named grant oracle is: Reader B's current session searches and opens exactly `note-a@r2`, and cannot see or open Reader A's unshared `note-b@r1`. The revocation oracle adds that a stale receipt is refused after Reader A revokes, a fresh search returns nothing, and the same denial and `note-b@r1` privacy hold after restart. `verify_hosts.sh` records independent browser and terminal JSON receipts under `target/fleet-output/atlas-notes/`.
 
 With the app listening, the browser smoke runs from `pkgs/id/e2e` with `ATLAS_NOTES_BASE_URL=http://127.0.0.1:18690 npx playwright test -c atlas-notes.config.ts`.
+
+## Search from an HTML-only browser
+
+Open `/atlas-notes`, follow **Search using basic HTML**, choose a local reader and submit the search form. Ranked results include the exact source, revision, match terms, provenance and permitted one-hop links. **Open exact revision** rechecks the current reader grant before displaying the note. This read surface uses native HTML forms and works with JavaScript disabled. The terminal or interactive web host can publish sample notes and manage grants on the same service.
+
+The Playwright case in `e2e/atlas-notes/basic-html.spec.ts` disables JavaScript for the entire browser context. With a running loopback app, published sample notes, and Lynx installed, `ATLAS_NOTES_BASE_URL=http://127.0.0.1:18690 python3 pkgs/id/e2e/atlas-notes/lynx.py` exercises the same search and open operation with the Lynx client.
