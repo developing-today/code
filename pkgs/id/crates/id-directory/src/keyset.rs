@@ -1146,42 +1146,43 @@ mod tests {
     /// the whole log, so this probe count grew quadratically (#22438).
     #[test]
     fn linear_histories_fold_with_one_continuation_probe_per_record() {
-        let first = genesis();
-        let admin = key(1);
-        let mut log = Log::default();
-        log.insert(first.clone()).unwrap();
-        let mut prior = first.clone();
-        const N: u64 = 200;
-        for lamport in 2..=N {
-            let record = append(
-                &prior,
-                &admin,
-                lamport,
-                KeysetEntry::IdpBindingBound {
-                    binding_id: format!("binding-{lamport}"),
-                },
-                None,
+        for n in [8, 32, 200] {
+            let first = genesis();
+            let admin = key(1);
+            let mut log = Log::default();
+            log.insert(first.clone()).unwrap();
+            let mut prior = first.clone();
+            for lamport in 2..=n {
+                let record = append(
+                    &prior,
+                    &admin,
+                    lamport,
+                    KeysetEntry::IdpBindingBound {
+                        binding_id: format!("binding-{lamport}"),
+                    },
+                    None,
+                );
+                log.insert(record.clone()).unwrap();
+                prior = record;
+            }
+
+            CONTINUATION_PROBES.with(|probes| probes.set(0));
+            let state = fold(&log, &first.hash).unwrap();
+            let probes = CONTINUATION_PROBES.with(std::cell::Cell::get);
+
+            assert_eq!(state.head_hash, prior.hash);
+            assert_eq!(state.records_folded, n);
+            // A linear chain examines each chain head's continuation
+            // exactly once: genesis has one, and the terminal head has
+            // none, so the adjacency index yields n-1 records in total.
+            // A restored per-step full-log scan examines all n records at
+            // each step and fails this bound by orders of magnitude.
+            assert_eq!(
+                probes,
+                n as usize - 1,
+                "linear fold examined {probes} continuations for {n} records"
             );
-            log.insert(record.clone()).unwrap();
-            prior = record;
         }
-
-        CONTINUATION_PROBES.with(|probes| probes.set(0));
-        let state = fold(&log, &first.hash).unwrap();
-        let probes = CONTINUATION_PROBES.with(std::cell::Cell::get);
-
-        assert_eq!(state.head_hash, prior.hash);
-        assert_eq!(state.records_folded, N);
-        // A linear chain examines each chain head's continuation exactly
-        // once: genesis has one, and the terminal head has none, so the
-        // adjacency index yields N-1 records in total. A restored
-        // per-step full-log scan examines all N records at each step and
-        // fails this bound by orders of magnitude.
-        assert_eq!(
-            probes,
-            N as usize - 1,
-            "linear fold examined {probes} continuations for {N} records"
-        );
     }
 
     fn genesis() -> KeysetRecord {
