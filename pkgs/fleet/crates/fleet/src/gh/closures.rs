@@ -43,4 +43,3 @@ pub(super) fn run_closures(tail: &[String]) -> i32 {
     }
     EXIT_OK
 }
-
