@@ -2283,6 +2283,20 @@ fn read_presentation_policy(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    #[test]
+    fn cli_accepts_one_complete_pasteable_invitation_for_join() {
+        // Oracle: Clap accepts the invite envelope as the complete input,
+        // without requiring the legacy node and capability arguments.
+        let parsed = crate::cli::try_parse_on_big_stack([
+            "id",
+            "world",
+            "join",
+            "--invitation",
+            "idworld:invite:v1:opaque",
+        ]);
+        assert!(parsed.is_ok(), "invitation-only join should parse: {parsed:?}");
+    }
+
     use super::manifest_apply::{ordered_steps, read_compile_sources, step_is_applied};
     use super::{
         PumpLine, check_contract, check_journal_bytes, check_suite_file, journal_backup,
