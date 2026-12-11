@@ -8,6 +8,8 @@ if (($# != 0)); then
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
+export PATH="/usr/local/bun/bin:/opt/nvm/current/bin:$PATH"
+BUN="${BUN:-bun}"
 
 echo "== 1/4 Roc model tests"
 "$ROC" test program/main.roc
@@ -19,4 +21,4 @@ echo "== 3/4 build terminal stdio host"
 bash stdio/build.sh
 
 echo "== 4/4 drive the compiled hosts through one shared scenario"
-node verify.test.mjs
+"$BUN" run verify.test.mjs
