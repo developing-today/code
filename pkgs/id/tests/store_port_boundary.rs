@@ -259,3 +259,33 @@ fn research_evidence_sources_exist() {
         );
     }
 }
+
+#[test]
+fn research_inventory_tracks_the_boundary_contract_and_its_test() {
+    // Oracle: the IDEA-0014 record in the research inventory names both
+    // the architecture contract and this executable boundary check.
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let inventory = std::fs::read_to_string(manifest_dir.join("book/research/idea-inventory.toml"))
+        .expect("the ID research idea inventory must exist");
+    let entry_start = inventory
+        .find("id = \"IDEA-0014\"")
+        .expect("IDEA-0014 must remain in the research inventory");
+    let entry_end = inventory[entry_start..]
+        .find("\n[[idea]]")
+        .map(|offset| entry_start + offset)
+        .unwrap_or(inventory.len());
+    let entry = &inventory[entry_start..entry_end];
+
+    assert!(
+        entry.contains("Store port boundaries: separate ports per store kind, no flattening"),
+        "IDEA-0014 must keep its port-boundary title"
+    );
+    assert!(
+        entry.contains("pkgs/id/ARCHITECTURE.md"),
+        "IDEA-0014 must point to its architecture contract"
+    );
+    assert!(
+        entry.contains("pkgs/id/tests/store_port_boundary.rs"),
+        "IDEA-0014 must point to the executable test that guards the contract"
+    );
+}

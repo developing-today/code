@@ -33,6 +33,8 @@ const CANONICAL_PATH_IDS: &[&str] = &[
     "P-ING-05",
     "P-ING-06",
     "P-ING-07",
+    "P-ING-08",
+    "P-ING-09",
     "P-PORT-01",
     "P-QY-01",
     "P-RD-01",
