@@ -1,7 +1,7 @@
 //! Versioned, pasteable invitations for one named world and signed release.
 //!
 //! The invitation carries a bearer capability. Its textual form and QR
-//! payload are the same `idworld:` string; callers must print it only as
+//! payload are the same `id://ticket/` URI; callers must print it only as
 //! the explicit result of `id world invite --share`.
 
 use std::fs::OpenOptions;
@@ -10,9 +10,11 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use data_encoding::BASE32_NOPAD;
 use serde::{Deserialize, Serialize};
 
-const PREFIX: &str = "idworld:invite:v1:";
+const PREFIX: &str = "id://ticket/";
+const LEGACY_PREFIX: &str = "idworld:invite:v1:";
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 const MAX_CAPABILITY_BYTES: usize = 8 * 1024;
 
@@ -53,7 +55,7 @@ impl WorldInvitation {
     pub(super) fn encode(&self) -> Result<String, &'static str> {
         self.validate()?;
         let payload = serde_json::to_vec(self).map_err(|_| "could not encode invitation")?;
-        let encoded = format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(payload));
+        let encoded = format!("{PREFIX}{}", BASE32_NOPAD.encode(&payload));
         if encoded.len() > MAX_TEXT_BYTES {
             return Err("invitation is too large to paste or encode as QR");
         }
@@ -65,12 +67,19 @@ impl WorldInvitation {
         if text.len() > MAX_TEXT_BYTES {
             return Err("invitation is too large to paste or encode as QR");
         }
-        let payload = text
-            .strip_prefix(PREFIX)
-            .ok_or("unrecognized invitation; expected an idworld invite")?;
-        let bytes = URL_SAFE_NO_PAD
-            .decode(payload)
-            .map_err(|_| "invalid invitation encoding")?;
+        let bytes = if let Some(payload) = text.strip_prefix(PREFIX) {
+            // RFC 4648 uppercase, unpadded, with zero trailing bits. Do not
+            // URL-decode or normalize: paste and QR carry the exact same URI.
+            BASE32_NOPAD
+                .decode(payload.as_bytes())
+                .map_err(|_| "invalid invitation encoding")?
+        } else if let Some(payload) = text.strip_prefix(LEGACY_PREFIX) {
+            URL_SAFE_NO_PAD
+                .decode(payload)
+                .map_err(|_| "invalid invitation encoding")?
+        } else {
+            return Err("unrecognized invitation; expected an id ticket or legacy idworld invite");
+        };
         let invitation: Self = id_core::json_unique::from_slice_without_duplicate_keys(&bytes)
             .map_err(|_| "invalid invitation payload")?;
         invitation.validate()?;
@@ -148,7 +157,8 @@ mod tests {
         let paste = invitation.encode().unwrap();
         let qr_payload = invitation.encode().unwrap();
         assert_eq!(paste, qr_payload);
-        assert!(paste.starts_with("idworld:invite:v1:"));
+        // Oracle: #22017's canonical ticket URI, identical in paste and QR.
+        assert!(paste.starts_with("id://ticket/"));
 
         let svg = id_core::qr::svg(&paste).unwrap();
         assert_eq!(id_core::qr::decode_svg(&svg).unwrap(), paste);
@@ -160,6 +170,79 @@ mod tests {
         assert_eq!(decoded.module_hash, invitation.module_hash);
         assert_eq!(decoded.release_identity, invitation.release_identity);
         assert_eq!(decoded.publisher, invitation.publisher);
+    }
+
+    #[test]
+    fn legacy_invites_still_decode() {
+        // Oracle: the previous v1 encoder's exact base64url JSON envelope.
+        let original = invitation();
+        let legacy = format!(
+            "idworld:invite:v1:{}",
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&original).unwrap())
+        );
+        assert!(WorldInvitation::decode(&legacy).unwrap() == original);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn ticket_roundtrip_preserves_valid_bearers(capability in "[^\\p{Cc}]{1,256}") {
+            // Oracle: lossless envelope roundtrip and RFC 4648 canonical alphabet.
+            let mut original = invitation();
+            original.capability = capability;
+            let text = original.encode().unwrap();
+            let payload = text.strip_prefix("id://ticket/").unwrap();
+            proptest::prop_assert!(payload.bytes().all(|b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b)));
+            let decoded = WorldInvitation::decode(&text).unwrap();
+            proptest::prop_assert!(decoded == original);
+            proptest::prop_assert_eq!(decoded.encode().unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn ticket_refuses_malformed_encoding_and_invalid_envelopes() {
+        // Oracle: strict RFC 4648 decoding followed by the existing v1 schema.
+        for payload in [
+            "",
+            "MY======",
+            "my",
+            "MZ",
+            "%4D%59",
+            "MY?x=1",
+            "MY#fragment",
+        ] {
+            assert!(WorldInvitation::decode(&format!("id://ticket/{payload}")).is_err());
+        }
+        let valid = invitation().encode().unwrap();
+        let payload = valid.strip_prefix("id://ticket/").unwrap();
+        for mutated in [payload.to_lowercase(), format!("{payload}=")] {
+            assert!(WorldInvitation::decode(&format!("id://ticket/{mutated}")).is_err());
+        }
+
+        // Change only unused trailing bits of an otherwise valid envelope.
+        let mut trailing = invitation();
+        while serde_json::to_vec(&trailing).unwrap().len() % 5 == 0 {
+            trailing.capability.push('x');
+        }
+        let mut text = trailing.encode().unwrap();
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        let last = text.pop().unwrap() as u8;
+        let index = alphabet.iter().position(|byte| *byte == last).unwrap();
+        text.push(alphabet[index | 1] as char);
+        assert!(WorldInvitation::decode(&text).is_err());
+
+        let original = invitation();
+        let json = serde_json::to_string(&original).unwrap();
+        let duplicate = format!("{{\"version\":1,{}", json.strip_prefix('{').unwrap());
+        let mut unsupported = original;
+        unsupported.version = 2;
+        for bytes in [
+            duplicate.into_bytes(),
+            serde_json::to_vec(&unsupported).unwrap(),
+            b"not json".to_vec(),
+        ] {
+            let text = format!("id://ticket/{}", data_encoding::BASE32_NOPAD.encode(&bytes));
+            assert!(WorldInvitation::decode(&text).is_err());
+        }
     }
 
     #[test]

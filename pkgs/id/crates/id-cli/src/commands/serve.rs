@@ -104,6 +104,7 @@ use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
 
 mod gossip;
 mod protocols;
+mod resources;
 mod startup;
 mod web_bindings;
 
@@ -786,6 +787,8 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         &world_cap_policy,
         world_source_only,
     )?;
+    // Advisory only: estimate headroom before startup opens stores/listeners.
+    resources::warn_if_low_nofile(world, world_max_open);
     // #5119 slice 1: load the operator server config before any
     // startup work, so a malformed file fails fast naming the parse
     // error, and run startup provisioning from it. No flag = no file

@@ -5302,6 +5302,7 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "clap",
+ "data-encoding",
  "distributed-topic-tracker",
  "ed25519-dalek 3.0.0",
  "futures-lite",
