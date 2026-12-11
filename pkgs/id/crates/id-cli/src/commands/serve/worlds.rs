@@ -271,9 +271,9 @@ mod member_replica_config_tests {
     async fn hosted_serve_config_routes_member_join_to_replica_snapshot() {
         use ed25519_dalek::SigningKey;
         use id_worlds::world::{
-            DurableReceiver, EmptyWorldProgram, JoinCapability, MAX_JOURNAL_VERSION,
-            ReplicationEnvelope, SignedAdmissionLease, SignedReplicationEnvelope, WorldCore,
-            WorldHandle, WorldLimits, WorldScopes, frame_digest,
+            DurableReceiver, EmptyWorldProgram, JoinCapability, JournalEntry, ReplicationEnvelope,
+            SignedAdmissionLease, SignedReplicationEnvelope, WorldCore, WorldHandle, WorldLimits,
+            WorldScopes, frame_digest,
         };
         use id_worlds::world_hub::{OpenFuture, WorldHub, WorldOpener};
         use id_worlds::world_session::{Inbound, SessionConfig, SessionIo, WorldService};
@@ -343,6 +343,14 @@ mod member_replica_config_tests {
             .unwrap();
         let replica_sequence = writer.records().0;
         let verified_journal = std::fs::read(&writer_journal_path).unwrap();
+        let header_line = verified_journal
+            .split(|byte| *byte == b'\n')
+            .next()
+            .unwrap();
+        let journal_version = match serde_json::from_slice::<JournalEntry>(header_line).unwrap() {
+            JournalEntry::Created { version, .. } => version,
+            entry => panic!("writer journal must begin with Created, found {entry:?}"),
+        };
 
         let replica_dir = temp.path().join("replica");
         std::fs::create_dir_all(&replica_dir).unwrap();
@@ -354,7 +362,7 @@ mod member_replica_config_tests {
         let snapshot = ReplicationEnvelope::snapshot(
             world,
             source_key,
-            MAX_JOURNAL_VERSION,
+            journal_version,
             nonce,
             [0; 32],
             verified_journal,
@@ -369,7 +377,7 @@ mod member_replica_config_tests {
         let terminal = ReplicationEnvelope::terminal(
             world,
             source_key,
-            MAX_JOURNAL_VERSION,
+            journal_version,
             nonce,
             receiver.committed_cursor().unwrap(),
             previous,
