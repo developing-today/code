@@ -21,14 +21,11 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "../crates/id-store/src/port_adapter.rs"]
-mod port_adapter;
-
 use std::collections::{BTreeMap, HashSet};
 
 use id_core::port::{CapabilityId, OperationRequest, Port, PortError, PortKind, negotiate};
-use port_adapter::{
-    AtomicScope, CommitAmbiguity, CommitOutcome, StoreProfile, TXN_MULTI_RECORD,
+use id_store::port_adapter::{
+    self,     AtomicScope, CommitAmbiguity, CommitOutcome, StoreProfile, TXN_MULTI_RECORD,
     TXN_WHOLE_DATABASE, redb_profile, turso_profile,
 };
 use serde_json::{Value, json};
