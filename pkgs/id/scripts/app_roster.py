@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate or check the manifest-derived packaged app roster.
 
-Usage: python3 -I pkgs/id/scripts/app_roster.py (--write | --check)
+Usage: python3 -I pkgs/id/scripts/app_roster.py (--write | --check | --find)
 
 The roster mirrors the immediate-child app.toml discovery rule in
 crates/id-cli/src/app_manifest.rs. Its host values are declarations only,
@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -109,11 +110,18 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
         ):
             raise RosterError(f"{manifest_path}: platforms.supported must be a list of strings")
 
+        interfaces = manifest.get("interfaces", {})
+        if not isinstance(interfaces, dict) or not all(
+            isinstance(spec, dict) for spec in interfaces.values()
+        ):
+            raise RosterError(f"{manifest_path}: expected a table per interface")
+
         rows.append(
             {
                 "id": app_id,
                 "source": source,
                 "hosts": supported,
+                "interfaces": sorted(interfaces),
             }
         )
 
@@ -165,15 +173,44 @@ def diff_rosters(expected: str, actual: str) -> str:
     )
 
 
+def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> dict:
+    """Intersect exact declarations. Neither interface names nor hosts imply each other."""
+    required_hosts = set(hosts)
+    required_interfaces = set(interfaces)
+    matches = [
+        {"id": row["id"], "hosts": row["hosts"], "interfaces": row["interfaces"]}
+        for row in rows
+        if required_hosts.issubset(row["hosts"])
+        and required_interfaces.issubset(row["interfaces"])
+    ]
+    return {
+        "schema": "id.app-declarations/1",
+        "manifest_sha256": revision,
+        "requires": {"hosts": sorted(required_hosts), "interfaces": sorted(required_interfaces)},
+        "apps": sorted(matches, key=lambda app: app["id"]),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true", help="write the generated roster")
     mode.add_argument("--check", action="store_true", help="fail with a row diff if stale")
+    mode.add_argument("--find", action="store_true", help="list matching declarations as JSON")
+    parser.add_argument("--host", action="append", default=[], help="require this supported host (repeatable)")
+    parser.add_argument("--interface", action="append", default=[], help="require this interface table (repeatable)")
     args = parser.parse_args(argv)
+    if (args.host or args.interface) and not args.find:
+        parser.error("--host and --interface require --find")
+    if any(not value.strip() for value in args.host + args.interface):
+        parser.error("filters must be nonempty")
 
     try:
         rows, revision = scan_manifests(tracked_manifest_paths(REPO_ROOT), APPS_ROOT)
+        if args.find:
+            result = find_apps(rows, revision, args.host, args.interface)
+            print(json.dumps(result, sort_keys=True, indent=2))
+            return 0
         rendered = render_roster(rows, revision)
     except RosterError as exc:
         print(f"app roster: {exc}", file=sys.stderr)
