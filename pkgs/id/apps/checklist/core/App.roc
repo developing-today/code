@@ -1143,7 +1143,7 @@ expect {
 # An unresolved concurrent completion edit exports the reconciled visible
 # value only; conflict heads and replica operation metadata stay private.
 expect {
-    base = run(init(0), ["add m1 Milk", "sync alice bob"])
+    base = run(init(0), ["add m1 Milk", "as bob", "sync alice bob", "as alice"])
     conflicted = run(base, ["as bob", "check m1", "as alice", "uncheck m1", "syncall", "export_vtodo household-01 20261211T090807Z"])
     shown = list_items(current_ops(conflicted), "todo")
     chosen = List.first(shown)
