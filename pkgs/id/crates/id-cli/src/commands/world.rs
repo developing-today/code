@@ -121,6 +121,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 expires_in,
                 uses,
                 share,
+                qr_svg,
                 ..
             } = args;
             id_worlds::world_session::check_invite_bounds(expires_in, uses)
@@ -146,7 +147,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     role.as_deref(),
                 )
                 .await?;
-            let output = if share {
+            let (output, qr_invitation) = if share {
                 let verified = join::verified_module(&mut client, &capability)
                     .await?
                     .context("--share requires an active signed release the host can verify")?;
@@ -165,12 +166,23 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 .map_err(anyhow::Error::msg)?
                 .encode()
                 .map_err(anyhow::Error::msg)?;
-                format!("Invitation (pasteable text and QR payload):\n{invitation}")
+                let output = if let Some(path) = &qr_svg {
+                    format!(
+                        "Invitation (pasteable text; QR SVG saved to {}):\n{invitation}",
+                        path.display()
+                    )
+                } else {
+                    format!("Invitation (pasteable text and QR payload):\n{invitation}")
+                };
+                (output, qr_svg.map(|path| (path, invitation)))
             } else {
-                capability
+                (capability, None)
             };
             client.close();
             endpoint.close().await;
+            if let Some((path, invitation)) = qr_invitation {
+                invitation::write_qr_svg(&path, &invitation)?;
+            }
             // The default remains the raw capability for script compatibility;
             // --share explicitly prints the complete paste/QR payload.
             println!("{output}");

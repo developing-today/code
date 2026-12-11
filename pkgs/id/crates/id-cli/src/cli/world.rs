@@ -135,6 +135,9 @@ pub struct WorldInviteArgs {
     /// verifiable signed app release; defaults to one use unless --uses is set.
     #[arg(long)]
     pub share: bool,
+    /// Write the same invitation as a private, create-only SVG QR image.
+    #[arg(long, requires = "share", value_name = "PATH")]
+    pub qr_svg: Option<PathBuf>,
 }
 
 /// The arguments of `id world install`, extracted into

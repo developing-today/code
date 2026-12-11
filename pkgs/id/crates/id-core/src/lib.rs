@@ -116,7 +116,7 @@ pub mod screen_codec;
 #[cfg(feature = "world-state")]
 pub mod world_presentation;
 
-#[cfg(feature = "web")]
+#[cfg(feature = "qr")]
 pub mod qr;
 
 /// A request the directory refuses, carried in the error so transports can
