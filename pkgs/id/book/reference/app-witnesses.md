@@ -55,8 +55,11 @@ out = Path("target/fleet-output")
 out.mkdir(parents=True, exist_ok=True)
 cases = [
     ("qotd", "date 2026-12-11\nclear_corpus\nquit\n", [
-        "QOTD date=2026-12-11 corpus=10 fallback=false",
-        "corpus=0 fallback=true", "CORPUS_CLEARED fallback=true", "BYE qotd",
+        "QOTD date=2026-12-11 corpus=10 fallback=false index=7",
+        'BANNER: "All problems in computer science can be solved by another level of indirection." — Butler Lampson',
+        "corpus=0 fallback=true",
+        'BANNER: "Simplicity is prerequisite for reliability." — Edsger W. Dijkstra',
+        "CORPUS_CLEARED fallback=true", "BYE qotd",
     ]),
     ("tic-tac-toe", "0\n3\n1\n4\n2\nrecords\nquit\n", [
         "READY ---------  plays=0 next=X",
