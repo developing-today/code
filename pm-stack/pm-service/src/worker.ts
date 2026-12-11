@@ -75,6 +75,7 @@ import {
   type BrowserOAuthEnvironment,
 } from "./browser-oauth-composition.ts";
 import { createD1TenantJurisdictionResolver, routeTenantStore, type TenantStoreRoute } from "./tenant-routing.ts";
+import { createHostedCollectorComposition, type HostedCollectorConfiguration } from "./collector/composition.ts";
 
 export { BoardDO };
 
@@ -106,6 +107,8 @@ export interface PmServiceEnv extends BrowserOAuthEnvironment {
   BOARD_DO?: DurableObjectNamespace;
   /** Optional runtime composition for an explicitly configured scheduled collector. */
   HOSTED_COLLECTOR?: CollectorDeps;
+  /** Select an authoritative registry through central tenancy and atomic D1. */
+  HOSTED_COLLECTOR_CONFIG?: HostedCollectorConfiguration;
   /** OAuth/session adapters are supplied by the deployment composition. */
   BROWSER_OAUTH?: BrowserOAuthDeps;
   /** Surface C adapters are supplied by the deployment composition. */
@@ -290,8 +293,14 @@ export async function handlePmServiceScheduled(
   event: { cron: string; scheduledTime: number },
   env: PmServiceEnv,
 ): Promise<CollectorRunReport> {
-  if (!env.HOSTED_COLLECTOR) throw new Error("hosted collector is not configured");
-  return createScheduledHandler(env.HOSTED_COLLECTOR)(event);
+  if (env.HOSTED_COLLECTOR && env.HOSTED_COLLECTOR_CONFIG) {
+    throw new Error("hosted collector composition is ambiguous");
+  }
+  const collector = env.HOSTED_COLLECTOR_CONFIG
+    ? await createHostedCollectorComposition(env, env.HOSTED_COLLECTOR_CONFIG)
+    : env.HOSTED_COLLECTOR;
+  if (!collector) throw new Error("hosted collector is not configured");
+  return createScheduledHandler(collector)(event);
 }
 
 export default {
