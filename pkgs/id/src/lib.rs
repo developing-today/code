@@ -262,6 +262,7 @@ pub mod hosted_export;
 pub mod hosted_freeze;
 pub mod hosted_ingest;
 pub mod hosted_migration;
+pub mod hosted_registry;
 pub mod hosted_transfer;
 pub mod hosted_world_partition;
 pub use id_directory::invite;

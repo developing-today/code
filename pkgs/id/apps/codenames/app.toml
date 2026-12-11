@@ -4,6 +4,9 @@ name = "Codenames"
 version = "0.1.0"
 description = "Two-team word deduction with hidden spymaster keys, deterministic board commitment, and post-game reveal."
 
+[interfaces.cli]
+commands = ["as", "clue", "guess", "end", "reveal"]
+
 [program]
 kind = "roc-world"
 source = "program/"

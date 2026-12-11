@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 mod composite;
+mod composite_line;
 
 /// One action declared on a [`SemanticDoc`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,7 +254,7 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
          <title>{}</title>\n\
          <style>body{{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;margin:0;padding:1rem}}\
-         .id-split{{display:flex;gap:1rem;flex-wrap:wrap}}.id-panel,.id-card{{border:1px solid #30363d;border-radius:8px;padding:0.75rem;background:#161b22}}\
+         .id-split{{display:flex;gap:1rem;flex-wrap:wrap}}.id-split[data-direction=v]{{flex-direction:column}}.id-panel,.id-card{{border:1px solid #30363d;border-radius:8px;padding:0.75rem;background:#161b22}}\
          .id-status-bar{{border-top:1px solid #30363d;padding:0.5rem;font-family:monospace;font-size:0.85rem}}\
          a{{color:#58a6ff}}button{{background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:0.35rem 0.7rem;cursor:pointer}}\
          table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #30363d;padding:0.35rem 0.5rem}}</style>\n\
@@ -512,7 +513,13 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 let _ = write!(out, "</{tag}>");
             }
             "split" => {
-                let dir = attrs.get("direction").map(String::as_str).unwrap_or("h");
+                // The wire attribute is `dir` (`Ui.split`, `id-core` layout);
+                // `direction` is the older spelling, still read.
+                let dir = attrs
+                    .get("dir")
+                    .or_else(|| attrs.get("direction"))
+                    .map(String::as_str)
+                    .unwrap_or("h");
                 let _ = write!(
                     out,
                     "<div class=\"id-split\" data-direction=\"{}\">",
@@ -1177,6 +1184,18 @@ fn lower_gopher_node(
                     sanitize_gopher_field(&action)
                 );
             }
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
+                composite_line::lower_gopher_composite(
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    opts,
+                    host,
+                    port,
+                    out,
+                );
+            }
             "embed-slot" => {
                 let app = attrs.get("app").map(String::as_str).unwrap_or("app");
                 let fb = attrs.get("fallback").map(String::as_str).unwrap_or(app);
@@ -1311,6 +1330,17 @@ fn lower_gemini_node(
                 if !t.trim().is_empty() {
                     let _ = writeln!(body, "> {t}");
                 }
+            }
+            composite_kind if composite::COMPOSITE_KINDS.contains(&composite_kind) => {
+                composite_line::lower_gemini_composite(
+                    composite_kind,
+                    attrs,
+                    text.as_deref(),
+                    children,
+                    base_route,
+                    body,
+                    prompts,
+                );
             }
             "embed-slot" => {
                 let app = attrs.get("app").map(String::as_str).unwrap_or("app");
