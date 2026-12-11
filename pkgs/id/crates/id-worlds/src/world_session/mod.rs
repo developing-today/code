@@ -90,10 +90,13 @@ mod session_core;
 /// Read-only carrier join wrapper (split from this module, #19013).
 mod read_only;
 mod signing;
+/// Transient sensor input contracts shared by browser and native adapters.
+mod tilt;
 /// View state and view sending (split from this module, #8594).
 mod view;
 pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
 pub use hex::{decode_hex, encode_hex};
+pub use tilt::{AngularRateSample, AngularRateSampleError};
 pub(crate) use install::{
     ACTOR_DENIED, download_module_admin_session, download_module_session, install_module_session,
     install_module_session_joined,
