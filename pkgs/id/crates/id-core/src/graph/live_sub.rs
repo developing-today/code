@@ -797,6 +797,15 @@ impl CursorTracker {
 mod tests {
     use super::*;
 
+    #[derive(Serialize)]
+    struct LegacyDeltaBatch {
+        seq: u64,
+        prev_batch_digest: [u8; 32],
+        store_epoch: u64,
+        policy_epoch: u64,
+        ops: Vec<DeltaOp>,
+    }
+
     const KEY_A: VisKey = [0xA; 32];
     const KEY_B: VisKey = [0xB; 32];
 
@@ -1283,14 +1292,6 @@ mod tests {
             }]),
         };
         let bytes = postcard::to_allocvec(&batch).unwrap();
-        #[derive(Serialize)]
-        struct LegacyDeltaBatch {
-            seq: u64,
-            prev_batch_digest: [u8; 32],
-            store_epoch: u64,
-            policy_epoch: u64,
-            ops: Vec<DeltaOp>,
-        }
         let legacy_bytes = postcard::to_allocvec(&LegacyDeltaBatch {
             seq: batch.seq,
             prev_batch_digest: batch.prev_batch_digest,
