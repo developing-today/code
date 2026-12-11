@@ -39,7 +39,331 @@ App := {}.{
         layout : Model, U64, U64 -> Str,
         records : Model -> Str,
         wants : Model -> Str,
-        ## Host-level restart is private and must keep the author's deck. The
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = { init, update: |m, line| update(m, 1, line), view: stdio_view }
+}
+
+init : U64 -> Model
+init = |_seed| {
+    cards: [],
+    reviews: [],
+    day: 0,
+    selected: 0,
+    revealed: Bool.False,
+    next_id: 1,
+    steps: 0,
+    last_msg: "READY study day=0 cards=0",
+}
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw| {
+    parsed = Line.parse_line(raw)
+    cmd = parsed.command
+    rest = tail_after_first_space(parsed.raw)
+    base = { ..model, steps: model.steps + 1 }
+    if cmd == "add" {
+        pair = split_front_back(rest)
+        if pair.ok {
+            add_card(base, pair.front, pair.back)
+        } else {
+            { ..base, last_msg: "ERR usage: add <front> | <back>" }
+        }
+    } else if cmd == "show" or cmd == "reveal" {
+        if selected_card(model) == None {
+            { ..base, last_msg: "ERR no_cards" }
+        } else {
+            next = !model.revealed
+            { ..base, revealed: next, last_msg: if next { "ANSWER_REVEALED" } else { "ANSWER_HIDDEN" } }
+        }
+    } else if cmd == "remember" {
+        grade(base, Bool.True)
+    } else if cmd == "miss" {
+        grade(base, Bool.False)
+    } else if cmd == "day" {
+        requested = parse_u64_or(rest, model.day)
+        clamped = if requested > MAX_DAY { MAX_DAY } else { requested }
+        next_day = if clamped < model.day { model.day } else { clamped }
+        { ..base, day: next_day, last_msg: "DAY ${U64.to_str(next_day)}" }
+    } else if cmd == "next" {
+        due = due_count(model.cards, model.reviews, model.day)
+        if List.len(model.cards) == 0 {
+            { ..base, last_msg: "NO_CARDS" }
+        } else if due == 0 {
+            { ..base, last_msg: "NO_DUE day=${U64.to_str(model.day)}" }
+        } else {
+            index = first_due_index(model.cards, model.reviews, model.day, 0)
+            { ..base, selected: index, revealed: Bool.False, last_msg: "NEXT due=${U64.to_str(due)}" }
+        }
+    } else if cmd == "deck" {
+        { ..base, last_msg: "DECK_JSON ${deck_export(model.cards)}" }
+    } else if cmd == "import" {
+        import_deck(base, rest)
+    } else if cmd == "progress" {
+        { ..base, last_msg: "PROGRESS_JSON ${progress_export(model.day, model.reviews)}" }
+    } else if cmd == "restore" {
+        restore_progress(base, rest)
+    } else if cmd == "status" {
+        { ..base, last_msg: status_line(model) }
+    } else if cmd == "help" {
+        { ..base, last_msg: "COMMANDS add <front> | <back> | show | remember | miss | next | day <n> | deck | import <json> | progress | restore <json> | status | quit" }
+    } else if cmd == "quit" {
+        { ..base, last_msg: "BYE" }
+    } else if cmd == "" {
+        model
+    } else {
+        { ..base, last_msg: "ERR unknown_command" }
+    }
+}
+
+add_card : Model, Str, Str -> Model
+add_card = |model, front, back| {
+    if List.len(model.cards) >= MAX_CARDS {
+        { ..model, last_msg: "ERR deck_limit" }
+    } else if front == "" or back == "" or text_bytes(front) > MAX_TEXT_BYTES or text_bytes(back) > MAX_TEXT_BYTES {
+        { ..model, last_msg: "ERR card_text" }
+    } else {
+        chosen = fresh_id(model.cards, model.next_id)
+        card = { id: chosen.id, front: front, back: back }
+        review = { card_id: chosen.id, box: 0, due_day: model.day, interval: 0 }
+        cards = List.append(model.cards, card)
+        reviews = List.append(model.reviews, review)
+        { ..model, cards: cards, reviews: reviews, selected: List.len(cards) - 1, revealed: Bool.False, next_id: chosen.next, last_msg: "ADDED ${chosen.id} due=${U64.to_str(model.day)}" }
+    }
+}
+
+fresh_id : List(Card), U64 -> { id : Str, next : U64 }
+fresh_id = |cards, candidate| {
+    id = "card-${U64.to_str(candidate)}"
+    if List.any(cards, |card| card.id == id) {
+        fresh_id(cards, candidate + 1)
+    } else {
+        { id: id, next: candidate + 1 }
+    }
+}
+
+grade : Model, Bool -> Model
+grade = |model, remembered| {
+    match selected_card(model) {
+        None => { ..model, last_msg: "ERR no_cards" }
+        Some(card) => if !model.revealed {
+            { ..model, last_msg: "ERR reveal_first" }
+        } else {
+            old = review_for(model.reviews, card.id)
+            new_box = if remembered {
+                if old.box >= MAX_BOX { MAX_BOX } else { old.box + 1 }
+            } else {
+                0
+            }
+            interval = if remembered { interval_for_box(new_box) } else { 1 }
+            due = add_day_bounded(model.day, interval)
+            changed = { card_id: card.id, box: new_box, due_day: due, interval: interval }
+            reviews = put_review(model.reviews, changed)
+            msg = if remembered { "REMEMBERED box=${U64.to_str(new_box)} interval=${U64.to_str(interval)} due=${U64.to_str(due)}" } else { "MISSED box=0 interval=1 due=${U64.to_str(due)}" }
+            { ..model, reviews: reviews, revealed: Bool.False, last_msg: msg }
+        }
+    }
+}
+
+interval_for_box : U64 -> U64
+interval_for_box = |box| {
+    if box <= 1 { 1 } else if box == 2 { 2 } else if box == 3 { 4 } else if box == 4 { 7 } else { 14 }
+}
+
+add_day_bounded : U64, U64 -> U64
+add_day_bounded = |day, interval| if day >= MAX_DAY - interval { MAX_DAY } else { day + interval }
+
+put_review : List(Review), Review -> List(Review)
+put_review = |reviews, changed| {
+    if List.any(reviews, |r| r.card_id == changed.card_id) {
+        List.map(reviews, |r| if r.card_id == changed.card_id { changed } else { r })
+    } else {
+        List.append(reviews, changed)
+    }
+}
+
+review_for : List(Review), Str -> Review
+review_for = |reviews, card_id| find_review(reviews, card_id, 0)
+
+find_review : List(Review), Str, U64 -> Review
+find_review = |reviews, card_id, idx| {
+    if idx >= List.len(reviews) {
+        { card_id: card_id, box: 0, due_day: 0, interval: 0 }
+    } else {
+        item = List.get(reviews, idx) ?? { card_id: "", box: 0, due_day: 0, interval: 0 }
+        if item.card_id == card_id { item } else { find_review(reviews, card_id, idx + 1) }
+    }
+}
+
+selected_card : Model -> [None, Some(Card)]
+selected_card = |model| {
+    if model.selected >= List.len(model.cards) {
+        None
+    } else {
+        match List.get(model.cards, model.selected) {
+            Ok(card) => Some(card)
+            Err(_) => None
+        }
+    }
+}
+
+first_due_index : List(Card), List(Review), U64, U64 -> U64
+first_due_index = |cards, reviews, day, idx| {
+    if idx >= List.len(cards) {
+        0
+    } else {
+        card = List.get(cards, idx) ?? { id: "", front: "", back: "" }
+        if review_for(reviews, card.id).due_day <= day { idx } else { first_due_index(cards, reviews, day, idx + 1) }
+    }
+}
+
+due_count : List(Card), List(Review), U64 -> U64
+due_count = |cards, reviews, day| List.len(List.keep_if(cards, |card| review_for(reviews, card.id).due_day <= day))
+
+import_deck : Model, Str -> Model
+import_deck = |model, raw| match decode_deck(raw) {
+    Err(reason) => { ..model, last_msg: "ERR import_${reason}" }
+    Ok(cards) => {
+        kept_reviews = List.keep_if(model.reviews, |r| List.any(cards, |card| card.id == r.card_id and List.any(model.cards, |previous| previous == card)))
+        selected = if List.len(cards) == 0 { 0 } else { first_due_index(cards, kept_reviews, model.day, 0) }
+        { ..model, cards: cards, reviews: kept_reviews, selected: selected, revealed: Bool.False, last_msg: "IMPORTED cards=${U64.to_str(List.len(cards))}" }
+    }
+}
+
+decode_deck : Str -> Result(List(Card), Str)
+decode_deck = |raw| match RocJson.decode(raw) {
+    Err(_) => Err("invalid_json")
+    Ok(doc) => {
+        if json_u64_or(doc, "v", 0) != 1 {
+            Err("version")
+        } else {
+            match RocJson.get(doc, "cards") {
+                Err(_) => Err("cards_missing")
+                Ok(value) => match RocJson.as_array(value) {
+                    Err(_) => Err("cards_type")
+                    Ok(items) => if List.len(items) > MAX_CARDS {
+                        Err("deck_limit")
+                    } else {
+                        parse_cards(items, 0, [])
+                    }
+                }
+            }
+        }
+    }
+}
+
+parse_cards : List(RocJson), U64, List(Card) -> Result(List(Card), Str)
+parse_cards = |items, idx, acc| {
+    if idx >= List.len(items) {
+        Ok(acc)
+    } else {
+        item = List.get(items, idx) ?? RocJson.Null
+        id = json_str_or(item, "id", "")
+        front = json_str_or(item, "front", "")
+        back = json_str_or(item, "back", "")
+        if id == "" or front == "" or back == "" or text_bytes(id) > 128 or text_bytes(front) > MAX_TEXT_BYTES or text_bytes(back) > MAX_TEXT_BYTES {
+            Err("card_fields")
+        } else if List.any(acc, |card| card.id == id) {
+            Err("duplicate_id")
+        } else {
+            parse_cards(items, idx + 1, List.append(acc, { id: id, front: front, back: back }))
+        }
+    }
+}
+
+restore_progress : Model, Str -> Model
+restore_progress = |model, raw| match decode_progress(raw) {
+    Err(reason) => { ..model, last_msg: "ERR restore_${reason}" }
+    Ok(progress) => if List.all(progress.reviews, |r| List.any(model.cards, |c| c.id == r.card_id)) {
+        { ..model, day: progress.day, reviews: progress.reviews, selected: 0, revealed: Bool.False, last_msg: "RESTORED day=${U64.to_str(progress.day)} reviews=${U64.to_str(List.len(progress.reviews))}" }
+    } else {
+        { ..model, last_msg: "ERR restore_unknown_card" }
+    }
+}
+
+decode_progress : Str -> Result(Progress, Str)
+decode_progress = |raw| match RocJson.decode(raw) {
+    Err(_) => Err("invalid_json")
+    Ok(doc) => {
+        day = json_u64_or(doc, "day", MAX_DAY + 1)
+        if json_u64_or(doc, "v", 0) != 1 {
+            Err("version")
+        } else if day > MAX_DAY {
+            Err("day")
+        } else {
+            match RocJson.get(doc, "reviews") {
+                Err(_) => Err("reviews_missing")
+                Ok(value) => match RocJson.as_array(value) {
+                    Err(_) => Err("reviews_type")
+                    Ok(items) => if List.len(items) > MAX_CARDS {
+                        Err("review_limit")
+                    } else {
+                        match parse_reviews(items, 0, []) {
+                            Err(reason) => Err(reason)
+                            Ok(reviews) => Ok({ day: day, reviews: reviews })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+parse_reviews : List(RocJson), U64, List(Review) -> Result(List(Review), Str)
+parse_reviews = |items, idx, acc| {
+    if idx >= List.len(items) {
+        Ok(acc)
+    } else {
+        item = List.get(items, idx) ?? RocJson.Null
+        card_id = json_str_or(item, "card_id", "")
+        box = json_u64_or(item, "box", MAX_BOX + 1)
+        due = json_u64_or(item, "due_day", MAX_DAY + 1)
+        interval = json_u64_or(item, "interval", 15)
+        if card_id == "" or text_bytes(card_id) > 128 or box > MAX_BOX or due > MAX_DAY or interval > 14 {
+            Err("review_fields")
+        } else if List.any(acc, |r| r.card_id == card_id) {
+            Err("duplicate_review")
+        } else {
+            review = { card_id: card_id, box: box, due_day: due, interval: interval }
+            parse_reviews(items, idx + 1, List.append(acc, review))
+        }
+    }
+}
+
+deck_export : List(Card) -> Str
+deck_export = |cards| encode_json_safe(RocJson.Object([
+    { key: "v", value: RocJson.Number("1") },
+    { key: "cards", value: RocJson.Array(List.map(cards, |card| RocJson.Object([
+        { key: "id", value: RocJson.String(card.id) },
+        { key: "front", value: RocJson.String(card.front) },
+        { key: "back", value: RocJson.String(card.back) },
+    ]))) },
+]))
+
+progress_export : U64, List(Review) -> Str
+progress_export = |day, reviews| encode_json_safe(RocJson.Object([
+    { key: "v", value: RocJson.Number("1") },
+    { key: "day", value: RocJson.Number(U64.to_str(day)) },
+    { key: "reviews", value: RocJson.Array(List.map(reviews, |r| RocJson.Object([
+        { key: "card_id", value: RocJson.String(r.card_id) },
+        { key: "box", value: RocJson.Number(U64.to_str(r.box)) },
+        { key: "due_day", value: RocJson.Number(U64.to_str(r.due_day)) },
+        { key: "interval", value: RocJson.Number(U64.to_str(r.interval)) },
+    ]))) },
+]))
+
+## Host-level restart is private and must keep the author's deck. The
 ## public deck and the portable grades remain independently shareable.
 snapshot : Model -> Str
 snapshot = |model| encode_json_safe(RocJson.Object([
