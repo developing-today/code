@@ -1,10 +1,10 @@
 # Atlas Notes
 
-Find a remembered note, inspect its match and permitted one-hop links, and open its exact revision. The browser and terminal read one unpacked app manifest and call the same local service. The bundled notebook is synthetic and the service has one synthetic reader. The manifest declares its CLI and direct HTTP interfaces. The app uses the local-service launcher; the roster’s Roc platform column consequently has no declared Roc hosts.
+Find a remembered note, inspect its match and permitted one-hop links, and open its exact revision. The browser and terminal read one unpacked app manifest and call the same local service. With the `id-atlas-notes-access` helper beside the launcher, the service uses live `DirectoryAuth` sessions and a `GrantSet`; without it, the existing synthetic-reader fixture remains available. The manifest declares its CLI and direct HTTP interfaces. The app uses the local-service launcher; the roster’s Roc platform column consequently has no declared Roc hosts.
 
 ## Run the app
 
-Use Python 3.11+, the `id-atlas-notes` executable from the ID workspace's `id-core` package, and an `atlas-search` executable with `serve --local-db`. Put both on PATH. Run from the repository root or `pkgs/id`, or set `ID_APPS_DIR` to the directory containing the unpacked app.
+Use Python 3.11+, the `id-atlas-notes` executable from `id-core`, and its sibling `id-atlas-notes-access` executable from `id-directory`. The real-session mode does not require Atlas Search. Run from the repository root or `pkgs/id`, or set `ID_APPS_DIR` to the directory containing the unpacked app.
 
 ```sh
 id-atlas-notes --port 18690
@@ -16,17 +16,17 @@ Open [Atlas Notes](http://127.0.0.1:18690/atlas-notes) in a browser. In a second
 id-atlas-notes text --port 18690
 ```
 
-Search for `orchard`. In the terminal, enter `search orchard`, `inspect 1` and `open 1`. In the browser, enter the same words, inspect the first hit, then open it. Both show `note-a` at revision `r2`, published as `pub-a2`. The note reads “The orchard ledger records spring grafts.” Searching for `quasarzz` returns an empty list.
+In the browser, keep the Reader A ID session selected and choose **Create Reader A sample notes**. In the terminal, enter `publish`. Both actions require a current Reader A session and publish `note-a@r2` and `note-b@r1`. Search for `orchard`, inspect the first hit and open it. Reader A sees both revisions. Switch to Reader B and search again: the grant makes `note-a@r2` visible while `note-b@r1` stays hidden. The opened note reads “The orchard ledger records spring grafts.” Searching for `quasarzz` returns an empty list.
 
-The ID workspace builds the launcher with `cargo build --locked -p id-core --bin id-atlas-notes`. The Atlas workspace builds the service with `cargo build --locked -p atlas-search --bin atlas-search`. To install the launcher from a source checkout, use `cargo install --locked --path pkgs/id/crates/id-core --bin id-atlas-notes` and retain the unpacked app directory. Run the builds through Fleet when working in this repository.
+Build the launcher and its session authority with `cargo build --locked -p id-core --bin id-atlas-notes -p id-directory --bin id-atlas-notes-access`. The Atlas workspace builds the optional search service with `cargo build --locked -p atlas-search --bin atlas-search`. To install the launcher from a source checkout, install both `id-atlas-notes` and `id-atlas-notes-access` and retain the unpacked app directory. Run the builds through Fleet when working in this repository.
 
 ## Retrieval and authority
 
-The default launches an isolated real Atlas HTTP service, using a fresh SQLite FTS index of the permitted current revisions, a temporary service config and a process-local credential. The client calls Atlas's synchronous `POST /v1/search` endpoint with FTS mode. For an explicitly chosen binary, pass `--atlas-binary /path/to/atlas-search`. The optional `--fixture` mode exercises ID's exact Rust reference with no Atlas process. The terminal and browser use the same Rust open check in both modes.
+The default launches the local ID session/grant helper when it is installed beside the app launcher. Its session tokens are checked by `DirectoryAuth` for every search and open; the `note-a@r2` grant is checked by `GrantSet` to construct Reader B's scope. Opaque search receipts bind to the exact session that produced them. In this mode, the service filters the local corpus through ID's exact Rust reader-scoped search/open interfaces. The optional `--atlas-binary /path/to/atlas-search` mode retains the isolated SQLite FTS fixture. The `--fixture` mode exercises ID's exact Rust reference with no Atlas process.
 
-`notebook.json` supplies the example source revisions and their publication IDs. Both the physically indexed rows and the individually disclosed links are checked against the reader policy. Browser and terminal may submit search text, an opaque receipt and a result index. The service owns source records, reader membership and policy. A policy file supplied with `--policy PATH` can narrow the synthetic reader's revision and edge lists. Replace it atomically and advance its epoch when permissions change. A stale receipt is rejected before returning note text. After a change, restart the real service to regenerate its physical index.
+`notebook.json` supplies the two local sample note revisions and their publication IDs. Reader A's session publishes them into the app's visible corpus; Reader B's scope is derived from the exact object grant. Browser and terminal submit a session token, search text, an opaque receipt and a result index. The service resolves current policy before each search and open, and binds each receipt to its session. A policy file supplied with `--policy PATH` can still narrow the synthetic fixture reader's revision and edge lists.
 
-The app binds to loopback and serves a single synthetic reader. Connecting a private notebook requires a real authenticated ID reader binding. Authenticated user-owned notebooks and recovery after a grant change are tracked in [#21887](https://github.com/developing-today/code/issues/21887).
+The app binds to loopback and uses locally generated demo accounts; choosing Reader A or Reader B is a test harness, not account sign-in. Production authentication and recovery after a grant change remain outside this slice and are tracked in [#21887](https://github.com/developing-today/code/issues/21887).
 
 ## Verification
 
@@ -36,6 +36,9 @@ Run from the repo root with absolute executable paths. The policy oracle starts 
 python3 pkgs/id/apps/atlas-notes/verify_policy.py --binary /path/to/id-atlas-notes --atlas-binary /path/to/atlas-search
 python3 pkgs/id/apps/atlas-notes/verify_policy.py --binary /path/to/id-atlas-notes
 python3 pkgs/id/apps/atlas-notes/stdio/verify_session.py --port 18690 --binary /path/to/id-atlas-notes
+python3 pkgs/id/apps/atlas-notes/verify_grant.py --binary /path/to/id-atlas-notes --access-binary /path/to/id-atlas-notes-access
 ```
+
+The named grant oracle is: Reader B's current session searches and opens exactly `note-a@r2`, and cannot see or open Reader A's unshared `note-b@r1`. `verify_grant.py` exercises that oracle through the app's HTTP service.
 
 With the app listening, the browser smoke runs from `pkgs/id/e2e` with `ATLAS_NOTES_BASE_URL=http://127.0.0.1:18690 npx playwright test -c atlas-notes.config.ts`.
