@@ -4302,12 +4302,12 @@ issues = [22362]
 [[idea]]
 id = "IDEA-0306"
 title = "Group size warning tiers in every status surface"
-statement = "Show group size tiers (thresholds 96, 128, 1,000) and re-add churn warnings in group status in both CLI and web views."
+statement = "Group status in the CLI and read-only web page reports the shared 96, 128 and 1000 member tiers. Re-add churn presentation in status views remains open."
 area = "platform-and-language"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "partially-landed"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md"]
 depends_on = "Group encryption cost model; device counting"
 unblocks = "Informed group growth decisions"
