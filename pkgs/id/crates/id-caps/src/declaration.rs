@@ -638,6 +638,8 @@ pub enum DeclarationRefusal {
     /// The record exists but is in the wrong lifecycle state for the
     /// requested transition (D6).
     WrongLifecycleState,
+    /// A federation-scoped declaration was not enabled by this registry's local policy.
+    FederationScopeNotConfigured,
 }
 
 impl DeclarationRefusal {
@@ -655,6 +657,7 @@ impl DeclarationRefusal {
             Self::ExpiredManifest => "declaration.expired",
             Self::UnknownManifest => "declaration.unknown_manifest",
             Self::WrongLifecycleState => "declaration.wrong_lifecycle_state",
+            Self::FederationScopeNotConfigured => "declaration.federation_scope_not_configured",
         }
     }
 }
@@ -769,6 +772,7 @@ pub struct DeclarationRegistry {
     records: BTreeMap<String, FiledRecord>,
     name_owner: HashMap<String, ProviderIdentity>,
     highest: HashMap<(ProviderIdentity, String), (u64, u64)>,
+    federation_scopes: BTreeSet<String>,
 }
 
 impl DeclarationRegistry {
@@ -776,6 +780,20 @@ impl DeclarationRegistry {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Enable local admission for one federation intent. This policy is
+    /// stored on this registry only; it does not follow a filed manifest.
+    pub fn allow_federation_scope(
+        &mut self,
+        intent: impl Into<String>,
+    ) -> Result<(), DeclarationRefusal> {
+        let intent = intent.into();
+        if intent.trim().is_empty() {
+            return Err(DeclarationRefusal::ProhibitedContent);
+        }
+        self.federation_scopes.insert(intent);
+        Ok(())
     }
 
     /// Load the compile-time catalog as host-attested declarations
@@ -1381,6 +1399,64 @@ mod tests {
             registry.file_signed(&impostor, 200),
             Err(DeclarationRefusal::NameCollision)
         );
+    }
+
+    /// Oracle: #22114 federation decision — admission policy is local to
+    /// each registry; a home admission does not admit a filed copy.
+    #[test]
+    fn federation_scope_requires_local_configuration_and_admission() {
+        let provider = key(14);
+        let mut declaration = declaration(&provider, "federated.provider", 1);
+        declaration.scope = DeclarationScope::Federation("federation.example".to_owned());
+        let signed = SignedManifest::sign(declaration, &provider);
+
+        let mut home = DeclarationRegistry::new();
+        home.allow_federation_scope("federation.example")
+            .expect("home policy configures the federation intent");
+        let home_digest = home
+            .file_signed(&signed, 200)
+            .expect("manifest files at home");
+        let home_admission = home
+            .admit(&home_digest, "home-registry", 210)
+            .expect("home registry admits locally");
+        assert_eq!(home_admission.ceiling, DefaultCeiling::Excluded);
+        home.mark_live(&home_digest)
+            .expect("home declaration goes live");
+        assert_eq!(home.declaration_view().len(), 1);
+
+        // Only the signed manifest is copied to the peer registry. Its
+        // independent filing has no admission and remains undiscoverable.
+        let mut peer = DeclarationRegistry::new();
+        let peer_digest = peer
+            .file_signed(&signed, 220)
+            .expect("manifest files at peer");
+        let filed = peer
+            .fetch_by_digest(&peer_digest)
+            .expect("peer filing exists");
+        assert_eq!(filed.state, LifecycleState::Filed);
+        assert!(filed.admission.is_none());
+        assert!(peer.declaration_view().is_empty());
+        assert!(peer
+            .resolve_tuple(&signed.declaration.provider, "echo", 1)
+            .is_none());
+        assert_eq!(
+            peer.admit(&peer_digest, "peer-registry", 230),
+            Err(DeclarationRefusal::FederationScopeNotConfigured)
+        );
+        assert_eq!(
+            DeclarationRefusal::FederationScopeNotConfigured.code(),
+            "declaration.federation_scope_not_configured"
+        );
+
+        peer.allow_federation_scope("federation.example")
+            .expect("peer policy configures the federation intent independently");
+        let peer_admission = peer
+            .admit(&peer_digest, "peer-registry", 240)
+            .expect("peer registry admits locally");
+        assert_eq!(peer_admission.ceiling, DefaultCeiling::Excluded);
+        peer.mark_live(&peer_digest)
+            .expect("peer declaration goes live");
+        assert_eq!(peer.declaration_view().len(), 1);
     }
 
     /// Oracle: D2 extensions — an unknown required extension is a
