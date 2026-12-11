@@ -1,0 +1,21 @@
+[app]
+id = "bookmarks"
+name = "Bookmarks"
+version = "0.1.0"
+description = "Archiving web-clipper bookmarks: save links with titles, tags and notes, clip the page text so it outlives the page, search everything, and import or export the Netscape bookmark file every browser reads."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/bookmarks"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/bookmarks-web.wasm"
+purity = "pure"
+permissions = []

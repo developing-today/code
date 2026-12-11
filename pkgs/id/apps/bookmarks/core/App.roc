@@ -1,0 +1,1000 @@
+import lib.Ui
+import lib.Line
+import lib.RocJson
+
+## bookmarks: an archiving web-clipper bookmark keeper (everyday utility
+## suite, #21554).
+##
+## A bookmark is a URL with a title, tags, a note and a read flag, plus an
+## optional archive: the page's text, clipped in by pasting it, so the
+## words survive after the page changes or disappears. Search covers the
+## title, URL, tags, note and the archived text.
+##
+## URLs are normalized (scheme and host lowercased, fragment dropped, an
+## empty path written as `/`) so the same page is never saved twice. Only
+## http, https, gemini and gopher URLs are kept: a `javascript:` or `data:`
+## link, typed or imported, is refused, so a bookmark can never run code.
+##
+## Export and import use the Netscape bookmark file every browser reads
+## and writes.
+##
+## The app is pure (L1): it asks the host for nothing.
+##
+## Line protocol (identical on every surface):
+## - `add <url> [title]`: the title defaults to the host
+## - `title <n> <text>`, `note <n> <text>` (empty note clears)
+## - `tag <n> <tag...>`, `untag <n> <tag...>`
+## - `clip <n>`: then paste the page text; `end` saves the archive,
+##   `cancel` keeps the old one
+## - `open <n>`: the details and archive, and marks it read; `unread <n>`
+## - `list`, `list unread`, `tagged <tag>`, `tags`, `find <text>`
+## - `remove <n>`
+## - `export`: a Netscape bookmark file
+## - `import`: then paste a bookmark file; `end` or `</DL>` finishes,
+##   `cancel` stops
+
+Bookmark : {
+    id : U64,
+    url : Str,
+    title : Str,
+    tags : List(Str),
+    note : Str,
+    archive : List(Str),
+    read : Bool,
+}
+
+Model : {
+    marks : List(Bookmark),
+    next_id : U64,
+    selected : U64,
+    clipping : U64,
+    importing : Bool,
+    buffer : List(Str),
+    steps : U64,
+    last_msg : Str,
+}
+
+max_marks : U64
+max_marks = 1000
+
+max_url : U64
+max_url = 2048
+
+max_field : U64
+max_field = 300
+
+max_tags : U64
+max_tags = 16
+
+max_archive_lines : U64
+max_archive_lines = 400
+
+max_archive_bytes : U64
+max_archive_bytes = 32768
+
+max_import_lines : U64
+max_import_lines = 4000
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+init : U64 -> Model
+init = |_seed| { marks: [], next_id: 1, selected: 0, clipping: 0, importing: Bool.False, buffer: [], steps: 0, last_msg: "READY bookmarks" }
+
+## ---- update ----------------------------------------------------------------
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw_ev| {
+    line = Str.trim(Line.format_line(raw_ev))
+    if model.clipping != 0 {
+        clip_line(model, line)
+    } else if model.importing {
+        import_line(model, line)
+    } else {
+        cmd = Line.parse_line(line)
+        arg = word(line, 1)
+        match cmd.command {
+            "" => model
+            "add" => add(model, arg, rest_after(line, 2))
+            "title" => set_title(model, arg, rest_after(line, 2))
+            "note" => set_note(model, arg, rest_after(line, 2))
+            "tag" => retag(model, arg, words_after(line, 2), Bool.True)
+            "untag" => retag(model, arg, words_after(line, 2), Bool.False)
+            "clip" => start_clip(model, arg)
+            "open" => open(model, arg)
+            "unread" => set_read(model, arg, Bool.False)
+            "list" => list(model, lower(arg))
+            "tagged" => tagged(model, lower(arg))
+            "tags" => say(model, tags_text(model.marks))
+            "find" => find(model, rest_after(line, 1))
+            "remove" => remove(model, arg)
+            "export" => export(model)
+            "import" => mode(model, 0, Bool.True, [], "IMPORT paste a bookmark file; end or </DL> finishes, cancel stops")
+            _ => say(model, "ERROR unknown command ${cmd.command}")
+        }
+    }
+}
+
+say : Model, Str -> Model
+say = |model, msg| {
+    marks: model.marks,
+    next_id: model.next_id,
+    selected: model.selected,
+    clipping: model.clipping,
+    importing: model.importing,
+    buffer: model.buffer,
+    steps: model.steps + 1,
+    last_msg: msg,
+}
+
+## Change the clipping or importing mode and its buffer.
+mode : Model, U64, Bool, List(Str), Str -> Model
+mode = |model, clipping, importing, buffer, msg| {
+    marks: model.marks,
+    next_id: model.next_id,
+    selected: model.selected,
+    clipping,
+    importing,
+    buffer,
+    steps: model.steps + 1,
+    last_msg: msg,
+}
+
+## New bookmarks and selection; leaves any clipping or importing mode.
+with_marks : Model, List(Bookmark), U64, U64, Str -> Model
+with_marks = |model, marks, next_id, selected, msg| {
+    marks,
+    next_id,
+    selected,
+    clipping: 0,
+    importing: Bool.False,
+    buffer: [],
+    steps: model.steps + 1,
+    last_msg: msg,
+}
+
+## Replace one bookmark and select it.
+put : Model, Bookmark, Str -> Model
+put = |model, changed, msg| with_marks(model, replace(model.marks, changed), model.next_id, changed.id, msg)
+
+make : U64, Str, Str, List(Str), Str, List(Str), Bool -> Bookmark
+make = |id, url, title, tags, note, archive, read| { id, url, title, tags, note, archive, read }
+
+add : Model, Str, Str -> Model
+add = |model, raw_url, raw_title| {
+    if raw_url == "" {
+        say(model, "ERROR usage: add <url> [title]")
+    } else {
+        match check_url(model.marks, raw_url) {
+            Err(msg) => say(model, msg)
+            Ok(url) => {
+                if List.len(model.marks) >= max_marks {
+                    say(model, "ERROR the collection is full (1000)")
+                } else {
+                    title = if Str.trim(raw_title) == "" { host_of(url) } else { clip_bytes(Str.trim(raw_title), max_field) }
+                    mark = make(model.next_id, url, title, [], "", [], Bool.False)
+                    with_marks(model, List.append(model.marks, mark), model.next_id + 1, mark.id, "ADDED #${mark.id.to_str()} ${title}")
+                }
+            }
+        }
+    }
+}
+
+## A normalized, allowed, not-yet-saved URL, or why not.
+check_url : List(Bookmark), Str -> Try(Str, Str)
+check_url = |marks, raw| match normalize_url(raw) {
+    Err(msg) => Err(msg)
+    Ok(url) => match List.first(List.keep_if(marks, |b| b.url == url)) {
+        Ok(b) => Err("ERROR already saved as #${b.id.to_str()}")
+        Err(_) => Ok(url)
+    }
+}
+
+set_title : Model, Str, Str -> Model
+set_title = |model, arg, text| match by_arg(model.marks, arg) {
+    Err(msg) => say(model, msg)
+    Ok(b) => {
+        title = clip_bytes(Str.trim(text), max_field)
+        if title == "" {
+            say(model, "ERROR usage: title <n> <text>")
+        } else {
+            put(model, make(b.id, b.url, title, b.tags, b.note, b.archive, b.read), "TITLED #${b.id.to_str()} ${title}")
+        }
+    }
+}
+
+set_note : Model, Str, Str -> Model
+set_note = |model, arg, text| match by_arg(model.marks, arg) {
+    Err(msg) => say(model, msg)
+    Ok(b) => {
+        note = clip_bytes(Str.trim(text), max_field)
+        msg = if note == "" { "CLEARED note for #${b.id.to_str()}" } else { "NOTED #${b.id.to_str()}" }
+        put(model, make(b.id, b.url, b.title, b.tags, note, b.archive, b.read), msg)
+    }
+}
+
+retag : Model, Str, List(Str), Bool -> Model
+retag = |model, arg, raw_tags, adding| match by_arg(model.marks, arg) {
+    Err(msg) => say(model, msg)
+    Ok(b) => {
+        wanted = List.map(raw_tags, lower)
+        if List.is_empty(wanted) {
+            say(model, if adding { "ERROR usage: tag <n> <tag...>" } else { "ERROR usage: untag <n> <tag...>" })
+        } else if !(List.all(wanted, valid_tag)) {
+            say(model, "ERROR a tag is 1 to 32 of a-z 0-9 - _")
+        } else {
+            tags = if adding { add_tags(b.tags, wanted) } else { List.keep_if(b.tags, |t| !(List.contains(wanted, t))) }
+            if List.len(tags) > max_tags {
+                say(model, "ERROR at most 16 tags")
+            } else {
+                put(model, make(b.id, b.url, b.title, tags, b.note, b.archive, b.read), "TAGS #${b.id.to_str()} ${tags_label(tags)}")
+            }
+        }
+    }
+}
+
+add_tags : List(Str), List(Str) -> List(Str)
+add_tags = |tags, wanted| List.fold(wanted, tags, |acc, t| if List.contains(acc, t) { acc } else { List.append(acc, t) })
+
+tags_label : List(Str) -> Str
+tags_label = |tags| if List.is_empty(tags) { "(none)" } else { Str.join_with(tags, " ") }
+
+## ---- clipping ----------------------------------------------------------------
+
+start_clip : Model, Str -> Model
+start_clip = |model, arg| match by_arg(model.marks, arg) {
+    Err(msg) => say(model, msg)
+    Ok(b) => mode(model, b.id, Bool.False, [], "CLIP #${b.id.to_str()} paste the page text; end saves, cancel keeps the old archive")
+}
+
+clip_line : Model, Str -> Model
+clip_line = |model, line| {
+    lowered = lower(line)
+    if lowered == "cancel" {
+        mode(model, 0, Bool.False, [], "CLIP cancelled")
+    } else if lowered == "end" {
+        save_clip(model)
+    } else {
+        buffer = List.append(model.buffer, line)
+        if List.len(buffer) > max_archive_lines or total_bytes(buffer) > max_archive_bytes {
+            mode(model, 0, Bool.False, [], "ERROR the clip is too long (400 lines, 32 KiB); nothing saved")
+        } else {
+            mode(model, model.clipping, Bool.False, buffer, "CLIP ${List.len(buffer).to_str()} lines")
+        }
+    }
+}
+
+save_clip : Model -> Model
+save_clip = |model| match by_id(model.marks, model.clipping) {
+    Err(_) => mode(model, 0, Bool.False, [], "ERROR that bookmark is gone; nothing saved")
+    Ok(b) => {
+        archive = trim_blank_edges(model.buffer)
+        if List.is_empty(archive) {
+            mode(model, 0, Bool.False, [], "ERROR the clip is empty; nothing saved")
+        } else {
+            put(model, make(b.id, b.url, b.title, b.tags, b.note, archive, b.read), "CLIPPED #${b.id.to_str()} ${List.len(archive).to_str()} lines, ${total_bytes(archive).to_str()} bytes")
+        }
+    }
+}
+
+total_bytes : List(Str) -> U64
+total_bytes = |lines| List.fold(lines, 0, |acc, l| acc + List.len(Str.to_utf8(l)))
+
+trim_blank_edges : List(Str) -> List(Str)
+trim_blank_edges = |lines| drop_blank_tail(drop_blank_head(lines))
+
+drop_blank_head : List(Str) -> List(Str)
+drop_blank_head = |lines| match List.first(lines) {
+    Ok(l) => if l == "" { drop_blank_head(List.drop_first(lines, 1)) } else { lines }
+    Err(_) => lines
+}
+
+drop_blank_tail : List(Str) -> List(Str)
+drop_blank_tail = |lines| match List.last(lines) {
+    Ok(l) => if l == "" { drop_blank_tail(List.drop_last(lines, 1)) } else { lines }
+    Err(_) => lines
+}
+
+## ---- reading -----------------------------------------------------------------
+
+open : Model, Str -> Model
+open = |model, arg| match by_arg(model.marks, arg) {
+    Err(msg) => say(model, msg)
+    Ok(b) => {
+        changed = make(b.id, b.url, b.title, b.tags, b.note, b.archive, Bool.True)
+        put(model, changed, Str.join_with(detail_lines(changed), "\n"))
+    }
+}
+
+set_read : Model, Str, Bool -> Model
+set_read = |model, arg, flag| match by_arg(model.marks, arg) {
+    Err(msg) => say(model, msg)
+    Ok(b) => {
+        msg = if flag { "READ #${b.id.to_str()}" } else { "UNREAD #${b.id.to_str()}" }
+        put(model, make(b.id, b.url, b.title, b.tags, b.note, b.archive, flag), msg)
+    }
+}
+
+detail_lines : Bookmark -> List(Str)
+detail_lines = |b| {
+    head = [
+        "BOOKMARK #${b.id.to_str()} ${b.title}",
+        "url ${b.url}",
+        "tags ${tags_label(b.tags)}",
+    ]
+    note = if b.note == "" { [] } else { ["note ${b.note}"] }
+    archive = if List.is_empty(b.archive) {
+        ["archive (none; clip ${b.id.to_str()} to save the page text)"]
+    } else {
+        List.concat(["archive ${List.len(b.archive).to_str()} lines"], b.archive)
+    }
+    List.concat(List.concat(head, note), archive)
+}
+
+summary : Bookmark -> Str
+summary = |b| {
+    unread = if b.read { "" } else { " *" }
+    clipped = if List.is_empty(b.archive) { "" } else { " [archived]" }
+    "#${b.id.to_str()}${unread} ${b.title} <${b.url}>${clipped}"
+}
+
+listing : Str, List(Bookmark) -> Str
+listing = |label, marks| {
+    if List.is_empty(marks) {
+        "${label} (empty)"
+    } else {
+        Str.join_with(List.concat(["${label} ${List.len(marks).to_str()}"], List.map(marks, summary)), "\n")
+    }
+}
+
+list : Model, Str -> Model
+list = |model, which| {
+    if which == "unread" {
+        say(model, listing("UNREAD", List.keep_if(model.marks, |b| !b.read)))
+    } else if which == "" {
+        say(model, listing("LIST", model.marks))
+    } else {
+        say(model, "ERROR usage: list or list unread")
+    }
+}
+
+tagged : Model, Str -> Model
+tagged = |model, tag| {
+    if !(valid_tag(tag)) {
+        say(model, "ERROR usage: tagged <tag>")
+    } else {
+        say(model, listing("TAGGED ${tag}", List.keep_if(model.marks, |b| List.contains(b.tags, tag))))
+    }
+}
+
+## Every tag with how many bookmarks carry it, in first-use order.
+tags_text : List(Bookmark) -> Str
+tags_text = |marks| {
+    counts = List.fold(marks, [], |acc, b| List.fold(b.tags, acc, bump))
+    if List.is_empty(counts) {
+        "TAGS (none)"
+    } else {
+        Str.join_with(List.concat(["TAGS ${List.len(counts).to_str()}"], List.map(counts, |c| "${c.tag} ${c.count.to_str()}")), "\n")
+    }
+}
+
+bump : List({ tag : Str, count : U64 }), Str -> List({ tag : Str, count : U64 })
+bump = |counts, tag| {
+    if List.any(counts, |c| c.tag == tag) {
+        List.map(counts, |c| if c.tag == tag { { tag: c.tag, count: c.count + 1 } } else { c })
+    } else {
+        List.append(counts, { tag, count: 1 })
+    }
+}
+
+find : Model, Str -> Model
+find = |model, text| {
+    needle = lower(Str.trim(text))
+    if needle == "" {
+        say(model, "ERROR usage: find <text>")
+    } else {
+        hits = List.keep_if(model.marks, |b| matches(b, needle))
+        if List.is_empty(hits) {
+            say(model, "FOUND nothing for ${needle}")
+        } else {
+            say(model, listing("FOUND", hits))
+        }
+    }
+}
+
+matches : Bookmark, Str -> Bool
+matches = |b, needle| {
+    Str.contains(lower(b.title), needle)
+    or Str.contains(lower(b.url), needle)
+    or Str.contains(lower(b.note), needle)
+    or List.any(b.tags, |t| Str.contains(t, needle))
+    or List.any(b.archive, |l| Str.contains(lower(l), needle))
+}
+
+remove : Model, Str -> Model
+remove = |model, arg| match by_arg(model.marks, arg) {
+    Err(msg) => say(model, msg)
+    Ok(b) => {
+        selected = if model.selected == b.id { 0 } else { model.selected }
+        with_marks(model, List.keep_if(model.marks, |x| x.id != b.id), model.next_id, selected, "REMOVED #${b.id.to_str()} ${b.title}")
+    }
+}
+
+## ---- URLs --------------------------------------------------------------------
+
+## Lowercase the scheme and host, drop the fragment, write an empty path as
+## `/`, and refuse anything but http, https, gemini and gopher.
+normalize_url : Str -> Try(Str, Str)
+normalize_url = |raw| {
+    bytes = Str.to_utf8(Str.trim(raw))
+    if List.len(bytes) > max_url {
+        Err("ERROR a URL is at most 2048 bytes")
+    } else if List.any(bytes, |b| b <= 32 or b == 127 or b == 34 or b == 60 or b == 62) {
+        Err("ERROR a URL has no spaces, quotes or angle brackets")
+    } else {
+        sep = index_of(bytes, [58, 47, 47], 0)
+        scheme = lower(Str.from_utf8_lossy(List.take_first(bytes, sep)))
+        if sep >= List.len(bytes) or !(List.contains(["http", "https", "gemini", "gopher"], scheme)) {
+            Err("ERROR only http, https, gemini and gopher URLs are kept")
+        } else {
+            after = List.drop_first(bytes, sep + 3)
+            no_fragment = List.take_first(after, scan_until(after, 0, |b| b == 35))
+            host_end = scan_until(no_fragment, 0, |b| b == 47 or b == 63)
+            host = lower(Str.from_utf8_lossy(List.take_first(no_fragment, host_end)))
+            rest = Str.from_utf8_lossy(List.drop_first(no_fragment, host_end))
+            if host == "" or Str.contains(host, "@") {
+                Err("ERROR the URL needs a host and no user name")
+            } else {
+                path = if starts_with(rest, "/") { rest } else { "/${rest}" }
+                Ok("${scheme}://${host}${path}")
+            }
+        }
+    }
+}
+
+## The host of a normalized URL.
+host_of : Str -> Str
+host_of = |url| {
+    bytes = Str.to_utf8(url)
+    after = List.drop_first(bytes, index_of(bytes, [58, 47, 47], 0) + 3)
+    Str.from_utf8_lossy(List.take_first(after, scan_until(after, 0, |b| b == 47)))
+}
+
+## ---- Netscape bookmark file ----------------------------------------------------
+
+export : Model -> Model
+export = |model| {
+    if List.is_empty(model.marks) {
+        say(model, "ERROR nothing to export")
+    } else {
+        head = [
+            "<!DOCTYPE NETSCAPE-Bookmark-file-1>",
+            "<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">",
+            "<TITLE>Bookmarks</TITLE>",
+            "<H1>Bookmarks</H1>",
+            "<DL><p>",
+        ]
+        body = List.fold(model.marks, [], |acc, b| List.concat(acc, entry_lines(b)))
+        say(model, Str.join_with(List.concat(List.concat(head, body), ["</DL><p>"]), "\n"))
+    }
+}
+
+entry_lines : Bookmark -> List(Str)
+entry_lines = |b| {
+    tags = if List.is_empty(b.tags) { "" } else { " TAGS=\"${html_escape(Str.join_with(b.tags, ","))}\"" }
+    link = "<DT><A HREF=\"${html_escape(b.url)}\"${tags}>${html_escape(b.title)}</A>"
+    if b.note == "" { [link] } else { [link, "<DD>${html_escape(b.note)}"] }
+}
+
+html_escape : Str -> Str
+html_escape = |s| {
+    bytes = List.fold(Str.to_utf8(s), [], |acc, b| {
+        if b == 38 {
+            List.concat(acc, Str.to_utf8("&amp;"))
+        } else if b == 60 {
+            List.concat(acc, Str.to_utf8("&lt;"))
+        } else if b == 62 {
+            List.concat(acc, Str.to_utf8("&gt;"))
+        } else if b == 34 {
+            List.concat(acc, Str.to_utf8("&quot;"))
+        } else {
+            List.append(acc, b)
+        }
+    })
+    Str.from_utf8_lossy(bytes)
+}
+
+html_unescape : Str -> Str
+html_unescape = |s| {
+    pairs = [{ from: "&lt;", to: "<" }, { from: "&gt;", to: ">" }, { from: "&quot;", to: "\"" }, { from: "&#39;", to: "'" }, { from: "&amp;", to: "&" }]
+    List.fold(pairs, s, |acc, p| Str.join_with(Str.split_on(acc, p.from), p.to))
+}
+
+import_line : Model, Str -> Model
+import_line = |model, line| {
+    lowered = lower(line)
+    if lowered == "cancel" {
+        mode(model, 0, Bool.False, [], "IMPORT cancelled")
+    } else if lowered == "end" or starts_with(lowered, "</dl>") {
+        finish_import(model, model.buffer)
+    } else if List.len(model.buffer) >= max_import_lines {
+        mode(model, 0, Bool.False, [], "ERROR the file is too long (4000 lines); nothing imported")
+    } else {
+        buffer = List.append(model.buffer, line)
+        mode(model, 0, Bool.True, buffer, "IMPORT ${List.len(buffer).to_str()} lines")
+    }
+}
+
+Tally : { marks : List(Bookmark), next_id : U64, added : U64, dupes : U64, refused : U64, last : U64 }
+
+finish_import : Model, List(Str) -> Model
+finish_import = |model, lines| {
+    start = { marks: model.marks, next_id: model.next_id, added: 0, dupes: 0, refused: 0, last: 0 }
+    done = List.fold(lines, start, import_one)
+    msg = "IMPORTED ${done.added.to_str()}, ${done.dupes.to_str()} already saved, ${done.refused.to_str()} refused"
+    selected = if done.added == 0 { model.selected } else { done.next_id - 1 }
+    with_marks(model, done.marks, done.next_id, selected, msg)
+}
+
+## One line of a bookmark file: a `<DT><A HREF=...>` link adds a bookmark,
+## a `<DD>` line right after one becomes its note, anything else is skipped.
+import_one : Tally, Str -> Tally
+import_one = |t, line| {
+    lowered = lower(line)
+    if Str.contains(lowered, "<a ") and Str.contains(lowered, "href=") {
+        href = html_unescape(attr(line, "href"))
+        title = clip_bytes(Str.trim(html_unescape(link_text(line))), max_field)
+        tags = List.take_first(
+            add_tags([], List.keep_if(List.map(Str.split_on(html_unescape(attr(line, "tags")), ","), |x| lower(Str.trim(x))), valid_tag)),
+            max_tags,
+        )
+        match check_url(t.marks, href) {
+            Ok(url) => {
+                if List.len(t.marks) >= max_marks {
+                    { marks: t.marks, next_id: t.next_id, added: t.added, dupes: t.dupes, refused: t.refused + 1, last: 0 }
+                } else {
+                    mark = make(t.next_id, url, if title == "" { host_of(url) } else { title }, tags, "", [], Bool.False)
+                    { marks: List.append(t.marks, mark), next_id: t.next_id + 1, added: t.added + 1, dupes: t.dupes, refused: t.refused, last: mark.id }
+                }
+            }
+            Err(msg) => {
+                if starts_with(msg, "ERROR already saved") {
+                    { marks: t.marks, next_id: t.next_id, added: t.added, dupes: t.dupes + 1, refused: t.refused, last: 0 }
+                } else {
+                    { marks: t.marks, next_id: t.next_id, added: t.added, dupes: t.dupes, refused: t.refused + 1, last: 0 }
+                }
+            }
+        }
+    } else if starts_with(lowered, "<dd>") and t.last != 0 {
+        note = clip_bytes(Str.trim(html_unescape(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(line), 4)))), max_field)
+        marks = List.map(t.marks, |b| if b.id == t.last { make(b.id, b.url, b.title, b.tags, note, b.archive, b.read) } else { b })
+        { marks, next_id: t.next_id, added: t.added, dupes: t.dupes, refused: t.refused, last: 0 }
+    } else {
+        t
+    }
+}
+
+## The value of a double-quoted attribute, matched without regard to case.
+attr : Str, Str -> Str
+attr = |line, name| {
+    bytes = Str.to_utf8(line)
+    lowered = Str.to_utf8(lower(line))
+    needle = Str.to_utf8("${name}=\"")
+    at = index_of(lowered, needle, 0)
+    if at >= List.len(lowered) {
+        ""
+    } else {
+        start = at + List.len(needle)
+        value = List.drop_first(bytes, start)
+        Str.from_utf8_lossy(List.take_first(value, scan_until(value, 0, |b| b == 34)))
+    }
+}
+
+## The text between the link's opening tag and `</A>`.
+link_text : Str -> Str
+link_text = |line| {
+    bytes = Str.to_utf8(line)
+    lowered = Str.to_utf8(lower(line))
+    open_at = index_of(lowered, Str.to_utf8("<a "), 0)
+    tag_end = scan_until(bytes, open_at, |b| b == 62)
+    close_at = index_of(lowered, Str.to_utf8("</a>"), tag_end)
+    if tag_end >= List.len(bytes) or close_at <= tag_end {
+        ""
+    } else {
+        Str.from_utf8_lossy(List.sublist(bytes, { start: tag_end + 1, len: close_at - tag_end - 1 }))
+    }
+}
+
+## ---- helpers -------------------------------------------------------------------
+
+by_id : List(Bookmark), U64 -> Try(Bookmark, Str)
+by_id = |marks, id| match List.first(List.keep_if(marks, |b| b.id == id)) {
+    Ok(b) => Ok(b)
+    Err(_) => Err("ERROR no bookmark #${id.to_str()}")
+}
+
+## A bookmark named as `3` or `#3`.
+by_arg : List(Bookmark), Str -> Try(Bookmark, Str)
+by_arg = |marks, arg| {
+    digits = if starts_with(arg, "#") { Str.from_utf8_lossy(List.drop_first(Str.to_utf8(arg), 1)) } else { arg }
+    match U64.from_str(digits) {
+        Ok(id) => by_id(marks, id)
+        Err(_) => Err("ERROR name a bookmark by its number, like 3 or #3")
+    }
+}
+
+replace : List(Bookmark), Bookmark -> List(Bookmark)
+replace = |marks, changed| List.map(marks, |b| if b.id == changed.id { changed } else { b })
+
+valid_tag : Str -> Bool
+valid_tag = |tag| {
+    bytes = Str.to_utf8(tag)
+    n = List.len(bytes)
+    n >= 1 and n <= 32 and List.all(bytes, |b| (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 95)
+}
+
+## The first index of `needle` in `hay` at or after `from`, or the length
+## of `hay` when it does not occur.
+index_of : List(U8), List(U8), U64 -> U64
+index_of = |hay, needle, from| {
+    n = List.len(needle)
+    if from + n > List.len(hay) {
+        List.len(hay)
+    } else if List.sublist(hay, { start: from, len: n }) == needle {
+        from
+    } else {
+        index_of(hay, needle, from + 1)
+    }
+}
+
+starts_with : Str, Str -> Bool
+starts_with = |s, prefix| {
+    p = Str.to_utf8(prefix)
+    List.take_first(Str.to_utf8(s), List.len(p)) == p
+}
+
+lower : Str -> Str
+lower = |s| Str.from_utf8_lossy(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+## At most `n` bytes, never splitting a UTF-8 character.
+clip_bytes : Str, U64 -> Str
+clip_bytes = |s, n| {
+    bytes = Str.to_utf8(s)
+    if List.len(bytes) <= n { Str.from_utf8_lossy(bytes) } else { Str.from_utf8_lossy(List.take_first(bytes, char_boundary(bytes, n))) }
+}
+
+char_boundary : List(U8), U64 -> U64
+char_boundary = |bytes, n| {
+    b = List.get(bytes, n) ?? 0
+    if n == 0 or b < 128 or b >= 192 { n } else { char_boundary(bytes, n - 1) }
+}
+
+scan_until : List(U8), U64, (U8 -> Bool) -> U64
+scan_until = |bytes, idx, stop| match List.get(bytes, idx) {
+    Ok(b) => if stop(b) { idx } else { scan_until(bytes, idx + 1, stop) }
+    Err(_) => idx
+}
+
+## The `n`th space-separated word (0 is the command), or "".
+word : Str, U64 -> Str
+word = |line, n| {
+    bytes = skip_words(Str.to_utf8(Str.trim(line)), 0, n)
+    Str.from_utf8_lossy(List.take_first(bytes, scan_until(bytes, 0, |b| b == 32)))
+}
+
+## The words after the first `n`.
+words_after : Str, U64 -> List(Str)
+words_after = |line, n| List.keep_if(Str.split_on(rest_after(line, n), " "), |w| w != "")
+
+## The text after the first `n` space-separated words, with its own spacing.
+rest_after : Str, U64 -> Str
+rest_after = |line, n| Str.trim(Str.from_utf8_lossy(skip_words(Str.to_utf8(Str.trim(line)), 0, n)))
+
+skip_words : List(U8), U64, U64 -> List(U8)
+skip_words = |bytes, idx, n| {
+    if n == 0 {
+        List.drop_first(bytes, idx)
+    } else {
+        word_end = scan_until(bytes, idx, |b| b == 32)
+        after = scan_until(bytes, word_end, |b| b != 32)
+        skip_words(bytes, after, n - 1)
+    }
+}
+
+## ---- views -----------------------------------------------------------------
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+layout : Model, U64, U64 -> Str
+layout = |model, _w, _h| {
+    items = if List.is_empty(model.marks) {
+        [Ui.item_text("(no bookmarks yet)")]
+    } else {
+        List.map(model.marks, |b| Ui.item_text(summary(b)))
+    }
+    detail = match by_id(model.marks, model.selected) {
+        Ok(b) => [Ui.card("#${b.id.to_str()} ${b.title}", List.map(detail_lines(b), Ui.text))]
+        Err(_) => []
+    }
+    root = Ui.document([
+        Ui.page("Bookmarks", List.concat(
+            [
+                Ui.heading(1, "Bookmarks"),
+                Ui.text("Save links, clip the page text so it outlives the page, and search it all. * marks unread."),
+                Ui.card("Saved", [Ui.list("unordered", items)]),
+            ],
+            List.concat(detail, [Ui.text("Status: ${model.last_msg}")]),
+        )),
+    ])
+    Ui.render_json(
+        Ui.doc("Bookmarks", root, [
+            Ui.action("list", "list", "List bookmarks"),
+            Ui.action("unread", "list unread", "List unread"),
+            Ui.action("tags", "tags", "List tags"),
+            Ui.action("export", "export", "Export a bookmark file"),
+            Ui.action("import", "import", "Import a bookmark file"),
+        ]),
+    )
+}
+
+stdio_view : Model -> Str
+stdio_view = |model| {
+    state = if model.clipping != 0 { " clipping" } else if model.importing { " importing" } else { "" }
+    header = "BOOKMARKS ${List.len(model.marks).to_str()}${state}"
+    Line.format_lines(List.concat([header], Str.split_on(model.last_msg, "\n")))
+}
+
+## ---- records, snapshot, restore ----------------------------------------------
+
+strings : List(Str) -> RocJson
+strings = |items| RocJson.Array(List.map(items, RocJson.String))
+
+mark_json : Bookmark -> RocJson
+mark_json = |b| RocJson.Object([
+    { key: "id", value: RocJson.Number(b.id.to_str()) },
+    { key: "url", value: RocJson.String(b.url) },
+    { key: "title", value: RocJson.String(b.title) },
+    { key: "tags", value: strings(b.tags) },
+    { key: "note", value: RocJson.String(b.note) },
+    { key: "archive", value: strings(b.archive) },
+    { key: "read", value: RocJson.Bool(b.read) },
+])
+
+records : Model -> Str
+records = |model| encode_or_empty(
+    RocJson.Object([
+        { key: "app_id", value: RocJson.String("bookmarks") },
+        {
+            key: "bookmarks",
+            value: RocJson.Array(List.map(model.marks, |b| RocJson.Object([
+                { key: "id", value: RocJson.Number(b.id.to_str()) },
+                { key: "url", value: RocJson.String(b.url) },
+                { key: "title", value: RocJson.String(b.title) },
+                { key: "tags", value: strings(b.tags) },
+                { key: "read", value: RocJson.Bool(b.read) },
+            ]))),
+        },
+    ]),
+)
+
+## Pure app: it asks the host for nothing.
+wants : Model -> Str
+wants = |_model| "{}"
+
+snapshot : Model -> Str
+snapshot = |model| encode_or_empty(
+    RocJson.Object([
+        { key: "steps", value: RocJson.Number(model.steps.to_str()) },
+        { key: "next_id", value: RocJson.Number(model.next_id.to_str()) },
+        { key: "selected", value: RocJson.Number(model.selected.to_str()) },
+        { key: "bookmarks", value: RocJson.Array(List.map(model.marks, mark_json)) },
+    ]),
+)
+
+## Restore re-checks every bookmark the way `add` would: a URL that is not
+## allowed or is already saved, a repeated or zero id, or a bad tag is
+## dropped, so a damaged snapshot cannot bring in a `javascript:` link.
+restore : Str -> Model
+restore = |text| match RocJson.decode(text) {
+    Err(_) => init(0)
+    Ok(doc) => {
+        marks = List.fold(List.take_first(array_field(doc, "bookmarks"), max_marks), [], |acc, v| {
+            id = num_field(v, "id")
+            taken = List.any(acc, |b| b.id == id)
+            match check_url(acc, str_field(v, "url")) {
+                Ok(url) => {
+                    if id == 0 or taken {
+                        acc
+                    } else {
+                        title_raw = clip_bytes(str_field(v, "title"), max_field)
+                        title = if title_raw == "" { host_of(url) } else { title_raw }
+                        tags = List.take_first(add_tags([], List.keep_if(List.map(strings_field(v, "tags"), lower), valid_tag)), max_tags)
+                        archive_raw = List.take_first(strings_field(v, "archive"), max_archive_lines)
+                        archive = if total_bytes(archive_raw) > max_archive_bytes { [] } else { archive_raw }
+                        List.append(acc, make(id, url, title, tags, clip_bytes(str_field(v, "note"), max_field), archive, bool_field(v, "read")))
+                    }
+                }
+                Err(_) => acc
+            }
+        })
+        highest = List.fold(marks, 0, |acc, b| if b.id > acc { b.id } else { acc })
+        stored_next = num_field(doc, "next_id")
+        selected = num_field(doc, "selected")
+        {
+            marks,
+            next_id: if stored_next > highest { stored_next } else { highest + 1 },
+            selected: if List.any(marks, |b| b.id == selected) { selected } else { 0 },
+            clipping: 0,
+            importing: Bool.False,
+            buffer: [],
+            steps: num_field(doc, "steps"),
+            last_msg: "RESTORED ${List.len(marks).to_str()} bookmarks",
+        }
+    }
+}
+
+array_field : RocJson, Str -> List(RocJson)
+array_field = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_array(v) {
+        Ok(items) => items
+        Err(_) => []
+    }
+    Err(_) => []
+}
+
+strings_field : RocJson, Str -> List(Str)
+strings_field = |doc, key| List.map(array_field(doc, key), |v| match RocJson.as_string(v) {
+    Ok(t) => Line.format_line(t)
+    Err(_) => ""
+})
+
+str_field : RocJson, Str -> Str
+str_field = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(t) => Line.format_line(t)
+        Err(_) => ""
+    }
+    Err(_) => ""
+}
+
+num_field : RocJson, Str -> U64
+num_field = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(t) => U64.from_str(t) ?? 0
+        Err(_) => 0
+    }
+    Err(_) => 0
+}
+
+bool_field : RocJson, Str -> Bool
+bool_field = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_bool(v) {
+        Ok(flag) => flag
+        Err(_) => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+encode_or_empty = |value| match RocJson.encode(value) {
+    Ok(t) => t
+    Err(_) => "{}"
+}
+
+## ---- tests -------------------------------------------------------------------
+
+run : List(Str) -> Model
+run = |lines| List.fold(lines, init(0), |acc, line| update(acc, 1, line))
+
+msg_of : List(Str) -> Str
+msg_of = |lines| run(lines).last_msg
+
+first_mark : Model -> Bookmark
+first_mark = |m| List.first(m.marks) ?? make(0, "", "", [], "", [], Bool.False)
+
+expect msg_of(["add https://Example.com/a?x=1#top Example A"]) == "ADDED #1 Example A"
+expect first_mark(run(["add HTTPS://Example.COM/a?x=1#top"])).url == "https://example.com/a?x=1"
+expect first_mark(run(["add https://example.com"])).title == "example.com"
+expect first_mark(run(["add https://example.com"])).url == "https://example.com/"
+expect first_mark(run(["add gemini://geminiprotocol.net"])).url == "gemini://geminiprotocol.net/"
+expect msg_of(["add https://example.com/a", "add HTTPS://EXAMPLE.com/a#b"]) == "ERROR already saved as #1"
+expect msg_of(["add javascript:alert(1)"]) == "ERROR only http, https, gemini and gopher URLs are kept"
+expect msg_of(["add data:text/html,hi"]) == "ERROR only http, https, gemini and gopher URLs are kept"
+expect msg_of(["add ftp://example.com/x"]) == "ERROR only http, https, gemini and gopher URLs are kept"
+expect msg_of(["add https://user@example.com/"]) == "ERROR the URL needs a host and no user name"
+expect msg_of(["add https:///nohost"]) == "ERROR the URL needs a host and no user name"
+expect msg_of(["add https://example.com/\"onmouseover"]) == "ERROR a URL has no spaces, quotes or angle brackets"
+expect msg_of(["add"]) == "ERROR usage: add <url> [title]"
+expect msg_of(["title 9 x"]) == "ERROR no bookmark #9"
+expect msg_of(["title x y"]) == "ERROR name a bookmark by its number, like 3 or #3"
+expect msg_of(["add https://example.com/", "title #1 A better title"]) == "TITLED #1 A better title"
+expect msg_of(["add https://example.com/", "tag 1 News Rust news"]) == "TAGS #1 news rust"
+expect msg_of(["add https://example.com/", "tag 1 news rust", "untag 1 news"]) == "TAGS #1 rust"
+expect msg_of(["add https://example.com/", "tag 1 bad!tag"]) == "ERROR a tag is 1 to 32 of a-z 0-9 - _"
+expect msg_of(["add https://example.com/", "tag 1"]) == "ERROR usage: tag <n> <tag...>"
+expect msg_of(["add https://example.com/", "note 1 read later", "note 1"]) == "CLEARED note for #1"
+
+## Clipping saves the pasted text, trimmed of blank edges; cancel keeps the
+## old archive.
+expect msg_of(["add https://example.com/", "clip 1", "", "First line", "Second line", "", "end"]) == "CLIPPED #1 2 lines, 22 bytes"
+expect first_mark(run(["add https://example.com/", "clip 1", "kept", "end", "clip 1", "other", "cancel"])).archive == ["kept"]
+expect msg_of(["add https://example.com/", "clip 1", "end"]) == "ERROR the clip is empty; nothing saved"
+expect !(run(["add https://example.com/", "clip 1", "x", "end"]).clipping != 0)
+
+## Search reaches the archive, case-insensitively.
+expect msg_of(["add https://a.example/ A", "add https://b.example/ B", "clip 2", "The Quick Brown Fox", "end", "find quick brown"]) == "FOUND 1\n#2 * B <https://b.example/> [archived]"
+expect msg_of(["add https://a.example/", "find zzz"]) == "FOUND nothing for zzz"
+expect msg_of(["add https://a.example/ A", "add https://b.example/ B", "open 1", "list unread"]) == "UNREAD 1\n#2 * B <https://b.example/>"
+expect Str.contains(msg_of(["add https://a.example/ A", "note 1 hi", "clip 1", "body text", "end", "open 1"]), "BOOKMARK #1 A\nurl https://a.example/\ntags (none)\nnote hi\narchive 1 lines\nbody text")
+expect msg_of(["add https://a.example/ A", "open 1", "unread 1", "list"]) == "LIST 1\n#1 * A <https://a.example/>"
+expect msg_of(["list"]) == "LIST (empty)"
+expect msg_of(["add https://a.example/ A", "add https://b.example/ B", "tag 1 x y", "tag 2 y", "tags"]) == "TAGS 2\nx 1\ny 2"
+expect msg_of(["add https://a.example/ A", "add https://b.example/ B", "tag 2 y", "tagged y"]) == "TAGGED y 1\n#2 * B <https://b.example/>"
+expect msg_of(["add https://a.example/ A", "remove 1", "list"]) == "LIST (empty)"
+expect msg_of(["frob"]) == "ERROR unknown command frob"
+
+## Export writes a Netscape bookmark file with escaped fields.
+expect {
+    out = msg_of(["add https://a.example/?q=1&r=2 A <b> & \"c\"", "tag 1 news", "note 1 see <this>", "export"])
+    out == "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n<DT><A HREF=\"https://a.example/?q=1&amp;r=2\" TAGS=\"news\">A &lt;b&gt; &amp; &quot;c&quot;</A>\n<DD>see &lt;this&gt;\n</DL><p>"
+}
+
+## Export then import into a fresh collection gives the same bookmarks.
+expect {
+    source = run(["add https://a.example/?q=1&r=2 A & B", "tag 1 news rust", "note 1 see <this>", "add gemini://b.example/ Gem", "export"])
+    lines = List.concat(["import"], Str.split_on(source.last_msg, "\n"))
+    m = run(lines)
+    m.last_msg == "IMPORTED 2, 0 already saved, 0 refused" and List.map(m.marks, |b| { url: b.url, title: b.title, tags: b.tags, note: b.note }) == List.map(source.marks, |b| { url: b.url, title: b.title, tags: b.tags, note: b.note }) and !m.importing
+}
+
+## Import refuses script and data links and skips what is already saved.
+expect msg_of([
+    "add https://a.example/",
+    "import",
+    "<DT><A HREF=\"javascript:alert(document.cookie)\">Click me</A>",
+    "<DT><A HREF=\"data:text/html,x\">Data</A>",
+    "<DT><A HREF=\"https://A.example/\">Again</A>",
+    "<dt><a href=\"https://c.example/\" add_date=\"1\">C</a>",
+    "</DL><p>",
+]) == "IMPORTED 1, 1 already saved, 2 refused"
+expect msg_of(["import", "<DT><A HREF=\"https://c.example/\">C</A>", "cancel"]) == "IMPORT cancelled"
+expect List.is_empty(run(["import", "<DT><A HREF=\"https://c.example/\">C</A>", "cancel"]).marks)
+
+expect {
+    m = run(["add https://a.example/ A", "tag 1 x", "note 1 n", "clip 1", "page", "end", "open 1", "add https://b.example/ B"])
+    r = restore(snapshot(m))
+    r.marks == m.marks and r.next_id == m.next_id and r.selected == m.selected and r.steps == m.steps
+}
+expect restore("{{nope").marks == []
+expect List.len(restore("{\"bookmarks\":[{\"id\":1,\"url\":\"javascript:alert(1)\"},{\"id\":2,\"url\":\"https://a.example/\"},{\"id\":2,\"url\":\"https://b.example/\"},{\"id\":3,\"url\":\"https://A.example/#x\"}]}").marks) == 1
+expect restore("{\"bookmarks\":[{\"id\":7,\"url\":\"https://a.example/\"}],\"next_id\":2}").next_id == 8
+expect Str.contains(stdio_view(run(["add https://a.example/"])), "BOOKMARKS 1")
+expect Str.contains(stdio_view(run(["add https://a.example/", "clip 1"])), "BOOKMARKS 1 clipping")
+expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
+expect Str.contains(view(run(["add https://a.example/ A", "open 1"])), "url https://a.example/")
+expect !Line.has_escape(stdio_view(run(["add https://a.example/", "clip 1", "\u(001b)[31mred", "end", "open 1"])))
+expect Str.contains(records(run(["add https://a.example/ A"])), "\"url\":\"https://a.example/\"")
