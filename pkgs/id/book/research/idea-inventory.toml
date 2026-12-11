@@ -147,8 +147,8 @@ area = "identity"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/implementation-plan.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/implementation-plan.md", "pkgs/id/examples/roc-world/ABI.md", "pkgs/id/crates/id-worlds/src/sandbox.rs", "doc/2026-12-11T15-55-00Z_design_guest_abi_refusal/2026-12-11T15-55-00Z_design_guest_abi_refusal.md"]
 depends_on = "Roc ABI, sandbox"
 unblocks = "all guest app proofs; IDEA-0552, IDEA-0616"
 

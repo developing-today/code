@@ -642,17 +642,17 @@ impl Sandbox {
         {
             let getter = instance
                 .get_typed_func::<(), i32>(&mut store, "plaza_abi_version")
-                .map_err(|e| {
-                    anyhow::anyhow!("guest `plaza_abi_version` must be `() -> i32`: {e}")
-                })?;
-            let version = getter.call(&mut store, ()).map_err(|e| {
-                anyhow::anyhow!("guest `plaza_abi_version` failed (trap or fuel exhausted): {e}")
-            })?;
-            ensure!(
-                i64::from(version) == i64::from(crate::program_bundle::PLAZA_ABI_VERSION),
-                "unsupported guest ABI version {version}; this runner supports v{} only",
-                crate::program_bundle::PLAZA_ABI_VERSION
-            );
+                .map_err(|e| AbiRefusal::MalformedGetter(anyhow::Error::from(e)))?;
+            let version = getter
+                .call(&mut store, ())
+                .map_err(|e| AbiRefusal::GetterFailed(anyhow::Error::from(e)))?;
+            if version != crate::program_bundle::PLAZA_ABI_VERSION as i32 {
+                return Err(AbiRefusal::UnsupportedVersion {
+                    version,
+                    supported: crate::program_bundle::PLAZA_ABI_VERSION,
+                }
+                .into());
+            }
         }
         let memory = instance
             .get_memory(&mut store, "memory")
@@ -1782,6 +1782,18 @@ mod tests {
                 Some(AbiRefusal::MalformedGetter(_))
             ), "{error:#}");
         }
+
+        let error = compile(
+            &abi_guest(r#"(func (export "plaza_abi_version") (result i32) unreachable)"#),
+            SandboxLimits::default(),
+        )
+        .unwrap()
+        .instantiate(7)
+        .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<AbiRefusal>(),
+            Some(AbiRefusal::GetterFailed(_))
+        ), "{error:#}");
     }
 
     #[test]
