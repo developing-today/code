@@ -1,0 +1,16 @@
+# Typed Roc request generation — #21984, first slice
+
+Lane any-n. The requested end state is a composer-generated closed `CapReq`/`CapResult` pair from Track D requirements and Track G purity. On the inspected baseline there is no composer implementation, and provider manifests describe arguments but not results.
+
+This slice adds a library seam in `id-caps::roc_cap_req`: generate a deterministic closed Roc `CapReq` alias for conjunctive, unscoped required and optional request declarations. Names and scalar field types come from `PROVIDER_REGISTRY`; all selected providers must fit the declared purity. Unsupported kinds, nested JSON, scoped atoms and choice expressions fail closed rather than silently widening authority or inventing types. Optional request fields use an explicit closed `[Absent, Present value]` union. Tags use a `Req` prefix and encoded name segments to avoid collisions. Output is only a declaration surface, not a grant or runtime enforcement boundary.
+
+Verified when: the focused unit tests compare generated source with a golden Roc declaration, prove permutation/deduplication invariance, and reject unsupported declarations and purity violations. Tests use the registry schema and omission invariant as oracles. These are generator tests, not proof of Roc compiler acceptance.
+
+## Remaining acceptance criteria
+
+- Typed result-schema metadata, closed `CapResult`, and refusal handling remain unimplemented.
+- Runtime JSON encoders/decoders and migration of `RocCap` consumers remain unimplemented.
+- Scoped capability expressions and choice resolution need a grant-aware composer integration; this slice rejects them.
+- Positive Roc compilation and negative undeclared-request/refusal-match compiler fixtures remain required before claiming compile-time guarantees.
+
+References: [issue #21984](https://github.com/developing-today/code/issues/21984), [Track F R1](../../../../doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md#proposal-r1--composable-typed-capability--purity-profiles-replacing-stringly-typed-roccap-json).
