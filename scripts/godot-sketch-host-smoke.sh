@@ -126,6 +126,11 @@ test -x "$id_bin" || {
 # Preserve the exact runtime closure before any credentials enter a process.
 # Fleet publishes this directory even if the later presenter oracle fails.
 if [[ "${ID_GODOT_SAVE_RUNTIME:-0}" == 1 ]]; then
+  host_source_sha="${ID_GODOT_HOST_SOURCE_SHA:-$(git rev-parse HEAD)}"
+  if [[ ! "$host_source_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    echo 'godot-sketch-host-smoke: runtime source SHA must be 40 lowercase hexadecimal characters' >&2
+    exit 1
+  fi
   runtime_artifact="$repo_root/fleet-output/godot-runtime"
   mkdir -p "$runtime_artifact"
   runtime_package="$(dirname "$(dirname "$(readlink -f "$id_bin")")")"
@@ -136,7 +141,7 @@ if [[ "${ID_GODOT_SAVE_RUNTIME:-0}" == 1 ]]; then
   mapfile -t closure < <(nix-store --query --requisites "$runtime_package")
   nix-store --export "${closure[@]}" | gzip > "$runtime_artifact/host-closure.nar.gz"
   printf '%s\n' "$runtime_package" > "$runtime_artifact/host-store-path.txt"
-  git rev-parse HEAD > "$runtime_artifact/host-source-sha.txt"
+  printf '%s\n' "$host_source_sha" > "$runtime_artifact/host-source-sha.txt"
   # The workflow uploader runs outside the root-owned build container. These
   # files contain binaries/provenance only; never broaden the private host dir.
   chmod 755 "$repo_root/fleet-output" "$runtime_artifact"
