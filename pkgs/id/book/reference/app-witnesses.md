@@ -1,0 +1,121 @@
+# Packaged app execution witnesses
+
+The [current roster](app-roster.md) derives app IDs, sources and declared hosts
+from tracked manifests. A host declaration is **not** a compatibility result.
+This page maintains bounded, normal-entry-point execution receipts for a utility
+and a game; it is not an exhaustive conformance matrix. See also the curated
+[starter catalogue](../research/starter-catalogue.md).
+
+## Coverage and receipts
+
+The [QOTD manifest](../../apps/qotd/app.toml) and
+[tic-tac-toe manifest](../../apps/tic-tac-toe/app.toml) both declare these hosts:
+
+| Declared host | QOTD (`qotd`, utility) | Tic-tac-toe (`tic-tac-toe`, game) |
+| --- | --- | --- |
+| `roc-world` | Unverified here | Unverified here |
+| `roc-web-wasm` | Unverified here | Unverified here |
+| `roc-stdio` | Receipt pending | Receipt pending |
+| `roc-html` | Unverified here | Unverified here |
+| `roc-gopher` | Unverified here | Unverified here |
+| `roc-gemini` | Unverified here | Unverified here |
+| `roc-telnet` | Unverified here | Unverified here |
+| `roc-ssh` | Unverified here | Unverified here |
+
+“Unverified here” means this ledger has no execution receipt for that app/host;
+it does not mean unsupported or known broken. A passing stdio session does not
+prove the web, world, HTML or network adapters. Receipts are revision-specific,
+not promises that every subsequent revision or operating system works.
+
+## Reproduce the native sessions
+
+From the repository root on **Linux x86_64**, run the following command. It uses
+the ID flake's pinned Roc compiler and Zig 0.16, builds the actual app entry points,
+and feeds lines through the native `roc-stdio` host (no mocked app or platform).
+The oracle is the documented app protocol: a date-selected quote and empty-corpus
+fallback for QOTD, and the five-move X win plus records for tic-tac-toe. A nonzero
+build/session exit, timeout, missing expected state or ESC byte fails the command.
+These are smoke/acceptance witnesses, not exhaustive game or quote property tests.
+
+```bash
+nix shell --impure --expr '
+  let f = builtins.getFlake (toString ./pkgs/id);
+      p = f.inputs.nixpkgs.legacyPackages.x86_64-linux;
+  in p.buildEnv { name = "id-app-witnesses"; paths = [
+    (p.callPackage ./pkgs/id/nix/roc.nix {}) p.zig_0_16 p.python3
+  ]; }
+' --command python3 -I - <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+
+revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+out = Path("target/fleet-output")
+out.mkdir(parents=True, exist_ok=True)
+cases = [
+    ("qotd", "date 2026-12-11\nclear_corpus\nquit\n", [
+        "QOTD date=2026-12-11 corpus=10 fallback=false",
+        "corpus=0 fallback=true", "CORPUS_CLEARED fallback=true", "BYE qotd",
+    ]),
+    ("tic-tac-toe", "0\n3\n1\n4\n2\nrecords\nquit\n", [
+        "READY ---------  plays=0 next=X",
+        "XXXOO----  plays=5 winner=X", "BYE XXXOO----  plays=5 winner=X",
+    ]),
+]
+for app, lines, expected in cases:
+    subprocess.run(["bash", f"pkgs/id/apps/{app}/stdio/build.sh"], check=True)
+    binary = f"pkgs/id/apps/{app}/stdio/{app}-stdio"
+    result = subprocess.run([binary], input=lines, text=True,
+                            capture_output=True, timeout=30, check=True,
+                            env={**os.environ, "ID_DISPLAY": "text"})
+    (out / f"{app}-stdio.stdout.txt").write_text(result.stdout)
+    (out / f"{app}-stdio.stderr.txt").write_text(result.stderr)
+    print(result.stdout, end="")
+    assert "\x1b" not in result.stdout, (app, "unexpected ESC")
+    for value in expected:
+        assert value in result.stdout, (app, "missing", value)
+    if app == "tic-tac-toe":
+        records = [json.loads(line) for line in result.stdout.splitlines()
+                   if line.startswith("{")]
+        assert any(r.get("board") == "XXXOO----" and r.get("plays") == 5
+                   and r.get("winner") == "X" for r in records), records
+    receipt = {"app": app, "host": "roc-stdio", "revision": revision,
+               "result": "pass", "input": lines, "expected": expected,
+               "platform": "Linux x86_64", "display": "text"}
+    (out / f"{app}-stdio.receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    print("RECEIPT " + json.dumps(receipt, sort_keys=True))
+PY
+```
+
+## Add or update a witness
+
+1. Read the app's tracked `app.toml` and compare it with the generated roster.
+   Use only a declared host for a positive witness; distinguish a removed or
+   explicitly unsupported host from one that simply has no receipt.
+2. Choose the host's normal entry point and a small observable user interaction.
+   State the expected result before running it. Library `roc test` results or a
+   manifest declaration alone do not establish that an adapter runs.
+3. Push the revision, then dispatch the command remotely with
+   `fleet queue dispatch --repo developing-today/code --ref <full-sha> --command '<command>' --dispatch --json`.
+   For the examples above, use the complete fenced command. Retain the returned
+   portable run ID and URL. The workflow publishes `target/fleet-output/` as
+   `fleet-output`; save its receipt JSON and stdout with the run logs before
+   artifact/log retention expires.
+4. Inspect the **terminal** run outcome and the app output, not just successful
+   dispatch or compilation. Record each app, host, source revision, date,
+   platform/toolchain, exact command/input, run/job URL and observed result in
+   this page. Preserve older receipts when replacing them, marking stale or
+   superseded evidence instead of relabelling it as current. If the execution
+   fails, record failure and its limitation; never promote it to a pass.
+5. Update the coverage table only for the app/host actually exercised. Keep every
+   other declared host explicitly unverified; do not generalize a native Linux
+   result to another architecture, browser or protocol.
+6. For manifest additions/removals/renames or host edits, regenerate rather than
+   hand-editing the roster:
+   `python3 -B pkgs/id/scripts/app_roster.py --write`.
+   Link new maintained witness pages from `SUMMARY.md`, then run the cheap checks:
+   `python3 -B scripts/docs-check/check_books.py --book id` and
+   `python3 -B pkgs/id/scripts/app_roster.py --check`.
+   These checks validate book structure/links and manifest freshness; **they do
+   not execute apps, validate remote run outcomes, or prove host compatibility**.
