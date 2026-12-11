@@ -29,7 +29,7 @@ the `build.sh` scripts beside their respective `main.roc` files.
 Run the end-to-end model and compiled-host scenario with `bash verify.sh`.
 It exercises the same add, reveal, miss, next-day recall, deck export, progress
 export, and independent restore flow against both the browser WebAssembly
-runtime and native stdio binary.
+runtime and native stdio binary. The shared semantic forms support creating cards, importing a deck, and restoring personal progress.
 
 A [metric-prefix practice deck and Anki Basic text export walkthrough](examples/README.md) show how to transfer authored cards. Session snapshots include both deck and review progress for private host restarts.
 

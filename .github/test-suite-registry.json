@@ -92,7 +92,7 @@
     },
     {
       "id": "id.roc.study.host-parity",
-      "paths": ["pkgs/id/apps/study/core/App.roc", "pkgs/id/apps/study/verify.mjs"],
+      "paths": ["pkgs/id/apps/study/core/App.roc", "pkgs/id/apps/study/verify.test.mjs"],
       "invocation": "nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh",
       "venue": {
         "workflow": ".github/workflows/id-roc-game.yml",

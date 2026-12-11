@@ -42,12 +42,10 @@ try {
   field("create").onsubmit = (event) => {
     event.preventDefault();
     const front = field("front");
-    if (front.value.includes("|")) {
-      field("feedback").textContent = "Use deck import for a prompt containing a vertical bar.";
-      front.focus();
-      return;
-    }
-    const state = update(`add ${front.value} | ${field("back").value}`);
+    const state = update(JSON.stringify({
+      kind: "submit", action_id: "add_card",
+      values: { front: front.value, back: field("back").value },
+    }));
     if (state.last_msg.startsWith("ADDED")) { event.target.reset(); front.focus(); }
   };
   field("set-day").onsubmit = (event) => { event.preventDefault(); update("day " + field("day").value); };

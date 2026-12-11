@@ -19,4 +19,4 @@ echo "== 3/4 build terminal stdio host"
 bash stdio/build.sh
 
 echo "== 4/4 drive the compiled hosts through one shared scenario"
-node verify.mjs
+node verify.test.mjs
