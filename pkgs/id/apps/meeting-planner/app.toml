@@ -17,3 +17,8 @@ route = "/meeting-planner"
 
 [resources]
 files = ["meeting.py"]
+
+# The world-pane mux treats omitted platforms as legacy roc-world support.
+# This local service exposes its two real interfaces above.
+[platforms]
+supported = []
