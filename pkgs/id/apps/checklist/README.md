@@ -35,7 +35,7 @@ All replicas live in one app instance, and `sync` stands in for the network. The
 current replica. The caller supplies a globally unique UID namespace and an
 explicit UTC `DTSTAMP`; reuse both on later exports so task UIDs and bytes stay
 stable. UIDs combine the namespace, list and checklist item ID. The namespace
-is not generated or persisted by the app.
+is not generated or persisted by the app. Dots separate components; a plus-delimited decimal byte escapes punctuation that would collide with a separator. The same item ID in a different list or namespace remains distinct.
 
 The export includes every non-deleted item in the selected list, even when
 `filter open` hides completed items on screen. It maps the current reconciled

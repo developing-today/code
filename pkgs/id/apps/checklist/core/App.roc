@@ -283,25 +283,34 @@ handle_export_vtodo = |model, args| {
             Ok(stamp) => {
                 items = List.keep_if(list_items(current_ops(model), model.list), |item| !item.deleted)
                 tasks = List.map(items, |item| {
-                    uid: Str.join_with([namespace, model.list, item.uid], "."),
+                    uid: task_uid(namespace, model.list, item.uid),
                     title: item.text,
                     done: item.done,
                 })
-                if !List.all(tasks, |task| valid_vtodo_uid(task.uid)) {
-                    { ..model, last_msg: "ERROR: invalid_vtodo_task_uid" }
-                } else {
-                    match Icalendar.export_tasks(stamp, tasks) {
+                match Icalendar.export_tasks(stamp, tasks) {
                         Ok(calendar) => { ..model, last_msg: calendar }
                         Err(Icalendar.TaskFailure.EmptyCalendar) => { ..model, last_msg: "ERROR: vtodo_empty_list" }
                         Err(Icalendar.TaskFailure.TooManyTasks) => { ..model, last_msg: "ERROR: vtodo_list_too_large" }
                         Err(Icalendar.TaskFailure.BadStamp) => { ..model, last_msg: "ERROR: invalid_vtodo_stamp" }
                         Err(Icalendar.TaskFailure.BadTask({ reason, .. })) =>
                             { ..model, last_msg: "ERROR: invalid_vtodo_task ${vtodo_task_problem(reason)}" }
-                    }
                 }
             }
         }
     }
+}
+
+## Dots separate components; plus-delimited byte values escape dots, plus
+## signs, and punctuation outside the calendar writer's safe alphabet.
+task_uid : Str, Str, Str -> Str
+task_uid = |namespace, list, item| {
+    encode = |value| Str.join_with(List.map(Str.to_utf8(value), |b|
+        if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 64 or b == 95 {
+            bytes_to_str([b])
+        } else {
+            "+${U8.to_str(b)}+"
+        }), "")
+    Str.join_with([encode(namespace), list, encode(item)], ".")
 }
 
 vtodo_task_problem : Icalendar.TaskProblem -> Str
@@ -672,12 +681,16 @@ layout = |model, width, height| {
 
 stdio_view : Model -> Str
 stdio_view = |model| {
-    ops = current_ops(model)
-    live = list_items(ops, model.list)
-    shown = shown_items(model)
-    header = "CHECKLIST replica=${model.current} list=${model.list} ${count_text(live)} ops=${U64.to_str(List.len(ops))}"
-    lines = List.map(List.take_first(shown, 60), |it| "  ${item_line(it)}")
-    Line.format_lines(List.append(List.prepend(lines, header), model.last_msg))
+    if Str.starts_with(model.last_msg, "BEGIN:VCALENDAR\r\n") {
+        model.last_msg
+    } else {
+        ops = current_ops(model)
+        live = list_items(ops, model.list)
+        shown = shown_items(model)
+        header = "CHECKLIST replica=${model.current} list=${model.list} ${count_text(live)} ops=${U64.to_str(List.len(ops))}"
+        lines = List.map(List.take_first(shown, 60), |it| "  ${item_line(it)}")
+        Line.format_lines(List.append(List.prepend(lines, header), model.last_msg))
+    }
 }
 
 # --- Records, snapshot, restore --------------------------------------------
@@ -1160,3 +1173,8 @@ expect {
         Err(_) => Bool.False
     })
 }
+
+
+# Dot-separated component boundaries must survive punctuation in a namespace or item.
+expect task_uid("a.b", "c", "d") != task_uid("a", "b", "c.d")
+expect task_uid("a", "b", "task:1") != task_uid("a", "b", "task+58+1")
