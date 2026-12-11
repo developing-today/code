@@ -102,7 +102,7 @@ finish_calendar = |lines| Str.join_with(List.map(List.concat(lines, ["END:VCALEN
 
 encode_task : Icalendar.Task, Str, List(Str) -> Try(List(Str), Icalendar.TaskProblem)
 encode_task = |task, stamp_line, seen| {
-    if !valid_uid(task.uid) {
+    if !bounded_uid(task.uid, 1024) {
         Err(Icalendar.TaskProblem.BadUid)
     } else if List.any(seen, |uid| uid == task.uid) {
         Err(Icalendar.TaskProblem.DuplicateUid)
@@ -146,11 +146,14 @@ encode_event = |event, stamp_line, seen| {
 }
 
 valid_uid : Str -> Bool
-valid_uid = |uid| {
+valid_uid = |uid| bounded_uid(uid, 128)
+
+bounded_uid : Str, U64 -> Bool
+bounded_uid = |uid, max_bytes| {
     n = Str.count_utf8_bytes(uid)
     # Conservative opaque identifier alphabet avoids escaping ambiguity;
     # uniqueness beyond this batch is the caller's responsibility.
-    n >= 1 and n <= 128 and List.all(Str.to_utf8(uid), |byte|
+    n >= 1 and n <= max_bytes and List.all(Str.to_utf8(uid), |byte|
         (byte >= 48 and byte <= 57) or (byte >= 65 and byte <= 90) or
         (byte >= 97 and byte <= 122) or byte == 45 or byte == 46 or byte == 64 or byte == 95 or byte == 43)
 }
