@@ -173,7 +173,7 @@ fn snapshot(host: &mut LiveSubHost, id: SubId) -> (Vec<(Vec<String>, usize)>, bo
 
 fn ops(host: &mut LiveSubHost, id: SubId) -> Vec<DeltaOp> {
     match host.poll(id).unwrap() {
-        SubEvent::Delta { batch, .. } => batch.ops,
+        SubEvent::Delta { batch, .. } => batch.ops.to_vec(),
         other => panic!("expected a delta, got {other:?}"),
     }
 }
@@ -568,7 +568,7 @@ fn live_sub_cohort_fanout_profile() {
                 let SubEvent::Delta { batch, .. } = host.poll(*id).unwrap() else {
                     panic!("each visible change yields one delta per subscriber");
                 };
-                for op in &batch.ops {
+                for op in batch.ops.iter() {
                     let values = match op {
                         DeltaOp::Insert { key, .. }
                         | DeltaOp::Retract { key, .. }

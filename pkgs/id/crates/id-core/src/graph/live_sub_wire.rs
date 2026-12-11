@@ -698,7 +698,7 @@ impl ClientMirror {
         }
         tracker.accept(batch)?;
         let mut next = self.rows.clone();
-        for op in &batch.ops {
+        for op in batch.ops.iter() {
             apply_op(&mut next, op)?;
         }
         self.rows = next;
@@ -1176,12 +1176,12 @@ mod tests {
             prev_batch_digest: batch.digest().unwrap(),
             store_epoch: batch.store_epoch,
             policy_epoch: batch.policy_epoch,
-            ops: vec![DeltaOp::Update {
+            ops: std::sync::Arc::from(vec![DeltaOp::Update {
                 key: b"k".to_vec(),
                 old: b"not-1".to_vec(),
                 new: b"2".to_vec(),
                 support: vec![sup(1)],
-            }],
+            }]),
         };
         let snapshot = mirror.clone();
         assert_eq!(

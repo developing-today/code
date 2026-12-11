@@ -30,6 +30,7 @@
 //!   bounded.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -144,8 +145,9 @@ pub struct DeltaBatch {
     pub store_epoch: u64,
     /// The view's policy epoch.
     pub policy_epoch: u64,
-    /// The deltas, in commit order.
-    pub ops: Vec<DeltaOp>,
+    /// The deltas, in commit order. Cohort subscribers share this
+    /// immutable backing array when the batch is queued for delivery.
+    pub ops: Arc<[DeltaOp]>,
 }
 
 impl DeltaBatch {
@@ -529,7 +531,7 @@ impl LiveSubHost {
             prev_batch_digest: view.head_digest,
             store_epoch,
             policy_epoch: view.policy_epoch,
-            ops,
+            ops: Arc::from(ops),
         };
         let digest = batch.digest()?;
         view.head_seq = batch.seq;
@@ -920,7 +922,7 @@ mod tests {
             .flat_map(|_| {
                 let batch = next_delta(&mut host, id);
                 tracker.accept(&batch).unwrap();
-                batch.ops
+                batch.ops.iter().cloned().collect::<Vec<_>>()
             })
             .collect();
         assert_eq!(
@@ -968,7 +970,7 @@ mod tests {
         let batch = next_delta(&mut host, id);
         assert_eq!(batch.seq, 2);
         assert_eq!(
-            batch.ops,
+            batch.ops.to_vec(),
             vec![DeltaOp::Update {
                 key: b"k".to_vec(),
                 old: b"old".to_vec(),
@@ -1253,7 +1255,7 @@ mod tests {
         // batch no longer chains.
         let mut honest = tracker;
         let mut edited = one;
-        edited.ops.clear();
+        edited.ops = Arc::<[DeltaOp]>::from([]);
         let mut fresh = CursorTracker::new(start);
         fresh.accept(&edited).unwrap();
         assert!(fresh.accept(&two).is_err());
@@ -1267,13 +1269,30 @@ mod tests {
             prev_batch_digest: [0; 32],
             store_epoch: 1,
             policy_epoch: 0,
-            ops: vec![DeltaOp::Insert {
+            ops: Arc::from(vec![DeltaOp::Insert {
                 key: b"k".to_vec(),
                 value: b"v".to_vec(),
                 support: vec![sup(1)],
-            }],
+            }]),
         };
         let bytes = postcard::to_allocvec(&batch).unwrap();
+        #[derive(Serialize)]
+        struct LegacyDeltaBatch {
+            seq: u64,
+            prev_batch_digest: [u8; 32],
+            store_epoch: u64,
+            policy_epoch: u64,
+            ops: Vec<DeltaOp>,
+        }
+        let legacy_bytes = postcard::to_allocvec(&LegacyDeltaBatch {
+            seq: batch.seq,
+            prev_batch_digest: batch.prev_batch_digest,
+            store_epoch: batch.store_epoch,
+            policy_epoch: batch.policy_epoch,
+            ops: batch.ops.to_vec(),
+        })
+        .unwrap();
+        assert_eq!(bytes, legacy_bytes, "shared storage preserves wire bytes");
         assert_ne!(batch.digest().unwrap(), *blake3::hash(&bytes).as_bytes());
         assert_eq!(batch.digest().unwrap(), batch.digest().unwrap());
         let decoded: DeltaBatch = postcard::from_bytes(&bytes).unwrap();
