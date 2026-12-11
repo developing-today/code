@@ -3536,7 +3536,7 @@
       "invocation": "bun test plugin/core/",
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "bun test",
+        "job_step": "Plugin tests (bun)",
         "state": "active",
         "dispatchable": true
       },
