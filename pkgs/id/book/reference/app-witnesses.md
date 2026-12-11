@@ -47,6 +47,36 @@ command and observed result in that run first. The roster check validates the
 record shape offline. Removed surfaces retain their history in the ledger and
 disappear from the current matrix.
 
+## Try a task across two hosts
+
+### Find a meeting time without a calendar account
+
+In [Meeting Planner](../../apps/meeting-planner/README.md), use Python 3.11 or later
+with IANA time zone data. Run from the repository root.
+
+```sh
+cd pkgs/id/apps/meeting-planner
+python3 planner.py plan --at 2026-03-12T08:30 --from-zone America/Chicago --zones Europe/London --minutes 30
+python3 planner.py serve
+```
+
+Open the printed URL and enter the same date, local time, cities and duration.
+The first shared slot starts at 09:00 Chicago time and 14:00 London time.
+Download the suggested calendar event. The [cross-host run](https://github.com/dezren39/fleet/actions/runs/48884975530)
+compared the file with terminal output and exercised a skipped and a repeated
+local hour. The example uses a fixed date so the expected offset is reproducible.
+
+### Read a note without JavaScript
+
+Start [Atlas Notes](../../apps/atlas-notes/README.md) with its local session helper.
+Publish the sample notes as Reader A and grant Reader B the orchard revision.
+Choose **Search using basic HTML** at `/atlas-notes`. As Reader B, search for
+`orchard` and open `note-a` at `r2`. Repeat the search, revoke from the
+other host before opening, and expect the old result to be refused.
+The [basic HTML run](https://github.com/dezren39/fleet/actions/runs/48888050243)
+exercised Chromium without scripts and a Lynx form submission. Lynx is a text
+browser using the web interface. Its receipt stays separate from the CLI.
+
 ## Coverage and receipts
 
 The [QOTD manifest](../../apps/qotd/app.toml) and
