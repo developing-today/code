@@ -114,8 +114,12 @@ class KeeperTest(unittest.TestCase):
         )
 
     def run_keeper(
-        self, *extra, target_bytes=None, health_command='test -x "$KEEPER_TARGET"',
-        broker_command="printf '%s' '{\"refreshing\":false}'", window_command="true"
+        self,
+        *extra,
+        target_bytes=None,
+        health_command='test -x "$KEEPER_TARGET"',
+        broker_command="printf '%s' '{\"refreshing\":false}'",
+        window_command="true",
     ):
         if target_bytes is not None:
             self.target.write_bytes(target_bytes)
@@ -170,18 +174,30 @@ class KeeperTest(unittest.TestCase):
             ("printf '%s' '{\"refreshing\":false}'; exit 7", "true", "deferred-health"),
             ("printf '%s' '{\"refreshing\":false}'", "false", "deferred-window"),
         ]
-        for value in ["", "oops", "null", "[]", "false", "{}",
-                      '{"refreshing":"false"}', '{"refreshing":null}',
-                      '{"refreshing":0}', '{"refreshing":1}',
-                      '{"refreshing":false} trailing']:
+        for value in [
+            "",
+            "oops",
+            "null",
+            "[]",
+            "false",
+            "{}",
+            '{"refreshing":"false"}',
+            '{"refreshing":null}',
+            '{"refreshing":0}',
+            '{"refreshing":1}',
+            '{"refreshing":false} trailing',
+        ]:
             cases.append(("printf '%s' " + repr(value), "true", "deferred-health"))
         self.serve_release("fleet-static-test", "2026-12-11T00:00:00Z", b"new")
         previous = Path(str(self.target) + ".keeper-prev")
         for broker, window, status in cases:
             with self.subTest(broker=broker, window=window):
                 previous.write_bytes(b"older backup")
-                result = self.run_keeper(target_bytes=b"running", broker_command=broker,
-                                         window_command=window)
+                result = self.run_keeper(
+                    target_bytes=b"running",
+                    broker_command=broker,
+                    window_command=window,
+                )
                 self.assertEqual(result.returncode, 4, result.stderr)
                 self.assertEqual(self.target.read_bytes(), b"running")
                 self.assertEqual(previous.read_bytes(), b"older backup")
@@ -191,7 +207,9 @@ class KeeperTest(unittest.TestCase):
                 self.assertIn("running=" + sha256(b"running"), state)
                 self.assertIn("pin=" + sha256(b"new"), state)
                 self.assertIn(status, self.keeper_log())
-                self.assertEqual(list(self.target.parent.glob(".fleet-binary-keeper.*")), [])
+                self.assertEqual(
+                    list(self.target.parent.glob(".fleet-binary-keeper.*")), []
+                )
 
     def test_match_and_check_only_bypass_hooks(self):
         """Oracle: read-only paths never execute either hook, even if denied."""
@@ -200,12 +218,20 @@ class KeeperTest(unittest.TestCase):
         command = f"touch {marker}; exit 1"
         for extra, contents, code in [((), b"new", 0), (("--check-only",), b"old", 3)]:
             with self.subTest(extra=extra):
-                result = self.run_keeper(*extra, target_bytes=contents,
-                                         broker_command=command, window_command=command)
+                result = self.run_keeper(
+                    *extra,
+                    target_bytes=contents,
+                    broker_command=command,
+                    window_command=command,
+                )
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertFalse(marker.exists())
-                result = self.run_keeper(*extra, target_bytes=contents,
-                                         broker_command=None, window_command=None)
+                result = self.run_keeper(
+                    *extra,
+                    target_bytes=contents,
+                    broker_command=None,
+                    window_command=None,
+                )
                 self.assertEqual(result.returncode, code, result.stderr)
 
     def test_gate_option_contract_table(self):
@@ -213,16 +239,25 @@ class KeeperTest(unittest.TestCase):
         sentinel = self.tmp / "subprocess-called"
         for name in ["dirname", "sed", "mkdir", "gh", "timeout", "python3"]:
             fake = self.bin_dir / name
-            fake.write_text(f"#!{shutil.which('bash')}\nprintf called > '{sentinel}'\nexit 99\n")
+            fake.write_text(
+                f"#!{shutil.which('bash')}\nprintf called > '{sentinel}'\nexit 99\n"
+            )
             fake.chmod(0o755)
         for option in ["--broker-health-command", "--safe-window-command"]:
-            invalid = [(option,), (option, ""), (option + "=",),
-                       (option, "true", option + "=true"),
-                       (option + "=true", option, "true"),
-                       (option + "-typo=true",), (option, "--check-only")]
+            invalid = [
+                (option,),
+                (option, ""),
+                (option + "=",),
+                (option, "true", option + "=true"),
+                (option + "=true", option, "true"),
+                (option + "-typo=true",),
+                (option, "--check-only"),
+            ]
             for args in invalid:
                 with self.subTest(args=args):
-                    result = self.run_keeper(*args, broker_command=None, window_command=None)
+                    result = self.run_keeper(
+                        *args, broker_command=None, window_command=None
+                    )
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertFalse(sentinel.exists())
                     self.assertFalse(self.log_file.exists())
@@ -239,17 +274,23 @@ class KeeperTest(unittest.TestCase):
             f"#!{shutil.which('bash')}\n"
             '[[ "$1" = --kill-after=2 && "$2" = 10 ]] || exit 99\n'
             'shift 2\n[[ "${*: -1}" = timeout-fixture ]] && exit 124\n'
-            'exec "$@"\n')
+            'exec "$@"\n'
+        )
         fake.chmod(0o755)
         self.serve_release("fleet-static-test", "2026-12-11T00:00:00Z", b"new")
         marker = self.tmp / "window-called"
         for broker, window, status in [
             ("timeout-fixture", f"touch {marker}", "deferred-health"),
-            ("printf '%s' '{\"refreshing\":false}'", "timeout-fixture", "deferred-window"),
+            (
+                "printf '%s' '{\"refreshing\":false}'",
+                "timeout-fixture",
+                "deferred-window",
+            ),
         ]:
             with self.subTest(status=status):
-                result = self.run_keeper(target_bytes=b"old", broker_command=broker,
-                                         window_command=window)
+                result = self.run_keeper(
+                    target_bytes=b"old", broker_command=broker, window_command=window
+                )
                 self.assertEqual(result.returncode, 4, result.stderr)
                 self.assertEqual(self.target.read_bytes(), b"old")
                 self.assertIn("status=" + status, self.state_file.read_text())
@@ -260,8 +301,11 @@ class KeeperTest(unittest.TestCase):
         self.serve_release("fleet-static-test", "2026-12-11T00:00:00Z", b"new")
         result = self.run_keeper(
             "--broker-health-command=printf '%s' '{\"refreshing\":false}'",
-            "--safe-window-command=true", target_bytes=b"old",
-            broker_command=None, window_command=None)
+            "--safe-window-command=true",
+            target_bytes=b"old",
+            broker_command=None,
+            window_command=None,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.target.read_bytes(), b"new")
         self.assertEqual(Path(str(self.target) + ".keeper-prev").read_bytes(), b"old")
