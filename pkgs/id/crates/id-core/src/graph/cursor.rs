@@ -275,3 +275,189 @@ impl Cursor {
         Ok(last)
     }
 }
+
+// ---------------------------------------------------------------------------
+// KeysetCursorV2 (#21519): an authority-bound keyset cursor.
+//
+// The v1 `Cursor` above is an opaque offset into a snapshot scan. The
+// #21519 design replaces offset paging with a *keyset* cursor that is
+// bound to the authority it was minted under: the digest of the query
+// it pages through, the snapshot anchor it reads from, the policy
+// epoch, and the hash of the capability scope the reader holds. A
+// cursor replayed against a different query, a newer snapshot, a
+// later policy epoch, or a narrower/wider capability scope is rejected
+// instead of silently paging the wrong result set — the failure mode
+// of a bare offset. The encoding is self-checksummed (BLAKE3 over the
+// payload) so a corrupted or hand-edited cursor fails closed.
+//
+// This is the pure type only; the indexed evaluator that mints and
+// consumes these cursors is later work on #21519.
+
+/// Errors from decoding a [`KeysetCursorV2`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeysetCursorV2Error {
+    /// The byte string is too short (or its length field disagrees
+    /// with its actual length).
+    BadLength,
+    /// The version tag is not `KC2`.
+    BadTag,
+    /// The trailing BLAKE3 checksum does not match the payload.
+    ChecksumMismatch,
+}
+
+/// An authority-bound keyset cursor for graph query paging (#21519).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeysetCursorV2 {
+    /// BLAKE3 digest of the canonical query this cursor pages.
+    pub query_digest: [u8; 32],
+    /// Anchor of the snapshot the query reads from.
+    pub snapshot_anchor: [u8; 32],
+    /// Policy epoch the query was authorised under.
+    pub policy_epoch: u64,
+    /// BLAKE3 hash of the capability scope the reader holds.
+    pub cap_scope_hash: [u8; 32],
+    /// Sort/assertion key of the last row returned; the next page
+    /// resumes strictly after it. Empty means "from the beginning".
+    pub last_key: Vec<u8>,
+}
+
+impl KeysetCursorV2 {
+    /// The wire tag identifying a v2 keyset cursor.
+    const TAG: [u8; 3] = *b"KC2";
+    /// Bytes before the trailing checksum: tag + digests + epoch +
+    /// length prefix.
+    const PAYLOAD_FIXED: usize = 3 + 32 + 32 + 8 + 32 + 4;
+
+    /// A cursor at the very beginning of a result set (no last key).
+    #[must_use]
+    pub const fn beginning(
+        query_digest: [u8; 32],
+        snapshot_anchor: [u8; 32],
+        policy_epoch: u64,
+        cap_scope_hash: [u8; 32],
+    ) -> Self {
+        Self { query_digest, snapshot_anchor, policy_epoch, cap_scope_hash, last_key: Vec::new() }
+    }
+
+    /// Whether this cursor's authority binding matches the context a
+    /// query is being evaluated in. Any mismatch — different query,
+    /// snapshot, policy epoch or capability scope — means the cursor
+    /// must not be honoured.
+    #[must_use]
+    pub fn binds_to(
+        &self,
+        query_digest: &[u8; 32],
+        snapshot_anchor: &[u8; 32],
+        policy_epoch: u64,
+        cap_scope_hash: &[u8; 32],
+    ) -> bool {
+        &self.query_digest == query_digest
+            && &self.snapshot_anchor == snapshot_anchor
+            && self.policy_epoch == policy_epoch
+            && &self.cap_scope_hash == cap_scope_hash
+    }
+
+    /// Encode to the checksummed wire form.
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(Self::PAYLOAD_FIXED + self.last_key.len() + 32);
+        out.extend_from_slice(&Self::TAG);
+        out.extend_from_slice(&self.query_digest);
+        out.extend_from_slice(&self.snapshot_anchor);
+        out.extend_from_slice(&self.policy_epoch.to_be_bytes());
+        out.extend_from_slice(&self.cap_scope_hash);
+        out.extend_from_slice(&u32::try_from(self.last_key.len()).unwrap_or(u32::MAX).to_be_bytes());
+        out.extend_from_slice(&self.last_key);
+        let checksum = blake3::hash(&out);
+        out.extend_from_slice(checksum.as_bytes());
+        out
+    }
+
+    /// Decode the wire form, rejecting anything malformed or altered.
+    ///
+    /// # Errors
+    /// [`KeysetCursorV2Error`] when the length, tag or checksum is off.
+    pub fn decode(bytes: &[u8]) -> Result<Self, KeysetCursorV2Error> {
+        if bytes.len() < Self::PAYLOAD_FIXED + 32 {
+            return Err(KeysetCursorV2Error::BadLength);
+        }
+        if bytes[..3] != Self::TAG {
+            return Err(KeysetCursorV2Error::BadTag);
+        }
+        let (payload, checksum) = bytes.split_at(bytes.len() - 32);
+        if blake3::hash(payload).as_bytes() != checksum {
+            return Err(KeysetCursorV2Error::ChecksumMismatch);
+        }
+        let key_len = u32::from_be_bytes(
+            payload[Self::PAYLOAD_FIXED - 4..Self::PAYLOAD_FIXED]
+                .try_into()
+                .map_err(|_| KeysetCursorV2Error::BadLength)?,
+        ) as usize;
+        if payload.len() != Self::PAYLOAD_FIXED + key_len {
+            return Err(KeysetCursorV2Error::BadLength);
+        }
+        let mut query_digest = [0u8; 32];
+        query_digest.copy_from_slice(&payload[3..35]);
+        let mut snapshot_anchor = [0u8; 32];
+        snapshot_anchor.copy_from_slice(&payload[35..67]);
+        let policy_epoch = u64::from_be_bytes(
+            payload[67..75].try_into().map_err(|_| KeysetCursorV2Error::BadLength)?,
+        );
+        let mut cap_scope_hash = [0u8; 32];
+        cap_scope_hash.copy_from_slice(&payload[75..107]);
+        let last_key = payload[Self::PAYLOAD_FIXED..].to_vec();
+        Ok(Self { query_digest, snapshot_anchor, policy_epoch, cap_scope_hash, last_key })
+    }
+}
+
+#[cfg(test)]
+mod keyset_cursor_v2_tests {
+    use super::{KeysetCursorV2, KeysetCursorV2Error};
+
+    fn sample() -> KeysetCursorV2 {
+        KeysetCursorV2 {
+            query_digest: [1; 32],
+            snapshot_anchor: [2; 32],
+            policy_epoch: 7,
+            cap_scope_hash: [3; 32],
+            last_key: b"assertion-key-0042".to_vec(),
+        }
+    }
+
+    /// Oracle: the #21519 KeysetCursorV2 binding — the cursor is valid
+    /// only for the (query, snapshot, policy epoch, cap scope) tuple
+    /// it was minted under, and its wire form is tamper-evident.
+    #[test]
+    fn round_trip_preserves_every_field() {
+        let cursor = sample();
+        assert_eq!(KeysetCursorV2::decode(&cursor.encode()), Ok(cursor));
+        let start = KeysetCursorV2::beginning([9; 32], [8; 32], 1, [7; 32]);
+        assert_eq!(KeysetCursorV2::decode(&start.encode()), Ok(start));
+    }
+
+    #[test]
+    fn binding_rejects_any_authority_change() {
+        let cursor = sample();
+        assert!(cursor.binds_to(&[1; 32], &[2; 32], 7, &[3; 32]));
+        assert!(!cursor.binds_to(&[9; 32], &[2; 32], 7, &[3; 32])); // other query
+        assert!(!cursor.binds_to(&[1; 32], &[9; 32], 7, &[3; 32])); // newer snapshot
+        assert!(!cursor.binds_to(&[1; 32], &[2; 32], 8, &[3; 32])); // later epoch
+        assert!(!cursor.binds_to(&[1; 32], &[2; 32], 7, &[9; 32])); // other scope
+    }
+
+    #[test]
+    fn tampered_or_truncated_wire_forms_fail_closed() {
+        let bytes = sample().encode();
+        let mut flipped = bytes.clone();
+        flipped[10] ^= 0xFF;
+        assert_eq!(KeysetCursorV2::decode(&flipped), Err(KeysetCursorV2Error::ChecksumMismatch));
+        let mut retagged = bytes.clone();
+        retagged[0] = b'X';
+        // Retagging breaks the checksum too, but the tag check fires
+        // first when the tag itself is wrong *and* re-checksummed;
+        // either error is a rejection.
+        assert!(KeysetCursorV2::decode(&retagged).is_err());
+        assert_eq!(KeysetCursorV2::decode(&bytes[..20]), Err(KeysetCursorV2Error::BadLength));
+        assert_eq!(KeysetCursorV2::decode(&[]), Err(KeysetCursorV2Error::BadLength));
+    }
+}
