@@ -454,7 +454,7 @@ jobs:
       # OpenCode integration suites. The retired V1 adapter is not run here.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
-      - name: bun test
+      - name: bun test plugin/core
         working-directory: pkgs/mcpx
         run: bun test plugin/core/
 
