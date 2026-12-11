@@ -394,6 +394,27 @@ pub fn bindings_for<'a>(
         .collect()
 }
 
+/// Build the HTTP response value delivered in a result event.
+///
+/// Response headers must first pass [`filter_response_headers`].
+#[must_use = "the response must be delivered to the program"]
+pub fn http_request_result_value(
+    _request_id: &str,
+    url: &str,
+    status: u16,
+    headers: BTreeMap<String, String>,
+    body_base64: &str,
+    body_bytes: usize,
+) -> Result<serde_json::Value, CapError> {
+    Ok(serde_json::json!({
+        "url": url,
+        "status": status,
+        "headers": headers,
+        "body": body_base64,
+        "body_bytes": body_bytes,
+    }))
+}
+
 /// Pick out the response headers a program may see.
 ///
 /// Names are lowercased. A header outside [`SAFE_RESPONSE_HEADERS`], a value
@@ -627,6 +648,62 @@ mod tests {
             .map(|n| binding(&format!("h{n}.example"), "authorization", "s"))
             .collect();
         assert!(validate_host_header_bindings(&too_many).is_err());
+    }
+
+    // Oracle: the complete production result_event must preserve success and
+    // every retained value, not replace the HTTP result with result_too_large.
+    fn assert_deliverable(headers: BTreeMap<String, String>, id: &str, url: &str, body_bytes: usize) {
+        use crate::world_caps::{MAX_EVENT_BYTES, result_event};
+
+        // Zero bytes encode to A's, with standard base64 padding.
+        let mut body = "A".repeat(body_bytes.div_ceil(3) * 4);
+        let padding = (3 - body_bytes % 3) % 3;
+        body.truncate(body.len() - padding);
+        body.push_str(&"=".repeat(padding));
+        let value = http_request_result_value(id, url, 200, headers.clone(), &body, body_bytes)
+            .expect("bounded HTTP response");
+        let event = result_event(id, Ok(value.clone()));
+        assert!(event.len() <= MAX_EVENT_BYTES);
+        let event: serde_json::Value = serde_json::from_str(&event).expect("result JSON");
+        assert_eq!(event["ok"], true);
+        assert_eq!(event["value"], value);
+        assert_eq!(value["body"], body);
+        assert_eq!(value["body_bytes"], body_bytes);
+        assert_eq!(value["url"], url);
+        for (name, retained) in value["headers"].as_object().expect("headers") {
+            assert_eq!(retained.as_str(), headers.get(name).map(String::as_str));
+        }
+    }
+
+    #[test]
+    fn maximum_body_and_headers_remain_deliverable() {
+        use crate::world_caps::{MAX_HTTP_FETCH_URL_BYTES, MAX_NAME_BYTES};
+
+        for character in ['x', '"', '\\', '\t'] {
+            let header = character.to_string().repeat(MAX_HTTP_RESPONSE_HEADER_VALUE_BYTES);
+            let headers = filter_response_headers(SAFE_RESPONSE_HEADERS.iter().map(|name| {
+                (*name, header.as_bytes())
+            }));
+            // Tabs are permitted internally but trimmed at the ends.
+            let id = "\"".repeat(MAX_NAME_BYTES);
+            let url = format!("https://example.com/{}", "x".repeat(MAX_HTTP_FETCH_URL_BYTES - 20));
+            assert_deliverable(headers, &id, &url, MAX_HTTP_REQUEST_RESPONSE_BYTES);
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn admitted_http_results_fit_the_complete_event(
+            values in proptest::collection::vec("[ -~]{0,2048}", 0..=SAFE_RESPONSE_HEADERS.len()),
+            body_bytes in 0..=MAX_HTTP_REQUEST_RESPONSE_BYTES,
+            id in "[ -~]{64}",
+            path in "[a-zA-Z0-9]{2028}",
+        ) {
+            let headers = filter_response_headers(values.iter().enumerate().map(|(index, value)| {
+                (SAFE_RESPONSE_HEADERS[index], value.as_bytes())
+            }));
+            assert_deliverable(headers, &id, &format!("https://example.com/{path}"), body_bytes);
+        }
     }
 
     #[test]
