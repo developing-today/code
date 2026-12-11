@@ -1250,8 +1250,11 @@ impl AdmissionPipeline {
             self.ledger.record(operation_id.clone(), entry);
             return Err(LifecycleRejection::Reauthorization(rejection));
         }
-        reauthorize_claims(&receipt, context, &claims)
-            .map_err(LifecycleRejection::Reauthorization)?;
+        if let Err(rejection) = reauthorize_claims(&receipt, context, &claims) {
+            entry.state = OpState::Rejected;
+            self.ledger.record(operation_id.clone(), entry);
+            return Err(LifecycleRejection::Reauthorization(rejection));
+        }
         let policy_epoch = self.reauthorizer.policy_epoch();
 
         // Stage 5 — the caller's commit step. A failure leaves
@@ -2846,6 +2849,91 @@ mod tests {
             .run(op("op-veto"), &envelope(vec![2; 8]), &context(), ok_commit)
             .unwrap();
         assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
+    }
+
+    /// Gate fixture for claims-reauthorization tests: a shared switch flips
+    /// the outcome, and a shared counter records every invocation so the
+    /// retry oracle can assert how often reauthorization ran.
+    fn claims_reauth(
+        allow: Arc<Mutex<bool>>,
+        calls: Arc<Mutex<usize>>,
+    ) -> impl FnOnce(
+        &AdmissionReceipt,
+        &AdmissionContext,
+        &AdmissionClaims,
+    ) -> Result<(), AdmissionRejection> {
+        move |_receipt: &AdmissionReceipt,
+              _context: &AdmissionContext,
+              _claims: &AdmissionClaims| {
+            *calls.lock().unwrap() += 1;
+            if *allow.lock().unwrap() {
+                Ok(())
+            } else {
+                Err(AdmissionRejection::Policy {
+                    problem: "claims denied at current policy epoch".to_string(),
+                })
+            }
+        }
+    }
+
+    #[test]
+    fn claims_reauthorization_denial_marks_rejected_and_retry_starts_fresh() {
+        let mut rig = self::rig();
+        let prepare_runs = Arc::new(Mutex::new(0usize));
+        let prepare_runs_in_hook = prepare_runs.clone();
+        rig.pipeline
+            .register_prepare(prepare_hook("claims-counter", 0, move |_| {
+                *prepare_runs_in_hook.lock().unwrap() += 1;
+                PrepareDecision::Proceed
+            }));
+
+        let allow = Arc::new(Mutex::new(false));
+        let reauth_calls = Arc::new(Mutex::new(0usize));
+        let env = envelope(vec![8; 8]);
+
+        let err = rig
+            .pipeline
+            .run_transport_verified(
+                op("op-claims"),
+                &env,
+                &context(),
+                AdmissionClaims::default(),
+                claims_reauth(allow.clone(), reauth_calls.clone()),
+                |_: &CommitInput<'_>| panic!("denied claims must never commit"),
+            )
+            .unwrap_err();
+        assert_eq!(err.class(), "policy");
+        assert_eq!(err.stage(), "reauthorize");
+        assert_eq!(*reauth_calls.lock().unwrap(), 1);
+        assert_eq!(
+            rig.ledger.entry(&op("op-claims")).unwrap().state,
+            OpState::Rejected,
+            "a claims-reauthorization refusal must persist OpState::Rejected"
+        );
+
+        // A rejected op retries from the start: the prepare hook runs again,
+        // then authorized claims commit. With the old behaviour the cursor
+        // stayed at 1 (Admitted) and this retry skipped prepare entirely.
+        *allow.lock().unwrap() = true;
+        let prepares_before = *prepare_runs.lock().unwrap();
+        let outcome = rig
+            .pipeline
+            .run_transport_verified(
+                op("op-claims"),
+                &env,
+                &context(),
+                AdmissionClaims::default(),
+                claims_reauth(allow.clone(), reauth_calls.clone()),
+                ok_commit,
+            )
+            .unwrap();
+        assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
+        assert_eq!(
+            *prepare_runs.lock().unwrap() - prepares_before,
+            1,
+            "a retry after a claims refusal must prepare fresh, not resume at the cursor"
+        );
+        assert_eq!(*reauth_calls.lock().unwrap(), 2);
     }
 
     #[test]
