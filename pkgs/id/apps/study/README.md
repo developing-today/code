@@ -1,0 +1,27 @@
+# Study Cards
+
+Pure local-first flashcards shared by the browser and terminal hosts. Portable
+deck JSON contains only card IDs, prompts, and answers. Personal progress JSON
+contains study day, box, and due day; import and progress restore validate the
+entire document before changing state.
+
+## Commands
+
+- `add <front> | <back>` — add a card (use a literal `|` separator).
+- `show` — reveal or hide the selected card's answer.
+- `remember` / `miss` — grade a revealed card using the deterministic box schedule.
+- `next` — select the first card due today.
+- `day <n>` — move the explicit study day forward; it never moves backward.
+- `deck` — inspect the portable deck JSON in records as `deck_export`.
+- `import <json>` — atomically replace cards from a portable deck.
+- `progress` — inspect the private progress JSON as `progress_export`.
+- `restore <json>` — atomically restore personal progress, leaving the deck intact.
+- `status` / `help` / `quit` — inspect, list commands, or exit.
+
+The schedule is intentionally small and explainable: a miss resets to box 0
+and is due the next day. Remembering advances through fixed intervals of
+1, 2, 4, 7, and 14 days. This is a predictable practice aid, not a claim about
+optimal retention.
+
+Build the native world, browser WebAssembly, and line-oriented stdio hosts with
+the `build.sh` scripts beside their respective `main.roc` files.
