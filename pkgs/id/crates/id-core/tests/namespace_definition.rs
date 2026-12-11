@@ -112,13 +112,26 @@ proptest! {
     ) {
         prop_assume!(handler != "blob");
         let bytes = record_with_handler(2, 1, &handler);
-        let read = NamespaceDefinition::read_with_handler_support(&bytes, 1, |_, _| false);
+        let mut registry = LocalRegistry::new(RegistryId::handle("offline-reader").unwrap());
+        let read = registry.admit_record_with_handler_support(&bytes, 1, |_, _| false);
         prop_assert!(read.is_ok());
         let RecordRead::Unresolved(record) = read.unwrap() else {
             prop_assert!(false, "an unavailable handler must remain unresolved");
             return Ok(());
         };
+        prop_assert_eq!(
+            record.reason(),
+            UnresolvedReason::UnknownHandler {
+                handler: Token::new("handler", handler.clone()).unwrap()
+            }
+        );
         prop_assert_eq!(record.raw_bytes(), bytes.as_slice());
+        prop_assert_eq!(registry.unresolved_records()[0].raw_bytes(), bytes.as_slice());
+        prop_assert!(registry.retry_unresolved_with_handler_support(1, |_, _| false).is_empty());
+        prop_assert_eq!(registry.unresolved_records()[0].raw_bytes(), bytes.as_slice());
+        let resolved = registry.retry_unresolved_with_handler_support(1, |_, _| true);
+        prop_assert_eq!(resolved, vec![NamespaceId::new("files").unwrap()]);
+        prop_assert!(registry.unresolved_records().is_empty());
     }
 }
 
