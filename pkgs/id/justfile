@@ -310,7 +310,6 @@ alias test-lib := test-unit
 test-crate-integration:
     cargo nextest run --all-features -p id-caps --test roc_import_policy
     cargo nextest run --all-features -p id-cli --test aliases
-    cargo nextest run --all-features -p id-cli --test invitation_refusals
     cargo nextest run --all-features -p id-core --test probe_petname_load
     cargo nextest run --all-features -p id-store --test store_traits
     cargo nextest run --all-features -p id-web --test web_router_security

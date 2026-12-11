@@ -163,7 +163,7 @@
     {
       "id": "id.rust.integration",
       "paths": ["pkgs/id/tests/*.rs"],
-      "invocation": "bash scripts/test-shard-sandbox.sh <shard> 4 (four partitions)",
+      "invocation": "bash scripts/test-shard-sandbox.sh <shard> 4 (four partitions; includes invitation_refusals) or cargo test -p id --test invitation_refusals",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (test-shard-0..3)",
@@ -171,7 +171,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "PR shards skip serve_tests; the separate test-int flake check runs cargo test --all-features --test cli_integration outside the PR list."
+      "notes": "PR shards skip serve_tests; the separate test-int flake check runs cargo test --all-features --test cli_integration outside the PR list. The signed packaged-app invitation_refusals target exercises the id binary against an in-process signed-world host."
     },
     {
       "id": "id.rust.crash-gate",
@@ -3732,12 +3732,11 @@
         "pkgs/id/crates/id-caps/tests/mcp_bridge_surface.rs",
         "pkgs/id/crates/id-caps/tests/roc_import_policy.rs",
         "pkgs/id/crates/id-cli/tests/aliases.rs",
-        "pkgs/id/crates/id-cli/tests/invitation_refusals.rs",
         "pkgs/id/crates/id-core/tests/probe_petname_load.rs",
         "pkgs/id/crates/id-store/tests/store_traits.rs",
         "pkgs/id/crates/id-web/tests/web_router_security.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-crate-integration runs cargo nextest --all-features for roc_import_policy, aliases, invitation_refusals, probe_petname_load, store_traits, and web_router_security)",
+      "invocation": "nix flake check ./pkgs/id (check test-crate-integration runs cargo nextest --all-features for roc_import_policy, aliases, probe_petname_load, store_traits, and web_router_security)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (test-crate-integration)",
@@ -3745,7 +3744,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Wired by #10329: test-crate-integration is a named pkgs/id flake check included in the id PR-check list; its just recipe runs the listed member-crate targets, including the signed packaged-app invitation refusal witness."
+      "notes": "Wired by #10329: test-crate-integration is a named pkgs/id flake check included in the id PR-check list; its just recipe runs the listed member-crate targets, including the MCP bridge surface and id-caps/roc_import_policy."
     },
     {
       "id": "id.rust.crate-tests",

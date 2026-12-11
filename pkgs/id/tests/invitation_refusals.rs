@@ -29,13 +29,14 @@ struct TestHost {
     endpoint: Endpoint,
     router: Router,
     addr: String,
+    journal: WorldHandle,
 }
 
 impl TestHost {
     async fn start() -> Self {
         let publisher_key = SigningKey::from_bytes(&[7; 32]);
         let bundle = export_with_capability_release(
-            include_bytes!("../../../examples/roc-counter/counter.wasm").to_vec(),
+            include_bytes!("../examples/roc-counter/counter.wasm").to_vec(),
             ProgramSpec {
                 name: "counter",
                 version: 1,
@@ -54,6 +55,7 @@ impl TestHost {
         .unwrap();
 
         let world = WorldHandle::spawn(WorldCore::new("arena", WorldLimits::default()).unwrap());
+        let journal = world.clone();
         let service = WorldService::new(world, Some(ADMIN_TOKEN.to_owned()))
             .with_blob_store(MemStore::new().into())
             .with_module_trust_keys(vec![publisher_key.verifying_key().to_bytes()]);
@@ -80,11 +82,12 @@ impl TestHost {
             endpoint,
             router,
             addr,
+            journal,
         }
     }
 
     fn invite(&self, name: &str, expires: &str) -> String {
-        let output = Command::new(env!("CARGO_BIN_EXE_id-cli"))
+        let output = Command::new(env!("CARGO_BIN_EXE_id"))
             .args(["world", "invite"])
             .arg(self.endpoint.id().to_string())
             .args([
@@ -119,7 +122,7 @@ impl TestHost {
     }
 
     fn join(&self, invitation: &str, world: Option<&str>, receipt: &std::path::Path) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_id-cli"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_id"));
         command
             .args(["world", "join", "--invitation", invitation])
             .args([
@@ -137,6 +140,17 @@ impl TestHost {
         command.output().unwrap()
     }
 
+    async fn journal_cursor(&self, capability: &str) -> u64 {
+        self.journal
+            .events_after(
+                id_worlds::world::JoinCapability::from_wire(capability.to_owned()),
+                0,
+            )
+            .await
+            .unwrap()
+            .current_sequence
+    }
+
     async fn stop(self) {
         let _ = self.router.shutdown().await;
         self.endpoint.close().await;
@@ -147,18 +161,27 @@ impl TestHost {
 async fn signed_app_invitation_refusals_are_non_oracular_and_write_no_receipt() {
     let host = TestHost::start().await;
     let receipts = tempfile::tempdir().unwrap();
+    let audit_invitation = host.invite("journal-reader", "60s");
+    let audit_capability = invitation_capability(&audit_invitation);
 
     let expiring = host.invite("expiring", "1s");
     let wrong_world_receipt = receipts.path().join("wrong-world.json");
+    let before_wrong_world = host.journal_cursor(&audit_capability).await;
     let wrong_world = host.join(&expiring, Some("elsewhere"), &wrong_world_receipt);
     assert!(!wrong_world.status.success());
     let wrong_world_text = String::from_utf8_lossy(&wrong_world.stderr);
     assert!(wrong_world_text.contains("invitation names world arena"));
     assert_no_bearer(&wrong_world, &expiring);
     assert!(!wrong_world_receipt.exists());
+    assert_eq!(
+        host.journal_cursor(&audit_capability).await,
+        before_wrong_world,
+        "wrong-world refusal must not write to the host journal"
+    );
 
     tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
     let expired_receipt = receipts.path().join("expired.json");
+    let before_expired = host.journal_cursor(&audit_capability).await;
     let expired = host.join(&expiring, None, &expired_receipt);
     assert!(!expired.status.success());
     let expired_text = String::from_utf8_lossy(&expired.stderr);
@@ -166,6 +189,11 @@ async fn signed_app_invitation_refusals_are_non_oracular_and_write_no_receipt() 
     assert_no_bearer(&expired, &expiring);
     assert!(!String::from_utf8_lossy(&expired.stdout).contains("snapshot"));
     assert!(!expired_receipt.exists());
+    assert_eq!(
+        host.journal_cursor(&audit_capability).await,
+        before_expired,
+        "expired invitation refusal must not write to the host journal"
+    );
 
     let single_use = host.invite("single-use", "60s");
     let first_receipt = receipts.path().join("first-use.json");
@@ -181,6 +209,7 @@ async fn signed_app_invitation_refusals_are_non_oracular_and_write_no_receipt() 
     assert!(!receipt_text.contains(&invitation_capability(&single_use)));
 
     let consumed_receipt = receipts.path().join("consumed.json");
+    let before_consumed = host.journal_cursor(&audit_capability).await;
     let consumed = host.join(&single_use, None, &consumed_receipt);
     assert!(!consumed.status.success());
     let consumed_text = String::from_utf8_lossy(&consumed.stderr);
@@ -188,6 +217,11 @@ async fn signed_app_invitation_refusals_are_non_oracular_and_write_no_receipt() 
     assert_no_bearer(&consumed, &single_use);
     assert!(!String::from_utf8_lossy(&consumed.stdout).contains("snapshot"));
     assert!(!consumed_receipt.exists());
+    assert_eq!(
+        host.journal_cursor(&audit_capability).await,
+        before_consumed,
+        "consumed invitation refusal must not write to the host journal"
+    );
 
     host.stop().await;
 }
