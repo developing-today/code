@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import re
 import tempfile
@@ -253,6 +254,63 @@ class VendorExceptionTests(unittest.TestCase):
         text = census.render_text(report)
         self.assertIn("cloudflare/w: converged", text)
         self.assertIn("converged — nothing needs you", text)
+
+
+class LaptopLagTests(unittest.TestCase):
+    """§4 lag age is the running generation's age, not the pin commit's age.
+
+    A laptop that has not rebuilt for days used to report `pending` for a
+    fresh 24h window every time main received a commit, so it never filed
+    drift. The oracle is the design's own 2026-11-24 census table, which
+    reported the generation age (~23.5h) as the lag.
+    """
+
+    def _collect(self, activation_age_s, pinned, running):
+        root = HERE.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            active = pathlib.Path(tmp) / "current-system"
+            active.symlink_to(pathlib.Path(tmp) / "generation")
+            activated = NOW.timestamp() - activation_age_s
+            os.utime(active, ns=(int(activated * 1e9),) * 2, follow_symlinks=False)
+
+            original_run = census._run
+            original_lag = census._lag_since
+            original_vendor = census.collect_vendor_exceptions
+            original_system = census.RUNNING_SYSTEM
+
+            def fake_run(argv, timeout_s=30):
+                if argv[:3] == ["git", "-C", str(root)] and "rev-parse" in argv:
+                    return pinned
+                if argv[:2] == ["nixos-version", "--json"]:
+                    return json.dumps({"configurationRevision": running})
+                return None
+
+            census._run = fake_run
+            # The old pin-commit-age path must not decide the laptop row.
+            census._lag_since = lambda *args, **kwargs: 225
+            census.collect_vendor_exceptions = lambda *args, **kwargs: []
+            census.RUNNING_SYSTEM = active
+            try:
+                return census.collect_laptop(root, NOW, WINDOW)[0]
+            finally:
+                census._run = original_run
+                census._lag_since = original_lag
+                census.collect_vendor_exceptions = original_vendor
+                census.RUNNING_SYSTEM = original_system
+
+    def test_stale_generation_reports_its_own_age_and_drifts(self):
+        row = self._collect(
+            8 * 24 * 60 * 60, pinned="pincommitabc123", running="runcommitdef456"
+        )
+        self.assertEqual(row.service, "system-generation")
+        self.assertEqual(row.lag_s, 8 * 24 * 60 * 60)
+        self.assertEqual(row.state, "drifted")
+        self.assertIn("beyond", row.reason)
+
+    def test_fresh_rebuild_inside_the_window_stays_pending(self):
+        row = self._collect(5 * 60, pinned="pincommitabc123", running="runcommitdef456")
+        self.assertEqual(row.lag_s, 5 * 60)
+        self.assertEqual(row.state, "pending")
 
 
 class ReadOnlyTests(unittest.TestCase):
