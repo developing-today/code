@@ -131,3 +131,13 @@ The table records the complete selected series by owning story and topic. The pa
 | #20793 | `id-spec-table-pipeline-state-machine-20793-b2-v1` | `42c1f5d6edbb` | `a3765c349b85` | `48242d8cbfce5a6c8a3b204fc2b2af0018b527b7b39b9a19405ba62cd2ac9bdb` |
 | #20793 | `id-spec-table-policy-epoch-20793-b2-v1` | `982572b6844b` | `a3765c349b85` | `2d0920ea6984043ce65e4f8b1a9450aab57371ebb15e6e8ff429b8b7b76a334e` |
 | #20793 | `id-spec-table-signer-and-scope-20793-b1-v1` | `a8f928a173a1` | `a403639abde9` | `48ba0c6029bfd276b28e3af1e7ae16fda9df4ba8f9a8f6b412f0f959e35c093a` |
+
+## December 10 disposition of the first research landing set
+
+The three documents in `doc/living/id-research-triage/` preserve the producers' dated assessments. On the review branch at `839fbd8855371db33815507a8d7925ba9af22560`, the three additions applied cleanly. For each, the integration checked the complete format-patch payload against its manifest SHA-256 (in the index above), replayed it using `git apply --index` in a detached worktree on its stated base, and compared the transferred file byte for byte with the replay. No implementation claims or production behavior changed in this set.
+
+| Document | Resulting Git blob | Current disposition |
+| --- | --- | --- |
+| [Apps 01](../living/id-research-triage/apps-01-starter-library-and-productivity.md) | `f6e930f1ee10b90464e6a4581923c0184dcf310a` | IDEA-0369 now has [#21852](https://github.com/developing-today/code/issues/21852). Treat the utility list as a historical candidate list; the timers app already merged in [#21692](https://github.com/developing-today/code/pull/21692). Keep calculators and calendars on #21551 and #21552. Reconcile importer work with #5845–#5848 and #6513 before assigning it. |
+| [Apps 02](../living/id-research-triage/apps-02-games-social-and-community.md) | `6fee75b1a3121ce1ab09ea1588db6c0edd05d5bf` | The Colony/Orbit fixtures are [on the existing game matrix](https://github.com/developing-today/code/issues/21553#issuecomment-7604928197). Cross-check gatherer acceptance against #21453/#21458. Embedded presenters already have #13630/#13643. Check actual hardware evidence before treating a fixture or a historical design as verified silicon support. |
+| [Platforms 01](../living/id-research-triage/platforms-01-declarations-preflight-and-conformance.md) | `3c1e50e628e6d8b7bc205313cdd29e4814cdabb9` | IDEA-0528 now has [#21853](https://github.com/developing-today/code/issues/21853), since declaration v1 reserves the performance-class field. Route the conformance corpus to #21467. For IDEA-0652 the current `id-caps/src/specialization.rs` already implements `detect_parity_drift` and `detect_upgrade_parity_drift`. A future ticket needs a demonstrated missing caller or regression. |
