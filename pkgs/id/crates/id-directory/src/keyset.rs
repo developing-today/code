@@ -826,8 +826,10 @@ impl Fold<'_> {
     /// authorised at the shared parent could sign a sibling that sorts
     /// first and erase its own revocation. When no branch revokes another,
     /// or branches revoke each other, the smallest merge key wins.
-    /// `branches` memoises each record's continuation, so a log folds in
-    /// time proportional to its records however its forks nest.
+    /// `continuations` indexes predecessor edges once per fold and
+    /// `branches` memoises each record's continuation. Candidate lookup
+    /// visits each reachable edge once, without rescanning the full log;
+    /// state cloning and fork-choice work are separate costs.
     fn extend(
         &self,
         state: KeysetState,
