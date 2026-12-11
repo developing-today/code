@@ -430,6 +430,43 @@ describe("hosted collector (#12826)", () => {
     expect(count(sql, "SELECT COUNT(*) AS n FROM pm_items WHERE board_id = 'devtoday-main'")).toBe(2);
   });
 
+  test("oracle: cursor persistence failure after DB commit reports landed, retains retry cursor, and isolates other boards", async () => {
+    const sql = await migratedDb();
+    const h = harness(sql, new Map([["devtoday-main", MAIN_ITEMS], ["forks-main", FORKS_ITEMS]]));
+    class RejectCommitCursorStorage extends MemoryIngestStorage {
+      reject = true;
+      override async put<T>(key: string, value: T): Promise<void> {
+        if (this.reject && (value as IngestState).lastSnapshotId !== null) {
+          this.reject = false;
+          // Oracle: data commit precedes cursor publication, even when
+          // the storage layer rejects that publication.
+          expect(count(sql, "SELECT COUNT(*) AS n FROM pm_snapshots WHERE board_id = 'devtoday-main'")).toBe(1);
+          throw new Error("cursor storage unavailable");
+        }
+        return super.put(key, value);
+      }
+    }
+    const storage = new RejectCommitCursorStorage();
+    const main = new IngestDO(storage);
+    h.storages.set("devtoday-main", storage);
+    const baseFor = h.deps.ingestDoFor;
+    h.deps.ingestDoFor = (id) => id === "devtoday-main" ? main : baseFor(id);
+    const report = await runHostedCollector(h.deps);
+    expect(report.landedBoardIds).toEqual(["devtoday-main", "forks-main"]);
+    expect(report.failedBoardIds).toEqual([]);
+    expect(report.boards[0]).toMatchObject({ outcome: "landed", cursorError: "cursor storage unavailable" });
+    expect(count(sql, "SELECT COUNT(*) AS n FROM pm_snapshots")).toBe(2);
+    expect((await main.state()).etag).toBeNull();
+    expect((await main.state()).lastSnapshotId).toBeNull();
+    expect(h.notifications.map((n) => n.boardId)).toEqual(["devtoday-main", "forks-main"]);
+    h.setNow(T2);
+    h.requests.length = 0;
+    const retry = await runHostedCollector(h.deps);
+    expect(h.requests[0]?.ifNoneMatch).toBeNull();
+    expect(retry.landedBoardIds).toEqual(["devtoday-main", "forks-main"]);
+    expect((await main.state()).lastSnapshotAt).toBe(T2);
+  });
+
   test("oracle: concurrent run model never replaces newer committed rows or cursors with an older candidate", async () => {
     const sql = await migratedDb();
     const h = harness(sql, new Map([["devtoday-main", MAIN_ITEMS], ["forks-main", FORKS_ITEMS]]));
