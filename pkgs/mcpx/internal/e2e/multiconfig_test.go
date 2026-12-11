@@ -105,7 +105,7 @@ func TestAutostartConfigsDoNotCompeteForConfiguredPort(t *testing.T) {
 				if !strings.Contains(out, `"`+own+`"`) || strings.Contains(out, `"`+other+`"`) {
 					t.Fatalf("discovery crossed config identities: %s", out)
 				}
-				if out := e.run("call", own+".echo", `{"text":"isolated"}`); !strings.Contains(out, "isolated") {
+				if out := e.run("call", own+".echo", `{"message":"isolated"}`); !strings.Contains(out, "isolated") {
 					t.Fatalf("echo failed: %s", out)
 				}
 			}
