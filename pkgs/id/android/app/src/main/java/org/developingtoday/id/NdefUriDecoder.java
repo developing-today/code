@@ -1,14 +1,23 @@
 package org.developingtoday.id;
 
+import java.util.Arrays;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /** Reader-independent NDEF URI boundary for the Android shell (#21845). */
 public final class NdefUriDecoder {
     public static final short TNF_WELL_KNOWN = 1;
-    public static final byte[] RTD_URI = new byte[] {0x55};
+    private static final byte[] RTD_URI = new byte[] {0x55};
     public static final int MAX_ID_URI_BYTES = 8 * 1024;
 
     private NdefUriDecoder() {}
+
+    public static byte[] uriRecordType() {
+        return RTD_URI.clone();
+    }
 
     public enum Rejection {
         NO_RECORD,
@@ -30,9 +39,88 @@ public final class NdefUriDecoder {
     public record Rejected(Rejection reason) implements Result {}
 
     /** Only the NDEF fields relevant to URI decoding cross this boundary. */
-    public record Record(short tnf, byte[] type, byte[] payload) {}
+    public record Record(short tnf, byte[] type, byte[] payload) {
+        public Record {
+            type = type == null ? null : type.clone();
+            payload = payload == null ? null : payload.clone();
+        }
+
+        @Override
+        public byte[] type() {
+            return type == null ? null : type.clone();
+        }
+
+        @Override
+        public byte[] payload() {
+            return payload == null ? null : payload.clone();
+        }
+    }
 
     public static Result decode(List<Record> records) {
-        return new Rejected(Rejection.UNSUPPORTED_RECORD);
+        if (records == null || records.isEmpty()) {
+            return new Rejected(Rejection.NO_RECORD);
+        }
+        if (records.size() != 1) {
+            return new Rejected(Rejection.MULTIPLE_RECORDS);
+        }
+        Record record = records.get(0);
+        if (record == null || record.tnf() != TNF_WELL_KNOWN
+                || !Arrays.equals(record.type(), RTD_URI)) {
+            return new Rejected(Rejection.UNSUPPORTED_RECORD);
+        }
+        byte[] payload = record.payload();
+        if (payload == null || payload.length < 2) {
+            return new Rejected(Rejection.EMPTY_PAYLOAD);
+        }
+        int uriLength = payload.length - 1;
+        if (uriLength > MAX_ID_URI_BYTES) {
+            return new Rejected(Rejection.TOO_LARGE);
+        }
+        // The URI RTD's 0x00 identifier means the payload contains the
+        // complete URI. Other identifiers abbreviate schemes such as http
+        // and https; none represents id://, so accepting one would be
+        // ambiguous and risks handing another scheme to a viewer.
+        if ((payload[0] & 0xff) != 0) {
+            return new Rejected(Rejection.UNSUPPORTED_URI_PREFIX);
+        }
+        final String uriText;
+        try {
+            uriText = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(payload, 1, uriLength))
+                    .toString();
+        } catch (CharacterCodingException invalidUtf8) {
+            return new Rejected(Rejection.INVALID_UTF8);
+        }
+        if (!hasIdUriShape(uriText)) {
+            return new Rejected(Rejection.NOT_ID_URI);
+        }
+        // Keep the spelling intact. The existing ID URI parser owns
+        // canonicalization and full syntax validation; this value is not
+        // itself permission to preview or navigate anywhere.
+        return new Candidate(uriText);
+    }
+
+    private static boolean hasIdUriShape(String uriText) {
+        if (!uriText.regionMatches(true, 0, "id://", 0, 5)) {
+            return false;
+        }
+        for (int i = 0; i < uriText.length(); i++) {
+            char ch = uriText.charAt(i);
+            if (Character.isISOControl(ch) || Character.isWhitespace(ch)) {
+                return false;
+            }
+        }
+        String rest = uriText.substring(5);
+        int slash = rest.indexOf('/');
+        if (slash <= 0 || slash == rest.length() - 1) {
+            return false;
+        }
+        int namespaceEnd = rest.indexOf('/', slash + 1);
+        String namespace = namespaceEnd < 0
+                ? rest.substring(slash + 1)
+                : rest.substring(slash + 1, namespaceEnd);
+        return !namespace.isEmpty();
     }
 }
