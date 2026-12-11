@@ -51,7 +51,7 @@ blake3 = "1"
 clap = { version = "4", features = ["derive", "env"] }
 # Newest release compatible with iroh-gossip 0.101; see the evidence and
 # constraint note in the workspace Cargo.toml (#21640).
-distributed-topic-tracker = ">=0.3.6, <0.3.7"
+distributed-topic-tracker = ">=0.3.6, <0.3.9"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 futures-lite = "2"
 iroh = "1"

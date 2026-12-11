@@ -176,7 +176,7 @@ libc = "0.2"
 # Docs::spawn takes that Gossip type. Mixing the versions breaks the
 # AutoDiscoveryGossip call sites (#21435), so keep the resolver below 0.3.7
 # until iroh-docs moves to the newer gossip line.
-distributed-topic-tracker = ">=0.3.6, <0.3.7"
+distributed-topic-tracker = ">=0.3.6, <0.3.9"
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 futures-lite = "2"
 futures-util = { version = "0.3", features = ["sink"] }
