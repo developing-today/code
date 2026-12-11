@@ -17,7 +17,7 @@ use serde_json::json;
 fn main() -> anyhow::Result<()> {
     let (profile, sample_count, window_ms, entity_count, updates_per_batch, required_rate) =
         parse_args()?;
-    let host = observed_host(profile)?;
+    let (host, memory_source) = observed_host(profile)?;
 
     // Demonstration key intentionally public in source, only for reproducible examples.
     let key = SigningKey::from_bytes(&[0x52; 32]);
@@ -29,7 +29,8 @@ fn main() -> anyhow::Result<()> {
         ),
         &key,
     );
-    let fixture = EcsWorkloadFixture::new(entity_count, updates_per_batch)?;
+    let fixture = EcsWorkloadFixture::new(entity_count, updates_per_batch)
+        .map_err(|error| anyhow::anyhow!("fixture setup failed: {error:?}"))?;
     let rustc_version = std::process::Command::new("rustc")
         .arg("--version")
         .output()
@@ -44,17 +45,19 @@ fn main() -> anyhow::Result<()> {
         runtime: "rust-native".to_owned(),
         runtime_version: rustc_version,
     };
-    let evidence = fixture.measure_signed_evidence(
-        &declaration,
-        &key,
-        &guest,
-        &host,
-        sample_count,
-        Duration::from_millis(window_ms),
-    )?;
+    let evidence = fixture
+        .measure_signed_evidence(
+            &declaration,
+            &key,
+            &guest,
+            &host,
+            sample_count,
+            Duration::from_millis(window_ms),
+        )
+        .map_err(|error| anyhow::anyhow!("measurement failed: {error:?}"))?;
     evidence
         .verify_for(&declaration)
-        .context("measured sidecar must verify for exact v1 declaration")?;
+        .map_err(|error| anyhow::anyhow!("measured sidecar verification failed: {error:?}"))?;
     let assessment = preflight_with_update_budget(
         &DeclaredSide::default(),
         &ScannedSide {
@@ -80,14 +83,24 @@ fn main() -> anyhow::Result<()> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
+    let declaration_signature = declaration
+        .signature
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "identity_kind": "PUBLIC_DEMO_ONLY_NOT_PRODUCTION",
             "platform": "gemini",
             "platform_declaration_v1_digest": declaration.declaration.digest(),
+            "platform_identity_public_key_hex": declaration.declaration.identity.to_hex(),
+            "platform_declaration_signature_hex": declaration_signature,
+            "evidence_format_version": evidence.evidence.format_version,
             "fixture": ECS_WORKLOAD_FIXTURE_ID,
             "fixture_digest": evidence.evidence.fixture_digest,
+            "query_profile": ["position.iter", "velocity.read"],
+            "component_access": ["position:write", "velocity:read"],
             "entity_count": evidence.evidence.entity_count,
             "updates_per_batch": updates_per_batch,
             "update_count": evidence.evidence.update_count,
@@ -102,6 +115,7 @@ fn main() -> anyhow::Result<()> {
             "cpu_model": evidence.evidence.cpu_model,
             "cpu_cores": evidence.evidence.cpu_cores,
             "memory_bytes": evidence.evidence.memory_bytes,
+            "memory_source": memory_source,
             "os_release": evidence.evidence.os_release,
             "evidence_signature_hex": signature,
             "preflight": "verified exact declaration and requested host; budget meets",
@@ -156,7 +170,7 @@ fn parse_args() -> anyhow::Result<(String, u32, u64, u64, u64, u64)> {
     Ok(values)
 }
 
-fn observed_host(name: String) -> anyhow::Result<HostProfile> {
+fn observed_host(name: String) -> anyhow::Result<(HostProfile, &'static str)> {
     let cpu_model = std::fs::read_to_string("/proc/cpuinfo")?
         .lines()
         .find_map(|line| {
@@ -173,20 +187,33 @@ fn observed_host(name: String) -> anyhow::Result<HostProfile> {
         .trim_matches('"')
         .to_owned();
     let cores = std::thread::available_parallelism()?.get();
-    let mem = std::fs::read_to_string("/proc/meminfo")?
+    let host_mem = std::fs::read_to_string("/proc/meminfo")?
         .lines()
         .find_map(|line| {
             line.strip_prefix("MemTotal:")
                 .and_then(|s| s.split_whitespace().next()?.parse::<u64>().ok())
         })
-        .context("MemTotal missing from /proc/meminfo")?;
-    Ok(HostProfile {
-        name,
-        cpu_model,
-        cpu_cores: u32::try_from(cores).context("available CPU count exceeds u32")?,
-        memory_bytes: mem
-            .checked_mul(1024)
-            .context("memory byte count overflow")?,
-        os_release,
-    })
+        .context("MemTotal missing from /proc/meminfo")?
+        .checked_mul(1024)
+        .context("memory byte count overflow")?;
+    let (memory_bytes, memory_source) = match std::fs::read_to_string("/sys/fs/cgroup/memory.max") {
+        Ok(limit) if limit.trim() != "max" => (
+            limit
+                .trim()
+                .parse::<u64>()
+                .context("invalid cgroup memory.max")?,
+            "cgroup-v2-memory.max",
+        ),
+        _ => (host_mem, "proc-meminfo-MemTotal"),
+    };
+    Ok((
+        HostProfile {
+            name,
+            cpu_model,
+            cpu_cores: u32::try_from(cores).context("available CPU count exceeds u32")?,
+            memory_bytes,
+            os_release,
+        },
+        memory_source,
+    ))
 }
