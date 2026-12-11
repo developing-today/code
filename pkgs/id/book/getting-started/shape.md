@@ -48,8 +48,9 @@ Five binaries exist in the workspace: three by Cargo's implicit
 declared by explicit `[[bin]]` sections in their `Cargo.toml`
 (`id-bevy-presenter`, `id-import-atproto`).
 
-- **The CLI** (`id`, from the root package). 44 top-level commands and
-  175 leaf commands (recounted 2026-12-10, from the clap enums in
+- **The CLI** (`id`, from the root package). 45 top-level commands and
+  185 leaf commands in the non-web profile (plus `login serve` with web
+  support; recounted from live Clap 2026-12-11, parser definitions in
   `crates/id-cli/src/cli/`). The 2026-12-03 recount found 230 distinct
   long flags by a balanced scan of every `#[arg(... long ...)]` field
   in `crates/id-cli/src/cli/*.rs`, test modules excluded: an explicit
