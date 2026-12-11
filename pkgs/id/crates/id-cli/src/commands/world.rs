@@ -2559,6 +2559,18 @@ mod tests {
             "44".repeat(32),
         )
         .unwrap();
+        // Oracle: a real canonical envelope survives top-level parsing and the
+        // exact adapter used by main, then reaches existing release checks.
+        let ticket = invitation.encode().unwrap();
+        let cli = crate::cli::try_parse_on_big_stack(["id", "join", ticket.as_str()]).unwrap();
+        let Some(crate::cli::Command::Join(args)) = cli.command else {
+            panic!("expected top-level ticket join");
+        };
+        let args = args.into_world_join();
+        let decoded =
+            super::invitation::WorldInvitation::decode(args.invitation.as_deref().unwrap())
+                .unwrap();
+        assert!(decoded == invitation);
         assert!(check_invitation_world(&invitation, Some("arena")).is_ok());
         assert!(check_invitation_world(&invitation, Some("other-world")).is_err());
         let release = super::join::JoinModule {

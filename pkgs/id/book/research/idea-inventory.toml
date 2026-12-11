@@ -5,7 +5,7 @@
 # Every upstream row (IDEA-0001..IDEA-0541) is upstream-verbatim except for additive IDEA-#### tokens in
 # depends_on/unblocks that make each edge symmetric; IDEA-0542..IDEA-0650 are the 109 Phase 1-2 ideas this branch's aggregation adds on top
 # (renumbered from the next free upstream ID; the old->new table is in doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md §8).
-# 660 entries, 531 symmetric DAG edges; 437 recorded, 183 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 4 landed.
+# 660 entries, 531 symmetric DAG edges; 436 recorded, 183 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 5 landed.
 # IDEA-#### IDs are stable: never renumber; append new entries at the end. Fields: id, title, statement,
 # area, kind, size (S/M/L/XL), tier (1 foundation, 2 programme, 3 item, 4 set-aside),
 # status (open-issue | recorded | partially-landed | landed | set-aside | inferred), sources, issues,
@@ -1998,13 +1998,14 @@ unblocks = "hosted onboarding, account recovery"
 [[idea]]
 id = "IDEA-0151"
 title = "Stale serve-lock recovery path"
-statement = "The surveys record no code path that detects or clears a `.iroh-serve.lock` left by a dead process, and no documented manual removal procedure — the gap is recorded, not prescribed."
+statement = "On Unix, a `.iroh-serve.lock` left by a dead process is detected and cleared automatically: `get_serve_info` and `publish_serve_lock_reclaiming_stale_locked` in `pkgs/id/crates/id-cli/src/commands/serve.rs` probe the recorded PID through `is_process_alive` and remove the lock only when the owner is dead, under the stable `.iroh-serve.lock.guard` sidecar lock; Linux PID-reuse detection needs both recorded and current start times. Non-Unix platforms, malformed locks and copied locks naming an unrelated live PID are not reclaimed and need the documented manual removal (#22217)."
 area = "identity"
 kind = "open-question"
 size = "S"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/operations/troubleshooting.md"]
+status = "landed"
+sources = ["pkgs/id/book/operations/troubleshooting.md", "pkgs/id/crates/id-cli/src/commands/serve.rs", "pkgs/id/crates/id-cli/src/commands/serve/process.rs"]
+issues = [22217]
 depends_on = "—"
 unblocks = "operator recovery after crashes"
 
@@ -4196,14 +4197,15 @@ unblocks = "quotation and annotation features"
 
 [[idea]]
 id = "IDEA-0318"
-title = "presence.set: a pinned tool that can never succeed"
-statement = "The v1 MCP tool list pins `presence.set`, but the bridge refuses it unconditionally with NoFrameMapping because presence is the join itself and no presence frame exists (WEB-13) — the surface needs a design decision: a presence frame or removal from the pinned set."
+title = "presence.set: removed from the pinned v1 tool surface"
+statement = "Resolved 2026-12-11 by #22376: remove unsupported `presence.set` from the pinned v1 MCP definitions and dispatch rather than adding a protocol frame. Presence remains connection-scoped through world.join/world.leave; direct calls to the removed name return UnknownTool. Original question: The v1 MCP tool list pins `presence.set`, but the bridge refuses it unconditionally with NoFrameMapping because presence is the join itself and no presence frame exists (WEB-13) — the surface needs a design decision: a presence frame or removal from the pinned set."
 area = "platform-and-language"
 kind = "open-question"
 size = "S"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/concepts/mcp-and-agents.md"]
+status = "landed"
+issues = [22376]
+sources = ["pkgs/id/book/concepts/mcp-and-agents.md", "pkgs/id/crates/id-caps/tests/mcp_bridge_surface.rs", "https://github.com/developing-today/code/pull/22454"]
 depends_on = "shell contract frame vocabulary"
 unblocks = "a coherent v1 agent surface"
 

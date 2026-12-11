@@ -1,0 +1,33 @@
+# id-journal
+
+Pure, typed linked-list journal **request descriptors**, with no platform imports
+or compiler reflection. This package does not execute requests or establish
+object identity, CBOR validity, authorization, or authenticity.
+
+Import `Journal` through `package.roc`. `Journal.open(starting_id, latest_id,
+encode_cbor)` returns `Journal.JournalHandle(entry)`; the encoder binds `entry`.
+Use `Err(Genesis)` for an empty journal and `Ok(object_id)` for an existing head.
+`Journal.append(handle, entry)` returns `Journal.AppendRequest` containing:
+
+- `starting_id`: unchanged journal identity;
+- `previous_id`: unchanged latest ID or genesis;
+- `entry_cbor`: exactly the bound encoder's output.
+
+Append does not advance the handle. Concurrent requests from the same handle
+share an expected predecessor. The host must enforce chain membership,
+authority, signatures and conflict handling, then return an authenticated head
+before callers open a new handle. IDs are opaque strings, not validated hashes.
+Nominal records are not claimed to be unforgeable or field-private.
+
+Run with the [pinned compiler](../../nix/roc-version):
+
+```sh
+roc test pkgs/id/packages/id-journal/tests/package.roc
+```
+
+The consumer oracle exhaustively checks 1,024 byte/cursor combinations plus a
+record codec and immutable cursor behavior. It is also in `scripts/roc-test.sh`.
+
+[Design and remaining scope](../../../../doc/2026-12-11T15-31-00Z_feature_journal_descriptors/2026-12-11T15-31-00Z_feature_journal_descriptors.md).
+Graph queries/deltas, schema codegen and host forgery/revocation tests remain
+outside this slice of #21986.
