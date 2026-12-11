@@ -100,6 +100,9 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             } else {
                 None
             };
+            if share {
+                invitation::validate_endpoint_hints(&addrs).map_err(anyhow::Error::msg)?;
+            }
             let (endpoint, mut client) = connect(&node, &addrs, no_relay, world.as_deref()).await?;
             let invite_uses = if share { Some(uses.unwrap_or(1)) } else { uses };
             let capability = client

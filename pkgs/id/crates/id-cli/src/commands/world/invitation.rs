@@ -18,6 +18,7 @@ const PREFIX: &str = "id://ticket/";
 const LEGACY_PREFIX: &str = "idworld:invite:v1:";
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 const MAX_CAPABILITY_BYTES: usize = 8 * 1024;
+const MAX_ENDPOINT_HINTS: usize = 16;
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +108,7 @@ impl WorldInvitation {
     }
 
     fn validate(&self) -> Result<(), &'static str> {
+        validate_endpoint_hints(&self.endpoint_hints)?;
         if self.version != 1 {
             return Err("unsupported invitation version");
         }
@@ -127,6 +129,13 @@ impl WorldInvitation {
         }
         Ok(())
     }
+}
+
+pub(super) fn validate_endpoint_hints(endpoint_hints: &[SocketAddr]) -> Result<(), &'static str> {
+    if endpoint_hints.len() > MAX_ENDPOINT_HINTS {
+        return Err("an invitation can contain at most 16 endpoint address hints");
+    }
+    Ok(())
 }
 
 fn is_hex_id(value: &str) -> bool {
@@ -230,6 +239,18 @@ mod tests {
 
         let explicit = vec!["127.0.0.1:17002".parse().unwrap()];
         assert_eq!(invitation.connection_hints(&explicit), explicit);
+    }
+
+    #[test]
+    fn invitation_refuses_more_than_sixteen_endpoint_hints() {
+        // Oracle: the ticket's serialized address set is bounded before use.
+        let address: SocketAddr = "127.0.0.1:17001".parse().unwrap();
+        let too_many = vec![address; super::MAX_ENDPOINT_HINTS + 1];
+        assert_eq!(
+            super::validate_endpoint_hints(&too_many),
+            Err("an invitation can contain at most 16 endpoint address hints")
+        );
+        assert!(invitation().with_endpoint_hints(too_many).encode().is_err());
     }
 
     proptest::proptest! {
