@@ -184,15 +184,64 @@ pub enum OpenError {
 /// Atlas hybrid ranking. Filtering happens before scoring, so inaccessible
 /// rows cannot crowd out readable matches or affect visible ordering.
 #[must_use]
-pub fn search_local_exact(_corpus: &[SearchDocument], request: &SearchRequest) -> SearchResponse {
-    // The contract tests are committed before the implementation. The empty
-    // result is the deliberate failing baseline for the first slice.
+pub fn search_local_exact(corpus: &[SearchDocument], request: &SearchRequest) -> SearchResponse {
+    let terms = query_terms(&request.query);
+    let mut hits = corpus
+        .iter()
+        // Apply source and revision authorization before scoring or limiting.
+        .filter(|document| {
+            document.current && request.reader.allowed_revisions.contains(&document.source)
+        })
+        .filter_map(|document| {
+            let text = document.text.to_lowercase();
+            let matched_terms: Vec<String> = terms
+                .iter()
+                .filter(|term| text.contains(term.as_str()))
+                .cloned()
+                .collect();
+            if matched_terms.is_empty() {
+                return None;
+            }
+            let mut permitted_links: Vec<SourceLink> = document
+                .links
+                .iter()
+                .filter(|link| {
+                    request.reader.allowed_edges.contains(&link.edge_id)
+                        && request.reader.allowed_revisions.contains(&link.target)
+                })
+                .cloned()
+                .collect();
+            permitted_links.sort();
+            Some(SearchHit {
+                source: document.source.clone(),
+                score: u32::try_from(matched_terms.len()).unwrap_or(u32::MAX),
+                matched_terms,
+                provenance_id: document.provenance_id.clone(),
+                permitted_links,
+                reader_id: request.reader.reader_id.clone(),
+                policy_epoch: request.reader.policy_epoch,
+                generation: request.generation.clone(),
+            })
+        })
+        .collect();
+    hits.sort_by(|left: &SearchHit, right: &SearchHit| {
+        right
+            .score
+            .cmp(&left.score)
+            .then_with(|| left.source.cmp(&right.source))
+            .then_with(|| left.provenance_id.cmp(&right.provenance_id))
+    });
+    // A source can be present in more than one adapter view. Keep its best
+    // stable candidate, never a backend-local row identity.
+    let mut seen_sources = BTreeSet::new();
+    hits.retain(|hit| seen_sources.insert(hit.source.source_id.clone()));
+    hits.truncate(request.limit);
     SearchResponse {
         status: SearchStatus::Ready,
         reader_id: request.reader.reader_id.clone(),
         policy_epoch: request.reader.policy_epoch,
         generation: request.generation.clone(),
-        hits: Vec::new(),
+        hits,
     }
 }
 
@@ -221,13 +270,61 @@ pub fn unavailable_response(
 /// The policy and generation checks precede the corpus lookup. A result from an
 /// older policy therefore cannot fetch content after a revocation.
 pub fn open_exact_revision(
-    _response: &SearchResponse,
-    _hit: &SearchHit,
-    _current_reader: &ReaderScope,
-    _current_generation: &str,
-    _corpus: &[SearchDocument],
+    response: &SearchResponse,
+    hit: &SearchHit,
+    current_reader: &ReaderScope,
+    current_generation: &str,
+    corpus: &[SearchDocument],
 ) -> Result<OpenedRevision, OpenError> {
-    Err(OpenError::NotFound)
+    if let SearchStatus::Unavailable { provider, reason } = &response.status {
+        return Err(OpenError::ProviderUnavailable {
+            provider: provider.clone(),
+            reason: reason.clone(),
+        });
+    }
+    if response.reader_id != current_reader.reader_id
+        || hit.reader_id != current_reader.reader_id
+        || response.reader_id != hit.reader_id
+    {
+        return Err(OpenError::NotPermitted);
+    }
+    if !response.hits.contains(hit) {
+        return Err(OpenError::InvalidResult);
+    }
+    if response.policy_epoch != current_reader.policy_epoch
+        || hit.policy_epoch != current_reader.policy_epoch
+    {
+        return Err(OpenError::PolicyChanged);
+    }
+    if response.generation != current_generation || hit.generation != current_generation {
+        return Err(OpenError::GenerationChanged);
+    }
+    if !current_reader.allowed_revisions.contains(&hit.source) {
+        return Err(OpenError::NotPermitted);
+    }
+    let Some(document) = corpus.iter().find(|document| document.source == hit.source) else {
+        return Err(OpenError::NotFound);
+    };
+    if !document.current {
+        return Err(OpenError::Retired);
+    }
+    if document.provenance_id != hit.provenance_id {
+        return Err(OpenError::InvalidResult);
+    }
+    Ok(OpenedRevision {
+        source: document.source.clone(),
+        text: document.text.clone(),
+        provenance_id: document.provenance_id.clone(),
+    })
+}
+
+fn query_terms(query: &str) -> Vec<String> {
+    query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 #[cfg(test)]
@@ -290,7 +387,7 @@ mod tests {
         let b = source("note-b", "rev-1");
         let hidden = source("note-secret", "rev-1");
         let retired = source("note-a", "rev-1");
-        let scope = scope(&[a.clone(), b.clone()], &[], 7);
+        let scope = scope(&[a.clone(), b.clone(), retired.clone()], &[], 7);
         let corpus = vec![
             document(a.clone(), "orchard orchard", true, "pub-a-2", vec![]),
             document(b, "orchard", true, "pub-b-1", vec![]),
