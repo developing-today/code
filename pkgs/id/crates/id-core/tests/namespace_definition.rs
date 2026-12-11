@@ -119,12 +119,7 @@ proptest! {
             prop_assert!(false, "an unavailable handler must remain unresolved");
             return Ok(());
         };
-        prop_assert_eq!(
-            record.reason(),
-            UnresolvedReason::UnknownHandler {
-                handler: Token::new("handler", handler.clone()).unwrap()
-            }
-        );
+        prop_assert_eq!(record.reason(), UnresolvedReason::UnknownHandler);
         prop_assert_eq!(record.raw_bytes(), bytes.as_slice());
         prop_assert_eq!(registry.unresolved_records()[0].raw_bytes(), bytes.as_slice());
         prop_assert!(registry.retry_unresolved_with_handler_support(1, |_, _| false).is_empty());

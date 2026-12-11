@@ -751,9 +751,7 @@ impl NamespaceDefinition {
         if !handler_supported(&definition.handler, definition.schema_version) {
             return Ok(RecordRead::Unresolved(UnresolvedRecord {
                 namespace: Some(definition.namespace.clone()),
-                reason: UnresolvedReason::UnknownHandler {
-                    handler: definition.handler,
-                },
+                reason: UnresolvedReason::UnknownHandler,
                 raw: bytes.to_vec(),
             }));
         }
@@ -779,7 +777,7 @@ fn extract_namespace(value: &Value) -> Option<NamespaceId> {
 
 /// Why a record is unresolved: a record version, handler schema or
 /// handler that this reader does not support.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnresolvedReason {
     /// The record's own version (`v`) is not this reader's
     /// [`RECORD_VERSION`]. Only a reader built for that record
@@ -796,10 +794,7 @@ pub enum UnresolvedReason {
     },
     /// The handler is not installed in this reader. Installing a
     /// handler with support for the record's schema allows retry.
-    UnknownHandler {
-        /// The unavailable handler named by the record.
-        handler: Token,
-    },
+    UnknownHandler,
 }
 
 /// A record a reader met but cannot resolve yet, with its bytes
@@ -822,8 +817,8 @@ impl UnresolvedRecord {
 
     /// Why this record is unresolved.
     #[must_use]
-    pub fn reason(&self) -> UnresolvedReason {
-        self.reason.clone()
+    pub const fn reason(&self) -> UnresolvedReason {
+        self.reason
     }
 
     /// The record's bytes, exactly as read: an unresolved record
