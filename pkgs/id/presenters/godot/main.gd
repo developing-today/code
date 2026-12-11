@@ -8,9 +8,17 @@ const POLL_PACKET_LIMIT := 32
 
 var peer: WebSocketPeer
 var join_sent := false
+var release_request: HTTPRequest
+var pending_grant := ""
+var selected_world := "lobby"
+var active_module_hash := ""
+var snapshot_id: Dictionary = {}
+var smoke_mode := false
+var smoke_finished := false
 
 var endpoint: LineEdit
 var capability: LineEdit
+var world_name: LineEdit
 var connect_button: Button
 var status_label: Label
 var view_text: RichTextLabel
@@ -19,6 +27,26 @@ var view_text: RichTextLabel
 func _ready() -> void:
 	_build_ui()
 	set_process(false)
+	# Smoke configuration is process/browser memory only, never project settings.
+	var config: Dictionary = {}
+	if OS.has_feature("web"):
+		var raw: Variant = JavaScriptBridge.eval("JSON.stringify(window.__ID_GODOT_SMOKE || null)")
+		if raw is String:
+			var parsed: Variant = JSON.parse_string(raw)
+			if parsed is Dictionary:
+				config = parsed
+	elif OS.get_environment("ID_GODOT_SMOKE") == "1":
+		config = {"url": OS.get_environment("ID_WORLD_WS_URL"),
+			"capability": OS.get_environment("ID_WORLD_CAPABILITY"),
+			"world": OS.get_environment("ID_WORLD_NAME")}
+	if not config.is_empty():
+		smoke_mode = true
+		endpoint.text = str(config.get("url", ""))
+		capability.text = str(config.get("capability", ""))
+		world_name.text = str(config.get("world", "lobby"))
+		if OS.has_feature("web"):
+			JavaScriptBridge.eval("delete window.__ID_GODOT_SMOKE")
+		_on_connect_pressed()
 
 
 func _build_ui() -> void:
@@ -48,6 +76,11 @@ func _build_ui() -> void:
 	endpoint.placeholder_text = "wss://host.example/ws/world"
 	endpoint.clear_button_enabled = true
 	column.add_child(endpoint)
+
+	world_name = LineEdit.new()
+	world_name.text = "lobby"
+	world_name.placeholder_text = "World name"
+	column.add_child(world_name)
 
 	capability = LineEdit.new()
 	capability.placeholder_text = "World join capability"
@@ -87,13 +120,53 @@ func _on_connect_pressed() -> void:
 		_set_status("Enter a world join capability", true)
 		return
 
-	peer = WebSocketPeer.new()
-	var error := peer.connect_to_url(url)
-	if error != OK:
-		peer = null
-		_set_status("WebSocket connection could not start (%s)" % error, true)
+	selected_world = world_name.text.strip_edges()
+	if selected_world.is_empty():
+		_set_status("Enter a world name", true)
 		return
-	join_sent = false
+	# Clear the password control immediately; hold the grant only until join.
+	pending_grant = grant
+	capability.clear()
+	connect_button.disabled = true
+	endpoint.editable = false
+	world_name.editable = false
+	release_request = HTTPRequest.new()
+	release_request.timeout = 15.0
+	add_child(release_request)
+	release_request.request_completed.connect(_on_release_completed)
+	var scheme := "https://" if url.begins_with("wss://") else "http://"
+	var authority := url.substr(url.find("://") + 3).get_slice("/", 0)
+	var release_url := scheme + authority + "/api/world/current-release?world=" + selected_world.uri_encode()
+	var error := release_request.request(release_url, PackedStringArray(["Authorization: Bearer " + grant]))
+	if error != OK:
+		_close_peer()
+		_set_status("Module preflight could not start", true)
+		return
+	_set_status("Checking active world module…")
+
+
+func _on_release_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	release_request.queue_free()
+	release_request = null
+	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		_close_peer()
+		_set_status("Active module preflight was refused", true)
+		return
+	var proof: Variant = JSON.parse_string(body.get_string_from_utf8())
+	var hash_value: Variant = proof.get("active_module_hash") if proof is Dictionary else null
+	var hash_pattern := RegEx.new()
+	hash_pattern.compile("^[0-9a-f]{64}$")
+	if not hash_value is String or hash_pattern.search(str(hash_value)) == null:
+		_close_peer()
+		_set_status("Active module preflight omitted a valid module hash", true)
+		return
+	active_module_hash = hash_value
+	peer = WebSocketPeer.new()
+	var error := peer.connect_to_url(endpoint.text.strip_edges())
+	if error != OK:
+		_close_peer()
+		_set_status("WebSocket connection could not start", true)
+		return
 	_set_status("Connecting…")
 	set_process(true)
 
@@ -122,13 +195,16 @@ func _process(_delta: float) -> void:
 func _send_join() -> void:
 	var frame := {
 		"type": "join",
-		"capability": capability.text.strip_edges(),
+		"capability": pending_grant,
+		"world": selected_world,
+		"expected_module_hash": active_module_hash,
 		"after": null,
 		"screen_patches": false,
 		"screen_msgpack": false,
 		"screen_compress": false,
 	}
 	var error := peer.send_text(JSON.stringify(frame))
+	pending_grant = ""
 	if error != OK:
 		_set_status("Could not send join frame (%s)" % error, true)
 		return
@@ -166,6 +242,7 @@ func _handle_frame(frame: Dictionary) -> void:
 		"snapshot":
 			var snapshot: Variant = frame.get("snapshot")
 			if snapshot is Dictionary:
+				snapshot_id = {"world_id": snapshot.get("world_id"), "current_sequence": snapshot.get("current_sequence")}
 				_set_status("Connected to %s" % snapshot.get("world_id", "world"))
 			else:
 				_set_status("Received an invalid snapshot frame", true)
@@ -173,6 +250,8 @@ func _handle_frame(frame: Dictionary) -> void:
 			var data: Variant = frame.get("data")
 			if data is String:
 				view_text.text = data
+				if smoke_mode:
+					_report_smoke.call_deferred()
 				_set_status("Connected; view revision %s" % frame.get("view_revision", "unknown"))
 			else:
 				_set_status("Received a view without text data", true)
@@ -184,7 +263,39 @@ func _handle_frame(frame: Dictionary) -> void:
 			pass
 
 
+func _report_smoke() -> void:
+	if smoke_finished or snapshot_id.is_empty():
+		return
+	# Oracle: the actual visible RichTextLabel holds the unchanged app's markers
+	# after a rendered frame, not a second implementation of the protocol.
+	for marker in ["Sketch Canvas", "visible=0", "tombstones=0", "outcome=init"]:
+		if not view_text.get_parsed_text().contains(marker):
+			return
+	await RenderingServer.frame_post_draw
+	if smoke_finished:
+		return
+	smoke_finished = true
+	var report := {"active_module_hash": active_module_hash, "snapshot": snapshot_id,
+		"view_text": view_text.get_parsed_text(), "drawn": view_text.is_visible_in_tree()}
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.__ID_GODOT_RESULT = " + JSON.stringify(report))
+	else:
+		print("ID_GODOT_RESULT " + JSON.stringify(report))
+		get_tree().quit()
+
+
 func _close_peer() -> void:
+	if release_request != null:
+		release_request.cancel_request()
+		release_request.queue_free()
+		release_request = null
+	pending_grant = ""
+	active_module_hash = ""
+	snapshot_id = {}
+	if connect_button != null:
+		connect_button.disabled = false
+		endpoint.editable = true
+		world_name.editable = true
 	if peer != null:
 		peer.close(1000, "presenter closed")
 		peer = null
