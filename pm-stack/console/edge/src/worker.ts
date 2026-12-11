@@ -32,6 +32,9 @@ interface Env {
    * secrets, put there by scripts/expose.py on a machine that holds the
    * secret store; the flag is the switch, off unless it reads `on`. */
   GITHUB_TOKEN?: string;
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
+  GITHUB_APP_INSTALLATION_ID?: string;
   QUEUE_TOKEN?: string;
   EDGE_DIRECT?: string;
   /** The message bridge, by service binding (#14373), and the PM
@@ -178,6 +181,9 @@ export class PmEdge extends DurableObject<Env> {
       direct: {
         enabled: env.EDGE_DIRECT === "on",
         githubToken: env.GITHUB_TOKEN,
+        githubAppId: env.GITHUB_APP_ID,
+        githubAppPrivateKey: env.GITHUB_APP_PRIVATE_KEY,
+        githubAppInstallationId: env.GITHUB_APP_INSTALLATION_ID,
         queueToken: env.QUEUE_TOKEN,
         bridgeToken: env.BRIDGE_TOKEN,
         // Questions (#13491) are read from decision-events: over the

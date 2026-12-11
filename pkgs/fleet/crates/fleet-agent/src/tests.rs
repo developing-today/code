@@ -3673,6 +3673,57 @@ fn follow_up_commands_carry_the_list_repo_and_profile_the_caller_chose() {
 }
 
 #[test]
+fn follow_up_commands_carry_the_callers_restrictions_and_disabled_rungs() {
+    // Oracle (#22065): a continuation command must preserve the
+    // caller's persistent selection restrictions and disabled rungs,
+    // with the existing shell quoting, so following `then` behaves
+    // like the pickup that produced it. The time-varying
+    // --remaining-budget-minutes snapshot is NOT carried.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on("gh api", vec![ok(json!([]))]);
+    let (out, _) = run(
+        &fake,
+        &[
+            "next",
+            "--agent",
+            "muse-3",
+            "--filter",
+            "repo = code",
+            "--queue",
+            "fleet",
+            "--pool",
+            "high",
+            "--platform",
+            "linux",
+            "--model-provider",
+            "meta",
+            "--model-id",
+            "muse",
+            "--no-priority",
+            "--remaining-budget-minutes",
+            "30",
+        ],
+    );
+    assert_eq!(out["rung"], "refill");
+    let lane = crate::next::default_lane("muse-3");
+    let again = out["then"][2].as_str().unwrap().to_string();
+    assert_eq!(
+        again,
+        format!(
+            "fleet agent next --agent muse-3 --lane {lane} --filter 'repo = code' \
+             --queue fleet --pool high --platform linux --model-provider meta \
+             --model-id muse --no-priority"
+        )
+    );
+    assert!(
+        !again.contains("--remaining-budget-minutes"),
+        "a stale budget snapshot must not ride into the continuation: {again}"
+    );
+}
+
+#[test]
 fn runs_at_the_same_moment_never_reserve_the_same_issue() {
     // Oracle: eight candidates, twelve concurrent reservations on one
     // file. Each issue is handed to at most one run, all eight are

@@ -103,6 +103,99 @@ fn ts_signed_events_decode_and_ingest_natively() {
     );
 }
 
+#[test]
+fn shared_bridge_ingest_cut_matches_native_decisions_and_projection() {
+    // Oracle: the shared equivalence fixture pins the outcomes and canonical
+    // prefix for the same verified byte-exact inputs used by BridgeStore.
+    let fixture = shared_vectors();
+    let cut = &fixture["bridge_equivalence"];
+    let events = fixture["bridge_events"]["typescript_signed"]
+        .as_array()
+        .expect("shared signed events");
+    let a = unhex(events[0]["bytes_hex"].as_str().expect("event A bytes"));
+    let b = unhex(events[1]["bytes_hex"].as_str().expect("event B bytes"));
+    let invalid = unhex(
+        cut["invalid_signature_A_hex"]
+            .as_str()
+            .expect("invalid signed bytes"),
+    );
+    let mut expected_invalid = a.clone();
+    expected_invalid[40] ^= 0xff;
+    assert_eq!(
+        invalid, expected_invalid,
+        "fixture changes only a signature byte"
+    );
+    assert!(
+        id::chain::decode(&invalid).is_err(),
+        "bad signature is not a verified event"
+    );
+
+    let limits = &cut["waiting_limits"];
+    let per_author = limits["per_author"].as_u64().expect("per-author cap") as usize;
+    let total = limits["total"].as_u64().expect("total cap") as usize;
+    let max_age = limits["max_age_ms"].as_u64().expect("waiting age cap");
+    let now = cut["now_ms"].as_u64().expect("fixed clock");
+    let limits = WaitingLimits::new(per_author, max_age).with_total(total);
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, limits, now).expect("open store");
+    let outcomes = store
+        .ingest_batch(&[b.clone(), a.clone(), b.clone(), invalid], now)
+        .expect("native ingest batch");
+    assert_eq!(outcomes.len(), 4);
+    let labels: Vec<String> = outcomes
+        .iter()
+        .map(|outcome| match outcome {
+            Ingest::Waiting { .. } => "waiting".to_owned(),
+            Ingest::Accepted { released, .. } => format!(
+                "accepted+released:{}",
+                released
+                    .iter()
+                    .map(|id| hex(id.as_bytes()))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            Ingest::Duplicate { .. } => "duplicate".to_owned(),
+            Ingest::Refused(id::event_store::Refusal::Malformed(_)) => {
+                "refused:malformed".to_owned()
+            }
+            other => format!("unexpected:{other:?}"),
+        })
+        .collect();
+    let expected_outcomes: Vec<&str> = cut["expected_outcomes"]
+        .as_array()
+        .expect("pinned outcomes")
+        .iter()
+        .map(|outcome| outcome.as_str().expect("outcome label"))
+        .collect();
+    assert_eq!(labels, expected_outcomes);
+    assert_eq!(store.waiting_ids().expect("read waiting IDs"), [] as [Hash; 0]);
+
+    let authors = common::ingest::authors_of(&[a.clone(), b.clone()]);
+    let canonical =
+        common::ingest::canonical(&store, &authors).expect("native canonical projection");
+    let expected: Vec<&str> = cut["expected_applied"]
+        .as_array()
+        .expect("pinned applied IDs")
+        .iter()
+        .map(|id| id.as_str().expect("hex ID"))
+        .collect();
+    let actual: std::collections::BTreeSet<String> = canonical
+        .applied
+        .iter()
+        .map(|id| hex(id.as_bytes()))
+        .collect();
+    assert_eq!(actual, expected.iter().map(|id| (*id).to_owned()).collect());
+    assert_eq!(canonical.chains.len(), 1);
+    let chain = canonical.chains.get(&authors[0]).expect("author chain");
+    assert_eq!(chain.next_seq, 2);
+    assert_eq!(
+        chain.head.map(|id| hex(id.as_bytes())),
+        expected.last().map(|id| (*id).to_owned())
+    );
+    assert!(!chain.frozen);
+    assert!(canonical.proofs.is_empty());
+}
+
 fn ext(kind: &str) -> ChainExt {
     ChainExt {
         kind: kind.to_owned(),

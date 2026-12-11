@@ -45,6 +45,7 @@
 - [Worlds and capabilities as a library](library/worlds-and-caps.md)
 - [The data crates](library/data-crates.md)
 - [Current packaged app roster](reference/app-roster.md)
+- [Packaged app execution witnesses](reference/app-witnesses.md)
 - [Guest apps and shells as consumers](library/guests-and-shells.md)
 
 - [Tutorial: store, share and fetch a file between two nodes](tutorials/share-a-file.md)
@@ -93,6 +94,8 @@
 
 - [ID research and platform design](research/charter.md)
   - [Current ID issue map](research/current-issue-map.md)
+  - [ID through 2031](research/five-year-roadmap.md)
+  - [Ordered ID pickup list](research/ordered-pickup.md)
   - [Integrated implementation plan](research/implementation-plan.md)
   - [Crate boundaries and library clients](research/crates.md)
   - [Finding commands, frames, capability providers and hosted routes](research/surface-coverage.md)

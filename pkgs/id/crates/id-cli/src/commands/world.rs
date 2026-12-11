@@ -17,7 +17,6 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use id_core::frames::{read_frame_from, write_frame_to};
 use id_worlds::world_net::WorldClient;
-use id_worlds::world_store::ReplicaStatus;
 
 use crate::{
     CLIENT_KEY_FILE,
@@ -26,7 +25,11 @@ use crate::{
 };
 
 mod announce;
+mod connection;
+use connection::{client_endpoint, connect};
 mod invitation;
+#[cfg(all(test, feature = "sandbox-exec"))]
+mod invitation_refusal_tests;
 mod join;
 mod journal;
 mod locks;
@@ -34,6 +37,7 @@ mod manifest_apply;
 mod owner;
 #[cfg(feature = "sandbox-exec")]
 mod program;
+mod replica;
 mod scaffold;
 mod template;
 #[cfg(test)]
@@ -41,46 +45,6 @@ use journal::check_journal_bytes;
 use journal::{journal_backup, print_journal_check, print_world_provenance, world_provenance};
 use manifest_apply::{apply_steps, current_world_state, parse_manifest_file};
 use scaffold::scaffold_world;
-
-/// Dial a world host and open one session.
-async fn connect(
-    node: &str,
-    addrs: &[SocketAddr],
-    no_relay: bool,
-    world: Option<&str>,
-) -> Result<(Endpoint, WorldClient)> {
-    if !is_node_id(node) {
-        bail!("`{node}` is not a node ID (expected 64 hex characters)");
-    }
-    let id: EndpointId = node.parse().context("parse node ID")?;
-    let endpoint = client_endpoint(addrs, no_relay).await?;
-    let addr = EndpointAddr::from_parts(id, addrs.iter().copied().map(TransportAddr::Ip));
-    let client = WorldClient::connect(&endpoint, addr)
-        .await?
-        .with_world(world);
-    Ok((endpoint, client))
-}
-
-/// A client endpoint for reaching a host: direct addresses need neither
-/// relay nor discovery, so keep it off the public network in that case.
-async fn client_endpoint(addrs: &[SocketAddr], no_relay: bool) -> Result<Endpoint> {
-    let key = load_or_create_keypair(CLIENT_KEY_FILE).await?;
-    let endpoint = if addrs.is_empty() {
-        id_core::connectivity::public_builder(id_core::connectivity::RelayPolicy::from_no_relay(
-            no_relay,
-        ))
-        .secret_key(key)
-        .bind()
-        .await?
-    } else {
-        Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
-            .secret_key(key)
-            .bind()
-            .await?
-    };
-    Ok(endpoint)
-}
 
 /// Renders one row of the plain (non-JSON) `id world list` output.
 ///
@@ -136,6 +100,9 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             } else {
                 None
             };
+            if share {
+                invitation::validate_endpoint_hints(&addrs).map_err(anyhow::Error::msg)?;
+            }
             let (endpoint, mut client) = connect(&node, &addrs, no_relay, world.as_deref()).await?;
             let invite_uses = if share { Some(uses.unwrap_or(1)) } else { uses };
             let capability = client
@@ -147,10 +114,19 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     role.as_deref(),
                 )
                 .await?;
+            // Admin invite issuance may end its stream. Verify the newly minted
+            // guest capability on a fresh session; do not change its one-use
+            // default just to perform the issuer's signed-release check.
+            client.close();
+            endpoint.close().await;
             let (output, qr_invitation) = if share {
-                let verified = join::verified_module(&mut client, &capability)
+                let (verify_endpoint, mut verify_client) =
+                    connect(&node, &addrs, no_relay, world.as_deref()).await?;
+                let verified = join::verified_module(&mut verify_client, &capability)
                     .await?
                     .context("--share requires an active signed release the host can verify")?;
+                verify_client.close();
+                verify_endpoint.close().await;
                 let invitation = invitation::WorldInvitation::new(
                     node,
                     share_world.context("missing named invitation world")?,
@@ -164,6 +140,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                         .context("verified release did not include a publisher")?,
                 )
                 .map_err(anyhow::Error::msg)?
+                .with_endpoint_hints(addrs.clone())
                 .encode()
                 .map_err(anyhow::Error::msg)?;
                 let output = if let Some(path) = &qr_svg {
@@ -178,8 +155,6 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             } else {
                 (capability, None)
             };
-            client.close();
-            endpoint.close().await;
             if let Some((path, invitation)) = qr_invitation {
                 invitation::write_qr_svg(&path, &invitation)?;
             }
@@ -289,7 +264,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 addrs,
                 no_relay,
             } = args;
-            cmd_replica(
+            replica::cmd_replica(
                 &node,
                 &dir,
                 &admin_token,
@@ -1079,7 +1054,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 command_mode,
                 json,
                 world,
-                addrs,
+                mut addrs,
                 no_relay,
                 via,
                 ssh_host_key,
@@ -1091,6 +1066,9 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 .map(invitation::WorldInvitation::decode)
                 .transpose()
                 .map_err(anyhow::Error::msg)?;
+            if let Some(invite) = parsed_invitation.as_ref() {
+                addrs = invite.connection_hints(&addrs).to_vec();
+            }
             anyhow::ensure!(
                 parsed_invitation.is_none() || node.is_none(),
                 "use either --invitation or NODE with --capability"
@@ -1124,7 +1102,15 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     let (endpoint, mut client) =
                         connect(&node, &addrs, no_relay, world.as_deref()).await?;
                     let module_result = if parsed_invitation.is_some() {
-                        join::verified_module(&mut client, &capability).await
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(10),
+                            join::verified_module(&mut client, &capability),
+                        )
+                        .await
+                        {
+                            Ok(result) => result,
+                            Err(_) => Err(anyhow::anyhow!("join denied")),
+                        }
                     } else {
                         join::bound_module(&mut client, &capability, given).await
                     };
@@ -1133,9 +1119,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                         Err(error) => {
                             client.close();
                             endpoint.close().await;
-                            if parsed_invitation.is_some()
-                                && format!("{error:#}").contains("join denied")
-                            {
+                            if parsed_invitation.is_some() {
                                 bail!("{INVITATION_REFUSAL}");
                             }
                             return Err(error);
@@ -1145,14 +1129,12 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                         let Some(module) = module.as_ref() else {
                             client.close();
                             endpoint.close().await;
-                            bail!("invitation names a signed app release, but the world has none");
+                            bail!("{INVITATION_REFUSAL}");
                         };
                         if !invitation_matches_release(invite, module) {
                             client.close();
                             endpoint.close().await;
-                            bail!(
-                                "invitation publisher or signed release does not match this world"
-                            );
+                            bail!("{INVITATION_REFUSAL}");
                         }
                         eprintln!(
                             "Invitation verified for world {} and publisher {}",
@@ -2591,6 +2573,18 @@ mod tests {
             "44".repeat(32),
         )
         .unwrap();
+        // Oracle: a real canonical envelope survives top-level parsing and the
+        // exact adapter used by main, then reaches existing release checks.
+        let ticket = invitation.encode().unwrap();
+        let cli = crate::cli::try_parse_on_big_stack(["id", "join", ticket.as_str()]).unwrap();
+        let Some(crate::cli::Command::Join(args)) = cli.command else {
+            panic!("expected top-level ticket join");
+        };
+        let args = args.into_world_join();
+        let decoded =
+            super::invitation::WorldInvitation::decode(args.invitation.as_deref().unwrap())
+                .unwrap();
+        assert!(decoded == invitation);
         assert!(check_invitation_world(&invitation, Some("arena")).is_ok());
         assert!(check_invitation_world(&invitation, Some("other-world")).is_err());
         let release = super::join::JoinModule {
@@ -2713,7 +2707,7 @@ mod tests {
             .accept(
                 id_worlds::world_net::WORLD_ALPN,
                 id_worlds::world_net::WorldProtocol::new(
-                    id_worlds::world_hub::WorldHub::single_named("arena", service),
+                    id_worlds::world_hub::WorldHub::single_named("arena", service.clone()),
                 ),
             )
             .spawn();
@@ -2728,7 +2722,7 @@ mod tests {
             .unwrap()
             .with_world(Some("arena"));
         let capability = issuer
-            .invite_with_role("admin", "friend", Some(600), None, None)
+            .invite_with_role("admin", "friend", Some(600), Some(1), None)
             .await
             .unwrap();
         issuer.close();
@@ -2761,6 +2755,33 @@ mod tests {
         verifier.close();
         verifier_endpoint.close().await;
 
+        // Keep one independent client connected as the observer while the
+        // invitation-only client disconnects and rejoins with a fresh token.
+        let observer_issuer_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut observer_issuer = WorldClient::connect(&observer_issuer_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let observer_capability = observer_issuer
+            .invite_with_role("admin", "observer", Some(600), Some(1), None)
+            .await
+            .unwrap();
+        observer_issuer.close();
+        observer_issuer_endpoint.close().await;
+        let observer_invitation = invitation::WorldInvitation::new(
+            parsed.node.clone(),
+            parsed.world.clone(),
+            observer_capability.clone(),
+            parsed.module_hash.clone(),
+            parsed.release_identity.clone(),
+            parsed.publisher.clone(),
+        )
+        .unwrap();
+
         // This endpoint has no issuer session and receives only the pasted
         // payload. It verifies the signed publisher and joins the named world.
         let second_endpoint = Endpoint::builder(presets::Minimal)
@@ -2784,16 +2805,176 @@ mod tests {
         let snapshot = second.recv_json().await.unwrap().unwrap();
         assert_eq!(snapshot["type"], "snapshot");
         assert_eq!(snapshot["snapshot"]["world_id"], "arena");
-        let receipt_dir = tempfile::tempdir().unwrap();
-        let receipt_path = receipt_dir.path().join("remote-receipt.json");
-        super::write_join_receipt(&receipt_path, &super::receipt_for_invitation(&parsed)).unwrap();
-        let receipt = std::fs::read_to_string(&receipt_path).unwrap();
-        assert!(receipt.contains("\"world\": \"arena\""));
-        assert!(receipt.contains(&parsed.publisher));
-        assert!(receipt.contains(&parsed.release_identity));
-        assert!(!receipt.contains(&parsed.capability));
+
+        let observer_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut observer = WorldClient::connect(&observer_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let observer_release = join::verified_module(&mut observer, &observer_capability)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(invitation_matches_release(
+            &observer_invitation,
+            &observer_release
+        ));
+        observer
+            .send_json(&join::join_frame(
+                &observer_capability,
+                None,
+                Some(&observer_release),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            observer.recv_json().await.unwrap().unwrap()["type"],
+            "snapshot"
+        );
+        let initial_second_view = second.recv_json().await.unwrap().unwrap();
+        let initial_observer_view = observer.recv_json().await.unwrap().unwrap();
+        assert!(
+            initial_second_view["data"]
+                .as_str()
+                .unwrap()
+                .contains("count=0")
+        );
+        assert!(
+            initial_observer_view["data"]
+                .as_str()
+                .unwrap()
+                .contains("count=0")
+        );
+
+        // The counter app treats `inc` as one visible edit. Both independent
+        // clients observe the host-committed event and the same rendered state.
+        second
+            .send_json(&serde_json::json!({ "type": "input", "data_hex": "696e63" }))
+            .await
+            .unwrap();
+        let second_event = loop {
+            let frame = second.recv_json().await.unwrap().unwrap();
+            if frame["type"] == "event" && frame["event"]["kind"]["kind"] == "input" {
+                break frame;
+            }
+        };
+        let second_view = second.recv_json().await.unwrap().unwrap();
+        let observer_event = loop {
+            let frame = observer.recv_json().await.unwrap().unwrap();
+            if frame["type"] == "event" && frame["event"]["kind"]["kind"] == "input" {
+                break frame;
+            }
+        };
+        let observer_view = observer.recv_json().await.unwrap().unwrap();
+        assert_eq!(
+            second_event["event"]["sequence"],
+            observer_event["event"]["sequence"]
+        );
+        assert_eq!(
+            second_event["event"]["kind"]["data"],
+            serde_json::json!([105, 110, 99])
+        );
+        assert!(second_view["data"].as_str().unwrap().contains("count=1"));
+        assert!(observer_view["data"].as_str().unwrap().contains("count=1"));
+        let journal = service
+            .world()
+            .events_after(
+                id_worlds::world::JoinCapability::from_wire(observer_capability.clone()),
+                0,
+            )
+            .await
+            .unwrap();
+        assert!(journal.events.iter().any(|event| {
+            event.sequence == second_event["event"]["sequence"].as_u64().unwrap()
+                && matches!(
+                    &event.kind,
+                    id_worlds::world::WorldEventKind::Input(bytes) if bytes == b"inc"
+                )
+        }));
+
+        // A new invitation admits the disconnected client again, and the
+        // current app snapshot still renders the same committed edit.
         second.close();
         second_endpoint.close().await;
+        let reconnect_issuer_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut reconnect_issuer = WorldClient::connect(&reconnect_issuer_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let reconnect_capability = reconnect_issuer
+            .invite_with_role("admin", "friend", Some(600), Some(1), None)
+            .await
+            .unwrap();
+        reconnect_issuer.close();
+        reconnect_issuer_endpoint.close().await;
+        let reconnect_invitation = invitation::WorldInvitation::new(
+            parsed.node.clone(),
+            parsed.world.clone(),
+            reconnect_capability.clone(),
+            parsed.module_hash.clone(),
+            parsed.release_identity.clone(),
+            parsed.publisher.clone(),
+        )
+        .unwrap();
+        let reconnect_payload = reconnect_invitation.encode().unwrap();
+        let reconnect_parsed = invitation::WorldInvitation::decode(&reconnect_payload).unwrap();
+        let reconnected_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut reconnected = WorldClient::connect(&reconnected_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some(&reconnect_parsed.world));
+        let reconnected_release =
+            join::verified_module(&mut reconnected, &reconnect_parsed.capability)
+                .await
+                .unwrap()
+                .unwrap();
+        assert!(invitation_matches_release(
+            &reconnect_parsed,
+            &reconnected_release
+        ));
+        reconnected
+            .send_json(&join::join_frame(
+                &reconnect_parsed.capability,
+                None,
+                Some(&reconnected_release),
+            ))
+            .await
+            .unwrap();
+        let reconnect_snapshot = reconnected.recv_json().await.unwrap().unwrap();
+        assert_eq!(reconnect_snapshot["type"], "snapshot");
+        assert_eq!(reconnect_snapshot["snapshot"]["world_id"], "arena");
+        let reconnect_view = reconnected.recv_json().await.unwrap().unwrap();
+        assert!(reconnect_view["data"].as_str().unwrap().contains("count=1"));
+        eprintln!("witness transport: direct loopback; relay disabled");
+
+        let receipt_dir = tempfile::tempdir().unwrap();
+        let receipt_path = receipt_dir.path().join("remote-receipt.json");
+        super::write_join_receipt(
+            &receipt_path,
+            &super::receipt_for_invitation(&reconnect_parsed),
+        )
+        .unwrap();
+        let receipt = std::fs::read_to_string(&receipt_path).unwrap();
+        assert!(receipt.contains("\"world\": \"arena\""));
+        assert!(receipt.contains(&reconnect_parsed.publisher));
+        assert!(receipt.contains(&reconnect_parsed.release_identity));
+        assert!(!receipt.contains(&reconnect_parsed.capability));
+        observer.close();
+        observer_endpoint.close().await;
+        reconnected.close();
+        reconnected_endpoint.close().await;
 
         // A one-second invitation is refused after expiry without admission.
         let short_endpoint = Endpoint::builder(presets::Minimal)
@@ -3702,191 +3883,4 @@ mod tests {
         assert!(super::measure_module(wasm, 7, &["zz".to_owned()], None).is_err());
         assert!(super::measure_module(b"not wasm", 7, &[], None).is_err());
     }
-}
-
-/// Lowercase hex for status output (source keys, chain digests).
-fn hex_bytes(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// Wall-clock now in unix milliseconds, for the admission gate's
-/// open-time status (`id_worlds::world::unix_ms` is crate-private).
-fn now_unix_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
-/// The one-line JSON status a replica operator reads (acceptance
-/// item 1 of #806 phase 5): pinned source, world, the verified
-/// cursor it stands at, and its policy-B staleness — how much of the
-/// admission window remains, and whether a NEW spectator would be
-/// admitted right now.
-fn replica_status_json(
-    status: &ReplicaStatus,
-    chain: id_worlds::world::ReplicationCursor,
-) -> serde_json::Value {
-    serde_json::json!({
-        "world": status.world_id,
-        "source": hex_bytes(&status.source),
-        "cursor": {
-            "entries": status.cursor.entries,
-            "sequence": status.cursor.sequence,
-            "header_version": status.cursor.header_version,
-        },
-        "chain_cursor": {
-            "ordinal": chain.ordinal,
-            "digest": hex_bytes(&chain.digest),
-        },
-        "lease_expires_at_unix_ms": status.lease_expires_at_unix_ms,
-        "lease_remaining_ms": status.lease_remaining_ms,
-        "admits_new_spectators": status.admits_new_spectators,
-    })
-}
-
-/// `id world replica`: follow a pinned writer into a durable replica
-/// directory, open the replica under the policy-B admission gate,
-/// report its status, and serve it (F12.13 phase 5, item 1).
-///
-/// Modes: `--once` syncs and reports only; `--follow` keeps the
-/// journal current across reconnects without serving; the default
-/// syncs once, reports, then serves the replica's world sessions
-/// until interrupted. The replica never re-exports the journal feed:
-/// it cannot sign for the pinned source, so it serves sessions only.
-#[allow(clippy::too_many_arguments)]
-async fn cmd_replica(
-    node: &str,
-    dir: &std::path::Path,
-    admin_token: &str,
-    world: &str,
-    source_hex: Option<&str>,
-    lease_path: Option<&std::path::Path>,
-    once: bool,
-    follow: bool,
-    addrs: &[SocketAddr],
-    no_relay: bool,
-) -> Result<()> {
-    use id_worlds::world::{DurableReceiver, SignedAdmissionLease};
-    use iroh::protocol::Router;
-
-    if !is_node_id(node) {
-        bail!("`{node}` is not a node ID (expected 64 hex characters)");
-    }
-    let node_id: EndpointId = node.parse().context("parse node ID")?;
-    let source_hex = source_hex.unwrap_or(node);
-    if !is_node_id(source_hex) {
-        bail!("`{source_hex}` is not a source key (expected 64 hex characters)");
-    }
-    let source_id: EndpointId = source_hex.parse().context("parse source key")?;
-    let source = *source_id.as_bytes();
-
-    std::fs::create_dir_all(dir)
-        .with_context(|| format!("create replica directory {}", dir.display()))?;
-    let mut receiver = DurableReceiver::open(dir, world, source)
-        .map_err(|error| anyhow::anyhow!("open replica receiver: {error}"))?;
-
-    let endpoint = client_endpoint(addrs, no_relay).await?;
-    let addr = EndpointAddr::from_parts(node_id, addrs.iter().copied().map(TransportAddr::Ip));
-
-    if follow {
-        loop {
-            let outcome = id_worlds::world_replication_net::follow_replica_session(
-                &endpoint,
-                addr.clone(),
-                Some(world),
-                admin_token,
-                &mut receiver,
-                &mut |cursor| {
-                    println!(
-                        "{}",
-                        serde_json::json!({
-                            "event": "replica_committed",
-                            "world": world,
-                            "ordinal": cursor.ordinal,
-                            "digest": hex_bytes(&cursor.digest),
-                        })
-                    );
-                },
-            )
-            .await;
-            match outcome {
-                Ok(commits) => {
-                    eprintln!(
-                        "replica follow: session ended after {commits} commit(s); reconnecting"
-                    );
-                }
-                Err(error) => {
-                    eprintln!("replica follow: session failed: {error:#}; reconnecting");
-                }
-            }
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => break,
-                () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
-            }
-        }
-        endpoint.close().await;
-        return Ok(());
-    }
-
-    let chain = id_worlds::world_replication_net::sync_replica_once(
-        &endpoint,
-        addr,
-        Some(world),
-        admin_token,
-        &mut receiver,
-    )
-    .await?;
-    drop(receiver);
-    endpoint.close().await;
-
-    let lease = lease_path
-        .map(|path| -> Result<SignedAdmissionLease> {
-            let bytes = std::fs::read(path)
-                .with_context(|| format!("read admission lease {}", path.display()))?;
-            serde_json::from_slice(&bytes)
-                .with_context(|| format!("parse admission lease {}", path.display()))
-        })
-        .transpose()?;
-
-    let (service, _report, _cursor, status) = id_worlds::world_store::open_replica_with_admission(
-        dir,
-        world,
-        source,
-        id_worlds::world::WorldLimits::default(),
-        id_worlds::world_limits::RuntimeLimits::default(),
-        |handle| id_worlds::world_session::WorldService::new(handle, None),
-        lease,
-        now_unix_ms(),
-    )
-    .await?;
-    println!("{}", replica_status_json(&status, chain));
-    if once {
-        service.world().shutdown().await?;
-        return Ok(());
-    }
-
-    let serve_endpoint = client_endpoint(&[], no_relay).await?;
-    let serve_node = serve_endpoint.id();
-    let router = Router::builder(serve_endpoint.clone())
-        .accept(
-            id_worlds::world_net::WORLD_ALPN,
-            id_worlds::world_net::WorldProtocol::new(id_worlds::world_hub::WorldHub::single_named(
-                world, service,
-            )),
-        )
-        .spawn();
-    println!(
-        "{}",
-        serde_json::json!({
-            "event": "replica_serving",
-            "world": world,
-            "node": serve_node.to_string(),
-        })
-    );
-    tokio::signal::ctrl_c().await?;
-    let _ = router.shutdown().await;
-    serve_endpoint.close().await;
-    Ok(())
 }
