@@ -40,6 +40,12 @@ jobs:
       - name: Validate book structure, links, tables, headings, and Mermaid
         run: PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/docs-check/check_books.py --book id
 
+      - name: Test manifest-derived app roster
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s pkgs/id/scripts -p "test_app_roster.py"
+
+      - name: Check manifest-derived app roster
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B pkgs/id/scripts/app_roster.py --check
+
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15

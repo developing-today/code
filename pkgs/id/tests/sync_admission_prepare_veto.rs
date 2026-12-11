@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, OpState, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    AdmissionPipeline, HookId, MemoryOperationLedger, MemoryOutboxJournal, OpState, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
     Reauthorizer,
 };
 use id::admission_gate::{
@@ -156,7 +156,13 @@ fn prepare_veto_blocks_sync_relay_ingest() {
     let ev = signed_event(22, 0, None);
     let env = carrier("alice", 11, TENANT_A, ev.bytes.clone());
     let err = admission
-        .admit(&mut store, op("op-sync-veto"), &env, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-sync-veto"),
+            &env,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
     // A vetoed operation IS recorded in the ledger, as Rejected

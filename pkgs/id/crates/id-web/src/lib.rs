@@ -60,6 +60,7 @@ mod identity;
 mod login_http;
 mod markdown;
 pub mod presentation;
+pub mod problem;
 pub mod registry;
 mod routes;
 pub mod runs;
@@ -98,6 +99,7 @@ pub use collab::{
 pub use identity::IdentityStore;
 #[doc(hidden)]
 pub use identity::crash_gate;
+pub use problem::{PROBLEM_CONTENT_TYPE, Problem};
 pub use routes::{create_program_router, create_router, create_router_for_app};
 pub use runs::{RunApps, RunManifest, RunsConfig, runs_routes};
 pub use security::WebSecurity;
