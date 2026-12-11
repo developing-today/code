@@ -174,6 +174,18 @@ describe("world page offline read model (#10927)", () => {
     document.body.innerHTML = "";
   });
 
+  it("offers explicit ID and byte/object limits for an offline working-set plan", () => {
+    // Oracle: a reader must be able to name a bounded request before the
+    // page reports which currently authorized records are available offline.
+    const section = root.querySelector<HTMLElement>("[data-world-working-set]");
+    expect(section).not.toBeNull();
+    expect(section?.querySelector("[data-world-working-set-ids]")).not.toBeNull();
+    expect(section?.querySelector("[data-world-working-set-max-objects]")).not.toBeNull();
+    expect(section?.querySelector("[data-world-working-set-max-bytes]")).not.toBeNull();
+    expect(section?.querySelector("[data-world-working-set-plan]")).not.toBeNull();
+    expect(section?.querySelector("[data-world-working-set-results]")).not.toBeNull();
+  });
+
   it("persists the snapshot store as frames arrive", async () => {
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
     await clickWorldJoin(root);
