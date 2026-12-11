@@ -2209,6 +2209,19 @@ mod tests {
         }
     }
 
+    fn claim_test_agent() -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .into()
+    }
+
+    // tcp_http::serve and the reused Hrana double have no shutdown seam, so
+    // their loopback listeners/threads remain until test-process exit. The
+    // Hrana double's SQLite file is left in the system temp directory because
+    // it cannot be safely removed while its unjoinable server thread runs.
+    // Avoid adding production shutdown APIs solely for this fixture.
     fn start_test_broker(
         fixture: &crate::turso_queue::hrana_double::Double,
     ) -> (String, Arc<State>) {
@@ -2218,7 +2231,7 @@ mod tests {
             .set(crate::turso_queue::TursoBackend::new(
                 fixture.url.clone(),
                 "test".to_string(),
-                ureq::agent(),
+                claim_test_agent(),
             ))
             .ok()
             .expect("install disposable backend");
@@ -2251,30 +2264,28 @@ mod tests {
         endpoint: &str,
         count: usize,
         token: &'static str,
-    ) -> Vec<(u16, Value)> {
+    ) -> Vec<(String, u16, Value)> {
         let start = Arc::new(std::sync::Barrier::new(count));
         let threads: Vec<_> = (0..count)
             .map(|i| {
                 let endpoint = endpoint.to_string();
                 let start = Arc::clone(&start);
                 std::thread::spawn(move || {
-                    let agent: ureq::Agent = ureq::Agent::config_builder()
-                        .http_status_as_error(false)
-                        .build()
-                        .into();
+                    let agent = claim_test_agent();
+                    let worker = format!("worker-{i}");
                     start.wait();
                     let response = agent
                         .post(&format!("{endpoint}/claim"))
                         .header("X-Agent-Token", token)
                         .send_json(json!({
-                            "worker": format!("worker-{i}"),
+                            "worker": worker.clone(),
                             "queue": "repo",
                             "lease_seconds": 3600,
                         }))
                         .expect("claim HTTP response");
                     let status = response.status().as_u16();
                     let body = response.into_body().read_json::<Value>().unwrap();
-                    (status, body)
+                    (worker, status, body)
                 })
             })
             .collect();
@@ -2288,9 +2299,10 @@ mod tests {
         fixture: &crate::turso_queue::hrana_double::Double,
         id: i64,
         worker: &str,
+        response_lease_until: &str,
     ) {
         let conn = crate::turso_queue::hrana_double::direct(fixture);
-        let (status, holder, lease): (String, Option<String>, Option<String>) = conn
+        let (status, holder, task_lease): (String, Option<String>, Option<String>) = conn
             .query_row(
                 "SELECT status, worker_id, lease_until FROM tasks WHERE id = ?1",
                 [id],
@@ -2299,15 +2311,29 @@ mod tests {
             .expect("durable task row");
         assert_eq!(status, "claimed");
         assert_eq!(holder.as_deref(), Some(worker));
-        assert!(lease.is_some(), "a durable lease was written");
-        let event_count: i64 = conn
+        assert_eq!(task_lease.as_deref(), Some(response_lease_until));
+
+        let (lease_task_id, lease_worker, lease_until): (i64, String, String) = conn
             .query_row(
-                "SELECT COUNT(*) FROM events WHERE task_id = ?1 AND kind = 'claimed'",
+                "SELECT task_id, worker_id, lease_until FROM leases WHERE task_id = ?1",
                 [id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
-            .expect("claimed-event count");
+            .expect("durable lease row");
+        assert_eq!(lease_task_id, id);
+        assert_eq!(lease_worker, worker);
+        assert_eq!(lease_until, response_lease_until);
+
+        let (event_count, event_worker): (i64, Option<String>) = conn
+            .query_row(
+                "SELECT COUNT(*), MIN(worker_id) FROM events \
+                 WHERE task_id = ?1 AND kind = 'claimed'",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("claimed-event row");
         assert_eq!(event_count, 1, "one durable claimed event");
+        assert_eq!(event_worker.as_deref(), Some(worker));
     }
 
     #[test]
@@ -2328,29 +2354,34 @@ mod tests {
         );
         let (base, _state) = start_test_broker(&fixture);
         let responses = concurrent_claim_requests(&base, 8, "broker-test-token");
-        for (status, body) in &responses {
+        let mut grants = Vec::new();
+        let mut no_task_count = 0;
+        for (caller, status, body) in &responses {
             assert_eq!(*status, 200, "claim response: {body}");
             assert_eq!(body["ok"], true, "claim envelope: {body}");
             assert!(body.get("row").is_some(), "claim row envelope: {body}");
+            if body["row"].is_null() {
+                no_task_count += 1;
+                continue;
+            }
+            assert_eq!(
+                body["row"]["worker_id"], caller,
+                "grant holder matches caller"
+            );
+            let lease_until = body["row"]["lease_until"]
+                .as_str()
+                .expect("grant includes lease expiry")
+                .to_string();
+            grants.push((
+                caller.clone(),
+                body["row"]["id"].as_i64().expect("grant id"),
+                lease_until,
+            ));
         }
-        let grants: Vec<_> = responses
-            .iter()
-            .filter_map(|(_, body)| body["row"]["id"].as_i64())
-            .collect();
-        let no_task_count = responses
-            .iter()
-            .filter(|(_, body)| body["row"].is_null())
-            .count();
-        assert_eq!(grants, vec![id], "one task produces exactly one grant");
+        assert_eq!(grants.len(), 1, "one task produces exactly one grant");
+        assert_eq!(grants[0].1, id);
         assert_eq!(no_task_count, 7, "seven explicit no-task envelopes");
-        let conn = crate::turso_queue::hrana_double::direct(&fixture);
-        let worker: String = conn
-            .query_row("SELECT worker_id FROM tasks WHERE id = ?1", [id], |row| {
-                row.get(0)
-            })
-            .expect("durable holder");
-        assert!(worker.starts_with("worker-"), "unexpected holder: {worker}");
-        assert_durable_claim(&fixture, id, &worker);
+        assert_durable_claim(&fixture, id, &grants[0].0, &grants[0].2);
     }
 
     #[test]
@@ -2373,24 +2404,27 @@ mod tests {
         let responses = concurrent_claim_requests(&base, 8, "broker-test-token");
         let grants: Vec<_> = responses
             .iter()
-            .map(|(status, body)| {
+            .map(|(caller, status, body)| {
                 assert_eq!(*status, 200, "claim response: {body}");
                 assert_eq!(body["ok"], true, "claim envelope: {body}");
-                body["row"]["id"].as_i64().expect("one granted row")
+                assert_eq!(
+                    body["row"]["worker_id"], caller,
+                    "grant holder matches caller"
+                );
+                let id = body["row"]["id"].as_i64().expect("one granted row");
+                let lease_until = body["row"]["lease_until"]
+                    .as_str()
+                    .expect("grant includes lease expiry")
+                    .to_string();
+                (caller.clone(), id, lease_until)
             })
             .collect();
-        let distinct: std::collections::BTreeSet<_> = grants.iter().copied().collect();
+        let distinct: std::collections::BTreeSet<_> = grants.iter().map(|grant| grant.1).collect();
         assert_eq!(grants.len(), 8, "eight response-level grants");
         assert_eq!(distinct.len(), 8, "no task is granted twice");
         assert_eq!(distinct, ids.iter().copied().collect());
-        for id in ids {
-            let conn = crate::turso_queue::hrana_double::direct(&fixture);
-            let worker: String = conn
-                .query_row("SELECT worker_id FROM tasks WHERE id = ?1", [id], |row| {
-                    row.get(0)
-                })
-                .expect("durable holder");
-            assert_durable_claim(&fixture, id, &worker);
+        for (caller, id, lease_until) in grants {
+            assert_durable_claim(&fixture, id, &caller, &lease_until);
         }
     }
 
@@ -2415,10 +2449,7 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .into();
+        let agent = claim_test_agent();
         let response = agent
             .post(&format!("{base}/claim"))
             .header("X-Agent-Token", "wrong-token")
