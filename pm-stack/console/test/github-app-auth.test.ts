@@ -72,7 +72,7 @@ describe("GitHub App token cache invariants", () => {
     expect(h.calls()).toBe(7);
   });
 
-  test("invalid App IDs cannot bypass validation through a populated cache", async () => {
+  test("invalid App IDs are rejected before token minting", async () => {
     const h = harness();
     await expect(h.token(key, "0")).rejects.toThrow("github_app_id_invalid");
     expect(h.calls()).toBe(0);
