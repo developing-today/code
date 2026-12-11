@@ -437,6 +437,13 @@ mod tests {
         assert_eq!(u32::from_le_bytes(index[4..8].try_into().unwrap()), 1);
         assert_eq!(u64::from_le_bytes(index[8..16].try_into().unwrap()), 10);
         assert_eq!(u64::from_le_bytes(index[16..24].try_into().unwrap()), 7);
+        let indexed_name_len = u32::from_le_bytes(index[24..28].try_into().unwrap()) as usize;
+        let indexed_name_end = 28 + indexed_name_len;
+        assert_eq!(&index[28..indexed_name_end], b"notes/hello.md");
+        assert_eq!(
+            &index[indexed_name_end..indexed_name_end + 32],
+            blake3::hash(b"# Hello").as_bytes()
+        );
         let digest_start = footer_start - 8 - 32;
         assert_eq!(
             &encoded[digest_start..digest_start + 32],
