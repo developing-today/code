@@ -1,0 +1,95 @@
+"""Run a real Atlas FTS service over a physically reader-scoped synthetic index."""
+import contextlib
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import sqlite3
+import subprocess
+import time
+
+SCHEMA = """
+CREATE TABLE sessions (id TEXT PRIMARY KEY,title TEXT,client TEXT,created_at TEXT);
+CREATE TABLE messages (id TEXT PRIMARY KEY,session_id TEXT,role TEXT,text TEXT);
+CREATE TABLE chunks (id INTEGER PRIMARY KEY,message_id TEXT,chunk_idx INTEGER,text TEXT,content_hash TEXT UNIQUE,sensitivity TEXT);
+CREATE TABLE session_labels (session_id TEXT PRIMARY KEY,client TEXT,kind TEXT,topics TEXT,projects TEXT,sensitivity TEXT,confidence TEXT,scheme TEXT);
+CREATE VIRTUAL TABLE chunks_fts USING fts5(text);
+"""
+
+def index_documents(path, documents):
+    """Chunk IDs are temporary. Session IDs bind each hit back to its source revision."""
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        db.executescript(SCHEMA)
+        for cid, doc in enumerate(documents, start=1):
+            sid = doc["provenance_id"]
+            text = doc["text"]
+            db.execute("INSERT INTO sessions VALUES (?,?,?,?)", (sid,sid,"id","2026-01-01"))
+            db.execute("INSERT INTO messages VALUES (?,?,?,?)", (sid,sid,"user",text))
+            db.execute("INSERT INTO chunks VALUES (?,?,0,?,?,?)", (cid,sid,text,sid,"shareable"))
+            db.execute("INSERT INTO session_labels VALUES (?,?,?,?,?,?,?,?)",
+                       (sid,"id","note","[]","[]","shareable","high","1.0"))
+            db.execute("INSERT INTO chunks_fts VALUES (?,?)", (cid,text))
+        db.commit()
+
+class Atlas:
+    def __init__(self, port, token):
+        self.port = port
+        self.token = token
+
+    def request(self, method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request(method, path, json.dumps(body) if body is not None else None,
+                         {"Content-Type":"application/json","Authorization":"Bearer "+self.token})
+            response = conn.getresponse()
+            if response.status != 200:
+                raise OSError("Atlas request failed")
+            return json.loads(response.read(1024 * 1024))
+        finally:
+            conn.close()
+
+    def search(self, query):
+        page = self.request("POST", "/v1/search", {"query":query,"mode":"fts","k":10,"pool":10,
+                            "ceiling":"shareable","group_by_session":False})
+        if (page["status"] != "done" or page["effective_ceiling"] not in ("public","shareable")
+            or page.get("next_cursor") or page.get("effective_corpora")):
+            raise ValueError("unexpected Atlas result scope or incomplete page")
+        return [row["session_id"] for row in page["results"]]
+
+@contextlib.contextmanager
+def running_atlas(binary, directory, documents):
+    database = directory / "notebook.db"
+    index_documents(database, documents)
+    token = secrets.token_urlsafe(32)
+    config = directory / "atlas.json"
+    with config.open("x", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
+        json.dump({"clients":[{"name":"notebook","token":token,"ceiling_cap":"shareable"}]}, handle)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0))
+        port = sock.getsockname()[1]
+    client = Atlas(port, token)
+    env = {"HOME":str(directory),"PATH":os.environ.get("PATH","")}
+    command = [str(Path(binary).resolve()), "serve","--config",str(config),"--local-db",str(database),
+               "--listen",f"127.0.0.1:{port}"]
+    child = subprocess.Popen(command, env=env)
+    try:
+        for _ in range(150):
+            if child.poll() is not None:
+                raise RuntimeError("isolated Atlas process exited before serving")
+            try:
+                client.request("GET","/health")
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("isolated Atlas did not become ready")
+        yield client
+    finally:
+        child.terminate()
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
