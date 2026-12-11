@@ -1,3 +1,5 @@
+import { timed, unread } from "../../src/timed.ts";
+
 const encoder = new TextEncoder();
 // A stand-in transport or another Worker client must never inherit a token
 // minted by a different transport. Weak keys also release retired clients.
@@ -81,20 +83,26 @@ export async function githubAppInstallationToken(
 
   const request = (async () => {
     const jwt = await appJwt(appId, privateKey, now());
-    const response = await fetchImpl(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${jwt}`, accept: "application/vnd.github+json", "user-agent": "pm-console-edge" },
-      signal: AbortSignal.timeout(30_000),
+    const { token, expiry } = await timed(30_000, async (signal) => {
+      const response = await fetchImpl(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${jwt}`, accept: "application/vnd.github+json", "user-agent": "pm-console-edge" },
+        signal,
+      });
+      if (!response.ok) {
+        unread(response);
+        throw new Error(`github_app_token_failed_${response.status}`);
+      }
+      const payload: unknown = await response.json();
+      if (payload === null || typeof payload !== "object") throw new Error("github_app_token_response_invalid");
+      const token = (payload as { token?: unknown }).token;
+      const expiresAt = (payload as { expires_at?: unknown }).expires_at;
+      const expiry = typeof expiresAt === "string" ? Date.parse(expiresAt) : NaN;
+      if (typeof token !== "string" || token.length === 0 || !Number.isFinite(expiry) || expiry <= now() + 60_000) {
+        throw new Error("github_app_token_response_invalid");
+      }
+      return { token, expiry };
     });
-    if (!response.ok) throw new Error(`github_app_token_failed_${response.status}`);
-    const payload: unknown = await response.json();
-    if (payload === null || typeof payload !== "object") throw new Error("github_app_token_response_invalid");
-    const token = (payload as { token?: unknown }).token;
-    const expiresAt = (payload as { expires_at?: unknown }).expires_at;
-    const expiry = typeof expiresAt === "string" ? Date.parse(expiresAt) : NaN;
-    if (typeof token !== "string" || token.length === 0 || !Number.isFinite(expiry) || expiry <= now() + 60_000) {
-      throw new Error("github_app_token_response_invalid");
-    }
     cache!.tokens.set(cacheKey, { token, expiresAt: expiry });
     return token;
   })();
