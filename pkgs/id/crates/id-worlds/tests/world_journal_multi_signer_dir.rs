@@ -53,9 +53,10 @@ fn op(id: &str) -> OperationId {
 }
 
 fn sample_entry(seq: u64) -> JournalEntry {
-    JournalEntry::Put {
-        key: format!("world/entity/{seq}"),
-        value: format!("state-{seq}").into_bytes(),
+    JournalEntry::Revoked {
+        participant_id: seq,
+        by: None,
+        revoked_at: None,
     }
 }
 
@@ -97,7 +98,9 @@ impl Reauthorizer for AllowReauth {
 #[test]
 fn world_journal_multi_signer_directory_isolates_principals() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut journal = FileJournal::open(tmp.path().join("world.journal")).unwrap();
+    let jpath = tmp.path().join("world.journal");
+    let (mut journal, initial) = FileJournal::open(&jpath, "world-1").unwrap();
+    let initial_len = initial.len();
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", key(21).verifying_key().to_bytes());
     dir.register("bob", key(22).verifying_key().to_bytes());
@@ -111,15 +114,17 @@ fn world_journal_multi_signer_directory_isolates_principals() {
     let ea = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(1)));
     let eb = carrier(WORLD_JOURNAL_DOMAIN, "bob", &key(22), TENANT_A, entry_payload(&sample_entry(2)));
 
-    assert!(admission.admit_entry(op("wj-bad-a"), &ea, &ctx("bob", TENANT_A), &mut journal).is_err());
-    assert!(admission.admit_entry(op("wj-bad-b"), &eb, &ctx("alice", TENANT_A), &mut journal).is_err());
+    assert!(admission.admit_append(&mut journal, op("wj-bad-a"), &ea, &ctx("bob", TENANT_A)).is_err());
+    assert!(admission.admit_append(&mut journal, op("wj-bad-b"), &eb, &ctx("alice", TENANT_A)).is_err());
     assert!(matches!(
-        admission.admit_entry(op("wj-ok-a"), &ea, &ctx("alice", TENANT_A), &mut journal).unwrap(),
+        admission.admit_append(&mut journal, op("wj-ok-a"), &ea, &ctx("alice", TENANT_A)).unwrap(),
         WorldJournalAdmissionOutcome::Committed { .. }
     ));
     assert!(matches!(
-        admission.admit_entry(op("wj-ok-b"), &eb, &ctx("bob", TENANT_A), &mut journal).unwrap(),
+        admission.admit_append(&mut journal, op("wj-ok-b"), &eb, &ctx("bob", TENANT_A)).unwrap(),
         WorldJournalAdmissionOutcome::Committed { .. }
     ));
-    assert_eq!(journal.read_all().unwrap().len(), 2);
+    drop(journal);
+    let (_reopened, entries) = FileJournal::open(&jpath, "world-1").unwrap();
+    assert_eq!(entries.len(), initial_len + 2);
 }
