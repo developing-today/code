@@ -15,6 +15,38 @@ Icalendar := {}.{
     ].{}
     Failure := [EmptyCalendar, TooManyEvents, BadStamp, BadEvent({ ordinal : U64, reason : EventProblem })].{}
 
+    Task := { uid : Str, title : Str, done : Bool }.{}
+    TaskProblem := [BadUid, DuplicateUid, TitleTooLong, BadTitleControl].{}
+    TaskFailure := [EmptyCalendar, TooManyTasks, BadStamp, BadTask({ ordinal : U64, reason : TaskProblem })].{}
+
+    ## RFC 5545 snapshot of visible, reconciled tasks. The caller owns UID
+    ## persistence and supplies the UTC export stamp. No completion date is inferred.
+    export_tasks : Stamp, List(Task) -> Try(Str, TaskFailure)
+    export_tasks = |stamp, tasks| {
+        count = List.len(tasks)
+        if count == 0 {
+            Err(TaskFailure.EmptyCalendar)
+        } else if count > 500 {
+            Err(TaskFailure.TooManyTasks)
+        } else if !valid_stamp(stamp) {
+            Err(TaskFailure.BadStamp)
+        } else {
+            stamp_line = Str.concat("DTSTAMP:", utc_text(stamp))
+            start = { seen: [], lines: calendar_headers }
+            match List.fold_with_index(tasks, Ok(start), |result, task, index|
+                match result {
+                    Err(problem) => Err(problem)
+                    Ok(acc) => match encode_task(task, stamp_line, acc.seen) {
+                        Err(reason) => Err(TaskFailure.BadTask({ ordinal: index + 1, reason }))
+                        Ok(lines) => Ok({ seen: List.append(acc.seen, task.uid), lines: List.concat(acc.lines, lines) })
+                    }
+                }) {
+                Err(problem) => Err(problem)
+                Ok(calendar) => Ok(finish_calendar(calendar.lines))
+            }
+        }
+    }
+
     ## Strict all-day snapshot profile above: four calendar headers in
     ## exporter order, one or more VEVENT, only UID/DTSTAMP/DTSTART/
     ## optional DTEND/SUMMARY (any event-field order), and one shared
@@ -38,12 +70,12 @@ Icalendar := {}.{
             Err(Failure.EmptyCalendar)
         } else if count > 128 {
             Err(Failure.TooManyEvents)
-        } else if !Recurrence.is_valid_date(stamp.date) or stamp.hour > 23 or stamp.minute > 59 or stamp.second > 59 {
+        } else if !valid_stamp(stamp) {
             # This common UTC subset accepts seconds 00..59 only.
             Err(Failure.BadStamp)
         } else {
             stamp_line = Str.concat("DTSTAMP:", utc_text(stamp))
-            start = { seen: [], lines: ["BEGIN:VCALENDAR", "PRODID:-//developing.today//ID Calendar//EN", "VERSION:2.0", "CALSCALE:GREGORIAN"] }
+            start = { seen: [], lines: calendar_headers }
             match List.fold_with_index(events, Ok(start), |result, event, index|
                 match result {
                     Err(problem) => Err(problem)
@@ -53,11 +85,38 @@ Icalendar := {}.{
                     }
                 }) {
                 Err(problem) => Err(problem)
-                Ok(calendar) => {
-                    all_lines = List.concat(calendar.lines, ["END:VCALENDAR", ""])
-                    Ok(Str.join_with(List.map(all_lines, fold_line), "\r\n"))
-                }
+                Ok(calendar) => Ok(finish_calendar(calendar.lines))
             }
+        }
+    }
+}
+
+calendar_headers : List(Str)
+calendar_headers = ["BEGIN:VCALENDAR", "PRODID:-//developing.today//ID Calendar//EN", "VERSION:2.0", "CALSCALE:GREGORIAN"]
+
+valid_stamp : Icalendar.Stamp -> Bool
+valid_stamp = |stamp| Recurrence.is_valid_date(stamp.date) and stamp.hour <= 23 and stamp.minute <= 59 and stamp.second <= 59
+
+finish_calendar : List(Str) -> Str
+finish_calendar = |lines| Str.join_with(List.map(List.concat(lines, ["END:VCALENDAR", ""]), fold_line), "\r\n")
+
+encode_task : Icalendar.Task, Str, List(Str) -> Try(List(Str), Icalendar.TaskProblem)
+encode_task = |task, stamp_line, seen| {
+    if !valid_uid(task.uid) {
+        Err(Icalendar.TaskProblem.BadUid)
+    } else if List.any(seen, |uid| uid == task.uid) {
+        Err(Icalendar.TaskProblem.DuplicateUid)
+    } else if Str.count_utf8_bytes(task.title) > 512 {
+        Err(Icalendar.TaskProblem.TitleTooLong)
+    } else {
+        match escape_text(task.title) {
+            Err(_) => Err(Icalendar.TaskProblem.BadTitleControl)
+            Ok(title) => Ok([
+                "BEGIN:VTODO", Str.concat("UID:", task.uid), stamp_line,
+                Str.concat("SUMMARY:", title),
+                if task.done { "STATUS:COMPLETED" } else { "STATUS:NEEDS-ACTION" },
+                "END:VTODO",
+            ])
         }
     }
 }
