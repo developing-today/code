@@ -264,7 +264,11 @@ ID_WORLD_CAPABILITY="$capability" \
 ID_WORLD_NAME="$world" \
   bun "$tmp/ws-smoke.mjs")"
 
-output_dir="${FLEET_OUTPUT_DIR:-$repo_root/target/fleet-output}/godot-sketch-host-smoke"
+if [[ -n "${FLEET_TARGET_DIR:-}" ]]; then
+  output_dir="$FLEET_TARGET_DIR/fleet-output/godot-sketch-host-smoke"
+else
+  output_dir="${FLEET_OUTPUT_DIR:-$repo_root/target/fleet-output}/godot-sketch-host-smoke"
+fi
 mkdir -p "$output_dir"
 stop_host() {
   if [[ -n "$host_pid" ]] && kill -0 "$host_pid" 2>/dev/null; then
