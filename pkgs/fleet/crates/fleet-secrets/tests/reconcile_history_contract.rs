@@ -1,6 +1,4 @@
-use fleet_secrets::reconcile::history::{
-    HISTORY_PREFIX, HistoryDate, HistoryReason, OWNING_STEP,
-};
+use fleet_secrets::reconcile::history::{HISTORY_PREFIX, HistoryDate, HistoryReason, OWNING_STEP};
 
 #[test]
 fn history_constants_and_date_parser_contract() {
@@ -10,7 +8,14 @@ fn history_constants_and_date_parser_contract() {
     let valid = HistoryDate::parse("2026-12-09").expect("valid ISO date");
     assert_eq!(valid.as_string(), "2026-12-09");
 
-    for bad in ["", "2026-13-01", "2026-00-10", "2026-12-32", "2026/12/09", "26-12-09"] {
+    for bad in [
+        "",
+        "2026-13-01",
+        "2026-00-10",
+        "2026-12-32",
+        "2026/12/09",
+        "26-12-09",
+    ] {
         assert!(HistoryDate::parse(bad).is_err(), "expected error for {bad}");
     }
 }

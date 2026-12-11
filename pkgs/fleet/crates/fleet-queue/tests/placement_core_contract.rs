@@ -1,7 +1,7 @@
 #![cfg(feature = "client")]
 
 use fleet_queue::placement::{
-    registry_without_surfaces, LoadCoverage, LoadCoverageStatus, TIMEOUT_MINUTES_RANGE,
+    LoadCoverage, LoadCoverageStatus, TIMEOUT_MINUTES_RANGE, registry_without_surfaces,
 };
 use serde_json::json;
 

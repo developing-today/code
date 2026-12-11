@@ -52,12 +52,11 @@ class BrokerOwnershipTests(unittest.TestCase):
     def test_connect_failure_never_spawns_a_broker(self):
         sock = Mock()
         sock.connect.side_effect = OSError("connection refused")
-        with patch.object(self.client.socket, "socket", return_value=sock), patch(
-            "subprocess.Popen"
-        ) as spawn:
-            self.assertIsNone(
-                self.client._broker_roundtrip("GET", "/health", None)
-            )
+        with (
+            patch.object(self.client.socket, "socket", return_value=sock),
+            patch("subprocess.Popen") as spawn,
+        ):
+            self.assertIsNone(self.client._broker_roundtrip("GET", "/health", None))
         spawn.assert_not_called()
         self.assertEqual(sock.connect.call_count, 1)
 
@@ -65,12 +64,11 @@ class BrokerOwnershipTests(unittest.TestCase):
         self.client.BROKER_SOCK.write_text("socket path owned elsewhere")
         sock = Mock()
         sock.connect.side_effect = OSError("connection refused")
-        with patch.object(self.client.socket, "socket", return_value=sock), patch(
-            "subprocess.Popen"
-        ) as spawn:
-            self.assertIsNone(
-                self.client._broker_roundtrip("GET", "/health", None)
-            )
+        with (
+            patch.object(self.client.socket, "socket", return_value=sock),
+            patch("subprocess.Popen") as spawn,
+        ):
+            self.assertIsNone(self.client._broker_roundtrip("GET", "/health", None))
         spawn.assert_not_called()
         self.assertEqual(
             self.client.BROKER_SOCK.read_text(), "socket path owned elsewhere"

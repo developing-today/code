@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use fleet_queue::placement::{
-    map_run_state, owner_load_coverage_json, Ctx, LoadCoverage, LoadCoverageStatus,
+    Ctx, LoadCoverage, LoadCoverageStatus, map_run_state, owner_load_coverage_json,
 };
 use serde_json::json;
 

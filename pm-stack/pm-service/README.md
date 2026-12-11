@@ -402,7 +402,7 @@ dashboard paths first and falls through to the API for the rest.
 | `/program`    | Epic groups, missing headers and unassigned pool rows, with snapshot freshness      |
 | `/releases`   | milestone close-out cards with carried-over epics                                   |
 | `/attention`  | open reconcile findings plus the coverage checks over each board's snapshot         |
-| `/quota`      | latest quota projection with source and snapshot freshness; honest absence           |
+| `/quota`      | latest quota projection with source and snapshot freshness; honest absence          |
 
 GETs only (anything else is a 405), SELECTs only, no token on the
 path. Absence renders as absence: a board with no snapshot says so,

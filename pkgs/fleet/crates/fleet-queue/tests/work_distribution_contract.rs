@@ -1,8 +1,8 @@
 use std::cmp::Ordering;
 
 use fleet_queue::work::distribution::{
-    cmp_work_id, sort_by_canonical_identity, OrderedItem, PartialOrder, PartialReason,
-    SelectionOrderInput, ORDER_COMPARATOR_REF, SELECTION_ORDER_SCHEMA_VERSION,
+    ORDER_COMPARATOR_REF, OrderedItem, PartialOrder, PartialReason, SELECTION_ORDER_SCHEMA_VERSION,
+    SelectionOrderInput, cmp_work_id, sort_by_canonical_identity,
 };
 
 #[test]

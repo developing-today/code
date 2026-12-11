@@ -420,7 +420,9 @@ class SandboxVersionArgvTests(unittest.TestCase):
             ),
             "0123456",
         )
-        self.assertEqual(census.sandbox_running_version("fleet", "fleet 0.1.0"), "unreadable")
+        self.assertEqual(
+            census.sandbox_running_version("fleet", "fleet 0.1.0"), "unreadable"
+        )
         row = census.evaluate(
             "sandbox", "fleet", "0123456", "0123456", None, WINDOW, [], []
         )
