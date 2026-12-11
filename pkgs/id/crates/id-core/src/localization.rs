@@ -748,6 +748,36 @@ long-label = عنوان عربي طويل { $value }
     }
 
     #[test]
+    fn validated_overlay_cannot_cross_catalog_trust_boundaries() {
+        // Oracle: the receiving catalog, not the catalog that originally
+        // validated the overlay, owns every protected ID and variable policy.
+        let original = catalog();
+        let overlay = original.validate_overlay(arabic_overlay()).expect("valid overlay");
+        let arguments = MessageArguments::from([(
+            "name".to_owned(), MessageArgument::Text("Nadia".to_owned()),
+        )]);
+        let mut protected = original.clone();
+        protected.translatable_ids.remove("checklist-title");
+        protected.protected_ids.insert("checklist-title".to_owned());
+        assert!(matches!(
+            protected.resolve("ar", Some(&overlay), "checklist-title", &arguments),
+            Err(LocalizationError::ProtectedMessage(_))
+        ));
+        let mut next_release = original.clone();
+        next_release.app_release = "0.2.0".to_owned();
+        assert!(matches!(
+            next_release.resolve("ar", Some(&overlay), "checklist-title", &arguments),
+            Err(LocalizationError::InvalidOverlay(_))
+        ));
+        let mut fewer_variables = original.clone();
+        fewer_variables.variables_by_id.insert("checklist-title".to_owned(), BTreeSet::new());
+        assert!(matches!(
+            fewer_variables.resolve("ar", Some(&overlay), "checklist-title", &arguments),
+            Err(LocalizationError::UndeclaredVariable { .. })
+        ));
+    }
+
+    #[test]
     fn packaged_plural_uses_base_locale_when_no_overlay_is_selected() {
         // Oracle: the packaged English one/other variants format count=2 as
         // the exact base message with packaged provenance.
