@@ -1122,6 +1122,27 @@ mod tests {
     }
 
     #[test]
+    fn subscribers_share_the_queued_delta_operations() {
+        let mut host = LiveSubHost::new(config());
+        let vis_key = [42; 32];
+        let first = host.register(reg(vis_key, 1)).unwrap();
+        let second = host.register(reg(vis_key, 1)).unwrap();
+        snapshot(&mut host, first);
+        snapshot(&mut host, second);
+        host.commit(vis_key, vec![assert_row("row", "value", 1)])
+            .unwrap();
+
+        let SubEvent::Delta { batch: first_batch, .. } = host.poll(first).unwrap() else {
+            panic!("first subscriber should receive a delta");
+        };
+        let SubEvent::Delta { batch: second_batch, .. } = host.poll(second).unwrap() else {
+            panic!("second subscriber should receive a delta");
+        };
+        assert_eq!(first_batch, second_batch);
+        assert_eq!(first_batch.ops.as_ptr(), second_batch.ops.as_ptr());
+    }
+
+    #[test]
     fn ring_overflow_gap_resets_and_resnapshots() {
         let mut host = LiveSubHost::new(config());
         let slow = host.register(reg(KEY_A, 0)).unwrap();
