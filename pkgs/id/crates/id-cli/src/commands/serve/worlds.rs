@@ -6,6 +6,88 @@
 
 use super::*;
 
+/// Runtime settings for the two outbound HTTP providers. Secret values stay
+/// in owner-only files; this configuration holds only names and paths.
+#[cfg(feature = "world-state")]
+pub(super) struct HttpRequestOperatorSettings {
+    pub(super) hosts: std::collections::BTreeSet<String>,
+    pub(super) bindings: Vec<id_caps::http_request::HostHeaderBinding>,
+    pub(super) secret_dir: Option<PathBuf>,
+}
+
+/// Normalize the shared allowlist and read the operator's host-header binding
+/// names. Binding values never come from CLI arguments or this config file.
+#[cfg(feature = "world-state")]
+pub(super) fn http_request_settings(
+    hosts: &[String],
+    bindings_file: Option<&Path>,
+    secret_dir: Option<PathBuf>,
+) -> Result<HttpRequestOperatorSettings> {
+    use anyhow::{Context, ensure};
+    use id_caps::http_request::{HostHeaderBinding, validate_host_header_bindings};
+
+    ensure!(
+        bindings_file.is_some() || secret_dir.is_none(),
+        "--world-http-request-secret-dir requires --world-http-request-bindings"
+    );
+
+    let hosts: std::collections::BTreeSet<String> = hosts
+        .iter()
+        .map(|host| id_caps::http_fetch_url::validate_http_fetch_entry(host))
+        .collect::<Result<_>>()?;
+    let bindings: Vec<HostHeaderBinding> = match bindings_file {
+        Some(path) => {
+            let bytes = std::fs::read(path).with_context(|| {
+                format!("reading http.request bindings from {}", path.display())
+            })?;
+            let bindings: Vec<HostHeaderBinding> =
+                serde_json::from_slice(&bytes).with_context(|| {
+                    format!("parsing http.request bindings from {}", path.display())
+                })?;
+            validate_host_header_bindings(&bindings)
+                .context("validating http.request host-header bindings")?
+        }
+        None => Vec::new(),
+    };
+    for binding in &bindings {
+        ensure!(
+            hosts.contains(&binding.entry),
+            "http.request binding entry {:?} must also appear in --world-http-fetch-host",
+            binding.entry
+        );
+    }
+    ensure!(
+        bindings.is_empty() || secret_dir.is_some(),
+        "--world-http-request-bindings needs --world-http-request-secret-dir"
+    );
+    if !bindings.is_empty() {
+        let secret_dir = secret_dir
+            .as_deref()
+            .context("http.request secret directory is required for configured bindings")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let metadata = std::fs::symlink_metadata(secret_dir).with_context(|| {
+                format!(
+                    "reading http.request secret directory {}",
+                    secret_dir.display()
+                )
+            })?;
+            ensure!(
+                metadata.file_type().is_dir() && metadata.permissions().mode() & 0o077 == 0,
+                "http.request secret directory must be a non-symlink directory with owner-only permissions"
+            );
+        }
+        #[cfg(not(unix))]
+        anyhow::bail!("http.request secret files require Unix permission support");
+    }
+    Ok(HttpRequestOperatorSettings {
+        hosts,
+        bindings,
+        secret_dir,
+    })
+}
+
 /// Build the write-access policy for a server.
 ///
 /// Trusted automatically: the server's own key and this data directory's
@@ -273,6 +355,9 @@ pub(super) struct ServeWorlds {
     pub(super) default_module: Option<PathBuf>,
     pub(super) grant_on_use: bool,
     pub(super) server_caps: std::collections::BTreeSet<String>,
+    pub(super) http_fetch_hosts: std::collections::BTreeSet<String>,
+    pub(super) http_request_bindings: Vec<id_caps::http_request::HostHeaderBinding>,
+    pub(super) http_request_secret_dir: Option<PathBuf>,
     pub(super) compiler: Option<id_worlds::world_compile::Compiler>,
     pub(super) native: bool,
     pub(super) source_only: bool,
@@ -408,6 +493,9 @@ impl ServeWorlds {
             checkpoint_every: self.checkpoint_every,
             grant_on_use: self.grant_on_use,
             server_caps: self.server_caps.clone(),
+            http_fetch_hosts: self.http_fetch_hosts.clone(),
+            http_request_bindings: self.http_request_bindings.clone(),
+            http_request_secret_dir: self.http_request_secret_dir.clone(),
             ..WorldLimits::default()
         };
         let runtime = self.runtime;
@@ -672,4 +760,51 @@ pub(super) fn resolve_network_overrides(
     };
     let gossip = gossip || (default_gossip && !no_gossip);
     (relay, gossip)
+}
+
+#[cfg(all(test, feature = "world-state", unix))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod http_request_settings_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn binding_file_is_normalized_and_must_use_the_shared_host_allowlist() {
+        // Oracle: id-caps' host-entry normalizer and binding validator define
+        // the exact operator configuration accepted by the runtime.
+        let root = tempfile::tempdir().unwrap();
+        let bindings_path = root.path().join("bindings.json");
+        let secret_dir = root.path().join("secrets");
+        std::fs::create_dir(&secret_dir).unwrap();
+        std::fs::set_permissions(&secret_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let bindings = serde_json::json!([{
+            "entry": "API.Example.test:443",
+            "header": "Authorization",
+            "secret": "api-token"
+        }]);
+        std::fs::write(&bindings_path, serde_json::to_vec(&bindings).unwrap()).unwrap();
+
+        let settings = http_request_settings(
+            &["api.example.test:443".to_owned()],
+            Some(&bindings_path),
+            Some(secret_dir.clone()),
+        )
+        .unwrap();
+        assert_eq!(
+            settings.hosts,
+            std::collections::BTreeSet::from(["api.example.test:443".to_owned()])
+        );
+        assert_eq!(settings.bindings.len(), 1);
+        assert_eq!(settings.bindings[0].entry, "api.example.test:443");
+        assert_eq!(settings.bindings[0].header, "authorization");
+        assert_eq!(settings.bindings[0].secret, "api-token");
+        assert_eq!(settings.secret_dir.as_deref(), Some(secret_dir.as_path()));
+
+        let refused = http_request_settings(
+            &["other.example.test:443".to_owned()],
+            Some(&bindings_path),
+            Some(secret_dir),
+        );
+        assert!(refused.is_err(), "binding outside the allowlist must fail");
+    }
 }
