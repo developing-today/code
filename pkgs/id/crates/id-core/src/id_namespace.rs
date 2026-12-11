@@ -747,4 +747,63 @@ mod tests {
             Err(DeclarationError::Duplicate("docs".into()))
         );
     }
+
+    #[test]
+    fn dispatch_delivers_extension_decoded_path_to_declared_handler() {
+        // Oracle: the URI names a registered namespace, its declared
+        // extension codec turns the segment into bytes, and dispatch
+        // receives exactly the declaration's handler ID and decoded path.
+        // Unknown namespaces stop before the handler callback runs.
+        let mut reg = server("example.test");
+        reg.declare(declare(
+            "docs",
+            "docs-handler",
+            Encoding::Extension("hex-v1".to_owned()),
+            NamespaceRules::default(),
+        ))
+        .unwrap();
+
+        let uri = uri("id://example.test/docs/666f6f");
+        let received = reg
+            .dispatch(
+                &uri,
+                |encoding, segments| {
+                    if encoding != "hex-v1" {
+                        return None;
+                    }
+                    let decoded = segments
+                        .iter()
+                        .map(|segment| {
+                            let text = std::str::from_utf8(segment).ok()?;
+                            if text.len() % 2 != 0 {
+                                return None;
+                            }
+                            (0..text.len())
+                                .step_by(2)
+                                .map(|index| u8::from_str_radix(&text[index..index + 2], 16).ok())
+                                .collect::<Option<Vec<_>>>()
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(NamespacePath::Bytes(decoded))
+                },
+                |handler, declaration, path, query| {
+                    assert_eq!(handler.0, "docs-handler");
+                    assert_eq!(declaration.name(), "docs");
+                    assert!(query.is_empty());
+                    path.clone()
+                },
+            )
+            .unwrap();
+        assert_eq!(received, NamespacePath::Bytes(vec![b"foo".to_vec()]));
+
+        let unknown = uri("id://example.test/missing/666f6f");
+        assert!(matches!(
+            reg.dispatch(
+                &unknown,
+                |_encoding, _segments| None,
+                |_handler, _declaration, _path, _query| ()
+            ),
+            Err(ResolveError::UnknownNamespace { .. })
+        ));
+    }
 }
