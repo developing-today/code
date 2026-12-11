@@ -48,7 +48,9 @@ export interface CollectorDeps {
 }
 
 export type BoardOutcome =
-  | { boardId: string; outcome: "landed"; snapshotId: string; emittedEntries: number; pagesFetched: number }
+  | { boardId: string; outcome: "landed"; snapshotId: string; emittedEntries: number; pagesFetched: number;
+      /** DB commit succeeded, but derived cursor persistence failed; next run re-fetches. */
+      cursorError?: string }
   | { boardId: string; outcome: "unchanged" }
   | { boardId: string; outcome: "deferred"; resetAt: number | null }
   | { boardId: string; outcome: "failed"; error: string };
@@ -207,56 +209,72 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
       resolvedByBoard.set(item.boardId as string, list);
     }
     for (const entry of collected) {
-      const outcome = await deps.ingestDoFor(entry.board.id).runSerialized<BoardOutcome>(async (state) => {
-        // A newer fetch/run owns the board now. In particular, do not land
-        // stale rows, publish a stale cursor, or invalidate its revision.
-        if (state.revision !== entry.revision ||
-            (state.lastSnapshotAt !== null && state.lastSnapshotAt >= generatedAt)) {
-          return { result: { boardId: entry.board.id, outcome: "deferred", resetAt: null }, next: state };
-        }
-        const runAt = now();
-        try {
-          landSnapshot(deps.db, {
-            snapshotId: entry.snapshotId,
-            boardId: entry.board.id,
-            generatedAt,
-            audit: entry.audit,
-            counts: entry.counts,
-            items: resolvedByBoard.get(entry.board.id) ?? [],
-            bodies: entry.bodies,
-            now: runAt,
-          });
-        } catch (error) {
-          const message = errorMessage(error);
-          recordIngestFinding(deps.db, {
-            findingId: `ingest-${entry.board.id}-${runAt}`,
-            boardId: entry.board.id,
-            kind: "ingest-failure",
-            severity: "error",
-            summary: `hosted collector landing failed for board ${entry.board.id}: ${message}`,
-            detail: { error: message },
-            now: runAt,
-          });
+      let committed = false;
+      let outcome: BoardOutcome;
+      try {
+        outcome = await deps.ingestDoFor(entry.board.id).runSerialized<BoardOutcome>(async (state) => {
+          // A newer fetch/run owns the board now. In particular, do not land
+          // stale rows, publish a stale cursor, or invalidate its revision.
+          if (state.revision !== entry.revision ||
+              (state.lastSnapshotAt !== null && state.lastSnapshotAt >= generatedAt)) {
+            return { result: { boardId: entry.board.id, outcome: "deferred", resetAt: null }, next: state };
+          }
+          const runAt = now();
+          try {
+            landSnapshot(deps.db, {
+              snapshotId: entry.snapshotId,
+              boardId: entry.board.id,
+              generatedAt,
+              audit: entry.audit,
+              counts: entry.counts,
+              items: resolvedByBoard.get(entry.board.id) ?? [],
+              bodies: entry.bodies,
+              now: runAt,
+            });
+            committed = true;
+          } catch (error) {
+            const message = errorMessage(error);
+            recordIngestFinding(deps.db, {
+              findingId: `ingest-${entry.board.id}-${runAt}`,
+              boardId: entry.board.id,
+              kind: "ingest-failure",
+              severity: "error",
+              summary: `hosted collector landing failed for board ${entry.board.id}: ${message}`,
+              detail: { error: message },
+              now: runAt,
+            });
+            return {
+              result: { boardId: entry.board.id, outcome: "failed", error: message },
+              next: { ...state, lastOutcome: "failed", lastRunAt: runAt },
+            };
+          }
           return {
-            result: { boardId: entry.board.id, outcome: "failed", error: message },
-            next: { ...state, lastOutcome: "failed", lastRunAt: runAt },
+            result: {
+              boardId: entry.board.id, outcome: "landed", snapshotId: entry.snapshotId,
+              emittedEntries: entry.counts.emittedEntries, pagesFetched: entry.pagesFetched,
+            },
+            next: {
+              ...state, etag: entry.etag, lastSnapshotAt: generatedAt,
+              lastSnapshotId: entry.snapshotId, lastOutcome: "landed", lastRunAt: runAt,
+            },
           };
-        }
-        return {
-          result: {
-            boardId: entry.board.id, outcome: "landed", snapshotId: entry.snapshotId,
-            emittedEntries: entry.counts.emittedEntries, pagesFetched: entry.pagesFetched,
-          },
-          next: {
-            ...state, etag: entry.etag, lastSnapshotAt: generatedAt,
-            lastSnapshotId: entry.snapshotId, lastOutcome: "landed", lastRunAt: runAt,
-          },
-        };
-      });
+        });
+      } catch (error) {
+        // runSerialized includes the storage read/write, not just the
+        // callback. A cursor put can reject after a successful DB commit.
+        // Keep that distinction explicit: committed data is landed, and
+        // the old derived cursor remains safe to retry on the next run.
+        const message = errorMessage(error);
+        outcome = committed ? {
+          boardId: entry.board.id, outcome: "landed", snapshotId: entry.snapshotId,
+          emittedEntries: entry.counts.emittedEntries, pagesFetched: entry.pagesFetched,
+          cursorError: message,
+        } : { boardId: entry.board.id, outcome: "failed", error: message };
+      }
       outcomes.set(entry.board.id, outcome);
       if (outcome.outcome === "landed") {
-        // Notification is best-effort after both DB commit and cursor
-        // publication. Failure cannot turn committed data into a failed land.
+        // Notification is best-effort after DB commit and the cursor
+        // persistence attempt. Failure cannot turn committed data into a failed land.
         try {
           await deps.boardDoFor(entry.board.id).snapshotLanded(entry.snapshotId);
         } catch {
