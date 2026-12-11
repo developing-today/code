@@ -1024,18 +1024,32 @@ enum WsInboundFormat {
     PostcardV1,
 }
 
+/// One logical stream is carried by each `id.postcard.v1` WebSocket.
+const POSTCARD_STREAM_ID: u64 = 1;
+
 async fn run_ws_session_with_format(
     hub: &WorldHub,
     socket: WebSocket,
     ping_interval: std::time::Duration,
     inbound_format: WsInboundFormat,
 ) {
+    // The HTTP server has no configured durable Iroh endpoint identity.
+    // Give this postcard connection an ephemeral Ed25519 endpoint ID for
+    // envelope attribution; WSS authenticates the server, and this ID is
+    // not a signature or a durable identity claim.
+    let postcard_sender = (inbound_format == WsInboundFormat::PostcardV1).then(|| {
+        ed25519_dalek::SigningKey::generate(&mut rand::rng())
+            .verifying_key()
+            .to_bytes()
+    });
     let (sender, receiver) = socket.split();
     let mut io = WsIo {
         sender,
         receiver,
         pending: std::collections::VecDeque::new(),
         inbound_format,
+        postcard_sender,
+        next_postcard_sequence: 0,
         ping: tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval),
         awaiting_pong: false,
     };
@@ -1507,6 +1521,11 @@ struct WsIo {
     /// because [`SessionIo::recv`] yields a single inbound unit per call.
     pending: std::collections::VecDeque<Inbound>,
     inbound_format: WsInboundFormat,
+    /// Ephemeral Ed25519 endpoint ID used only by the versioned postcard
+    /// response envelope; `None` preserves the existing JSON carrier.
+    postcard_sender: Option<[u8; 32]>,
+    /// Sequence within this WebSocket's sole postcard response stream.
+    next_postcard_sequence: u64,
     /// Server keepalive cadence (#18620): while `recv` waits, a Ping
     /// goes out on every tick. The first tick is one full interval
     /// after the socket opens (see `run_ws_session`).
@@ -1526,6 +1545,29 @@ struct WsIo {
     /// forever. Pongs therefore never surface from `recv` — only
     /// real frames re-arm the idle deadline.
     awaiting_pong: bool,
+}
+
+impl WsIo {
+    fn postcard_response(&mut self, payload: Vec<u8>) -> Option<Vec<u8>> {
+        let sender = self.postcard_sender?;
+        let sequence = self.next_postcard_sequence;
+        self.next_postcard_sequence = sequence.checked_add(1)?;
+        FrameV1 {
+            major: id_sync::wire_frame::SCHEMA_MAJOR,
+            minor: 0,
+            kind: FrameKind::Direct.wire(),
+            flags: 0,
+            sender,
+            recipient: None,
+            stream_id: POSTCARD_STREAM_ID,
+            sequence,
+            timestamp_ms: 0,
+            extensions: Vec::new(),
+            payload,
+        }
+        .encode()
+        .ok()
+    }
 }
 
 impl SessionIo for WsIo {
@@ -1596,7 +1638,17 @@ impl SessionIo for WsIo {
     }
 
     async fn send(&mut self, frame: String) -> bool {
-        self.sender.send(Message::Text(frame.into())).await.is_ok()
+        if self.postcard_sender.is_some() {
+            let Some(frame) = self.postcard_response(frame.into_bytes()) else {
+                return false;
+            };
+            self.sender
+                .send(Message::Binary(frame.into()))
+                .await
+                .is_ok()
+        } else {
+            self.sender.send(Message::Text(frame.into())).await.is_ok()
+        }
     }
 
     fn supports_bytes(&self) -> bool {
@@ -1604,10 +1656,20 @@ impl SessionIo for WsIo {
     }
 
     async fn send_bytes(&mut self, frame: Vec<u8>) -> bool {
-        self.sender
-            .send(Message::Binary(frame.into()))
-            .await
-            .is_ok()
+        if self.postcard_sender.is_some() {
+            let Some(frame) = self.postcard_response(frame) else {
+                return false;
+            };
+            self.sender
+                .send(Message::Binary(frame.into()))
+                .await
+                .is_ok()
+        } else {
+            self.sender
+                .send(Message::Binary(frame.into()))
+                .await
+                .is_ok()
+        }
     }
 }
 
@@ -3428,7 +3490,14 @@ mod tests {
             .send(ClientMessage::Binary(bytes.into()))
             .await
             .unwrap();
-        assert_eq!(next_frame(&mut client).await.unwrap()["type"], "snapshot");
+        let Some(Ok(ClientMessage::Binary(bytes))) = client.next().await else {
+            panic!("postcard world response must be a binary frame");
+        };
+        let response = FrameV1::decode(&bytes).expect("server response is canonical FrameV1");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&response.payload).unwrap()["type"],
+            "snapshot"
+        );
     }
 
     /// Oracle: the postcard WebSocket carrier returns each world-session
@@ -3484,14 +3553,46 @@ mod tests {
         assert_ne!(response.sender, [0; 32], "server endpoint ID is present");
         assert_ne!(response.sender, [7; 32], "response identifies the server");
         assert_eq!(response.recipient, None);
-        assert_eq!(response.stream_id, 0);
+        assert_eq!(response.stream_id, POSTCARD_STREAM_ID);
         assert_eq!(response.sequence, 0);
         assert_eq!(response.timestamp_ms, 0);
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&response.payload)
-                .unwrap()["type"],
+            serde_json::from_slice::<serde_json::Value>(&response.payload).unwrap()["type"],
             "snapshot"
         );
+
+        let chat = FrameV1 {
+            major: SCHEMA_MAJOR,
+            minor: 0,
+            kind: FrameKind::Direct.wire(),
+            flags: 0,
+            sender: [7; 32],
+            recipient: None,
+            stream_id: 0,
+            sequence: 1,
+            timestamp_ms: 0,
+            extensions: Vec::new(),
+            payload: br#"{"type":"chat","text":"postcard reply"}"#.to_vec(),
+        }
+        .encode()
+        .unwrap();
+        client
+            .send(ClientMessage::Binary(chat.into()))
+            .await
+            .unwrap();
+        let Some(Ok(ClientMessage::Binary(bytes))) = client.next().await else {
+            panic!("postcard event must be a binary frame");
+        };
+        let event = FrameV1::decode(&bytes).expect("event response is canonical FrameV1");
+        assert_eq!(
+            event.sender, response.sender,
+            "server identity stays stable"
+        );
+        assert_eq!(event.stream_id, response.stream_id);
+        assert_eq!(event.sequence, 1, "server sequence advances per response");
+        let event_payload = serde_json::from_slice::<serde_json::Value>(&event.payload).unwrap();
+        assert_eq!(event_payload["type"], "event");
+        assert!(event_payload.to_string().contains("postcard reply"));
     }
 
     /// Oracle: the adapter accepts exactly the direct-message frames whose
