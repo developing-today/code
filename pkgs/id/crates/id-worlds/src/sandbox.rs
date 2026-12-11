@@ -142,8 +142,53 @@ const COMPILED_MODULES_KEPT: usize = if cfg!(test) { 256 } else { 4 };
 /// costliest step of each. Only the compiled code is shared: every
 /// [`Sandbox::compile`] still applies its own limits and export
 /// policy, and every instance gets its own store, fuel and memory.
-static COMPILED_MODULES: std::sync::Mutex<Vec<([u8; 32], Engine, Module)>> =
+static COMPILED_MODULES: std::sync::Mutex<Vec<((RuntimeProfile, [u8; 32]), Engine, Module)>> =
     std::sync::Mutex::new(Vec::new());
+
+/// Engine and compilation-cache identity. Profiles are explicit: existing
+/// callers keep legacy semantics; this does not certify StrictV1 replay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RuntimeProfile {
+    /// Existing on-demand sandbox configuration (not certified StrictV1).
+    #[default]
+    LegacyV1,
+    /// Bounded, CoW-initialized hub pool. Hosts must opt in explicitly.
+    PooledHubV1,
+}
+
+impl RuntimeProfile {
+    /// Stable identity for hosts that key their own runtime caches.
+    pub const fn runtime_profile_id(self) -> &'static str {
+        match self {
+            Self::LegacyV1 => "legacy-v1",
+            Self::PooledHubV1 => "pooled-hub-v1",
+        }
+    }
+
+    fn cache_salt(self) -> &'static str {
+        match self {
+            Self::LegacyV1 => MODULE_CACHE_SALT,
+            Self::PooledHubV1 => "cfg3-pooled-hub-v1",
+        }
+    }
+}
+
+const POOLED_HUB_SLOTS: u32 = 128;
+const POOLED_HUB_MEMORY_BYTES: usize = 16 * 1024 * 1024;
+
+fn profile_engine(profile: RuntimeProfile) -> Result<Engine> {
+    if profile == RuntimeProfile::LegacyV1 {
+        return sandbox_engine();
+    }
+    // Share the allocator across ALL modules; a pool per module would
+    // multiply the host's slot budget. Initialization failure is stable.
+    static POOLED: std::sync::OnceLock<std::result::Result<Engine, String>> =
+        std::sync::OnceLock::new();
+    POOLED
+        .get_or_init(|| new_sandbox_engine(profile, POOLED_HUB_SLOTS).map_err(|e| e.to_string()))
+        .clone()
+        .map_err(anyhow::Error::msg)
+}
 
 /// The engine every guest module is compiled under. This config is
 /// identical on every call (the limits are applied per store at
@@ -151,7 +196,24 @@ static COMPILED_MODULES: std::sync::Mutex<Vec<([u8; 32], Engine, Module)>> =
 /// codegen is a pure function of the module bytes under this fixed
 /// config (see [`MODULE_CACHE_SALT`]).
 fn sandbox_engine() -> Result<Engine> {
+    new_sandbox_engine(RuntimeProfile::LegacyV1, POOLED_HUB_SLOTS)
+}
+
+fn new_sandbox_engine(profile: RuntimeProfile, slots: u32) -> Result<Engine> {
     let mut config = Config::new();
+    if profile == RuntimeProfile::PooledHubV1 {
+        let mut pool = wasmtime::PoolingAllocationConfig::default();
+        pool.total_core_instances(slots)
+            .total_memories(slots)
+            .total_tables(slots)
+            .max_memories_per_module(1)
+            .max_tables_per_module(1)
+            .max_memory_size(POOLED_HUB_MEMORY_BYTES);
+        config.allocation_strategy(wasmtime::InstanceAllocationStrategy::Pooling(pool));
+        config.memory_init_cow(true);
+        config.memory_reservation(POOLED_HUB_MEMORY_BYTES as u64);
+        config.memory_guard_size(32 * 1024 * 1024);
+    }
     config.consume_fuel(true);
     // Quantum boundaries for the burn scheduler (#15577): see
     // [`GUEST_QUANTUM`]. Epoch checks spend no fuel, so a guest's
@@ -248,13 +310,18 @@ fn arm_quanta<T: Send + 'static>(store: &mut Store<T>, turn: GuestTurn, fuel_lim
 /// this process is returned as is, and a new one is kept; otherwise,
 /// and on a miss, it comes from [`load_or_compile_module`]. A failed
 /// compile is not kept.
-fn compiled_module(wasm: &[u8], cache_dir: Option<&Path>, keep: bool) -> Result<(Engine, Module)> {
+fn compiled_module(
+    wasm: &[u8],
+    cache_dir: Option<&Path>,
+    keep: bool,
+    profile: RuntimeProfile,
+) -> Result<(Engine, Module)> {
     if !keep {
-        let engine = sandbox_engine()?;
-        let module = load_or_compile_module(&engine, wasm, cache_dir)?;
+        let engine = profile_engine(profile)?;
+        let module = load_or_compile_module(&engine, wasm, cache_dir, profile)?;
         return Ok((engine, module));
     }
-    let key = *blake3::hash(wasm).as_bytes();
+    let key = (profile, *blake3::hash(wasm).as_bytes());
     // A poisoned lock only means another compile panicked while it
     // held the list; the entries in it are still whole.
     {
@@ -268,8 +335,8 @@ fn compiled_module(wasm: &[u8], cache_dir: Option<&Path>, keep: bool) -> Result<
             return Ok(found);
         }
     }
-    let engine = sandbox_engine()?;
-    let module = load_or_compile_module(&engine, wasm, cache_dir)?;
+    let engine = profile_engine(profile)?;
+    let module = load_or_compile_module(&engine, wasm, cache_dir, profile)?;
     let mut kept = COMPILED_MODULES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -288,6 +355,7 @@ pub struct Sandbox {
     engine: Engine,
     module: Module,
     limits: SandboxLimits,
+    profile: RuntimeProfile,
 }
 
 /// Environment variable naming the guest-module compilation cache
@@ -339,12 +407,18 @@ fn module_cache_dir() -> Option<PathBuf> {
 /// module bytes. Compilation under [`Sandbox::compile_with_cache`]'s
 /// fixed config is a pure function of the bytes, so the digest is
 /// the whole key.
+#[cfg(test)]
 fn module_cache_key(wasm: &[u8]) -> String {
+    module_cache_key_for_profile(wasm, RuntimeProfile::LegacyV1)
+}
+
+fn module_cache_key_for_profile(wasm: &[u8], profile: RuntimeProfile) -> String {
     use sha2::Digest as _;
     use std::fmt::Write as _;
     let digest = sha2::Sha256::digest(wasm);
-    let mut key = String::with_capacity(MODULE_CACHE_SALT.len() + 1 + digest.len() * 2 + 6);
-    key.push_str(MODULE_CACHE_SALT);
+    let salt = profile.cache_salt();
+    let mut key = String::with_capacity(salt.len() + 1 + digest.len() * 2 + 6);
+    key.push_str(salt);
     key.push('-');
     for byte in digest {
         let _ = write!(key, "{byte:02x}");
@@ -463,11 +537,13 @@ fn load_or_compile_module(
     engine: &Engine,
     wasm: &[u8],
     cache_dir: Option<&Path>,
+    profile: RuntimeProfile,
 ) -> Result<Module> {
     fn compile_error(e: impl std::fmt::Display) -> anyhow::Error {
         anyhow::anyhow!("compile Wasm module: {e}")
     }
-    let Some(entry) = cache_dir.map(|dir| dir.join(module_cache_key(wasm))) else {
+    let Some(entry) = cache_dir.map(|dir| dir.join(module_cache_key_for_profile(wasm, profile)))
+    else {
         return Module::new(engine, wasm).map_err(compile_error);
     };
     if let Some(module) = load_cached_module(engine, wasm, &entry) {
@@ -486,7 +562,23 @@ fn load_or_compile_module(
 impl Sandbox {
     /// Compile and validate a guest module against the no-import policy.
     pub fn compile(wasm: &[u8], limits: SandboxLimits) -> Result<Self> {
-        Self::compile_kept(wasm, limits, module_cache_dir().as_deref(), true)
+        Self::compile_with_profile(wasm, limits, RuntimeProfile::LegacyV1)
+    }
+
+    /// Compile under an explicit runtime profile. PooledHubV1 has a
+    /// process-wide budget of 128 resident instances, each at most 16 MiB.
+    /// Pool exhaustion is an instantiation error; hibernation is host-owned.
+    pub fn compile_with_profile(
+        wasm: &[u8],
+        limits: SandboxLimits,
+        profile: RuntimeProfile,
+    ) -> Result<Self> {
+        Self::compile_kept(wasm, limits, module_cache_dir().as_deref(), true, profile)
+    }
+
+    /// Profile identity, including when this sandbox came from a cache hit.
+    pub fn runtime_profile(&self) -> RuntimeProfile {
+        self.profile
     }
 
     /// [`Sandbox::compile`] over an explicit compilation cache
@@ -499,7 +591,7 @@ impl Sandbox {
         limits: SandboxLimits,
         cache_dir: Option<&Path>,
     ) -> Result<Self> {
-        Self::compile_kept(wasm, limits, cache_dir, false)
+        Self::compile_kept(wasm, limits, cache_dir, false, RuntimeProfile::LegacyV1)
     }
 
     /// The body of [`Sandbox::compile`]. `keep` puts the compiled
@@ -511,6 +603,7 @@ impl Sandbox {
         limits: SandboxLimits,
         cache_dir: Option<&Path>,
         keep: bool,
+        profile: RuntimeProfile,
     ) -> Result<Self> {
         ensure!(
             wasm.len() <= limits.module_bytes,
@@ -529,7 +622,7 @@ impl Sandbox {
 
         // A kept or cached module is the identical compiled code; the
         // ABI validation below runs on it exactly as on a fresh compile.
-        let (engine, module) = compiled_module(wasm, cache_dir, keep)?;
+        let (engine, module) = compiled_module(wasm, cache_dir, keep, profile)?;
         let imports: Vec<_> = module
             .imports()
             .map(|i| format!("{}::{}", i.module(), i.name()))
@@ -588,6 +681,7 @@ impl Sandbox {
             engine,
             module,
             limits,
+            profile,
         })
     }
 
@@ -1668,6 +1762,103 @@ mod tests {
     }
 
     #[test]
+    fn pooled_profile_separates_compilation_caches() {
+        // Oracle: profile identity partitions both caches; only identical
+        // bytes AND profiles share code. Legacy remains the default.
+        let wasm = wat::parse_str(ECHO).unwrap();
+        let legacy = Sandbox::compile(&wasm, SandboxLimits::default()).unwrap();
+        let pooled = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::PooledHubV1,
+        )
+        .unwrap();
+        let again = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::PooledHubV1,
+        )
+        .unwrap();
+        assert!(!Module::same(&legacy.module, &pooled.module));
+        assert!(Module::same(&pooled.module, &again.module));
+        assert_eq!(legacy.runtime_profile(), RuntimeProfile::LegacyV1);
+        let dir = tempfile::tempdir().unwrap();
+        for profile in [RuntimeProfile::LegacyV1, RuntimeProfile::PooledHubV1] {
+            Sandbox::compile_kept(
+                &wasm,
+                SandboxLimits::default(),
+                Some(dir.path()),
+                false,
+                profile,
+            )
+            .unwrap();
+            assert!(
+                dir.path()
+                    .join(module_cache_key_for_profile(&wasm, profile))
+                    .exists()
+            );
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn pooled_slots_are_bounded_released_and_reset() {
+        // Oracle: two resident core instances exhaust a two-slot pool;
+        // dropping one releases admission and its bytes do not survive.
+        let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 2).unwrap();
+        let wasm = wat::parse_str(JOURNAL_GUEST).unwrap();
+        let runner = Sandbox {
+            module: Module::new(&engine, &wasm).unwrap(),
+            engine,
+            limits: SandboxLimits::default(),
+            profile: RuntimeProfile::PooledHubV1,
+        };
+        let mut first = runner.instantiate(7).unwrap();
+        first.update(1, b"\x03").unwrap();
+        assert_eq!(first.snapshot().unwrap().unwrap(), 10_u32.to_le_bytes());
+        let second = runner.instantiate(9).unwrap();
+        assert!(runner.instantiate(11).is_err());
+        drop(first);
+        let mut replacement = runner.instantiate(11).unwrap();
+        assert_eq!(
+            replacement.snapshot().unwrap().unwrap(),
+            11_u32.to_le_bytes()
+        );
+        drop(second);
+    }
+
+    #[test]
+    fn pooled_modules_share_one_engine() {
+        // Oracle: different module hashes use the same global pool,
+        // rather than each compilation creating another 128 slots.
+        let a = Sandbox::compile_with_profile(
+            &wat::parse_str(ECHO).unwrap(),
+            SandboxLimits::default(),
+            RuntimeProfile::PooledHubV1,
+        )
+        .unwrap();
+        let b = Sandbox::compile_with_profile(
+            &wat::parse_str(JOURNAL_GUEST).unwrap(),
+            SandboxLimits::default(),
+            RuntimeProfile::PooledHubV1,
+        )
+        .unwrap();
+        assert!(Engine::same(&a.engine, &b.engine));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn pooled_disk_keys_are_profile_separated(wasm in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..1024)) {
+            // Oracle: distinct profile prefixes partition every source digest.
+            proptest::prop_assert_ne!(
+                module_cache_key_for_profile(&wasm, RuntimeProfile::LegacyV1),
+                module_cache_key_for_profile(&wasm, RuntimeProfile::PooledHubV1)
+            );
+            proptest::prop_assert_eq!(module_cache_key(&wasm), module_cache_key_for_profile(&wasm, RuntimeProfile::LegacyV1));
+        }
+    }
+
+    #[test]
     fn nan_guest_output_is_the_canonical_nan() {
         // Oracle (#18745): without NaN canonicalization the guest's
         // arithmetic NaN keeps its platform payload (0x7fa00001 on
@@ -2310,6 +2501,7 @@ mod tests {
                     engine: base.engine.clone(),
                     module: base.module.clone(),
                     limits,
+                    profile: base.profile,
                 };
                 let mut world = runner.instantiate(123).unwrap();
                 world.set_fuel_rate_budget(
