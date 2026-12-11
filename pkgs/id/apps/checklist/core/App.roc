@@ -1,6 +1,8 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import cal.Icalendar
+import cal.Recurrence
 
 ## checklist: offline shared checklists that merge without a server.
 ##
@@ -139,6 +141,7 @@ update = |model, _pid, raw_ev| {
         "delete" => handle_delete(model, cmd.args)
         "clear" => handle_clear(model)
         "filter" => handle_filter(model, cmd.args)
+        "export_vtodo" => handle_export_vtodo(model, cmd.args)
         "sync" => handle_sync(model, cmd.args)
         "syncall" => sync_all(model)
         "conflicts" => { ..model, last_msg: conflict_report(current_ops(model)) }
@@ -154,7 +157,7 @@ update = |model, _pid, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | sync <from> <to> | syncall | conflicts | quit"
+help_text = "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | sync <from> <to> | syncall | conflicts | quit"
 
 handle_as : Model, List(Str) -> Model
 handle_as = |model, args| {
@@ -262,6 +265,51 @@ handle_filter = |model, args| match arg(args, 0) {
     "all" => { ..model, show_done: Bool.True, last_msg: "FILTER all" }
     "open" => { ..model, show_done: Bool.False, last_msg: "FILTER open" }
     _ => { ..model, last_msg: "ERROR: invalid_filter" }
+}
+
+## Export the selected list's reconciled projection. The caller supplies and
+## persists a globally unique namespace plus a reproducible UTC DTSTAMP; item
+## IDs are stable inside that namespace. Tombstones and operation-log metadata
+## are never exported, and the display filter does not hide completed tasks.
+handle_export_vtodo : Model, List(Str) -> Model
+handle_export_vtodo = |model, args| {
+    namespace = arg(args, 0)
+    stamp_text = arg(args, 1)
+    if !valid_vtodo_uid(namespace) {
+        { ..model, last_msg: "ERROR: invalid_vtodo_namespace" }
+    } else {
+        match parse_export_stamp(stamp_text) {
+            Err(_) => { ..model, last_msg: "ERROR: invalid_vtodo_stamp" }
+            Ok(stamp) => {
+                items = List.keep_if(list_items(current_ops(model), model.list), |item| !item.deleted)
+                tasks = List.map(items, |item| {
+                    uid: Str.join_with([namespace, model.list, item.uid], "."),
+                    title: item.text,
+                    done: item.done,
+                })
+                if !List.all(tasks, |task| valid_vtodo_uid(task.uid)) {
+                    { ..model, last_msg: "ERROR: invalid_vtodo_task_uid" }
+                } else {
+                    match Icalendar.export_tasks(stamp, tasks) {
+                        Ok(calendar) => { ..model, last_msg: calendar }
+                        Err(Icalendar.TaskFailure.EmptyCalendar) => { ..model, last_msg: "ERROR: vtodo_empty_list" }
+                        Err(Icalendar.TaskFailure.TooManyTasks) => { ..model, last_msg: "ERROR: vtodo_list_too_large" }
+                        Err(Icalendar.TaskFailure.BadStamp) => { ..model, last_msg: "ERROR: invalid_vtodo_stamp" }
+                        Err(Icalendar.TaskFailure.BadTask({ reason, .. })) =>
+                            { ..model, last_msg: "ERROR: invalid_vtodo_task ${vtodo_task_problem(reason)}" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+vtodo_task_problem : Icalendar.TaskProblem -> Str
+vtodo_task_problem = |problem| match problem {
+    Icalendar.TaskProblem.BadUid => "uid"
+    Icalendar.TaskProblem.DuplicateUid => "duplicate_uid"
+    Icalendar.TaskProblem.TitleTooLong => "title_too_long"
+    Icalendar.TaskProblem.BadTitleControl => "invalid_title"
 }
 
 ## Author an edit to an existing item. The new operation supersedes every
@@ -799,6 +847,35 @@ parse_u64_or = |text, fallback| {
     }
 }
 
+parse_export_stamp : Str -> Try(Icalendar.Stamp, [Invalid])
+parse_export_stamp = |raw| {
+    bytes = Str.to_utf8(raw)
+    year = digits(bytes, 0, 4)
+    month = digits(bytes, 4, 2)
+    day = digits(bytes, 6, 2)
+    hour = digits(bytes, 9, 2)
+    minute = digits(bytes, 11, 2)
+    second = digits(bytes, 13, 2)
+    date = { year: year.value, month: month.value, day: day.value }
+    shape_ok = List.len(bytes) == 16 and byte_at(bytes, 8) == 84 and byte_at(bytes, 15) == 90
+    digits_ok = year.ok and month.ok and day.ok and hour.ok and minute.ok and second.ok
+    if !shape_ok or !digits_ok or !Recurrence.is_valid_date(date) or hour.value > 23 or minute.value > 59 or second.value > 59 {
+        Err(Invalid)
+    } else {
+        Ok({ date: date, hour: hour.value, minute: minute.value, second: second.value })
+    }
+}
+
+## The calendar package requires a conservative RFC-compatible UID alphabet.
+valid_vtodo_uid : Str -> Bool
+valid_vtodo_uid = |text| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    len >= 1 and len <= 128 and List.all(bytes, |b|
+        (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or
+        b == 43 or b == 45 or b == 46 or b == 64 or b == 95)
+}
+
 max_u64 : U64, U64 -> U64
 max_u64 = |a, b| if a > b { a } else { b }
 
@@ -1033,4 +1110,53 @@ expect {
     and replica_digest(back, "bob") == replica_digest(m, "bob")
     and snapshot(restore("not json")) == snapshot(init(0))
     and update(back, 1, "as bob").last_msg == "AS bob ops=6"
+}
+
+# VTODO export reads the selected reconciled list, ignores the display filter
+# and tombstones, and uses the caller's persistent namespace and UTC stamp.
+expect {
+    m = run(init(0), [
+        "list groceries",
+        "add m1 Milk, cheese",
+        "check m1",
+        "add u1 Call Zoë",
+        "add d1 Deleted item",
+        "delete d1",
+        "list errands",
+        "add e1 Pick up parcel",
+        "list groceries",
+        "filter open",
+        "export_vtodo household-01 20261211T090807Z",
+    ])
+    again = run(m, ["export_vtodo household-01 20261211T090807Z"])
+    Str.contains(m.last_msg, "UID:household-01.groceries.m1")
+    and Str.contains(m.last_msg, "DTSTAMP:20261211T090807Z")
+    and Str.contains(m.last_msg, "SUMMARY:Milk\\, cheese")
+    and Str.contains(m.last_msg, "SUMMARY:Call Zoë")
+    and Str.contains(m.last_msg, "STATUS:COMPLETED")
+    and !Str.contains(m.last_msg, "Deleted item")
+    and !Str.contains(m.last_msg, "Pick up parcel")
+    and !Str.contains(m.last_msg, "alice")
+    and m.last_msg == again.last_msg
+}
+
+# An unresolved concurrent completion edit exports the reconciled visible
+# value only; conflict heads and replica operation metadata stay private.
+expect {
+    base = run(init(0), ["add m1 Milk", "sync alice bob"])
+    conflicted = run(base, ["as bob", "check m1", "as alice", "uncheck m1", "syncall", "export_vtodo household-01 20261211T090807Z"])
+    shown = list_items(current_ops(conflicted), "todo")
+    chosen = List.first(shown)
+    exported_status = match chosen {
+        Ok(item) => if item.done { "STATUS:COMPLETED" } else { "STATUS:NEEDS-ACTION" }
+        Err(_) => "missing"
+    }
+    Str.contains(conflicted.last_msg, "UID:household-01.todo.m1")
+    and Str.contains(conflicted.last_msg, exported_status)
+    and !Str.contains(conflicted.last_msg, "conflict")
+    and !Str.contains(conflicted.last_msg, "bob")
+    and (match chosen {
+        Ok(item) => item.done_conflict
+        Err(_) => Bool.False
+    })
 }
