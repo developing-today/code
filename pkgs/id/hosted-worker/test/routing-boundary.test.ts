@@ -53,7 +53,12 @@ test("jurisdiction restriction is selected only in the routing module and the te
 });
 
 test("raw USERS references are confined to routing, WFP metadata, the front door, and platform transfer", () => {
-  assert.deepEqual(filesContaining(/\bUSERS\b/), ["routing.ts", "tenant-ops.ts", "tenant-worker-binding.ts", "worker.ts"]);
+  assert.deepEqual(filesContaining(/\bUSERS\b/), [
+    "routing.ts",
+    "tenant-ops.ts",
+    "tenant-worker-binding.ts",
+    "worker.ts",
+  ]);
 });
 
 test("platform transfer reaches the row-bound source only through userStub (oracle: guarded namespace-use boundary)", () => {
@@ -69,8 +74,14 @@ test("platform transfer reaches the row-bound source only through userStub (orac
   const guard = 'this.requireActor(actor, ["platform"], "tenant Worker upload")';
   assert.ok(upload.includes(guard), "only the platform actor may start source transfer");
   assert.ok(upload.indexOf(guard) < upload.indexOf("this.env.USERS"), "authorization precedes namespace access");
-  assert.ok(upload.includes("const jurisdiction = parseJurisdiction(row.jurisdiction)"), "jurisdiction comes from the persisted tenant row");
-  assert.ok(upload.includes("userStub(this.env.USERS, row.tenant_id, jurisdiction)"), "source routing uses the row's identity and jurisdiction");
+  assert.ok(
+    upload.includes("const jurisdiction = parseJurisdiction(row.jurisdiction)"),
+    "jurisdiction comes from the persisted tenant row",
+  );
+  assert.ok(
+    upload.includes("userStub(this.env.USERS, row.tenant_id, jurisdiction)"),
+    "source routing uses the row's identity and jurisdiction",
+  );
   assert.equal((ops.match(/\buserStub\s*\(/g) ?? []).length, 1, "no other ops path may create a source stub");
 });
 

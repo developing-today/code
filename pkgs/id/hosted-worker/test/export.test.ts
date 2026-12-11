@@ -531,8 +531,9 @@ test("D1 event residency keeps KV, usage detail, and export state on UserDO SQLi
   assert.equal(kvRows[0].key, "prefs.theme");
   assert.equal(kvRows[0].value, "dark");
 
-  const d1Tables = (await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>())
-    .results.map((row) => row.name);
+  const d1Tables = (
+    await tenantDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>()
+  ).results.map((row) => row.name);
   assert.ok(d1Tables.includes("bridge_events"), "the D1 database owns the signed event log");
   for (const table of ["kv", "meta", "usage", "exports"]) {
     assert.equal(d1Tables.includes(table), false, `${table} remains out of tenant D1`);

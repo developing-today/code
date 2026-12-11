@@ -2,11 +2,7 @@
 // The service signature and new-key countersignature are the caller
 // credentials; the pinned public key is configured by the Worker operator.
 
-import {
-  TenancyRegistry,
-  type SignedRebindRecord,
-  type TenancyDatabase,
-} from "./tenancy-registry.ts";
+import { TenancyRegistry, type SignedRebindRecord, type TenancyDatabase } from "./tenancy-registry.ts";
 import { FailClosed } from "./routing.ts";
 import { hexToBytes } from "./ed25519.ts";
 

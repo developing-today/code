@@ -511,11 +511,11 @@ fn c1_negative_security_probes_fail_closed() {
 }
 
 // ---------------------------------------------------------------------------
-// 4. PurityLevel 58-Provider Bijection & Dual-Vector Breaches
+// 4. PurityLevel 60-Provider Bijection & Dual-Vector Breaches
 // ---------------------------------------------------------------------------
 
 #[test]
-fn purity_level_58_provider_bijection_and_fail_closed_probe() {
+fn purity_level_60_provider_bijection_and_fail_closed_probe() {
     let mut counts: BTreeMap<PurityLevel, usize> = BTreeMap::new();
     let mut total = 0usize;
 
@@ -542,7 +542,7 @@ fn purity_level_58_provider_bijection_and_fail_closed_probe() {
         *counts.entry(level).or_default() += 1;
     }
 
-    assert_eq!(total, 58);
+    assert_eq!(total, 60);
     assert_eq!(counts.get(&PurityLevel::L1Pure).copied().unwrap_or(0), 14);
     assert_eq!(
         counts

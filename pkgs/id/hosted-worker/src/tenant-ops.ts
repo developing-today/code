@@ -251,16 +251,19 @@ async function transferControlCall(
   // until the bound source state or migration snapshot supplies it.
   if (clientSideEncryption !== undefined) headers.set(HDR_CSE, clientSideEncryption ? "1" : "0");
   if (databaseId !== null) headers.set(HDR_TENANT_DATABASE_ID, databaseId);
-  const response = await stub.fetch(new Request(`https://tenant-worker.internal${path}`, {
-    method: body === undefined ? "GET" : "POST",
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  }));
-  const value = await response.json().catch(() => null) as unknown;
+  const response = await stub.fetch(
+    new Request(`https://tenant-worker.internal${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+  );
+  const value = (await response.json().catch(() => null)) as unknown;
   if (!response.ok || typeof value !== "object" || value === null || Array.isArray(value)) {
-    const code = typeof value === "object" && value !== null && "error" in value && typeof value.error === "string"
-      ? value.error
-      : response.status;
+    const code =
+      typeof value === "object" && value !== null && "error" in value && typeof value.error === "string"
+        ? value.error
+        : response.status;
     throw new FailClosed(503, "tenant_worker_transfer_failed", `${path} failed: ${String(code)}`);
   }
   return value as Record<string, unknown>;
@@ -277,7 +280,7 @@ async function transferSourceState(
     [HDR_ROUTED]: "restricted",
   });
   const response = await stub.fetch(new Request("https://tenant-worker.internal/v1/state", { headers }));
-  const value = await response.json().catch(() => null) as unknown;
+  const value = (await response.json().catch(() => null)) as unknown;
   if (!response.ok || typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new FailClosed(503, "tenant_worker_transfer_failed", "source UserDO state is unavailable");
   }
@@ -780,7 +783,11 @@ export class TenantOpsDO {
     const row = this.requireRow("tenant Worker upload");
     this.requireState(row, ["db_ready", "active", "suspended", "export_only"], "tenant Worker upload");
     if (row.backend !== "d1" || row.database_id === null) {
-      throw new FailClosed(409, "tenant_worker_database_missing", "tenant Worker upload requires this tenant's provisioned D1 database");
+      throw new FailClosed(
+        409,
+        "tenant_worker_database_missing",
+        "tenant Worker upload requires this tenant's provisioned D1 database",
+      );
     }
     const jurisdiction = parseJurisdiction(row.jurisdiction);
     const scriptName = tenantWorkerScriptName(row.database_id);
@@ -794,14 +801,24 @@ export class TenantOpsDO {
     try {
       candidateModuleDigest = await uploader.moduleDigest();
     } catch {
-      throw new FailClosed(503, "tenant_worker_upload_unavailable", "the tenant Worker module digest could not be verified before upload");
+      throw new FailClosed(
+        503,
+        "tenant_worker_upload_unavailable",
+        "the tenant Worker module digest could not be verified before upload",
+      );
     }
     if (!/^[0-9a-f]{64}$/.test(candidateModuleDigest)) {
       throw new FailClosed(503, "tenant_worker_upload_unavailable", "the tenant Worker module digest is malformed");
     }
-    if (existingActivation !== null &&
-        (existingActivation.databaseId !== row.database_id.toLowerCase() || existingActivation.scriptName !== scriptName)) {
-      throw new FailClosed(409, "tenant_worker_activation_mismatch", "the existing activation does not match this tenant's deterministic script");
+    if (
+      existingActivation !== null &&
+      (existingActivation.databaseId !== row.database_id.toLowerCase() || existingActivation.scriptName !== scriptName)
+    ) {
+      throw new FailClosed(
+        409,
+        "tenant_worker_activation_mismatch",
+        "the existing activation does not match this tenant's deterministic script",
+      );
     }
     // A WFP namespace has one deterministic script name and the front door
     // routes by D1 id. Replacing its code while the old proof is active would
@@ -809,8 +826,11 @@ export class TenantOpsDO {
     // Keep the current route authoritative until versioned scripts can be
     // switched atomically with a new central proof.
     if (existingActivation !== null && existingActivation.moduleDigest !== candidateModuleDigest) {
-      throw new FailClosed(409, "tenant_worker_module_update_requires_versioned_script",
-        "an active tenant Worker cannot change modules until a versioned script route is available");
+      throw new FailClosed(
+        409,
+        "tenant_worker_module_update_requires_versioned_script",
+        "an active tenant Worker cannot change modules until a versioned script route is available",
+      );
     }
     const receipt = await uploader.upload({
       tenantId: row.tenant_id,
@@ -827,7 +847,11 @@ export class TenantOpsDO {
       !/^[0-9a-f]{64}$/.test(receipt.moduleDigest) ||
       receipt.moduleDigest !== candidateModuleDigest
     ) {
-      throw new FailClosed(503, "tenant_worker_upload_mismatch", "the upload receipt does not match this tenant's database and script");
+      throw new FailClosed(
+        503,
+        "tenant_worker_upload_mismatch",
+        "the upload receipt does not match this tenant's database and script",
+      );
     }
     this.setMeta("tenant_worker_uploaded", JSON.stringify(receipt));
     this.journal(at, "tenant_worker_uploaded", row.state, row.state, actor, { ...receipt });
@@ -851,11 +875,24 @@ export class TenantOpsDO {
           if (typeof state.client_side_encryption === "boolean") clientSideEncryption = state.client_side_encryption;
           return state;
         },
-        sourceFence: () => transferControlCall(source, "/v1/migration/fence", row.tenant_id, jurisdiction, clientSideEncryption, null),
+        sourceFence: () =>
+          transferControlCall(source, "/v1/migration/fence", row.tenant_id, jurisdiction, clientSideEncryption, null),
         sourceControl: async (path, body) => {
-          const result = await transferControlCall(source, path, row.tenant_id, jurisdiction, clientSideEncryption, null, body);
-          if (path === "/v1/migration/snapshot" && result.binding_id === row.tenant_id &&
-            result.migration_id === body.migration_id && typeof result.client_side_encryption === "boolean") {
+          const result = await transferControlCall(
+            source,
+            path,
+            row.tenant_id,
+            jurisdiction,
+            clientSideEncryption,
+            null,
+            body,
+          );
+          if (
+            path === "/v1/migration/snapshot" &&
+            result.binding_id === row.tenant_id &&
+            result.migration_id === body.migration_id &&
+            typeof result.client_side_encryption === "boolean"
+          ) {
             clientSideEncryption = result.client_side_encryption;
           }
           return result;
@@ -864,7 +901,15 @@ export class TenantOpsDO {
           if (clientSideEncryption === undefined) {
             throw new FailClosed(503, "tenant_worker_transfer_failed", "source CSE identity is unproven");
           }
-          return transferControlCall(target, path, row.tenant_id, jurisdiction, clientSideEncryption, row.database_id, body);
+          return transferControlCall(
+            target,
+            path,
+            row.tenant_id,
+            jurisdiction,
+            clientSideEncryption,
+            row.database_id,
+            body,
+          );
         },
         publish: (proof) => registry.publishTenantWorkerActivation(row.tenant_id, proof),
       },

@@ -131,12 +131,12 @@ bash pkgs/id/examples/tutorials/notes-wall/verify.sh
 
 `verify.sh` runs four stages and stops at the first failure:
 
-| Stage | What runs | What it proves |
-| --- | --- | --- |
-| 1 | `roc test core/main.roc` | the app's 11 expects plus the shared library's expects pass |
-| 2 | `program/build.sh`, `web/build.sh`, `stdio/build.sh` | the same package compiles for roc-world Wasm, roc-web-wasm and native x64musl |
-| 3 | `python3 -B verify_specializations.py` | the sidecar declaration is well formed (Step 4) |
-| 4 | `node verify.mjs` | the built artifacts behave the same on every surface |
+| Stage | What runs                                            | What it proves                                                                |
+| ----- | ---------------------------------------------------- | ----------------------------------------------------------------------------- |
+| 1     | `roc test core/main.roc`                             | the app's 11 expects plus the shared library's expects pass                   |
+| 2     | `program/build.sh`, `web/build.sh`, `stdio/build.sh` | the same package compiles for roc-world Wasm, roc-web-wasm and native x64musl |
+| 3     | `python3 -B verify_specializations.py`               | the sidecar declaration is well formed (Step 4)                               |
+| 4     | `node verify.mjs`                                    | the built artifacts behave the same on every surface                          |
 
 `verify.mjs` drives real artifacts, with no mocks:
 
@@ -195,12 +195,12 @@ The `roc-world` card lists the entry as active, with `needs: fs.sandbox.write`. 
 
 What is real today, and what is not:
 
-| Piece | Status |
-| --- | --- |
-| The app's identical behaviour on stdio, web Wasm, HTTP, Gemini and telnet | **Shipped and verified**: `verify.mjs` checks 20 assertions against real binaries |
-| `export` recording the request in the model on every platform | **Shipped**: a pure `update` branch, covered by expects and the stdio check |
-| Declaration format, validation, and pre-flight card text | **Library contract landed; host serving designed**: validated and rendered by both `verify_specializations.py` and `id-caps::specialization` (`cargo test -p id-caps --test platform_conformance_kit`); pre-flight wire endpoints remain unshipped |
-| A host actually writing files for `export` on `roc-world` | **Not implemented**. The app issues no `fs.sandbox.write` request; wiring it needs the capability path plus runtime host enforcement (`IDEA-0447` / `IDEA-0533`) |
+| Piece                                                                     | Status                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The app's identical behaviour on stdio, web Wasm, HTTP, Gemini and telnet | **Shipped and verified**: `verify.mjs` checks 20 assertions against real binaries                                                                                                                                                                                                                                        |
+| `export` recording the request in the model on every platform             | **Shipped**: a pure `update` branch, covered by expects and the stdio check                                                                                                                                                                                                                                              |
+| Declaration format, validation, and pre-flight card text                  | **Library contract landed; host serving designed**: validated and rendered by both `verify_specializations.py` and `id-caps::specialization` (`cargo test -p id-caps --test platform_conformance_kit`); pre-flight wire endpoints remain unshipped                                                                       |
+| A host actually writing files for `export` on `roc-world`                 | **Not implemented**. The app issues no `fs.sandbox.write` request; wiring it needs the capability path plus runtime host enforcement (`IDEA-0447` / `IDEA-0533`)                                                                                                                                                         |
 | Hosts refusing undeclared specializations; signed specialization manifest | **Library contract landed; runtime enforcement designed** (`IDEA-0447` / `IDEA-0533`): `id-caps::specialization` computes canonical digests and evaluates pre-flight parity in Rust, and `platform_declaration.rs` reserves the `specializations` extension name; `app.toml` promotion and host refusal remain follow-up |
 
 ## Choosing a purity level and effects
