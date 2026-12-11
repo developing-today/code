@@ -1,0 +1,272 @@
+//! Signed-world CLI invitation refusal tests.
+//!
+//! Oracle: `cmd_world` returns the same refusal for expired and consumed
+//! capabilities, admits no client, leaves the host event cursor unchanged,
+//! creates no receipt, and never includes the invitation bearer in an error.
+
+use std::{collections::BTreeSet, net::SocketAddr, time::Duration};
+
+use ed25519_dalek::SigningKey;
+use id_worlds::{
+    program_bundle::{CapabilityReleaseInputs, ProgramSpec, export_with_capability_release},
+    world::{JoinCapability, WorldCore, WorldHandle, WorldLimits},
+    world_hub::WorldHub,
+    world_net::{WORLD_ALPN, WorldClient, WorldProtocol},
+    world_session::WorldService,
+};
+use iroh::{
+    Endpoint, EndpointAddr, TransportAddr,
+    endpoint::{RelayMode, presets},
+    protocol::Router,
+};
+use iroh_blobs::store::mem::MemStore;
+use tempfile::TempDir;
+
+use crate::cli::{WorldCommand, WorldJoinArgs, WorldVia};
+
+use super::{cmd_world, invitation, join};
+
+const ADMIN_TOKEN: &str = "invitation-refusal-test-admin";
+const REFUSAL: &str = "Invitation refused: it may name another world or be expired or revoked; check the invitation and ask the host for a fresh one.";
+
+struct TestHost {
+    endpoint: Endpoint,
+    router: Router,
+    address: EndpointAddr,
+    addr: SocketAddr,
+    addr: SocketAddr,
+    journal: WorldHandle,
+    module_hash: String,
+    release_identity: String,
+    publisher: String,
+}
+
+impl TestHost {
+    async fn start() -> Self {
+        let publisher_key = SigningKey::from_bytes(&[7; 32]);
+        let bundle = export_with_capability_release(
+            include_bytes!("../../../../../examples/roc-counter/counter.wasm").to_vec(),
+            ProgramSpec {
+                name: "counter",
+                version: 1,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            CapabilityReleaseInputs {
+                requested: BTreeSet::from(["chat.say".to_owned()]),
+                optional: BTreeSet::new(),
+            },
+            &publisher_key,
+        )
+        .unwrap();
+        let module_hash = bundle.manifest().content_hash.clone();
+        let release_identity = module_hash.clone();
+        let publisher = bundle.manifest().author.clone();
+
+        let world = WorldHandle::spawn(WorldCore::new("arena", WorldLimits::default()).unwrap());
+        let journal = world.clone();
+        let service = WorldService::new(world, Some(ADMIN_TOKEN.to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![publisher_key.verifying_key().to_bytes()]);
+        service
+            .install_bundle(Some(ADMIN_TOKEN), &bundle.to_bytes(), 1)
+            .await
+            .unwrap();
+
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let addr = endpoint.bound_sockets()[0];
+        let address = EndpointAddr::from_parts(endpoint.id(), [TransportAddr::Ip(addr)]);
+        let router = Router::builder(endpoint.clone())
+            .accept(
+                WORLD_ALPN,
+                WorldProtocol::new(WorldHub::single_named("arena", service)),
+            )
+            .spawn();
+        Self {
+            endpoint,
+            router,
+            address,
+            addr,
+            addr,
+            journal,
+            module_hash,
+            release_identity,
+            publisher,
+        }
+    }
+
+    async fn issue(&self, name: &str, expires_secs: u64, uses: Option<u32>) -> String {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut client = WorldClient::connect(&endpoint, self.address.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let capability = client
+            .invite_with_role(ADMIN_TOKEN, name, Some(expires_secs), uses, None)
+            .await
+            .unwrap();
+        client.close();
+        endpoint.close().await;
+        capability
+    }
+
+    fn invitation(&self, capability: String) -> String {
+        invitation::WorldInvitation::new(
+            self.endpoint.id().to_string(),
+            "arena".to_owned(),
+            capability,
+            self.module_hash.clone(),
+            self.release_identity.clone(),
+            self.publisher.clone(),
+        )
+        .unwrap()
+        .encode()
+        .unwrap()
+    }
+
+    async fn cursor(&self, capability: &str) -> u64 {
+        self.journal
+            .events_after(JoinCapability::from_wire(capability.to_owned()), 0)
+            .await
+            .unwrap()
+            .current_sequence
+    }
+
+    async fn consume(&self, capability: &str) {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut client = WorldClient::connect(&endpoint, self.address.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let module = join::verified_module(&mut client, capability)
+            .await
+            .unwrap()
+            .unwrap();
+        client
+            .send_json(&join::join_frame(capability, None, Some(&module)))
+            .await
+            .unwrap();
+        let snapshot = client.recv_json().await.unwrap().unwrap();
+        assert_eq!(snapshot["type"], "snapshot");
+        client.close();
+        endpoint.close().await;
+    }
+
+    async fn stop(self) {
+        let _ = self.router.shutdown().await;
+        self.endpoint.close().await;
+    }
+}
+
+fn join_args(
+    invitation: String,
+    receipt: &std::path::Path,
+    world: Option<&str>,
+    addr: SocketAddr,
+) -> WorldJoinArgs {
+    WorldJoinArgs {
+        node: None,
+        capability: None,
+        invitation: Some(invitation),
+        receipt: Some(receipt.to_path_buf()),
+        after: None,
+        command_mode: true,
+        json: true,
+        via: WorldVia::Iroh,
+        ssh_host_key: None,
+        world: world.map(str::to_owned),
+        addrs: vec![addr],
+        no_relay: true,
+        module_hash: None,
+        release_identity: None,
+    }
+}
+
+async fn rejected_join(
+    addr: SocketAddr,
+    invitation: String,
+    receipt: &std::path::Path,
+    world: Option<&str>,
+) -> String {
+    cmd_world(WorldCommand::Join(join_args(
+        invitation, receipt, world, addr,
+    )))
+    .await
+    .unwrap_err()
+    .to_string()
+}
+
+#[tokio::test]
+async fn signed_app_refuses_wrong_world_expired_and_consumed_invitations() {
+    let host = TestHost::start().await;
+    let receipts = TempDir::new().unwrap();
+    let audit = host.issue("journal-reader", 300, None).await;
+
+    let expiring = host.issue("expiring", 1, Some(1)).await;
+    let wrong_world_invitation = host.invitation(expiring.clone());
+    let wrong_world_receipt = receipts.path().join("wrong-world.json");
+    let before_wrong_world = host.cursor(&audit).await;
+    let wrong_world = rejected_join(
+        host.addr,
+        wrong_world_invitation.clone(),
+        &wrong_world_receipt,
+        Some("elsewhere"),
+    )
+    .await;
+    assert!(wrong_world.contains("invitation names world arena"));
+    assert!(!wrong_world.contains(&wrong_world_invitation));
+    assert!(!wrong_world.contains(&expiring));
+    assert!(!wrong_world_receipt.exists());
+    assert_eq!(host.cursor(&audit).await, before_wrong_world);
+
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let expired_receipt = receipts.path().join("expired.json");
+    let before_expired = host.cursor(&audit).await;
+    let expired = rejected_join(
+        host.addr,
+        wrong_world_invitation.clone(),
+        &expired_receipt,
+        None,
+    )
+    .await;
+    assert!(expired.contains(REFUSAL), "{expired}");
+    assert!(!expired.contains(&wrong_world_invitation));
+    assert!(!expired.contains(&expiring));
+    assert!(!expired_receipt.exists());
+    assert_eq!(host.cursor(&audit).await, before_expired);
+
+    let consumed_capability = host.issue("single-use", 60, Some(1)).await;
+    let consumed_invitation = host.invitation(consumed_capability.clone());
+    host.consume(&consumed_capability).await;
+    let consumed_receipt = receipts.path().join("consumed.json");
+    let before_consumed = host.cursor(&audit).await;
+    let consumed = rejected_join(
+        host.addr,
+        consumed_invitation.clone(),
+        &consumed_receipt,
+        None,
+    )
+    .await;
+    assert!(consumed.contains(REFUSAL), "{consumed}");
+    assert!(!consumed.contains(&consumed_invitation));
+    assert!(!consumed.contains(&consumed_capability));
+    assert!(!consumed_receipt.exists());
+    assert_eq!(host.cursor(&audit).await, before_consumed);
+
+    host.stop().await;
+}

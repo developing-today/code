@@ -27,6 +27,8 @@ use crate::{
 
 mod announce;
 mod invitation;
+#[cfg(test)]
+mod invitation_refusal_tests;
 mod join;
 mod journal;
 mod locks;
