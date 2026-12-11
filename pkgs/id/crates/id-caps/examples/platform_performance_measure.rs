@@ -9,7 +9,8 @@ use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::{SignedPlatformDeclaration, gemini_platform_declaration};
 use id_caps::platform_performance::PerformanceBudgetStatus;
 use id_caps::platform_performance_fixture::{
-    ECS_WORKLOAD_FIXTURE_ID, EcsWorkloadFixture, GuestRuntimeProfile, HostProfile,
+    ECS_WORKLOAD_FIXTURE_ID, ECS_WORKLOAD_FIXTURE_VERSION, EcsWorkloadFixture, GuestRuntimeProfile,
+    HostProfile,
 };
 use id_caps::preflight::{DeclaredSide, ScannedSide, preflight_with_update_budget};
 use serde_json::json;
@@ -93,11 +94,29 @@ fn main() -> anyhow::Result<()> {
         serde_json::to_string_pretty(&json!({
             "identity_kind": "PUBLIC_DEMO_ONLY_NOT_PRODUCTION",
             "platform": "gemini",
+            "platform_declaration": {
+                "format_version": declaration.declaration.format_version,
+                "platform": declaration.declaration.platform,
+                "identity_public_key_hex": declaration.declaration.identity.to_hex(),
+                "epoch": declaration.declaration.epoch,
+                "version": {
+                    "major": declaration.declaration.version.major,
+                    "minor": declaration.declaration.version.minor
+                },
+                "issued_at": declaration.declaration.issued_at,
+                "expires_at": declaration.declaration.expires_at,
+                "components": declaration.declaration.components,
+                "offered_capabilities": declaration.declaration.offered_capabilities,
+                "reserved_extensions": declaration.declaration.reserved_extensions,
+                "signature_hex": declaration_signature
+            },
             "platform_declaration_v1_digest": declaration.declaration.digest(),
             "platform_identity_public_key_hex": declaration.declaration.identity.to_hex(),
             "platform_declaration_signature_hex": declaration_signature,
             "evidence_format_version": evidence.evidence.format_version,
+            "base_declaration_digest": evidence.evidence.base_declaration_digest,
             "fixture": ECS_WORKLOAD_FIXTURE_ID,
+            "fixture_version": ECS_WORKLOAD_FIXTURE_VERSION,
             "fixture_digest": evidence.evidence.fixture_digest,
             "query_profile": ["position.iter", "velocity.read"],
             "component_access": ["position:write", "velocity:read"],
