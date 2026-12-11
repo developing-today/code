@@ -34,6 +34,36 @@ export class GraphZoomModel {
   #baseline: { pointerIds: [number, number]; centroid: { x: number; y: number }; distance: number; transform: ViewportTransform } | null = null;
   #cancelledUntilEmpty = false;
 
+  /** Change local zoom around one point in the graph viewport. */
+  zoomBy(factor: number, anchor: { x: number; y: number }): ZoomSnapshot {
+    if (!Number.isFinite(factor) || factor <= 0 || !Number.isFinite(anchor.x) || !Number.isFinite(anchor.y)) {
+      return this.#current();
+    }
+    const current = this.#snapshot.transform;
+    const scale = Math.max(MIN_GRAPH_SCALE, Math.min(MAX_GRAPH_SCALE, current.scale * factor));
+    const ratio = scale / current.scale;
+    this.#baseline = null;
+    this.#snapshot = {
+      ...this.#snapshot,
+      transform: {
+        offsetX: anchor.x - ratio * (anchor.x - current.offsetX),
+        offsetY: anchor.y - ratio * (anchor.y - current.offsetY),
+        scale,
+      },
+    };
+    return this.#current();
+  }
+
+  /** Restore the local viewport transform without changing world state. */
+  resetZoom(): ZoomSnapshot {
+    this.#baseline = null;
+    this.#snapshot = {
+      ...this.#snapshot,
+      transform: { offsetX: 0, offsetY: 0, scale: 1 },
+    };
+    return this.#current();
+  }
+
   handle(input: ZoomInput): ZoomSnapshot {
     switch (input.type) {
       case "down": {

@@ -584,6 +584,7 @@ describe("web shell conformance", () => {
     });
     const screen = view.querySelector<HTMLElement>(".id-world-screen");
     if (!screen) throw new Error("the graph screen was not rendered");
+    expect(view.style.touchAction).toBe("pan-x pan-y");
     const initialTransform = screen.style.transform;
     const sentBeforeGesture = session.transcript.filter((entry) => entry.from === "client").length;
 
@@ -617,6 +618,9 @@ describe("web shell conformance", () => {
     q<HTMLButtonElement>("[data-world-zoom-reset]").click();
     expect(q("[data-world-zoom-level]").textContent).toBe("100%");
     expect(screen.style.transform).toBe(initialTransform);
+    const ordinaryClick = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 });
+    view.dispatchEvent(ordinaryClick);
+    expect(ordinaryClick.defaultPrevented).toBe(false);
     expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
   });
 
