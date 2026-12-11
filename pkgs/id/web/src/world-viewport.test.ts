@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { GraphZoomModel, viewportCellsForPane, type PaneMetrics, type ZoomInput } from "./world-viewport";
+import { GraphZoomModel, MAX_GRAPH_SCALE, MIN_GRAPH_SCALE, viewportCellsForPane, type PaneMetrics, type ZoomInput } from "./world-viewport";
 
 // Oracle: the cell-grid geometry itself — the reported viewport is the
 // pane's content box divided by the cell size (0.6em by 1em), floored and
@@ -78,5 +78,20 @@ describe("local graph pinch zoom", () => {
         expect({ offset_x: snapshot.transform.offsetX, offset_y: snapshot.transform.offsetY, scale: snapshot.transform.scale }, `${scenario.name} transform`).toEqual(checkpoint.transform);
       }
     }
+  });
+
+  it("supports bounded keyboard zoom around the graph viewport center", () => {
+    const model = new GraphZoomModel();
+    const first = model.zoomBy(1.2, { x: 50, y: 40 });
+    expect(first.transform).toEqual({ offsetX: -10, offsetY: -8, scale: 1.2 });
+
+    const maximum = model.zoomBy(100, { x: 50, y: 40 });
+    expect(maximum.transform.scale).toBe(MAX_GRAPH_SCALE);
+    expect(maximum.transform.offsetX).toBeCloseTo(50 - (MAX_GRAPH_SCALE / first.transform.scale) * 60);
+
+    const minimum = model.zoomBy(0.001, { x: 50, y: 40 });
+    expect(minimum.transform.scale).toBe(MIN_GRAPH_SCALE);
+    const reset = model.resetZoom();
+    expect(reset.transform).toEqual({ offsetX: 0, offsetY: 0, scale: 1 });
   });
 });
