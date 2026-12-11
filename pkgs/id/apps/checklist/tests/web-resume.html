@@ -12,8 +12,10 @@
       import { defaultSessionPool, registerRocWasmApp } from "../../../examples/roc-web-wasm/web/embed.mjs";
 
       const sessionId = `checklist-${new URL(location.href).searchParams.get("window") ?? "primary"}`;
-      document.querySelector("roc-wasm-app").setAttribute("session-id", sessionId);
+      const host = document.querySelector("roc-wasm-app");
+      host.setAttribute("session-id", sessionId);
       registerRocWasmApp();
+      host.setAttribute("src", "/apps/checklist/web/checklist-web.wasm");
       window.checklistRecords = (sessionId) => defaultSessionPool.getRecords(sessionId);
     </script>
   </head>
@@ -21,7 +23,6 @@
     <roc-wasm-app
       app="checklist"
       mode="embed"
-      src="/apps/checklist/web/checklist-web.wasm"
       session-id="checklist-primary"
     ></roc-wasm-app>
   </body>
