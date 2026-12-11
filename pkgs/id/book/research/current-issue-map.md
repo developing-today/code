@@ -1,6 +1,226 @@
 # Current ID issue map
 
-This chapter is the single canonical live issue census and dependency map for the ID programme in `developing-today/code`, captured via read-only GitHub REST + GraphQL through `fleet gh` at **2026-12-07T05:05Z** (lane 2226-J census, December 6, 2026 Central). It supersedes the 2026-11-30T10:26:14Z census recorded in the previous edition of this chapter. The retired November 23 duplicate ID issue map and delta chapters remain retired; historical November 23 routing assignments remain preserved in [Route each open issue to its next proof](roadmap-routing.md) alongside its SHA-256-pinned archival JSON (`evidence/issue-map.json`). [Download the complete record](evidence/current-issues.json).
+## December 10 pickup order
+
+Start with the [product milestones and parallel work](https://github.com/developing-today/code/blob/main/doc/2026-12-11_id-pickup-review/README.md) and the [machine-readable issue census](evidence/pickup-census-2026-12-10.json). The census scanned **681 open repository issues** at 2026-12-11T00:10Z. The three ID labels covered 144 issues; the fourth roadmap label brought the total to 145. The table includes **184** after adding research filings, programme children and relevant cross-project dependencies.
+
+The order honors urgent repairs, then the requested app and platform milestones within each group. Groups distinguish candidate work from trackers, review, holds and open prerequisites. GitHub labels can lag the queue. Read the newest issue comments, check the active PR and Fleet claim, and hand an in-flight item back to its current owner. For example, #21840 already has a fix in [PR #21842](https://github.com/developing-today/code/pull/21842). The [December 7 census](#december-7-baseline) remains available for comparison.
+
+
+### Candidate – recheck queue
+
+| Rank | Issue | Work | Open native prerequisites |
+| ---: | --- | --- | --- |
+| 1 | [#21054](https://github.com/developing-today/code/issues/21054) | Land or close the 75-PR spec-gen `test(...)` draft pile with landing verification | — |
+| 2 | [#20788](https://github.com/developing-today/code/issues/20788) | Research-inventory triage into issue-ready packets | — |
+| 3 | [#21467](https://github.com/developing-today/code/issues/21467) | id(conformance): 6-suite Platform Conformance Test Kit (id-platform-conformance) and id world test-matrix app shortfall runner | — |
+| 4 | [#21850](https://github.com/developing-today/code/issues/21850) | id(book): derive the current packaged app roster from manifests and attach surface proof (IDEA-0667) | — |
+| 5 | [#21851](https://github.com/developing-today/code/issues/21851) | ID apps: find a past note through Atlas and open its permitted source revision across two hosts | — |
+| 6 | [#21552](https://github.com/developing-today/code/issues/21552) | feat(id-apps): Starter Conformance Library Slice 2 — Personal iCalendar & Shared CRDT Free/Busy Calendar Family | — |
+| 7 | [#21554](https://github.com/developing-today/code/issues/21554) | feat(id-apps): everyday utility gap suite (checklists, iroh file drop, collaborative whiteboard, standalone polls, timers, pastebin, RSS reader, contact book) | — |
+| 8 | [#21852](https://github.com/developing-today/code/issues/21852) | id(apps,sync): declare bounded offline working sets and show local readiness (IDEA-0369) | — |
+| 9 | [#21847](https://github.com/developing-today/code/issues/21847) | feat(id): present an unchanged Sketch world in Godot desktop and web exports | — |
+| 10 | [#21848](https://github.com/developing-today/code/issues/21848) | feat(id): add a Phaser browser presenter with scene restart and input parity coverage | — |
+| 11 | [#21849](https://github.com/developing-today/code/issues/21849) | research(id): qualify Unity and Unreal packaging for the ID shell contract | — |
+| 12 | [#21846](https://github.com/developing-today/code/issues/21846) | id(input): negotiate two-contact pinch-to-zoom for graph navigation across Android and web (IDEA-0662) | — |
+| 13 | [#21844](https://github.com/developing-today/code/issues/21844) | id(input): tilt-to-navigate across Android and web with an optional gyroscope provider (IDEA-0660) | — |
+| 14 | [#21845](https://github.com/developing-today/code/issues/21845) | id(apps): tap an NFC tag to preview an existing ID object across readers (IDEA-0661) | — |
+| 15 | [#18632](https://github.com/developing-today/code/issues/18632) | bench(atlas/A6): search latency at fixed recall — monolith vs service fan-out vs D1 | — |
+| 16 | [#21853](https://github.com/developing-today/code/issues/21853) | id(caps): expose measured ECS workload classes through signed platform preflight (IDEA-0528) | — |
+| 17 | [#21535](https://github.com/developing-today/code/issues/21535) | id(render): reconcile #5849 vocabulary.rs with runtime semantic/1 kinds and complete 10 fallthrough lowerers | — |
+| 18 | [#21464](https://github.com/developing-today/code/issues/21464) | id(caps): honest platform specialization declarations (id.specialization-manifest.v1) and 4-transport pre-connect API | — |
+| 19 | [#21539](https://github.com/developing-today/code/issues/21539) | id(caps): implement Capability-Requirement Expression Language (id-cap-expr/1) and RocCap runtime probe ABI | — |
+| 20 | [#21537](https://github.com/developing-today/code/issues/21537) | id(render): design and implement semantic/2 cross-platform component kinds (12 portable components + 7-platform degradation) | — |
+| 21 | [#20637](https://github.com/developing-today/code/issues/20637) | atlas-search: thread tenant and policy epoch from REST and MCP callers into the bounded cache | — |
+| 22 | [#21460](https://github.com/developing-today/code/issues/21460) | feat(graph): GraphSub v1 live subscriptions with causal watermarks, credit backpressure, and capability-cohort coalesced fan-out | — |
+| 23 | [#21470](https://github.com/developing-today/code/issues/21470) | id: design & implement unified Jini-style distributed leasing (id-lease) across capabilities, grants, sessions, and namespaces | — |
+| 24 | [#21498](https://github.com/developing-today/code/issues/21498) | feat(id-caps): operator-chosen [storage.needs], isolated fs.scoped (cap-std/openat2), fs.host.explicit, and compound FS+HTTP disclosure | — |
+| 25 | [#21508](https://github.com/developing-today/code/issues/21508) | feat(id-store): generalized petnames, multi-upstream namespace resolver chains, Jini-leased bindings, UTS #39 confusables, and anti-hijack diffing | — |
+| 26 | [#21519](https://github.com/developing-today/code/issues/21519) | feat(graph): wire GraphQueryIR onto GraphIndex with authority-bound KeysetCursorV2 and retraction table | — |
+| 27 | [#21527](https://github.com/developing-today/code/issues/21527) | feat(caps): unify IdCapChain v2 and id-willow/v1 profile (Meadowcap 3D areas + delegation.rs + 4-layer distributed revocation) | — |
+| 28 | [#21546](https://github.com/developing-today/code/issues/21546) | fix(web): harden all WebSocket routes (frame caps, /ws/stream auth & lag) and add binary #5808 postcard + Sec-WebSocket-Protocol routing | — |
+| 29 | [#21548](https://github.com/developing-today/code/issues/21548) | feat(sync,worlds): canonical wire-invariant envelope (ID-ENV/1) over #5808 postcard schema with signed asymmetric reply_route | — |
+| 30 | [#6276](https://github.com/developing-today/code/issues/6276) | id(phase-14): Hosted worlds & always-on hosting — core topic (research + design) | — |
+| 31 | [#2294](https://github.com/developing-today/code/issues/2294) | id: build: grant service — pending-transfer grants (register/vest/void) with control-plane grant records | — |
+| 32 | [#5523](https://github.com/developing-today/code/issues/5523) | id: implement Jurisdiction-aware per-user hosted stores (design #2283) | — |
+| 33 | [#5685](https://github.com/developing-today/code/issues/5685) | design(id): DoS suite & performance benchmark programme — adversarial CI coverage and per-interface regression gates | — |
+| 34 | [#5964](https://github.com/developing-today/code/issues/5964) | id: design: dynamic user functions — server-compiled DLLs, hot-swap into running worlds without world recompile | — |
+| 35 | [#6513](https://github.com/developing-today/code/issues/6513) | id: implement Notion importer per #6436 design | — |
+| 36 | [#9092](https://github.com/developing-today/code/issues/9092) | impl(atlas-search): search v1 — build-out, Workers fan-out, shard benchmarks, cache policy, second embedder | — |
+| 37 | [#10697](https://github.com/developing-today/code/issues/10697) | id(phase-14): hosted worlds v1 P5 — basement-cluster deployment pack | — |
+| 38 | [#13411](https://github.com/developing-today/code/issues/13411) | SSO (#9077): GitHub federated login | — |
+| 39 | [#13794](https://github.com/developing-today/code/issues/13794) | SAML S2 — conformance: SAMLtest.id validation for the minimal IdP | — |
+| 40 | [#14862](https://github.com/developing-today/code/issues/14862) | id-world: Rock checkers and chess with weak AI and id-network multiplayer | — |
+| 41 | [#18843](https://github.com/developing-today/code/issues/18843) | id: pre-join world facts surface (IDEA-0479) | — |
+| 42 | [#18847](https://github.com/developing-today/code/issues/18847) | id: the six-cliff load-test programme (IDEA-0516) | — |
+| 43 | [#19744](https://github.com/developing-today/code/issues/19744) | id: restore routine signed world-surface Chromium and NixOS VM coverage | — |
+| 44 | [#20312](https://github.com/developing-today/code/issues/20312) | Android client slice 5 follow-up: relay pan/fling as scroll | — |
+| 45 | [#20789](https://github.com/developing-today/code/issues/20789) | Malformed-input corpora for the ID admission gate | — |
+| 46 | [#20792](https://github.com/developing-today/code/issues/20792) | ID docs-versus-code drift audit | — |
+| 47 | [#20793](https://github.com/developing-today/code/issues/20793) | Spec-derived test tables for deterministic ID components | — |
+| 48 | [#21451](https://github.com/developing-today/code/issues/21451) | feat(graph,web): optional feature-gated id-graphql read/subscription server adapter with capability filtering, AST DoS caps, and pure-Roc client | — |
+| 49 | [#21453](https://github.com/developing-today/code/issues/21453) | id-worlds: specify and implement ID-PCAP-v1 Phase Capture and Offline Replay Verifier for L6 Gatherer Pipelines | — |
+| 50 | [#21458](https://github.com/developing-today/code/issues/21458) | feat(id-apps): new graph-manipulating app kinds (Live Dashboard, External Creator, Namespace Curator, External Bridge, L6 Tournament Gatherer) | — |
+| 51 | [#21477](https://github.com/developing-today/code/issues/21477) | id: add KeyKOS Discreet Factory pre-flight verifier and transitive Sense-Key read-only capability attenuation | — |
+| 52 | [#21479](https://github.com/developing-today/code/issues/21479) | id: implement E-style Membrane transitive revocation across embedded sub-worlds and capability bridges | — |
+| 53 | [#21481](https://github.com/developing-today/code/issues/21481) | id: define VRChat-style static Performance Rank ceilings and petname-trust-tiered client safety shields | — |
+| 54 | [#21488](https://github.com/developing-today/code/issues/21488) | id: design declarative PennMUSH-style boolean admission locks (@lock) and granular @power scopes | — |
+| 55 | [#21495](https://github.com/developing-today/code/issues/21495) | id: implement #6015 land/parcel capability domains and LambdaMOO/Habitat world-constitution governance template | — |
+| 56 | [#21500](https://github.com/developing-today/code/issues/21500) | feat(id-graph-blas): prototype optional capability-masked GraphAcceleratorPort over Apache-2.0 SuiteSparse:GraphBLAS + LAGraph | — |
+| 57 | [#21503](https://github.com/developing-today/code/issues/21503) | feat(id-worlds): add flat-file high-frequency capture to graph-journal batch-ingest bridge | — |
+| 58 | [#21506](https://github.com/developing-today/code/issues/21506) | feat(id-store): define generic graph BlobObject (id.blob/v1) with typed lineage links and unified Bao/GC wiring | — |
+| 59 | [#21512](https://github.com/developing-today/code/issues/21512) | feat(id-store): implement tiered Parquet + Iceberg cold-history compactor and S3/R2 SQLite Litestream/HTTP-VFS adapters | — |
+| 60 | [#21521](https://github.com/developing-today/code/issues/21521) | feat(graph): external typed object/entity/link creation pipeline with open versioned schema registry and AppendAdmission | — |
+| 61 | [#21524](https://github.com/developing-today/code/issues/21524) | feat(graph): add bounded stratified Datalog rule surface over GraphQueryIR | — |
+| 62 | [#21531](https://github.com/developing-today/code/issues/21531) | feat(sync): implement WGPS Confidential Sync (PIO + 3D-RBSR) on /id-sync/1 and CapTP promise-pipelining stream (/id-captp/1) | — |
+| 63 | [#21533](https://github.com/developing-today/code/issues/21533) | feat(web,sync): sender-constrained REST/WS capability gateway (RFC 9421/DPoP), ActivityPub bridge, and plain-web fragment-to-DPoP gateway | — |
+| 64 | [#21541](https://github.com/developing-today/code/issues/21541) | id(tui): Kitty graphics fast-path extensions (POSIX SHM t=s, dirty-rect a=f/a=c, sync output ?2026, keyboard CSI > 3 u) and id-companion/1 two-process protocol | — |
+| 65 | [#21542](https://github.com/developing-today/code/issues/21542) | id(worlds): two-plane ECS execution, hybrid spatial+graph interest management, zone/instance handoff, and multi-bot scale harness | — |
+| 66 | [#21543](https://github.com/developing-today/code/issues/21543) | feat(web): support credentialed remote access on /v1/runs and /v1/sessions/* | — |
+| 67 | [#21544](https://github.com/developing-today/code/issues/21544) | feat(web): standardize /api/* and /v1/* REST contracts beyond world routes (RFC 9457 errors, cursor pagination, Idempotency-Key) | — |
+| 68 | [#21547](https://github.com/developing-today/code/issues/21547) | feat(caps,worlds): implement outbound ws.connect world capability and net.connect executor | — |
+| 69 | [#21549](https://github.com/developing-today/code/issues/21549) | feat(cli,caps): additive [platforms.transport] suitability declarations in app.toml and pre-flight upgrade advisories | — |
+| 70 | [#21550](https://github.com/developing-today/code/issues/21550) | feat(id): define id.label/1 moderation labeler protocol and composable Level 4 Roc moderation apps (queues, mute lists, appeals) | — |
+| 71 | [#21553](https://github.com/developing-today/code/issues/21553) | feat(id-apps): Starter Conformance Library Slice 4 — Board, Dice & Real-Time Multiplayer Arcade Gap Games | — |
+| 72 | [#21555](https://github.com/developing-today/code/issues/21555) | feat(id): bidirectional Website Equivalents — 3-tier site ingestion + explicit public-anonymous id-platform-html mode | — |
+| 73 | [#21732](https://github.com/developing-today/code/issues/21732) | id: implement compound-part lifecycle design (#21484 slices) | — |
+| 74 | [#1071](https://github.com/developing-today/code/issues/1071) | id: idea — native TUI client (ratatui) on the shell contract | — |
+| 75 | [#6279](https://github.com/developing-today/code/issues/6279) | id(phase-14): More shells (mobile, native, hardware) — core topic (research + design) | — |
+| 76 | [#6281](https://github.com/developing-today/code/issues/6281) | id(phase-14): Scale & performance hardening — core topic (research + design) | — |
+| 77 | [#6285](https://github.com/developing-today/code/issues/6285) | id(phase-14): Hosted worlds & always-on hosting — v3 — outline: many nodes | — |
+| 78 | [#10175](https://github.com/developing-today/code/issues/10175) | Add Postgres capability profile without core changes | — |
+| 79 | [#10185](https://github.com/developing-today/code/issues/10185) | Evidence-based ratings and explicit way reputation affects prioritization/class changes | — |
+| 80 | [#20411](https://github.com/developing-today/code/issues/20411) | impl(id): shared native setup and generation-1 RecoverySet API for firmware provisioning | — |
+| 81 | [#20628](https://github.com/developing-today/code/issues/20628) | id(phase-14): hosted worlds v3 R2 — hosted read replicas via F12.13 replication | — |
+| 82 | [#20629](https://github.com/developing-today/code/issues/20629) | id(phase-14): hosted worlds v3 R3 — hosted worlds joining multi-node sessions (F12.11) | — |
+| 83 | [#21492](https://github.com/developing-today/code/issues/21492) | id: add PARC Smalltalk/Masterscope live read-only inspector and Inform/Glk gestalt semantic I/O + Quetzal snapshot profile | — |
+
+### Tracker – choose a child
+
+| Rank | Issue | Work | Open native prerequisites |
+| ---: | --- | --- | --- |
+| 84 | [#8983](https://github.com/developing-today/code/issues/8983) | epic: Atlas program — unified search and memory index over every corpus | — |
+| 85 | [#18437](https://github.com/developing-today/code/issues/18437) | ID research fan-out: corpus mining, research tracks, aggregation, book expansion, build-out | — |
+| 86 | [#6312](https://github.com/developing-today/code/issues/6312) | id: Phase 14 — hosted, federated, local-first (plan of record) | — |
+| 87 | [#8987](https://github.com/developing-today/code/issues/8987) | epic: Turso + Cloudflare integration — databases, edge, gateway, and DNS | — |
+| 88 | [#9078](https://github.com/developing-today/code/issues/9078) | epic: hosted editions — PM service, ID service, and fleet tool as workable Cloudflare Workers equivalents (multi-tenant Turso/R2 architecture) | — |
+| 89 | [#9106](https://github.com/developing-today/code/issues/9106) | epic: ID/Atlas extensible primitives, federation, namespaces — major design iteration (2026-11-12 directive) | — |
+| 90 | [#12238](https://github.com/developing-today/code/issues/12238) | plan: results first — priorities and order of work (2026-11-21) | — |
+| 91 | [#20785](https://github.com/developing-today/code/issues/20785) | Spec-gen producer programme — work fitted to a no-compile, high-iteration worker | — |
+| 92 | [#21513](https://github.com/developing-today/code/issues/21513) | ID research supplements — deepening the Phase 1 research topics with sourced, annotated documentation | — |
+| 93 | [#8989](https://github.com/developing-today/code/issues/8989) | epic: SaaS service — ID, Atlas, and fleet as a managed service | — |
+
+### Assignment/review signal – verify owner
+
+| Rank | Issue | Work | Open native prerequisites |
+| ---: | --- | --- | --- |
+| 94 | [#20452](https://github.com/developing-today/code/issues/20452) | main-broken: developing-today/code id @de2670d — full (main tier): nix flake check | — |
+| 95 | [#7938](https://github.com/developing-today/code/issues/7938) | id: implement: native Android client v1 — slices from the #5780 design | — |
+| 96 | [#10187](https://github.com/developing-today/code/issues/10187) | Cloud-backed storage evidence run with strict preflight validator | — |
+| 97 | [#13658](https://github.com/developing-today/code/issues/13658) | story: our own OIDC/SAML/SSO identity provider | — |
+| 98 | [#13710](https://github.com/developing-today/code/issues/13710) | impl(id): keyless-custody login — OIDC account-pointer binding and OPAQUE password login over a client-held ID key | — |
+| 99 | [#13843](https://github.com/developing-today/code/issues/13843) | main-broken: developing-today/code id e2e nightly — layered breaks (bevy pin split, fmt drift, harness E0277/E0308; cache-throttle cause disproven) | — |
+| 100 | [#21455](https://github.com/developing-today/code/issues/21455) | feat(id-apps): Starter Conformance Library Slice 3 — Hidden-Information Card & Deduction Games (Poker, Hearts, Spades, Bridge, Hanabi, Codenames, Solitaire, Battleship, Liar's Dice) | — |
+| 101 | [#795](https://github.com/developing-today/code/issues/795) | id phase-3: P3.7 real-network holepunch and n0 QAD results — phone leg via #1831 + labelled VM emulation | — |
+| 102 | [#2723](https://github.com/developing-today/code/issues/2723) | id: implement grant lifecycle per #2254 spec — registry, pending holds, attestations, clawback/debt, revocation policy | — |
+| 103 | [#2803](https://github.com/developing-today/code/issues/2803) | id: implement: pkgs/id currency client API — the §7 app-facing function surface from #2041 (gated on #2251 spec) | — |
+| 104 | [#5528](https://github.com/developing-today/code/issues/5528) | id: implement Jurisdiction-partitioned hosted worlds and world blobs (design #3397) | — |
+| 105 | [#5536](https://github.com/developing-today/code/issues/5536) | id: implement ID conversion engine - linked transfer pairs and rate authorisation (design #2063) | — |
+| 106 | [#5753](https://github.com/developing-today/code/issues/5753) | id: research/design: fork a Rust KDL stack for ID — universal + multiple annotations, upstream archaeology, fork-base selection (extends #5688) | — |
+| 107 | [#8546](https://github.com/developing-today/code/issues/8546) | id: implement program update channels + update flow into worlds (from #6293) | — |
+| 108 | [#10070](https://github.com/developing-today/code/issues/10070) | id(currency): production currencies v1 — remainder after the graph-native fold (#5522 successor) | — |
+| 109 | [#13107](https://github.com/developing-today/code/issues/13107) | impl(atlas): D1 hot-cache measurement report for the storage-economics prototype | — |
+| 110 | [#13816](https://github.com/developing-today/code/issues/13816) | Board theme rendering follow-ups (post-#6163) | — |
+| 111 | [#15056](https://github.com/developing-today/code/issues/15056) | id(phase-14): hub open-worlds ceiling (256) makes the 10x stress tier unreachable in the harness — tier-sized hub limits for world_bench, then re-run | — |
+| 112 | [#15480](https://github.com/developing-today/code/issues/15480) | id(hosted): one authoritative account and binding registry for the hosted ID worker (from #9080) | — |
+| 113 | [#18039](https://github.com/developing-today/code/issues/18039) | deps(pkgs/id): iroh stack bump (blobs 0.105 / gossip 0.103) blocked until iroh-docs moves — PR #17714 verified non-compiling | — |
+| 114 | [#20791](https://github.com/developing-today/code/issues/20791) | Ingress-path census for pkgs/id | — |
+| 115 | [#12462](https://github.com/developing-today/code/issues/12462) | epic(id): maintenance | — |
+| 116 | [#13240](https://github.com/developing-today/code/issues/13240) | ID program — full investigation, design completion & build-out (program tracking) | — |
+
+### Park/block/hold label – revalidate
+
+| Rank | Issue | Work | Open native prerequisites |
+| ---: | --- | --- | --- |
+| 117 | [#21840](https://github.com/developing-today/code/issues/21840) | main-broken: developing-today/code id @e0f5e43 — basic: id builds without world feature | — |
+| 118 | [#15022](https://github.com/developing-today/code/issues/15022) | id: native GUI client — first Bevy application slice | — |
+| 119 | [#1093](https://github.com/developing-today/code/issues/1093) | epic(cluster): ESP32 wing | — |
+| 120 | [#12229](https://github.com/developing-today/code/issues/12229) | id: test pkgs/id changes before they merge (batched gate) | — |
+| 121 | [#3125](https://github.com/developing-today/code/issues/3125) | atlas: provenance registry (chunk occurrences), content-addressed extracts, multi-DB vector resolution | — |
+| 122 | [#3898](https://github.com/developing-today/code/issues/3898) | id: partition-scoped world routing, names, and admission (from #3397 Phase 2) | — |
+| 123 | [#10192](https://github.com/developing-today/code/issues/10192) | Implement ordered lifecycle hooks and fixed acceptance gate | — |
+| 124 | [#194](https://github.com/developing-today/code/issues/194) | Seitan V2 (P6.1): check the Keybase server side, old-style invites, and a real accept before P6.3 | — |
+| 125 | [#1080](https://github.com/developing-today/code/issues/1080) | epic(cluster): hardware inventory & first-node selection | — |
+| 126 | [#1083](https://github.com/developing-today/code/issues/1083) | epic(cluster): basement power & space | — |
+| 127 | [#1826](https://github.com/developing-today/code/issues/1826) | P3.7 test access: #1831 Android phone peer + laptop VM NAT emulation | — |
+| 128 | [#2262](https://github.com/developing-today/code/issues/2262) | id: partial-holder re-serving while downloading, under LIST 8 serving budgets | — |
+| 129 | [#2292](https://github.com/developing-today/code/issues/2292) | id: build: TigerBeetle cluster provisioning — RTT mesh gate, 6-replica format, dead-replica runbook + rehearsal | — |
+| 130 | [#5674](https://github.com/developing-today/code/issues/5674) | id: design: Wire format & transport adapters — postcard schema, non-UDP carriers, relays/proxies | — |
+| 131 | [#5893](https://github.com/developing-today/code/issues/5893) | id: design: CI tiering for adversarial & benchmark suites (from #5685) | — |
+| 132 | [#5955](https://github.com/developing-today/code/issues/5955) | id: design program: worlds — advanced Roc libraries, capabilities, permissions, dynamic user functions, licensing (2026-11-04 brief) | — |
+| 133 | [#6073](https://github.com/developing-today/code/issues/6073) | ops(lab): rack Dell switch 1 — rails, firmware, initial config, config stored, labels | — |
+| 134 | [#6074](https://github.com/developing-today/code/issues/6074) | ops(lab): rack Dell switch 2 — rails, firmware, initial config, config stored, labels | — |
+| 135 | [#6075](https://github.com/developing-today/code/issues/6075) | ops(lab): rack Dell switch 3 — rails, firmware, initial config, config stored, labels | — |
+| 136 | [#7612](https://github.com/developing-today/code/issues/7612) | id: implement native graph navigation API v1 (per #5831 decision record) | — |
+| 137 | [#9098](https://github.com/developing-today/code/issues/9098) | bench(atlas): embed-storage economics — vectors+hash+metadata in Turso, raw content content-addressed (feeds #9084) | — |
+| 138 | [#9109](https://github.com/developing-today/code/issues/9109) | epic(atlas): Part C — Atlas-facing: storage economics, benchmarks, ID search, recommendations | — |
+| 139 | [#10284](https://github.com/developing-today/code/issues/10284) | Refine ID/Atlas sequencing as component designs land | — |
+| 140 | [#10405](https://github.com/developing-today/code/issues/10405) | Design mill supplement: middle-road fleet MCP, ID graph publication, transitive capability purity | — |
+| 141 | [#11213](https://github.com/developing-today/code/issues/11213) | atlas(#6666 slice 3): persistent embedded replicas for internal/public (libsql local-copy, design 5.5) | — |
+| 142 | [#12819](https://github.com/developing-today/code/issues/12819) | id(phase-14): shells v2 slice 3 — native GA packaging, distribution, and release gate (#6297) | — |
+| 143 | [#13643](https://github.com/developing-today/code/issues/13643) | id: embedded presenter slice (Tanmatsu class A) — world presenter as an AppFS app on ESP32-P4 | — |
+| 144 | [#14056](https://github.com/developing-today/code/issues/14056) | id: implement the feature-composition plan — cargo-feature catalogue, named build profiles, Roc composer as a feature (succeeds #5788) | — |
+| 145 | [#14918](https://github.com/developing-today/code/issues/14918) | id: complete serve-proxy protocol after codec and mux-credit slices | — |
+| 146 | [#15112](https://github.com/developing-today/code/issues/15112) | id-world slice 4 of #14862: three-machine demonstration — Actions serves, Blacksmith and laptop play, one shared artifact | — |
+| 147 | [#15577](https://github.com/developing-today/code/issues/15577) | perf(id): add a hub-level fair guest scheduler | — |
+| 148 | [#15950](https://github.com/developing-today/code/issues/15950) | id(phase-14) v3 step 6 follow-up: shared-worlds spike hosted-edge parity run | — |
+| 149 | [#17176](https://github.com/developing-today/code/issues/17176) | B30 implementation increment (contingent): b30_search_integrity.rs + federation_b30.rs per the #10279 threat model | — |
+| 150 | [#19836](https://github.com/developing-today/code/issues/19836) | [C-6305-S2] id: trigger world checkpoints from journal byte growth | — |
+| 151 | [#19977](https://github.com/developing-today/code/issues/19977) | Scale & performance v4: measure public world-month cost | — |
+| 152 | [#21827](https://github.com/developing-today/code/issues/21827) | id: resolve hosted caller jurisdiction for Rust world sessions | — |
+| 153 | [#5783](https://github.com/developing-today/code/issues/5783) | id: design: ESP32 hardware platform line — boards, provisioning, firmware lifecycle, OTA, power | — |
+| 154 | [#6297](https://github.com/developing-today/code/issues/6297) | id(phase-14): More shells (mobile, native, hardware) — v2 — outline: native & TUI completion | — |
+| 155 | [#6381](https://github.com/developing-today/code/issues/6381) | [Innovation] AI-Powered File Management Integration | — |
+| 156 | [#7572](https://github.com/developing-today/code/issues/7572) | id: spill v2 phase 1 — pool roster, reader-then-holder eligibility, automatic lease failover (#5787) | — |
+| 157 | [#10236](https://github.com/developing-today/code/issues/10236) | Evaluate query-language options without selecting one by default | — |
+| 158 | [#13632](https://github.com/developing-today/code/issues/13632) | id: embedded presenter slice 1 — round-panel hello-world presenter (GC9A01 + CST816S, bridge-fed glance card, touch back-channel) | — |
+| 159 | [#13646](https://github.com/developing-today/code/issues/13646) | id: embedded presenter slice — e-paper presenter (M5Paper class): refresh discipline and ambient-first cards on monochrome e-paper | — |
+| 160 | [#13647](https://github.com/developing-today/code/issues/13647) | id: embedded presenter slice — rotary-knob input: the knob as a carrier for the touch verb vocabulary (S3-Knob-Touch-LCD-1.8 / P4-Knob-Touch-AMOLED-1.75) | — |
+
+### Open native prerequisite
+
+| Rank | Issue | Work | Open native prerequisites |
+| ---: | --- | --- | --- |
+| 161 | [#6298](https://github.com/developing-today/code/issues/6298) | id(phase-14): More shells (mobile, native, hardware) — v3 — outline: hardware shell | [#6297](https://github.com/developing-today/code/issues/6297) |
+| 162 | [#18633](https://github.com/developing-today/code/issues/18633) | bench(atlas/A7): Worker-side fan-out and hot-shard DO arms | [#18632](https://github.com/developing-today/code/issues/18632) |
+| 163 | [#9133](https://github.com/developing-today/code/issues/9133) | research(atlas): benchmark harness — D1 vs R2 vs laptop redb vs laptop Turso, shards x growth | [#10187](https://github.com/developing-today/code/issues/10187) |
+| 164 | [#9135](https://github.com/developing-today/code/issues/9135) | research(atlas): tenant store placement — in-D1 vs SQLite files synced to S3/R2 | [#10187](https://github.com/developing-today/code/issues/10187) |
+| 165 | [#1085](https://github.com/developing-today/code/issues/1085) | epic(cluster): storage assembly & design validation | [#1083](https://github.com/developing-today/code/issues/1083), [#1080](https://github.com/developing-today/code/issues/1080) |
+| 166 | [#1086](https://github.com/developing-today/code/issues/1086) | epic(cluster): TALM + Talos bootstrap | [#1085](https://github.com/developing-today/code/issues/1085), [#1083](https://github.com/developing-today/code/issues/1083), [#1080](https://github.com/developing-today/code/issues/1080) |
+| 167 | [#1087](https://github.com/developing-today/code/issues/1087) | epic(cluster): Cozystack platform | [#6077](https://github.com/developing-today/code/issues/6077), [#1086](https://github.com/developing-today/code/issues/1086) |
+| 168 | [#1088](https://github.com/developing-today/code/issues/1088) | epic(cluster): platform services | [#1087](https://github.com/developing-today/code/issues/1087), [#1085](https://github.com/developing-today/code/issues/1085) |
+| 169 | [#1092](https://github.com/developing-today/code/issues/1092) | epic(cluster): first workload - the ID app | [#1088](https://github.com/developing-today/code/issues/1088), [#1087](https://github.com/developing-today/code/issues/1087) |
+| 170 | [#2295](https://github.com/developing-today/code/issues/2295) | id: build: grant vesting reconciler and control-plane↔ledger drift alarm | [#2294](https://github.com/developing-today/code/issues/2294) |
+| 171 | [#3899](https://github.com/developing-today/code/issues/3899) | id: world lifecycle and migration — tombstone, verified export/import as new world (from #3397 Phase 4) | [#3898](https://github.com/developing-today/code/issues/3898) |
+| 172 | [#5755](https://github.com/developing-today/code/issues/5755) | atlas core consumer wiring: fleet atlas-search fan-out over the TursoDB shard core (tier ceilings, merge, --expand hydration) | [#11213](https://github.com/developing-today/code/issues/11213) |
+| 173 | [#6077](https://github.com/developing-today/code/issues/6077) | ops(lab): cluster interconnect — connect the dozen cluster machines + 2–3 mini PCs | [#6075](https://github.com/developing-today/code/issues/6075), [#6074](https://github.com/developing-today/code/issues/6074), [#6073](https://github.com/developing-today/code/issues/6073) |
+| 174 | [#9935](https://github.com/developing-today/code/issues/9935) | id: partition-local world blobs — per-jurisdiction R2 binding, world-reference indexing, local dedup + safe GC (design #3397 Phase 3, #5528 split) | [#3898](https://github.com/developing-today/code/issues/3898) |
+| 175 | [#10054](https://github.com/developing-today/code/issues/10054) | id(phase-14) v3 step 6: shared-worlds conformance + spike run (#6302) | [#15950](https://github.com/developing-today/code/issues/15950) |
+| 176 | [#10214](https://github.com/developing-today/code/issues/10214) | Add durable outbox recovery and at-least-once hook delivery | [#10192](https://github.com/developing-today/code/issues/10192) |
+| 177 | [#10267](https://github.com/developing-today/code/issues/10267) | Wire versioned public module exports and verify Rust/TypeScript conformance | [#10192](https://github.com/developing-today/code/issues/10192) |
+| 178 | [#10665](https://github.com/developing-today/code/issues/10665) | id(phase-14 v4 step 4): host trust boundary + operator surface spike (listed, hired, drained mid-work) | [#10054](https://github.com/developing-today/code/issues/10054) |
+| 179 | [#13795](https://github.com/developing-today/code/issues/13795) | SAML S3 — first real SP onboarding (blocked: consumer to be named) | [#13794](https://github.com/developing-today/code/issues/13794) |
+| 180 | [#13796](https://github.com/developing-today/code/issues/13796) | SAML S4 — doors for SAML + SAML key rollover parity | [#13411](https://github.com/developing-today/code/issues/13411) |
+| 181 | [#19978](https://github.com/developing-today/code/issues/19978) | Scale & performance v4: add host-class public-target CI gates | [#19977](https://github.com/developing-today/code/issues/19977) |
+| 182 | [#6286](https://github.com/developing-today/code/issues/6286) | id(phase-14): Hosted worlds & always-on hosting — v4 — outline: public-server operation | [#6285](https://github.com/developing-today/code/issues/6285) |
+| 183 | [#7573](https://github.com/developing-today/code/issues/7573) | id: spill v2 phase 2 — read replicas with position-watermark staleness contract (#5787) | [#7572](https://github.com/developing-today/code/issues/7572) |
+| 184 | [#7574](https://github.com/developing-today/code/issues/7574) | id: spill v2 phase 3 — multi-world spill admission control and fairness budgets (#5787) | [#7573](https://github.com/developing-today/code/issues/7573), [#7572](https://github.com/developing-today/code/issues/7572) |
+
+## December 7 baseline
+
+The following sections retain the prior dated observations.
+
+The December 7 issue census and dependency map for the ID programme in `developing-today/code` was captured via read-only GitHub REST + GraphQL through `fleet gh` at **2026-12-07T05:05Z** (lane 2226-J census, December 6, 2026 Central). It supersedes the 2026-11-30T10:26:14Z census recorded in the previous edition of this chapter. The retired November 23 duplicate ID issue map and delta chapters remain retired; historical November 23 routing assignments remain preserved in [Route each open issue to its next proof](roadmap-routing.md) alongside its SHA-256-pinned archival JSON (`evidence/issue-map.json`). [Download the complete record](evidence/current-issues.json).
 
 ## Membership census (`2026-12-07T05:05Z`)
 

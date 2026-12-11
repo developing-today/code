@@ -5,7 +5,7 @@
 # Every upstream row (IDEA-0001..IDEA-0541) is upstream-verbatim except for additive IDEA-#### tokens in
 # depends_on/unblocks that make each edge symmetric; IDEA-0542..IDEA-0650 are the 109 Phase 1-2 ideas this branch's aggregation adds on top
 # (renumbered from the next free upstream ID; the old->new table is in doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md §8).
-# 652 entries, 516 symmetric DAG edges; 512 recorded, 105 open-issue, 17 partially-landed, 9 inferred, 9 set-aside, 0 landed.
+# 660 entries, 531 symmetric DAG edges; 448 recorded, 177 open-issue, 17 partially-landed, 9 inferred, 9 set-aside, 0 landed.
 # IDEA-#### IDs are stable: never renumber; append new entries at the end. Fields: id, title, statement,
 # area, kind, size (S/M/L/XL), tier (1 foundation, 2 programme, 3 item, 4 set-aside),
 # status (open-issue | recorded | partially-landed | landed | set-aside | inferred), sources, issues,
@@ -61,7 +61,7 @@ tier = 1
 status = "recorded"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "capability model, provider security model (#5905)"
-unblocks = "all provider families, gallery/provider admission; IDEA-0556, IDEA-0590, IDEA-0592, IDEA-0650"
+unblocks = "all provider families, gallery/provider admission; IDEA-0556, IDEA-0590, IDEA-0592, IDEA-0650; IDEA-0660; IDEA-0661"
 
 [[idea]]
 id = "IDEA-0005"
@@ -260,7 +260,7 @@ tier = 1
 status = "recorded"
 sources = ["pkgs/id/book/design/foundations.md"]
 depends_on = "content addressing"
-unblocks = "graph apps item 15, federation addressing, walk skeleton; IDEA-0561, IDEA-0597, IDEA-0629"
+unblocks = "graph apps item 15, federation addressing, walk skeleton; IDEA-0561, IDEA-0597, IDEA-0629; IDEA-0661"
 
 [[idea]]
 id = "IDEA-0020"
@@ -1234,7 +1234,7 @@ tier = 3
 status = "recorded"
 sources = ["pkgs/id/book/research/research-discovery-search.md"]
 depends_on = "Atlas retrieval pipeline"
-unblocks = "local-first search design"
+unblocks = "local-first search design; IDEA-0663"
 
 [[idea]]
 id = "IDEA-0094"
@@ -3469,7 +3469,7 @@ tier = 3
 status = "recorded"
 sources = ["pkgs/id/crates/id-worlds/src/world_session/gesture.rs:27"]
 depends_on = "gesture design Decision 4 revisit"
-unblocks = "multi-touch interaction in worlds on touch shells"
+unblocks = "multi-touch interaction in worlds on touch shells; IDEA-0662"
 
 [[idea]]
 id = "IDEA-0264"
@@ -3984,7 +3984,7 @@ tier = 3
 status = "recorded"
 sources = ["pkgs/id/crates/id-store/src/search.rs:12"]
 depends_on = "Phase 5 tag search (landed)"
-unblocks = "content search across notes and documents"
+unblocks = "content search across notes and documents; IDEA-0663"
 
 [[idea]]
 id = "IDEA-0303"
@@ -4861,8 +4861,9 @@ area = "apps"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-graph.md"]
+issues = [21852]
 depends_on = "partial replication #5800"
 unblocks = "offline graph apps, travel workflows"
 
@@ -5896,7 +5897,7 @@ tier = 3
 status = "partially-landed"
 sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/examples/tutorials/notes-wall/specializations.toml (sidecar declaration in the Track D format, validated by verify_specializations.py and id-caps::specialization; not enforced by runtime hosts yet)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "—"
-unblocks = "—; IDEA-0544, IDEA-0546, IDEA-0552, IDEA-0556, IDEA-0579, IDEA-0583, IDEA-0596, IDEA-0605, IDEA-0621, IDEA-0631, IDEA-0634, IDEA-0649, IDEA-0652"
+unblocks = "—; IDEA-0544, IDEA-0546, IDEA-0552, IDEA-0556, IDEA-0579, IDEA-0583, IDEA-0596, IDEA-0605, IDEA-0621, IDEA-0631, IDEA-0634, IDEA-0649, IDEA-0652; IDEA-0660"
 
 [[idea]]
 id = "IDEA-0448"
@@ -5961,7 +5962,7 @@ tier = 3
 status = "partially-landed"
 sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "—; IDEA-0552, IDEA-0578, IDEA-0634"
-unblocks = "—; IDEA-0484, IDEA-0601, IDEA-0602, IDEA-0603"
+unblocks = "—; IDEA-0484, IDEA-0601, IDEA-0602, IDEA-0603; IDEA-0667"
 
 [[idea]]
 id = "IDEA-0453"
@@ -6161,8 +6162,9 @@ area = "sync-and-transport"
 kind = "idea"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [21451]
 depends_on = "IDEA-0458; Track C query-language findings; IDEA-0591"
 unblocks = "GraphQL-only agents and tools"
 
@@ -6272,8 +6274,9 @@ area = "platform-and-language"
 kind = "idea"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
+issues = [21453]
 depends_on = "IDEA-0468; Track F gatherer app kinds; IDEA-0615, IDEA-0616, IDEA-0620"
 unblocks = "replayable gatherer pipelines; IDEA-0490, IDEA-0617, IDEA-0625"
 
@@ -6350,8 +6353,9 @@ area = "apps"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+issues = [21492]
 depends_on = "Track F starter library"
 unblocks = "author recruitment; starter-library design"
 
@@ -6402,8 +6406,9 @@ area = "apps"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+issues = [21455]
 depends_on = "IDEA-0484; capability-filtered graph reads (Track C); IDEA-0609"
 unblocks = "private-state apps generally"
 
@@ -6415,8 +6420,9 @@ area = "apps"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+issues = [21458]
 depends_on = "Track C live queries; world journal; IDEA-0610"
 unblocks = "dashboards; world-directory boards; market tickers; IDEA-0598"
 
@@ -6662,8 +6668,9 @@ area = "data"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+issues = [21460]
 depends_on = "stream_subscribe.rs resumable folds; IDEA-0500; IDEA-0566, IDEA-0568"
 unblocks = "live graph surfaces without poll loops or ambient store access; IDEA-0540, IDEA-0567, IDEA-0569, IDEA-0576"
 
@@ -6927,8 +6934,9 @@ area = "platforms"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+issues = [21853]
 depends_on = "IDEA-0524; IDEA-0525"
 unblocks = "honest performance expectations for game and swarm apps"
 
@@ -6968,6 +6976,7 @@ size = "M"
 tier = 1
 status = "partially-landed"
 sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+issues = [21464]
 depends_on = "IDEA-0473; IDEA-0471"
 unblocks = "client pre-flight; conformance capability-honesty checks; IDEA-0534, IDEA-0536, IDEA-0579, IDEA-0652"
 
@@ -7046,8 +7055,9 @@ size = "M"
 tier = 2
 status = "partially-landed"
 sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+issues = [21467]
 depends_on = "IDEA-0532; IDEA-0534; IDEA-0577, IDEA-0583"
-unblocks = "third-party platforms users can trust; IDEA-0634"
+unblocks = "third-party platforms users can trust; IDEA-0634; IDEA-0657; IDEA-0658; IDEA-0659"
 
 [[idea]]
 id = "IDEA-0540"
@@ -7083,8 +7093,9 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#46-mandatory-deep-architectural-evaluation-jini-distributed-leasing-applied-to-id", "doc/2026-11-09T06-25-00Z_research_id5989_prior_art_capability_systems/2026-11-09T06-25-00Z_research_id5989_prior_art_capability_systems.md", "pkgs/id/crates/id-caps/src/agent_delegation.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21470]
 depends_on = "IDEA-0001, IDEA-0009, IDEA-0017"
 unblocks = "IDEA-0023, IDEA-0036, IDEA-0037, IDEA-0040, IDEA-0174, IDEA-0247, IDEA-0350, IDEA-0545, IDEA-0549, IDEA-0554, IDEA-0562, IDEA-0574, IDEA-0629, IDEA-0639"
 
@@ -7098,6 +7109,7 @@ size = "L"
 tier = 2
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#55-mandatory-deep-architectural-evaluation-plan-9-per-process-namespaces-applied-to-id-track-d-capability-composition--track-b-storage-abstraction", "pkgs/id/crates/id-worlds/src/world_storage.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21473]
 depends_on = "IDEA-0012, IDEA-0014, IDEA-0296, IDEA-0446, IDEA-0555"
 unblocks = "—"
 
@@ -7109,8 +7121,9 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-keykos-norm-hardy-tymshare--key-logic-19831988-capros", "pkgs/id/book/research/research-authority.md", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21477]
 depends_on = "IDEA-0001, IDEA-0447, IDEA-0451"
 unblocks = "IDEA-0023, IDEA-0221"
 
@@ -7122,8 +7135,9 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#b-e-mark-s-miller-chip-morningstar-dan-bornstein-19972006-robust-composition", "pkgs/id/crates/id-caps/src/composition_purity.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21479]
 depends_on = "IDEA-0001, IDEA-0542"
 unblocks = "IDEA-0023, IDEA-0102, IDEA-0108"
 
@@ -7135,8 +7149,9 @@ area = "clients-and-shells"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#25-vrchat-vrchat-inc-2014present", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21481]
 depends_on = "IDEA-0145, IDEA-0146, IDEA-0447"
 unblocks = "IDEA-0358, IDEA-0448"
 
@@ -7150,6 +7165,7 @@ size = "M"
 tier = 3
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#52-opendoc-and-cyberdog-apple--component-integration-labs-19921997", "pkgs/id/crates/id-caps/src/composition_purity.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21484]
 depends_on = "IDEA-0029, IDEA-0357"
 unblocks = "IDEA-0358"
 
@@ -7161,8 +7177,9 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#b-mush-and-muck-variants-pennmush--tinymuck--fuzzball-muck", "pkgs/id/crates/id-caps/src/world_scopes.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21488]
 depends_on = "IDEA-0008, IDEA-0446"
 unblocks = "IDEA-0414, IDEA-0554"
 
@@ -7174,8 +7191,9 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#15-first-mmos-architectural-mechanics-meridian-59-ultima-online-everquest", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#23-minecraft-mojang-2009present", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#74-interest-management-relevance-tiers--delta-replication", "pkgs/id/book/research/scale.md", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21542]
 depends_on = "IDEA-0031, IDEA-0034, IDEA-0457, IDEA-0542, IDEA-0586"
 unblocks = "IDEA-0587"
 
@@ -7187,8 +7205,9 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#11-bbs-culture-and-software-door-games-message-bases-and-fidonet", "pkgs/id/book/research/federation.md", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21492]
 depends_on = "IDEA-0013, IDEA-0017"
 unblocks = "IDEA-0218"
 
@@ -7200,8 +7219,9 @@ area = "operations"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#36-parc-evaluation-matrix-which-live-inspectable-user-programmable-ideas-belong-in-id", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21492]
 depends_on = "IDEA-0001, IDEA-0003, IDEA-0456"
 unblocks = "IDEA-0252"
 
@@ -7213,8 +7233,9 @@ area = "clients-and-shells"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-inform-6--inform-7-z-machine-and-glulx--glk-graham-nelson-1993--2006-andrew-plotkin-1999", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21492]
 depends_on = "IDEA-0010, IDEA-0357, IDEA-0447"
 unblocks = "IDEA-0452"
 
@@ -7226,8 +7247,9 @@ area = "worlds-and-runtime"
 kind = "idea"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#53-croquet-and-open-cobalt-kay-d-a-reed-raab-d-p-reed-lombardi-20022010-modern-croquet", "pkgs/id/book/research/research-clients.md", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21492]
 depends_on = "IDEA-0031, IDEA-0449, IDEA-0451"
 unblocks = "IDEA-0455"
 
@@ -7239,8 +7261,9 @@ area = "authority-and-trust"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-08_design_id6015.md", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-lambdamoo-pavel-curtis-xerox-parc-1990present", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-lucasfilms-habitat-chip-morningstar--f-randall-farmer-19851988", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+issues = [21495]
 depends_on = "IDEA-0477; IDEA-0008, IDEA-0414, IDEA-0542, IDEA-0548"
 unblocks = "IDEA-0025, IDEA-0041"
 
@@ -7252,8 +7275,9 @@ area = "store-and-data"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+issues = [21498]
 depends_on = "IDEA-0492; IDEA-0011, IDEA-0012, IDEA-0014, IDEA-0022, IDEA-0446, IDEA-0449, IDEA-0450"
 unblocks = "IDEA-0455, IDEA-0543, IDEA-0556"
 
@@ -7265,8 +7289,9 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#42-example-2-isolated-file-access-platform-scopes-plan-9--openat2--cap-std", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21498]
 depends_on = "IDEA-0001, IDEA-0004, IDEA-0296, IDEA-0446, IDEA-0447, IDEA-0555"
 unblocks = "IDEA-0581, IDEA-0582"
 
@@ -7278,8 +7303,9 @@ area = "graph-and-query"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+issues = [21500]
 depends_on = "IDEA-0014, IDEA-0161, IDEA-0227, IDEA-0442"
 unblocks = "IDEA-0384"
 
@@ -7304,8 +7330,9 @@ area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+issues = [21503]
 depends_on = "IDEA-0242, IDEA-0449, IDEA-0450"
 unblocks = "IDEA-0448, IDEA-0457"
 
@@ -7317,8 +7344,9 @@ area = "store-and-data"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+issues = [21506]
 depends_on = "IDEA-0499; IDEA-0020, IDEA-0169, IDEA-0450"
 unblocks = "IDEA-0654"
 
@@ -7330,8 +7358,9 @@ area = "identity"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#33-upstream-trust--anti-silent-hijacking-target-flip-diffing", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+issues = [21508]
 depends_on = "IDEA-0009, IDEA-0019, IDEA-0060, IDEA-0146, IDEA-0230"
 unblocks = "IDEA-0562, IDEA-0641"
 
@@ -7343,8 +7372,9 @@ area = "discovery"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#32-namespace-squatting--decentralized-dispute-resolution", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+issues = [21508]
 depends_on = "IDEA-0476; IDEA-0009, IDEA-0040, IDEA-0146, IDEA-0253, IDEA-0381, IDEA-0542, IDEA-0561"
 unblocks = "—"
 
@@ -7356,8 +7386,9 @@ area = "store-and-data"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+issues = [21512]
 depends_on = "IDEA-0014, IDEA-0181, IDEA-0444"
 unblocks = "—"
 
@@ -7369,8 +7400,9 @@ area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+issues = [21512]
 depends_on = "IDEA-0014, IDEA-0036, IDEA-0170, IDEA-0444"
 unblocks = "—"
 
@@ -7384,6 +7416,7 @@ size = "S"
 tier = 3
 status = "recorded"
 sources = ["pkgs/id/book/research/research-media.md", "pkgs/id/crates/id-store/src/media.rs:456-484", "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+issues = [21516]
 depends_on = "IDEA-0068"
 unblocks = "—"
 
@@ -7395,8 +7428,9 @@ area = "graph-and-query"
 kind = "proposal"
 size = "L"
 tier = 1
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "pkgs/id/crates/id-core/src/graph/query.rs:450", "pkgs/id/crates/id-core/src/graph/cursor.rs:44", "pkgs/id/crates/id-store/src/graph_index.rs:588"]
+issues = [21519]
 depends_on = "IDEA-0003, IDEA-0568"
 unblocks = "IDEA-0015, IDEA-0223, IDEA-0224, IDEA-0238, IDEA-0505, IDEA-0570, IDEA-0571"
 
@@ -7408,8 +7442,9 @@ area = "graph-and-query"
 kind = "proposal"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://arxiv.org/abs/2203.16684", "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "pkgs/id/crates/id-store/src/stream_subscribe.rs", "pkgs/id/crates/id-store/src/graph_index.rs"]
+issues = [21460]
 depends_on = "IDEA-0003, IDEA-0005, IDEA-0008, IDEA-0014, IDEA-0226, IDEA-0505"
 unblocks = "IDEA-0035"
 
@@ -7421,8 +7456,9 @@ area = "store-and-data"
 kind = "proposal"
 size = "L"
 tier = 1
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "pkgs/id/crates/id-store/src/graph_index.rs:442"]
+issues = [21519]
 depends_on = "IDEA-0007, IDEA-0014"
 unblocks = "IDEA-0566, IDEA-0505, IDEA-0572"
 
@@ -7434,8 +7470,9 @@ area = "graph-and-query"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "pkgs/id/crates/id-events/src/graph_admission.rs:63", "pkgs/id/crates/id-core/src/graph/record.rs:360"]
+issues = [21521]
 depends_on = "IDEA-0006, IDEA-0007, IDEA-0243, IDEA-0505"
 unblocks = "IDEA-0574, IDEA-0575, IDEA-0576"
 
@@ -7447,8 +7484,9 @@ area = "graph-and-query"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://github.com/developing-today/code/issues/10236"]
+issues = [21524]
 depends_on = "IDEA-0229, IDEA-0566, IDEA-0571"
 unblocks = "—"
 
@@ -7473,8 +7511,9 @@ area = "capabilities"
 kind = "proposal"
 size = "XL"
 tier = 1
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://willowprotocol.org/specs/meadowcap/index.html", "https://willowprotocol.org/specs/willow25/index.html", "pkgs/id/crates/id-core/src/graph/delegation.rs:277"]
+issues = [21527]
 depends_on = "IDEA-0013, IDEA-0568"
 unblocks = "IDEA-0023, IDEA-0056, IDEA-0573, IDEA-0574, IDEA-0575"
 
@@ -7486,8 +7525,9 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://willowprotocol.org/specs/confidential-sync/index.html", "https://github.com/ocapn/ocapn/blob/main/draft-specifications/CapTP%20Specification.md"]
+issues = [21531]
 depends_on = "IDEA-0013, IDEA-0112, IDEA-0206, IDEA-0572"
 unblocks = "—"
 
@@ -7499,8 +7539,9 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "pkgs/id/crates/id-core/src/graph/delegation.rs:718", "pkgs/id/crates/id-groups/src/encryption/scheme.rs"]
+issues = [21527]
 depends_on = "IDEA-0037, IDEA-0054, IDEA-0057, IDEA-0542, IDEA-0569, IDEA-0572"
 unblocks = "—"
 
@@ -7512,8 +7553,9 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://www.rfc-editor.org/rfc/rfc9449.txt", "https://www.rfc-editor.org/rfc/rfc9421.txt", "pkgs/id/crates/id-sync/src/bridge_http.rs:18"]
+issues = [21533]
 depends_on = "IDEA-0454, IDEA-0569, IDEA-0572, IDEA-0588"
 unblocks = "IDEA-0576"
 
@@ -7525,8 +7567,9 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://www.w3.org/TR/activitypub/", "pkgs/id/crates/id-store/src/read_authority.rs:151"]
+issues = [21533]
 depends_on = "IDEA-0005, IDEA-0505, IDEA-0569, IDEA-0575"
 unblocks = "—"
 
@@ -7538,8 +7581,9 @@ area = "clients-and-shells"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#11-ground-truth-audit-of-ids-landed-vocabulary-main--0625e277", "pkgs/id/crates/id-render/src/vocabulary.rs", "pkgs/id/crates/id-render/src/lower_semantic.rs", "pkgs/id/crates/id-core/src/world_presentation/semantic.rs", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21535]
 depends_on = "IDEA-0357"
 unblocks = "IDEA-0352, IDEA-0578, IDEA-0539"
 
@@ -7551,10 +7595,11 @@ area = "clients-and-shells"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#14-part-b--12-proposed-new-cross-platform-component-kinds-semantic2-candidates", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21537]
 depends_on = "IDEA-0357, IDEA-0577"
-unblocks = "IDEA-0039, IDEA-0448, IDEA-0452"
+unblocks = "IDEA-0039, IDEA-0448, IDEA-0452; IDEA-0657; IDEA-0658; IDEA-0659"
 
 [[idea]]
 id = "IDEA-0579"
@@ -7564,8 +7609,9 @@ area = "clients-and-shells"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#24-pre-connect-query-api-4-transports", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21464]
 depends_on = "IDEA-0479; IDEA-0446, IDEA-0447, IDEA-0533"
 unblocks = "IDEA-0350, IDEA-0583, IDEA-0596"
 
@@ -7577,8 +7623,9 @@ area = "platform-and-language"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#35-graceful-degradation-contract--runtime-probe-abi", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21539]
 depends_on = "IDEA-0446"
 unblocks = "—"
 
@@ -7590,8 +7637,9 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#41-example-1-terminal--scoped-http-curl-platform", "pkgs/id/crates/id-caps/src/http_fetch_url.rs", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21498]
 depends_on = "IDEA-0022, IDEA-0296, IDEA-0446, IDEA-0556"
 unblocks = "IDEA-0582"
 
@@ -7603,8 +7651,9 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#43-example-3-combined-file--http-composition-non-escalation--exfiltration-honesty", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#44-example-4-server-side-automatic-minimal-capability-bundle-generation", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21498]
 depends_on = "IDEA-0001, IDEA-0060, IDEA-0296, IDEA-0446, IDEA-0556, IDEA-0581"
 unblocks = "—"
 
@@ -7629,8 +7678,9 @@ area = "clients-and-shells"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#62-deep-architecture-120fps-kitty-graphics-terminal--companion-platform-server-idea-0448", "pkgs/id/crates/id-worlds/src/kitty_graphics.rs", "pkgs/id/crates/id-worlds/src/world_ssh/kitty.rs", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21541]
 depends_on = "IDEA-0237"
 unblocks = "IDEA-0448, IDEA-0585"
 
@@ -7642,8 +7692,9 @@ area = "clients-and-shells"
 kind = "proposal"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#62-deep-architecture-120fps-kitty-graphics-terminal--companion-platform-server-idea-0448", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21541]
 depends_on = "IDEA-0028, IDEA-0039, IDEA-0583, IDEA-0584"
 unblocks = "IDEA-0448"
 
@@ -7655,8 +7706,9 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#72-archetype--sparse-set-hybrid-ecs-storage-model", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#75-preventing-the-graph-layer-from-becoming-the-bottleneck-two-plane-decoupling", "pkgs/id/crates/id-bevy-presenter/src/world_host.rs", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21542]
 depends_on = "IDEA-0361, IDEA-0449, IDEA-0450, IDEA-0457"
 unblocks = "IDEA-0549, IDEA-0587"
 
@@ -7668,8 +7720,9 @@ area = "operations"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#76-mandatory-benchmark--measurement-plan-benchmarks-or-it-didnt-happen", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+issues = [21542]
 depends_on = "IDEA-0035, IDEA-0053, IDEA-0055, IDEA-0549, IDEA-0586"
 unblocks = "—"
 
@@ -7681,8 +7734,9 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-web/src/runs.rs:53-58", "pkgs/id/crates/id-web/src/sessions.rs:507-525"]
+issues = [21543]
 depends_on = "IDEA-0001, IDEA-0002"
 unblocks = "IDEA-0575"
 
@@ -7694,8 +7748,9 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-web/src/routes.rs", "pkgs/id/crates/id-web/src/tags_ws.rs:73-82"]
+issues = [21544]
 depends_on = "IDEA-0454, IDEA-0461"
 unblocks = "—"
 
@@ -7709,6 +7764,7 @@ size = "M"
 tier = 2
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-worlds/src/world/http_fetch.rs:45-148", "pkgs/id/crates/id-caps/src/world_caps/catalog.rs:218-232"]
+issues = [21545]
 depends_on = "IDEA-0004, IDEA-0022"
 unblocks = "IDEA-0593"
 
@@ -7720,8 +7776,9 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-web/src/world_ws.rs:683-714", "pkgs/id/crates/id-web/src/default_home/stream_ui.rs:1298-1365", "pkgs/id/crates/id-web/src/sessions.rs:856-942"]
+issues = [21546]
 depends_on = "IDEA-0218, IDEA-0454, IDEA-0462"
 unblocks = "IDEA-0466, IDEA-0467"
 
@@ -7733,8 +7790,9 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-worlds/src/world/actor.rs:3542-3560", "pkgs/id/crates/id-caps/src/world_caps/catalog.rs:885-893"]
+issues = [21547]
 depends_on = "IDEA-0004, IDEA-0022"
 unblocks = "IDEA-0593"
 
@@ -7746,8 +7804,9 @@ area = "platform-and-language"
 kind = "idea"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md"]
+issues = [21451]
 depends_on = "IDEA-0590, IDEA-0592"
 unblocks = "—"
 
@@ -7759,8 +7818,9 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "doc/2026-11-16_decision_id5808_postcard_wire_schema_v1.md", "pkgs/id/crates/id-worlds/src/multi_transport.rs", "pkgs/id/crates/id-sync/src/envelope.rs"]
+issues = [21548]
 depends_on = "IDEA-0006, IDEA-0016, IDEA-0218, IDEA-0449"
 unblocks = "IDEA-0211, IDEA-0595"
 
@@ -7785,8 +7845,9 @@ area = "capabilities"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-cli/src/app_manifest.rs"]
+issues = [21549]
 depends_on = "IDEA-0447, IDEA-0454, IDEA-0465, IDEA-0579"
 unblocks = "—"
 
@@ -7798,8 +7859,9 @@ area = "apps"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+issues = [21458]
 depends_on = "IDEA-0009, IDEA-0019, IDEA-0049"
 unblocks = "—"
 
@@ -7811,8 +7873,9 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "doc/2026-11-28T08-36-00Z_ops_id16502_delist_transparency_appeals", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#44-moderation-tooling-as-composable-id-apps-ozone--mastodon--lambdamoo-synthesis", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+issues = [21550]
 depends_on = "IDEA-0488; IDEA-0005, IDEA-0008, IDEA-0113, IDEA-0195, IDEA-0366, IDEA-0401, IDEA-0414, IDEA-0486"
 unblocks = "IDEA-0607"
 
@@ -7824,8 +7887,9 @@ area = "apps"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+issues = [21458]
 depends_on = "IDEA-0125, IDEA-0450, IDEA-0451, IDEA-0608"
 unblocks = "IDEA-0604"
 
@@ -7837,8 +7901,9 @@ area = "apps"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+issues = [21458]
 depends_on = "IDEA-0449, IDEA-0450, IDEA-0451"
 unblocks = "IDEA-0604"
 
@@ -7852,6 +7917,7 @@ size = "M"
 tier = 3
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+issues = [21551]
 depends_on = "IDEA-0484; IDEA-0446, IDEA-0449, IDEA-0452"
 unblocks = "—"
 
@@ -7863,8 +7929,9 @@ area = "apps"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+issues = [21552]
 depends_on = "IDEA-0484; IDEA-0449, IDEA-0452, IDEA-0609"
 unblocks = "—"
 
@@ -7876,8 +7943,9 @@ area = "apps"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+issues = [21553]
 depends_on = "IDEA-0452, IDEA-0612, IDEA-0613"
 unblocks = "—"
 
@@ -7889,8 +7957,9 @@ area = "apps"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+issues = [21554]
 depends_on = "IDEA-0009, IDEA-0449, IDEA-0450, IDEA-0487, IDEA-0599, IDEA-0600"
 unblocks = "—"
 
@@ -7902,8 +7971,9 @@ area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "doc/2026-11-01_design_id2146.md"]
+issues = [21555]
 depends_on = "IDEA-0320, IDEA-0447, IDEA-0450, IDEA-0451"
 unblocks = "—"
 
@@ -8279,8 +8349,9 @@ area = "operations"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#12-unified-platform-conformance-kit--app-test-harness-id-world-test-matrix", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+issues = [21467]
 depends_on = "IDEA-0033, IDEA-0446, IDEA-0447, IDEA-0539"
 unblocks = "IDEA-0452"
 
@@ -8438,7 +8509,7 @@ tier = 2
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#73-capability-preserving-graph-search-zero-authority-leaks", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
 depends_on = "IDEA-0008, IDEA-0222, IDEA-0227, IDEA-0240, IDEA-0639"
-unblocks = "—"
+unblocks = "IDEA-0663"
 
 [[idea]]
 id = "IDEA-0647"
@@ -8568,4 +8639,115 @@ tier = 3
 status = "recorded"
 sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
 depends_on = "IDEA-0126, IDEA-0449"
+unblocks = "—"
+[[idea]]
+id = "IDEA-0657"
+title = "Godot presenter for Sketch on desktop and web"
+statement = "Present one unchanged Sketch world through Godot desktop and web exports, measuring session, authority and reconnect parity against the reference shell."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21847"]
+issues = [21847]
+depends_on = "IDEA-0539, IDEA-0578"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0658"
+title = "Phaser scene lifecycle and input parity for Sketch"
+statement = "Run Sketch as a Phaser scene against the same world host and prove scene restart releases its input and session subscriptions."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21848"]
+issues = [21848]
+depends_on = "IDEA-0539, IDEA-0578"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0659"
+title = "Unity and Unreal export qualification for ID worlds"
+statement = "Qualify native and web packaging, transport and licensing against recorded ID sessions and an exported player or packaged plugin for each available target."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21849"]
+issues = [21849]
+depends_on = "IDEA-0539, IDEA-0578"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0660"
+title = "Optional gyroscope navigation across Android and web"
+statement = "Map bounded local motion samples to graph navigation with common axis/unit fixtures, lifecycle checks and equivalent key and onscreen controls."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21844"]
+issues = [21844]
+depends_on = "IDEA-0004, IDEA-0447"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0661"
+title = "NDEF label to reader-authorized object preview"
+statement = "Open the same permitted graph reference from an NDEF tag or pasted reference through the ordinary URI reader, preserving permissions and offline resolution."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21845"]
+issues = [21845]
+depends_on = "IDEA-0004, IDEA-0019"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0662"
+title = "Cross-shell pinch zoom as a graph viewport action"
+statement = "Replay a two-contact trace across Android and browser graph viewports; preserve single-contact refusal for v1 remote sessions and demonstrate equivalent keyboard zoom."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21846"]
+issues = [21846]
+depends_on = "IDEA-0263"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0663"
+title = "Find a past note through Atlas and reopen the permitted source"
+statement = "Drive text and web readers from the same manifest and reader-scoped query, returning stable provenance and opening the exact permitted source revision."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21851"]
+issues = [21851]
+depends_on = "IDEA-0093, IDEA-0302, IDEA-0646"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0667"
+title = "Manifest-derived ID app roster and per-surface evidence"
+statement = "Derive the packaged app roster from tracked manifests and distinguish declared shell support from dated runtime evidence for each surface."
+area = "apps"
+kind = "proposal"
+size = "S"
+tier = 3
+status = "open-issue"
+sources = ["https://github.com/developing-today/code/issues/21850"]
+issues = [21850]
+depends_on = "IDEA-0452"
 unblocks = "—"
