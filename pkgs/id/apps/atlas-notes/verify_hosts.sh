@@ -54,6 +54,7 @@ base_url=$(sed -nE 's|.*(http://127\.0\.0\.1:[0-9]+)/atlas-notes.*|\1|p' "$log" 
 test -n "$base_url"
 python3 "$app_dir/stdio/verify_session.py" --binary "$id_binary" --port "${base_url##*:}"
 cd "$id_workspace/e2e"
+python3 -I atlas-notes/test_basic_html.py
 bun install --frozen-lockfile
 bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
 export ATLAS_NOTES_BASE_URL="$base_url"
