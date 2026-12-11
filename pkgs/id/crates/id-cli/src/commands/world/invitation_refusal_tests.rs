@@ -161,6 +161,16 @@ impl TestHost {
             .unwrap();
         let snapshot = client.recv_json().await.unwrap().unwrap();
         assert_eq!(snapshot["type"], "snapshot");
+        client
+            .send_json(&serde_json::json!({"type":"chat","text":"one use"}))
+            .await
+            .unwrap();
+        loop {
+            let frame = client.recv_json().await.unwrap().unwrap();
+            if frame["type"] == "event" && frame["event"]["kind"]["kind"] == "chat" {
+                break;
+            }
+        }
         client.close();
         endpoint.close().await;
     }
