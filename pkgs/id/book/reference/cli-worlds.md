@@ -188,6 +188,35 @@ $ id world join 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash` is a clap error, exit `2`.
 
+## `id share`
+
+Mint a complete `id://ticket/<base32>` invitation through the same signed-release path as `id world invite --share`. This command is a client of an already-running host, not a hosting command. It never falls back to printing a raw capability.
+
+```sh
+id share <NODE> --name <NAME> --world <WORLD> [--admin-token <TOKEN>] [OPTIONS]
+```
+
+| Argument/flag | Default | Meaning |
+| --- | --- | --- |
+| `<NODE>` | required | Host node ID (64 hex characters). |
+| `--name` | required | Participant display name. |
+| `--world` | required | Exact named world; no host-default or `ID_WORLD` fallback. |
+| `--admin-token` | `ID_WORLD_ADMIN_TOKEN` | Host admin secret; required from the flag or environment. |
+| `--role` | guest | `spectator`, `observer`, `player`, `guest`, `delegator`, `builder` or `moderator`. |
+| `--expires-in` | 7 days | Duration such as `12h`; maximum 30 days. |
+| `--uses` | 1 | Maximum committed actions; at least 1. |
+| `--addr` | none | Repeatable direct `IP:PORT` address hints. |
+| `--no-relay` | false | Direct-only connection. |
+| `--qr-svg` | none | Write the identical ticket payload as a private, create-only SVG QR file. |
+
+```sh
+id share "$NODE" --name Friend --world garden --expires-in 12h --qr-svg invite.svg
+# Send the printed id://ticket/... invitation to the friend, who runs:
+id join 'id://ticket/XYZ...'
+```
+
+The host must have an active release signed by a trusted publisher. Bounds and named-world validation run before connecting; authorization and signed-release verification use the existing invite handler. A missing/unverifiable signed release fails instead of emitting a raw capability. The QR file is never overwritten. No extra `--share` flag is needed or accepted. Unknown identity/release overrides, extra positional nodes and alternate transport flags fail in the parser. `world invite` keeps its raw-capability default and explicit `--share` mode.
+
 ## `id join`
 
 A one-argument shorthand for a complete `id://ticket/<base32>` invitation. It accepts no node or capability arguments: the ticket carries both, plus the exact world and the signed-release identity, and the command verifies them with the same path as `world join --invitation`.
@@ -198,7 +227,7 @@ id join <TICKET> [--addr IP:PORT] [--no-relay] [--after N] [--receipt PATH] [--c
 
 | Flag             | Argument | Default | Meaning                                                                 |
 | ---------------- | -------- | ------- | ----------------------------------------------------------------------- |
-| `<TICKET>`       | string   | required | The complete invitation from `id world invite --share`.                 |
+| `<TICKET>`       | string   | required | The complete invitation from `id share` or `id world invite --share`.                 |
 | `--addr`         | `IP:PORT` | —      | Direct host address; repeatable, skips discovery.                      |
 | `--no-relay`     | switch   | off     | Direct connections only.                                               |
 | `--after`        | integer  | —       | Replay events after this sequence instead of receiving a snapshot.     |
