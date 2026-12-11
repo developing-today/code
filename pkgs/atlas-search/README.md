@@ -99,7 +99,6 @@ Atlas, in the shape of the fleet package's DOC-01 (#10728):
   evaluation; cutover happens on the eval result, not on completion
   (see the book's "Change the embedding model" chapter).
 
-
 ### Serve a local publish database
 
 Run `atlas-search serve --local-db ./notebook.db --config ./service.json`

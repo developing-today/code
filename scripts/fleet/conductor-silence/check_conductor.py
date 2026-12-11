@@ -237,7 +237,9 @@ def dispatch_evidence(rows: list, now: datetime) -> dict:
     """
     entries = completed_cycle_entries(rows, now)
     latest = max(entries, key=lambda entry: entry[0])[1] if entries else None
-    measured = [entry for entry in entries if is_nonnegative_int(entry[1].get("dispatched"))]
+    measured = [
+        entry for entry in entries if is_nonnegative_int(entry[1].get("dispatched"))
+    ]
     newest_measured = max(measured, key=lambda entry: entry[0])[1] if measured else None
     return {
         "status": "measured" if newest_measured is not None else "unobserved",
@@ -525,9 +527,7 @@ def main(argv: list[str] | None = None) -> int:
 
     evaluation = None
     tracking = None
-    dispatch = unavailable_dispatch_evidence(
-        "no dispatch evidence has been read yet"
-    )
+    dispatch = unavailable_dispatch_evidence("no dispatch evidence has been read yet")
     if fixture is not None:
         source = {"kind": "fixture"}
         if "door_cycles" in fixture:
