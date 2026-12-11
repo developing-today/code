@@ -35,9 +35,6 @@ struct TestHost {
     address: EndpointAddr,
     addr: SocketAddr,
     journal: WorldHandle,
-    module_hash: String,
-    release_identity: String,
-    publisher: String,
 }
 
 impl TestHost {
@@ -61,10 +58,6 @@ impl TestHost {
             &publisher_key,
         )
         .unwrap();
-        let module_hash = bundle.manifest().content_hash.clone();
-        let release_identity = module_hash.clone();
-        let publisher = bundle.manifest().author.clone();
-
         let world = WorldHandle::spawn(WorldCore::new("arena", WorldLimits::default()).unwrap());
         let journal = world.clone();
         let service = WorldService::new(world, Some(ADMIN_TOKEN.to_owned()))
@@ -94,13 +87,10 @@ impl TestHost {
             address,
             addr,
             journal,
-            module_hash,
-            release_identity,
-            publisher,
         }
     }
 
-    async fn issue(&self, name: &str, expires_secs: u64, uses: Option<u32>) -> String {
+    async fn issue(&self, name: &str, expires_secs: u64, uses: Option<u32>) -> (String, String) {
         let endpoint = Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .bind()
@@ -114,23 +104,24 @@ impl TestHost {
             .invite_with_role(ADMIN_TOKEN, name, Some(expires_secs), uses, None)
             .await
             .unwrap();
-        client.close();
-        endpoint.close().await;
-        capability
-    }
-
-    fn invitation(&self, capability: String) -> String {
-        invitation::WorldInvitation::new(
+        let module = join::verified_module(&mut client, &capability)
+            .await
+            .unwrap()
+            .unwrap();
+        let invitation = invitation::WorldInvitation::new(
             self.endpoint.id().to_string(),
             "arena".to_owned(),
-            capability,
-            self.module_hash.clone(),
-            self.release_identity.clone(),
-            self.publisher.clone(),
+            capability.clone(),
+            module.module_hash,
+            module.release_identity.unwrap(),
+            module.publisher.unwrap(),
         )
         .unwrap()
         .encode()
-        .unwrap()
+        .unwrap();
+        client.close();
+        endpoint.close().await;
+        (capability, invitation)
     }
 
     async fn cursor(&self, capability: &str) -> u64 {
@@ -213,10 +204,9 @@ async fn rejected_join(
 async fn signed_app_refuses_wrong_world_expired_and_consumed_invitations() {
     let host = TestHost::start().await;
     let receipts = TempDir::new().unwrap();
-    let audit = host.issue("journal-reader", 300, None).await;
+    let audit = host.issue("journal-reader", 300, None).await.0;
 
-    let expiring = host.issue("expiring", 1, Some(1)).await;
-    let wrong_world_invitation = host.invitation(expiring.clone());
+    let (expiring, wrong_world_invitation) = host.issue("expiring", 1, Some(1)).await;
     let wrong_world_receipt = receipts.path().join("wrong-world.json");
     let before_wrong_world = host.cursor(&audit).await;
     let wrong_world = rejected_join(
@@ -248,8 +238,7 @@ async fn signed_app_refuses_wrong_world_expired_and_consumed_invitations() {
     assert!(!expired_receipt.exists());
     assert_eq!(host.cursor(&audit).await, before_expired);
 
-    let consumed_capability = host.issue("single-use", 60, Some(1)).await;
-    let consumed_invitation = host.invitation(consumed_capability.clone());
+    let (consumed_capability, consumed_invitation) = host.issue("single-use", 60, Some(1)).await;
     host.consume(&consumed_capability).await;
     let consumed_receipt = receipts.path().join("consumed.json");
     let before_consumed = host.cursor(&audit).await;
