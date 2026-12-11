@@ -22,7 +22,7 @@ Journal := {}.{
     append : JournalHandle(entry), entry -> AppendRequest
     append = |handle, entry| {
         starting_id: handle.starting_id,
-        previous_id: Err(Genesis),
+        previous_id: handle.latest_id,
         entry_cbor: (handle.encode_cbor)(entry),
     }
 }
