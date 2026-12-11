@@ -142,6 +142,19 @@
       "notes": "The script runs the offline integration tests and the ignored real-PostgREST contract target separately. Configuration is not evidence of a successful CI run."
     },
     {
+      "id": "id.rust.roc-cap-req",
+      "paths": ["pkgs/id/crates/id-caps/src/roc_cap_req.rs"],
+      "invocation": "cd pkgs/id && cargo nextest run -p id-caps --lib roc_cap_req (via just test-unit)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check (Run PR check (test-unit))",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "#21984 first composer slice: golden, fail-closed, and property tests for registry-derived closed Roc request declarations. Test-unit explicitly selects id-caps because it is not a default workspace member."
+    },
+    {
       "id": "id.rust.unit",
       "paths": [
         "pkgs/id/src/**",

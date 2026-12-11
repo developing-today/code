@@ -302,6 +302,7 @@ crash-gate-ingest:
 [group('test')]
 test-unit:
     cargo nextest run --all-features --lib
+    cargo nextest run -p id-caps --lib roc_cap_req
 alias test-lib := test-unit
 
 # Run workspace-member integration targets not covered by --lib or the
