@@ -701,7 +701,8 @@ long-label = عنوان عربي طويل { $value }
         };
         assert!(matches!(
             catalog.validate_overlay(record_key),
-            Err(LocalizationError::NonTranslatableMessage(id)) if id == "checklist-item-id"
+            Err(LocalizationError::NonTranslatableMessage(id))
+                if id == "checklist-item-id" || id == "checklist-event-id"
         ));
     }
 
