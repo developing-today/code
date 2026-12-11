@@ -99,6 +99,24 @@ and command from an isolated shallow clone, under `fleet shell --build`; the
 remote job exited 0. The evidence files preserve each record's actual host view
 and do not substitute host names for measured metadata.
 
+## Compare the retained profiles at one budget
+
+The retained signed observations can be replayed without measuring the current
+host. At a shared budget of 70,000,000 updates/s for this fixture, the laptop
+profile is functionally compatible but reports `BelowBudget` for
+`update_throughput` (54,329,091 observed), while the Actions profile also remains
+functionally compatible and reports `MeetsBudget` (88,197,207 observed).
+The regression uses the original signatures and exact named hosts, not newly
+signed samples. Run it on a Fleet runner:
+
+```sh
+cd pkgs/id && cargo test --locked -p id-caps --test measured_profile_budget
+```
+
+The profiles were built with different signed compiler versions (Rust 1.99.0
+and 1.99.1). This is a comparison of the retained profiles, not a controlled
+CPU comparison or a prediction for another workload or a future runner.
+
 ## Compatibility
 
 `PlatformDeclaration::canonical_bytes()` and all v1 signatures remain unchanged.
