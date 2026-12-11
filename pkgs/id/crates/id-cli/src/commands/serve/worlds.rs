@@ -501,7 +501,12 @@ mod member_replica_config_tests {
         )
         .unwrap();
         assert_eq!(refusal["type"], "error");
-        assert!(refusal["message"].as_str().unwrap().contains("read-only"));
+        assert!(
+            refusal["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("read-only")),
+            "expected a read-only replica refusal, received {refusal}"
+        );
         assert_eq!(writer.records().0, writer_sequence);
         primary_world
             .input(join_token.clone(), b"primary remains writable".to_vec())
