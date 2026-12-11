@@ -814,7 +814,7 @@ pub fn discover_apps(root: impl AsRef<Path>) -> AppDiscovery {
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or_default();
-        let parsed = fs::read_to_string(&manifest_path)
+        let parsed = fs::read_to_string(&resolved_manifest)
             .with_context(|| format!("read {}", manifest_path.display()))
             .and_then(|source| parse_app_manifest(&source, folder_name));
         match parsed {
