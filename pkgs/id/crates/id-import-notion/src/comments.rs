@@ -230,7 +230,7 @@ fn descendant_blocks(manifest: &Manifest, page_id: &str) -> Vec<String> {
                 continue;
             }
             if found.insert((*child).to_owned()) {
-                pending.push(child);
+                pending.push(*child);
             }
         }
     }
