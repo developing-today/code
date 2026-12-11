@@ -1,10 +1,15 @@
 """Oracles for the packaged app roster's manifest drift checks."""
 
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from app_roster import RosterError, diff_rosters, render_roster, scan_apps
+from unittest.mock import patch
+
+from app_roster import RosterError, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps
 
 
 def write_app(root: Path, folder: str, app_id: str, hosts: tuple[str, ...]) -> Path:
@@ -95,6 +100,72 @@ class AppRosterTests(unittest.TestCase):
         self.assertIn("roc-world, roc-web-wasm", rendered)
         self.assertIn("manifest declarations", rendered)
         self.assertIn("do not establish an execution receipt or surface compatibility", rendered)
+
+    def test_find_direct_interfaces_without_a_host_declaration(self):
+        path = write_app(self.apps, "notes", "notes", ())
+        path.write_text('[app]\nid = "notes"\n[interfaces.web]\nmode = "direct"\n'
+                        '[interfaces.cli]\ncommands = ["open"]\n', encoding="utf-8")
+        second = write_app(self.apps, "viewer", "viewer", ("roc-stdio",))
+        with patch("app_roster.APPS_ROOT", self.apps), patch(
+            "app_roster.tracked_manifest_paths", return_value=[second, path]
+        ), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(main(["--find", "--interface", "web", "--interface", "cli"]), 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["schema"], "id.app-declarations/1")
+        self.assertEqual(result["manifest_sha256"], scan_apps(self.apps)[1])
+        self.assertEqual(result["apps"], [{"id": "notes", "hosts": [], "interfaces": ["cli", "web"]}])
+
+    def test_find_combines_exact_filters_and_keeps_the_full_revision(self):
+        path = write_app(self.apps, "alpha", "alpha", ("roc-stdio", "roc-html"))
+        path.write_text(path.read_text() + "[interfaces.web]\n", encoding="utf-8")
+        write_app(self.apps, "beta", "beta", ("roc-stdio",))
+        rows, rev = scan_apps(self.apps)
+        result = find_apps(rows, rev, ["roc-stdio", "roc-html", "roc-html"], ["web"])
+        self.assertEqual([app["id"] for app in result["apps"]], ["alpha"])
+        self.assertEqual(result["requires"]["hosts"], ["roc-html", "roc-stdio"])
+        self.assertEqual(find_apps(rows, rev, ["roc"], [])["apps"], [])
+        self.assertEqual(find_apps(rows, rev, ["roc-stdio"], ["cli"])["apps"], [])
+        self.assertEqual(find_apps(rows, rev, [], []), find_apps(rows[::-1], rev, [], []))
+        self.assertEqual(find_apps(rows, rev, ["unknown"], [])["manifest_sha256"], rev)
+
+    def test_filters_fail_before_access_unless_valid_for_find(self):
+        with patch("app_roster.tracked_manifest_paths") as tracked, redirect_stderr(io.StringIO()):
+            for args in [["--write", "--host", "a"], ["--check", "--interface", "web"],
+                         ["--find", "--host", " "], ["--find", "--check"]]:
+                with self.assertRaises(SystemExit) as error:
+                    main(args)
+                self.assertEqual(error.exception.code, 2)
+            tracked.assert_not_called()
+
+    def test_malformed_interface_cannot_claim_a_match(self):
+        path = write_app(self.apps, "alpha", "alpha", ())
+        path.write_text(path.read_text().replace("[interfaces]", "[interfaces]\ncli = false"))
+        with self.assertRaisesRegex(RosterError, "expected a table per interface"):
+            scan_apps(self.apps)
+
+    def test_matrix_does_not_infer_a_pass_between_apps_or_surface_kinds(self):
+        candidates = find_apps([
+            {"id": app, "hosts": ["web"], "interfaces": ["web"]}
+            for app in ["alpha", "beta"]
+        ], "manifest", [], [])
+        result = execution_matrix(candidates, {("alpha", "host:web"): [{"task": "read"}]})
+        self.assertEqual(result["schema"], "id.app-evidence/1")
+        self.assertEqual(result["manifest_sha256"], "manifest")
+        self.assertEqual([s["status"] for a in result["apps"] for s in a["surfaces"]],
+                         ["historical-receipt", "unverified", "unverified", "unverified"])
+        self.assertEqual(result["apps"][1]["surfaces"][0]["receipts"], [])
+
+    def test_receipts_require_revision_run_and_scope(self):
+        path = self.apps / "receipts.toml"
+        receipt = ('[[receipt]]\napp="alpha"\nsurface="host:web"\ntask="read"\n'
+                   'revision="' + "a" * 40 + '"\nrun="https://github.com/org/repo/actions/runs/1"\n')
+        path.write_text(receipt)
+        self.assertIn(("alpha", "host:web"), load_receipts(path))
+        for invalid in [receipt * 2, receipt.replace("host:", ""), receipt.replace("a" * 40, "abc"),
+                        receipt.replace("https:", "file:"), receipt.replace("read", " ")]:
+            path.write_text(invalid)
+            with self.assertRaises(RosterError):
+                load_receipts(path)
 
 
 if __name__ == "__main__":
