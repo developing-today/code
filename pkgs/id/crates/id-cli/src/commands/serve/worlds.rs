@@ -227,6 +227,7 @@ mod member_replica_config_tests {
         let host_root = temp.path().join("host");
         std::fs::create_dir_all(&host_root).unwrap();
         let host = std::sync::Arc::new(id_worlds::host::HostLifecycle::open(&host_root).unwrap());
+        host.admit_create(world).unwrap();
         let primary = id_worlds::world_session::WorldService::new(
             id_worlds::world::WorldHandle::spawn_durable(
                 id_worlds::world::WorldCore::new(world, id_worlds::world::WorldLimits::default())
