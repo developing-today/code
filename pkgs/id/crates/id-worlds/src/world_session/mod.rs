@@ -2436,4 +2436,3 @@ async fn handle_client_frame<I: SessionIo>(
     }
     send_error(service.frame_meter(), io, "world event rejected").await
 }
-
