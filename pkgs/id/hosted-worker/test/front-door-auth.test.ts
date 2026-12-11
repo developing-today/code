@@ -266,7 +266,7 @@ test("the CSE choice is forwarded only from the caller record; a client header n
 test("world caller context binds resolved identity, audience and short expiry", async () => {
   const secret = new Uint8Array(32).fill(42);
   const config = { secret, issuer: "https://hosted.example", audience: "world-service" };
-  for (const jurisdiction of ["us", "eu"] as const) {
+  for (const jurisdiction of ["us", "eu", "fedramp"] as const) {
     const token = await mintWorldCallerContext({ bindingId: A, jurisdiction }, config, 1_800_000_000);
     const parts = token.split(".");
     assert.equal(parts.length, 3);
