@@ -70,6 +70,16 @@
 // --dry-run prints the per-record lines without contacting the
 // door at all.
 //
+// A set whose serialized import body exceeds 900,000 bytes (the
+// door Worker's request limit is 1,048,576) is split
+// automatically: its items go in sequential parts, each part a
+// `{record, part}` envelope of at most 900,000 bytes with the
+// set's header repeated, `final: true` only on the last part.
+// The per-record line then gains `parts: n` (the --dry-run line
+// reports the same split plan without sending anything). A
+// single item larger than the cap is sent alone as its own
+// part, so the door's own error (e.g. its 413) is what surfaces.
+//
 // Tokens are resolved through `fleet secrets get <name>` (the
 // seat's broker-first fetch route), used only as Authorization
 // headers, and never printed. The one credential-shaped value this
@@ -374,6 +384,51 @@ async function doorCall(path: string, method: string, body?: unknown): Promise<u
   return res.json().catch(() => null);
 }
 
+/** The per-part byte cap for a split import (see the header
+ * note): comfortably under the Worker's 1,048,576-byte request
+ * limit, envelope included. */
+const IMPORT_PART_MAX_BYTES = 900_000;
+
+function utf8ByteLength(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/** Plan the split of one import record, or null when the record
+ * needs no split (its serialized import body fits the cap, or
+ * it carries no items array to split by — the door judges those
+ * records itself, exactly as an unparted import). When a split
+ * is needed, items are packed greedily in order into the fewest
+ * sequential parts whose `{record, part}` envelopes fit the
+ * cap; the header (every non-items field) is repeated on each
+ * part record. Packing sizes each trial envelope with an
+ * over-long placeholder part descriptor, so a part that fits
+ * while packing still fits with its real descriptor. A single
+ * item larger than the cap cannot be packed down: it forms a
+ * part of its own, oversized, and the door's own error for it
+ * is what the import reports. */
+function splitImportRecord(record: unknown): Record<string, unknown>[] | null {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return null;
+  const rec = record as Record<string, unknown>;
+  if (!Array.isArray(rec.items) || rec.items.length === 0) return null;
+  if (utf8ByteLength(JSON.stringify(record)) <= IMPORT_PART_MAX_BYTES) return null;
+  const envelopeBytes = (items: unknown[]): number =>
+    utf8ByteLength(
+      JSON.stringify({ record: { ...rec, items }, part: { index: 999999, of: 999999, final: true } }),
+    );
+  const parts: Record<string, unknown>[] = [];
+  let current: unknown[] = [];
+  for (const item of rec.items) {
+    if (current.length > 0 && envelopeBytes([...current, item]) > IMPORT_PART_MAX_BYTES) {
+      parts.push({ ...rec, items: current });
+      current = [item];
+    } else {
+      current.push(item);
+    }
+  }
+  if (current.length > 0) parts.push({ ...rec, items: current });
+  return parts.length > 0 ? parts : null;
+}
+
 /** The import verb: read a laptop-store-shaped file and move
  * every set and draft into the door, one JSON line per record.
  * The door validates each record; this verb only carries them and
@@ -411,8 +466,88 @@ async function runImport(args: ParsedArgs): Promise<void> {
       record && typeof record === "object" && typeof (record as { setId?: unknown }).setId === "string"
         ? (record as { setId: string }).setId
         : "(unknown)";
+    const splitParts = splitImportRecord(record);
     if (args.dryRun) {
-      console.log(JSON.stringify({ setId, result: "dry-run" }));
+      console.log(
+        JSON.stringify({ setId, result: "dry-run", ...(splitParts ? { parts: splitParts.length } : {}) }),
+      );
+      continue;
+    }
+    if (splitParts) {
+      // Split import: parts go in order, final:true only on the
+      // last. The record's own verdict is the aggregate of its
+      // parts — a part that created the set makes the whole
+      // import "imported"; appends/copies across any part make
+      // it "merged"; conflicts from every part are summed.
+      const partsCount = splitParts.length;
+      let anyCreated = false;
+      let anyAppended = false;
+      let totalCopied = 0;
+      let totalConflicts = 0;
+      let finalResult: string | undefined;
+      let partError: string | undefined;
+      for (let i = 0; i < splitParts.length; i++) {
+        const isFinal = i === splitParts.length - 1;
+        const res = await doorFetch("/v1/decisions/import", "POST", {
+          record: splitParts[i],
+          part: { index: i, of: partsCount, final: isFinal },
+        });
+        if (res.status !== 200 && res.status !== 201) {
+          partError = `HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`;
+          break;
+        }
+        const answer = (await res.json().catch(() => null)) as {
+          result?: string;
+          created?: boolean;
+          itemsAppended?: number;
+          resolutionsCopied?: number;
+          conflicts?: unknown[];
+        } | null;
+        if (!answer || typeof answer.result !== "string") {
+          partError = "the door's answer carried no result";
+          break;
+        }
+        if (answer.created) anyCreated = true;
+        if ((answer.itemsAppended ?? 0) > 0) anyAppended = true;
+        totalCopied += answer.resolutionsCopied ?? 0;
+        totalConflicts += answer.conflicts?.length ?? 0;
+        finalResult = answer.result;
+      }
+      if (partError !== undefined) {
+        errors++;
+        console.log(JSON.stringify({ setId, result: "error", error: partError, parts: partsCount }));
+        continue;
+      }
+      conflicts += totalConflicts;
+      if (totalConflicts > 0) {
+        merged++;
+        console.log(
+          JSON.stringify({
+            setId,
+            result: "merged",
+            resolutionsCopied: totalCopied,
+            conflicts: totalConflicts,
+            parts: partsCount,
+          }),
+        );
+      } else if (anyCreated) {
+        imported++;
+        console.log(JSON.stringify({ setId, result: "imported", parts: partsCount }));
+      } else if (anyAppended || totalCopied > 0 || finalResult === "merged") {
+        merged++;
+        console.log(
+          JSON.stringify({
+            setId,
+            result: "merged",
+            resolutionsCopied: totalCopied,
+            conflicts: 0,
+            parts: partsCount,
+          }),
+        );
+      } else {
+        exists++;
+        console.log(JSON.stringify({ setId, result: "exists", parts: partsCount }));
+      }
       continue;
     }
     const res = await doorFetch("/v1/decisions/import", "POST", record);

@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Build both production binaries, then exercise the same running app with both hosts.
-# Use a Fleet runner with the ID/Atlas pinned toolchain, Bun, Node and Chromium.
+# Use a Fleet runner with the ID/Atlas pinned toolchain and Bun; install Chromium below.
+# Command line: no arguments.
 set -euo pipefail
+if (($# != 0)); then
+    echo "usage: verify_hosts.sh" >&2
+    exit 2
+fi
 repo=$(git rev-parse --show-toplevel)
 app_dir="$repo/pkgs/id/apps/atlas-notes"
 id_workspace="$repo/pkgs/id"
@@ -12,14 +17,16 @@ atlas_target=${ID_NOTES_ATLAS_TARGET:-${CARGO_TARGET_DIR:-$atlas_workspace/targe
 id_target=$(realpath -m "$id_target")
 atlas_target=$(realpath -m "$atlas_target")
 (cd "$id_workspace" && cargo build --locked --target-dir "$id_target" -p id-core --bin id-atlas-notes)
+(cd "$id_workspace" && cargo build --locked --target-dir "$id_target" -p id-directory --bin id-atlas-notes-access)
 (cd "$atlas_workspace" && cargo build --locked --target-dir "$atlas_target" -p atlas-search --bin atlas-search)
 id_binary="$id_target/debug/id-atlas-notes"
 atlas_binary="$atlas_target/debug/atlas-search"
 export ID_APPS_DIR="$id_workspace/apps"
 python3 "$app_dir/verify_policy.py" --binary "$id_binary" --atlas-binary "$atlas_binary"
 python3 "$app_dir/verify_policy.py" --binary "$id_binary"
+python3 "$app_dir/verify_grant.py" --binary "$id_binary" --access-binary "$id_target/debug/id-atlas-notes-access"
 log=$(mktemp)
-"$id_binary" --port 0 --atlas-binary "$atlas_binary" >"$log" &
+"$id_binary" --port 0 --access-binary "$id_target/debug/id-atlas-notes-access" >"$log" &
 server_pid=$!
 cleanup() {
     kill "$server_pid" 2>/dev/null || true
@@ -38,5 +45,6 @@ test -n "$base_url"
 python3 "$app_dir/stdio/verify_session.py" --binary "$id_binary" --port "${base_url##*:}"
 cd "$id_workspace/e2e"
 bun install --frozen-lockfile
+bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
 export ATLAS_NOTES_BASE_URL="$base_url"
-./node_modules/.bin/playwright test -c atlas-notes.config.ts
+bun ./node_modules/@playwright/test/cli.js test -c atlas-notes.config.ts
