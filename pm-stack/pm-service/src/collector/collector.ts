@@ -84,9 +84,9 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function recordIngestFinding(store: CollectorStore, input: IngestFinding): void {
+async function recordIngestFinding(store: CollectorStore, input: IngestFinding): Promise<void> {
   try {
-    store.recordIngestFinding(input);
+    await store.recordIngestFinding(input);
   } catch {
     // The DB may also reject diagnostic writes. The board's failure stays
     // in the run report; diagnostics must not abort unrelated boards.
@@ -99,7 +99,7 @@ function recordIngestFinding(store: CollectorStore, input: IngestFinding): void 
 export async function runHostedCollector(deps: CollectorDeps): Promise<CollectorRunReport> {
   const now = deps.now ?? (() => new Date().toISOString());
   const generatedAt = now();
-  const store = deps.store ?? syncCollectorStore(deps.db);
+  const store = deps.store ?? syncCollectorStore(deps.db as SqlDb);
   const boards = await store.loadRegistry();
   const outcomes = new Map<string, BoardOutcome>();
   const collected: CollectedBoard[] = [];
@@ -107,9 +107,9 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
   for (const board of boards) {
     const outcome = await deps.ingestDoFor(board.id).runSerialized<BoardOutcome>(async (state) => {
       const runAt = now();
-      const fail = (error: unknown, rate: RateBudget): { result: BoardOutcome; next: IngestState } => {
+      const fail = async (error: unknown, rate: RateBudget): Promise<{ result: BoardOutcome; next: IngestState }> => {
         const message = errorMessage(error);
-        recordIngestFinding(store, {
+        await recordIngestFinding(store, {
           findingId: `ingest-${board.id}-${runAt}`,
           boardId: board.id,
           kind: "ingest-failure",
@@ -125,7 +125,7 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
       };
 
       if (budgetExhausted(state.rate, runAt)) {
-        recordIngestFinding(store, {
+        await recordIngestFinding(store, {
           findingId: `ingest-${board.id}-${runAt}`,
           boardId: board.id,
           kind: "ingest-deferred",
@@ -227,7 +227,7 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
           }
           const runAt = now();
           try {
-            store.landSnapshot({
+            await store.landSnapshot({
               snapshotId: entry.snapshotId,
               boardId: entry.board.id,
               generatedAt,
@@ -240,7 +240,7 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
             committed = true;
           } catch (error) {
             const message = errorMessage(error);
-            recordIngestFinding(store, {
+            await recordIngestFinding(store, {
               findingId: `ingest-${entry.board.id}-${runAt}`,
               boardId: entry.board.id,
               kind: "ingest-failure",
