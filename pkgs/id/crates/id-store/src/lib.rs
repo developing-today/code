@@ -54,6 +54,7 @@ pub mod gc;
 pub mod grant_authority;
 pub mod graph_gc;
 pub mod graph_index;
+pub mod graph_journal_maintenance;
 pub mod graph_journal_store;
 pub mod identity;
 pub mod issuer_rotation;

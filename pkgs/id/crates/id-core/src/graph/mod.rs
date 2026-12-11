@@ -22,6 +22,8 @@ pub mod federated_delete;
 pub mod feed_cursor;
 pub mod journal;
 pub mod journal_batch;
+pub mod journal_handover;
+pub mod journal_reconcile;
 pub mod link_display;
 pub mod live_query;
 pub mod live_sub;
