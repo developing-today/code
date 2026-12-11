@@ -249,6 +249,39 @@ fn first_refresh_seeds_the_view_and_later_ones_commit_only_changes() {
 }
 
 #[test]
+fn one_pattern_refresh_spends_query_budget_only_on_changed_assertions() {
+    let policy = reads(&[1], 0);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(base()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+
+    // One old assertion is removed and one new assertion is added. A full
+    // evaluation of the three-row snapshot exceeds this budget; evaluating
+    // only the two changed assertions does not.
+    let next = Snapshot::new(vec![
+        fact(1, 1, "alice", "likes", "x"),
+        fact(1, 2, "bob", "likes", "x"),
+        fact(1, 4, "carol", "likes", "z"),
+    ]);
+    let profile = Profile {
+        max_steps: 2,
+        ..Profile::INITIAL
+    };
+    let outcome = feed
+        .refresh(&next, &policy, &profile, &mut host)
+        .unwrap();
+
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
+    assert_eq!(feed.rows(), vec![(key(&["x"]), 2), (key(&["z"]), 1)]);
+}
+
+#[test]
 fn changes_in_unreadable_graphs_never_reach_the_view() {
     let policy = reads(&[1], 0);
     let mut host = host();
