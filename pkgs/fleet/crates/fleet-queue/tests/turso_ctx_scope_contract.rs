@@ -1,6 +1,6 @@
 #![cfg(feature = "queue-broker")]
 
-use fleet_queue::turso_queue::ctx_scope::{current_id, enter, stamp, CTX_ID_DETAIL_KEY};
+use fleet_queue::turso_queue::ctx_scope::{CTX_ID_DETAIL_KEY, current_id, enter, stamp};
 use serde_json::json;
 
 #[test]

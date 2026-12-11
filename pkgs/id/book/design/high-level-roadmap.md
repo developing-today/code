@@ -1,5 +1,7 @@
 # High-level roadmap
 
+For the December 2026 app and platform decisions, see [ID through 2031](../research/five-year-roadmap.md) and the [ordered pickup list](../research/ordered-pickup.md).
+
 > **The whole-project view, ID slice — a dated snapshot.** This chapter carries ID's share of the merged priority list built by the Code Book programme (tracker [#13905](https://github.com/developing-today/code/issues/13905)): the items ID owns, in full, and one-line pointers to the items ID only touches. The census behind it was taken on **2026-11-23/24**; statuses are as of that census unless a later read is named (reconciled against the **2026-11-30T10:26Z** live GraphQL snapshot in [Current ID issue map](../research/current-issue-map.md)). The merged list itself lives in the [Code Book](https://developing-today.github.io/code/code/). Where this chapter and a living tracker disagree, the tracker is right and this chapter is stale.
 
 This chapter does not replace [Roadmap, issue map and the design-record index](roadmap-and-issue-map.md). That chapter is the ID programme's own record: the phase spine, the epic and tracker map, and the full design-record index. This chapter is the cross-project ranking — where ID's items sit in the whole project's order, why they sit there, and what their timing record says. The two chapters cross-reference; neither duplicates the other. The [Current ID issue map](../research/current-issue-map.md) remains the living census of open ID issues.

@@ -61,7 +61,9 @@ fn authorization_policy_enforces_auth_grant_verb_and_repo() {
         policy.authorize(&Principal::authenticated("alice"), Verb::Start, &other),
         Err(AuthorizationError::ResourceDenied)
     );
-    assert!(policy
-        .authorize(&Principal::authenticated("alice"), Verb::Start, &target)
-        .is_ok());
+    assert!(
+        policy
+            .authorize(&Principal::authenticated("alice"), Verb::Start, &target)
+            .is_ok()
+    );
 }
