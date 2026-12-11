@@ -86,7 +86,7 @@ pub enum IdUriError {
     /// Longer than [`MAX_ID_URI_LEN`]; never truncated.
     #[error("id URL is {len} bytes, over the {max}-byte limit")]
     TooLong {
-        /// The input length in bytes.
+        /// The input or canonical text length in bytes, whichever exceeded the limit.
         len: usize,
         /// The limit it exceeded.
         max: usize,
