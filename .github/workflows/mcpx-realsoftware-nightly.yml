@@ -90,3 +90,34 @@ jobs:
         env:
           MCPX_TEST_REQUIRE: realsoftware
         run: go test -tags realsoftware -run '^TestReal' ./internal/e2e -count=1 -v -timeout 30m
+
+  browser-isolation:
+    name: Playwright browser session isolation (#1990)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            fallback = true
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        continue-on-error: true
+        with:
+          use-flakehub: false
+          use-gha-cache: true
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: pkgs/mcpx/go.mod
+          cache: true
+          cache-dependency-path: pkgs/mcpx/go.sum
+      - name: Build isolated pinned Playwright MCP and Chromium
+        run: |
+          servers="$(nix build --no-link --print-out-paths .#mcpx-playwright-servers)"
+          echo "MCPX_REAL_SERVERS_DIR=$servers" >> "$GITHUB_ENV"
+          ls "$servers/bin"
+      - name: Run browser isolation and process cleanup tests
+        working-directory: pkgs/mcpx
+        env:
+          MCPX_TEST_REQUIRE: realsoftware
+        run: go test -tags realsoftware -run '^TestRealPlaywright' ./internal/e2e -count=1 -v -timeout 10m

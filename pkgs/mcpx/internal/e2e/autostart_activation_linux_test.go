@@ -21,12 +21,20 @@ func TestDetachedActivationKeepsConfiguredPortStrict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() {
+		if err := ln.Close(); err != nil {
+			t.Errorf("close activation listener: %v", err)
+		}
+	}()
 	file, err := ln.(*net.TCPListener).File()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Errorf("close activation listener file: %v", err)
+		}
+	}()
 	port := ln.Addr().(*net.TCPAddr).Port%65535 + 1
 	e.writeConfig(t, fmt.Sprintf(`{"daemon":{"port":%d},"mcpServers":{}}`, port))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
