@@ -10,9 +10,31 @@ The Roc platform's module-level functions are described in the
 `plaza_abi_version() -> i32` returns `1` for this specification. A semantic
 change to an existing export or to its wire contract needs an explicit ABI
 version decision; adding optional exports does not change the meaning of the
-existing ones. The current runner accepts modules without this getter for
-backward compatibility and allowlists it when present; it does not yet use the
-returned value to negotiate versions.
+existing ones. The runner treats modules without this getter as legacy v1.
+When present, the export must be a function with exactly `() -> i32` and
+return `1`; any other value (including `2`), a non-function export, a wrong
+signature, a trap, or fuel exhaustion rejects instantiation before
+`plaza_init` runs. This is v1 admission checking, not binary ABI v2 support.
+
+The getter runs once after the Wasm start function and before `plaza_init`.
+Start, negotiation, and init share one startup fuel budget without refills;
+their combined fuel is reported in the init call metrics. A Wasm start
+function necessarily runs during instantiation, before the host can call the
+getter. Guests should keep the getter independent of model initialization.
+See the [negotiation design record](../../../../doc/2026-12-11T15-33-00Z_design_roc_abi_negotiation/2026-12-11T15-33-00Z_design_roc_abi_negotiation.md).
+
+## Guest/library profile
+
+The pinned guest/library profile (IDEA-0010, #22064) names, alongside
+this ABI version, the compiler dialect and the state codec a guest was
+built for: dialect `roc-v1` (Roc source compiled for this platform) and
+state codec `utf8-text-v1` (snapshot bytes are UTF-8 text, as the
+`plaza_snapshot` contract below states). A program bundle may state the
+profile in its signed manifest (`program_bundle::GuestProfile`); a
+stated profile that differs from the pin is refused at install, before
+execution or replay, and a bundle that states no profile is a legacy
+bundle, admitted under the same legacy rule as a guest without the
+version getter.
 
 ## Module and value conventions
 
