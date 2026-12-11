@@ -2654,6 +2654,189 @@ mod tests {
     }
 
     #[cfg(feature = "sandbox-exec")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires ID_CLI_BIN pointing to the built normal id executable"]
+    async fn pasted_invitation_normal_cli_receipt() {
+        use std::{collections::BTreeSet, process::Stdio, time::Duration};
+
+        use ed25519_dalek::SigningKey;
+        use id_worlds::program_bundle::{
+            CapabilityReleaseInputs, ProgramSpec, export_with_capability_release,
+        };
+        use iroh::{
+            Endpoint,
+            endpoint::{RelayMode, presets},
+            protocol::Router,
+        };
+        use iroh_blobs::store::mem::MemStore;
+
+        // Oracle: the normal executable must verify the signed counter release,
+        // admit the pasted invitation and create exactly the release-bound,
+        // bearer-free private receipt. Closed stdin is a bounded one-shot join,
+        // not permission to exit before admission or hang after the snapshot.
+        let binary = std::fs::canonicalize(std::env::var("ID_CLI_BIN").unwrap()).unwrap();
+        let publisher_key = SigningKey::from_bytes(&[7; 32]);
+        let bundle = export_with_capability_release(
+            include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec(),
+            ProgramSpec {
+                name: "counter",
+                version: 1,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            CapabilityReleaseInputs {
+                requested: BTreeSet::from(["chat.say".to_owned()]),
+                optional: BTreeSet::new(),
+            },
+            &publisher_key,
+        )
+        .unwrap();
+        let service = id_worlds::world_session::WorldService::new(
+            id_worlds::world::WorldHandle::spawn(
+                id_worlds::world::WorldCore::new("arena", Default::default()).unwrap(),
+            ),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(MemStore::new().into())
+        .with_module_trust_keys(vec![publisher_key.verifying_key().to_bytes()]);
+        service
+            .install_bundle(Some("admin"), &bundle.to_bytes(), 1)
+            .await
+            .unwrap();
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let addr = endpoint.bound_sockets()[0].to_string();
+        let node = endpoint.id().to_string();
+        let router = Router::builder(endpoint.clone())
+            .accept(
+                id_worlds::world_net::WORLD_ALPN,
+                id_worlds::world_net::WorldProtocol::new(
+                    id_worlds::world_hub::WorldHub::single_named("arena", service),
+                ),
+            )
+            .spawn();
+        let home = tempfile::tempdir().unwrap();
+        let receipt_path = home.path().join("receipt.json");
+        let mut expected_receipt = None;
+        for overwrite in [false, true] {
+            // Exercise the normal host-side share entry point too. Its output
+            // intentionally contains a bearer: capture it privately, never log it.
+            let issued = tokio::process::Command::new(&binary)
+                .current_dir(home.path())
+                .args([
+                    "world",
+                    "invite",
+                    &node,
+                    "--admin-token",
+                    "admin",
+                    "--name",
+                    "friend",
+                    "--world",
+                    "arena",
+                    "--share",
+                    "--addr",
+                    &addr,
+                    "--no-relay",
+                ])
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output();
+            let issued = tokio::time::timeout(Duration::from_secs(30), issued)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(issued.status.success(), "normal share command failed");
+            let issued_text = String::from_utf8(issued.stdout).unwrap();
+            let paste = issued_text
+                .lines()
+                .find(|line| line.starts_with("idworld:invite:v1:"))
+                .unwrap();
+            let invitation = invitation::WorldInvitation::decode(paste).unwrap();
+            let output = tokio::process::Command::new(&binary)
+                .current_dir(home.path())
+                .args(["world", "join", "--invitation", paste, "--receipt"])
+                .arg(&receipt_path)
+                .args(["--addr", &addr, "--no-relay", "--command-mode", "--json"])
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output();
+            let output = tokio::time::timeout(Duration::from_secs(30), output)
+                .await
+                .expect("normal CLI must finish after the admission snapshot")
+                .unwrap();
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            let bytes = std::fs::read(&receipt_path).unwrap();
+            let receipt = String::from_utf8(bytes.clone()).unwrap();
+            for captured in [&stdout, &stderr, &receipt] {
+                assert!(
+                    !captured.contains(paste),
+                    "captured output leaked invitation"
+                );
+                assert!(
+                    !captured.contains(&invitation.capability),
+                    "captured output leaked capability"
+                );
+            }
+            if overwrite {
+                assert!(!output.status.success(), "existing receipt must be refused");
+                assert_eq!(Some(bytes), expected_receipt);
+                assert!(stderr.contains("create join receipt"));
+            } else {
+                assert!(output.status.success(), "normal pasted join failed");
+                let frames: Vec<serde_json::Value> = stdout
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                assert!(
+                    frames.iter().any(|frame| frame["type"] == "snapshot"
+                        && frame["snapshot"]["world_id"] == "arena")
+                );
+                assert!(stderr.contains(&format!(
+                    "Invitation verified for world arena and publisher {}",
+                    invitation.publisher
+                )));
+                let value: serde_json::Value = serde_json::from_str(&receipt).unwrap();
+                assert_eq!(
+                    value,
+                    serde_json::json!({
+                        "node": node, "world": "arena", "publisher": invitation.publisher,
+                        "module_hash": invitation.module_hash,
+                        "release_identity": invitation.release_identity,
+                        "command": "id world join --invitation",
+                    })
+                );
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    assert_eq!(
+                        std::fs::metadata(&receipt_path)
+                            .unwrap()
+                            .permissions()
+                            .mode()
+                            & 0o777,
+                        0o600
+                    );
+                }
+                expected_receipt = Some(bytes);
+            }
+        }
+        eprintln!(
+            "normal id CLI signed counter receipt: direct loopback; relay disabled; private create-only; bearer-free"
+        );
+        router.shutdown().await.unwrap();
+        endpoint.close().await;
+    }
+
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_second_clean_client_joins_the_named_signed_world_from_the_invitation() {
         use std::{collections::BTreeSet, time::Duration};
