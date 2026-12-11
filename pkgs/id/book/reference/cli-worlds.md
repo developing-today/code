@@ -188,6 +188,33 @@ $ id world join 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash` is a clap error, exit `2`.
 
+## `id join`
+
+A one-argument shorthand for a complete `id://ticket/<base32>` invitation. It accepts no node or capability arguments: the ticket carries both, plus the exact world and the signed-release identity, and the command verifies them with the same path as `world join --invitation`.
+
+```
+id join <TICKET> [--addr IP:PORT] [--no-relay] [--after N] [--receipt PATH] [--command-mode [--json]]
+```
+
+| Flag             | Argument | Default | Meaning                                                                 |
+| ---------------- | -------- | ------- | ----------------------------------------------------------------------- |
+| `<TICKET>`       | string   | required | The complete invitation from `id world invite --share`.                 |
+| `--addr`         | `IP:PORT` | —      | Direct host address; repeatable, skips discovery.                      |
+| `--no-relay`     | switch   | off     | Direct connections only.                                               |
+| `--after`        | integer  | —       | Replay events after this sequence instead of receiving a snapshot.     |
+| `--receipt`      | path     | —       | Write a private JSON receipt after the first snapshot.                 |
+| `--command-mode` | switch   | off     | Parse stdin as commands rather than sending every line as chat.        |
+| `--json`         | switch   | off     | JSONL local responses; requires `--command-mode`.                      |
+
+Examples:
+
+```
+id join 'id://ticket/XYZ...'
+id join 'id://ticket/XYZ...' --addr 127.0.0.1:17001 --no-relay --command-mode --json
+```
+
+Failures: a non-ticket positional is decoded and refused as an invalid invitation, exit `1`. `--json` without `--command-mode` is a clap error, exit `2`. Explicit `NODE`, `--capability`, `--module-hash`, `--release-identity`, `--via`, `--ssh-host-key` and `--world` are unknown arguments at this surface, so the parser rejects them rather than letting them override the ticket. `id world join` keeps its full existing interface.
+
 ## `ssh-tunnel`
 
 Reaches a host's world SSH server through iroh, so an ordinary `ssh` client can reach a world behind NAT. This command takes no capability and no admin token: the capability is the SSH password the `ssh` client presents.
