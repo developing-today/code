@@ -147,6 +147,8 @@ func _on_connect_pressed() -> void:
 
 
 func _on_release_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	if smoke_mode and not OS.has_feature("web"):
+		print("ID_GODOT_PREFLIGHT " + JSON.stringify({"result": result, "http_status": response_code}))
 	release_request.queue_free()
 	release_request = null
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:

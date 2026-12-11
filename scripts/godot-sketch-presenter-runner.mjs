@@ -64,6 +64,17 @@ function nativeScene() {
     child.on("error", () => { clearTimeout(timer); reject(new Error("desktop process could not start")); });
     child.on("close", code => {
       clearTimeout(timer);
+      // Fixed schema only: diagnose startup/admission without forwarding logs.
+      let preflight;
+      try { preflight = JSON.parse(output.split(/\r?\n/).find(line => line.startsWith("ID_GODOT_PREFLIGHT "))?.slice("ID_GODOT_PREFLIGHT ".length)); } catch {}
+      const httpStatus = Number.isInteger(preflight?.http_status) ? preflight.http_status : null;
+      console.log("ID_GODOT_NATIVE_DIAGNOSTIC " + JSON.stringify({
+        preflight_http_status: httpStatus, display_error: /Xvfb failed|Failed to open display|cannot open display/i.test(output),
+        expected_failure: expectedFailure, exit_code: code, timed_out: timedOut,
+        output_overflow: tooMuch, script_error: /SCRIPT ERROR|Parse Error/i.test(output),
+        missing_library: /error while loading shared libraries/i.test(output),
+        result_seen: /^ID_GODOT_RESULT /m.test(output), refusal_seen: /^ID_GODOT_REFUSAL /m.test(output),
+      }));
       if (tooMuch || /SCRIPT ERROR|Parse Error|error while loading shared libraries/i.test(output)) {
         return reject(new Error("desktop runtime/import failure (raw output intentionally withheld)"));
       }
