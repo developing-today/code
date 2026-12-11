@@ -1,6 +1,6 @@
 # Current packaged app roster
 
-Source revision: [`ae2a438cfb95`](https://github.com/developing-today/code/tree/ae2a438cfb9533e52d867564b2531df228c6f80f/pkgs/id/apps), the latest commit touching the packaged app tree.
+Source tree revision: `501ae512264c6dba2322287fa1ba248b9562f39e` (the tracked `pkgs/id/apps` tree at HEAD).
 
 Tracked app manifests: **70**.
 

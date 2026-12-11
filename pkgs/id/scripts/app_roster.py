@@ -119,16 +119,16 @@ def scan_apps(apps_root: Path) -> list[dict[str, object]]:
 
 
 def source_revision(repo_root: Path) -> str:
-    """Name the latest commit touching the packaged app source tree."""
+    """Name the exact app-source tree, without depending on shallow history."""
     result = subprocess.run(
-        ["git", "-C", str(repo_root), "log", "-1", "--format=%H", "--", "pkgs/id/apps"],
+        ["git", "-C", str(repo_root), "rev-parse", "HEAD:pkgs/id/apps"],
         check=False,
         capture_output=True,
         text=True,
     )
     revision = result.stdout.strip()
     if result.returncode != 0 or not revision:
-        detail = result.stderr.strip() or "no commit found for pkgs/id/apps"
+        detail = result.stderr.strip() or "no Git tree found for pkgs/id/apps"
         raise RosterError(f"cannot determine app source revision: {detail}")
     return revision
 
@@ -142,7 +142,7 @@ def render_roster(rows: list[dict[str, object]], revision: str) -> str:
     lines = [
         "# Current packaged app roster",
         "",
-        f"Source revision: [`{revision[:12]}`](https://github.com/developing-today/code/tree/{revision}/pkgs/id/apps), the latest commit touching the packaged app tree.",
+        f"Source tree revision: `{revision}` (the tracked `pkgs/id/apps` tree at HEAD).",
         "",
         f"Tracked app manifests: **{len(rows)}**.",
         "",
