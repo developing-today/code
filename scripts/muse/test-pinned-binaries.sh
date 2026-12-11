@@ -142,6 +142,9 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 cp "$FIXTURES/$(basename "$url")" "$out"
+if [ -n "${RACE_DEST:-}" ]; then
+  mkdir "$RACE_DEST" 2>/dev/null || true
+fi
 SH
 chmod +x "$WORK/fakebin/curl"
 printf 'live-restic-before\n' >"$FIXTURES/live/restic"
@@ -179,6 +182,16 @@ check_rc "stage-destination-must-be-new" 1 $?
 preserved_rc=1
 grep -q '^preserve$' "$WORK/existing-stage/marker" && preserved_rc=0
 check_rc "existing-stage-preserved" 0 "$preserved_rc"
+
+# A destination created during download must not be replaced at publication.
+# The oracle is the destination's unchanged empty state and the nonzero result.
+RACE_DEST="$WORK/raced-stage" FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" \
+  "$TOOL" --stage --stage-dir "$WORK/raced-stage" --table "$WORK/stage.tsv" >/dev/null 2>&1
+check_rc "stage-raced-empty-destination" 1 $?
+raced_contents=1
+[ ! -e "$WORK/raced-stage/tailscale" ] && raced_contents=0
+check_rc "raced-empty-destination-preserved" 0 "$raced_contents"
+
 "$TOOL" --stage >/dev/null 2>&1
 check_rc "stage-requires-directory" 2 $?
 "$TOOL" --report --stage-dir "$WORK/wrong-mode" >/dev/null 2>&1

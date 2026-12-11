@@ -348,7 +348,13 @@ PY
     chmod 755 "$STAGING_DIR/$binary"
     rm -f "$archive"
   done < <(rows)
-  mv -T "$STAGING_DIR" "$STAGE_DIR"
+  # A destination can appear while artifacts are downloading. GNU mv -n
+  # leaves it untouched but returns success on that no-op, so confirm the
+  # staging source was actually moved before disabling cleanup.
+  if ! mv -nT "$STAGING_DIR" "$STAGE_DIR" || [ -e "$STAGING_DIR" ]; then
+    echo "pinned-binaries: stage destination appeared before publication: $STAGE_DIR" >&2
+    return 1
+  fi
   STAGING_DIR=""
   trap - EXIT
   echo "pinned-binaries: staged verified binaries in $STAGE_DIR"
