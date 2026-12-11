@@ -1,6 +1,12 @@
+import { timed, unread } from "../../src/timed.ts";
+
 const encoder = new TextEncoder();
-const accessTokens = new Map<string, { token: string; expiresAt: number }>();
-const pendingTokens = new Map<string, Promise<string>>();
+// A stand-in transport or another Worker client must never inherit a token
+// minted by a different transport. Weak keys also release retired clients.
+const clients = new WeakMap<typeof fetch, {
+  tokens: Map<string, { token: string; expiresAt: number }>;
+  pending: Map<string, Promise<string>>;
+}>();
 
 function base64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -62,35 +68,48 @@ export async function githubAppInstallationToken(
   if (!/^[1-9]\d*$/.test(installationId) || !Number.isSafeInteger(Number(installationId))) {
     throw new Error("github_app_installation_id_invalid");
   }
-  const key = `${appId}:${installationId}`;
-  const cached = accessTokens.get(key);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(privateKey)));
+  const fingerprint = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const cacheKey = `${appId}:${installationId}:${fingerprint}`;
+  let cache = clients.get(fetchImpl);
+  if (!cache) {
+    cache = { tokens: new Map(), pending: new Map() };
+    clients.set(fetchImpl, cache);
+  }
+  const cached = cache.tokens.get(cacheKey);
   if (cached && cached.expiresAt > now() + 60_000) return cached.token;
-  const pending = pendingTokens.get(key);
+  const pending = cache.pending.get(cacheKey);
   if (pending) return pending;
 
   const request = (async () => {
     const jwt = await appJwt(appId, privateKey, now());
-    const response = await fetchImpl(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${jwt}`, accept: "application/vnd.github+json", "user-agent": "pm-console-edge" },
-      signal: AbortSignal.timeout(30_000),
+    const { token, expiry } = await timed(30_000, async (signal) => {
+      const response = await fetchImpl(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${jwt}`, accept: "application/vnd.github+json", "user-agent": "pm-console-edge" },
+        signal,
+      });
+      if (!response.ok) {
+        unread(response);
+        throw new Error(`github_app_token_failed_${response.status}`);
+      }
+      const payload: unknown = await response.json();
+      if (payload === null || typeof payload !== "object") throw new Error("github_app_token_response_invalid");
+      const token = (payload as { token?: unknown }).token;
+      const expiresAt = (payload as { expires_at?: unknown }).expires_at;
+      const expiry = typeof expiresAt === "string" ? Date.parse(expiresAt) : NaN;
+      if (typeof token !== "string" || token.length === 0 || !Number.isFinite(expiry) || expiry <= now() + 60_000) {
+        throw new Error("github_app_token_response_invalid");
+      }
+      return { token, expiry };
     });
-    if (!response.ok) throw new Error(`github_app_token_failed_${response.status}`);
-    const payload: unknown = await response.json();
-    if (payload === null || typeof payload !== "object") throw new Error("github_app_token_response_invalid");
-    const token = (payload as { token?: unknown }).token;
-    const expiresAt = (payload as { expires_at?: unknown }).expires_at;
-    const expiry = typeof expiresAt === "string" ? Date.parse(expiresAt) : NaN;
-    if (typeof token !== "string" || token.length === 0 || !Number.isFinite(expiry) || expiry <= now() + 60_000) {
-      throw new Error("github_app_token_response_invalid");
-    }
-    accessTokens.set(key, { token, expiresAt: expiry });
+    cache!.tokens.set(cacheKey, { token, expiresAt: expiry });
     return token;
   })();
-  pendingTokens.set(key, request);
+  cache.pending.set(cacheKey, request);
   try {
     return await request;
   } finally {
-    if (pendingTokens.get(key) === request) pendingTokens.delete(key);
+    if (cache.pending.get(cacheKey) === request) cache.pending.delete(cacheKey);
   }
 }

@@ -252,6 +252,66 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
         self.assertEqual(observed, {"one": "a" * 40, "two": "unreadable"})
         self.assertEqual(len(requests), 3)
 
+    def test_snapshot_resolves_gha_tag_from_metadata_when_message_has_no_full_sha(self):
+        version_id = "12345678-1234-1234-1234-123456789abc"
+        sha = "a" * 40
+
+        def open_api(request, timeout):
+            if "/workers/scripts/tagged/deployments?" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "deployments": [
+                                    {
+                                        "versions": [
+                                            {
+                                                "version_id": version_id,
+                                                "percentage": 100,
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                        }
+                    ).encode()
+                )
+            if "/workers/workers/tagged/versions/" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "metadata": {
+                                    "annotations": {"workers/tag": f"gha-{sha[:12]}"}
+                                }
+                            },
+                        }
+                    ).encode()
+                )
+            raise AssertionError(f"unexpected Cloudflare API request: {request.full_url}")
+
+        resolved = type("Completed", (), {"returncode": 0, "stdout": sha + "\n"})()
+        with (
+            patch.object(snapshot, "urlopen", side_effect=open_api),
+            patch("subprocess.run", return_value=resolved) as run,
+        ):
+            observed = snapshot.observe_workers(
+                [{"name": "tagged", "state": "in service"}],
+                "0" * 32,
+                "test-token",
+            )
+        run.assert_called_once()
+        self.assertTrue(run.call_args.args[0][-1].startswith(sha[:12]))
+        self.assertEqual(observed, {"tagged": sha})
+
+    def test_snapshot_keeps_unresolvable_git_tag_unreadable(self):
+        failed = type("Failed", (), {"returncode": 1, "stdout": ""})()
+        with patch("subprocess.run", return_value=failed):
+            self.assertIsNone(snapshot._git_tag_revision("git-aaaaaaaaaaaa"))
+        self.assertIsNone(snapshot._git_tag_revision("release-aaaaaaaaaaaa"))
+
     def test_snapshot_does_not_guess_from_split_deployment(self):
         workers = [
             {
