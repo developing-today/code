@@ -115,8 +115,8 @@ export function createBrowserTiltProviderFromWindow() {
   const supported = typeof window !== "undefined" && motionType !== undefined;
   return createBrowserTiltProvider({
     supported,
-    addMotionListener: (listener) => window.addEventListener("devicemotion", listener as EventListener),
-    removeMotionListener: (listener) => window.removeEventListener("devicemotion", listener as EventListener),
+    addMotionListener: (listener) => window.addEventListener("devicemotion", listener as unknown as EventListener),
+    removeMotionListener: (listener) => window.removeEventListener("devicemotion", listener as unknown as EventListener),
     addLifecycleListeners: (deactivate) => {
       const onBlur = () => deactivate();
       const onVisibilityChange = () => {
