@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,11 +92,17 @@ impl Reauthorizer for AllowReauth {
 
 struct ToggleVeto(HookId, Arc<AtomicBool>);
 impl PrepareHook for ToggleVeto {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "veto" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "veto"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         if self.1.load(Ordering::SeqCst) {
-            PrepareDecision::Veto { reason: "paused".to_string() }
+            PrepareDecision::Veto {
+                reason: "paused".to_string(),
+            }
         } else {
             PrepareDecision::Proceed
         }
@@ -115,12 +121,30 @@ fn world_journal_prepare_veto_leaves_op_retryable() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(ToggleVeto(HookId::new("v1").unwrap(), block.clone())));
+    pipeline.register_prepare(Arc::new(ToggleVeto(
+        HookId::new("v1").unwrap(),
+        block.clone(),
+    )));
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(9)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(9)).unwrap(),
+    );
 
-    assert!(admission.admit_append(&mut journal, op("wj-veto-1"), &env, &ctx("alice", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-veto-1"), &env, &ctx("alice", TENANT_A))
+            .is_err()
+    );
     block.store(false, Ordering::SeqCst);
-    let out = admission.admit_append(&mut journal, op("wj-veto-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-    assert!(matches!(out, WorldJournalAdmissionOutcome::Committed { .. }));
+    let out = admission
+        .admit_append(&mut journal, op("wj-veto-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
+    assert!(matches!(
+        out,
+        WorldJournalAdmissionOutcome::Committed { .. }
+    ));
 }

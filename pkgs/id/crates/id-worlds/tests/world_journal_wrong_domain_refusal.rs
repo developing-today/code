@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -96,9 +96,19 @@ fn world_journal_wrong_domain_refused_before_append() {
     let jpath = tmp.path().join("journal.jsonl");
     let (mut journal, initial) = FileJournal::open(&jpath, "world-wd").unwrap();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
-    let bad = carrier("id.wrong.domain.v1", "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(6)).unwrap());
+    let bad = carrier(
+        "id.wrong.domain.v1",
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(6)).unwrap(),
+    );
 
-    assert!(admission.admit_append(&mut journal, op("wj-wd-1"), &bad, &ctx("alice", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-wd-1"), &bad, &ctx("alice", TENANT_A))
+            .is_err()
+    );
     drop(journal);
     let (_, after) = FileJournal::open(&jpath, "world-wd").unwrap();
     assert_eq!(after.len(), initial.len());
