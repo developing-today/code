@@ -13,7 +13,7 @@ CONVERTER = Path(__file__).resolve().parents[1] / "tools" / "anki_text.py"
 def convert(cards):
     return subprocess.run(
         [sys.executable, str(CONVERTER)],
-        input=json.dumps({"cards": cards}).encode(),
+        input=json.dumps({"v": 1, "cards": cards}).encode(),
         capture_output=True,
         check=False,
     )

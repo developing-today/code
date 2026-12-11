@@ -15,8 +15,8 @@ import sys
 def anki_notes(deck):
     if not isinstance(deck, dict) or not isinstance(deck.get("cards"), list):
         raise ValueError("Expected a public deck with a cards array")
-    if any(key in deck for key in ("progress", "reviews", "due_day", "day")):
-        raise ValueError("Expected a public deck export, received learner progress")
+    if set(deck) != {"v", "cards"} or type(deck["v"]) is not int or deck["v"] != 1:
+        raise ValueError("Expected an ID public deck v1 containing only its version and cards")
     if not deck["cards"]:
         raise ValueError("The deck has no cards")
     output = io.StringIO(newline="")
