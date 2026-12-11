@@ -4484,7 +4484,8 @@ fn test_cli_parse_http_request_operator_credentials() {
 
 #[test]
 fn test_top_level_join_ticket_invitation_is_available() {
-    let parsed = try_parse_on_big_stack(["id", "join", "id://ticket/IFBEGRCFIZDUQSKK"]);
+    let ticket = "id://ticket/IFBEGRCFIZDUQSKK";
+    let parsed = try_parse_on_big_stack(["id", "join", ticket]);
     assert!(
         parsed.is_ok(),
         "id join must accept a self-contained ticket; parser returned: {parsed:?}"
@@ -4492,6 +4493,10 @@ fn test_top_level_join_ticket_invitation_is_available() {
     let Some(Command::Join(args)) = parsed.unwrap().command else {
         panic!("expected the top-level join command");
     };
+    // The ticket carries a capability; Debug must not print it.
+    let debug = format!("{args:?}");
+    assert!(!debug.contains(ticket), "ticket leaked in Debug: {debug}");
+    assert!(debug.contains("<redacted>"));
     let WorldJoinArgs {
         node,
         capability,
@@ -4505,7 +4510,7 @@ fn test_top_level_join_ticket_invitation_is_available() {
     // Oracle: the ticket alone supplies identity; no override can slip in.
     assert!(node.is_none() && capability.is_none() && world.is_none());
     assert!(module_hash.is_none() && release_identity.is_none());
-    assert_eq!(invitation.as_deref(), Some("id://ticket/IFBEGRCFIZDUQSKK"));
+    assert_eq!(invitation.as_deref(), Some(ticket));
     assert_eq!(via, WorldVia::Iroh);
 }
 

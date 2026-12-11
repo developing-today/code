@@ -158,9 +158,9 @@ pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
 pub use world::{
-    JournalCommand, ProgramCommand, ProgramPolicyArg, WorldAnnounceArgs, WorldApplyArgs,
-    WorldCapsArgs, WorldCommand, WorldCompileArgs, WorldCrossWorldWriteArgs, WorldDevArgs,
-    WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs, WorldFileScopeArgs,
+    JoinTicketArgs, JournalCommand, ProgramCommand, ProgramPolicyArg, WorldAnnounceArgs,
+    WorldApplyArgs, WorldCapsArgs, WorldCommand, WorldCompileArgs, WorldCrossWorldWriteArgs,
+    WorldDevArgs, WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs, WorldFileScopeArgs,
     WorldForceCrossWorldWriteArgs, WorldInstallArgs, WorldInviteArgs, WorldIsolationArgs,
     WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLockArgs, WorldLogsArgs, WorldLookupArgs,
     WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs, WorldProfileArgs, WorldProgramArgs,
@@ -386,61 +386,6 @@ fn parse_world_partition(raw: &str) -> Result<String, String> {
         Ok(raw.to_owned())
     } else {
         Err("a partition label is 1 to 63 bytes of lowercase a-z, 0-9 and -".to_owned())
-    }
-}
-
-/// The arguments of `id join`: one canonical invitation ticket and the
-/// non-identity connection options the existing invitation join supports.
-#[derive(Args, Debug)]
-pub struct JoinTicketArgs {
-    /// One complete `id://ticket/<base32>` invitation from
-    /// `id world invite --share`.
-    #[arg(value_name = "TICKET")]
-    pub ticket: String,
-    /// Direct socket address of the host (repeatable); skips discovery.
-    #[arg(long = "addr")]
-    pub addrs: Vec<SocketAddr>,
-    /// Disable relay servers (direct connection only).
-    #[arg(long)]
-    pub no_relay: bool,
-    /// Replay events after this sequence instead of a full snapshot.
-    #[arg(long)]
-    pub after: Option<u64>,
-    /// Write a private, create-only JSON receipt after the join receives
-    /// the world's first snapshot.
-    #[arg(long, value_name = "PATH")]
-    pub receipt: Option<PathBuf>,
-    /// Parse stdin as commands (`/chat`, `/records`, `/stats`, `/caps`,
-    /// `/quit`, ...) instead of sending every line as chat.
-    #[arg(long)]
-    pub command_mode: bool,
-    /// Emit local command responses as JSONL records on stdout.
-    #[arg(long, requires = "command_mode")]
-    pub json: bool,
-}
-
-impl JoinTicketArgs {
-    /// Adapt the ticket form onto the existing world invitation join. The
-    /// ticket itself supplies node, capability, world and release identity;
-    /// this adapter supplies only a ticket and the non-identity options.
-    #[must_use]
-    pub fn into_world_join(self) -> WorldJoinArgs {
-        WorldJoinArgs {
-            node: None,
-            capability: None,
-            invitation: Some(self.ticket),
-            receipt: self.receipt,
-            after: self.after,
-            command_mode: self.command_mode,
-            json: self.json,
-            via: WorldVia::Iroh,
-            ssh_host_key: None,
-            world: None,
-            addrs: self.addrs,
-            no_relay: self.no_relay,
-            module_hash: None,
-            release_identity: None,
-        }
     }
 }
 
