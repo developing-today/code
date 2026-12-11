@@ -19,6 +19,7 @@ import tomllib
 
 APP = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP))
+import basic_html
 from provider import running_atlas
 
 
@@ -29,9 +30,9 @@ class Refused(Exception):
 class SessionAuthority:
     """Keep ID sessions and grants alive in one local Rust authority process."""
 
-    def __init__(self, binary):
+    def __init__(self, binary, state_path):
         self.process = subprocess.Popen(
-            [binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [binary, "--state", str(state_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, bufsize=1,
         )
         self.lock = threading.Lock()
@@ -54,11 +55,11 @@ class SessionAuthority:
 
 
 class Notebook:
-    def __init__(self, binary, policy_path, access_binary=None):
+    def __init__(self, binary, policy_path, access_binary=None, state_path=None):
         self.binary = binary
         self.book = json.loads((APP / "notebook.json").read_text())
         self.policy_path = policy_path
-        self.authority = SessionAuthority(access_binary) if access_binary else None
+        self.authority = SessionAuthority(access_binary, state_path) if access_binary else None
         self.published = self.authority is None
         self.fixture_reader = self.book["reader"]
         self.initial_reader = self.reader()
@@ -78,6 +79,16 @@ class Notebook:
         result = self.authority.call({"op": "publish", "token": session_token})
         self.published = True
         return result
+
+    def grant(self, session_token):
+        if self.authority is None:
+            raise ValueError("the fixture app has no live grants")
+        return self.authority.call({"op": "grant", "token": session_token})
+
+    def revoke(self, session_token):
+        if self.authority is None:
+            raise ValueError("the fixture app has no live grants")
+        return self.authority.call({"op": "revoke", "token": session_token})
 
     def reader(self, session_token=None):
         if self.authority is not None and session_token is not None:
@@ -208,11 +219,15 @@ class Notebook:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, code, body, mime="application/json"):
-        if mime == "application/json":
+    def reply(self, code, body, mime="application/json", attachment=False):
+        if attachment:
+            body = (json.dumps(body, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        elif mime == "application/json":
             body = json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", mime)
+        if attachment:
+            self.send_header("Content-Disposition", 'attachment; filename="atlas-note.json"')
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -235,6 +250,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return self.reply(403, {})
         route = self.server.route
+        if self.path == route + "/basic":
+            return self.reply(200, basic_html.choose(self.path, self.server.form_nonce), "text/html; charset=utf-8")
         files = {
             route: ("web/index.html", "text/html; charset=utf-8"),
             route + "/ui.js": ("web/ui.js", "application/javascript; charset=utf-8"),
@@ -244,11 +261,39 @@ class Handler(BaseHTTPRequestHandler):
         path, mime = files[self.path]
         self.reply(200, (APP / path).read_bytes(), mime)
 
+    def basic_form(self):
+        mime = "text/html; charset=utf-8"
+        if self.headers.get_content_type() != "application/x-www-form-urlencoded":
+            return self.reply(415, basic_html.page("<p>Unsupported form encoding.</p>"), mime)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 4096:
+                return self.reply(413, basic_html.page("<p>Form is too large.</p>"), mime)
+            code, body = basic_html.submit(
+                self.rfile.read(length), self.path, self.server.form_nonce, self.server.notebook
+            )
+        except Refused:
+            code, body = 409, basic_html.page("<p>Revision unavailable. Search again.</p>"
+                                              + basic_html.search_again(self.path))
+        except (UnicodeError, ValueError):
+            code, body = 400, basic_html.page("<p>Invalid form or reader session.</p>"
+                                              + basic_html.search_again(self.path))
+        except (OSError, KeyError, TypeError, subprocess.SubprocessError):
+            code, body = 503, basic_html.page("<p>Search unavailable.</p>" + basic_html.search_again(self.path))
+        self.reply(code, body, mime)
+
     def do_POST(self):
-        if not self.local() or self.headers.get_content_type() != "application/json":
+        if not self.local():
+            return self.reply(403, {})
+        if self.path == self.server.route + "/basic":
+            return self.basic_form()
+        if self.headers.get_content_type() != "application/json":
             return self.reply(403, {})
         base = "/api" + self.server.route
-        if self.path not in {base + "/session", base + "/publish", base + "/search", base + "/open"}:
+        if self.path not in {
+            base + "/session", base + "/publish", base + "/grant", base + "/revoke",
+            base + "/search", base + "/open", base + "/export",
+        }:
             return self.reply(404, {})
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -271,6 +316,15 @@ class Handler(BaseHTTPRequestHandler):
                 ):
                     return self.reply(400, {})
                 result = self.server.notebook.publish(payload["session"])
+            elif self.path.endswith("/grant") or self.path.endswith("/revoke"):
+                if (
+                    not isinstance(payload, dict)
+                    or set(payload) != {"session"}
+                    or not isinstance(payload["session"], str)
+                ):
+                    return self.reply(400, {})
+                operation = self.server.notebook.grant if self.path.endswith("/grant") else self.server.notebook.revoke
+                result = operation(payload["session"])
             elif self.path.endswith("/search"):
                 if (
                     not isinstance(payload, dict)
@@ -295,6 +349,10 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.server.notebook.open(
                     payload["token"], payload["index"], payload.get("session")
                 )
+                if self.path.endswith("/export"):
+                    record = {"format": "id.atlas-note.v1", "source": result["source"],
+                              "provenance_id": result["provenance_id"], "text": result["text"]}
+                    return self.reply(200, record, attachment=True)
         except Refused:
             return self.reply(
                 409, {"error": "Result is stale or unavailable. Search again."}
@@ -317,6 +375,10 @@ def main():
     parser.add_argument(
         "--policy", type=Path, help="Operator-managed fixture reader JSON"
     )
+    parser.add_argument(
+        "--state", type=Path,
+        help="Persistent local ID grant snapshot (default: XDG state directory)",
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
         "--atlas-binary",
@@ -335,6 +397,8 @@ def main():
             "launch with id-atlas-notes or set ID_ATLAS_NOTES_CONTRACT to its path"
         )
     access_binary = None if args.fixture or args.atlas_binary else args.access_binary
+    if args.state is not None and access_binary is None:
+        parser.error("--state requires the real ID session/grant authority")
     atlas = (
         args.atlas_binary
         if args.atlas_binary
@@ -348,7 +412,11 @@ def main():
         )
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     manifest = tomllib.loads((APP / "app.toml").read_text())
-    notebook = Notebook(binary, args.policy, access_binary)
+    state_path = args.state
+    if access_binary and state_path is None:
+        state_root = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
+        state_path = state_root / "atlas-notes" / "grants.json"
+    notebook = Notebook(binary, args.policy, access_binary, state_path)
     with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
         if notebook.authority:
             stack.callback(notebook.authority.close)
@@ -359,6 +427,7 @@ def main():
                 )
             )
         with HTTPServer(("127.0.0.1", args.port), Handler) as server:
+            server.form_nonce = secrets.token_urlsafe(32)
             server.notebook = notebook
             server.route = manifest["interfaces"]["web"]["route"]
             backend = (

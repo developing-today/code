@@ -9,22 +9,23 @@
 
 ## 1. Entry Accounting Table (10 Entries)
 
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0034` | 2 | **Clustered -> Packet W2-A** | Hot-world sharding escalation ladder beyond one Durable Object (shed non-actor work, topic partition, regional sibling shards, native spill, hierarchical aggregation). |
-| `IDEA-0035` | 2 | **Clustered -> Packet W2-B** | Scale programme 10x/100x measured limits table (`#13088` 100x feasibility behind `#6281` -> `#6304–#6307`). |
-| `IDEA-0249` | 3 | **Clustered -> Packet W2-C** | Aggregate per-account quota across all of an account's worlds at the hub (`account_quota.rs:21`). |
-| `IDEA-0271` | 3 | **Clustered -> Packet W2-B** | Resolve 256-participant `WorldLimits` cap conflict against 10x (320) / 100x (3,200) tier targets (align with `#21542` `max_concurrent_sessions` vs `max_active_capabilities`). |
-| `IDEA-0457` | 3 | **Deduped -> open `#21542`** | ECS execution model for large simulations with interest management is tracked by `#21542`. |
-| `IDEA-0538` | 2 | **Deduped -> open `#21542`** | ECS as a rebuildable projection of the world graph with interest management is tracked by `#21542`. |
-| `IDEA-0549` | 2 | **Deduped -> open `#21542`** | Spatial/graph interest management, chunked zone/instance handoff, and relevance-tiered delta replication is verbatim `#21542`. |
-| `IDEA-0586` | 2 | **Deduped -> open `#21542`** | Two-plane ECS/Graph decoupling (hot `bevy_ecs` ticks + async group-committed boundary events) is verbatim `#21542`. |
-| `IDEA-0587` | 3 | **Deduped -> open `#21542`** | Multi-bot ECS & Kitty companion benchmark harness (100/500/1000/2500 clients + flash-crowd SLO suite) is verbatim `#21542`. |
-| `IDEA-0628` | 3 | **Clustered -> Packet W2-C** | File-descriptor hygiene, lazy `FileJournal` FD pooling, `LimitNOFILE=65536`, and `RLIMIT_NOFILE` startup guard in `id serve` (`world_hub.rs`). |
+| Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                                                        |
+| ----------- | ---- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `IDEA-0034` | 2    | **Clustered -> Packet W2-A** | Hot-world sharding escalation ladder beyond one Durable Object (shed non-actor work, topic partition, regional sibling shards, native spill, hierarchical aggregation).        |
+| `IDEA-0035` | 2    | **Clustered -> Packet W2-B** | Scale programme 10x/100x measured limits table (`#13088` 100x feasibility behind `#6281` -> `#6304–#6307`).                                                                    |
+| `IDEA-0249` | 3    | **Clustered -> Packet W2-C** | Aggregate per-account quota across all of an account's worlds at the hub (`account_quota.rs:21`).                                                                              |
+| `IDEA-0271` | 3    | **Clustered -> Packet W2-B** | Resolve 256-participant `WorldLimits` cap conflict against 10x (320) / 100x (3,200) tier targets (align with `#21542` `max_concurrent_sessions` vs `max_active_capabilities`). |
+| `IDEA-0457` | 3    | **Deduped -> open `#21542`** | ECS execution model for large simulations with interest management is tracked by `#21542`.                                                                                     |
+| `IDEA-0538` | 2    | **Deduped -> open `#21542`** | ECS as a rebuildable projection of the world graph with interest management is tracked by `#21542`.                                                                            |
+| `IDEA-0549` | 2    | **Deduped -> open `#21542`** | Spatial/graph interest management, chunked zone/instance handoff, and relevance-tiered delta replication is verbatim `#21542`.                                                 |
+| `IDEA-0586` | 2    | **Deduped -> open `#21542`** | Two-plane ECS/Graph decoupling (hot `bevy_ecs` ticks + async group-committed boundary events) is verbatim `#21542`.                                                            |
+| `IDEA-0587` | 3    | **Deduped -> open `#21542`** | Multi-bot ECS & Kitty companion benchmark harness (100/500/1000/2500 clients + flash-crowd SLO suite) is verbatim `#21542`.                                                    |
+| `IDEA-0628` | 3    | **Clustered -> Packet W2-C** | File-descriptor hygiene, lazy `FileJournal` FD pooling, `LimitNOFILE=65536`, and `RLIMIT_NOFILE` startup guard in `id serve` (`world_hub.rs`).                                 |
 
 ## 2. Issue-Ready Packets
 
 ### Packet W2-A: Hot-world sharding escalation ladder beyond a single Durable Object
+
 - **Proposed title**: `design(id-worlds): specify hot-world sharding escalation ladder (topic partition, regional sibling shards, native spill, hierarchical aggregation)`
 - **Covers**: `IDEA-0034`
 - **Problem statement**: When a single world outgrows one Durable Object or host core, operators need a concrete, tested escalation ladder (shedding non-actor work -> topic partitioning -> regional sibling shard-worlds -> native node spill -> hierarchical aggregation) rather than ad-hoc manual splits.
@@ -34,6 +35,7 @@
   2. Prototype topic-partition + regional sibling shard routing with a load-shedding test.
 
 ### Packet W2-B: Scale programme 10x/100x measured limits table and 256-participant cap resolution
+
 - **Proposed title**: `perf(id-worlds): complete 10x/100x scale limits run (#13088) and reconcile 256-participant cap with session/capability split`
 - **Covers**: `IDEA-0035`, `IDEA-0271`
 - **Problem statement**: `WorldLimits` hard-caps participants at 256 while the 10x/100x scale tiers require 320 and 3,200 members, blocking `#13088` 100x feasibility and the published measured limits table.
@@ -43,6 +45,7 @@
   2. Run the seeded 1x/10x/100x generator and publish the verified measured limits table.
 
 ### Packet W2-C: Hub-wide per-account quota aggregation and `FileJournal` FD hygiene / `RLIMIT_NOFILE` guard
+
 - **Proposed title**: `feat(id-worlds,id-caps): aggregate hub-wide per-account quotas and add lazy FileJournal FD pooling with RLIMIT_NOFILE startup guard`
 - **Covers**: `IDEA-0249`, `IDEA-0628`
 - **Problem statement**: `account_quota.rs:21` charges quotas only per-sandbox without aggregating one account budget across all of an account's worlds at the hub, and `world_hub.rs` holds open `FileJournal` FDs for quiescent worlds without lazy reopen or an `RLIMIT_NOFILE` startup guard.

@@ -47,6 +47,10 @@ divergent step its own expected observation. The suite checks the adapter
 descriptor against that report, compares the two complete traces and separately
 forces a transaction abort. Writes across stores and the operation-ID record
 must roll back together. Retrying the same ID with valid values then commits.
+Two independent connections also submit the same immutable batch concurrently;
+both complete with matching state across namespaces. Replaying that ID after a
+later operation must leave the later values intact. This probes connection
+concurrency, not separate-tab scheduling or browser-process restart.
 
 The measured persistence scope is a database close/reopen and a version upgrade
 in Chromium. The origin may lose its storage through eviction or explicit
