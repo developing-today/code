@@ -2279,7 +2279,7 @@ export function createRocWasmAppElementClass(
             height: box.height ?? 0,
           });
           if (this.#state === "ready") {
-            this.render();
+            this.render({ preserveFormState: true });
           }
         }
       });
@@ -2461,12 +2461,14 @@ export function createRocWasmAppElementClass(
     }
 
     /** Render the current session view into the Shadow DOM stage. */
-    render() {
+    render(options = undefined) {
       this.#ensureShadow();
       const sid = this.#sessionId;
       if (!sid || !this.#pool.has(sid) || !this.#stage) return null;
       const rawView = this.#pool.getView(sid, this.#configuredDims());
+      const safeOptions = options !== null && typeof options === "object" ? options : {};
       return renderSurface(this.#stage, rawView, {
+        preserveFormState: safeOptions.preserveFormState === true,
         onInput: (input) => this.sendInput(input, 1),
         onAction: (action) => this.sendInput(safeString(action, ""), 1),
       });

@@ -12,6 +12,12 @@ Offline shared checklists for `roc-world`, `roc-web-wasm` and `roc-stdio`, and t
 - Several named lists share one log. `filter open` hides done items without changing the list.
 - Pure and deterministic (`purity = "pure"`, no permissions). Snapshot and restore carry every replica's log.
 
+In the web view, add a task with an ID and title, select a task, and choose
+**Edit selected task** to change its title. The unfinished edit stays in that
+window's form while the app pane resizes; **Save edit** writes one operation
+and **Cancel edit** drops the draft without writing. Separate browser windows
+keep their own selection and draft.
+
 ## Limits of this slice
 
 All replicas live in one app instance, and `sync` stands in for the network. There are no per-list permissions: everyone who syncs a list can edit it.

@@ -46,7 +46,7 @@ test.afterAll(async () => {
 
 async function records(page: import("@playwright/test").Page, sessionId: string) {
   return page.evaluate((id) => (window as Window & {
-    checklistRecords: (sessionId: string) => { ops: number; items: number; selected: string };
+    checklistRecords: (sessionId: string) => { ops: number; items: number };
   }).checklistRecords(id), sessionId);
 }
 
@@ -65,13 +65,14 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
   await first.getByRole("textbox", { name: "Task id" }).fill("task-2");
   await first.getByRole("button", { name: "Add task" }).click();
   await first.getByRole("button", { name: "Select Morning plan" }).click();
-  await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 2, items: 2, selected: "task-1" });
+  await expect(first.getByText("Selected: task-1")).toBeVisible();
+  await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 2, items: 2 });
 
   await first.getByRole("button", { name: "Edit selected task" }).click();
   const cancelledDraft = first.getByRole("textbox", { name: "Edit task" });
   await cancelledDraft.fill("Discard this draft");
   await first.getByRole("button", { name: "Cancel edit" }).click();
-  await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 2, items: 2, selected: "task-1" });
+  await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 2, items: 2 });
 
   await first.getByRole("button", { name: "Edit selected task" }).click();
   const edit = first.getByRole("textbox", { name: "Edit task" });
@@ -81,24 +82,34 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
     element.setSelectionRange(13, 13);
   });
   await first.setViewportSize({ width: 390, height: 844 });
-  await first.setViewportSize({ width: 1180, height: 820 });
-  await first.setViewportSize({ width: 390, height: 844 });
+  await expect(first.getByRole("status")).toContainText("vp=44x");
   await expect(edit).toHaveValue("Reconcile the");
   await expect(edit).toBeFocused();
+  await first.setViewportSize({ width: 1180, height: 820 });
+  await expect(first.getByRole("status")).toContainText("vp=120x");
+  await expect(edit).toHaveValue("Reconcile the");
+  await expect(edit).toBeFocused();
+  await first.setViewportSize({ width: 390, height: 844 });
+  await expect(first.getByRole("status")).toContainText("vp=44x");
+  await expect(edit).toHaveValue("Reconcile the");
+  await expect(edit).toBeFocused();
+  await expect(first.getByText("Selected: task-1")).toBeVisible();
   await expect.poll(() => edit.evaluate((element: HTMLInputElement) => element.selectionStart)).toBe(13);
   await edit.pressSequentially(" weekly plan");
   await first.getByRole("button", { name: "Save edit" }).click();
-  await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 3, items: 2, selected: "task-1" });
+  await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 3, items: 2 });
+  await expect(first.getByText("Selected: task-1")).toBeVisible();
   await expect(first.getByRole("table")).toContainText("Reconcile the weekly plan");
 
   await second.goto(`${baseUrl}/apps/checklist/tests/web-resume.html?window=second`);
   await expect(second.getByRole("heading", { name: "Checklist: todo" })).toBeVisible();
-  await expect.poll(async () => records(second, "checklist-second")).toMatchObject({ ops: 0, items: 0, selected: "" });
+  await expect.poll(async () => records(second, "checklist-second")).toMatchObject({ ops: 0, items: 0 });
   await second.getByRole("textbox", { name: "New task" }).fill("Separate window");
   await second.getByRole("textbox", { name: "Task id" }).fill("other-1");
   await second.getByRole("button", { name: "Add task" }).click();
-  await expect.poll(async () => records(second, "checklist-second")).toMatchObject({ ops: 1, items: 1, selected: "other-1" });
-  await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 3, items: 2, selected: "task-1" });
+  await expect.poll(async () => records(second, "checklist-second")).toMatchObject({ ops: 1, items: 1 });
+  await expect(second.getByText("Selected: other-1")).toBeVisible();
+  await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 3, items: 2 });
 
   await context.close();
 });

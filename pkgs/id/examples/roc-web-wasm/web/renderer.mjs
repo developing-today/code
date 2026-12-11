@@ -1816,6 +1816,7 @@ export function renderWidget(container, doc, opts = {}) {
  * @returns {"screen" | "semantic" | "form" | "widget" | "text"}
  */
 export function renderSurface(container, viewOrDoc, opts = {}) {
+  const formState = opts.preserveFormState === true ? captureFormState(container) : null;
   const doc =
     typeof viewOrDoc === "string"
       ? parseView(viewOrDoc)
@@ -1824,38 +1825,100 @@ export function renderSurface(container, viewOrDoc, opts = {}) {
         : { kind: "text", text: safeString(viewOrDoc, "") };
 
   const docKind = own(doc, "kind");
+  let renderedKind;
   if (docKind === "screen") {
     renderScreen(container, doc);
-    return "screen";
-  }
-  if (docKind === "semantic") {
+    renderedKind = "screen";
+  } else if (docKind === "semantic") {
     renderSemantic(container, doc, opts);
-    return "semantic";
-  }
-  if (docKind === "form") {
+    renderedKind = "semantic";
+  } else if (docKind === "form") {
     renderForm(container, doc, opts);
-    return "form";
-  }
-  if (docKind === "widget") {
+    renderedKind = "form";
+  } else if (docKind === "widget") {
     renderWidget(container, doc, opts);
-    return "widget";
+    renderedKind = "widget";
+  } else {
+    const docText = own(doc, "text");
+    const docLines = own(doc, "lines");
+    let text = "";
+    if (typeof docText === "string") {
+      text = docText;
+    } else if (Array.isArray(docLines)) {
+      const cleanLines = [];
+      for (let i = 0; i < docLines.length; i++) {
+        if (Object.hasOwn(docLines, i) && typeof docLines[i] === "string") {
+          cleanLines.push(docLines[i]);
+        }
+      }
+      text = cleanLines.join("\n");
+    } else {
+      text = safeString(docText, "");
+    }
+    renderPlainText(container, text, opts);
+    renderedKind = "text";
   }
-  const docText = own(doc, "text");
-  const docLines = own(doc, "lines");
-  let text = "";
-  if (typeof docText === "string") {
-    text = docText;
-  } else if (Array.isArray(docLines)) {
-    const cleanLines = [];
-    for (let i = 0; i < docLines.length; i++) {
-      if (Object.hasOwn(docLines, i) && typeof docLines[i] === "string") {
-        cleanLines.push(docLines[i]);
+  if (formState !== null) restoreFormState(container, formState);
+  return renderedKind;
+}
+
+/** @param {Element} container */
+function captureFormState(container) {
+  const fields = new Map();
+  const root = container.getRootNode?.();
+  const active = root?.activeElement ?? container.ownerDocument?.activeElement ?? null;
+  let focusedKey = null;
+  let selection = null;
+  for (const form of container.querySelectorAll("form.world-form[data-form-id]")) {
+    const formId = form.dataset.formId ?? "";
+    for (const field of form.querySelectorAll("input[name], textarea[name], select[name]")) {
+      const key = `${formId}\0${field.name}`;
+      const type = field.type ?? field.tagName.toLowerCase();
+      fields.set(key, {
+        type,
+        value: type === "checkbox" || type === "radio" ? undefined : field.value,
+        checked: type === "checkbox" || type === "radio" ? field.checked : undefined,
+      });
+      if (field === active) {
+        focusedKey = key;
+        if (typeof field.selectionStart === "number" && typeof field.selectionEnd === "number") {
+          selection = {
+            start: field.selectionStart,
+            end: field.selectionEnd,
+            direction: field.selectionDirection ?? "none",
+          };
+        }
       }
     }
-    text = cleanLines.join("\n");
-  } else {
-    text = safeString(docText, "");
   }
-  renderPlainText(container, text, opts);
-  return "text";
+  return { fields, focusedKey, selection };
+}
+
+/** @param {Element} container @param {{ fields: Map<string, { type: string, value?: string, checked?: boolean }>, focusedKey: string | null, selection: { start: number, end: number, direction: string } | null }} state */
+function restoreFormState(container, state) {
+  let focused = null;
+  for (const form of container.querySelectorAll("form.world-form[data-form-id]")) {
+    const formId = form.dataset.formId ?? "";
+    for (const field of form.querySelectorAll("input[name], textarea[name], select[name]")) {
+      const key = `${formId}\0${field.name}`;
+      const previous = state.fields.get(key);
+      if (!previous || previous.type !== (field.type ?? field.tagName.toLowerCase())) continue;
+      if (previous.type === "checkbox" || previous.type === "radio") {
+        field.checked = previous.checked === true;
+      } else if (typeof previous.value === "string") {
+        field.value = previous.value;
+      }
+      if (key === state.focusedKey) focused = field;
+    }
+  }
+  if (focused) {
+    focused.focus({ preventScroll: true });
+    if (state.selection !== null && typeof focused.setSelectionRange === "function") {
+      try {
+        focused.setSelectionRange(state.selection.start, state.selection.end, state.selection.direction);
+      } catch {
+        // Some controls expose setSelectionRange but reject their input type.
+      }
+    }
+  }
 }

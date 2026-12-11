@@ -11,9 +11,9 @@
     <script type="module">
       import { defaultSessionPool, registerRocWasmApp } from "../../../examples/roc-web-wasm/web/embed.mjs";
 
-      registerRocWasmApp();
       const sessionId = `checklist-${new URL(location.href).searchParams.get("window") ?? "primary"}`;
       document.querySelector("roc-wasm-app").setAttribute("session-id", sessionId);
+      registerRocWasmApp();
       window.checklistRecords = (sessionId) => defaultSessionPool.getRecords(sessionId);
     </script>
   </head>
