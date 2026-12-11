@@ -206,6 +206,32 @@ fn liked_facts(mask: u8) -> Vec<StoredAssertion> {
         .collect()
 }
 
+fn join_facts(mask: u8) -> Vec<StoredAssertion> {
+    let mut facts = Vec::new();
+    for edge in 0u8..4 {
+        if mask & (1 << edge) != 0 {
+            facts.push(fact(
+                1,
+                u32::from(edge) + 1,
+                &format!("a{}", edge / 2),
+                "knows",
+                &format!("b{}", edge % 2),
+            ));
+        }
+        let like_bit = edge + 4;
+        if mask & (1 << like_bit) != 0 {
+            facts.push(fact(
+                1,
+                u32::from(like_bit) + 1,
+                &format!("b{}", edge / 2),
+                "likes",
+                &format!("tea{}", edge % 2),
+            ));
+        }
+    }
+    facts
+}
+
 #[test]
 fn first_refresh_seeds_the_view_and_later_ones_commit_only_changes() {
     let policy = reads(&[1], 0);
@@ -395,6 +421,81 @@ proptest! {
             .unwrap();
         prop_assert_eq!(incremental.rows(), oracle.rows());
     }
+
+    #[test]
+    fn incremental_join_rows_match_full_evaluation(before in any::<u8>(), after in any::<u8>()) {
+        let policy = reads(&[1], 0);
+        let mut incremental_host = host();
+        let mut incremental = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+        incremental
+            .refresh(
+                &Snapshot::new(join_facts(before)),
+                &policy,
+                &Profile::INITIAL,
+                &mut incremental_host,
+            )
+            .unwrap();
+        incremental
+            .refresh(
+                &Snapshot::new(join_facts(after)),
+                &policy,
+                &Profile::INITIAL,
+                &mut incremental_host,
+            )
+            .unwrap();
+
+        // A fresh feed is the full-evaluation oracle for the target snapshot.
+        let mut oracle_host = host();
+        let mut oracle = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+        oracle
+            .refresh(
+                &Snapshot::new(join_facts(after)),
+                &policy,
+                &Profile::INITIAL,
+                &mut oracle_host,
+            )
+            .unwrap();
+        prop_assert_eq!(incremental.rows(), oracle.rows());
+    }
+}
+
+#[test]
+fn multi_pattern_refresh_spends_query_budget_only_on_affected_joins() {
+    let policy = reads(&[1], 0);
+    let mut initial: Vec<_> = (0u32..64)
+        .map(|index| {
+            fact(
+                1,
+                index + 1,
+                &format!("noise-{index}"),
+                "knows",
+                "nobody",
+            )
+        })
+        .collect();
+    initial.push(fact(1, 1_000, "bea", "likes", "tea"));
+
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+    feed.refresh(
+        &Snapshot::new(initial.clone()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+
+    initial.push(fact(1, 65, "alice", "knows", "bea"));
+    let profile = Profile {
+        max_steps: 2,
+        ..Profile::INITIAL
+    };
+    let outcome = feed
+        .refresh(&Snapshot::new(initial), &policy, &profile, &mut host)
+        .unwrap();
+
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 0));
+    assert_eq!(feed.rows(), vec![(key(&["alice", "tea"]), 1)]);
 }
 
 #[test]
