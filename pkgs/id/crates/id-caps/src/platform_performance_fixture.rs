@@ -157,16 +157,91 @@ impl EcsWorkloadFixture {
         sample_count: u32,
         measurement_window: Duration,
     ) -> Result<SignedPlatformPerformanceEvidence, PerformanceFixtureError> {
-        let _ = (
-            self,
-            declaration,
-            key,
-            guest,
-            host,
+        declaration
+            .verify_and_validate(None)
+            .map_err(|_| PerformanceFixtureError::InvalidBaseDeclaration)?;
+        if sample_count == 0 {
+            return Err(PerformanceFixtureError::ZeroSamples);
+        }
+        let measurement_window_ms = u64::try_from(measurement_window.as_millis())
+            .map_err(|_| PerformanceFixtureError::WindowOverflow)?;
+        if measurement_window_ms == 0 {
+            return Err(PerformanceFixtureError::WindowTooShort);
+        }
+        validate_text("guest", &guest.guest)?;
+        validate_text("guest_version", &guest.guest_version)?;
+        validate_text("runtime", &guest.runtime)?;
+        validate_text("runtime_version", &guest.runtime_version)?;
+        validate_text("host_profile", &host.name)?;
+        validate_text("cpu_model", &host.cpu_model)?;
+        validate_text("os_release", &host.os_release)?;
+        if host.cpu_cores == 0 || host.memory_bytes == 0 {
+            return Err(PerformanceFixtureError::InvalidHostProfile);
+        }
+
+        let operations_per_batch = self.update_operations_per_batch();
+        let mut minimum_updates_per_second = u64::MAX;
+        for _ in 0..sample_count {
+            let start = Instant::now();
+            let mut operations = 0_u128;
+            let mut checksum = 0_u64;
+            loop {
+                checksum = checksum.wrapping_add(black_box(self.run_batch()?));
+                operations = operations
+                    .checked_add(u128::from(operations_per_batch))
+                    .ok_or(PerformanceFixtureError::WorkCountOverflow)?;
+                if start.elapsed() >= measurement_window {
+                    break;
+                }
+            }
+            black_box(checksum);
+            let elapsed_nanos = start.elapsed().as_nanos();
+            if elapsed_nanos == 0 {
+                return Err(PerformanceFixtureError::EmptyMeasurement);
+            }
+            let rate = operations
+                .checked_mul(1_000_000_000)
+                .ok_or(PerformanceFixtureError::WorkCountOverflow)?
+                / elapsed_nanos;
+            let rate =
+                u64::try_from(rate).map_err(|_| PerformanceFixtureError::WorkCountOverflow)?;
+            minimum_updates_per_second = minimum_updates_per_second.min(rate);
+        }
+
+        let evidence = PlatformPerformanceEvidence {
+            format_version: PERFORMANCE_EVIDENCE_FORMAT_VERSION,
+            base_declaration_digest: declaration.declaration.digest(),
+            guest: guest.guest.clone(),
+            guest_version: guest.guest_version.clone(),
+            runtime: guest.runtime.clone(),
+            runtime_version: guest.runtime_version.clone(),
+            fixture: ECS_WORKLOAD_FIXTURE_ID.to_string(),
+            fixture_version: ECS_WORKLOAD_FIXTURE_VERSION.to_string(),
+            fixture_digest: self.digest(),
+            entity_count: self.entity_count,
+            update_count: operations_per_batch,
+            query_profile: QUERY_PROFILE
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect(),
+            component_access: COMPONENT_ACCESS
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect(),
+            host_profile: host.name.clone(),
+            cpu_model: host.cpu_model.clone(),
+            cpu_cores: host.cpu_cores,
+            memory_bytes: host.memory_bytes,
+            os_release: host.os_release.clone(),
+            minimum_updates_per_second,
             sample_count,
-            measurement_window,
-        );
-        Err(PerformanceFixtureError::InvalidBaseDeclaration)
+            measurement_window_ms,
+        };
+        let signed = SignedPlatformPerformanceEvidence::sign(evidence, key);
+        signed
+            .verify_for(declaration)
+            .map_err(PerformanceFixtureError::InvalidEvidence)?;
+        Ok(signed)
     }
 }
 
