@@ -3219,6 +3219,48 @@ mod tests {
     }
 
     #[test]
+    fn form_revision_and_branch_contract_reject_stale_or_hidden_answers() {
+        // Oracle: a pinned surface accepts answers only for its current host
+        // presentation; branch-hidden fields are neither required nor answerable.
+        let document = serde_json::json!({
+            "kind": "form", "version": 1, "revision": 2,
+            "form_id": "field-notes", "presentation_token": "fedcba9876543210fedcba9876543210",
+            "title": "Field notes",
+            "fields": [
+                {"kind": "confirm", "id": "needs_details", "label": "Add detail?", "required": true},
+                {"kind": "text", "id": "details", "label": "Details", "required": true, "max_length": 120}
+            ],
+            "branches": [{"field_id": "details", "depends_on": "needs_details", "equals": true}],
+            "actions": [{"id": "submit", "label": "Submit"}]
+        });
+        let parsed = parse_surface(&document.to_string()).unwrap().unwrap();
+        let WorldSurface::Form(form) = parsed else { panic!("expected form surface") };
+        let hidden = FormResult {
+            form_id: "field-notes".into(),
+            presentation_token: "fedcba9876543210fedcba9876543210".into(),
+            action: "submit".into(),
+            values: serde_json::json!({"needs_details": false})
+                .as_object().unwrap().clone(),
+        };
+        assert!(form.validate_result(&hidden).is_ok());
+
+        let stale_branch_value = FormResult {
+            values: serde_json::json!({"needs_details": false, "details": "stale answer"})
+                .as_object().unwrap().clone(),
+            ..hidden.clone()
+        };
+        assert!(form.validate_result(&stale_branch_value).is_err());
+
+        let old_revision_token = FormResult {
+            presentation_token: "0123456789abcdef0123456789abcdef".into(),
+            values: serde_json::json!({"needs_details": true, "details": "bridge is out"})
+                .as_object().unwrap().clone(),
+            ..hidden
+        };
+        assert!(form.validate_result(&old_revision_token).is_err());
+    }
+
+    #[test]
     fn scene_surface_parses_projects_and_round_trips() {
         // Oracle: #12657 slice 1a — a versioned scene document is accepted
         // by host validation, projects deterministically to text (the
