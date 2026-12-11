@@ -441,11 +441,13 @@ describe("world page offline read model (#10927)", () => {
 
     // A later local eviction is detected by working-set readback even when
     // the host still returns the object; it cannot regain ready status.
+    q<HTMLInputElement>("[data-world-capability]").value = "";
     reconnected.close();
     await vi.waitFor(() => expect(results.textContent).toContain("small: saved, authorization unverified"));
     const key = offlineWorkingSetStoreKey(window.location.host, "lobby");
     const stored = JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, unknown>;
     localStorage.setItem(key, JSON.stringify({ ...stored, savedRecords: {} }));
+    q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
     await clickWorldJoin(root);
     const secondReconnect = FakeSocket.all.at(-1) as FakeSocket;
     secondReconnect.open();
