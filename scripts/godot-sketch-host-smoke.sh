@@ -16,7 +16,7 @@ if [[ "$#" -ne 0 ]]; then
 fi
 
 repo_root="$(git rev-parse --show-toplevel)"
-for tool in nix python3 curl sha256sum base64 od tr cut sed tar find; do
+for tool in nix bun python3 curl sha256sum base64 od tr cut sed tar find; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "godot-sketch-host-smoke: required build tool is missing: $tool" >&2
     exit 1
