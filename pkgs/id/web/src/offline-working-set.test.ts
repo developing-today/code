@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+import { planOfflineWorkingSet, type OfflineWorkingSetObject } from "./offline-working-set";
+
+describe("bounded offline working sets", () => {
+  it("reports each readiness state in request order without returning object metadata", () => {
+    const objects: OfflineWorkingSetObject[] = [
+      { id: "public", authorization: "granted", locallyAvailable: true, bytes: 3 },
+      { id: "private", authorization: "denied", locallyAvailable: true, bytes: 9000 },
+      { id: "evicted", authorization: "granted", locallyAvailable: false, bytes: 2 },
+      { id: "large", authorization: "granted", locallyAvailable: true, bytes: 8 },
+    ];
+
+    const result = planOfflineWorkingSet(
+      { ids: ["public", "unknown", "private", "evicted", "large"], maxObjects: 2, maxBytes: 5 },
+      objects,
+    );
+
+    expect(result.items).toEqual([
+      { id: "public", status: "ready" },
+      { id: "unknown", status: "missing" },
+      { id: "private", status: "denied" },
+      { id: "evicted", status: "missing" },
+      { id: "large", status: "over_budget" },
+    ]);
+    expect(result).toMatchObject({ requestedObjects: 5, readyObjects: 1, readyBytes: 3, maxObjects: 2, maxBytes: 5 });
+    expect(JSON.stringify(result)).not.toContain("9000");
+    expect(JSON.stringify(result)).not.toContain("locallyAvailable");
+  });
+
+  it("is deterministic and never exceeds either request budget across generated inventories", () => {
+    // Oracle: for every seeded generated input, the returned ready set is
+    // a prefix subsequence of requested IDs whose trusted byte sizes sum
+    // within maxBytes and whose cardinality stays within maxObjects.
+    let seed = 0x369;
+    const random = (max: number): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed % max;
+    };
+
+    for (let sample = 0; sample < 1000; sample += 1) {
+      const count = random(12) + 1;
+      const ids = Array.from({ length: count }, (_, index) => `object-${index}`);
+      const maxObjects = random(count + 1);
+      const maxBytes = random(128);
+      const objects = ids.map((id): OfflineWorkingSetObject => ({
+        id,
+        authorization: random(5) === 0 ? "denied" : "granted",
+        locallyAvailable: random(4) !== 0,
+        bytes: random(40),
+      }));
+      const request = { ids, maxObjects, maxBytes };
+      const first = planOfflineWorkingSet(request, objects);
+      const second = planOfflineWorkingSet(request, objects);
+      expect(second).toEqual(first);
+
+      const ready = first.items.filter((item) => item.status === "ready");
+      const readyBytes = ready.reduce((sum, item) => {
+        const object = objects.find((candidate) => candidate.id === item.id);
+        return sum + (object?.bytes ?? 0);
+      }, 0);
+      expect(ready.length).toBeLessThanOrEqual(maxObjects);
+      expect(readyBytes).toBeLessThanOrEqual(maxBytes);
+      for (const item of ready) {
+        const object = objects.find((candidate) => candidate.id === item.id);
+        expect(object?.authorization).toBe("granted");
+        expect(object?.locallyAvailable).toBe(true);
+      }
+    }
+  });
+
+  it("rejects malformed limits and ambiguous object inventories", () => {
+    expect(() => planOfflineWorkingSet({ ids: ["a"], maxObjects: -1, maxBytes: 1 }, [])).toThrow(RangeError);
+    expect(() =>
+      planOfflineWorkingSet(
+        { ids: ["a"], maxObjects: 1, maxBytes: 1 },
+        [
+          { id: "a", authorization: "granted", locallyAvailable: true, bytes: 1 },
+          { id: "a", authorization: "denied", locallyAvailable: false, bytes: 0 },
+        ],
+      ),
+    ).toThrow(RangeError);
+  });
+});
