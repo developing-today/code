@@ -248,8 +248,9 @@ design (`doc/2026-11-13T03-40-00Z_design_id-atlas-summit/crosscut/versioned-desi
 event log, world store, object bucket, message stream, and transport are
 distinct ports — and a single "store abstraction" does not merge them:
 existing blob, event, world, and sync authorities remain separately
-owned until a mapping is reviewed. An adapter either satisfies a port's
-declared capabilities or returns a structured unsupported result; it
+owned, while the record capability declaration seam is mapped below. The
+record seam declares semantics only; it does not implement record IO. An
+adapter either satisfies a port's declared capabilities or returns a structured unsupported result; it
 must not silently emulate weaker semantics, and an adapter-specific API
 stays behind its own port boundary.
 
@@ -261,6 +262,7 @@ stays behind its own port boundary.
 | event | `id-events` — `crates/id-events/src/event_store/mod.rs`                               | `EventStore`, behind the `Storage` / `FileStorage` file seam                         | one separate redb file per store directory                                                                          | signed event log: chains, heads, fork proofs, waiting pool |
 | world | `id-worlds` — `crates/id-worlds/src/world_store.rs`                                   | `FileJournal`, `ModuleDir`                                                           | fsynced `journal.jsonl` plus content-addressed `modules/<blake3>.wasm`                                              | durable world state: journal replay and installed modules  |
 | sync  | `id-sync` — `crates/id-sync/src/envelope_outbox.rs`, `crates/id-sync/src/log_sync.rs` | `Outbox`, `SyncProtocol`                                                             | append-only outbox journal file, replayed on open                                                                   | pending envelope delivery only; no stored-data authority   |
+| record | `id-store` — `crates/id-store/src/port_adapter.rs`                                     | `StoreProfile` (`redb_profile()`, `turso_profile()`)                                  | capability declaration; this seam does not implement record IO                                                      | record-store capability declarations: transaction scope, commit ambiguity, retry rules |
 
 Non-authority is part of the boundary: the event store decides nothing
 about blob bytes, the world journal decides nothing about event-log
@@ -277,12 +279,18 @@ Consumer-owned files for this seam map (owner: 9110-01):
 `pkgs/id/ARCHITECTURE.md` (this section) and
 `pkgs/id/tests/store_port_boundary.rs` (the boundary fixture/test). The
 consuming facade is the root `id` package: its `Cargo.toml` depends on
-`id-store`, `id-events`, `id-worlds`, and `id-sync` as four separate
-path dependencies, and no crate in that list re-exports another port's
-store type as its own.
+`id-store`, `id-events`, `id-worlds`, and `id-sync` as separate path
+dependencies. `id-store::port_adapter::StoreProfile` is publicly wired as
+a record-port capability seam; its declaration does not confer blob, event,
+world, or sync authority.
 
-Compatibility adapters that exist today, each confined to one port:
+Compatibility adapters and capability seams that exist today, each
+confined to one port:
 
+- **Record (capability seam):** `id-store::port_adapter::StoreProfile`
+  advertises record-store capabilities and transaction/commit/retry
+  semantics for `redb_profile()` and `turso_profile()`. It is not a
+  record IO implementation and owns none of the other ports' authority.
 - **Blob:** `StoreType::as_store()` is the compatibility adapter over
   iroh-blobs `FsStore`/`MemStore`, yielding one iroh-blobs `Store`
   handle. It unifies two backends of the _same_ blob port only.

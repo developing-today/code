@@ -67,7 +67,7 @@ use std::fmt::Write as _;
 use sha2::{Digest, Sha256};
 
 use super::b07_conflict_report::{
-    ConflictStore, Digest32, IngestError, IngestOutcome, ObjectId, VersionHeader,
+    ConflictStore, Digest32, IngestError, IngestOutcome, ObjectId, ReportId, VersionHeader,
 };
 use super::b08_sync_scope::{Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion};
 use super::b32_ingest_gate::{Envelope, EventId, IngressPath, LogicalTime};
@@ -226,6 +226,20 @@ impl Replica {
     /// The replica's B07 store.
     pub const fn store(&self) -> &ConflictStore {
         &self.store
+    }
+
+    /// Drop this replica's closed reports whose evidence expired
+    /// before `now` (see [`ConflictStore::expire`]). Returns how
+    /// many were dropped.
+    pub fn expire_reports(&mut self, now: LogicalTime) -> usize {
+        self.store.expire(now)
+    }
+
+    /// Drop the named reports from this replica's store (see
+    /// [`ConflictStore::drop_reports`]). Returns how many were
+    /// dropped.
+    pub fn drop_reports(&mut self, ids: &BTreeSet<ReportId>) -> usize {
+        self.store.drop_reports(ids)
     }
 
     /// The versions this replica refused, and why.

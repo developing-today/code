@@ -122,7 +122,9 @@ function tabStorage() {
   const values = new Map<string, string>();
   return {
     getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => { values.set(key, value); },
+    setItem: (key: string, value: string) => {
+      values.set(key, value);
+    },
   };
 }
 
@@ -152,8 +154,20 @@ for (const state of ["failed", "refused"]) {
 
 test("answer draft: unavailable or malformed tab storage preserves in-page retention", async () => {
   for (const storage of [
-    { getItem: () => { throw new Error("Storage blocked"); }, setItem: () => { throw new Error("Storage blocked"); } },
-    { getItem: () => "not JSON", setItem: () => { throw new Error("Quota exceeded"); } },
+    {
+      getItem: () => {
+        throw new Error("Storage blocked");
+      },
+      setItem: () => {
+        throw new Error("Storage blocked");
+      },
+    },
+    {
+      getItem: () => "not JSON",
+      setItem: () => {
+        throw new Error("Quota exceeded");
+      },
+    },
     { getItem: () => JSON.stringify({ version: 1, drafts: [["bad", null]] }), setItem: () => {} },
   ]) {
     const b = browser(storage);

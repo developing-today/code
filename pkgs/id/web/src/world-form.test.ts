@@ -160,6 +160,15 @@ describe("form presenter", () => {
     });
   });
 
+  it("represents an unanswered optional field as an explicit skip", () => {
+    const { root, sent, presenter } = mounted();
+    presenter.present(signupForm());
+    root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada";
+    root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.value = "true";
+    root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    expect(sent[0]?.values).toEqual({ name: "Ada", plan: null, terms: true });
+  });
+
   it("sends a cancel frame with the view token and no values", () => {
     const { root, sent, presenter } = mounted();
     presenter.present(signupForm());

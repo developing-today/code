@@ -39,15 +39,9 @@
 # Exit: 0 ok, 1 a phase failed (the message names it), 2 usage.
 set -euo pipefail
 
-# ---- pinned artifacts (update together; sha256 of the downloaded file) ----
+# ---- Fleet's independent release pin (non-Fleet pins: pinned-binaries.tsv) ----
 FLEET_URL="${FLEET_URL:-https://github.com/developing-today/code/releases/download/fleet-static-dcfb358/fleet-x86_64-linux-musl}"
 FLEET_SHA256="${FLEET_SHA256:-32791b06080d9e5592c64e01b9e04b29a59231143cbbe78cd75f7b1fad091ad4}"
-BWS_URL="https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-x86_64-unknown-linux-musl-2.1.0.zip"
-BWS_SHA256="f59ee150e42b82128d437087e9bac920053c6bfddcb960d20ce9386e5ac9bba6"
-RESTIC_URL="https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_linux_amd64.bz2"
-RESTIC_SHA256="0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7"
-TS_URL="https://pkgs.tailscale.com/stable/tailscale_1.104.7_amd64.tgz"
-TS_SHA256="e56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c"
 
 R2_BASE="s3:https://234b866b99ce2b142d7963d8d139cbfa.r2.cloudflarestorage.com/supabase-backups"
 SANDBOX_HOME=/home/hatch # the old sandbox's home; the restored tools hard-code it
@@ -187,8 +181,79 @@ fetch() { # fetch URL SHA256 DEST
   mv "$tmp" "$dest"
 }
 
+# Keep this reader embedded: curl-downloaded and persisted copies have no
+# mandatory sibling scripts. Only tools needs the table, never boot/help.
+load_tool_pins() {
+  local table="$(dirname "$SELF")/pinned-binaries.tsv" temporary="" pins
+  if [ ! -e "$table" ]; then
+    temporary=$(mktemp)
+    table=$temporary
+    if ! curl -fsSL --retry 4 --retry-delay 2 -o "$table" \
+      https://raw.githubusercontent.com/developing-today/code/main/scripts/muse/pinned-binaries.tsv; then
+      rm -f "$temporary"
+      die "tools: pinned-binaries table download failed"
+    fi
+  fi
+  if ! pins=$(
+    python3 - "$table" <<'PY'
+import re
+import sys
+from urllib.parse import urlsplit
+
+try:
+    with open(sys.argv[1]) as source:
+        lines = [line.rstrip("\n") for line in source if line.strip() and not line.startswith("#")]
+    header = "binary\tversion\turl\tsha256\tformat\tversion_args"
+    if not lines or lines[0] != header:
+        raise ValueError("expected six-column header")
+    rows = {}
+    for line in lines[1:]:
+        fields = line.split("\t")
+        if len(fields) != 6 or not all(fields):
+            raise ValueError("expected six non-empty fields per row")
+        name = fields[0]
+        if name in rows:
+            raise ValueError(f"duplicate binary: {name}")
+        rows[name] = fields[1:]
+    for name, expected_format in (("bws", "zip"), ("restic", "bz2"),
+                                  ("tailscale", "tgz"), ("tailscaled", "tgz")):
+        if name not in rows:
+            raise ValueError(f"missing required binary: {name}")
+        version, url, checksum, fmt, _ = rows[name]
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", version):
+            raise ValueError(f"{name}: invalid pinned version")
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.netloc or any(c.isspace() for c in url):
+            raise ValueError(f"{name}: expected https artifact URL")
+        if not re.fullmatch(r"[0-9a-f]{64}", checksum):
+            raise ValueError(f"{name}: invalid pinned sha256")
+        if fmt != expected_format:
+            raise ValueError(f"{name}: expected {expected_format} format")
+    if rows["tailscale"][:4] != rows["tailscaled"][:4]:
+        raise ValueError("tailscale/tailscaled must share version, URL, sha256 and format")
+    for name in ("bws", "restic", "tailscale"):
+        print("\t".join(rows[name][1:3]))
+except (OSError, ValueError) as error:
+    print(f"bootstrap: invalid pinned-binaries table: {error}", file=sys.stderr)
+    sys.exit(1)
+PY
+  ); then
+    [ -z "$temporary" ] || rm -f "$temporary"
+    die "tools: invalid pinned-binaries table"
+  fi
+  [ -z "$temporary" ] || rm -f "$temporary"
+  # Only validated URL/checksum pairs cross into shell; no sourcing or eval.
+  {
+    IFS=$'\t' read -r BWS_URL BWS_SHA256
+    IFS=$'\t' read -r RESTIC_URL RESTIC_SHA256
+    IFS=$'\t' read -r TS_URL TS_SHA256
+  } <<<"$pins"
+}
+
 # ---- tools ----
 if want tools; then
+  # Validate all required rows before downloading even Fleet's artifact.
+  load_tool_pins
   if [ ! -x "$FLEET_DL" ] || ! has_bridge "$FLEET_DL"; then
     fetch "$FLEET_URL" "$FLEET_SHA256" "$FLEET_DL"
     chmod 755 "$FLEET_DL"
