@@ -330,8 +330,8 @@ mod tests {
         (
             any::<String>(),
             prop::collection::vec(any::<String>(), 0..8),
-            option::of(any::<i64>()),
-            option::of(any::<i64>()),
+            proptest::option::of(any::<i64>()),
+            proptest::option::of(any::<i64>()),
         )
             .prop_map(|(namespace, path_prefix, start, end)| Area {
                 namespace,
