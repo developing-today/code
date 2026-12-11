@@ -168,7 +168,7 @@ mod tests {
             let answers = renew_against(&mut map, "alice", &mut table, ttl, holder_now, grantor_now, receipt, margin);
             let granted = ttl.min(30_000);
             let expected = receipt.saturating_add(granted.saturating_sub(margin));
-            prop_assert!(matches!(&answers[0].1, BatchRenewal::Renewed { deadline, .. } if *deadline == expected));
+            prop_assert!(matches!(&answers[0].1, BatchRenewal::Renewed { deadline, .. } if *deadline == expected), "renewal must use holder receipt anchor");
             prop_assert_eq!(map.expires_at(lease.id.0), Some(expected));
             prop_assert!(table.is_live(lease.id, grantor_now + granted - 1));
             prop_assert!(!table.is_live(lease.id, grantor_now + granted));
@@ -226,6 +226,48 @@ mod tests {
                 Some(receipt.saturating_add(5u64.saturating_sub(margin)))
             );
         }
+    }
+
+    /// Oracle: stale generations fail per lease without stopping valid batch
+    /// entries, and lease-local epochs (not scope high water) are compared.
+    #[test]
+    fn mixed_batch_preserves_order_and_only_renews_matching_generations() {
+        let mut table = table();
+        let stale = table
+            .grant(LeaseDomain::Capability, "alice", SCOPE, 1_000, 0)
+            .unwrap();
+        // Same nonexclusive scope intentionally advances the scope epoch;
+        // renewing the older live lease must retain LeaseTable's semantics.
+        let valid = table
+            .grant(LeaseDomain::Capability, "alice", SCOPE, 1_000, 0)
+            .unwrap();
+        let later = table
+            .grant(LeaseDomain::Capability, "alice", SCOPE, 1_000, 0)
+            .unwrap();
+        let mut map = LeaseMap::new();
+        map.register(stale.id.0, 1_000, stale.epoch + 1).unwrap();
+        track_received(&mut map, &valid, 0, 0).unwrap();
+        track_received(&mut map, &later, 0, 0).unwrap();
+        map.cancel(later.id.0);
+        let answers = renew_against(&mut map, "alice", &mut table, 5_000, 100, 100, 110, 0);
+        assert_eq!(
+            answers.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            vec![stale.id, valid.id]
+        );
+        assert_eq!(
+            answers[0].1,
+            BatchRenewal::Failed(LeaseError::StaleEpoch {
+                presented: stale.epoch + 1,
+                current: stale.epoch
+            })
+        );
+        assert!(
+            matches!(&answers[1].1, BatchRenewal::Renewed { lease, deadline: 5_110 } if lease.epoch == valid.epoch)
+        );
+        assert_eq!(map.expires_at(stale.id.0), Some(1_000));
+        assert!(!table.is_live(stale.id, 1_000));
+        assert!(!table.is_live(later.id, 1_000));
+        assert!(table.is_live(valid.id, 1_000));
     }
 
     /// Oracle: a holder-local live lease cannot revive a grantor-expired lease,

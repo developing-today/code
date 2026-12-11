@@ -329,6 +329,25 @@ mod tests {
         assert_eq!(map.expires_at(7), Some(300));
     }
 
+    /// Oracle: bridge answers affect only the uncancelled tracked generation;
+    /// rejected answers preserve the exact prior deadline.
+    #[test]
+    fn bridge_answer_cannot_update_another_generation_or_cancelled_entry() {
+        let mut map = LeaseMap::new();
+        map.register(7, 100, 3).unwrap();
+        assert_eq!(map.live_entries(10), vec![(7, 3)]);
+        assert!(!map.apply_expiry(7, 2, 500));
+        assert!(!map.apply_expiry(7, 4, 500));
+        assert_eq!(map.expires_at(7), Some(100));
+        assert!(map.apply_expiry(7, 3, 200));
+        assert_eq!(map.expires_at(7), Some(200));
+        map.cancel(7);
+        assert!(map.live_entries(10).is_empty());
+        assert!(!map.apply_expiry(7, 3, 500));
+        assert_eq!(map.reap_expired(200), vec![7]);
+        assert!(!map.apply_expiry(7, 3, 500));
+    }
+
     #[test]
     fn reap_expired_drops_only_the_dead() {
         let mut map = LeaseMap::new();
