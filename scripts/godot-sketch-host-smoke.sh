@@ -137,6 +137,10 @@ if [[ "${ID_GODOT_SAVE_RUNTIME:-0}" == 1 ]]; then
   nix-store --export "${closure[@]}" | gzip > "$runtime_artifact/host-closure.nar.gz"
   printf '%s\n' "$runtime_package" > "$runtime_artifact/host-store-path.txt"
   git rev-parse HEAD > "$runtime_artifact/host-source-sha.txt"
+  # The workflow uploader runs outside the root-owned build container. These
+  # files contain binaries/provenance only; never broaden the private host dir.
+  chmod 755 "$repo_root/fleet-output" "$runtime_artifact"
+  chmod 644 "$runtime_artifact/host-closure.nar.gz" "$runtime_artifact/host-store-path.txt" "$runtime_artifact/host-source-sha.txt"
 fi
 
 host_data="$tmp/host"

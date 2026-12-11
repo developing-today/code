@@ -110,6 +110,8 @@ if [[ "${ID_GODOT_SAVE_RUNTIME:-0}" == 1 ]]; then
   git rev-parse HEAD > "$artifact/source-sha.txt"
   printf '%s\n' "$version" > "$artifact/engine-version.txt"
   sha256sum "$tmp/engine.zip" "$tmp/templates.tpz" | sed "s|$tmp/||g" > "$artifact/engine-digests.txt"
+  chmod 755 "$repo_root/fleet-output" "$artifact"
+  chmod 644 "$artifact/scenes.tar.gz" "$artifact/source-sha.txt" "$artifact/engine-version.txt" "$artifact/engine-digests.txt"
 fi
 ID_GODOT_SMOKE_TMP="$tmp" ID_GODOT_PRESENTER_SMOKE=1 \
   bash "$repo_root/scripts/godot-sketch-host-smoke.sh"
