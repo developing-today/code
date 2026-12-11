@@ -514,11 +514,10 @@ function initWorld(): void {
         invalidateWorkingSetPlan("The working set could not be read back. No objects are marked ready offline.");
         return;
       }
-      const savedInventory = inventory.map((object) => ({
-        ...object,
-        locallyAvailable: Object.prototype.hasOwnProperty.call(saved.savedRecords, object.id),
-      }));
-      const persistedPlan = planOfflineWorkingSet(request, savedInventory);
+      // The readback proves ready entries were persisted. Keep the live
+      // inventory facts for unselected entries so the UI can still explain
+      // that an available record was over budget instead of labeling it missing.
+      const persistedPlan = planOfflineWorkingSet(request, inventory);
       renderWorkingSetItems(persistedPlan);
       workingSetStatus.textContent =
         `${persistedPlan.readyObjects} ready / ${persistedPlan.requestedObjects} requested; ` +
