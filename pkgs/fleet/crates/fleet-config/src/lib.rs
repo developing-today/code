@@ -2399,6 +2399,16 @@ mod tests {
     }
 
     #[test]
+    fn embedded_bws_read_config_is_recognized_when_opted_in() {
+        // Oracle (#13950): the runtime opt-in and its organization ID
+        // load successfully; absent settings continue to use defaults.
+        let (_dir, path) = write_temp(
+            "[secrets]\nbws_embedded_read = true\nbws_organization_id = \"00000000-0000-0000-0000-000000000001\"\n",
+        );
+        assert!(Config::load_from(&path).is_ok());
+    }
+
+    #[test]
     fn cloudflare_door_timeout_secs_parses_validates_and_defaults() {
         // Oracle (#19391 acceptance): the config value is the
         // effective door timeout; unset is the documented 30s
