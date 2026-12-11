@@ -112,5 +112,5 @@ fn web_route_refuses_wrong_tenant_without_running_handler() {
 
     assert!(res.is_err());
     assert_eq!(runs.load(Ordering::SeqCst), 0);
-    assert!(ledger.get(&op("web-wrong-tenant-1")).unwrap().is_none());
+    assert!(ledger.entry(&op("web-wrong-tenant-1")).is_none());
 }
