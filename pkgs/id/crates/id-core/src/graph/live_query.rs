@@ -314,24 +314,36 @@ fn evaluate_single_pattern_delta(
         return Ok(current.clone());
     }
 
-    let added_supports: BTreeSet<_> = added.iter().map(assertion_support).collect();
-    let removed_supports: BTreeSet<_> = removed.iter().map(assertion_support).collect();
-    let changed: Vec<_> = added.into_iter().chain(removed).collect();
-    let delta = evaluate(query, &Snapshot::new(changed), policy, profile, usize::MAX)?;
+    // Keep polarity separate: a support's public identity is only its digest
+    // and assertion index, while snapshot identity also includes its hash
+    // profile and graph. A support can therefore leave one row and appear in
+    // another during the same refresh.
+    let added_rows = if added.is_empty() {
+        Rows::new()
+    } else {
+        evaluate(query, &Snapshot::new(added), policy, profile, usize::MAX)?
+    };
+    let removed_rows = if removed.is_empty() {
+        Rows::new()
+    } else {
+        evaluate(query, &Snapshot::new(removed), policy, profile, usize::MAX)?
+    };
     let mut next = current.clone();
-    for (key, supports) in delta {
-        for support in supports {
-            if added_supports.contains(&support) {
-                next.entry(key.clone()).or_default().insert(support);
-            } else if removed_supports.contains(&support) {
-                if let Some(current_supports) = next.get_mut(&key) {
-                    current_supports.remove(&support);
-                    if current_supports.is_empty() {
-                        next.remove(&key);
-                    }
-                }
+    for (key, supports) in removed_rows {
+        let empty = if let Some(current_supports) = next.get_mut(&key) {
+            for support in supports {
+                current_supports.remove(&support);
             }
+            current_supports.is_empty()
+        } else {
+            false
+        };
+        if empty {
+            next.remove(&key);
         }
+    }
+    for (key, supports) in added_rows {
+        next.entry(key).or_default().extend(supports);
     }
 
     let row_count = next.values().fold(0usize, |total, supports| {
