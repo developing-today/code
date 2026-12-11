@@ -618,6 +618,12 @@ async fn main() -> Result<()> {
         }
         #[cfg(not(feature = "world-state"))]
         Some(Command::Join(_)) => anyhow::bail!("this build has no world-state support"),
+        #[cfg(feature = "world-state")]
+        Some(Command::Share(args)) => {
+            id::commands::cmd_world(id::cli::WorldCommand::Invite(args.into_world_invite())).await
+        }
+        #[cfg(not(feature = "world-state"))]
+        Some(Command::Share(_)) => anyhow::bail!("this build has no world-state support"),
         Some(Command::MigrateTags) => cmd_migrate_tags().await,
         Some(Command::GetHash { hash, output }) => cmd_gethash(&hash, &output).await,
         Some(Command::Put {
