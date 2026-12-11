@@ -799,6 +799,14 @@ pub struct SecretsConfig {
     /// create into (#14370). The `FLEET_BWS_PROJECT_ID` environment
     /// variable overrides it. Reads never need it.
     pub bws_project_id: Option<String>,
+    /// Organization ID used by the opt-in embedded Bitwarden SDK read
+    /// source. Required when `bws_embedded_read` is enabled; it is
+    /// public routing metadata, not a credential.
+    pub bws_organization_id: Option<String>,
+    /// Add the official Bitwarden Rust SDK read source before the `bws`
+    /// CLI fallback. Off by default; the CLI chain is unchanged unless
+    /// explicitly enabled.
+    pub bws_embedded_read: bool,
     /// The secret-name prefix this instance works inside (#10358, D2
     /// to D5): `get alpha` reads `<prefix>.alpha`. The
     /// `FLEET_SECRETS_PREFIX` environment variable overrides it; an
@@ -1308,6 +1316,10 @@ impl Config {
             (&self.bridge.fleet_token_name, "[bridge] fleet_token_name"),
             (&self.bridge.notes_token_name, "[bridge] notes_token_name"),
             (&self.secrets.bws_project_id, "[secrets] bws_project_id"),
+            (
+                &self.secrets.bws_organization_id,
+                "[secrets] bws_organization_id",
+            ),
         ] {
             if blank(value) {
                 return Err(ConfigError::Parse {
@@ -1317,6 +1329,30 @@ impl Config {
                     ),
                 });
             }
+        }
+        let valid_uuid = |value: &str| {
+            value.len() == 36
+                && value.bytes().enumerate().all(|(index, byte)| match index {
+                    8 | 13 | 18 | 23 => byte == b'-',
+                    _ => byte.is_ascii_hexdigit(),
+                })
+        };
+        if self
+            .secrets
+            .bws_organization_id
+            .as_deref()
+            .is_some_and(|id| !valid_uuid(id))
+        {
+            return Err(ConfigError::Parse {
+                path: path.to_path_buf(),
+                message: "[secrets] bws_organization_id must be a UUID".to_string(),
+            });
+        }
+        if self.secrets.bws_embedded_read && self.secrets.bws_organization_id.is_none() {
+            return Err(ConfigError::Parse {
+                path: path.to_path_buf(),
+                message: "[secrets] bws_embedded_read requires bws_organization_id".to_string(),
+            });
         }
         // [gh] rotation (code#10311 ask (a)): an order entry or
         // an owner entry that is empty or blank is the #6405
@@ -2399,13 +2435,42 @@ mod tests {
     }
 
     #[test]
-    fn embedded_bws_read_config_is_recognized_when_opted_in() {
-        // Oracle (#13950): the runtime opt-in and its organization ID
-        // load successfully; absent settings continue to use defaults.
+    fn embedded_bws_read_config_is_off_by_default_and_accepts_valid_opt_in() {
+        // Oracle (#13950): absent config leaves the embedded source off;
+        // a valid opt-in plus organization UUID is accepted.
+        let (_dir, path) = write_temp("");
+        let cfg = Config::load_from(&path).unwrap();
+        assert!(!cfg.secrets.bws_embedded_read);
+
         let (_dir, path) = write_temp(
             "[secrets]\nbws_embedded_read = true\nbws_organization_id = \"00000000-0000-0000-0000-000000000001\"\n",
         );
-        assert!(Config::load_from(&path).is_ok());
+        let cfg = Config::load_from(&path).unwrap();
+        assert!(cfg.secrets.bws_embedded_read);
+    }
+
+    #[test]
+    fn embedded_bws_read_config_rejects_invalid_opt_in() {
+        // Oracle (#13950): strict config rejects a non-boolean flag,
+        // enabling without an org id, and a malformed organization id.
+        let (_dir, path) = write_temp("[secrets]\nbws_embedded_read = \"true\"\n");
+        assert!(Config::load_from(&path).is_err());
+
+        let (_dir, path) = write_temp("[secrets]\nbws_embedded_read = true\n");
+        assert!(
+            Config::load_from(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("bws_organization_id")
+        );
+
+        let (_dir, path) = write_temp("[secrets]\nbws_organization_id = \"not-a-uuid\"\n");
+        assert!(
+            Config::load_from(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("bws_organization_id")
+        );
     }
 
     #[test]
