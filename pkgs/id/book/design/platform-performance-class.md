@@ -113,8 +113,9 @@ signed samples. Run it on a Fleet runner:
 cd pkgs/id && cargo test --locked -p id-caps --test measured_profile_budget
 ```
 
-The comparison is scoped to these retained demonstration samples and does not
-predict performance of another workload or a future runner.
+The profiles were built with different signed compiler versions (Rust 1.99.0
+and 1.99.1). This is a comparison of the retained profiles, not a controlled
+CPU comparison or a prediction for another workload or a future runner.
 
 ## Compatibility
 

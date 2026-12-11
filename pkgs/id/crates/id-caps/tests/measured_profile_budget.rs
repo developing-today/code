@@ -97,11 +97,13 @@ fn retained_profiles_distinguish_one_update_budget() {
         actions_evidence.evidence.fixture_digest,
     );
     assert_eq!(
-        laptop_evidence.evidence.runtime_version,
-        actions_evidence.evidence.runtime_version,
+        laptop_evidence.evidence.guest_version,
+        actions_evidence.evidence.guest_version,
     );
 
-    let assess = |declaration: &SignedPlatformDeclaration, evidence, host| {
+    let assess = |declaration: &SignedPlatformDeclaration,
+                  evidence: &SignedPlatformPerformanceEvidence,
+                  host: &str| {
         preflight_with_update_budget(
             &DeclaredSide::default(),
             &ScannedSide {
