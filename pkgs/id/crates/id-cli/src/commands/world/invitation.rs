@@ -148,7 +148,8 @@ mod tests {
         let paste = invitation.encode().unwrap();
         let qr_payload = invitation.encode().unwrap();
         assert_eq!(paste, qr_payload);
-        assert!(paste.starts_with("idworld:invite:v1:"));
+        // Oracle: #22017's canonical ticket URI, identical in paste and QR.
+        assert!(paste.starts_with("id://ticket/"));
 
         let svg = id_core::qr::svg(&paste).unwrap();
         assert_eq!(id_core::qr::decode_svg(&svg).unwrap(), paste);
