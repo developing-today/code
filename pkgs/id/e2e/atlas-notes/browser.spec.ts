@@ -95,7 +95,10 @@ test("normal app host: find, inspect and open the exact permitted notebook revis
   await page.goto(new URL("/atlas-notes", base).href);
   await search(page, "orchard");
   await inspectFirst(page);
-  await expect(page.locator("summary").first()).toHaveText("note-a · r2");
+  await expect(page.locator("summary")).toHaveText(["note-a · r2", "note-b · r1"]);
+  await expect(page.locator("details").first().locator("ul li")).toHaveText([
+    "note-b · r1 · a-to-b · pub-edge-ab",
+  ]);
   await expect(page.locator("details").first().getByText("Matched terms: orchard")).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page.locator("#identity")).toHaveText("note-a · r2");
