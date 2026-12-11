@@ -309,6 +309,10 @@ handle_pause = |model, name| match List.find_first(model.timers, |t| t.name == n
     Ok(t) =>
         if t.state != "running" {
             { ..model, last_msg: "ERROR: not_running ${name}" }
+        } else if !t.pomo and t.ends_at <= model.now_ms {
+            # Keep elapsed countdowns running for with_time's final settle.
+            # Commands still apply FIFO; Pomodoro pause semantics stay intact.
+            model
         } else {
             left = sub_floor(t.ends_at, model.now_ms)
             paused = { ..t, state: "paused", remaining: left, ends_at: 0 }
