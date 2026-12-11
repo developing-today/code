@@ -1,0 +1,186 @@
+// Operator CLI contract: no arguments; check before imports or side effects.
+if (process.argv.length !== 2) {
+  console.error("Usage: node scripts/godot-sketch-presenter-runner.mjs (no arguments)");
+  process.exit(2);
+}
+const { chromium } = await import("playwright");
+const { spawn } = await import("node:child_process");
+const { createServer, request } = await import("node:http");
+const { readFile, writeFile, mkdir } = await import("node:fs/promises");
+const { resolve, extname, sep } = await import("node:path");
+const tmp = process.env.ID_GODOT_SMOKE_TMP;
+const exportRoot = process.env.ID_GODOT_EXPORT_DIR ?? `${tmp}/export`;
+const capability = process.env.ID_WORLD_CAPABILITY;
+const upstream = new URL(process.env.ID_WORLD_WS_URL);
+const world = process.env.ID_WORLD_NAME;
+const fixture = JSON.parse(process.env.ID_GODOT_HOST_REPORT);
+if (!tmp || !capability || !world) throw new Error("presenter fixture environment is incomplete");
+const markers = ["Sketch Canvas", "visible=0", "tombstones=0", "outcome=init"];
+const expectedFailure = process.env.ID_GODOT_EXPECT_FAILURE === "1";
+const receipt = { oracle: "unchanged Sketch host snapshot and initial view markers, read back from drawn RichTextLabel", engine: "4.7.2.stable.official.ed1daf0bf", desktop: null, web: null };
+function validate(result) {
+  if (!result || result.drawn !== true || !/^[0-9a-f]{64}$/.test(result.active_module_hash) ||
+      result.active_module_hash !== fixture.active_module_hash ||
+      result.snapshot?.world_id !== fixture.snapshot.world_id ||
+      !Number.isInteger(result.snapshot?.current_sequence) ||
+      result.snapshot.current_sequence < fixture.snapshot.current_sequence ||
+      typeof result.view_text !== "string" || !markers.every(marker => result.view_text.includes(marker))) {
+    throw new Error("scene result did not satisfy the host/drawn-text oracle");
+  }
+  // Never serialize an untrusted result wholesale (or leak a capability echoed
+  // by a faulty scene). Receipts contain only the explicit safe result schema.
+  const safe = { active_module_hash: result.active_module_hash,
+    snapshot: { world_id: result.snapshot.world_id, current_sequence: result.snapshot.current_sequence },
+    view_text: result.view_text, drawn: true, markers };
+  if (JSON.stringify(safe).includes(capability)) throw new Error("scene result contains credential material");
+  return safe;
+}
+function nativeScene() {
+  return new Promise((done, reject) => {
+    const child = spawn("xvfb-run", ["-a", "-s", "-screen 0 1280x720x24", `${exportRoot}/id-godot-shell.x86_64`,
+      "--rendering-method", "gl_compatibility", "--audio-driver", "Dummy"], {
+      env: { ...process.env, ID_GODOT_SMOKE: "1", LIBGL_ALWAYS_SOFTWARE: "1" },
+      stdio: ["ignore", "pipe", "pipe"], detached: true,
+    });
+    let output = "";
+    let tooMuch = false;
+    const capture = chunk => {
+      // Keep runtime output in memory only, even on timeout/failure.
+      if (output.length + chunk.length > 1_000_000) tooMuch = true;
+      else output += chunk.toString();
+    };
+    child.stdout.on("data", capture);
+    child.stderr.on("data", capture);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try { process.kill(-child.pid, "SIGKILL"); } catch {}
+    }, 35_000);
+    child.on("error", () => { clearTimeout(timer); reject(new Error("desktop process could not start")); });
+    child.on("close", code => {
+      clearTimeout(timer);
+      if (tooMuch || /SCRIPT ERROR|Parse Error|error while loading shared libraries/i.test(output)) {
+        return reject(new Error("desktop runtime/import failure (raw output intentionally withheld)"));
+      }
+      const line = output.split(/\r?\n/).find(line => line.startsWith("ID_GODOT_RESULT "));
+      if (expectedFailure) {
+        if (line) return reject(new Error("negative desktop regression unexpectedly produced a drawn result"));
+        if (!timedOut && code !== 0) return reject(new Error("negative desktop regression crashed"));
+        return done({ expected_failure: true, reason: "no drawn result before timeout after missing-hash join" });
+      }
+      if (timedOut || code !== 0 || !line) return reject(new Error("desktop scene did not return a drawn result"));
+      try { done(validate(JSON.parse(line.slice("ID_GODOT_RESULT ".length)))); }
+      catch { reject(new Error("desktop result failed the drawn-text oracle")); }
+    });
+  });
+}
+// Same-origin API/WS proxy avoids browser CORS without changing host policy.
+// No request bodies, headers or URLs containing credentials are persisted.
+const webRoot = resolve(exportRoot, "web");
+const server = createServer(async (req, res) => {
+  if (req.url?.startsWith("/api/world/current-release?")) {
+    const target = new URL(req.url, `http://${upstream.host}`);
+    const proxy = request(target, { method: "GET", headers: { authorization: req.headers.authorization ?? "" } }, response => {
+      res.writeHead(response.statusCode ?? 502, { "content-type": "application/json" });
+      response.pipe(res);
+    });
+    proxy.on("error", () => { res.writeHead(502); res.end(); });
+    proxy.end();
+    return;
+  }
+  try {
+    const pathname = new URL(req.url, "http://localhost").pathname;
+    const file = resolve(webRoot, `.${pathname === "/" ? "/index.html" : pathname}`);
+    if (!file.startsWith(webRoot + sep)) { res.writeHead(403); res.end(); return; }
+    const mime = { ".html": "text/html", ".js": "application/javascript", ".wasm": "application/wasm", ".pck": "application/octet-stream", ".png": "image/png" };
+    res.writeHead(200, { "content-type": mime[extname(file)] ?? "application/octet-stream" });
+    res.end(await readFile(file));
+  } catch { res.writeHead(404); res.end(); }
+});
+const sockets = new Set();
+server.on("connection", socket => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
+server.on("upgrade", (req, socket, head) => {
+  if (req.url !== "/ws/world") { socket.destroy(); return; }
+  const proxy = request({ hostname: upstream.hostname, port: upstream.port, path: upstream.pathname,
+    headers: { ...req.headers, host: upstream.host } });
+  proxy.on("upgrade", (response, peer, peerHead) => {
+    sockets.add(peer); peer.on("close", () => sockets.delete(peer));
+    socket.write(`HTTP/1.1 ${response.statusCode} Switching Protocols\r\n`);
+    for (const [key, value] of Object.entries(response.headers)) socket.write(`${key}: ${value}\r\n`);
+    socket.write("\r\n");
+    if (peerHead.length) socket.write(peerHead);
+    if (head.length) peer.write(head);
+    peer.pipe(socket).pipe(peer);
+    socket.on("error", () => peer.destroy()); peer.on("error", () => socket.destroy());
+    socket.on("close", () => peer.destroy()); peer.on("close", () => socket.destroy());
+  });
+  proxy.on("error", () => socket.destroy());
+  proxy.on("response", () => socket.destroy());
+  proxy.end();
+});
+let browser;
+let stage = "desktop scene";
+try {
+  receipt.desktop = await nativeScene();
+  stage = "browser launch";
+  await new Promise(done => server.listen(0, "127.0.0.1", done));
+  const port = server.address().port;
+  browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const protocol = { join_sent: false, missing_hash: false, refused: false, snapshot: false };
+  page.on("websocket", socket => {
+    socket.on("framesent", event => {
+      try {
+        const frame = JSON.parse(String(event.payload));
+        if (frame.type === "join") {
+          protocol.join_sent = true;
+          protocol.missing_hash = !("expected_module_hash" in frame);
+        }
+      } catch {}
+    });
+    socket.on("framereceived", event => {
+      try {
+        const frame = JSON.parse(String(event.payload));
+        if (frame.type === "error") protocol.refused = true;
+        if (frame.type === "snapshot") protocol.snapshot = true;
+      } catch {}
+    });
+  });
+  await page.addInitScript(config => { window.__ID_GODOT_SMOKE = config; }, {
+    url: `ws://127.0.0.1:${port}/ws/world`, capability, world,
+  });
+  stage = "Web scene startup";
+  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load" });
+  // Scene _ready consumes/deletes the runtime configuration. A browser startup
+  // or script-import failure must not count as the expected negative result.
+  await page.waitForFunction(() => window.__ID_GODOT_SMOKE === undefined, undefined, { timeout: 35_000 });
+  stage = "Web drawn result";
+  let result;
+  try {
+    await page.waitForFunction(() => window.__ID_GODOT_RESULT !== undefined, undefined, { timeout: 35_000 });
+    result = await page.evaluate(() => window.__ID_GODOT_RESULT);
+  } catch {
+    if (!expectedFailure) throw new Error("Web scene did not return a drawn result");
+  }
+  if (expectedFailure) {
+    if (result !== undefined || !protocol.join_sent || !protocol.missing_hash || !protocol.refused || protocol.snapshot) {
+      throw new Error("negative Web regression did not demonstrate a refused missing-hash join");
+    }
+    receipt.web = { expected_failure: true, reason: "missing-hash join refused; no snapshot or drawn result", protocol };
+  } else receipt.web = validate(result);
+  const out = resolve("fleet-output/godot-sketch-presenter-smoke");
+  await mkdir(out, { recursive: true });
+  const json = JSON.stringify(receipt, null, 2) + "\n";
+  if (json.includes(capability)) throw new Error("receipt contains credential material");
+  await writeFile(`${out}/${expectedFailure ? "missing-hash" : "receipt"}.json`, json, { mode: 0o644 });
+  console.log(json);
+} catch {
+  // Playwright exceptions can include injected script arguments. Do not print
+  // exception objects, traces, browser console output or raw native logs.
+  console.error(`godot-sketch-presenter-smoke: ${stage} oracle failed; raw runtime diagnostics withheld`);
+  process.exitCode = 1;
+} finally {
+  if (browser) await browser.close();
+  for (const socket of sockets) socket.destroy();
+  server.close();
+}

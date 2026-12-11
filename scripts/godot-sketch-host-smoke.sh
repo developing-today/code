@@ -264,6 +264,16 @@ ID_WORLD_CAPABILITY="$capability" \
 ID_WORLD_NAME="$world" \
   bun "$tmp/ws-smoke.mjs")"
 
+# Opt-in actual Godot export/GUI verification while this same fixture is live.
+# The callback receives credentials only in its environment, never its argv.
+if [[ "${ID_GODOT_PRESENTER_SMOKE:-0}" == 1 ]]; then
+  ID_GODOT_PRESENTER_CALLBACK=1 \
+  ID_WORLD_WS_URL="ws://127.0.0.1:$web_port/ws/world" \
+  ID_WORLD_CAPABILITY="$capability" ID_WORLD_NAME="$world" \
+  ID_GODOT_HOST_REPORT="$report_json" \
+    bash "$repo_root/scripts/godot-sketch-presenter-smoke.sh"
+fi
+
 output_dir="$repo_root/fleet-output/godot-sketch-host-smoke"
 mkdir -p "$output_dir"
 chmod 755 "$repo_root/fleet-output" "$output_dir"
