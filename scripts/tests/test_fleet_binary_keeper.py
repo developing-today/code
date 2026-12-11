@@ -4,8 +4,10 @@
 Oracle: the .sha256 asset published with the newest fleet-static-*
 release is the ground truth for what the installed fleet binary must
 hash to. The keeper must leave the target byte-identical on a match,
-replace it with the verified asset on drift, and never touch it when
-the download fails verification or no fleet-static release exists.
+replace it with the verified asset on drift only when both gates allow,
+and never touch it when the download fails verification, no fleet-static
+release exists, or the gate model denies/has unknown state. Gate denial
+also preserves the existing keeper-prev backup and publishes pending state.
 
 A fake `gh` on PATH serves canned releases and assets from a fixture
 directory, applying the keeper's documented selection (newest
@@ -112,12 +114,13 @@ class KeeperTest(unittest.TestCase):
         )
 
     def run_keeper(
-        self, *extra, target_bytes=None, health_command='test -x "$KEEPER_TARGET"'
+        self, *extra, target_bytes=None, health_command='test -x "$KEEPER_TARGET"',
+        broker_command="printf '%s' '{\"refreshing\":false}'", window_command="true"
     ):
         if target_bytes is not None:
             self.target.write_bytes(target_bytes)
         env = dict(os.environ)
-        env["PATH"] = f"{self.bin_dir}:/usr/bin:/bin"
+        env["PATH"] = f"{self.bin_dir}:{os.environ['PATH']}"
         env["FAKE_GH_HOME"] = str(self.gh_home)
         argv = [
             "bash",
@@ -130,8 +133,12 @@ class KeeperTest(unittest.TestCase):
             str(self.state_file),
             "--health-command",
             health_command,
-            *extra,
         ]
+        if broker_command is not None:
+            argv += ["--broker-health-command", broker_command]
+        if window_command is not None:
+            argv += ["--safe-window-command", window_command]
+        argv += extra
         return subprocess.run(
             argv,
             capture_output=True,
@@ -148,6 +155,117 @@ class KeeperTest(unittest.TestCase):
         return self.log_file.read_text() if self.log_file.exists() else ""
 
     # -- cases ------------------------------------------------------------
+    def test_gate_model_preserves_target_and_previous_on_every_denial(self):
+        """Oracle: gate model below; every denial preserves both binary files.
+
+        Broker must be a successful JSON object with boolean refreshing=false;
+        only then can a successful window permit the checksum-verified swap.
+        """
+        cases = [
+            (None, None, "deferred-health"),
+            (None, "true", "deferred-health"),
+            ("printf '%s' '{\"refreshing\":false}'", None, "deferred-window"),
+            ("printf '%s' '{\"refreshing\":true}'", "true", "deferred-refresh"),
+            ("false", "true", "deferred-health"),
+            ("printf '%s' '{\"refreshing\":false}'; exit 7", "true", "deferred-health"),
+            ("printf '%s' '{\"refreshing\":false}'", "false", "deferred-window"),
+        ]
+        for value in ["", "oops", "null", "[]", "false", "{}",
+                      '{"refreshing":"false"}', '{"refreshing":null}',
+                      '{"refreshing":0}', '{"refreshing":1}',
+                      '{"refreshing":false} trailing']:
+            cases.append(("printf '%s' " + repr(value), "true", "deferred-health"))
+        self.serve_release("fleet-static-test", "2026-12-11T00:00:00Z", b"new")
+        previous = Path(str(self.target) + ".keeper-prev")
+        for broker, window, status in cases:
+            with self.subTest(broker=broker, window=window):
+                previous.write_bytes(b"older backup")
+                result = self.run_keeper(target_bytes=b"running", broker_command=broker,
+                                         window_command=window)
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual(self.target.read_bytes(), b"running")
+                self.assertEqual(previous.read_bytes(), b"older backup")
+                state = self.state_file.read_text()
+                self.assertIn("status=" + status, state)
+                self.assertIn("pending=fleet-static-test", state)
+                self.assertIn("running=" + sha256(b"running"), state)
+                self.assertIn("pin=" + sha256(b"new"), state)
+                self.assertIn(status, self.keeper_log())
+                self.assertEqual(list(self.target.parent.glob(".fleet-binary-keeper.*")), [])
+
+    def test_match_and_check_only_bypass_hooks(self):
+        """Oracle: read-only paths never execute either hook, even if denied."""
+        self.serve_release("fleet-static-test", "2026-12-11T00:00:00Z", b"new")
+        marker = self.tmp / "hook-called"
+        command = f"touch {marker}; exit 1"
+        for extra, contents, code in [((), b"new", 0), (("--check-only",), b"old", 3)]:
+            with self.subTest(extra=extra):
+                result = self.run_keeper(*extra, target_bytes=contents,
+                                         broker_command=command, window_command=command)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertFalse(marker.exists())
+                result = self.run_keeper(*extra, target_bytes=contents,
+                                         broker_command=None, window_command=None)
+                self.assertEqual(result.returncode, code, result.stderr)
+
+    def test_gate_option_contract_table(self):
+        """Oracle: all invalid syntaxes exit 2 before any subprocess or write."""
+        sentinel = self.tmp / "subprocess-called"
+        for name in ["dirname", "sed", "mkdir", "gh", "timeout", "python3"]:
+            fake = self.bin_dir / name
+            fake.write_text(f"#!{shutil.which('bash')}\nprintf called > '{sentinel}'\nexit 99\n")
+            fake.chmod(0o755)
+        for option in ["--broker-health-command", "--safe-window-command"]:
+            invalid = [(option,), (option, ""), (option + "=",),
+                       (option, "true", option + "=true"),
+                       (option + "=true", option, "true"),
+                       (option + "-typo=true",), (option, "--check-only")]
+            for args in invalid:
+                with self.subTest(args=args):
+                    result = self.run_keeper(*args, broker_command=None, window_command=None)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertFalse(sentinel.exists())
+                    self.assertFalse(self.log_file.exists())
+                    self.assertFalse(self.state_file.exists())
+
+    def test_timeout_failures_defer_and_gate_order_is_broker_then_window(self):
+        """Oracle: timeout exit 124 is unknown; window is not run after denial.
+
+        Stub timeout avoids waiting, checks the bounded invocation contract,
+        then delegates normal commands to bash.
+        """
+        fake = self.bin_dir / "timeout"
+        fake.write_text(
+            f"#!{shutil.which('bash')}\n"
+            '[[ "$1" = --kill-after=2 && "$2" = 10 ]] || exit 99\n'
+            'shift 2\n[[ "${*: -1}" = timeout-fixture ]] && exit 124\n'
+            'exec "$@"\n')
+        fake.chmod(0o755)
+        self.serve_release("fleet-static-test", "2026-12-11T00:00:00Z", b"new")
+        marker = self.tmp / "window-called"
+        for broker, window, status in [
+            ("timeout-fixture", f"touch {marker}", "deferred-health"),
+            ("printf '%s' '{\"refreshing\":false}'", "timeout-fixture", "deferred-window"),
+        ]:
+            with self.subTest(status=status):
+                result = self.run_keeper(target_bytes=b"old", broker_command=broker,
+                                         window_command=window)
+                self.assertEqual(result.returncode, 4, result.stderr)
+                self.assertEqual(self.target.read_bytes(), b"old")
+                self.assertIn("status=" + status, self.state_file.read_text())
+                self.assertFalse(marker.exists())
+
+    def test_equals_hook_syntax_allows_upgrade(self):
+        """Oracle: equals syntax has the same verified-upgrade behavior."""
+        self.serve_release("fleet-static-test", "2026-12-11T00:00:00Z", b"new")
+        result = self.run_keeper(
+            "--broker-health-command=printf '%s' '{\"refreshing\":false}'",
+            "--safe-window-command=true", target_bytes=b"old",
+            broker_command=None, window_command=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.target.read_bytes(), b"new")
+        self.assertEqual(Path(str(self.target) + ".keeper-prev").read_bytes(), b"old")
+
     def test_match_leaves_target_and_skips_binary_download(self):
         self.serve_decoys()
         self.serve_release(
