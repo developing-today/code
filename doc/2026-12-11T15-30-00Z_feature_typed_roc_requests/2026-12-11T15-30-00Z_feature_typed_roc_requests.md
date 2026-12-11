@@ -6,6 +6,12 @@ This slice adds a library seam in `id-caps::roc_cap_req`: generate a determinist
 
 Verified when: the focused unit tests compare generated source with a golden Roc declaration, prove permutation/deduplication invariance, and reject unsupported declarations and purity violations. Tests use the registry schema and omission invariant as oracles. These are generator tests, not proof of Roc compiler acceptance.
 
+## Verification — 2026-12-11, any-n
+
+- Red at `82f90478ca9994887c701cf74a67015eccc6ca06`: [Fleet run 48816268296](https://github.com/dezren39/fleet/actions/runs/48816268296), pinned toolchain, `cd pkgs/id && cargo test -p id-caps --lib roc_cap_req`: 1 passed, 2 failed with `typed request generation not implemented` (expected golden/property failures).
+- Green at `8ec6ce23d80653f193c9c35f04a89f6f6c2a496d`: [Fleet run 48815521664](https://github.com/dezren39/fleet/actions/runs/48815521664), `cargo +nightly test -p id-caps --lib roc_cap_req`: 4 passed, 0 failed; rustc 1.102.0-nightly (e25a27c33 2026-12-10). Later changes add test-probe rejection and correct the registration note; they were diff-reviewed, not covered by this green run.
+- `git diff --check` passed; registry checker emitted no uncovered entry for `roc_cap_req.rs`. Read-only reviewer approved the bounded slice. No local build, full suite, or Roc compiler fixture was run.
+
 ## Remaining acceptance criteria
 
 - Typed result-schema metadata, closed `CapResult`, and refusal handling remain unimplemented.
