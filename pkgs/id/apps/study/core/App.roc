@@ -503,7 +503,6 @@ records = |model| {
             { key: "progress_input", value: RocJson.String(model.progress_input) },
             { key: "last_msg", value: RocJson.String(if Str.starts_with(model.last_msg, "DECK_JSON ") { "DECK_READY" } else if Str.starts_with(model.last_msg, "PROGRESS_JSON ") { "PROGRESS_READY" } else { model.last_msg }) },
         ],
-        ],
         card_fields,
     )))
 }
@@ -575,7 +574,7 @@ stdio_view = |model| {
     }
     Line.format_lines(List.concat(
         ["STUDY day=${U64.to_str(model.day)} cards=${U64.to_str(List.len(model.cards))} due=${U64.to_str(due_count(model.cards, model.reviews, model.day))}"],
-        List.append(content, [model.last_msg]),
+        List.append(content, model.last_msg),
     ))
 }
 
