@@ -5,7 +5,7 @@
 # Every upstream row (IDEA-0001..IDEA-0541) is upstream-verbatim except for additive IDEA-#### tokens in
 # depends_on/unblocks that make each edge symmetric; IDEA-0542..IDEA-0650 are the 109 Phase 1-2 ideas this branch's aggregation adds on top
 # (renumbered from the next free upstream ID; the old->new table is in doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md §8).
-# 660 entries, 531 symmetric DAG edges; 446 recorded, 178 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 0 landed.
+# 660 entries, 531 symmetric DAG edges; 439 recorded, 183 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 2 landed.
 # IDEA-#### IDs are stable: never renumber; append new entries at the end. Fields: id, title, statement,
 # area, kind, size (S/M/L/XL), tier (1 foundation, 2 programme, 3 item, 4 set-aside),
 # status (open-issue | recorded | partially-landed | landed | set-aside | inferred), sources, issues,
@@ -84,8 +84,18 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2898.md"]
+status = "landed"
+sources = [
+  "pkgs/id/book/design/foundations.md",
+  "doc/2026-11-01_design_id2898.md",
+  "https://github.com/developing-today/code/pull/3493",
+  "https://github.com/developing-today/code/pull/3508",
+  "https://github.com/developing-today/code/pull/4254",
+  "https://github.com/developing-today/code/pull/4261",
+  "https://github.com/developing-today/code/pull/4518",
+  "https://github.com/developing-today/code/pull/4949",
+]
+issues = [22056, 2898, 2894, 2890, 2863, 2868, 2882, 2876]
 depends_on = "signed event graph, receipt contract; Event admission gates"
 unblocks = "capability admission, federation ingest, currency artifact validity; Safe replay; replica correctness; IDEA-0558, IDEA-0569, IDEA-0594, IDEA-0618, IDEA-0620"
 
@@ -145,14 +155,15 @@ unblocks = "all guest app proofs; IDEA-0552, IDEA-0616"
 [[idea]]
 id = "IDEA-0011"
 title = "Adopt the IndexedDB request-batch profile"
-statement = "Proposed #9082 verdict: adopt the bounded, opt-in browser record-store adapter demonstrated in Chromium, with contract version 2 and whole-database atomic commit."
+statement = "Adopt the bounded, opt-in browser record-store adapter demonstrated in Chromium, with contract version 2 and whole-database atomic commit per request batch; stronger retention and cross-engine claims remain separate."
 area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/store.md", "pkgs/id/book/design/high-level-roadmap.md"]
-depends_on = "#9082 owner disposition; store abstraction, adapter contract"
+status = "landed"
+sources = ["pkgs/id/book/research/store.md", "pkgs/id/book/design/high-level-roadmap.md", "pkgs/id/browser/src/indexeddb_store.ts", "pkgs/id/tests/fixtures/port-v1.json", "pkgs/id/browser/test/indexeddb_conformance.test.ts"]
+issues = [9082, 22066]
+depends_on = "record-store abstraction and adapter contract v2 (#9082 disposition completed)"
 unblocks = "#9110 conformance, browser offline drafts; service-worker offline web apps (item 23); IDEA-0555"
 
 [[idea]]
@@ -177,8 +188,9 @@ area = "sync-and-transport"
 kind = "todo"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-10-29T16-21-00Z_design_id_sync_alpn_split/2026-10-29T16-21-00Z_design_id_sync_alpn_split.md"]
+status = "landed"
+sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-10-29T16-21-00Z_design_id_sync_alpn_split/2026-10-29T16-21-00Z_design_id_sync_alpn_split.md", "https://github.com/developing-today/code/pull/2214", "https://github.com/developing-today/code/issues/22067"]
+issues = [22067]
 depends_on = "postcard wire schema v1; Sync protocol"
 unblocks = "transport unification, partial replication; Transport negotiation; simpler relay handling; IDEA-0550, IDEA-0572, IDEA-0573"
 
@@ -252,13 +264,14 @@ unblocks = "importers, backlinks, AI over notes, graph apps; Notion importer #65
 [[idea]]
 id = "IDEA-0019"
 title = "The id:// URI scheme"
-statement = "A portable `id://` URI scheme names objects and namespaces in text form, with per-namespace handlers and encodings (#9117)."
+statement = "A portable `id://` URI scheme names objects and namespaces in text form, with per-namespace handlers and encodings (#9117). Parser/serializer and namespace selection exist in id-core; #22072 adds the canonical-length check after IDNA expansion, with an exact-boundary regression and property round-trip tests. End-to-end handler dispatch and extension-encoding adoption remain to be proven."
 area = "discovery"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/foundations.md"]
+status = "open-issue"
+sources = ["pkgs/id/book/design/foundations.md", "pkgs/id/crates/id-core/src/id_uri.rs", "pkgs/id/crates/id-core/src/id_namespace.rs"]
+issues = [22072]
 depends_on = "content addressing"
 unblocks = "graph apps item 15, federation addressing, walk skeleton; IDEA-0561, IDEA-0597, IDEA-0629; IDEA-0661"
 

@@ -1985,11 +1985,14 @@ impl WorldCore {
         Ok(())
     }
 
-    /// Return the current bounded snapshot after validating join scope. Its
-    /// events are the viewer's projection: no chat without `chat` or
-    /// `history`, and no install seeds (#240).
+    /// Return the current bounded snapshot after validating join scope and
+    /// remaining committed-action budget. Reading does not spend a use, but
+    /// an exhausted capability cannot open a new snapshot. Its events are the
+    /// viewer's projection: no chat without `chat` or `history`, and no
+    /// install seeds (#240).
     pub fn snapshot(&self, token: &JoinCapability) -> Result<WorldSnapshot> {
         let participant_id = self.authorize(token, WorldScopes::JOIN)?;
+        self.ensure_uses_left(participant_id)?;
         Ok(self.snapshot_unchecked(self.viewer_scopes(participant_id)))
     }
 

@@ -1,4 +1,8 @@
 import { fileURLToPath } from "node:url";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 const app = new URL("../../apps/atlas-notes/web/", import.meta.url);
@@ -40,6 +44,70 @@ async function inspectFirst(page: Page) {
   await first.press("Enter");
   await first.press("Tab");
   await expect(page.getByRole("button", { name: "Open exact revision" }).first()).toBeFocused();
+}
+
+type RevocationService = { child: ChildProcess; url: string; port: number };
+
+async function startRevocationService(statePath: string, port = 0): Promise<RevocationService> {
+  const script = process.env.ATLAS_NOTES_SERVICE_SCRIPT;
+  const access = process.env.ID_ATLAS_NOTES_ACCESS;
+  const contract = process.env.ID_ATLAS_NOTES_CONTRACT;
+  if (!script || !access || !contract) throw new Error("Atlas Notes revocation host paths are missing");
+  const child = spawn("python3", [
+    "-I", script, "--port", String(port), "--access-binary", access, "--state", statePath,
+  ], {
+    env: { ...process.env, ID_ATLAS_NOTES_CONTRACT: contract },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const stdout = child.stdout;
+  const stderr = child.stderr;
+  if (!stdout || !stderr) {
+    child.kill("SIGTERM");
+    throw new Error("Atlas Notes service pipes were not created");
+  }
+  let output = "";
+  let errors = "";
+  stdout.setEncoding("utf8");
+  stderr.setEncoding("utf8");
+  stderr.on("data", (chunk: string) => { errors += chunk; });
+  return await new Promise<RevocationService>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      child.kill("SIGTERM");
+      reject(new Error(`Atlas Notes did not start: ${errors}`));
+    }, 20_000);
+    child.once("error", (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Atlas Notes exited before ready (${code}): ${errors}`));
+    });
+    stdout.on("data", (chunk: string) => {
+      output += chunk;
+      const match = output.match(/http:\/\/127\.0\.0\.1:(\d+)\/atlas-notes/);
+      if (!match) return;
+      clearTimeout(timeout);
+      const actualPort = Number(match[1]);
+      resolve({ child, url: `http://127.0.0.1:${actualPort}`, port: actualPort });
+    });
+  });
+}
+
+async function stopRevocationService(service: RevocationService) {
+  if (service.child.exitCode !== null) return;
+  await new Promise<void>((resolve) => {
+    const timeout = setTimeout(() => {
+      service.child.kill("SIGKILL");
+      resolve();
+    }, 10_000);
+    timeout.unref();
+    service.child.once("exit", () => {
+      clearTimeout(timeout);
+      resolve();
+    });
+    service.child.kill("SIGTERM");
+  });
 }
 
 test("browser fixture: inspect with keys, open exact revision, then refuse a stale open", async ({ page }) => {
@@ -103,6 +171,8 @@ test("normal app host: find, inspect and open the exact permitted notebook revis
   await page.goto(new URL("/atlas-notes", base).href);
   await page.getByRole("button", { name: "Create Reader A sample notes" }).click();
   await expect(page.getByRole("status")).toContainText("note-a@r2 and note-b@r1");
+  await page.getByRole("button", { name: "Grant note-a@r2 to Reader B" }).click();
+  await expect(page.getByRole("status")).toContainText("Granted Reader B access");
   await search(page, "orchard");
   await inspectFirst(page);
   await expect(page.locator("summary")).toHaveText(["note-a · r2", "note-b · r1"]);
@@ -125,4 +195,88 @@ test("normal app host: find, inspect and open the exact permitted notebook revis
   await page.keyboard.press("Enter");
   await expect(page.locator("#identity")).toHaveText("note-a · r2");
   await expect(page.locator("#text")).toHaveText("The orchard ledger records spring grafts.");
+});
+
+test("browser receipt: grant revocation denies stale receipts and persists across restart", async ({ browser }) => {
+  const receiptPath = process.env.ATLAS_NOTES_BROWSER_RECEIPT;
+  test.skip(
+    !receiptPath || !process.env.ATLAS_NOTES_SERVICE_SCRIPT
+      || !process.env.ID_ATLAS_NOTES_ACCESS || !process.env.ID_ATLAS_NOTES_CONTRACT,
+    "Run verify_hosts.sh to record the browser revocation receipt",
+  );
+  const work = mkdtempSync(join(tmpdir(), "atlas-notes-browser-revocation-"));
+  const statePath = join(work, "grants.json");
+  let service = await startRevocationService(statePath);
+  try {
+    const owner = await browser.newPage();
+    const reader = await browser.newPage();
+    await owner.goto(new URL("/atlas-notes", service.url).href);
+    await reader.goto(new URL("/atlas-notes", service.url).href);
+    await expect(owner.getByRole("status")).toContainText("Reader A ID session active");
+    await expect(reader.getByRole("status")).toContainText("Reader A ID session active");
+    await reader.getByLabel("ID session").selectOption("reader-b");
+    await expect(reader.getByRole("status")).toContainText("Reader B session active");
+
+    await owner.getByRole("button", { name: "Create Reader A sample notes" }).click();
+    await expect(owner.getByRole("status")).toContainText("note-a@r2 and note-b@r1");
+    await search(reader, "orchard");
+    await expect(reader.getByRole("status")).toHaveText("No matching notes.");
+    await owner.getByRole("button", { name: "Grant note-a@r2 to Reader B" }).click();
+    await expect(owner.getByRole("status")).toContainText("Granted Reader B access");
+
+    await search(reader, "orchard");
+    await expect(reader.locator("summary")).toHaveText(["note-a · r2"]);
+    await inspectFirst(reader);
+    await reader.getByRole("button", { name: "Open exact revision" }).click();
+    await expect(reader.getByRole("status")).toHaveText("Revision opened.");
+    await expect(reader.locator("#text")).toHaveText("The orchard ledger records spring grafts.");
+
+    await owner.getByRole("button", { name: "Revoke Reader B grant" }).click();
+    await expect(owner.getByRole("status")).toContainText("Revoked Reader B's note-a@r2 grant");
+    const staleOpen = reader.waitForResponse((response) => response.url().endsWith("/open"));
+    await reader.getByRole("button", { name: "Open exact revision" }).click();
+    expect((await staleOpen).status()).toBe(409);
+    await expect(reader.getByRole("status")).toContainText("Search again");
+    await search(reader, "orchard");
+    await expect(reader.getByRole("status")).toHaveText("No matching notes.");
+
+    const port = service.port;
+    await stopRevocationService(service);
+    service = await startRevocationService(statePath, port);
+    await owner.reload();
+    await expect(owner.getByRole("status")).toContainText("Reader A ID session active");
+    await owner.getByRole("button", { name: "Create Reader A sample notes" }).click();
+    await expect(owner.getByRole("status")).toContainText("note-a@r2 and note-b@r1");
+    await search(owner, "orchard");
+    await expect(owner.locator("summary")).toHaveText(["note-a · r2", "note-b · r1"]);
+
+    await reader.reload();
+    await expect(reader.getByRole("status")).toContainText("Reader A ID session active");
+    await reader.getByLabel("ID session").selectOption("reader-b");
+    await expect(reader.getByRole("status")).toContainText("Reader B session active");
+    await search(reader, "orchard");
+    await expect(reader.getByRole("status")).toHaveText("No matching notes.");
+
+    mkdirSync(dirname(receiptPath!), { recursive: true });
+    writeFileSync(receiptPath!, JSON.stringify({
+      host: "browser",
+      pre_grant_search: [],
+      grant: "Reader A granted Reader B read access to note-a@r2",
+      pre_revoke_search: ["note-a@r2"],
+      pre_revoke_open: "allowed",
+      revoke: "Reader A revoked Reader B grant through current ID session",
+      stale_receipt_open_http_status: 409,
+      post_revoke_search: [],
+      restart: "same persistent GrantSet state file",
+      reader_a_after_restart: ["note-a@r2", "note-b@r1"],
+      reader_b_after_restart: [],
+      oracle: "revoked note-a@r2 and unshared note-b@r1 remain invisible to Reader B",
+    }, null, 2) + "\n");
+    console.log("Browser receipt: grant, search, open, revoke, stale denial, restart denial; note-b@r1 remained hidden from Reader B.");
+    await owner.close();
+    await reader.close();
+  } finally {
+    await stopRevocationService(service);
+    rmSync(work, { recursive: true, force: true });
+  }
 });

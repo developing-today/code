@@ -1,7 +1,7 @@
 {
   "contract": "id-shell",
   "version": 1,
-  "revision": 25,
+  "revision": 26,
   "description": "The client-server frame protocol every id shell (terminal, web, native) speaks to a world host. Version 1 is the protocol behind the /id-world/1 ALPN. A shell sends only frames and fields named here; it ignores server frame types and fields it does not know. Additive changes bump `revision`; removing or changing a frame or field needs version 2 and a new ALPN. Event-producing frames must name their stable world-event contract here.",
   "max_frame_bytes": 1048576,
   "routing_fields": ["world"],
@@ -80,6 +80,18 @@
         "capability": "string",
         "prefix": "string?",
         "after": "string?"
+      }
+    },
+    "selected_records": {
+      "class": "query",
+      "phases": ["opening", "query", "joined"],
+      "opens": "query",
+      "fields": {
+        "capability": "string",
+        "requestId": { "type": "u64", "max": 9007199254740991 },
+        "ids": "string[]",
+        "maxObjects": { "type": "u64", "max": 64 },
+        "maxBytes": { "type": "u64", "max": 786432 }
       }
     },
     "records_ticket": {
@@ -556,6 +568,16 @@
     "records": {
       "class": "reply",
       "fields": { "sequence": "u64", "records": "object", "next_after": "string?" }
+    },
+    "selected_records": {
+      "class": "reply",
+      "description": "Request-scoped selected-ID answer: 1..64 unique IDs of 1..256 UTF-8 bytes. One granted/missing/denied/over_budget status per ID, values for granted IDs only. maxBytes counts serialized value bytes; the entire response is also capped at 786432 bytes. requestId echoes the request. Unauthorized replies omit sequence and expose no denial metadata or unrequested IDs.",
+      "fields": {
+        "requestId": "u64",
+        "sequence": { "type": "u64", "optional": true, "nullable": false },
+        "selection": "array",
+        "records": "object"
+      }
     },
     "updates_discovered": {
       "class": "reply",
