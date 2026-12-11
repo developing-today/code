@@ -21,9 +21,9 @@ const commands = [
   "filter open", command, command,
 ];
 
-const frame = /(?:^|\n)(BEGIN:VCALENDAR\r\n[\s\S]*?\r\nEND:VCALENDAR\r\n)/g;
+const frame = /^BEGIN:VCALENDAR\r\n[\s\S]*?\r\nEND:VCALENDAR\r\n/gm;
 function calendars(text) {
-  return [...text.matchAll(frame)].map((m) => m[1]);
+  return [...text.matchAll(frame)].map((m) => m[0]);
 }
 
 async function exportBoth(commands) {
