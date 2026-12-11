@@ -287,13 +287,28 @@ mod tests {
     /// Oracle: the ID canonical-CBOR profile plus the Area value itself.
     #[test]
     fn canonical_bytes_round_trip_area_without_changing_its_meaning() {
+        use crate::canonical_cbor::{Value, decode_canonical};
+
         let expected = area("home", &["docs", "notes"], Some(-5), Some(200));
         let encoded = expected.to_canonical_bytes().unwrap();
+        let expected_wire = Value::Array(vec![
+            Value::Text("id-willow/v1".to_owned()),
+            Value::Text("area".to_owned()),
+            Value::Text("home".to_owned()),
+            Value::Array(vec![
+                Value::Text("docs".to_owned()),
+                Value::Text("notes".to_owned()),
+            ]),
+            Value::Int(-5),
+            Value::UInt(200),
+        ]);
+        assert_eq!(decode_canonical(&encoded).unwrap(), expected_wire);
         let decoded = Area::from_canonical_bytes(&encoded).unwrap();
         assert_eq!(decoded, expected);
         assert_eq!(decoded.to_canonical_bytes().unwrap(), encoded);
     }
 
+    /// Oracle: the id-willow/v1 profile rejects a mismatched profile marker.
     #[test]
     fn canonical_decoder_rejects_a_different_area_profile() {
         use crate::canonical_cbor::{Value, encode_canonical};
