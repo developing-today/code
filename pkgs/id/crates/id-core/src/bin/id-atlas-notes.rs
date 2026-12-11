@@ -3,7 +3,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use id_core::discovery_search::{
     ReaderScope, SearchDocument, SearchRequest, SearchResponse, open_exact_revision,
     search_local_exact,
@@ -70,14 +70,23 @@ fn main() -> Result<()> {
         args.remove(0);
     }
     let script = if text { "stdio/main.py" } else { "serve.py" };
-    let status = Command::new("python3")
+    let mut command = Command::new("python3");
+    command
         .arg("-I")
         .arg(app_root.join(script))
         .args(args)
-        .env("ID_ATLAS_NOTES_CONTRACT", std::env::current_exe()?)
-        .status()?;
-    if !status.success() {
-        bail!("Atlas Notes exited with {status}");
+        .env("ID_ATLAS_NOTES_CONTRACT", std::env::current_exe()?);
+    // Forward the launcher's PID and signals to the app, including shutdown
+    // that cleans up its isolated Atlas child process.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(command.exec().into())
     }
-    Ok(())
+    #[cfg(not(unix))]
+    {
+        let status = command.status()?;
+        anyhow::ensure!(status.success(), "Atlas Notes exited with {status}");
+        Ok(())
+    }
 }
