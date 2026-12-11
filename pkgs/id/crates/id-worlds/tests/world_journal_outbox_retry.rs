@@ -167,6 +167,6 @@ fn outbox_failure_after_journal_append_recovers_on_retry() {
     assert_eq!(count.load(Ordering::SeqCst), 0);
 
     fail.store(false, Ordering::SeqCst);
-    assert!(admission.pipeline().retry_outbox().is_empty());
+    assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
