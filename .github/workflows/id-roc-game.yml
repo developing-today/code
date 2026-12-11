@@ -43,6 +43,7 @@ on:
       - "pkgs/id/apps/bricks/**"
       - "pkgs/id/apps/light-trails/**"
       - "pkgs/id/apps/trio-drop/**"
+      - "pkgs/id/apps/patience/**"
       - "pkgs/id/examples/roc-world/**"
       - "pkgs/id/examples/roc-web-wasm/**"
       - "pkgs/id/examples/roc-cap-demo/**"
@@ -225,6 +226,9 @@ jobs:
       - name: Trio Drop tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/trio-drop/program/main.roc
 
+      - name: Patience tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/patience/program/main.roc
+
       - name: Codenames tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/codenames/program/main.roc
 
@@ -272,6 +276,9 @@ jobs:
 
       - name: Build Trio Drop to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/trio-drop/program/build.sh
+
+      - name: Build Patience to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/patience/program/build.sh
 
       - name: Record the modules in the job summary
         run: |

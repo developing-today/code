@@ -1,6 +1,6 @@
 //! Contract tests for `atlas_core::memory`.
 
-use atlas_core::memory::{parse_memory_export, AGENT_MEMORY_UNIT, MEMORY_CORPORA};
+use atlas_core::memory::{AGENT_MEMORY_UNIT, MEMORY_CORPORA, parse_memory_export};
 
 #[test]
 fn memory_constants_and_empty_export_parse() {

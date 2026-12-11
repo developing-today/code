@@ -2,7 +2,7 @@
 
 use atlas_core::sweep::SourceClass;
 use atlas_core::sweep_nudge::{
-    Nudge, COALESCE_SECONDS, HOOK_SILENT_SLOTS, MAX_FIELD_BYTES, MAX_HINT_BYTES,
+    COALESCE_SECONDS, HOOK_SILENT_SLOTS, MAX_FIELD_BYTES, MAX_HINT_BYTES, Nudge,
 };
 
 #[test]

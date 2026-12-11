@@ -8,7 +8,10 @@ use fleet_kv::archive::{
 #[test]
 fn archive_constants_checkpoint_counts_and_errors() {
     assert_eq!(CHECKPOINT_TARGET_MS, 15 * 60 * 1000);
-    assert_eq!(PROTECTION_UNAVAILABLE, "protection_unavailable_needs_phase3");
+    assert_eq!(
+        PROTECTION_UNAVAILABLE,
+        "protection_unavailable_needs_phase3"
+    );
     assert_eq!(BLOB_RESTORE_PENDING, "archive_blob_restore_needs_read_door");
 
     let cp = Checkpoint {

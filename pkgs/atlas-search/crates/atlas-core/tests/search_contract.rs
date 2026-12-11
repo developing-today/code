@@ -1,6 +1,6 @@
 //! Contract tests for `atlas_core::search`.
 
-use atlas_core::search::{SearchMode, SearchOptions, MESSAGE_TEXT_CAP};
+use atlas_core::search::{MESSAGE_TEXT_CAP, SearchMode, SearchOptions};
 
 #[test]
 fn search_mode_and_options_defaults() {

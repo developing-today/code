@@ -3,7 +3,7 @@
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use atlas_core::opencode_sweep::{load_cursor, save_cursor, CURSOR_FILE, SOURCE_REF_PREFIX};
+use atlas_core::opencode_sweep::{CURSOR_FILE, SOURCE_REF_PREFIX, load_cursor, save_cursor};
 
 #[test]
 fn opencode_sweep_constants_and_cursor_roundtrip() {

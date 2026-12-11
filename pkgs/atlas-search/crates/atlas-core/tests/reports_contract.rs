@@ -3,7 +3,7 @@
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use atlas_core::reports::{collect_research_reports, RESEARCH_REPORTS_UNIT};
+use atlas_core::reports::{RESEARCH_REPORTS_UNIT, collect_research_reports};
 
 #[test]
 fn research_reports_unit_and_empty_collection() {

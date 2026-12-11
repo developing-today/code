@@ -1,8 +1,8 @@
 //! Contract tests for `atlas_core::sweep`.
 
 use atlas_core::sweep::{
-    ReasonCode, SourceClass, Trigger, DEAD_LETTER_STRIKES, LOCK_TTL_SECONDS, MAX_REPORT_ROWS,
-    OVERSIZE_BYTES,
+    DEAD_LETTER_STRIKES, LOCK_TTL_SECONDS, MAX_REPORT_ROWS, OVERSIZE_BYTES, ReasonCode,
+    SourceClass, Trigger,
 };
 
 #[test]

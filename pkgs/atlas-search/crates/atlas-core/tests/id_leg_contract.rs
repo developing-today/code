@@ -1,6 +1,6 @@
 //! Contract tests for `atlas_core::id_leg`.
 
-use atlas_core::id_leg::{event_ref, IdFeed, ID_SOURCE_CLASS};
+use atlas_core::id_leg::{ID_SOURCE_CLASS, IdFeed, event_ref};
 use atlas_core::sweep::SourceClass;
 
 #[test]

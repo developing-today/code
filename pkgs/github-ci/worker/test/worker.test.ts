@@ -388,7 +388,10 @@ describe("github-ci scheduled retention (#6581)", () => {
     ]);
 
     calls.length = 0;
-    await worker.scheduled!({ cron: "*/5 * * * *", scheduledTime: Date.UTC(2026, 11, 10) } as ScheduledEvent, workerEnv);
+    await worker.scheduled!(
+      { cron: "*/5 * * * *", scheduledTime: Date.UTC(2026, 11, 10) } as ScheduledEvent,
+      workerEnv,
+    );
     expect(calls.some(({ db }) => db === "fleet-queue")).toBe(true);
     expect(calls.some(({ sql }) => sql.startsWith("DELETE FROM ci_events"))).toBe(false);
 
