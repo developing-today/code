@@ -186,7 +186,7 @@ pub enum OpenError {
 #[must_use]
 pub fn search_local_exact(corpus: &[SearchDocument], request: &SearchRequest) -> SearchResponse {
     let terms = query_terms(&request.query);
-    let mut hits = corpus
+    let mut hits: Vec<SearchHit> = corpus
         .iter()
         // Apply source and revision authorization before scoring or limiting.
         .filter(|document| {
