@@ -1,0 +1,24 @@
+[app]
+id = "meeting-planner"
+name = "Meeting Planner"
+version = "0.1.0"
+description = "Compare local meeting times, find shared weekday work hours and export an event."
+
+[program]
+kind = "local-service"
+source = "planner.py"
+
+[interfaces.cli]
+commands = ["plan", "calendar", "serve"]
+
+[interfaces.web]
+mode = "direct"
+route = "/meeting-planner"
+
+[resources]
+files = ["meeting.py"]
+
+# The world-pane mux treats omitted platforms as legacy roc-world support.
+# This local service exposes its two real interfaces above.
+[platforms]
+supported = []

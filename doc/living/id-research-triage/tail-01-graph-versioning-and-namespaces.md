@@ -9,17 +9,18 @@
 
 ## 1. Entry Accounting Table (5 Entries)
 
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0476` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Lease namespace and directory registrations (`namespaces`) is marked `status = "open-issue"` without an `issue` number (related to `#21470` / `#21508`); backfill TOML. |
-| `IDEA-0506` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Journal-format support window in the release manifest (`versioning`) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
-| `IDEA-0507` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Unknown-schema-version reader contract (`versioning`) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
-| `IDEA-0540` | 2 | **Clustered -> Packet T1-A** | Differential projection maintenance over the journal (`graph`): incremental VFS projector diffs unifying live subscriptions and projection machinery. |
-| `IDEA-0541` | 2 | **Clustered -> Packet T1-B** | Query budgets as capability uses (`graph`): declared rows/fan-out/time budgets enforced by the host and journaled as visible capability events. |
+| Entry ID    | Tier | Disposition                                           | Target Packet / Existing Issue / Reason                                                                                                                                 |
+| ----------- | ---- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IDEA-0476` | 2    | **Flagged: `status=open-issue` (backfill TOML link)** | Lease namespace and directory registrations (`namespaces`) is marked `status = "open-issue"` without an `issue` number (related to `#21470` / `#21508`); backfill TOML. |
+| `IDEA-0506` | 2    | **Flagged: `status=open-issue` (backfill TOML link)** | Journal-format support window in the release manifest (`versioning`) is marked `status = "open-issue"` without an `issue` number; backfill TOML.                        |
+| `IDEA-0507` | 2    | **Flagged: `status=open-issue` (backfill TOML link)** | Unknown-schema-version reader contract (`versioning`) is marked `status = "open-issue"` without an `issue` number; backfill TOML.                                       |
+| `IDEA-0540` | 2    | **Clustered -> Packet T1-A**                          | Differential projection maintenance over the journal (`graph`): incremental VFS projector diffs unifying live subscriptions and projection machinery.                   |
+| `IDEA-0541` | 2    | **Clustered -> Packet T1-B**                          | Query budgets as capability uses (`graph`): declared rows/fan-out/time budgets enforced by the host and journaled as visible capability events.                         |
 
 ## 2. Issue-Ready Packets
 
 ### Packet T1-A: Differential projection maintenance over the journal
+
 - **Proposed title**: `feat(id-store,id-graph): maintain VFS/graph projections incrementally from journal diffs and unify live subscription machinery`
 - **Covers**: `IDEA-0540`
 - **Problem statement**: Rebuilding projections from scratch does not scale at world size, and maintaining a separate diff engine for live subscriptions duplicates projection logic.
@@ -28,6 +29,7 @@
   1. Refactor `vfs_projector` / `vfs_rebuild` to apply incremental journal diffs and drive live subscriptions from the same diff stream.
 
 ### Packet T1-B: Query budgets as enforced, journaled capability uses
+
 - **Proposed title**: `feat(id-graph,id-caps): enforce and journal declared per-query capability budgets (rows scanned, fan-out, time)`
 - **Covers**: `IDEA-0541`
 - **Problem statement**: Unbounded graph queries can stall hosts silently; every query should carry a declared capability budget whose exhaustion is enforced and journaled as a visible capability event.

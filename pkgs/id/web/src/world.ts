@@ -30,7 +30,7 @@ import {
   type OfflineWorkingSetPlan,
   type OfflineWorkingSetRequest,
 } from "./offline-working-set";
-import { applyScreenPatch, renderWorldSurface, type ScreenPatch, type ScreenSurface } from "./world-surface";
+import { applyScreenPatchAndRender, renderWorldSurface, type ScreenPatch, type ScreenSurface } from "./world-surface";
 import { viewportCellsForPane } from "./world-viewport";
 
 type WorldFrame = {
@@ -595,8 +595,8 @@ function initWorld(): void {
     try {
       const frame = await decodeViewPatchAsync(bytes);
       if (frame && renderedSurface && renderedViewRevision === frame.base_view_revision) {
-        const patched = applyScreenPatch(renderedSurface, frame.patch);
-        if (patched && renderWorldSurface(view, patched)) {
+        const patched = applyScreenPatchAndRender(view, renderedSurface, frame.patch);
+        if (patched) {
           sessionJoined = true;
           renderedSurface = patched;
           renderedViewRevision = frame.view_revision;
@@ -702,8 +702,8 @@ function initWorld(): void {
             renderedViewRevision === frame.base_view_revision &&
             typeof frame.view_revision === "number"
           ) {
-            const patched = applyScreenPatch(renderedSurface, frame.patch);
-            if (patched && renderWorldSurface(view, patched)) {
+            const patched = applyScreenPatchAndRender(view, renderedSurface, frame.patch);
+            if (patched) {
               renderedSurface = patched;
               renderedViewRevision = frame.view_revision;
               resumeToken = frame.resume_token ?? null;

@@ -46,6 +46,10 @@ Admission to a directory runs through seitan, in `id-directory` (modules `seitan
 
 Operator provisioning writes directory state at serve startup. The `--server-config` TOML names `[[users]]` entries (a key name, a 64-hex Ed25519 public key as `id`, an optional alias) and `[[groups]]` entries (key, name, a creator user key who becomes Admin, optional alias, and `[[groups.members]]` rows with roles from `pull`, `read`, `write`, `manage`, `admin`). Provisioning is idempotent. The full key list is in [Configuration and environment](../reference/configuration.md).
 
+## Namespace resolution context
+
+`id-store::namespace_registry::RegistryState::resolve_context` resolves a currently defined namespace and returns an owned `NamespaceResolutionContext`. Its equality key includes the normalized server authority supplied by the caller, local `RegistryId`, namespace ID, handler token, handler schema version and captured registry generation. A captured context does not change when the registry mutates; callers needing freshness compare it with a newly resolved context. This is a resolution snapshot, not a cache integration, authorization decision or write-policy enforcement. The method follows `resolve` definition-presence semantics; time-aware reads continue to use `resolve_live`, where expired leases are absent.
+
 ## Event-log groups
 
 The second group system lives in the signed event log. The model — group record, deterministic fold projection, friendship, policy, wire forms — is owned by `id-events` (`groups` with delegation, event, fold, friendship, policy and wire parts). `id-groups` is the enforcement remainder over that model: group actions, the group log, local warnings, the blob gate and group encryption. Group encryption runs on p2panda-encryption's `DataScheme`, with causal ordering, history modes and welcome chunking bounded by `id_core::frames::MAX_FRAME_BYTES`.

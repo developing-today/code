@@ -624,7 +624,8 @@ mod tests {
         // identity. The Rust-side holds_identity re-check stays.
         let src = include_str!("work_identity.rs");
         assert_eq!(
-            src.matches("json_extract(payload, '$.prompt.id') = ?").count(),
+            src.matches("json_extract(payload, '$.prompt.id') = ?")
+                .count(),
             2,
             "live and done prompt lookups must both constrain by prompt.id in SQL"
         );
