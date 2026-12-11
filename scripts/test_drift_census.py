@@ -18,6 +18,7 @@ import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 HERE = pathlib.Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("drift_census", HERE / "drift-census.py")
@@ -302,7 +303,7 @@ class SandboxVersionArgvTests(unittest.TestCase):
     """#21329: probe argv is per-binary; restic rejects --version."""
 
     EXPECTED = {
-        "fleet": ["--version"],
+        "fleet": ["version"],
         "tailscale": ["--version"],
         "bws": ["--version"],
         "op": ["--version"],
@@ -316,6 +317,14 @@ class SandboxVersionArgvTests(unittest.TestCase):
             argv = census.sandbox_version_argv(name)
             self.assertTrue(argv[0].endswith(name), argv)
             self.assertEqual(argv[1:], self.EXPECTED[name], name)
+
+    def test_probe_uses_the_installed_binary_resolved_from_path(self):
+        with patch.object(
+            census.shutil, "which", return_value="/home/hatch/tools/bin/fleet"
+        ) as which:
+            argv = census.sandbox_version_argv("fleet")
+        which.assert_called_once_with("fleet")
+        self.assertEqual(argv, ["/home/hatch/tools/bin/fleet", "version"])
 
     def test_collect_sandbox_probes_restic_with_version_subcommand(self):
         seen = []
@@ -343,6 +352,31 @@ class SandboxVersionArgvTests(unittest.TestCase):
         restic = [r for r in rows if r.service == "restic"][0]
         self.assertEqual(restic.running, "0.19.1")
         self.assertNotEqual(restic.reason, "running version unreadable")
+
+    def test_fleet_pin_and_running_probe_both_use_source_revision(self):
+        full_revision = "0123456789abcdef0123456789abcdef01234567"
+        self.assertEqual(
+            census.sandbox_running_version(
+                "fleet",
+                f"fleet 0.1.0\nDerived version: 0.1.0+{full_revision[:7]}\nSource rev: {full_revision}\n",
+            ),
+            "0123456",
+        )
+        self.assertEqual(census.sandbox_running_version("fleet", "fleet 0.1.0"), "unreadable")
+        row = census.evaluate(
+            "sandbox", "fleet", "0123456", "0123456", None, WINDOW, [], []
+        )
+        self.assertEqual(row.state, "converged")
+
+    def test_fleet_pin_extracts_release_revision_from_bootstrap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bootstrap = pathlib.Path(tmp) / "scripts" / "muse" / "bootstrap.sh"
+            bootstrap.parent.mkdir(parents=True)
+            bootstrap.write_text(
+                'FLEET_URL="${FLEET_URL:-https://github.com/developing-today/code/releases/download/fleet-static-abc1234/fleet-x86_64-linux-musl}"\n'
+                'BWS_URL="https://example.test/bws-v2.1.0.zip"\n'
+            )
+            self.assertEqual(census.sandbox_pins(pathlib.Path(tmp))["fleet"], "abc1234")
 
 
 if __name__ == "__main__":
