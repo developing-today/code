@@ -766,13 +766,14 @@ unblocks = "trustworthy performance claims, DoS resistance evidence; IDEA-0587, 
 [[idea]]
 id = "IDEA-0056"
 title = "Attenuated capabilities: delegation only narrows"
-statement = "A capability may be passed on only in a weaker form; delegation narrows and never widens, for world access and agent delegation alike."
+statement = "A capability may be passed on only in a weaker form; delegation narrows and never widens, for world access and agent delegation alike. The world-capability narrowing path has regression coverage; agent delegation now has a property oracle over all recognized scope bits, proving issuance succeeds iff the requested scopes fit the role's implied ceiling. Broader invite and selective-sharing paths remain to be reconciled."
 area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-10-09T09-59-07Z_design_attenuated_capabilities/2026-10-09T09-59-07Z_design_attenuated_capabilities.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-10-09T09-59-07Z_design_attenuated_capabilities/2026-10-09T09-59-07Z_design_attenuated_capabilities.md", "pkgs/id/crates/id-caps/src/agent_delegation.rs", "pkgs/id/crates/id-caps/src/world_scopes.rs", "https://github.com/developing-today/code/issues/22107"]
+issues = [22107]
 depends_on = "capability model; Signed events; group membership; IDEA-0572"
 unblocks = "agent delegations, invite delegation, selective-sharing grants; Invites; cross-world access; delegation"
 
