@@ -137,6 +137,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                         .context("verified release did not include a publisher")?,
                 )
                 .map_err(anyhow::Error::msg)?
+                .with_endpoint_hints(addrs.clone())
                 .encode()
                 .map_err(anyhow::Error::msg)?;
                 let output = if let Some(path) = &qr_svg {
@@ -1050,7 +1051,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 command_mode,
                 json,
                 world,
-                addrs,
+                mut addrs,
                 no_relay,
                 via,
                 ssh_host_key,
@@ -1062,6 +1063,9 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 .map(invitation::WorldInvitation::decode)
                 .transpose()
                 .map_err(anyhow::Error::msg)?;
+            if let Some(invite) = parsed_invitation.as_ref() {
+                addrs = invite.connection_hints(&addrs).to_vec();
+            }
             anyhow::ensure!(
                 parsed_invitation.is_none() || node.is_none(),
                 "use either --invitation or NODE with --capability"
