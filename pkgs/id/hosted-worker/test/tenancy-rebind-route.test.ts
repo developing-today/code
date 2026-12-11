@@ -27,7 +27,9 @@ const NOW = "2026-12-10T00:00:00Z";
 function database(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
-  const migrations = readdirSync(migrationsDir).filter((file) => file.endsWith(".sql")).sort();
+  const migrations = readdirSync(migrationsDir)
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
   db.exec(migrations.map((file) => readFileSync(join(migrationsDir, file), "utf8")).join("\n"));
   db.prepare(
     "INSERT INTO account (account_id, sub, email_contact, created_at, state, tier) VALUES ('acct', 'subject', NULL, ?, 'active', 'standard')",
@@ -117,8 +119,9 @@ test("signed rebind route writes through the central registry using the Rust wir
   const oldKey = await signer();
   const newKey = await signer();
   const service = await signer();
-  db.prepare("INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'acct', ?, 'active', ?)")
-    .run(BINDING, oldKey.publicHex, NOW);
+  db.prepare(
+    "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'acct', ?, 'active', ?)",
+  ).run(BINDING, oldKey.publicHex, NOW);
   const record = await signedRecord(service, newKey, oldKey.publicHex);
 
   const response = await worker.fetch(post(rustWireRecord(record)), {
@@ -142,8 +145,9 @@ test("the rebind route refuses a forged service signature without changing the b
   const newKey = await signer();
   const trustedService = await signer();
   const otherService = await signer();
-  db.prepare("INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'acct', ?, 'active', ?)")
-    .run(BINDING, oldKey.publicHex, NOW);
+  db.prepare(
+    "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'acct', ?, 'active', ?)",
+  ).run(BINDING, oldKey.publicHex, NOW);
   const forged = await signedRecord(otherService, newKey, oldKey.publicHex);
 
   const response = await worker.fetch(post(rustWireRecord(forged)), {
@@ -152,14 +156,14 @@ test("the rebind route refuses a forged service signature without changing the b
   } as never);
 
   assert.equal(response.status, 403);
-  assert.equal((await response.json() as { error: string }).error, "rebind_record_unverified");
+  assert.equal(((await response.json()) as { error: string }).error, "rebind_record_unverified");
   assert.equal(db.prepare("SELECT iroh_id FROM binding WHERE binding_id = ?").get(BINDING)?.iroh_id, oldKey.publicHex);
 });
 
 test("the rebind route fails closed until its trusted service key and registry are configured", async () => {
   const response = await worker.fetch(post({}), {} as never);
   assert.equal(response.status, 503);
-  assert.equal((await response.json() as { error: string }).error, "rebind_service_unconfigured");
+  assert.equal(((await response.json()) as { error: string }).error, "rebind_service_unconfigured");
 });
 
 test("the canonical signature domain matches the hosted binding service", () => {

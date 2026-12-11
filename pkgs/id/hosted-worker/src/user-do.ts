@@ -599,11 +599,7 @@ export class UserDO {
 
   private persistPlaneSteps(steps: Record<Plane, LadderStep>) {
     this.persistStep(steps.do);
-    if (
-      this.eventLogResidency() === "d1" &&
-      this.sourceFence() === null &&
-      this.meta("d1_budget_step") !== steps.d1
-    ) {
+    if (this.eventLogResidency() === "d1" && this.sourceFence() === null && this.meta("d1_budget_step") !== steps.d1) {
       this.setMeta("d1_budget_step", steps.d1);
     }
   }
@@ -914,7 +910,11 @@ export class UserDO {
       throw new FailClosed(409, "target_is_fenced_source", "a fenced source cannot be a migration target");
     }
     if (!migratedTablesEmpty(sql) || !migrationContinuityEmpty(sql)) {
-      throw new FailClosed(409, "target_not_empty", "a migration target must start without user data or continuity state");
+      throw new FailClosed(
+        409,
+        "target_not_empty",
+        "a migration target must start without user data or continuity state",
+      );
     }
     const record: StagedTarget = {
       v: 1,
@@ -1143,7 +1143,13 @@ export class UserDO {
         watermark: current.watermark,
         tables,
         ...(Object.keys(continuity).length === 0 ? {} : { continuity }),
-        digest: await snapshotDigest(identity.bindingId, identity.clientSideEncryption, SCHEMA_VERSION, tables, continuity),
+        digest: await snapshotDigest(
+          identity.bindingId,
+          identity.clientSideEncryption,
+          SCHEMA_VERSION,
+          tables,
+          continuity,
+        ),
       };
       return json(snapshot);
     }
@@ -1153,11 +1159,12 @@ export class UserDO {
         const done = this.meta("migration_activated");
         if (done !== null && (JSON.parse(done) as { migration_id?: string }).migration_id === request.migrationId) {
           const activated = JSON.parse(done) as { tenant_database_id?: string };
-          if (
-            this.env.TENANT_DB_ID !== undefined &&
-            activated.tenant_database_id !== this.env.TENANT_DB_ID
-          ) {
-            throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
+          if (this.env.TENANT_DB_ID !== undefined && activated.tenant_database_id !== this.env.TENANT_DB_ID) {
+            throw new FailClosed(
+              409,
+              "tenant_database_proof_mismatch",
+              "activation proof does not name this tenant Worker's bound D1 database",
+            );
           }
           return json({ activated, idempotent: true });
         }
@@ -1174,7 +1181,11 @@ export class UserDO {
         this.env.TENANT_DB_ID !== undefined &&
         (typeof tenantDatabaseId !== "string" || tenantDatabaseId !== this.env.TENANT_DB_ID)
       ) {
-        throw new FailClosed(409, "tenant_database_proof_mismatch", "activation proof does not name this tenant Worker's bound D1 database");
+        throw new FailClosed(
+          409,
+          "tenant_database_proof_mismatch",
+          "activation proof does not name this tenant Worker's bound D1 database",
+        );
       }
       // Blob bytes are copied by the coordinator; the target serves
       // only once every reference it holds can be read here.

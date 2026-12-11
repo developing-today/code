@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FailClosed, blobsBindingFor, parseBindingId, parseJurisdiction, tenantWorkerStub, userStub } from "../src/routing.ts";
+import {
+  FailClosed,
+  blobsBindingFor,
+  parseBindingId,
+  parseJurisdiction,
+  tenantWorkerStub,
+  userStub,
+} from "../src/routing.ts";
 import { tenantWorkerBindings, tenantWorkerScriptName } from "../src/tenant-worker-binding.ts";
 import {
   createHostedAccountRecord,

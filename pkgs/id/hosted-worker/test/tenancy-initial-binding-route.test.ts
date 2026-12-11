@@ -21,7 +21,9 @@ const TOKEN = "trusted-login-service-write-token";
 function database(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
-  const migrations = readdirSync(migrationsDir).filter((file) => file.endsWith(".sql")).sort();
+  const migrations = readdirSync(migrationsDir)
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
   db.exec(migrations.map((file) => readFileSync(join(migrationsDir, file), "utf8")).join("\n"));
   return db;
 }
@@ -82,8 +84,14 @@ function read(path: string, token = TOKEN) {
 
 function rows(db: DatabaseSync) {
   return {
-    accounts: db.prepare("SELECT account_id, sub, state, tier FROM account").all().map((row) => ({ ...row })),
-    bindings: db.prepare("SELECT binding_id, account_id, iroh_id, status FROM binding").all().map((row) => ({ ...row })),
+    accounts: db
+      .prepare("SELECT account_id, sub, state, tier FROM account")
+      .all()
+      .map((row) => ({ ...row })),
+    bindings: db
+      .prepare("SELECT binding_id, account_id, iroh_id, status FROM binding")
+      .all()
+      .map((row) => ({ ...row })),
   };
 }
 
@@ -123,16 +131,41 @@ test("authenticated central reads return account and binding state and represent
   // explicit and an unauthenticated request cannot read identity state.
   const db = database();
   const env = { TENANCY_DB: registryDatabase(db), TENANCY_REGISTRY_WRITE_TOKEN: TOKEN } as never;
-  assert.equal((await worker.fetch(read("/v1/internal/tenancy/account?sub=oidc%3Aissuer%3Asubject-1"), env)).status, 200);
+  assert.equal(
+    (await worker.fetch(read("/v1/internal/tenancy/account?sub=oidc%3Aissuer%3Asubject-1"), env)).status,
+    200,
+  );
   const missing = await worker.fetch(read("/v1/internal/tenancy/account?sub=oidc%3Aissuer%3Asubject-1"), env);
   assert.deepEqual(await missing.json(), { result: "missing" });
-  assert.equal((await worker.fetch(read("/v1/internal/tenancy/account?sub=oidc%3Aissuer%3Asubject-1", "wrong"), env)).status, 401);
+  assert.equal(
+    (await worker.fetch(read("/v1/internal/tenancy/account?sub=oidc%3Aissuer%3Asubject-1", "wrong"), env)).status,
+    401,
+  );
   assert.equal((await worker.fetch(post(record()), env)).status, 200);
   const account = await worker.fetch(read("/v1/internal/tenancy/account?sub=oidc%3Aissuer%3Asubject-1"), env);
-  assert.deepEqual(await account.json(), { result: "found", accountId: "acct-initial", sub: "oidc:issuer:subject-1", state: "active", tier: "standard" });
-  const binding = await worker.fetch(read("/v1/internal/tenancy/binding?binding_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), env);
-  assert.deepEqual(await binding.json(), { result: "found", bindingId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", bindingStatus: "active", accountState: "active", accountId: "acct-initial", irohId: "b".repeat(64) });
-  const absent = await worker.fetch(read("/v1/internal/tenancy/binding?binding_id=cccccccccccccccccccccccccccccccc"), env);
+  assert.deepEqual(await account.json(), {
+    result: "found",
+    accountId: "acct-initial",
+    sub: "oidc:issuer:subject-1",
+    state: "active",
+    tier: "standard",
+  });
+  const binding = await worker.fetch(
+    read("/v1/internal/tenancy/binding?binding_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+    env,
+  );
+  assert.deepEqual(await binding.json(), {
+    result: "found",
+    bindingId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    bindingStatus: "active",
+    accountState: "active",
+    accountId: "acct-initial",
+    irohId: "b".repeat(64),
+  });
+  const absent = await worker.fetch(
+    read("/v1/internal/tenancy/binding?binding_id=cccccccccccccccccccccccccccccccc"),
+    env,
+  );
   assert.deepEqual(await absent.json(), { result: "missing" });
 });
 
@@ -146,7 +179,7 @@ test("initial binding writes require the configured trusted login service", asyn
   const response = await worker.fetch(post(record(), "wrong-token"), env);
 
   assert.equal(response.status, 401);
-  assert.equal((await response.json() as { error: string }).error, "registry_write_auth_required");
+  assert.equal(((await response.json()) as { error: string }).error, "registry_write_auth_required");
   assert.deepEqual(rows(db), { accounts: [], bindings: [] });
 });
 
@@ -160,7 +193,7 @@ test("initial account and binding must name the same service-minted account", as
   } as never);
 
   assert.equal(response.status, 400);
-  assert.equal((await response.json() as { error: string }).error, "account_binding_mismatch");
+  assert.equal(((await response.json()) as { error: string }).error, "account_binding_mismatch");
   assert.deepEqual(rows(db), { accounts: [], bindings: [] });
 });
 
@@ -170,5 +203,5 @@ test("initial binding route stays closed without its login service token", async
   } as never);
 
   assert.equal(response.status, 503);
-  assert.equal((await response.json() as { error: string }).error, "registry_write_unconfigured");
+  assert.equal(((await response.json()) as { error: string }).error, "registry_write_unconfigured");
 });

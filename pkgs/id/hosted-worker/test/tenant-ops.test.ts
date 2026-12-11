@@ -228,14 +228,15 @@ test("tenant Worker upload transfers state and publishes readiness only after ac
   let epochFloor = 0;
   let staged: Record<string, unknown> | null = null;
   let activated: Record<string, unknown> | null = null;
-  const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  const reply = (body: unknown) =>
+    new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
   const sourceFetch = async (req: Request) => {
     const path = new URL(req.url).pathname;
     calls.push(`source:${path}`);
     if (path === "/v1/state") {
       return reply({ binding_id: BINDING, jurisdiction: "eu", client_side_encryption: false, schema_version: 5 });
     }
-    const body = req.method === "POST" ? (await req.json()) as Record<string, unknown> : {};
+    const body = req.method === "POST" ? ((await req.json()) as Record<string, unknown>) : {};
     if (path === "/v1/migration/fence") return reply({ fence: sourceFence, epoch_floor: epochFloor });
     if (path === "/v1/migration/freeze") {
       sourceFence = { migration_id: body.migration_id, routing_epoch: body.routing_epoch, state: "frozen" };
@@ -272,7 +273,12 @@ test("tenant Worker upload transfers state and publishes readiness only after ac
     if (path === "/v1/migration/target") return reply({ staged, activated });
     const body = (await req.json()) as Record<string, unknown>;
     if (path === "/v1/migration/import") {
-      staged = { migration_id: body.migration_id, routing_epoch: body.routing_epoch, digest: body.digest, watermark: body.watermark };
+      staged = {
+        migration_id: body.migration_id,
+        routing_epoch: body.routing_epoch,
+        digest: body.digest,
+        watermark: body.watermark,
+      };
       return reply({ staged, idempotent: false });
     }
     if (path === "/v1/migration/activate") {
@@ -295,7 +301,9 @@ test("tenant Worker upload transfers state and publishes readiness only after ac
     USERS: users,
     TENANT_WORKERS: workers,
     TENANT_WORKER_UPLOADER: {
-      async moduleDigest() { return "a".repeat(64); },
+      async moduleDigest() {
+        return "a".repeat(64);
+      },
       async upload(intent: Record<string, unknown>) {
         uploads.push(intent);
         return { ...intent, scriptName: `tenant-d1-${databaseId}`, moduleDigest: "a".repeat(64) };
@@ -307,7 +315,9 @@ test("tenant Worker upload transfers state and publishes readiness only after ac
   assert.equal((await post(ops, "/v1/tenant/worker/upload", OWNER)).status, 403);
   assert.equal(uploads.length, 0);
   const response = await post(ops, "/v1/tenant/worker/upload", PLATFORM, {
-    tenantId: OTHER_BINDING, databaseId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", jurisdiction: "us",
+    tenantId: OTHER_BINDING,
+    databaseId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    jurisdiction: "us",
   });
   assert.equal(response.status, 200);
   assert.deepEqual(uploads, [{ tenantId: BINDING, databaseId, jurisdiction: "eu" }]);
@@ -317,8 +327,15 @@ test("tenant Worker upload transfers state and publishes readiness only after ac
   assert.equal(activation?.databaseId, databaseId);
   assert.equal(activation?.stateDigest, "c".repeat(64));
   assert.equal(tenantRow(db)?.state, "db_ready");
-  assert.equal(db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get() !== undefined, true);
-  assert.equal((await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status, 200, "retry uses the same deterministic upload");
+  assert.equal(
+    db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get() !== undefined,
+    true,
+  );
+  assert.equal(
+    (await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status,
+    200,
+    "retry uses the same deterministic upload",
+  );
   assert.deepEqual(uploads[1], uploads[0]);
 });
 
@@ -326,10 +343,7 @@ test("tenant Worker upload transfers state and publishes readiness only after ac
 // tenant keeps its own KV, blob references and request meter; the other
 // tenant's blob remains inaccessible despite sharing the same R2 bucket.
 test("two tenant Workers retain real UserDO state across upload and never cross-serve it", async (t) => {
-  const databaseIds = [
-    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-  ];
+  const databaseIds = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"];
   const tenantIds = [BINDING, OTHER_BINDING];
   const tokens = ["caller-a", "caller-b"];
   const db = freshTenancyDb();
@@ -351,21 +365,28 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
       const bytes = bucketObjects.get(key);
       return bytes ? { size: bytes.byteLength, body: new Blob([bytes]).stream() } : null;
     },
-    async put(key: string, value: Uint8Array) { bucketObjects.set(key, value); },
-    async delete(key: string) { bucketObjects.delete(key); },
+    async put(key: string, value: Uint8Array) {
+      bucketObjects.set(key, value);
+    },
+    async delete(key: string) {
+      bucketObjects.delete(key);
+    },
   };
   const makeUser = (binding: string, databaseId?: string) => {
     const userDb = new DatabaseSync(":memory:");
     t.after(() => userDb.close());
-    const user = new UserDO({
-      id: { name: binding, jurisdiction: "us" },
-      storage: { sql: fakeSql(userDb) },
-      blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
-    } as never, {
-      BLOBS_US: bucket,
-      USER_REQUEST_CEILING: "100",
-      ...(databaseId === undefined ? {} : { TENANT_DB_ID: databaseId }),
-    } as never);
+    const user = new UserDO(
+      {
+        id: { name: binding, jurisdiction: "us" },
+        storage: { sql: fakeSql(userDb) },
+        blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+      } as never,
+      {
+        BLOBS_US: bucket,
+        USER_REQUEST_CEILING: "100",
+        ...(databaseId === undefined ? {} : { TENANT_DB_ID: databaseId }),
+      } as never,
+    );
     return user;
   };
   const sources = new Map(tenantIds.map((tenantId) => [tenantId, makeUser(tenantId)]));
@@ -373,8 +394,12 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
   const users = {
     jurisdiction(_jurisdiction: string) {
       return {
-        idFromName(name: string) { return name; },
-        get(name: string) { return { fetch: (req: Request) => sources.get(name)!.fetch(req) }; },
+        idFromName(name: string) {
+          return name;
+        },
+        get(name: string) {
+          return { fetch: (req: Request) => sources.get(name)!.fetch(req) };
+        },
       };
     },
   };
@@ -392,18 +417,21 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
           assert.equal(jurisdiction, "us");
           return namespace;
         },
-        idFromName(bindingId: string) { return bindingId; },
+        idFromName(bindingId: string) {
+          return bindingId;
+        },
         get(bindingId: string) {
           assert.equal(bindingId, tenantIds[databaseIds.indexOf(databaseId)]);
           return { fetch: (req: Request) => target!.fetch(req) };
         },
       };
       return {
-        fetch: (req: Request) => hostedWorker.fetch(req, {
-          TENANT_DB_ID: databaseId,
-          TENANT_DB: {}, // Data-plane D1 operations are outside this retained UserDO read regression.
-          USERS: namespace,
-        } as never),
+        fetch: (req: Request) =>
+          hostedWorker.fetch(req, {
+            TENANT_DB_ID: databaseId,
+            TENANT_DB: {}, // Data-plane D1 operations are outside this retained UserDO read regression.
+            USERS: namespace,
+          } as never),
       };
     },
   };
@@ -415,7 +443,9 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
     USERS: users,
     TENANT_WORKERS: workers,
     TENANT_WORKER_UPLOADER: {
-      async moduleDigest() { return "a".repeat(64); },
+      async moduleDigest() {
+        return "a".repeat(64);
+      },
       async upload(intent: { tenantId: string; databaseId: string; jurisdiction: string }) {
         return {
           ...intent,
@@ -426,18 +456,26 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
     },
   };
   const requestUser = (user: UserDO, binding: string, path: string, method = "GET", body?: string) =>
-    user.fetch(new Request(`https://user.example${path}`, {
-      method,
-      headers: { [HDR_BINDING]: binding, [HDR_JURISDICTION]: "us", [HDR_ROUTED]: "restricted" },
-      ...(body === undefined ? {} : { body }),
-    }));
+    user.fetch(
+      new Request(`https://user.example${path}`, {
+        method,
+        headers: { [HDR_BINDING]: binding, [HDR_JURISDICTION]: "us", [HDR_ROUTED]: "restricted" },
+        ...(body === undefined ? {} : { body }),
+      }),
+    );
   const blobBytes = [new TextEncoder().encode("tenant-a-blob"), new TextEncoder().encode("tenant-b-blob")];
   const blobHashes: string[] = [];
   for (let index = 0; index < tenantIds.length; index++) {
     const tenantId = tenantIds[index];
     const source = sources.get(tenantId)!;
     assert.equal((await requestUser(source, tenantId, "/v1/kv/shared-key", "PUT", `value-${index}`)).status, 200);
-    const uploadedBlob = await requestUser(source, tenantId, "/v1/blobs", "PUT", new TextDecoder().decode(blobBytes[index]));
+    const uploadedBlob = await requestUser(
+      source,
+      tenantId,
+      "/v1/blobs",
+      "PUT",
+      new TextDecoder().decode(blobBytes[index]),
+    );
     assert.equal(uploadedBlob.status, 200);
     blobHashes.push(String(((await uploadedBlob.json()) as { hash: string }).hash));
   }
@@ -453,16 +491,22 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
 
   const frontDoor = {
     TENANCY_DB: fakeTenancyDb(db),
-    FRONT_DOOR_CALLERS: JSON.stringify(tenantIds.map((bindingId, index) => ({ token: tokens[index], bindingId, jurisdiction: "us" }))),
+    FRONT_DOOR_CALLERS: JSON.stringify(
+      tenantIds.map((bindingId, index) => ({ token: tokens[index], bindingId, jurisdiction: "us" })),
+    ),
     TENANT_WORKERS: workers,
   };
-  const routed = (index: number, path: string) => hostedWorker.fetch(new Request(`https://front.example${path}`, {
-    headers: {
-      [HDR_BINDING]: tenantIds[index],
-      [HDR_JURISDICTION]: "us",
-      authorization: `Bearer ${tokens[index]}`,
-    },
-  }), frontDoor as never);
+  const routed = (index: number, path: string) =>
+    hostedWorker.fetch(
+      new Request(`https://front.example${path}`, {
+        headers: {
+          [HDR_BINDING]: tenantIds[index],
+          [HDR_JURISDICTION]: "us",
+          authorization: `Bearer ${tokens[index]}`,
+        },
+      }),
+      frontDoor as never,
+    );
 
   for (let index = 0; index < tenantIds.length; index++) {
     const value = await routed(index, "/v1/kv/shared-key");
@@ -473,10 +517,22 @@ test("two tenant Workers retain real UserDO state across upload and never cross-
     const usage = await routed(index, "/v1/usage");
     const report = (await usage.json()) as { storage_bytes: number; window_requests: number };
     assert.equal(report.storage_bytes, `value-${index}`.length + blobBytes[index].byteLength);
-    assert.equal(report.window_requests, 5, "two source writes and the transfer state read survive alongside two routed reads");
+    assert.equal(
+      report.window_requests,
+      5,
+      "two source writes and the transfer state read survive alongside two routed reads",
+    );
   }
-  assert.equal((await routed(0, `/v1/blobs/${blobHashes[1]}`)).status, 404, "tenant A cannot read tenant B's blob reference");
-  assert.equal((await routed(1, `/v1/blobs/${blobHashes[0]}`)).status, 404, "tenant B cannot read tenant A's blob reference");
+  assert.equal(
+    (await routed(0, `/v1/blobs/${blobHashes[1]}`)).status,
+    404,
+    "tenant A cannot read tenant B's blob reference",
+  );
+  assert.equal(
+    (await routed(1, `/v1/blobs/${blobHashes[0]}`)).status,
+    404,
+    "tenant B cannot read tenant A's blob reference",
+  );
 });
 
 test("tenant Worker upload refuses absent uploader and mismatched receipts without activation", async () => {
@@ -488,10 +544,21 @@ test("tenant Worker upload refuses absent uploader and mismatched receipts witho
   await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "us" });
   await post(ops, "/v1/tenant/provision", PLATFORM);
   assert.equal((await post(ops, "/v1/tenant/worker/upload", PLATFORM)).status, 503);
-  const wrong = makeOps(db, { TENANT_WORKER_UPLOADER: { async moduleDigest() { return "b".repeat(64); }, async upload() {
-    return { tenantId: OTHER_BINDING, databaseId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      scriptName: "tenant-d1-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", moduleDigest: "b".repeat(64) };
-  } } });
+  const wrong = makeOps(db, {
+    TENANT_WORKER_UPLOADER: {
+      async moduleDigest() {
+        return "b".repeat(64);
+      },
+      async upload() {
+        return {
+          tenantId: OTHER_BINDING,
+          databaseId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          scriptName: "tenant-d1-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          moduleDigest: "b".repeat(64),
+        };
+      },
+    },
+  });
   assert.equal((await post(wrong, "/v1/tenant/worker/upload", PLATFORM)).status, 503);
   assert.equal(db.prepare("SELECT value FROM ops_meta WHERE name = 'tenant_worker_uploaded'").get(), undefined);
   assert.equal(tenantRow(db)?.state, "db_ready");
@@ -508,7 +575,10 @@ test("an active tenant Worker refuses a changed module before overwriting its de
   const ops = makeOps(db, {
     TENANT_DB_PROVIDER: provider,
     TENANT_WORKER_UPLOADER: {
-      async moduleDigest() { digestReads++; return "b".repeat(64); },
+      async moduleDigest() {
+        digestReads++;
+        return "b".repeat(64);
+      },
       async upload() {
         uploadCalls++;
         return {
@@ -611,7 +681,11 @@ test("tenant transfer keeps the old source authoritative when target proof is in
       /target did not retain|target activation proof does not match/,
     );
     assert.equal(published, 0, `${failure} never publishes central routing readiness`);
-    assert.equal(sourceFrozen, failure === "wrong-database", `${failure} never makes an unverified route authoritative`);
+    assert.equal(
+      sourceFrozen,
+      failure === "wrong-database",
+      `${failure} never makes an unverified route authoritative`,
+    );
     assert.equal(activated, failure === "wrong-database");
   }
 });
@@ -622,7 +696,13 @@ test("tenant transfer keeps the old source authoritative when target proof is in
 function transferRecoveryHarness() {
   const databaseId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const migrationId = `tenant-worker-${databaseId}`;
-  const input = { tenantId: BINDING, databaseId, jurisdiction: "us" as const, moduleDigest: "a".repeat(64), activatedAt: T0 };
+  const input = {
+    tenantId: BINDING,
+    databaseId,
+    jurisdiction: "us" as const,
+    moduleDigest: "a".repeat(64),
+    activatedAt: T0,
+  };
   const state = {
     fence: null as Record<string, unknown> | null,
     staged: null as Record<string, unknown> | null,
@@ -651,13 +731,18 @@ function transferRecoveryHarness() {
       assert.equal(state.fence, null, "recovery uses migration control, not an unnecessary serving-state read");
       return { binding_id: BINDING, jurisdiction: "us", client_side_encryption: false };
     },
-    async sourceFence() { return { fence: state.fence, epoch_floor: state.fence?.routing_epoch ?? 0 }; },
+    async sourceFence() {
+      return { fence: state.fence, epoch_floor: state.fence?.routing_epoch ?? 0 };
+    },
     async sourceControl(path: string, body: Record<string, unknown>) {
       if (path.endsWith("/freeze")) {
         state.fence = { ...body, state: "frozen" };
         loseOnce("freeze");
       }
-      if (path.endsWith("/unfreeze")) { state.unfreezes++; state.fence = null; }
+      if (path.endsWith("/unfreeze")) {
+        state.unfreezes++;
+        state.fence = null;
+      }
       if (path.endsWith("/seal")) {
         state.fence = { ...body, state: "sealed" };
         loseOnce("seal");
@@ -665,9 +750,14 @@ function transferRecoveryHarness() {
       if (path.endsWith("/snapshot")) {
         loseOnce("snapshot");
         return {
-          v: 1, ...body, binding_id: BINDING, client_side_encryption: false,
-          schema_version: 5, watermark: 0,
-          tables: Object.fromEntries(MIGRATED_TABLES.map((name) => [name, []])), digest: state.digest,
+          v: 1,
+          ...body,
+          binding_id: BINDING,
+          client_side_encryption: false,
+          schema_version: 5,
+          watermark: 0,
+          tables: Object.fromEntries(MIGRATED_TABLES.map((name) => [name, []])),
+          digest: state.digest,
         };
       }
       return {};
@@ -727,7 +817,7 @@ test("tenant Worker CSE transfer uses real ops ports for fresh, frozen and seale
       fenceHeaders.push(cse);
       return reply(await ports.sourceFence());
     }
-    const result = await ports.sourceControl(path, await req.json() as Record<string, unknown>);
+    const result = await ports.sourceControl(path, (await req.json()) as Record<string, unknown>);
     return reply(path.endsWith("/snapshot") ? { ...result, client_side_encryption: true } : result);
   };
   const targetFetch = async (req: Request) => {
@@ -735,16 +825,25 @@ test("tenant Worker CSE transfer uses real ops ports for fresh, frozen and seale
     assert.equal(req.headers.get(HDR_JURISDICTION), "us");
     targetHeaders.push(req.headers.get(HDR_CSE));
     assert.equal(req.headers.get(HDR_CSE), "1", "target uses source's bound CSE identity, never a default");
-    return reply(await ports.targetControl(new URL(req.url).pathname,
-      req.method === "POST" ? await req.json() as Record<string, unknown> : undefined));
+    return reply(
+      await ports.targetControl(
+        new URL(req.url).pathname,
+        req.method === "POST" ? ((await req.json()) as Record<string, unknown>) : undefined,
+      ),
+    );
   };
   const ops = makeOps(db, {
     TENANT_DB_PROVIDER: provider,
     USERS: { jurisdiction: () => ({ idFromName: (name: string) => name, get: () => ({ fetch: sourceFetch }) }) },
     TENANT_WORKERS: { get: () => ({ fetch: targetFetch }) },
-    TENANT_WORKER_UPLOADER: { async moduleDigest() { return input.moduleDigest; }, async upload(intent: Record<string, unknown>) {
-      return { ...intent, scriptName: `tenant-d1-${input.databaseId}`, moduleDigest: input.moduleDigest };
-    } },
+    TENANT_WORKER_UPLOADER: {
+      async moduleDigest() {
+        return input.moduleDigest;
+      },
+      async upload(intent: Record<string, unknown>) {
+        return { ...intent, scriptName: `tenant-d1-${input.databaseId}`, moduleDigest: input.moduleDigest };
+      },
+    },
   });
   await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "us" });
   await post(ops, "/v1/tenant/provision", PLATFORM);
@@ -796,8 +895,14 @@ test("generated transfer failure sequences resume with at most one writable copy
   // oracle is durable target proof plus the source fence. Once activation
   // may have committed, retries must keep the source fenced and avoid import.
   const boundaries = [
-    "freeze", "snapshot", "target-status-1", "import", "target-status-2",
-    "activate", "publish", "seal",
+    "freeze",
+    "snapshot",
+    "target-status-1",
+    "import",
+    "target-status-2",
+    "activate",
+    "publish",
+    "seal",
   ];
   const sequences = [
     ...boundaries.map((boundary) => [boundary]),
@@ -809,10 +914,16 @@ test("generated transfer failure sequences resume with at most one writable copy
     const { input, state, ports } = transferRecoveryHarness();
     for (const boundary of sequence) {
       state.failOnce = boundary;
-      await assert.rejects(transferTenantWorkerState(input, ports), Error,
-        `${sequence.join(" -> ")}: ${boundary} response is lost`);
+      await assert.rejects(
+        transferTenantWorkerState(input, ports),
+        Error,
+        `${sequence.join(" -> ")}: ${boundary} response is lost`,
+      );
       if (state.activated !== null) {
-        assert.ok(state.fence !== null, `${sequence.join(" -> ")}: source stays fenced after activation may have committed`);
+        assert.ok(
+          state.fence !== null,
+          `${sequence.join(" -> ")}: source stays fenced after activation may have committed`,
+        );
         assert.equal(state.unfreezes, 0, `${sequence.join(" -> ")}: uncertain transfer never unfreezes the source`);
       }
     }
@@ -821,18 +932,25 @@ test("generated transfer failure sequences resume with at most one writable copy
     const label = sequence.join(" -> ");
     assert.equal(proof.stateDigest, state.digest, `${label}: retry proves the source snapshot`);
     assert.equal(state.fence?.state, "sealed", `${label}: successful retry seals the source`);
-    assert.deepEqual(state.activated, {
-      migration_id: `tenant-worker-${input.databaseId}`,
-      routing_epoch: state.fence?.routing_epoch,
-      digest: state.digest,
-      tenant_database_id: input.databaseId,
-    }, `${label}: durable target proof matches the tenant, digest and sealed epoch`);
+    assert.deepEqual(
+      state.activated,
+      {
+        migration_id: `tenant-worker-${input.databaseId}`,
+        routing_epoch: state.fence?.routing_epoch,
+        digest: state.digest,
+        tenant_database_id: input.databaseId,
+      },
+      `${label}: durable target proof matches the tenant, digest and sealed epoch`,
+    );
     assert.equal(state.activations, 1, `${label}: a retry never activates a second copy`);
     if (sequence.some((boundary) => ["activate", "publish", "seal"].includes(boundary))) {
       assert.equal(state.imports, 1, `${label}: recovery reuses the active target without reimporting`);
     }
-    assert.equal(state.unfreezes, sequence.length === 1 && ["import", "target-status-2"].includes(sequence[0]) ? 1 : 0,
-      `${label}: no recovery sequence creates two writers`);
+    assert.equal(
+      state.unfreezes,
+      sequence.length === 1 && ["import", "target-status-2"].includes(sequence[0]) ? 1 : 0,
+      `${label}: no recovery sequence creates two writers`,
+    );
   }
 });
 
@@ -858,8 +976,10 @@ test("tenant transfer never rolls back when initial target status cannot rule ou
     state.statusUnavailable = failure === "unavailable";
     state.omitActivationStatus = failure === "omitted";
     state.activated = {
-      migration_id: migrationId, routing_epoch: failure === "epoch" ? 2.5 : 2,
-      digest: failure === "mismatch" ? "d".repeat(64) : state.digest, tenant_database_id: input.databaseId,
+      migration_id: migrationId,
+      routing_epoch: failure === "epoch" ? 2.5 : 2,
+      digest: failure === "mismatch" ? "d".repeat(64) : state.digest,
+      tenant_database_id: input.databaseId,
     };
     await assert.rejects(transferTenantWorkerState(input, ports));
     assert.equal(state.fence?.state, "frozen", `${failure}: source remains fenced`);

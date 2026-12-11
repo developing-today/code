@@ -7,7 +7,12 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { UserDO, HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED } from "../src/user-do.ts";
 import { HDR_MIGRATION } from "../src/migration-fence.ts";
-import { MIGRATED_TABLES, parseSnapshot, readMigrationContinuity, type MigrationSnapshot } from "../src/migration-snapshot.ts";
+import {
+  MIGRATED_TABLES,
+  parseSnapshot,
+  readMigrationContinuity,
+  type MigrationSnapshot,
+} from "../src/migration-snapshot.ts";
 import { FailClosed } from "../src/routing.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -300,27 +305,36 @@ test("a tenant Worker UserDO stays fail-closed until activation proves the bound
   assert.equal(fresh.body.error, "tenant_worker_not_activated");
 
   assert.equal((await call(dst, control(dst, "/v1/migration/import", snap))).status, 200);
-  const noDatabaseProof = await call(dst, control(dst, "/v1/migration/activate", {
-    migration_id: "m-1",
-    routing_epoch: 2,
-  }));
+  const noDatabaseProof = await call(
+    dst,
+    control(dst, "/v1/migration/activate", {
+      migration_id: "m-1",
+      routing_epoch: 2,
+    }),
+  );
   assert.equal(noDatabaseProof.status, 409);
   assert.equal(noDatabaseProof.body.error, "tenant_database_proof_mismatch");
 
-  const wrongDatabaseProof = await call(dst, control(dst, "/v1/migration/activate", {
-    migration_id: "m-1",
-    routing_epoch: 2,
-    tenant_database_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-  }));
+  const wrongDatabaseProof = await call(
+    dst,
+    control(dst, "/v1/migration/activate", {
+      migration_id: "m-1",
+      routing_epoch: 2,
+      tenant_database_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    }),
+  );
   assert.equal(wrongDatabaseProof.status, 409);
   assert.equal(wrongDatabaseProof.body.error, "tenant_database_proof_mismatch");
 
   for (const [key, value] of src.bucket.objects) dst.bucket.objects.set(key, value);
-  const active = await call(dst, control(dst, "/v1/migration/activate", {
-    migration_id: "m-1",
-    routing_epoch: 2,
-    tenant_database_id: databaseId,
-  }));
+  const active = await call(
+    dst,
+    control(dst, "/v1/migration/activate", {
+      migration_id: "m-1",
+      routing_epoch: 2,
+      tenant_database_id: databaseId,
+    }),
+  );
   assert.equal(active.status, 200, JSON.stringify(active.body));
   const served = await call(dst, routed(dst, "/v1/kv/note"));
   assert.equal(served.status, 200);
@@ -382,7 +396,11 @@ test("discard empties imported continuity and permits reimport (oracle: empty co
   assert.equal(status.body.staged, null);
   assert.deepEqual(readMigrationContinuity(dst.sql), {}, "discard removes every imported continuity field");
   assert.equal((await call(dst, control(dst, "/v1/migration/import", snap))).status, 200, "a fresh import works again");
-  assert.deepEqual(readMigrationContinuity(dst.sql), snap.continuity, "reimport restores exactly the snapshot continuity");
+  assert.deepEqual(
+    readMigrationContinuity(dst.sql),
+    snap.continuity,
+    "reimport restores exactly the snapshot continuity",
+  );
 });
 
 test("bridge chain rows move with the snapshot", async () => {
