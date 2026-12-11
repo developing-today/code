@@ -32,6 +32,7 @@
         {"name": "ACCESS_CLIENT_ID", "type": "secret_text"},
         {"name": "ACCESS_CLIENT_SECRET", "type": "secret_text"},
         {"name": "CF_VERSION_METADATA", "type": "version_metadata"},
+        {"name": "GATE_TOKEN", "type": "secret_text"},
         {"database_id": "38a3e95d-163b-49f9-abf4-eeea4cf77cbb", "id": "38a3e95d-163b-49f9-abf4-eeea4cf77cbb", "name": "HOT_CACHE", "type": "d1"},
         {"name": "HOT_CACHE_ENABLED", "type": "plain_text", "text": "false"},
         {"name": "QUERY_CACHE", "namespace_id": "2882d90e65ac455bbecb32a67ba4073b", "type": "durable_object_namespace"},

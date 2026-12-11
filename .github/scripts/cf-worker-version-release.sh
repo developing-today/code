@@ -215,7 +215,7 @@ print(",".join(dict.fromkeys(codes)) or "unavailable")
     echo "$worker: candidate $candidate metadata lookup failed (wrangler exit $view_status; API codes $api_codes); binding checker was not run; serving deployment is unchanged" >&2
     exit 1
   fi
-  if ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$version_file" >/dev/null 2>&1; then
+  if ! node --input-type=module -e 'import { readFileSync } from "node:fs"; JSON.parse(readFileSync(process.argv[1], "utf8"))' "$version_file" >/dev/null 2>&1; then
     echo "$worker: candidate $candidate metadata is not valid JSON; binding checker was not run; serving deployment is unchanged" >&2
     exit 1
   fi
