@@ -366,7 +366,13 @@ pub fn parse_csv(text: &str) -> Result<Vec<Vec<String>>> {
         match c {
             '"' if field.is_empty() => quoted = true,
             ',' => row.push(std::mem::take(&mut field)),
-            '\r' => {}
+            '\r' if chars.peek() == Some(&'\n') => {
+                chars.next();
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+                any = false;
+            }
+            '\r' => bail!("CSV contains a bare carriage return outside a quoted field"),
             '\n' => {
                 row.push(std::mem::take(&mut field));
                 rows.push(std::mem::take(&mut row));
@@ -1439,6 +1445,20 @@ mod tests {
             ]
         );
         assert!(parse_csv("\"open").is_err());
+        let bare_cr_rows = parse_csv("A,B\r\n1,2\r\n").unwrap();
+        assert_eq!(bare_cr_rows.len(), 2);
+        assert!(
+            parse_csv("A,B\r1,2\r")
+                .unwrap_err()
+                .to_string()
+                .contains("bare carriage return")
+        );
+        assert!(
+            parse_csv("A,one\rtwo\n")
+                .unwrap_err()
+                .to_string()
+                .contains("bare carriage return")
+        );
     }
 
     #[test]
