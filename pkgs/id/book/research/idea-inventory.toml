@@ -5,7 +5,7 @@
 # Every upstream row (IDEA-0001..IDEA-0541) is upstream-verbatim except for additive IDEA-#### tokens in
 # depends_on/unblocks that make each edge symmetric; IDEA-0542..IDEA-0650 are the 109 Phase 1-2 ideas this branch's aggregation adds on top
 # (renumbered from the next free upstream ID; the old->new table is in doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md §8).
-# 660 entries, 531 symmetric DAG edges; 446 recorded, 179 open-issue, 17 partially-landed, 9 inferred, 9 set-aside, 0 landed.
+# 660 entries, 531 symmetric DAG edges; 446 recorded, 178 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 0 landed.
 # IDEA-#### IDs are stable: never renumber; append new entries at the end. Fields: id, title, statement,
 # area, kind, size (S/M/L/XL), tier (1 foundation, 2 programme, 3 item, 4 set-aside),
 # status (open-issue | recorded | partially-landed | landed | set-aside | inferred), sources, issues,
@@ -7931,7 +7931,7 @@ size = "L"
 tier = 3
 status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
-issues = [21552]
+issues = [21552, 21871]
 depends_on = "IDEA-0484; IDEA-0449, IDEA-0452, IDEA-0609"
 unblocks = "—"
 
@@ -7959,7 +7959,7 @@ size = "L"
 tier = 3
 status = "open-issue"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
-issues = [21554]
+issues = [21554, 21871]
 depends_on = "IDEA-0009, IDEA-0449, IDEA-0450, IDEA-0487, IDEA-0599, IDEA-0600"
 unblocks = "—"
 
@@ -8734,9 +8734,9 @@ area = "apps"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/21851"]
-issues = [21851]
+status = "partially-landed"
+sources = ["https://github.com/developing-today/code/issues/21851", "https://github.com/developing-today/code/pull/21883", "https://github.com/dezren39/fleet/actions/runs/48693732966/job/149675477487"]
+issues = [21851, 21887]
 depends_on = "IDEA-0093, IDEA-0302, IDEA-0646"
 unblocks = "—"
 
