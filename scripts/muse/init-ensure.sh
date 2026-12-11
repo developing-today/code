@@ -164,25 +164,60 @@ except Exception:
   SB_SOCK=/home/hatch/.config/secrets-broker/broker.sock
   SB_LOG=/home/hatch/.cache/secrets-broker/broker.log
   SB_PID=$(pgrep -f 'fleet serve secrets-broker' 2>/dev/null | sort -n | head -1)
-  if [ -n "$SB_PID" ] && [ -S "$SB_SOCK" ] &&
-    ! curl -fsS -m 3 --unix-socket "$SB_SOCK" http://broker/health 2>/dev/null | grep -q '"serving":true'; then
+  SB_RESTART_BLOCKED=0
+  if [ -n "$SB_PID" ]; then
+    # Health is tri-state: only a successful response with an explicit
+    # refreshing:false is evidence that a live broker may be restarted.
+    # A failed/empty response is UNKNOWN and must leave it alone.
+    SB_HEALTH_KNOWN=0
+    SB_REFRESHING=0
+    SB_SERVING=0
+    for SB_HEALTH_URL in uds tcp; do
+      if [ "$SB_HEALTH_URL" = uds ]; then
+        SB_HEALTH=$(curl -fsS -m 3 --unix-socket "$SB_SOCK" http://broker/health 2>/dev/null || true)
+      else
+        SB_HEALTH=$(curl -fsS -m 3 http://127.0.0.1:4800/health 2>/dev/null || true)
+      fi
+      if [ -n "$SB_HEALTH" ]; then
+        # Both flags are sticky: any leg that answers positively wins.
+        case "$SB_HEALTH" in *'"serving":true'*) SB_HEALTH_KNOWN=1; SB_SERVING=1;; esac
+        case "$SB_HEALTH" in *'"refreshing":true'*) SB_HEALTH_KNOWN=1; SB_REFRESHING=1;; esac
+        case "$SB_HEALTH" in *'"refreshing":false'*) SB_HEALTH_KNOWN=1;; esac
+      fi
+    done
     SB_AGE=$(ps -o etimes= -p "$SB_PID" 2>/dev/null | tr -d ' ')
     # A broker mid-refresh is alive, not dead: a cold refresh shells
     # out to bws per secret (242 fetches) and takes ~4 min, longer
-    # under load. Killing it restarts the refresh from zero — that
-    # loop (threshold 120s < refresh time) kept the broker from ever
-    # serving on 2026-11-23 (code#13081). Only a broker that is old
-    # AND has no live bws children counts as stuck.
-    if [ "${SB_AGE:-0}" -ge 900 ] && ! pgrep -P "$SB_PID" -f 'bws secret' >/dev/null 2>&1; then
-      kill "$SB_PID" 2>/dev/null
-      for _ in 1 2 3 4 5 6 7 8 9 10; do
-        kill -0 "$SB_PID" 2>/dev/null || break
-        sleep 0.5
+    # under load. Only an old broker with no live bws children and
+    # known health explicitly reporting refreshing:false and not
+    # serving is restartable (code#21948).
+    if [ "${SB_AGE:-0}" -ge 900 ] && [ "$SB_HEALTH_KNOWN" = 1 ] &&
+      [ "$SB_REFRESHING" = 0 ] && [ "$SB_SERVING" = 0 ] &&
+      ! pgrep -P "$SB_PID" -f 'bws secret' >/dev/null 2>&1; then
+      kill "$SB_PID" 2>/dev/null || true
+      SB_EXITED=0
+      for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        SB_STATE=$(ps -o stat= -p "$SB_PID" 2>/dev/null | tr -d ' ')
+        if [ -z "$SB_STATE" ] || [[ "$SB_STATE" == Z* ]]; then SB_EXITED=1; break; fi
+        sleep 1
       done
-      rm -f "$SB_SOCK"
+      if [ "$SB_EXITED" = 0 ]; then
+        kill -9 "$SB_PID" 2>/dev/null || true
+        for _ in 1 2 3 4 5; do
+          SB_STATE=$(ps -o stat= -p "$SB_PID" 2>/dev/null | tr -d ' ')
+          if [ -z "$SB_STATE" ] || [[ "$SB_STATE" == Z* ]]; then SB_EXITED=1; break; fi
+          sleep 1
+        done
+      fi
+      if [ "$SB_EXITED" = 1 ]; then
+        rm -f "$SB_SOCK"
+      else
+        echo "init-ensure: secrets broker $SB_PID did not exit; keeping socket and skipping respawn" >&2
+        SB_RESTART_BLOCKED=1
+      fi
     fi
   fi
-  if [ ! -S "$SB_SOCK" ] || ! pgrep -f 'fleet serve secrets-broker' >/dev/null 2>&1; then
+  if [ "$SB_RESTART_BLOCKED" = 0 ] && { [ ! -S "$SB_SOCK" ] || ! pgrep -f 'fleet serve secrets-broker' >/dev/null 2>&1; }; then
     mkdir -p /home/hatch/.cache/secrets-broker /home/hatch/.config/secrets-broker
     exec 9>"/home/hatch/.cache/secrets-broker/.broker-ensure.lock"
     if flock -n 9; then
