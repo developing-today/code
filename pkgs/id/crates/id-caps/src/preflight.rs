@@ -167,12 +167,58 @@ pub struct Disagreement {
     pub present_on: Option<Side>,
 }
 
+/// Advisory compound-capability disclosure (IDEA-0582 / #21498).
+///
+/// These notices neither grant authority nor block execution. Consumers should
+/// display them before consent, separately from compatibility disagreements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompoundDisclosure {
+    /// Scoped file access and outbound HTTP compose in the same capability set.
+    /// This does not assert cross-world/per-user scope or unrestricted HTTP.
+    ScopedFsPlusHttp,
+}
+
+impl CompoundDisclosure {
+    /// Stable disclosure identifier; not a capability grant or denial code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::ScopedFsPlusHttp => "compound.exfiltration.scoped_fs_plus_http",
+        }
+    }
+
+    /// Explicit text suitable for a pre-connect notice. Parameter-specific
+    /// scopes/hosts and elevated per-user consent remain the caller's concern.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::ScopedFsPlusHttp => {
+                "This app combines fs.scoped file access with outbound http.fetch requests. \
+                 Scoped file contents can be sent to allowed HTTP destinations, including \
+                 in GET query parameters, subject to granted filesystem and HTTP restrictions. \
+                 This is a disclosure, not exfiltration prevention."
+            }
+        }
+    }
+}
+
+fn compound_disclosures(caps: &BTreeSet<String>) -> Vec<CompoundDisclosure> {
+    if caps.contains("fs.scoped") && caps.contains("http.fetch") {
+        vec![CompoundDisclosure::ScopedFsPlusHttp]
+    } else {
+        Vec::new()
+    }
+}
+
 /// The outcome of a pre-flight check: every disagreement found, in
-/// deterministic (sorted) order.
+/// deterministic (sorted) order, plus non-blocking compound disclosures.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PreflightReport {
     /// All disagreements, sorted by (subject, kind).
     pub disagreements: Vec<Disagreement>,
+    /// Advisory risks in prospective (declared or scanned) capabilities that
+    /// the platform offers. Not grants, consent, or additional pass/fail gates.
+    pub disclosures: Vec<CompoundDisclosure>,
 }
 
 /// Functional compatibility and measured performance are separate preflight
@@ -300,7 +346,16 @@ pub fn preflight(
 
     disagreements.sort();
     disagreements.dedup();
-    PreflightReport { disagreements }
+    let prospective_caps = declared
+        .capabilities
+        .union(&scanned.capabilities)
+        .filter(|cap| offered.capabilities.contains(*cap))
+        .cloned()
+        .collect();
+    PreflightReport {
+        disagreements,
+        disclosures: compound_disclosures(&prospective_caps),
+    }
 }
 
 /// Run functional preflight and a separate signed update-throughput assessment.
@@ -347,6 +402,9 @@ pub struct ExprPreflightReport {
     pub scanned_exceeds_declared: BTreeSet<String>,
     /// Scanned capabilities absent from the granted set (populated when satisfied).
     pub scanned_not_granted: BTreeSet<String>,
+    /// Advisory compound risks in actual satisfied grants, not unchosen
+    /// alternatives or dropped optional requirements. Empty when unsatisfied.
+    pub disclosures: Vec<CompoundDisclosure>,
 }
 
 impl ExprPreflightReport {
@@ -470,11 +528,19 @@ pub fn preflight_with_expr(
         EvalOutcome::Unsatisfied { .. } => BTreeSet::new(),
     };
 
+    let disclosures = match &outcome {
+        EvalOutcome::Satisfied { granted, .. } => {
+            compound_disclosures(&granted.keys().cloned().collect())
+        }
+        EvalOutcome::Unsatisfied { .. } => Vec::new(),
+    };
+
     ExprPreflightReport {
         outcome,
         scanned_uncertified: !scanned.certified,
         scanned_exceeds_declared,
         scanned_not_granted,
+        disclosures,
     }
 }
 
@@ -794,6 +860,145 @@ mod tests {
             })
         );
         assert!(!host_mismatch.passes());
+    }
+
+    #[test]
+    fn test_compound_fs_http_disclosure_smoke() {
+        // Oracle: Track D §4.3 requires an explicit compound disclosure,
+        // independent of whether the three capability sets agree.
+        let caps = &["fs.scoped", "http.fetch"];
+        let report = preflight(
+            &declared(caps, &[]),
+            &scanned(caps, true),
+            &offered(caps, &[]),
+        );
+        assert!(report.passes());
+        assert!(format!("{report:?}").contains("ScopedFsPlusHttp"));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn test_compound_disclosure_exact_set_oracle(
+            declared_mask in 0_u8..32,
+            scanned_mask in 0_u8..32,
+            offered_mask in 0_u8..32,
+            certified in proptest::bool::ANY,
+        ) {
+            // Oracle: Boolean set model over independently varied inputs;
+            // near-miss names never stand in for the two exact capability IDs.
+            let names = ["fs.scoped", "http.fetch", "fs.scoped.extra", "http.fetch.extra", "chat.say"];
+            let caps = |mask: u8| -> Vec<&str> {
+                names.iter().enumerate()
+                    .filter(|(bit, _)| mask & (1 << bit) != 0)
+                    .map(|(_, name)| *name).collect()
+            };
+            let d = caps(declared_mask);
+            let s = caps(scanned_mask);
+            let o = caps(offered_mask);
+            let report = preflight(&declared(&d, &[]), &scanned(&s, certified), &offered(&o, &[]));
+            let prospective = (declared_mask | scanned_mask) & offered_mask;
+            let expected = if prospective & 3 == 3 {
+                vec![CompoundDisclosure::ScopedFsPlusHttp]
+            } else {
+                vec![]
+            };
+            proptest::prop_assert_eq!(&report.disclosures, &expected);
+            // Advisory status never changes the compatibility verdict.
+            let passes = certified && scanned_mask & !declared_mask == 0
+                && (declared_mask | scanned_mask) & !offered_mask == 0;
+            proptest::prop_assert_eq!(report.passes(), passes);
+            let reversed: Vec<_> = d.iter().rev().copied().chain(d.iter().copied()).collect();
+            proptest::prop_assert_eq!(report,
+                preflight(&declared(&reversed, &[]), &scanned(&s, certified), &offered(&o, &[])));
+        }
+    }
+
+    #[test]
+    fn test_compound_disclosure_uses_grants_not_expression_references() {
+        use crate::cap_expr::{CapExpr, CapOfferSet, OptionalClause};
+        use crate::world_caps::{CATALOG_ENTRIES, ProviderManifest, ProviderRegistry};
+
+        // Oracle: a synthetic registered platform makes exact named grants;
+        // no production fs.scoped provider is implied by this fixture.
+        static ENTRIES: [ProviderManifest; 2] = [
+            ProviderManifest {
+                name: "fs.scoped",
+                ..CATALOG_ENTRIES[0]
+            },
+            ProviderManifest {
+                name: "http.fetch",
+                ..CATALOG_ENTRIES[0]
+            },
+        ];
+        let registry = ProviderRegistry::new(&ENTRIES);
+        let offers = CapOfferSet::from_names(["fs.scoped", "http.fetch"]);
+        let denied = BTreeSet::new();
+        let ctx = EvalContext {
+            registry: &registry,
+            host_ceiling: &offers,
+            client_offers: &offers,
+            user_denied: &denied,
+            release_digest: "compound-disclosure-test",
+        };
+        let mut doc = CapRequirementsDoc {
+            schema_version: 1,
+            required: CapExpr::Prefer(vec![
+                CapExpr::atom("fs.scoped"),
+                CapExpr::atom("http.fetch"),
+            ]),
+            optional: vec![],
+        };
+        let one_scan = scanned(&["fs.scoped"], true);
+        let one = preflight_with_expr(&doc, &one_scan, &ctx);
+        assert!(one.passes());
+        assert!(one.disclosures.is_empty());
+        doc.required = CapExpr::AnyOf(vec![
+            CapExpr::atom("fs.scoped"),
+            CapExpr::atom("http.fetch"),
+        ]);
+        let alternative = preflight_with_expr(&doc, &scanned(&[], true), &ctx);
+        assert!(alternative.passes());
+        assert!(alternative.disclosures.is_empty());
+        doc.required = CapExpr::atom("fs.scoped");
+
+        doc.optional.push(OptionalClause {
+            id: "network".into(),
+            expr: CapExpr::atom("http.fetch"),
+            degrade_note: None,
+        });
+        let both = preflight_with_expr(&doc, &scanned(&["fs.scoped", "http.fetch"], true), &ctx);
+        assert!(both.passes());
+        assert_eq!(both.disclosures, vec![CompoundDisclosure::ScopedFsPlusHttp]);
+        assert_eq!(
+            both.disclosures[0].code(),
+            "compound.exfiltration.scoped_fs_plus_http"
+        );
+        assert!(
+            both.disclosures[0]
+                .message()
+                .contains("GET query parameters")
+        );
+        assert!(
+            both.disclosures[0]
+                .message()
+                .contains("not exfiltration prevention")
+        );
+
+        let denied_http = BTreeSet::from(["http.fetch".to_owned()]);
+        let denied_ctx = EvalContext {
+            user_denied: &denied_http,
+            ..ctx
+        };
+        let dropped = preflight_with_expr(&doc, &one_scan, &denied_ctx);
+        assert!(dropped.passes());
+        assert!(dropped.disclosures.is_empty());
+        doc.required = CapExpr::AllOf(vec![
+            CapExpr::atom("fs.scoped"),
+            CapExpr::atom("http.fetch"),
+        ]);
+        let refused = preflight_with_expr(&doc, &one_scan, &denied_ctx);
+        assert!(!refused.passes());
+        assert!(refused.disclosures.is_empty());
     }
 
     #[test]
