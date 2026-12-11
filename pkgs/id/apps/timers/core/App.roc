@@ -980,6 +980,23 @@ expect {
     and List.map(m2.scheduled, |s| s.sid) == ["timer-2"]
 }
 
+# Oracle: the overdue-ring contract applies at and after the deadline, even
+# when a pause clock answer beats the old scheduled fire. That stale fire
+# must not ring a second time.
+expect {
+    List.all([60000, 90000], |elapsed|
+        m = run(init(0), ["start tea 1m", "now ${U64.to_str(noon)}", "pause tea", "now ${U64.to_str(noon + elapsed)}"])
+        t = List.first(m.timers) ?? blank_timer
+        stale = update(m, 0, fire("timer-1"))
+        t.state == "done"
+        and m.fired == 1
+        and List.len(m.rings) == 1
+        and m.last_msg == "RING tea 1:00 at 12:01:00"
+        and List.is_empty(m.scheduled)
+        and snapshot(stale) == snapshot(m)
+    )
+}
+
 # Time-dependent commands wait in order; the time applies them all, and a
 # timer already past its end rings when the time arrives.
 expect {
