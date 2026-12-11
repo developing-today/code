@@ -2,6 +2,8 @@ const search = document.querySelector("#search");
 const query = document.querySelector("#query");
 const reader = document.querySelector("#reader");
 const publish = document.querySelector("#publish");
+const grant = document.querySelector("#grant");
+const revoke = document.querySelector("#revoke");
 const status = document.querySelector("#status");
 const results = document.querySelector("#results");
 const list = results.querySelector("ol");
@@ -10,6 +12,8 @@ const opened = document.querySelector("#opened");
 let currentRequest;
 let activeToken;
 let session;
+grant.disabled = true;
+revoke.disabled = true;
 
 async function openSession(account) {
   const result = await post("session", { account });
@@ -19,6 +23,8 @@ async function openSession(account) {
   results.hidden = true;
   clearOpened();
   publish.disabled = account !== "reader-a";
+  grant.disabled = account !== "reader-a";
+  revoke.disabled = account !== "reader-a";
 }
 
 reader.addEventListener("change", async () => {
@@ -30,6 +36,32 @@ reader.addEventListener("change", async () => {
       : "Reader B session active; only granted revisions are searchable.";
   } catch {
     status.textContent = "Could not open the ID session.";
+  }
+});
+
+grant.addEventListener("click", async () => {
+  if (!session || reader.value !== "reader-a") return;
+  status.textContent = "Granting Reader B access to note-a@r2…";
+  try {
+    const result = await post("grant", { session });
+    status.textContent = result.already_active
+      ? "Reader B already has the note-a@r2 grant."
+      : "Granted Reader B access to note-a@r2.";
+  } catch {
+    status.textContent = "Reader A's current ID session could not grant access.";
+  }
+});
+
+revoke.addEventListener("click", async () => {
+  if (!session || reader.value !== "reader-a") return;
+  status.textContent = "Revoking Reader B's note-a@r2 grant…";
+  try {
+    const result = await post("revoke", { session });
+    status.textContent = result.revoked
+      ? "Revoked Reader B's note-a@r2 grant."
+      : "Reader B has no active note-a@r2 grant.";
+  } catch {
+    status.textContent = "Reader A's current ID session could not revoke access.";
   }
 });
 
