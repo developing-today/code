@@ -461,6 +461,11 @@ describe("world page offline read model (#10927)", () => {
       maxObjects: 1,
       maxBytes: 6,
     }]);
+    // Ordinary full-record refreshes must coalesce, not lose the explicit
+    // selection or its save intent while the selected request is in flight.
+    q<HTMLButtonElement>("[data-world-records-refresh]").click();
+    socket.deliver({ type: "records", records: { small: "ok" }, next_after: null });
+    expect(socket.sent("selected_records")).toHaveLength(1);
     socket.deliver({
       type: "selected_records",
       requestId: 1,
@@ -582,6 +587,27 @@ describe("world page offline read model (#10927)", () => {
       expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("could not be verified");
       expect(q<HTMLButtonElement>("[data-world-working-set-plan]").disabled).toBe(false);
     }
+
+    q<HTMLButtonElement>("[data-world-working-set-plan]").click();
+    const pendingId = secondReconnect.sent("selected_records").at(-1)?.requestId;
+    secondReconnect.deliver({ type: "event", event: { sequence: 4, participant_id: 1, kind: { kind: "input", data: [] } } });
+    secondReconnect.deliver({ type: "records", records: { small: "ok" }, next_after: null });
+    expect(secondReconnect.sent("selected_records").at(-1)?.requestId).toBe(pendingId);
+    secondReconnect.deliver({ type: "selected_records", requestId: pendingId, sequence: 3 });
+    const retried = secondReconnect.sent("selected_records").at(-1)!;
+    expect(retried.requestId).not.toBe(pendingId);
+    expect(retried.ids).toEqual(["small", "private", "missing"]);
+    secondReconnect.deliver({
+      type: "selected_records", requestId: retried.requestId, sequence: 4,
+      selection: [
+        { id: "small", status: "granted" },
+        { id: "private", status: "denied" },
+        { id: "missing", status: "missing" },
+      ],
+      records: { small: "ok" },
+    });
+    expect(results.textContent).toContain("small: ready");
+    expect(loadOfflineWorkingSet(localStorage, window.location.host, null)?.savedRecords).toEqual({ small: "ok" });
   });
 
   it("keeps input effects gated through reconnects and allows an explicit joined action", async () => {

@@ -2814,24 +2814,30 @@ mod tests {
 
     #[tokio::test]
     async fn selected_records_bounds_the_whole_serialized_response() {
-        // Oracle: value bytes fitting maxBytes are still refused when the
-        // status/ID/envelope overhead would exceed the shared frame budget;
-        // a later small value can still be granted.
-        struct NearLimit;
-        impl crate::world::WorldProgram for NearLimit {
+        // Oracle: the largest permitted selection, record values and escaped
+        // record keys still fit the whole serialized response cap. Values
+        // retain the world's existing independent 8 KiB per-record limit.
+        fn selected_id(n: usize) -> String {
+            format!("{}{n:06}", "\"".repeat(250))
+        }
+        struct MaximumSelection;
+        impl crate::world::WorldProgram for MaximumSelection {
             fn records(&mut self) -> anyhow::Result<Option<String>> {
-                Ok(Some(
-                    serde_json::json!({
-                        "large": "x".repeat(MAX_RECORDS_PAGE_BYTES - 200), "small": 1
+                let records: crate::world::Records = (0..64)
+                    .map(|n| {
+                        (
+                            selected_id(n),
+                            serde_json::json!("x".repeat(crate::world::MAX_RECORD_VALUE_BYTES - 2)),
+                        )
                     })
-                    .to_string(),
-                ))
+                    .collect();
+                Ok(Some(serde_json::to_string(&records)?))
             }
         }
         let svc = WorldService::new(
             WorldHandle::spawn_with_program(
                 WorldCore::new("lobby", WorldLimits::default()).unwrap(),
-                Box::new(NearLimit),
+                Box::new(MaximumSelection),
             ),
             None,
         );
@@ -2840,8 +2846,7 @@ mod tests {
             .issue("ann".to_owned(), WorldScopes::GUEST)
             .await
             .unwrap();
-        let mut ids = vec!["large".to_owned(), "small".to_owned()];
-        ids.extend((0..62).map(|n| format!("absent-{n}")));
+        let ids: Vec<_> = (0..64).map(selected_id).collect();
         let mut peer = Peer::connect(svc, SessionConfig::default());
         peer.say(serde_json::json!({
             "type": "selected_records", "requestId": 1, "capability": token.expose(),
@@ -2849,9 +2854,15 @@ mod tests {
         }))
         .await;
         let reply = peer.next().await.unwrap();
-        assert_eq!(reply["selection"][0]["status"], "over_budget");
-        assert_eq!(reply["selection"][1]["status"], "granted");
-        assert_eq!(reply["records"], serde_json::json!({"small": 1}));
+        assert_eq!(reply["selection"].as_array().unwrap().len(), 64);
+        assert!(
+            reply["selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["status"] == "granted")
+        );
+        assert_eq!(reply["records"].as_object().unwrap().len(), 64);
         assert!(serde_json::to_vec(&reply).unwrap().len() <= MAX_RECORDS_PAGE_BYTES);
     }
 

@@ -248,6 +248,7 @@ function initWorld(): void {
   let pendingWorkingSetRequest: (OfflineWorkingSetRequest & { requestId: number }) | null = null;
   let pendingWorkingSetPersist = false;
   let nextWorkingSetRequestId = 1;
+  let workingSetRefetch = false;
   // Current-session records have fresh host authorization only after a
   // complete live records response. A cached snapshot is never enough to
   // assert that the grant is still current while disconnected.
@@ -384,11 +385,14 @@ function initWorld(): void {
     status.dataset.state = state;
   };
 
-  const invalidateWorkingSetPlan = (message: string) => {
+  const invalidateWorkingSetPlan = (message: string, cancelSelected = true) => {
     liveRecordsReady = false;
     liveRecordsWorld = null;
-    pendingWorkingSetRequest = null;
-    pendingWorkingSetPersist = false;
+    if (cancelSelected) {
+      pendingWorkingSetRequest = null;
+      pendingWorkingSetPersist = false;
+      workingSetRefetch = false;
+    }
     if (workingSetPlanButton) workingSetPlanButton.disabled = true;
     workingSetResults?.replaceChildren();
     if (workingSetStatus) workingSetStatus.textContent = message;
@@ -775,9 +779,21 @@ function initWorld(): void {
         // A late reply must not consume a newer request (including after a
         // reconnect). The socket handlers also reject obsolete connections.
         if (!request || frame.requestId !== request.requestId) return;
+        if (workingSetRefetch && isSafeNonNegativeInteger(frame.sequence) && frame.sequence < cursor &&
+            socket?.readyState === WebSocket.OPEN && sessionJoined) {
+          // Ordinary records refreshes preserve the user's selected IDs and
+          // save intent. Replace stale evidence with one fresh correlated read.
+          pendingWorkingSetRequest = { ...request, requestId: nextWorkingSetRequestId++ };
+          workingSetRefetch = false;
+          socket.send(JSON.stringify({
+            type: "selected_records", capability: capability.value.trim(), ...pendingWorkingSetRequest,
+          }));
+          return;
+        }
         pendingWorkingSetRequest = null;
         const persist = pendingWorkingSetPersist;
         pendingWorkingSetPersist = false;
+        workingSetRefetch = false;
         try {
           if (!isRecord(frame.records) || new TextEncoder().encode(raw).byteLength > 786432 ||
               (frame.sequence !== undefined && !isSafeNonNegativeInteger(frame.sequence)) ||
@@ -946,6 +962,7 @@ function initWorld(): void {
         if (pendingWorkingSetRequest) {
           pendingWorkingSetRequest = null;
           pendingWorkingSetPersist = false;
+          workingSetRefetch = false;
           workingSetResults?.replaceChildren();
           if (workingSetStatus) workingSetStatus.textContent = "Selected records request failed. No objects are marked ready.";
           if (workingSetPlanButton) workingSetPlanButton.disabled = !liveRecordsReady;
@@ -1011,12 +1028,13 @@ function initWorld(): void {
     // as the result, while the fresh pages are then dropped by the
     // recordsPending guard. Coalesce instead: note that a refetch is
     // due and run it when the in-flight fetch completes.
+    if (pendingWorkingSetRequest) workingSetRefetch = true;
     if (recordsPending) {
-      invalidateWorkingSetPlan("Refreshing authorized records…");
+      invalidateWorkingSetPlan("Refreshing authorized records…", false);
       recordsRefetch = true;
       return;
     }
-    invalidateWorkingSetPlan("Loading authorized records from the joined world…");
+    invalidateWorkingSetPlan("Loading authorized records from the joined world…", false);
     liveRecordsWorld = selectedWorld();
     records = {};
     recordsAfter = null;
