@@ -4,6 +4,8 @@
 import argparse
 import http.client
 import json
+import os
+import socket
 from pathlib import Path
 import subprocess
 import tempfile
@@ -33,13 +35,27 @@ def verify(binary, atlas):
         policy.write_text(json.dumps(reader))
         cmd = [binary, "--port", "0", "--policy", str(policy)]
         cmd += ["--atlas-binary", atlas] if atlas else ["--fixture"]
-        with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as child:
+        runtime = Path(tmp) / "runtime"
+        runtime.mkdir()
+        descendants = []
+        with subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "TMPDIR": str(runtime)},
+        ) as child:
             try:
                 startup = child.stdout.readline()
                 if not startup:
                     raise RuntimeError("app exited before providing its URL")
                 print(startup.strip(), flush=True)
                 port = int(startup.split("127.0.0.1:")[1].split("/")[0])
+                child_list = Path(f"/proc/{child.pid}/task/{child.pid}/children")
+                if atlas and child_list.is_file():
+                    descendants = child_list.read_text().split()
+                    assert len(descendants) == 1, (
+                        "expected exactly the isolated Atlas child"
+                    )
                 status, page = post(port, "search", {"query": "orchard"})
                 assert (
                     status == 200 and page["response"]["status"]["kind"] == "ready"
@@ -81,6 +97,18 @@ def verify(binary, atlas):
                 )
             finally:
                 child.terminate()
+                child.wait(timeout=12)
+        for pid in descendants:
+            assert not Path(f"/proc/{pid}").exists(), "orphaned Atlas service"
+        assert not any(runtime.iterdir()), (
+            "temporary corpus or service config survived shutdown"
+        )
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", port))
+        print(
+            "PASS clean shutdown: listener released, temporary corpus removed, no surviving Atlas child"
+        )
 
 
 if __name__ == "__main__":
