@@ -9,20 +9,21 @@
 
 ## 1. Entry Accounting Table (8 Entries)
 
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0479` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Pre-join world facts (`clients`) is already marked `status = "open-issue"` without an `issue` number; backfill TOML. |
-| `IDEA-0524` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Platform declaration artefact is already marked `status = "open-issue"` without an `issue` number; backfill TOML. |
-| `IDEA-0525` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Three-way pre-flight checker (declared vs scanned vs offered) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
-| `IDEA-0526` | 2 | **Clustered -> Packet P1-A** | Declared optional specializations in the embed/integrate composition algebra with graceful degradation when absent. |
-| `IDEA-0527` | 2 | **Deduped -> open `#21541`** | Kitty + companion-process template declaration (`#13623`) is covered by `#21541` (Kitty fast-path extensions + `id-companion/1` protocol). |
-| `IDEA-0528` | 3 | **Clustered -> Packet P1-B** | ECS workload performance classes in platform declarations (iteration/query cost shape + scanned component-access sets). |
-| `IDEA-0529` | 2 | **Clustered -> Packet P1-C** | Platform conformance kit fixture corpus (`partially-landed` in `id-caps/src/conformance_kit.rs`) with self-certification result publication. |
-| `IDEA-0652` | 3 | **Clustered -> Packet P1-D** | Specialization parity-drift detector across sequential `PlatformDeclaration` epochs (`partially-landed` in `id-caps`). |
+| Entry ID    | Tier | Disposition                                           | Target Packet / Existing Issue / Reason                                                                                                      |
+| ----------- | ---- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IDEA-0479` | 2    | **Flagged: `status=open-issue` (backfill TOML link)** | Pre-join world facts (`clients`) is already marked `status = "open-issue"` without an `issue` number; backfill TOML.                         |
+| `IDEA-0524` | 1    | **Flagged: `status=open-issue` (backfill TOML link)** | Platform declaration artefact is already marked `status = "open-issue"` without an `issue` number; backfill TOML.                            |
+| `IDEA-0525` | 1    | **Flagged: `status=open-issue` (backfill TOML link)** | Three-way pre-flight checker (declared vs scanned vs offered) is marked `status = "open-issue"` without an `issue` number; backfill TOML.    |
+| `IDEA-0526` | 2    | **Clustered -> Packet P1-A**                          | Declared optional specializations in the embed/integrate composition algebra with graceful degradation when absent.                          |
+| `IDEA-0527` | 2    | **Deduped -> open `#21541`**                          | Kitty + companion-process template declaration (`#13623`) is covered by `#21541` (Kitty fast-path extensions + `id-companion/1` protocol).   |
+| `IDEA-0528` | 3    | **Clustered -> Packet P1-B**                          | ECS workload performance classes in platform declarations (iteration/query cost shape + scanned component-access sets).                      |
+| `IDEA-0529` | 2    | **Clustered -> Packet P1-C**                          | Platform conformance kit fixture corpus (`partially-landed` in `id-caps/src/conformance_kit.rs`) with self-certification result publication. |
+| `IDEA-0652` | 3    | **Clustered -> Packet P1-D**                          | Specialization parity-drift detector across sequential `PlatformDeclaration` epochs (`partially-landed` in `id-caps`).                       |
 
 ## 2. Issue-Ready Packets
 
 ### Packet P1-A: Declared optional specializations in the composition algebra
+
 - **Proposed title**: `feat(id-caps): add platform operand and optional specialization degradation to embed/integrate composition algebra`
 - **Covers**: `IDEA-0526`
 - **Problem statement**: Apps integrating optional platform accelerators, canvases, or stills pipelines lack a formal composition-algebra operand to degrade cleanly to un-specialized paths without forking per platform.
@@ -31,6 +32,7 @@
   1. Extend `composition_purity.rs` with a platform operand for optional specializations and verify deterministic degradation when a platform omits the component.
 
 ### Packet P1-B: ECS workload performance classes in platform declarations
+
 - **Proposed title**: `feat(id-caps,id-worlds): declare ECS workload performance classes in PlatformDeclaration and scan component-access sets`
 - **Covers**: `IDEA-0528`
 - **Problem statement**: Pre-flight currently cannot distinguish "an ECS swarm/game app runs" from "runs at frame rate" because platform declarations omit entity-component iteration and query cost shapes.
@@ -39,6 +41,7 @@
   1. Add ECS workload performance-class fields to platform declarations and wire scanned component-access sets into pre-flight diagnostics.
 
 ### Packet P1-C: Platform conformance kit fixture corpus and self-certification publication
+
 - **Proposed title**: `feat(id-caps): complete platform conformance kit fixture corpus and self-certification report format`
 - **Covers**: `IDEA-0529`
 - **Problem statement**: `id-caps/src/conformance_kit.rs` is partially landed, but third-party platforms and fantasy consoles still need the full `(app declaration + scan, platform declaration)` corpus and published self-certification report alongside declarations.
@@ -47,6 +50,7 @@
   1. Expand `platform_conformance_kit.rs` to cover all exact pre-flight outcomes (including named missing capabilities) and define the signed self-certification result artifact.
 
 ### Packet P1-D: Specialization parity-drift detector across shell and platform upgrades
+
 - **Proposed title**: `feat(id-caps): detect SpecializationManifest parity drift across sequential PlatformDeclaration epochs`
 - **Covers**: `IDEA-0652`
 - **Problem statement**: When a shell or platform upgrades across `PlatformDeclaration` epochs, worlds with pinned specializations lack automated parity-drift warnings when required capabilities disappear or divergence severity changes.

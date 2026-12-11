@@ -5,7 +5,7 @@ use std::io::{Error, ErrorKind};
 use std::time::Duration;
 
 use fleet_queue::bind_guard::{
-    delay_for_attempt, is_retryable_bind, retry_with_budget, BASE_DELAY, BUDGET, CAP_DELAY,
+    BASE_DELAY, BUDGET, CAP_DELAY, delay_for_attempt, is_retryable_bind, retry_with_budget,
 };
 
 #[test]
@@ -21,7 +21,9 @@ fn bind_guard_constants_and_backoff_cap() {
 #[test]
 fn retryable_bind_classifies_addr_in_use_vs_permission_denied() {
     assert!(is_retryable_bind(&Error::from(ErrorKind::AddrInUse)));
-    assert!(!is_retryable_bind(&Error::from(ErrorKind::PermissionDenied)));
+    assert!(!is_retryable_bind(&Error::from(
+        ErrorKind::PermissionDenied
+    )));
 }
 
 #[test]

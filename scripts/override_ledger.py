@@ -216,7 +216,9 @@ def apply_with_home_manager(
         load_ledger(ledger_dir)
     executable = shutil.which("home-manager")
     if executable is None:
-        raise LedgerError("home-manager is not available on PATH; no override was applied")
+        raise LedgerError(
+            "home-manager is not available on PATH; no override was applied"
+        )
     written = append_record(ledger_dir, record)
     try:
         result = subprocess.run([executable, *switch_args], check=False)
@@ -242,15 +244,21 @@ def main(argv: list[str] | None = None) -> int:
             parse_argv = raw_argv[:separator]
             switch_args = raw_argv[separator + 1 :]
             if not switch_args or switch_args[0] != "switch":
-                parser.error("apply requires a Home Manager 'switch' command after '--'")
+                parser.error(
+                    "apply requires a Home Manager 'switch' command after '--'"
+                )
 
     p_record = sub.add_parser("record", help="validate + append one record")
     p_record.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
     p_record.add_argument("--record", required=True, help="JSON file, or - for stdin")
 
-    p_apply = sub.add_parser("apply", help="record an override, then run Home Manager switch")
+    p_apply = sub.add_parser(
+        "apply", help="record an override, then run Home Manager switch"
+    )
     p_apply.add_argument("--ledger-dir", type=pathlib.Path, default=DEFAULT_LEDGER_DIR)
-    p_apply.add_argument("--record", required=True, help="JSON record file to validate and append")
+    p_apply.add_argument(
+        "--record", required=True, help="JSON record file to validate and append"
+    )
 
     p_validate = sub.add_parser("validate", help="load the ledger fail-closed")
     p_validate.add_argument(

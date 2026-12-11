@@ -132,8 +132,7 @@ class TestMalformedCounts(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="row-count-diff-") as tmp:
             result = self.run_gate(
                 tmp,
-                "table\tcount\tdisposition\tallowed_delta\tnote\n"
-                "t1\t5\tload\t0\t\n",
+                "table\tcount\tdisposition\tallowed_delta\tnote\nt1\t5\tload\t0\t\n",
                 "table\tlive_count\nt1\t5\n",
             )
             self.assert_input_error(result)

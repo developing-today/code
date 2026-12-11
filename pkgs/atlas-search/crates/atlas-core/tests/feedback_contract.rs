@@ -1,8 +1,8 @@
 //! Contract tests for `atlas_core::feedback`.
 
 use atlas_core::feedback::{
-    normalise_requester_kind, FeedbackInput, Vote, FEEDBACK_SCHEMA, LEGACY_REQUESTER_KIND,
-    MAX_COMMENT_BYTES, REQUESTER_KINDS,
+    FEEDBACK_SCHEMA, FeedbackInput, LEGACY_REQUESTER_KIND, MAX_COMMENT_BYTES, REQUESTER_KINDS,
+    Vote, normalise_requester_kind,
 };
 
 #[test]

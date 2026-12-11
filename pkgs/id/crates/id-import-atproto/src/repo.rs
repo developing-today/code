@@ -131,7 +131,10 @@ pub fn ingest_car(
 ) -> Result<VerifiedRepo> {
     let car = CarArchive::read(car_bytes)?;
 
-    // 1. Every block hashes to the CID it is filed under.
+    // 1. Every block hashes to the CID it is filed under. Repository
+    // blocks are dag-cbor by definition: `Cid::for_bytes` computes the
+    // dag-cbor CID, and codec-aware equality means a raw blob CID can
+    // never match a block here even when the digest coincides.
     for (cid, block) in &car.blocks {
         if Cid::for_bytes(block) != *cid {
             return Err(Error::Car(format!(

@@ -72,7 +72,14 @@ func TestAutostartConfigsDoNotCompeteForConfiguredPort(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer reserved.Close()
+			reservedClosed := false
+			defer func() {
+				if !reservedClosed {
+					if err := reserved.Close(); err != nil {
+						t.Errorf("close reserved listener: %v", err)
+					}
+				}
+			}()
 			port := reserved.Addr().(*net.TCPAddr).Port
 			a := newEnv(t, oneServer)
 			b := newEnv(t, strings.ReplaceAll(oneServer, "demo", "other"))
@@ -112,7 +119,10 @@ func TestAutostartConfigsDoNotCompeteForConfiguredPort(t *testing.T) {
 			if shared {
 				// The first daemon owns the managed fixed port. Only its
 				// sibling's inherited file setting should become ephemeral.
-				_ = reserved.Close()
+				if err := reserved.Close(); err != nil {
+					t.Fatalf("close reserved listener before managed daemon starts: %v", err)
+				}
+				reservedClosed = true
 				a.setenv(fmt.Sprintf("MCPX_DAEMON_PORT=%d", port))
 			}
 			check(a, "demo", "other")
@@ -180,7 +190,11 @@ func TestAutostartExplicitPortCollisionIsStrict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close daemon health response body: %v", err)
+		}
+	}()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("first daemon no longer healthy: %s", resp.Status)
 	}
