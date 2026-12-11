@@ -160,14 +160,51 @@ class CloudflareLagTests(unittest.TestCase):
 
 
 class CloudflareLiveSnapshotTests(unittest.TestCase):
-    """The scheduled census observes each in-service Worker's live /version."""
+    """The scheduled census reads live Cloudflare deployment metadata."""
 
-    def test_snapshot_uses_live_revision_and_keeps_unreadable_workers_visible(self):
-        def open_version(request, timeout):
+    def test_snapshot_uses_active_revision_and_keeps_unreadable_workers_visible(self):
+        version_id = "12345678-1234-1234-1234-123456789abc"
+        requests = []
+
+        def open_api(request, timeout):
             self.assertEqual(timeout, 10)
-            if request.full_url == "https://one.example/version":
-                return io.BytesIO(json.dumps({"version": "a" * 40}).encode())
-            raise TimeoutError("offline")
+            self.assertEqual(
+                request.get_header("Authorization"), "Bearer test-token"
+            )
+            requests.append(request.full_url)
+            if "/workers/scripts/one/deployments?" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "deployments": [
+                                    {
+                                        "versions": [
+                                            {"version_id": version_id, "percentage": 100}
+                                        ]
+                                    }
+                                ]
+                            },
+                        }
+                    ).encode()
+                )
+            if "/workers/workers/one/versions/" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "annotations": {
+                                    "workers/message": f"GHA deploy {'a' * 40}"
+                                }
+                            },
+                        }
+                    ).encode()
+                )
+            if "/workers/scripts/two/deployments?" in request.full_url:
+                raise TimeoutError("offline")
+            raise AssertionError(f"unexpected Cloudflare API request: {request.full_url}")
 
         workers = [
             {
@@ -188,22 +225,44 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                 "address": None,
             },
         ]
-        with patch.object(snapshot, "urlopen", side_effect=open_version):
-            observed = snapshot.observe_workers(workers)
+        with patch.object(snapshot, "urlopen", side_effect=open_api):
+            observed = snapshot.observe_workers(workers, "0" * 32, "test-token")
         self.assertEqual(observed, {"one": "a" * 40, "two": "unreadable"})
+        self.assertEqual(len(requests), 3)
 
-    def test_snapshot_rejects_non_https_addresses_before_request(self):
+    def test_snapshot_does_not_guess_from_split_deployment(self):
         workers = [
             {
-                "name": "unsafe",
+                "name": "split",
                 "state": "in service",
-                "address": "http://example.test",
+                "address": "https://split.example",
             }
         ]
-        with patch.object(snapshot, "urlopen") as request:
-            observed = snapshot.observe_workers(workers)
-        request.assert_not_called()
-        self.assertEqual(observed, {"unsafe": "unreadable"})
+
+        def open_api(request, timeout):
+            self.assertIn("/workers/scripts/split/deployments?", request.full_url)
+            return io.BytesIO(
+                json.dumps(
+                    {
+                        "success": True,
+                        "result": {
+                            "deployments": [
+                                {
+                                    "versions": [
+                                        {"version_id": "v1", "percentage": 50},
+                                        {"version_id": "v2", "percentage": 50},
+                                    ]
+                                }
+                            ]
+                        },
+                    }
+                ).encode()
+            )
+
+        with patch.object(snapshot, "urlopen", side_effect=open_api) as request:
+            observed = snapshot.observe_workers(workers, "0" * 32, "test-token")
+        request.assert_called_once()
+        self.assertEqual(observed, {"split": "unreadable"})
 
 
 class BuildTests(unittest.TestCase):

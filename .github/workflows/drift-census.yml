@@ -8,15 +8,15 @@ name: drift census
 # silent (no comment). The census never fixes: no restarts, swaps,
 # deploys, or writes to a running system.
 #
-# Venue scoping: the GitHub-hosted runner observes Cloudflare Workers through
-# their read-only `/version` endpoints when those endpoints are reachable. The laptop
+# Venue scoping: the GitHub-hosted runner reads the active Cloudflare
+# deployment and version metadata with the read-only API token. The laptop
 # plane needs `nixos-version` on the laptop and the
 # sandbox plane needs the seat binaries; from this venue both would read
 # "unreadable" and report venue noise as drift. So this schedule censuses
 # the cloudflare plane, using the registry only to discover in-service
-# Workers and their addresses. Each running revision comes from the live
-# `/version` response; an unavailable or malformed response is reported as
-# unreadable rather than replaced with `lastDeployedCommit`. The census
+# Workers. Each running revision comes from the active deployment's release
+# metadata; an unavailable or malformed response is reported as unreadable
+# rather than replaced with `lastDeployedCommit`. The census
 # `--plane` flag exists for exactly this scoping; on-host schedules may add
 # their planes later.
 #
@@ -50,6 +50,8 @@ jobs:
       - name: Build the cloudflare snapshot from live Worker versions
         env:
           MAIN_REV: ${{ github.sha }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -eu
           python3 -I scripts/fleet/drift-census-snapshot.py \
