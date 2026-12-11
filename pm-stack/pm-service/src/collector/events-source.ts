@@ -127,6 +127,7 @@ export interface CaptureConfiguredAuthoritativeEventsInput extends Omit<CaptureA
 export async function captureConfiguredAuthoritativeEventsPage(
   input: CaptureConfiguredAuthoritativeEventsInput,
 ): Promise<CapturedEventsSnapshot | undefined> {
-  void input;
-  return undefined;
+  const source = authoritativeEventsSourceFromEnvironment(input.env);
+  if (!source) return undefined;
+  return captureAuthoritativeEventsPage({ ...input, source });
 }
