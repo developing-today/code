@@ -1408,6 +1408,7 @@
       "id": "desktop-commander.worker",
       "paths": [
         "pkgs/desktop-commander/worker/test/oauth.test.ts",
+        "pkgs/desktop-commander/worker/test/origin.test.ts",
         "pkgs/desktop-commander/worker/test/promote.test.ts",
         "pkgs/desktop-commander/worker/test/proxy.test.ts",
         "pkgs/desktop-commander/worker/test/version.test.ts"
