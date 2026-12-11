@@ -9,6 +9,13 @@ import {
   worldSnapshotStoreKey,
   type StoredWorldSnapshot,
 } from "./world-snapshot-store";
+import {
+  loadOfflineWorkingSet,
+  offlineWorkingSetStoreKey,
+  parseStoredOfflineWorkingSet,
+  planOfflineWorkingSet,
+  saveOfflineWorkingSet,
+} from "./offline-working-set";
 import { clickWorldJoin } from "./world-test-connect";
 
 /**
@@ -102,6 +109,53 @@ class MemoryStorage {
     this.map.delete(key);
   }
 }
+
+describe("offline working-set storage (#21852)", () => {
+  it("stores only authorized, fitting local values under the requested caps", () => {
+    // Oracle: persisted keys are a subset of planner-ready selections and
+    // stored value count and UTF-8 JSON bytes never exceed request limits.
+    const storage = new MemoryStorage() as unknown as Storage;
+    const request = { ids: ["small", "private"], maxObjects: 1, maxBytes: 6 };
+    const plan = planOfflineWorkingSet(request, [
+      { id: "small", authorization: "granted", locallyAvailable: true, bytes: 4 },
+      { id: "private", authorization: "denied", locallyAvailable: true, bytes: 20 },
+    ]);
+    expect(saveOfflineWorkingSet(storage, "example.test", "lobby", request, plan, {
+      small: "ok",
+      private: "secret",
+    })).toBe(true);
+    expect(offlineWorkingSetStoreKey("example.test", "lobby")).toBe("id-world-working-set:example.test:lobby");
+    expect(loadOfflineWorkingSet(storage, "example.test", "lobby")).toEqual({
+      version: 1,
+      ids: ["small", "private"],
+      maxObjects: 1,
+      maxBytes: 6,
+      savedRecords: { small: "ok" },
+    });
+    expect(loadOfflineWorkingSet(storage, "other.test", "lobby")).toBeNull();
+    expect(parseStoredOfflineWorkingSet(JSON.stringify({
+      version: 1,
+      ids: ["small"],
+      maxObjects: 0,
+      maxBytes: 2,
+      savedRecords: { small: "too large" },
+    }))).toBeNull();
+  });
+
+  it("does not report a successful save when storage writes fail", () => {
+    // Oracle: a failed localStorage write cannot produce a saved-readiness claim.
+    const storage = {
+      getItem: () => null,
+      setItem: () => { throw new Error("quota"); },
+      removeItem: () => {},
+    } as unknown as Storage;
+    const request = { ids: ["small"], maxObjects: 1, maxBytes: 8 };
+    const plan = planOfflineWorkingSet(request, [
+      { id: "small", authorization: "granted", locallyAvailable: true, bytes: 4 },
+    ]);
+    expect(saveOfflineWorkingSet(storage, "example.test", null, request, plan, { small: "ok" })).toBe(false);
+  });
+});
 
 const sampleSnapshot: StoredWorldSnapshot = {
   world_id: "lobby",
@@ -357,12 +411,46 @@ describe("world page offline read model (#10927)", () => {
     expect(results.textContent).toContain("missing: missing");
     expect(results.textContent).not.toContain("private-payload");
     expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("1 ready");
+    expect(loadOfflineWorkingSet(localStorage, window.location.host, "lobby")?.savedRecords).toEqual({ small: "ok" });
 
     q<HTMLInputElement>("[data-world-capability]").value = "";
     socket.close();
     await vi.waitFor(() => {
-      expect(results.textContent).toBe("");
-      expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("Join");
+      expect(results.textContent).toContain("small: saved, authorization unverified");
+      expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("Saved but unverified");
     });
+
+    // A complete response on reconnect is the only transition from
+    // unverified to ready. The live inventory is reduced to model a grant change.
+    q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
+    await clickWorldJoin(root);
+    const reconnected = FakeSocket.all.at(-1) as FakeSocket;
+    reconnected.open();
+    reconnected.deliver({
+      type: "snapshot",
+      snapshot: { world_id: "lobby", current_sequence: 2, participants: [{ id: 1, display_name: "ada" }] },
+    });
+    reconnected.deliver({ type: "records", records: { small: "ok" }, next_after: null });
+    expect(results.textContent).toContain("small: ready");
+    expect(results.textContent).toContain("private: missing");
+    expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("1 ready");
+
+    // A later local eviction is detected by working-set readback even when
+    // the host still returns the object; it cannot regain ready status.
+    reconnected.close();
+    await vi.waitFor(() => expect(results.textContent).toContain("small: saved, authorization unverified"));
+    const key = offlineWorkingSetStoreKey(window.location.host, "lobby");
+    const stored = JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, unknown>;
+    localStorage.setItem(key, JSON.stringify({ ...stored, savedRecords: {} }));
+    await clickWorldJoin(root);
+    const secondReconnect = FakeSocket.all.at(-1) as FakeSocket;
+    secondReconnect.open();
+    secondReconnect.deliver({
+      type: "snapshot",
+      snapshot: { world_id: "lobby", current_sequence: 3, participants: [{ id: 1, display_name: "ada" }] },
+    });
+    secondReconnect.deliver({ type: "records", records: { small: "ok" }, next_after: null });
+    expect(results.textContent).toContain("small: missing");
+    expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("0 ready");
   });
 });
