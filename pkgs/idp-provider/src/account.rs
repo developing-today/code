@@ -195,17 +195,19 @@ pub async fn links_list(State(st): State<crate::AppState>, headers: HeaderMap) -
             "audit write failed",
         );
     }
-    no_store(Json(serde_json::json!({
-        "account_id": session.account_id,
-        "links": links.iter().map(|r| serde_json::json!({
-            "provider": r.provider,
-            "subject": r.subject,
-            "status": r.status,
-            "linked_at": r.linked_at,
-            "unlinked_at": r.unlinked_at,
-        })).collect::<Vec<_>>(),
-    }))
-    .into_response())
+    no_store(
+        Json(serde_json::json!({
+            "account_id": session.account_id,
+            "links": links.iter().map(|r| serde_json::json!({
+                "provider": r.provider,
+                "subject": r.subject,
+                "status": r.status,
+                "linked_at": r.linked_at,
+                "unlinked_at": r.unlinked_at,
+            })).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+    )
 }
 
 fn no_store(mut response: Response) -> Response {
