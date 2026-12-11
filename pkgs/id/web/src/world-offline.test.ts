@@ -415,7 +415,7 @@ describe("world page offline read model (#10927)", () => {
     expect(results.textContent).toContain("missing: missing");
     expect(results.textContent).not.toContain("private-payload");
     expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("1 ready");
-    expect(loadOfflineWorkingSet(localStorage, window.location.host, "lobby")?.savedRecords).toEqual({ small: "ok" });
+    expect(loadOfflineWorkingSet(localStorage, window.location.host, null)?.savedRecords).toEqual({ small: "ok" });
 
     q<HTMLInputElement>("[data-world-capability]").value = "";
     socket.close();
@@ -444,7 +444,7 @@ describe("world page offline read model (#10927)", () => {
     q<HTMLInputElement>("[data-world-capability]").value = "";
     reconnected.close();
     await vi.waitFor(() => expect(results.textContent).toContain("small: saved, authorization unverified"));
-    const key = offlineWorkingSetStoreKey(window.location.host, "lobby");
+    const key = offlineWorkingSetStoreKey(window.location.host, null);
     const stored = JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, unknown>;
     localStorage.setItem(key, JSON.stringify({ ...stored, savedRecords: {} }));
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
