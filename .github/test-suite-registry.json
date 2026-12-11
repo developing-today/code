@@ -1630,6 +1630,7 @@
         "pm-stack/pm-service/test/read-api-program.test.ts",
         "pm-stack/pm-service/test/read-api-search.test.ts",
         "pm-stack/pm-service/test/read-api-waves.test.ts",
+        "pm-stack/pm-service/test/read-api-quota-projection.test.ts",
         "pm-stack/pm-service/test/session.test.ts",
         "pm-stack/pm-service/test/worker-surface-c.test.ts"
       ],
