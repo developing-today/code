@@ -172,6 +172,7 @@ if (!url || !capability || !world) throw new Error("host URL, world, or capabili
 const ws = new WebSocket(url);
 const report = { ws_url: url, snapshot: null, view_data: null };
 let finished = false;
+let resizeSent = false;
 const fail = (message) => {
   if (finished) return;
   finished = true;
@@ -192,7 +193,6 @@ ws.addEventListener("open", () => {
     screen_msgpack: false,
     screen_compress: false,
   }));
-  ws.send(JSON.stringify({ type: "resize", width: 80, height: 25 }));
 });
 
 ws.addEventListener("message", async (event) => {
@@ -208,6 +208,8 @@ ws.addEventListener("message", async (event) => {
     const detail = String(frame.code ?? frame.message ?? frame.error ?? "").toLowerCase();
     const reason = detail.includes("capability") ? "capability" :
       detail.includes("world") ? "world-routing" :
+      detail.includes("first frame must be a valid join") ? "invalid-first-frame" :
+      detail.includes("timed out waiting for join") ? "join-timeout" :
       detail.includes("join") ? "join-frame" :
       detail.includes("admin") ? "admin" : "unspecified";
     return fail(`host refused the shell session (${reason})`);
@@ -217,6 +219,10 @@ ws.addEventListener("message", async (event) => {
       world_id: frame.snapshot.world_id ?? null,
       current_sequence: frame.snapshot.current_sequence ?? null,
     };
+    if (!resizeSent) {
+      resizeSent = true;
+      ws.send(JSON.stringify({ type: "resize", width: 80, height: 25 }));
+    }
   }
   if (frame.type === "view" && typeof frame.data === "string") report.view_data = frame.data;
   if (!report.snapshot || report.view_data === null) return;
