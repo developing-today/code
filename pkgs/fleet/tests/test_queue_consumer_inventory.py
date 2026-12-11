@@ -20,11 +20,12 @@ class QueueConsumerInventoryTest(unittest.TestCase):
         self.assertIn(route, REPORT)
         self.assertIn("QUEUE_BROKER_TURSO_URL", REPORT)
 
-    def test_hosted_queue_binding_matches_the_live_d1_database(self):
+    def test_hosted_queue_binding_matches_the_configured_d1_database(self):
         config = (ROOT / "pkgs/fleet/hosted-worker/wrangler.toml").read_text()
         self.assertIn('binding = "QUEUE_D1"', config)
         self.assertIn('database_id = "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb"', config)
         self.assertIn("backend=d1", REPORT)
+        self.assertIn("issuecomment-7634905352", REPORT)
 
     def test_claimant_direct_turso_read_remains_a_named_cutover_gap(self):
         caller = (ROOT / "pm-stack/opencode-claimant/poll.py").read_text()
