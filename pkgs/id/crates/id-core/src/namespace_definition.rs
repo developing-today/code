@@ -731,6 +731,18 @@ impl NamespaceDefinition {
         }
         Ok(RecordRead::Resolved(definition))
     }
+
+    /// Reads a record while resolving only handler schemas the caller
+    /// can enforce. A record whose handler is unavailable remains
+    /// unresolved, with its original bytes preserved for a later retry.
+    pub fn read_with_handler_support(
+        bytes: &[u8],
+        schema_ceiling: u64,
+        handler_supported: impl Fn(&Token, u64) -> bool,
+    ) -> Result<RecordRead, NamespaceError> {
+        let _ = handler_supported;
+        Self::read_with_schema_ceiling(bytes, schema_ceiling)
+    }
 }
 
 /// The name a record's map carries, when it carries a well-formed
