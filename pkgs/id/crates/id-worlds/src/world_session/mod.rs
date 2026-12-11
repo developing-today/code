@@ -94,6 +94,8 @@ mod read_only;
 mod session_sends;
 use session_sends::*;
 mod signing;
+/// Transient sensor input contracts shared by browser and native adapters.
+mod tilt;
 /// View state and view sending (split from this module, #8594).
 mod view;
 pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
@@ -103,6 +105,7 @@ pub(crate) use install::{
     install_module_session_joined,
 };
 pub(crate) use read_only::ReadOnlyIo;
+pub use tilt::{AngularRateSample, AngularRateSampleError};
 
 use audit::{admin_frame_name, audit_admin_frame};
 pub(crate) use session_core::run_world_session;

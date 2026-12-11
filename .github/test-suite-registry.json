@@ -164,6 +164,7 @@
         "pkgs/id/crates/id-worlds/src/world_session/graph_zoom.rs",
         "pkgs/id/crates/id-worlds/src/world/http_request.rs",
         "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs",
+        "pkgs/id/crates/id-worlds/src/world_session/tilt.rs",
         "pkgs/id/crates/id-caps/src/preflight.rs",
         "pkgs/id/crates/id-caps/src/platform_performance.rs"
       ],
