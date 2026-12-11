@@ -585,7 +585,7 @@ fn live_sub_cohort_fanout_profile() {
                         *expected, digest,
                         "one cohort must share one batch per commit"
                     ),
-                    None => *cohort_digest = Some(digest),
+                    None => *digest_slot = Some(digest),
                 }
                 delivered += 1;
             }
