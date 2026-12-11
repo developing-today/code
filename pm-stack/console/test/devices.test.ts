@@ -509,6 +509,51 @@ describe("over HTTP, without the sign-in", () => {
     }
   });
 
+  test("device link streams at most 1024 UTF-8 bytes and keeps its boundary behavior", async () => {
+    const w = setup();
+    try {
+      await perform(w.deps.actions as NonNullable<Deps["actions"]>, w.docs, "device.approve", {
+        challenge: hashOf(VERIFIER),
+      });
+      const prefix = `{"verifier":"${VERIFIER}","padding":"`;
+      const suffix = `"}`;
+      const exact = `${prefix}${"x".repeat(1024 - new TextEncoder().encode(prefix + suffix).byteLength)}${suffix}`;
+      expect(new TextEncoder().encode(exact).byteLength).toBe(1024);
+      const req = (body: ReadableStream<Uint8Array>, headers?: HeadersInit) =>
+        new Request("https://pm.security.cab/console/device/link", {
+          method: "POST",
+          body,
+          headers: { host: "pm.security.cab", ...Object.fromEntries(new Headers(headers)) },
+          duplex: "half",
+        } as RequestInit);
+      const stream = (text: string) =>
+        new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode(text)); c.close(); } });
+
+      // Exactly at the cap remains a valid link request.
+      expect((await handle(req(stream(exact), { "content-length": "1024" }), w.deps)).status).toBe(200);
+
+      let pulls = 0;
+      const announced = new ReadableStream<Uint8Array>({
+        pull(c) {
+          pulls++;
+          c.enqueue(new Uint8Array(1025));
+          c.close();
+        },
+      });
+      expect((await handle(req(announced, { "content-length": "1025" }), w.deps)).status).toBe(413);
+      expect(pulls).toBe(0);
+
+      // No content-length: multibyte text crosses the byte cap while
+      // remaining below it in UTF-16 code units.
+      const multibyte = `{"verifier":"${OTHER}","padding":"${"é".repeat(490)}"}`;
+      expect(multibyte.length).toBeLessThan(1024);
+      expect(new TextEncoder().encode(multibyte).byteLength).toBeGreaterThan(1024);
+      expect((await handle(req(stream(multibyte)), w.deps)).status).toBe(413);
+    } finally {
+      w.done();
+    }
+  });
+
   test("before the queue has been read there is nothing to show; a missing side list does not stop the rest", async () => {
     const down = setup(["board"]);
     try {

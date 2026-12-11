@@ -3,6 +3,7 @@
 import type { Config } from "./config.ts";
 import { type Devices, type Limiter, summary } from "./devices.ts";
 import type { Docs } from "./docs.ts";
+import { readBodyBytes } from "./request-body.ts";
 
 export const BASE = "/console";
 
@@ -113,12 +114,11 @@ export async function deviceLink(
   audit: (entry: Record<string, unknown>) => Promise<void>,
 ): Promise<Response> {
   if (!phones.link.allow()) return json({ error: "too many tries: wait a minute" }, 429);
-  if (Number(req.headers.get("content-length") ?? "0") > DEVICE_BODY_LIMIT) return json({ error: "too large" }, 413);
   let verifier: unknown;
+  const read = await readBodyBytes(req, DEVICE_BODY_LIMIT);
+  if (!read.ok) return json({ error: "too large" }, 413);
   try {
-    const text = await req.text();
-    if (text.length > DEVICE_BODY_LIMIT) return json({ error: "too large" }, 413);
-    verifier = (JSON.parse(text) as { verifier?: unknown } | null)?.verifier;
+    verifier = (JSON.parse(new TextDecoder().decode(read.bytes)) as { verifier?: unknown } | null)?.verifier;
   } catch {
     return json({ error: "body: expected a JSON object" }, 400);
   }

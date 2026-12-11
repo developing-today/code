@@ -967,6 +967,57 @@ describe("over HTTP", () => {
       },
     });
 
+  test("act streams at most 100 KB and preserves valid, malformed, and over-cap behavior", async () => {
+    const { d, w, audited } = served((c) =>
+      c.path.includes("/issues?labels=")
+        ? []
+        : c.method === "POST" && c.path === `repos/${REPO}/issues`
+          ? { number: 13021, html_url: "https://github.com/x/y/issues/13021", title: "t" }
+          : {},
+    );
+    const headers = {
+      host: "pm.security.cab",
+      "content-type": "application/json",
+      "x-pm-console": "1",
+      origin: "https://pm.security.cab",
+    };
+    const request = (body: ReadableStream<Uint8Array>, more: Record<string, string> = {}) =>
+      new Request("https://pm.security.cab/console/api/act", {
+        method: "POST",
+        body,
+        headers: { ...headers, ...more },
+        duplex: "half",
+      } as RequestInit);
+    const textStream = (text: string) =>
+      new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode(text)); c.close(); } });
+    const prefix = '{"kind":"intake.send","args":{"kind":"bug","area":"pm-stack","text":"bounded"},"padding":"';
+    const suffix = '"}';
+    const exactBody = prefix + "x".repeat(100_000 - new TextEncoder().encode(prefix + suffix).byteLength) + suffix;
+    expect(new TextEncoder().encode(exactBody).byteLength).toBe(100_000);
+    expect((await handle(request(textStream(exactBody), { "content-length": "100000" }), d)).status).toBe(200);
+    expect(w.packets).toHaveLength(1);
+
+    let pulls = 0;
+    const tooLarge = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulls++;
+        c.enqueue(new Uint8Array(100_001));
+        c.close();
+      },
+    });
+    expect((await handle(request(tooLarge, { "content-length": "100001" }), d)).status).toBe(413);
+    expect(pulls).toBe(0);
+
+    const chunked = JSON.stringify({ kind: "intake.send", args: { kind: "bug", text: "x" }, padding: "é".repeat(50_001) });
+    expect(chunked.length).toBeLessThan(100_001);
+    expect(new TextEncoder().encode(chunked).byteLength).toBeGreaterThan(100_000);
+    expect((await handle(request(textStream(chunked)), d)).status).toBe(413);
+    expect(w.packets).toHaveLength(1);
+    expect(audited.filter((entry) => entry.action === "intake.send")).toHaveLength(2);
+
+    expect((await handle(request(textStream("not json")), d)).status).toBe(400);
+  });
+
   test("the screens' reads answer as the plan does, behind sign-in, and refresh asks again", async () => {
     const { d, w } = served((c) =>
       c.path.includes("/issues?labels=") ? [] : c.path.includes("/contents/") ? { content: "" } : { items: [] },
