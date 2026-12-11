@@ -63,7 +63,7 @@ fn registry_without_surfaces_removes_named_surface_ids() {
             {"id": "s-2", "kind": "blacksmith"}
         ]
     });
-    let filtered = registry_without_surfaces(&reg, &["s-2"]);
+    let filtered = registry_without_surfaces(&reg, &["s-2".to_string()]);
     let arr = filtered["surfaces"].as_array().expect("surfaces array");
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["id"], "s-1");
