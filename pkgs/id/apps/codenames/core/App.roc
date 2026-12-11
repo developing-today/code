@@ -228,7 +228,9 @@ layout = |m, _w, _h| Line.format_lines(List.concat(
 ))
 
 layout_action : Model -> Str
-layout_action = |m| if m.viewer == "spectator" {
+layout_action = |m| if m.phase == "over" {
+    "ACTION: reveal"
+} else if m.viewer == "spectator" {
     "READ ONLY: follow the clue and revealed words"
 } else if is_spymaster(m.viewer, m.team) and m.phase == "clue" {
     "ACTION: clue <word> <count>"
@@ -408,9 +410,11 @@ expect {
     spymaster = { ..init(12), viewer: "red-spymaster" }
     operative = { ..init(12), viewer: "red-agent", phase: "guess", clue: "PLANET", clue_count: 2 }
     spectator = { ..init(12), viewer: "spectator" }
+    ended = { ..init(12), viewer: "spectator", phase: "over" }
     Str.contains(layout(spymaster, 800, 600), "ACTION: clue <word> <count>")
     and Str.contains(layout(operative, 800, 600), "ACTION: guess <1..25> or end")
     and Str.contains(layout(spectator, 800, 600), "READ ONLY")
+    and Str.contains(layout(ended, 800, 600), "ACTION: reveal")
     and !Str.contains(layout(operative, 800, 600), "assassin")
     and !Str.contains(layout(spectator, 800, 600), "assassin")
 }
