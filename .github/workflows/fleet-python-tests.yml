@@ -7,8 +7,8 @@ name: fleet python tests
 # push to main that touches the paths below. It has no PR trigger, per the
 # repository CI policy.
 #
-# All seven suites are stdlib unittest with no network and no
-# credentials; each file is run individually (the fleet-queue-backup
+# These suites are stdlib unittest with no network and no credentials;
+# each file is run individually (the fleet-queue-backup
 # pattern) so one suite's import-time failure cannot mask the others,
 # and the run fails loudly if the enumeration ever comes up empty.
 
