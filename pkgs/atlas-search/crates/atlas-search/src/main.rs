@@ -216,6 +216,9 @@ struct TraceNormaliseArgs {
 
 #[derive(Args)]
 struct ServeArgs {
+    /// Serve a single read-only SQLite publish database instead of the default Turso backend.
+    #[arg(long, value_name = "PATH")]
+    local_db: Option<String>,
     /// service config path (default: ~/.local/state/atlas-search/service.json; env ATLAS_SEARCH_SERVICE_CONFIG)
     #[arg(long, env = "ATLAS_SEARCH_SERVICE_CONFIG")]
     config: Option<PathBuf>,
@@ -1351,7 +1354,12 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
         },
     )
     .map_err(|m| (2, m))?;
-    let backend = TursoBackend::new(&settings.vec_table).map_err(map_err)?;
+    let backend: Box<dyn SearchBackend + Send + Sync> = match args.local_db {
+        Some(path) => Box::new(
+            LocalBackend::open_publish_file(&path, &settings.vec_table).map_err(map_err)?,
+        ),
+        None => Box::new(TursoBackend::new(&settings.vec_table).map_err(map_err)?),
+    };
     let shared = std::sync::Arc::new(server::SharedEmbedder::new(std::sync::Arc::new(
         CliEmbedder::new(atlas_core::DEFAULT_MODEL.to_string(), EmbedderChoice::Auto),
     )));

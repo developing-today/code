@@ -54,7 +54,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -109,8 +115,18 @@ fn sync_admission_reusing_operation_id_with_different_signer_refused() {
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
     let mut dir = StaticSignerDirectory::new();
-    dir.register("alice", SigningKey::from_bytes(&[11u8; 32]).verifying_key().to_bytes());
-    dir.register("bob", SigningKey::from_bytes(&[22u8; 32]).verifying_key().to_bytes());
+    dir.register(
+        "alice",
+        SigningKey::from_bytes(&[11u8; 32])
+            .verifying_key()
+            .to_bytes(),
+    );
+    dir.register(
+        "bob",
+        SigningKey::from_bytes(&[22u8; 32])
+            .verifying_key()
+            .to_bytes(),
+    );
     let gate = AdmissionGate::new(
         GatePolicy::admitting([SYNC_DOMAIN.to_string()]),
         dir,
@@ -128,6 +144,14 @@ fn sync_admission_reusing_operation_id_with_different_signer_refused() {
     let ea = carrier_domain(SYNC_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
     let eb = carrier_domain(SYNC_DOMAIN, "bob", 22, TENANT_A, ev.bytes.clone());
 
-    assert!(admission.admit(&mut store, op("sy-rs-1"), &ea, &ctx("alice", TENANT_A), 0).is_ok());
-    assert!(admission.admit(&mut store, op("sy-rs-1"), &eb, &ctx("bob", TENANT_A), 0).is_err());
+    assert!(
+        admission
+            .admit(&mut store, op("sy-rs-1"), &ea, &ctx("alice", TENANT_A), 0)
+            .is_ok()
+    );
+    assert!(
+        admission
+            .admit(&mut store, op("sy-rs-1"), &eb, &ctx("bob", TENANT_A), 0)
+            .is_err()
+    );
 }

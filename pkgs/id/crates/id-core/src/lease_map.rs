@@ -86,21 +86,36 @@ impl LeaseMap {
     /// Track a lease expiring at `expires_at` under `epoch`. A
     /// registration at or below the lease's high-water epoch is
     /// rejected as stale and changes nothing.
-    pub fn register(&mut self, key: LeaseKey, expires_at: u64, epoch: u64) -> Result<(), RenewFailure> {
+    pub fn register(
+        &mut self,
+        key: LeaseKey,
+        expires_at: u64,
+        epoch: u64,
+    ) -> Result<(), RenewFailure> {
         if let Some(&high) = self.epoch_high_water.get(&key) {
             // At or below the high-water mark is always stale, even
             // after the entry was removed: an epoch names one
             // generation of the lease, and a generation can never be
             // re-registered once it has been seen.
             if epoch <= high {
-                return Err(RenewFailure::Fenced { entry_epoch: epoch, current_epoch: high });
+                return Err(RenewFailure::Fenced {
+                    entry_epoch: epoch,
+                    current_epoch: high,
+                });
             }
         }
         let high = self.epoch_high_water.entry(key).or_insert(epoch);
         if epoch > *high {
             *high = epoch;
         }
-        self.entries.insert(key, Entry { expires_at, epoch, cancelled: false });
+        self.entries.insert(
+            key,
+            Entry {
+                expires_at,
+                epoch,
+                cancelled: false,
+            },
+        );
         Ok(())
     }
 
@@ -126,7 +141,13 @@ impl LeaseMap {
     /// The current expiry of a lease, if tracked and not cancelled.
     #[must_use]
     pub fn expires_at(&self, key: LeaseKey) -> Option<u64> {
-        self.entries.get(&key).and_then(|e| if e.cancelled { None } else { Some(e.expires_at) })
+        self.entries.get(&key).and_then(|e| {
+            if e.cancelled {
+                None
+            } else {
+                Some(e.expires_at)
+            }
+        })
     }
 
     /// Renew every tracked lease by the *relative* `duration` from
@@ -142,14 +163,20 @@ impl LeaseMap {
                 RenewOutcome::Failed(RenewFailure::Cancelled)
             } else if entry.expires_at <= now {
                 RenewOutcome::Failed(RenewFailure::Expired)
-            } else if self.epoch_high_water.get(key).is_some_and(|&high| entry.epoch < high) {
+            } else if self
+                .epoch_high_water
+                .get(key)
+                .is_some_and(|&high| entry.epoch < high)
+            {
                 RenewOutcome::Failed(RenewFailure::Fenced {
                     entry_epoch: entry.epoch,
                     current_epoch: self.epoch_high_water[key],
                 })
             } else {
                 entry.expires_at = now.saturating_add(duration);
-                RenewOutcome::Renewed { expires_at: entry.expires_at }
+                RenewOutcome::Renewed {
+                    expires_at: entry.expires_at,
+                }
             };
             outcomes.push((*key, outcome));
         }
@@ -160,8 +187,12 @@ impl LeaseMap {
     /// included once expired), returning the dropped keys. Epoch
     /// high-water marks survive, per [`LeaseMap::remove`].
     pub fn reap_expired(&mut self, now: u64) -> Vec<LeaseKey> {
-        let dropped: Vec<LeaseKey> =
-            self.entries.iter().filter(|(_, e)| e.expires_at <= now).map(|(k, _)| *k).collect();
+        let dropped: Vec<LeaseKey> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.expires_at <= now)
+            .map(|(k, _)| *k)
+            .collect();
         for key in &dropped {
             self.entries.remove(key);
         }
@@ -228,7 +259,10 @@ mod tests {
         assert!(map.register(7, 100, 3).is_ok());
         assert_eq!(
             map.register(7, 200, 2),
-            Err(RenewFailure::Fenced { entry_epoch: 2, current_epoch: 3 })
+            Err(RenewFailure::Fenced {
+                entry_epoch: 2,
+                current_epoch: 3
+            })
         );
         // The fenced registration changed nothing.
         assert_eq!(map.expires_at(7), Some(100));
@@ -255,7 +289,10 @@ mod tests {
         // forbids even after reaping.
         assert_eq!(
             map.register(7, 300, 3),
-            Err(RenewFailure::Fenced { entry_epoch: 3, current_epoch: 3 })
+            Err(RenewFailure::Fenced {
+                entry_epoch: 3,
+                current_epoch: 3
+            })
         );
         // The fenced re-registration changed nothing, and the next
         // generation can still register.
