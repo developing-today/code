@@ -5,24 +5,28 @@ describe("bounded offline working sets", () => {
   it("reports each readiness state in request order without returning object metadata", () => {
     const objects: OfflineWorkingSetObject[] = [
       { id: "public", authorization: "granted", locallyAvailable: true, bytes: 3 },
+      { id: "small", authorization: "granted", locallyAvailable: true, bytes: 1 },
       { id: "private", authorization: "denied", locallyAvailable: true, bytes: 9000 },
       { id: "evicted", authorization: "granted", locallyAvailable: false, bytes: 2 },
       { id: "large", authorization: "granted", locallyAvailable: true, bytes: 8 },
+      { id: "count-limited", authorization: "granted", locallyAvailable: true, bytes: 1 },
     ];
 
     const result = planOfflineWorkingSet(
-      { ids: ["public", "unknown", "private", "evicted", "large"], maxObjects: 2, maxBytes: 5 },
+      { ids: ["public", "small", "unknown", "private", "evicted", "large", "count-limited"], maxObjects: 2, maxBytes: 5 },
       objects,
     );
 
     expect(result.items).toEqual([
       { id: "public", status: "ready" },
+      { id: "small", status: "ready" },
       { id: "unknown", status: "missing" },
       { id: "private", status: "denied" },
       { id: "evicted", status: "missing" },
       { id: "large", status: "over_budget" },
+      { id: "count-limited", status: "over_budget" },
     ]);
-    expect(result).toMatchObject({ requestedObjects: 5, readyObjects: 1, readyBytes: 3, maxObjects: 2, maxBytes: 5 });
+    expect(result).toMatchObject({ requestedObjects: 7, readyObjects: 2, readyBytes: 4, maxObjects: 2, maxBytes: 5 });
     expect(JSON.stringify(result)).not.toContain("9000");
     expect(JSON.stringify(result)).not.toContain("locallyAvailable");
   });
@@ -79,5 +83,6 @@ describe("bounded offline working sets", () => {
         ],
       ),
     ).toThrow(RangeError);
+    expect(() => planOfflineWorkingSet({ ids: ["a", "a"], maxObjects: 1, maxBytes: 1 }, [])).toThrow(RangeError);
   });
 });
