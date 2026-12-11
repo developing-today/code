@@ -50,6 +50,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 blake3 = "1"
+base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
 # Newest release compatible with iroh-gossip 0.101; see the evidence and
 # constraint note in the workspace Cargo.toml (#21640).
