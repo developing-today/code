@@ -1134,10 +1134,17 @@ mod tests {
         host.commit(vis_key, vec![assert_row("row", "value", 1)])
             .unwrap();
 
-        let SubEvent::Delta { batch: first_batch, .. } = host.poll(first).unwrap() else {
+        let SubEvent::Delta {
+            batch: first_batch, ..
+        } = host.poll(first).unwrap()
+        else {
             panic!("first subscriber should receive a delta");
         };
-        let SubEvent::Delta { batch: second_batch, .. } = host.poll(second).unwrap() else {
+        let SubEvent::Delta {
+            batch: second_batch,
+            ..
+        } = host.poll(second).unwrap()
+        else {
             panic!("second subscriber should receive a delta");
         };
         assert_eq!(first_batch, second_batch);
