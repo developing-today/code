@@ -14,13 +14,19 @@
 //! algebra is the one IdCapChain v2 attenuation needs: a delegated
 //! capability's area must be contained in its parent's, and the area a
 //! chain actually grants is the intersection of every link's area — an
-//! empty intersection grants nothing. Wiring areas into
-//! `graph::delegation` scopes and the `id-willow/v1` profile is later
-//! work on #21527; the oracle for the semantics here is the Meadowcap
-//! area model (namespace × path × time, component-wise).
+//! empty intersection grants nothing. This module provides the canonical
+//! `id-willow/v1` Area value; wiring it into `graph::delegation` scopes
+//! remains later work on #21527. The oracle for the semantics here is the
+//! Meadowcap area model (namespace × path × time, component-wise).
 //!
 //! Time bounds are seconds since the Unix epoch. A range is
 //! start-inclusive and end-exclusive; either bound may be open.
+
+use crate::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
+
+/// Willow profile carrying this value.
+pub const AREA_PROFILE: &str = "id-willow/v1";
+const AREA_KIND: &str = "area";
 
 /// One point in the 3D area space: a path inside a namespace at a time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +46,32 @@ pub struct TimeRange {
     pub start: Option<i64>,
     /// Exclusive upper bound; `None` is unbounded above.
     pub end: Option<i64>,
+}
+
+/// Why a canonical Area value could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AreaError {
+    /// The byte string is not canonical CBOR.
+    Cbor(CborError),
+    /// The canonical value does not have the Area profile's shape.
+    Malformed(&'static str),
+}
+
+impl std::fmt::Display for AreaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cbor(error) => write!(f, "Area CBOR: {error}"),
+            Self::Malformed(problem) => write!(f, "malformed Area: {problem}"),
+        }
+    }
+}
+
+impl std::error::Error for AreaError {}
+
+impl From<CborError> for AreaError {
+    fn from(error: CborError) -> Self {
+        Self::Cbor(error)
+    }
 }
 
 impl TimeRange {
@@ -128,6 +160,64 @@ impl Area {
         }
     }
 
+    /// Encode this Area as the canonical `[profile, kind, namespace, path, start, end]` value.
+    ///
+    /// Each path segment remains a distinct CBOR text item. Time bounds
+    /// use CBOR integers (or `null` for an open end), preserving negative
+    /// Unix timestamps without a lossy cast.
+    pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, CborError> {
+        let bound = |value: Option<i64>| match value {
+            Some(value) if value >= 0 => Value::UInt(value as u64),
+            Some(value) => Value::Int(value),
+            None => Value::Null,
+        };
+        encode_canonical(&Value::Array(vec![
+            Value::Text(AREA_PROFILE.to_owned()),
+            Value::Text(AREA_KIND.to_owned()),
+            Value::Text(self.namespace.clone()),
+            Value::Array(self.path_prefix.iter().cloned().map(Value::Text).collect()),
+            bound(self.time.start),
+            bound(self.time.end),
+        ]))
+    }
+
+    /// Decode a canonical Area value, rejecting unknown profiles and shapes.
+    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, AreaError> {
+        let Value::Array(items) = decode_canonical(bytes)? else {
+            return Err(AreaError::Malformed("expected array"));
+        };
+        let [profile, kind, namespace, path, start, end] = items.as_slice() else {
+            return Err(AreaError::Malformed("expected six fields"));
+        };
+        if profile != &Value::Text(AREA_PROFILE.to_owned()) {
+            return Err(AreaError::Malformed("unknown profile"));
+        }
+        if kind != &Value::Text(AREA_KIND.to_owned()) {
+            return Err(AreaError::Malformed("unknown value kind"));
+        }
+        let Value::Text(namespace) = namespace else {
+            return Err(AreaError::Malformed("namespace must be text"));
+        };
+        let Value::Array(path) = path else {
+            return Err(AreaError::Malformed("path must be an array"));
+        };
+        let path_prefix = path
+            .iter()
+            .map(|segment| match segment {
+                Value::Text(segment) => Ok(segment.clone()),
+                _ => Err(AreaError::Malformed("path segment must be text")),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            namespace: namespace.clone(),
+            path_prefix,
+            time: TimeRange {
+                start: decode_bound(start)?,
+                end: decode_bound(end)?,
+            },
+        })
+    }
+
     /// Whether `point` lies inside the area on all three axes.
     #[must_use]
     pub fn includes(&self, point: &AreaPoint) -> bool {
@@ -177,9 +267,89 @@ impl Area {
     }
 }
 
+fn decode_bound(value: &Value) -> Result<Option<i64>, AreaError> {
+    match value {
+        Value::Null => Ok(None),
+        Value::UInt(value) => i64::try_from(*value)
+            .map(Some)
+            .map_err(|_error| AreaError::Malformed("time bound exceeds i64")),
+        Value::Int(value) => Ok(Some(*value)),
+        _ => Err(AreaError::Malformed(
+            "time bound must be an integer or null",
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Area, AreaPoint, TimeRange};
+    use proptest::prelude::*;
+
+    /// Oracle: the ID canonical-CBOR profile plus the Area value itself.
+    #[test]
+    fn canonical_bytes_round_trip_area_without_changing_its_meaning() {
+        use crate::canonical_cbor::{Value, decode_canonical};
+
+        let expected = area("home", &["docs", "notes"], Some(-5), Some(200));
+        let encoded = expected.to_canonical_bytes().unwrap();
+        let expected_wire = Value::Array(vec![
+            Value::Text("id-willow/v1".to_owned()),
+            Value::Text("area".to_owned()),
+            Value::Text("home".to_owned()),
+            Value::Array(vec![
+                Value::Text("docs".to_owned()),
+                Value::Text("notes".to_owned()),
+            ]),
+            Value::Int(-5),
+            Value::UInt(200),
+        ]);
+        assert_eq!(decode_canonical(&encoded).unwrap(), expected_wire);
+        let decoded = Area::from_canonical_bytes(&encoded).unwrap();
+        assert_eq!(decoded, expected);
+        assert_eq!(decoded.to_canonical_bytes().unwrap(), encoded);
+    }
+
+    /// Oracle: the id-willow/v1 profile rejects a mismatched profile marker.
+    #[test]
+    fn canonical_decoder_rejects_a_different_area_profile() {
+        use crate::canonical_cbor::{Value, encode_canonical};
+
+        let wrong_profile = Value::Array(vec![
+            Value::Text("id-willow/v2".to_owned()),
+            Value::Text("area".to_owned()),
+            Value::Text("home".to_owned()),
+            Value::Array(vec![]),
+            Value::Null,
+            Value::Null,
+        ]);
+        let bytes = encode_canonical(&wrong_profile).unwrap();
+        assert!(Area::from_canonical_bytes(&bytes).is_err());
+    }
+
+    fn area_strategy() -> impl Strategy<Value = Area> {
+        (
+            any::<String>(),
+            prop::collection::vec(any::<String>(), 0..8),
+            proptest::option::of(any::<i64>()),
+            proptest::option::of(any::<i64>()),
+        )
+            .prop_map(|(namespace, path_prefix, start, end)| Area {
+                namespace,
+                path_prefix,
+                time: TimeRange { start, end },
+            })
+    }
+
+    /// Oracle: value equality under the canonical-CBOR Area codec.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn generated_area_values_round_trip(area in area_strategy()) {
+            let encoded = area.to_canonical_bytes().unwrap();
+            prop_assert_eq!(Area::from_canonical_bytes(&encoded), Ok(area));
+        }
+    }
 
     fn area(ns: &str, path: &[&str], start: Option<i64>, end: Option<i64>) -> Area {
         Area {

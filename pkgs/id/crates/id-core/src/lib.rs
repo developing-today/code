@@ -42,6 +42,7 @@ pub mod durable_write;
 pub mod existence_receipt;
 pub mod frames;
 pub mod freshness;
+pub mod gtfs_schedule;
 pub mod graph;
 pub mod hash_profile;
 pub mod hex;

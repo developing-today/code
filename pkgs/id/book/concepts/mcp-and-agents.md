@@ -14,9 +14,9 @@ Tool definitions are pinned at session start. `BridgeSession::start` and `verify
 
 The bridge consumes three kinds of server frame — `view`, `semantic_diff` and `screen_subscription` — and ignores all others by design. Its answers for read tools come only from what it has observed.
 
-## The v1 tool list: 8 tools
+## The v1 tool list: 7 tools
 
-`v1_tool_definitions()` pins 8 tools, in this order:
+`v1_tool_definitions()` pins 7 tools, in this order:
 
 | #   | Tool               | Maps to                  | Ceiling key      | Behaviour                                                                                                                                                                                                                                                                                                            |
 | --- | ------------------ | ------------------------ | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -27,11 +27,15 @@ The bridge consumes three kinds of server frame — `view`, `semantic_diff` and 
 | 5   | `object.inspect`   | `object.inspect`         | `screen.read`    | A local answer from observed `object_changed` diffs, keyed by the JSON string of the required `entity_ref` (any JSON value). If nothing was observed: `"object not in the observed screen state"`.                                                                                                                   |
 | 6   | `program.invoke`   | `input`                  | `program.invoke` | Sends exactly one `{type:"input", data_hex: hex(arguments), screen_revision?}` frame; no chaining. `program` and `object` are required non-empty strings, `arguments` is a required string, `screen_revision` is optional. The bridge validates the fields; the policy layer enforces the allowlist.                 |
 | 7   | `chat.post`        | `chat.post`              | `chat.post`      | Sends `{type:"chat", text, screen_revision?}`. `text` is a required string; `screen_revision` is optional.                                                                                                                                                                                                           |
-| 8   | `presence.set`     | `presence.set`           | `presence`       | Listed but unimplemented in v1 — see below.                                                                                                                                                                                                                                                                          |
 
 Five names are explicitly forbidden (`FORBIDDEN_TOOL_NAMES`): `capability.mint`, `credential.read`, `audit.mutate`, `world.export`, `host.exec`. Any name that is neither a v1 tool nor handled returns `BridgeError::UnknownTool`. Every tool except `world.join` requires a joined session and returns `NotJoined` otherwise.
 
-`presence.set` is the honesty case in the shipped surface, recorded as survey disagreement WEB-13. It is one of the 8 pinned definitions, so a client discovering the surface is offered it — and `tool_action` refuses it unconditionally with `BridgeError::NoFrameMapping`, because presence is the join itself and no presence frame exists. A v1 client must treat `presence.set` as a tool that can never succeed.
+`presence.set` is not on the v1 surface. It was the honesty case recorded as
+survey disagreement WEB-13: a pinned definition the bridge refused on every
+call because presence is the join itself and the world session protocol has no
+presence frame. #22376 resolved that disagreement by removing it from the
+definitions and dispatch instead of adding a protocol frame; a direct call to
+`presence.set` is now an ordinary `UnknownTool`, before or after a join.
 
 The world session the bridge targets carries contract revision 11 for the agent profile and semantic diffs (#6300 section 4.2): the subscribable event classes are `chat_posted`, `input_applied`, `object_changed`, `system_event` and `program_changed`, with `region_changed` and `notification` as non-subscribable change kinds. Revision 12 adds negotiated binary MessagePack screen patches, only on byte-capable transports.
 
