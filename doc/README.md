@@ -8,6 +8,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [`id share` (#22017)](2026-12-11T15-38-00Z_feature_id-share-ticket/2026-12-11T15-38-00Z_feature_id-share-ticket.md) — strict adapter to signed-release invitation issuance; lane code-g.
 - [Opt-in pooled hub profile (#22004)](2026-12-11T15-36-00Z_feature_pooled_hub_profile/2026-12-11T15-36-00Z_feature_pooled_hub_profile.md) — bounded shared engine and profile-separated compilation caches; lane oc-code-07.
 - [Typed Roc request generator (#21984), first slice](2026-12-11T15-30-00Z_feature_typed_roc_requests/2026-12-11T15-30-00Z_feature_typed_roc_requests.md) — registry-derived closed request declarations with fail-closed expression and purity checks; lane any-n.
 - [Asset slot declaration parsing (#21983)](2026-12-11T15-30-00Z_feature_asset_slot_declarations/2026-12-11T15-30-00Z_feature_asset_slot_declarations.md) — strict optional TOML contracts; no runtime media admission or visibility enforcement; lane oc-code-04.

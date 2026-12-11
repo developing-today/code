@@ -68,6 +68,7 @@ pub mod media;
 pub mod name_candidates;
 pub mod name_lens;
 pub mod namespace_registry;
+pub mod resolution_chain;
 pub mod note_blocks;
 pub mod note_checkpoints;
 pub mod note_links;
