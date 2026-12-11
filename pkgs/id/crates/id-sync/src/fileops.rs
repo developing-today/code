@@ -671,7 +671,10 @@ impl<'a> FileOps<'a> {
     ///
     /// A file already at `to` is archived first. Metadata is duplicated, the
     /// identity tags are refreshed, and the copy gets its own `created` and
-    /// `modified` timestamps.
+    /// `modified` timestamps. Required metadata write failures are returned.
+    /// This operation is not atomic: if a write fails after the destination
+    /// binding or replacement archive has been written, those earlier writes
+    /// remain and the destination may be partial.
     pub async fn copy(&self, from: &str, to: &str) -> Result<CopyOutcome, FileOpError> {
         let to = Self::validate_target(from, to)?;
         let hash = self
@@ -1101,7 +1104,10 @@ mod archive_owner_read_tests {
         let result = FileOps::new(&env.store, &env.tags).copy("a", "c").await;
         FAIL_TAG_COPY.with(|fail| fail.set(false));
         let err = result.expect_err("tag-copy failure must propagate");
-        assert!(format!("{err:#}").contains("injected tag-copy failure"), "{err:#}");
+        assert!(
+            format!("{err:#}").contains("injected tag-copy failure"),
+            "{err:#}"
+        );
     }
 
     #[tokio::test]
@@ -1325,6 +1331,54 @@ mod archive_owner_read_tests {
 
         assert_eq!(outcome.archives_removed, 0);
         assert!(env.store.tags().get(user_file).await.unwrap().is_some());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod copy_tag_failure_tests {
+    use iroh::endpoint::{Endpoint, RelayMode, presets};
+    use iroh_blobs::{Hash, api::Store, store::mem::MemStore};
+    use iroh_docs::{AuthorId, protocol::Docs};
+    use iroh_gossip::net::Gossip;
+
+    use super::{FileOpError, FileOps};
+    use id_store::tags::TagStore;
+
+    #[tokio::test]
+    async fn copy_returns_error_when_tag_store_rejects_copied_metadata() {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let store: Store = MemStore::new().into();
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        let docs = Docs::memory()
+            .spawn(endpoint.clone(), store.clone(), gossip)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut tags =
+            TagStore::init_in(&docs, "fileops-copy-failure-test", dir.path().join("meta"))
+                .await
+                .unwrap();
+        store.tags().set("from", Hash::from([1; 32])).await.unwrap();
+        tags.set_tag(&tags.global, b"from", b"label", Some(b"source"), b"")
+            .await
+            .unwrap();
+
+        // An author absent from the Docs store makes the real TagStore write
+        // fail deterministically while leaving reads of the seeded source tag
+        // available. The concrete TagStore has no per-operation write-failure
+        // hook, so this covers tag-copy failure; identity refresh and
+        // archive.replace use the same `?` propagation in `FileOps::copy`.
+        tags.author = AuthorId::from(&[0xff; 32]);
+        let result = FileOps::new(&store, &tags).copy("from", "to").await;
+
+        assert!(matches!(result, Err(FileOpError::Store(_))));
+        assert!(store.tags().get("to").await.unwrap().is_some());
+        endpoint.close().await;
     }
 }
 
