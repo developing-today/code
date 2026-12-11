@@ -242,13 +242,25 @@ task_stamp = { date: { year: 2026, month: 12, day: 10 }, hour: 19, minute: 30, s
 open_task : Icalendar.Task
 open_task = { uid: "abc-1@example.test", title: "Buy milk, cheese", done: Bool.False }
 
-expect Icalendar.export_tasks(task_stamp, [open_task, { uid: "abc-2@example.test", title: "Call Zoë", done: Bool.True }]) == Ok(Str.join_with([
+expect match Icalendar.export_tasks(task_stamp, [open_task, { uid: "abc-2@example.test", title: "Call Zoë", done: Bool.True }]) {
+    Ok(bytes) => bytes == Str.join_with([
     "BEGIN:VCALENDAR", "PRODID:-//developing.today//ID Calendar//EN", "VERSION:2.0", "CALSCALE:GREGORIAN",
     "BEGIN:VTODO", "UID:abc-1@example.test", "DTSTAMP:20261210T193002Z", "SUMMARY:Buy milk\\, cheese", "STATUS:NEEDS-ACTION", "END:VTODO",
     "BEGIN:VTODO", "UID:abc-2@example.test", "DTSTAMP:20261210T193002Z", "SUMMARY:Call Zoë", "STATUS:COMPLETED", "END:VTODO",
     "END:VCALENDAR", "",
-], "\r\n"))
+], "\r\n")
+    Err(_) => Bool.False
+}
 
-expect Icalendar.export_tasks(task_stamp, [open_task, open_task]) == Err(Icalendar.TaskFailure.BadTask({ ordinal: 2, reason: Icalendar.TaskProblem.DuplicateUid }))
-expect Icalendar.export_tasks({ ..task_stamp, hour: 24 }, [open_task]) == Err(Icalendar.TaskFailure.BadStamp)
-expect Icalendar.export_tasks(task_stamp, []) == Err(Icalendar.TaskFailure.EmptyCalendar)
+expect match Icalendar.export_tasks(task_stamp, [open_task, open_task]) {
+    Err(Icalendar.TaskFailure.BadTask({ ordinal, reason: Icalendar.TaskProblem.DuplicateUid })) => ordinal == 2
+    _ => Bool.False
+}
+expect match Icalendar.export_tasks({ ..task_stamp, hour: 24 }, [open_task]) {
+    Err(Icalendar.TaskFailure.BadStamp) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.export_tasks(task_stamp, []) {
+    Err(Icalendar.TaskFailure.EmptyCalendar) => Bool.True
+    _ => Bool.False
+}
