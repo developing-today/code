@@ -20,7 +20,9 @@ kind = "half-design"
 size = "L"
 tier = 1
 status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T09-15-00Z_design_id_capability_model/2026-11-08T09-15-00Z_design_id_capability_model.md"]
+sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T09-15-00Z_design_id_capability_model/2026-11-08T09-15-00Z_design_id_capability_model.md", "pkgs/id/crates/id-caps/src/cap_disclosure.rs", "doc/2026-12-11T15-44-00Z_feature_id22045_capability_disclosure/2026-12-11T15-44-00Z_feature_id22045_capability_disclosure.md"]
+issues = ["https://github.com/developing-today/code/issues/22045"]
+# Slice 1: typed requested/derived disclosure; release persistence and admission wiring remain.
 depends_on = "capability registry schema; Capability taxonomy v0"
 unblocks = "capability diff semantics, certification, least-privilege audits; Certification; diff semantics; custom-compiled platforms; IDEA-0534, IDEA-0542, IDEA-0544, IDEA-0545, IDEA-0551, IDEA-0556, IDEA-0582, IDEA-0588, IDEA-0615"
 
@@ -32,8 +34,12 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
+status = "partially-landed"
 sources = ["doc/2026-11-01_design_id2028.md"]
+issues = ["https://github.com/developing-today/code/issues/22046"]
+# oc-code-05: discovery confines app.toml to its own canonical app folder;
+# property oracle covers contained/sibling/external targets and failure isolation.
+# Explicit reload and the full core acceptance bundle remain tracked by #22046.
 depends_on = "Capability taxonomy; app packaging"
 unblocks = "First ID apps; app discovery; IDEA-0588"
 
@@ -58,6 +64,9 @@ area = "capabilities"
 kind = "half-design"
 size = "L"
 tier = 1
+# #22048 slice: declaration.rs property test proves suspended declarations
+# expire absolutely, retain immutable audit records, and cannot resume after
+# tick marks them stale. Heartbeat/session TTL and persistent deployment remain.
 status = "recorded"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "capability model, provider security model (#5905)"
