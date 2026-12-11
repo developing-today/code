@@ -76,6 +76,11 @@ import {
 } from "./browser-oauth-composition.ts";
 import { createD1TenantJurisdictionResolver, routeTenantStore, type TenantStoreRoute } from "./tenant-routing.ts";
 import { createHostedCollectorComposition, type HostedCollectorConfiguration } from "./collector/composition.ts";
+import {
+  authoritativeEventsSourceFromEnvironment,
+  captureAuthoritativeEventsPage,
+  type AuthoritativeEventsEnvironment,
+} from "./collector/events-source.ts";
 
 export { BoardDO };
 
@@ -98,7 +103,7 @@ export interface SurfaceCComposition {
   generateSecret?: SurfaceCDeps["generateSecret"];
 }
 
-export interface PmServiceEnv extends BrowserOAuthEnvironment {
+export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment {
   VERSION?: string;
   DEPLOYED_AT?: string;
   PM_TENANT_US_D1?: D1DatabaseLike;
@@ -296,11 +301,22 @@ export async function handlePmServiceScheduled(
   if (env.HOSTED_COLLECTOR && env.HOSTED_COLLECTOR_CONFIG) {
     throw new Error("hosted collector composition is ambiguous");
   }
-  const collector = env.HOSTED_COLLECTOR_CONFIG
-    ? await createHostedCollectorComposition(env, env.HOSTED_COLLECTOR_CONFIG)
-    : env.HOSTED_COLLECTOR;
-  if (!collector) throw new Error("hosted collector is not configured");
-  return createScheduledHandler(collector)(event);
+  const eventsSource = authoritativeEventsSourceFromEnvironment(env);
+  if (env.HOSTED_COLLECTOR_CONFIG) {
+    const composition = await createHostedCollectorComposition(env, env.HOSTED_COLLECTOR_CONFIG);
+    const report = await createScheduledHandler(composition.collector)(event);
+    if (eventsSource) {
+      await captureAuthoritativeEventsPage({
+        db: composition.atomicDb,
+        fetchFn: env.HOSTED_COLLECTOR_CONFIG.fetchFn,
+        source: eventsSource,
+      });
+    }
+    return report;
+  }
+  if (eventsSource) throw new Error("hosted events capture requires the jurisdiction-selected D1 composition");
+  if (!env.HOSTED_COLLECTOR) throw new Error("hosted collector is not configured");
+  return createScheduledHandler(env.HOSTED_COLLECTOR)(event);
 }
 
 export default {

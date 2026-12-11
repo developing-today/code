@@ -17,6 +17,7 @@
 import { describe, expect, test } from "bun:test";
 import { createReadApiHandler } from "../src/read-api/api.ts";
 import { createAsyncReadApiHandler } from "../src/read-api/async-api.ts";
+import { POOL_SQL } from "../src/read-api/store.ts";
 import { landSnapshot } from "../src/collector/store.ts";
 import type { ProjectAudit, ProjectPoolItem } from "../src/collector/pool.ts";
 import { tenantStoreMigrations } from "../src/tenant-store/load.ts";
@@ -241,6 +242,48 @@ describe("async read path parity with the synchronous handler", () => {
       expect(plan.some((row) => row.detail.includes("SEARCH") && row.detail.includes("pm_items_ref_idx"))).toBe(true);
     });
   }
+
+  test("profile: known-item genealogy materializes the full pool before indexed traversal exists", async () => {
+    const db = await seededDb();
+    const unrelatedCount = 5_000;
+    const profilePool = [
+      ...POOL,
+      ...Array.from({ length: unrelatedCount }, (_, index) =>
+        poolItem({ number: 10_000 + index, title: `Unrelated fixture ${index}` })),
+    ];
+    landSnapshot(db, {
+      snapshotId: "snap-item-profile",
+      boardId: "devtoday-main",
+      generatedAt: T2,
+      audit: { ...AUDIT, generatedAt: T2, totalItems: profilePool.length },
+      counts: { reportedTotal: profilePool.length, emittedEntries: profilePool.length },
+      items: profilePool,
+      now: T2,
+    });
+
+    const queries: { sql: string; rows: number }[] = [];
+    const tracked: AsyncSqlDb = {
+      all: async <T>(sql: string, params: readonly AsyncSqlValue[] = []) => {
+        const rows = await asyncFromSync(db).all<T>(sql, params);
+        queries.push({ sql, rows: rows.length });
+        return rows;
+      },
+    };
+    const path = `/api/item/${encodeURIComponent(ref(4403))}.json`;
+    const request = () => new Request(`https://pm.test${path}`);
+    const expected = await createReadApiHandler({ db, now: () => T2 })(request());
+    const actual = await createAsyncReadApiHandler({ db: tracked, now: () => T2 })(request());
+    const poolRead = queries.find((query) => query.sql === POOL_SQL);
+
+    // Oracle: synchronous #9060 handler provides exact response parity;
+    // the measured resource is item_json payload rows returned by the
+    // unfiltered POOL_SQL query before genealogy derives the response.
+    expect(actual.status).toBe(expected.status);
+    expect(await actual.text()).toBe(await expected.text());
+    expect(poolRead?.rows).toBe(profilePool.length);
+    expect(poolRead?.sql).not.toContain("WHERE");
+    console.log(`[CF-7 item-profile] known-ref pool rows returned=${poolRead?.rows}; unrelated rows=${unrelatedCount}`);
+  });
 
   test("POST is a 404 on both handlers", async () => {
     const db = await seededDb();
