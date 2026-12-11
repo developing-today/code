@@ -54,7 +54,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -121,14 +127,38 @@ fn sync_admission_enforces_cross_tenant_isolation() {
     let ea = carrier_domain(SYNC_DOMAIN, "alice", 11, TENANT_A, ev1.bytes.clone());
     let eb = carrier_domain(SYNC_DOMAIN, "alice", 11, "tenant-b", ev2.bytes.clone());
 
-    assert!(admission.admit(&mut store, op("sy-mt-b1"), &ea, &ctx("alice", "tenant-b"), 0).is_err());
-    assert!(admission.admit(&mut store, op("sy-mt-b2"), &eb, &ctx("alice", TENANT_A), 0).is_err());
+    assert!(
+        admission
+            .admit(
+                &mut store,
+                op("sy-mt-b1"),
+                &ea,
+                &ctx("alice", "tenant-b"),
+                0
+            )
+            .is_err()
+    );
+    assert!(
+        admission
+            .admit(&mut store, op("sy-mt-b2"), &eb, &ctx("alice", TENANT_A), 0)
+            .is_err()
+    );
     assert!(matches!(
-        admission.admit(&mut store, op("sy-mt-o1"), &ea, &ctx("alice", TENANT_A), 0).unwrap(),
+        admission
+            .admit(&mut store, op("sy-mt-o1"), &ea, &ctx("alice", TENANT_A), 0)
+            .unwrap(),
         SyncAdmissionOutcome::Committed { .. }
     ));
     assert!(matches!(
-        admission.admit(&mut store, op("sy-mt-o2"), &eb, &ctx("alice", "tenant-b"), 0).unwrap(),
+        admission
+            .admit(
+                &mut store,
+                op("sy-mt-o2"),
+                &eb,
+                &ctx("alice", "tenant-b"),
+                0
+            )
+            .unwrap(),
         SyncAdmissionOutcome::Committed { .. }
     ));
 }
