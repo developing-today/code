@@ -6,8 +6,8 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import secrets
-import socket
 import sqlite3
 import subprocess
 import time
@@ -116,10 +116,6 @@ def running_atlas(binary, directory, documents):
             },
             handle,
         )
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    client = Atlas(port, token)
     env = {"HOME": str(directory), "PATH": os.environ.get("PATH", "")}
     command = [
         str(Path(binary).resolve()),
@@ -129,18 +125,31 @@ def running_atlas(binary, directory, documents):
         "--local-db",
         str(database),
         "--listen",
-        f"127.0.0.1:{port}",
+        "127.0.0.1:0",
     ]
-    child = subprocess.Popen(command, env=env)
+    # Atlas binds its own ephemeral port and announces the bound address.
+    # Reading the child-owned startup log avoids handing a token to another
+    # process between a probe bind and Atlas taking over that address.
+    log = directory / "startup.log"
+    with log.open("wb") as diagnostics:
+        child = subprocess.Popen(command, env=env, stderr=diagnostics)
     try:
         for _ in range(150):
             if child.poll() is not None:
-                raise RuntimeError("isolated Atlas process exited before serving")
-            try:
+                tail = log.read_text(errors="replace")[-512:]
+                raise RuntimeError(
+                    f"isolated Atlas process exited before serving: {tail}"
+                )
+            match = re.search(
+                r"^atlas-search: serving on http://127\.0\.0\.1:(\d+) ",
+                log.read_text(errors="replace"),
+                re.MULTILINE,
+            )
+            if match:
+                client = Atlas(int(match[1]), token)
                 client.request("GET", "/health")
                 break
-            except OSError:
-                time.sleep(0.1)
+            time.sleep(0.1)
         else:
             raise RuntimeError("isolated Atlas did not become ready")
         yield client
