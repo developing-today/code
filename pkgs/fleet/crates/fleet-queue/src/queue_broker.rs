@@ -2223,23 +2223,25 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let handler_state = Arc::clone(&state);
-        crate::tcp_http::serve(
-            listener,
-            |head| {
-                pre_body_refusal(
-                    &head.method,
-                    &head.target,
-                    head.header("X-Agent-Token"),
-                    "broker-test-token",
-                    head.header("Content-Length").and_then(|v| v.parse().ok()),
-                )
-                .map(|(status, value)| (status, serde_json::to_vec(&value).unwrap()))
-            },
-            move |req| {
-                let (status, value) = handle_request(&handler_state, "broker-test-token", req);
-                (status, serde_json::to_vec(&value).unwrap())
-            },
-        );
+        std::thread::spawn(move || {
+            crate::tcp_http::serve(
+                listener,
+                |head| {
+                    pre_body_refusal(
+                        &head.method,
+                        &head.target,
+                        head.header("X-Agent-Token"),
+                        "broker-test-token",
+                        head.header("Content-Length").and_then(|v| v.parse().ok()),
+                    )
+                    .map(|(status, value)| (status, serde_json::to_vec(&value).unwrap()))
+                },
+                move |req| {
+                    let (status, value) = handle_request(&handler_state, "broker-test-token", req);
+                    (status, serde_json::to_vec(&value).unwrap())
+                },
+            );
+        });
         (format!("http://{addr}"), state)
     }
 
@@ -2311,7 +2313,9 @@ mod tests {
         // Oracle (#13602): count response task envelopes, not HTTP success
         // statuses or affected-row counts. Concurrent requests must claim
         // each eligible task at most once, and the committed lease and event
-        // must agree with the grants returned over the actual broker socket.
+        // must agree with grants returned over the actual broker socket. The
+        // Hrana test double serializes transport requests; this is a
+        // correctness oracle, not a throughput measurement.
         let fixture = crate::turso_queue::hrana_double::start(
             "broker-13602-single",
             crate::turso_queue::hrana_double::Fault::None,
@@ -2322,16 +2326,27 @@ mod tests {
         );
         let (base, _state) = start_test_broker(&fixture);
         let responses = concurrent_claim_requests(&base, 8, "broker-test-token");
+        for (status, body) in &responses {
+            assert_eq!(*status, 200, "claim response: {body}");
+            assert_eq!(body["ok"], true, "claim envelope: {body}");
+            assert!(body.get("row").is_some(), "claim row envelope: {body}");
+        }
         let grants: Vec<_> = responses
             .iter()
-            .filter_map(|(status, body)| {
-                assert_eq!(*status, 200, "claim response: {body}");
-                body["row"]["id"].as_i64()
-            })
+            .filter_map(|(_, body)| body["row"]["id"].as_i64())
             .collect();
+        let no_task_count = responses
+            .iter()
+            .filter(|(_, body)| body["row"].is_null())
+            .count();
         assert_eq!(grants, vec![id], "one task produces exactly one grant");
-        assert_eq!(responses.len() - grants.len(), 7, "seven no-task envelopes");
-        assert_durable_claim(&fixture, id, "worker-0");
+        assert_eq!(no_task_count, 7, "seven explicit no-task envelopes");
+        let conn = crate::turso_queue::hrana_double::direct(&fixture);
+        let worker: String = conn
+            .query_row("SELECT worker_id FROM tasks WHERE id = ?1", [id], |row| row.get(0))
+            .expect("durable holder");
+        assert!(worker.starts_with("worker-"), "unexpected holder: {worker}");
+        assert_durable_claim(&fixture, id, &worker);
     }
 
     #[test]
@@ -2356,6 +2371,7 @@ mod tests {
             .iter()
             .map(|(status, body)| {
                 assert_eq!(*status, 200, "claim response: {body}");
+                assert_eq!(body["ok"], true, "claim envelope: {body}");
                 body["row"]["id"].as_i64().expect("one granted row")
             })
             .collect();
