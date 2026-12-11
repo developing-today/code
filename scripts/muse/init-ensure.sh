@@ -208,25 +208,58 @@ except Exception:
   SB_LOG=/home/hatch/.cache/secrets-broker/broker.log
   SB_PID=$(pgrep -f 'fleet serve secrets-broker' 2>/dev/null | sort -n | head -1)
   SB_RESTART_BLOCKED=0
+  # Empty/failed ps output is UNKNOWN, not proof of exit. A zombie
+  # cannot serve; otherwise require kill -0 to report the PID gone.
+  sb_process_exited() {
+    local state
+    if ! kill -0 "$1" 2>/dev/null; then return 0; fi
+    if state=$(ps -o stat= -p "$1" 2>/dev/null); then
+      state=${state//[[:space:]]/}
+      [[ "$state" == Z* ]] && return 0
+    fi
+    return 1
+  }
+  sb_brokers_absent() {
+    local pids rc pid
+    pids=$(pgrep -f 'fleet serve secrets-broker' 2>/dev/null)
+    rc=$?
+    [ "$rc" = 1 ] && return 0
+    [ "$rc" = 0 ] || return 1
+    [ -n "$pids" ] || return 1
+    for pid in $pids; do
+      sb_process_exited "$pid" || return 1
+    done
+  }
   if [ -n "$SB_PID" ]; then
-    # Health is tri-state: only a successful response with an explicit
-    # refreshing:false is evidence that a live broker may be restarted.
+    # Health is tri-state: only a successful response with explicit
+    # serving:false and refreshing:false permits restarting a live broker.
     # A failed/empty response is UNKNOWN and must leave it alone.
     SB_HEALTH_KNOWN=0
     SB_REFRESHING=0
     SB_SERVING=0
     for SB_HEALTH_URL in uds tcp; do
       if [ "$SB_HEALTH_URL" = uds ]; then
-        SB_HEALTH=$(curl -fsS -m 3 --unix-socket "$SB_SOCK" http://broker/health 2>/dev/null || true)
+        SB_HEALTH=$(curl -fsS -m 3 --unix-socket "$SB_SOCK" http://broker/health 2>/dev/null) || SB_HEALTH=""
       else
-        SB_HEALTH=$(curl -fsS -m 3 http://127.0.0.1:4800/health 2>/dev/null || true)
+        SB_HEALTH=$(curl -fsS -m 3 http://127.0.0.1:4800/health 2>/dev/null) || SB_HEALTH=""
       fi
-      if [ -n "$SB_HEALTH" ]; then
-        # Both flags are sticky: any leg that answers positively wins.
-        case "$SB_HEALTH" in *'"serving":true'*) SB_HEALTH_KNOWN=1; SB_SERVING=1;; esac
-        case "$SB_HEALTH" in *'"refreshing":true'*) SB_HEALTH_KNOWN=1; SB_REFRESHING=1;; esac
-        case "$SB_HEALTH" in *'"refreshing":false'*) SB_HEALTH_KNOWN=1;; esac
-      fi
+      # Parse the complete successful response, never partial curl output
+      # or substring matches. Missing/non-boolean flags are UNKNOWN.
+      SB_FLAGS=$(printf '%s' "$SB_HEALTH" | python3 -c 'import json,sys
+try:
+    h = json.load(sys.stdin)
+    if type(h.get("serving")) is bool and type(h.get("refreshing")) is bool:
+        print(int(h["serving"]), int(h["refreshing"]))
+except (ValueError, AttributeError):
+    pass' 2>/dev/null)
+      case "$SB_FLAGS" in
+        "0 0" | "0 1" | "1 0" | "1 1")
+          SB_HEALTH_KNOWN=1
+          # Both flags are sticky: any leg that answers positively wins.
+          [[ "$SB_FLAGS" == 1* ]] && SB_SERVING=1
+          [[ "$SB_FLAGS" == *1 ]] && SB_REFRESHING=1
+          ;;
+      esac
     done
     SB_AGE=$(ps -o etimes= -p "$SB_PID" 2>/dev/null | tr -d ' ')
     # A broker mid-refresh is alive, not dead: a cold refresh shells
@@ -240,30 +273,30 @@ except Exception:
       kill "$SB_PID" 2>/dev/null || true
       SB_EXITED=0
       for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-        SB_STATE=$(ps -o stat= -p "$SB_PID" 2>/dev/null | tr -d ' ')
-        if [ -z "$SB_STATE" ] || [[ "$SB_STATE" == Z* ]]; then SB_EXITED=1; break; fi
+        if sb_process_exited "$SB_PID"; then SB_EXITED=1; break; fi
         sleep 1
       done
       if [ "$SB_EXITED" = 0 ]; then
         kill -9 "$SB_PID" 2>/dev/null || true
         for _ in 1 2 3 4 5; do
-          SB_STATE=$(ps -o stat= -p "$SB_PID" 2>/dev/null | tr -d ' ')
-          if [ -z "$SB_STATE" ] || [[ "$SB_STATE" == Z* ]]; then SB_EXITED=1; break; fi
+          if sb_process_exited "$SB_PID"; then SB_EXITED=1; break; fi
           sleep 1
         done
       fi
-      if [ "$SB_EXITED" = 1 ]; then
+      if [ "$SB_EXITED" = 1 ] && sb_brokers_absent; then
         rm -f "$SB_SOCK"
       else
-        echo "init-ensure: secrets broker $SB_PID did not exit; keeping socket and skipping respawn" >&2
+        echo "init-ensure: secrets broker exit not verified for all PIDs; keeping socket and skipping respawn" >>"$SB_LOG"
         SB_RESTART_BLOCKED=1
       fi
     fi
   fi
-  if [ "$SB_RESTART_BLOCKED" = 0 ] && { [ ! -S "$SB_SOCK" ] || ! pgrep -f 'fleet serve secrets-broker' >/dev/null 2>&1; }; then
+  # A missing socket never permits spawning over a live broker. Check
+  # every matching PID, including again under the spawn lock.
+  if [ "$SB_RESTART_BLOCKED" = 0 ] && sb_brokers_absent; then
     mkdir -p /home/hatch/.cache/secrets-broker /home/hatch/.config/secrets-broker
     exec 9>"/home/hatch/.cache/secrets-broker/.broker-ensure.lock"
-    if flock -n 9; then
+    if flock -n 9 && sb_brokers_absent; then
       if [ -n "$FLEET_BIN_OK" ] && [ -s /home/hatch/.config/secrets-broker/token ]; then
         # PATH must include a `bws`: the broker shells out to it for
         # every vault refresh (2026-11-22).
