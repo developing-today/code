@@ -91,10 +91,10 @@ still needs shared post-fdatasync group commit, crash trials, and end-to-end
   command log contains all four JSON observations (the reusable `fleet-output`
   artifact upload was skipped; do not claim that artifact was retrieved).
   Source SHA was `794147784bef25d43be328a3538f3b3af4afb1bc`, ref
-  `oc-code-03/22003-compaction`; runner label `ubuntu-24.04` (GitHub-hosted),
-  Rust 1.99.1. The command attempted to record kernel/CPU in a local output
-  file, but those fields were not published or recoverable; exact runner
-  hardware/kernel provenance is therefore unavailable. This is a probe
+  `oc-code-03/22003-compaction`; Actions log reports Ubuntu 26.04 runner
+  image and Rust 1.99.1. The command attempted to record kernel/CPU in a local
+  output file, but those fields were not published or recoverable; exact
+  runner hardware/kernel provenance is therefore unavailable. This is a probe
   baseline on that runner class, not the reference laptop.
 
 | Old entries | Replacement entries | Old bytes | Replacement bytes | Additional peak RSS | Rewrite time |
