@@ -4,7 +4,7 @@
 //! or enable a transport. Callers must mint contexts only after authenticating
 //! the bearer and resolving its active binding on the hosted Worker.
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
@@ -210,7 +210,7 @@ fn is_binding_id(value: &str) -> bool {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     const NOW: u64 = 1_800_000_000;
     const ISSUER: &str = "https://hosted.example";
