@@ -203,7 +203,7 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "recorded"
-sources = ["pkgs/id/ARCHITECTURE.md"]
+sources = ["pkgs/id/ARCHITECTURE.md", "pkgs/id/tests/store_port_boundary.rs"]
 depends_on = "Crate split"
 unblocks = "Atlas integration; alternative backends; IDEA-0543, IDEA-0555, IDEA-0557, IDEA-0563, IDEA-0564, IDEA-0567, IDEA-0568, IDEA-0626"
 

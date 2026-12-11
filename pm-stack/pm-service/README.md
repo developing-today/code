@@ -362,11 +362,15 @@ First wave of the CF-5 programme's M5 surfaces. Per-surface record:
   now inserts one copied page atomically; it requires explicit-offset timestamps
   and normalizes source and receipt times to UTC ISO-8601 with fixed
   millisecond precision. The fixture oracle compares the JSON round-trip to the
-  source page, including health, pagination, and activity coverage/gaps. This
-  adapter is not yet wired to the aggregator's event page or a production
-  schedule. It adds one insert per captured page and no writes to the existing
-  collector/read path (#14865); production binding and live cutover remain
-  gated by #14969.
+  source page, including health, pagination, and activity coverage/gaps.
+  `captureAuthoritativeEventsPage` is an explicit fetch-and-land adapter for
+  the aggregator's `/api/events.json` page: it validates the page-level source
+  snapshot timestamp, preserves the full JSON page verbatim, and sends it
+  through the async atomic writer. It has no runtime caller or production
+  schedule; endpoint credentials and deployment wiring remain outside this
+  code-only slice. It adds one insert per explicit invocation and no writes to
+  the existing collector/read path (#14865); production binding and live
+  cutover remain gated by #14969.
 - **Stayed (later waves):** board and roadmap already serve as the
   §6 routes above; quota/events writers, full events query parity, today, digest, reports,
   /aa, and /chat remain on their current stacks. Their data is not
