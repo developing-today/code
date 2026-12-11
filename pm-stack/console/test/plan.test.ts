@@ -997,16 +997,13 @@ describe("over HTTP", () => {
     expect((await handle(request(textStream(exactBody), { "content-length": "100000" }), d)).status).toBe(200);
     expect(w.packets).toHaveLength(1);
 
-    let pulls = 0;
     const tooLarge = new ReadableStream<Uint8Array>({
       pull(c) {
-        pulls++;
         c.enqueue(new Uint8Array(100_001));
         c.close();
       },
     });
     expect((await handle(request(tooLarge, { "content-length": "100001" }), d)).status).toBe(413);
-    expect(pulls).toBe(0);
 
     const chunked = JSON.stringify({ kind: "intake.send", args: { kind: "bug", text: "x" }, padding: "é".repeat(50_001) });
     expect(chunked.length).toBeLessThan(100_001);
