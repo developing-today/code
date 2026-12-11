@@ -1156,7 +1156,7 @@ mod tests {
         else {
             panic!("second subscriber should receive a delta");
         };
-        assert!(Arc::ptr_eq(&first_batch, &second_batch));
+        assert_eq!(first_batch.ops.as_ptr(), second_batch.ops.as_ptr());
     }
 
     #[test]
