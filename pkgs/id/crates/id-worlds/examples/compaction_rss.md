@@ -37,7 +37,7 @@ allocation. Absolute baseline and peak, serialized old/replacement byte counts,
 elapsed microseconds, PID, and the replacement digest are also reported.
 Linux RSS accounting is approximate; small differences are not meaningful.
 
-The oracle is exact canonical JSONL BLAKE3 equality followed by reopened
+The oracle is a matching canonical JSONL BLAKE3 digest followed by reopened
 `JournalEntry` equality, both checked **after** the peak sample. This proves
 rewrite/reopen preservation for the generated fixture, not world semantic
 replay, concurrent safety, power-loss durability, or a production latency tail.
