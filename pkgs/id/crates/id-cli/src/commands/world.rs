@@ -1115,14 +1115,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     join::given_module(module_hash, release_identity),
                 )
             };
-            let receipt_data = parsed_invitation.as_ref().map(|invite| JoinReceipt {
-                node: invite.node.clone(),
-                world: invite.world.clone(),
-                publisher: invite.publisher.clone(),
-                module_hash: invite.module_hash.clone(),
-                release_identity: invite.release_identity.clone(),
-                command: "id world join --invitation".to_owned(),
-            });
+            let receipt_data = parsed_invitation.as_ref().map(receipt_for_invitation);
             match via {
                 WorldVia::Iroh => {
                     if ssh_host_key.is_some() {
@@ -2072,6 +2065,17 @@ struct JoinReceipt {
     command: String,
 }
 
+fn receipt_for_invitation(invitation: &invitation::WorldInvitation) -> JoinReceipt {
+    JoinReceipt {
+        node: invitation.node.clone(),
+        world: invitation.world.clone(),
+        publisher: invitation.publisher.clone(),
+        module_hash: invitation.module_hash.clone(),
+        release_identity: invitation.release_identity.clone(),
+        command: "id world join --invitation".to_owned(),
+    }
+}
+
 fn write_join_receipt(path: &std::path::Path, receipt: &JoinReceipt) -> Result<()> {
     use std::fs::OpenOptions;
     use std::io::Write as _;
@@ -2623,14 +2627,16 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("join-receipt.json");
-        let receipt = JoinReceipt {
-            node: "11".repeat(32),
-            world: "arena".to_owned(),
-            publisher: "44".repeat(32),
-            module_hash: "22".repeat(32),
-            release_identity: "33".repeat(32),
-            command: "id world join --invitation".to_owned(),
-        };
+        let invitation = invitation::WorldInvitation::new(
+            "11".repeat(32),
+            "arena".to_owned(),
+            "test-capability-not-a-secret".to_owned(),
+            "22".repeat(32),
+            "33".repeat(32),
+            "44".repeat(32),
+        )
+        .unwrap();
+        let receipt = receipt_for_invitation(&invitation);
         write_join_receipt(&path, &receipt).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&saved).unwrap();
@@ -2639,7 +2645,7 @@ mod tests {
         assert_eq!(parsed["module_hash"], "22".repeat(32));
         assert_eq!(parsed["release_identity"], "33".repeat(32));
         assert_eq!(parsed["command"], "id world join --invitation");
-        assert!(!saved.contains("test-capability-not-a-secret"));
+        assert!(!saved.contains(&invitation.capability));
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -2780,18 +2786,7 @@ mod tests {
         assert_eq!(snapshot["snapshot"]["world_id"], "arena");
         let receipt_dir = tempfile::tempdir().unwrap();
         let receipt_path = receipt_dir.path().join("remote-receipt.json");
-        super::write_join_receipt(
-            &receipt_path,
-            &super::JoinReceipt {
-                node: parsed.node.clone(),
-                world: parsed.world.clone(),
-                publisher: parsed.publisher.clone(),
-                module_hash: parsed.module_hash.clone(),
-                release_identity: parsed.release_identity.clone(),
-                command: "id world join --invitation".to_owned(),
-            },
-        )
-        .unwrap();
+        super::write_join_receipt(&receipt_path, &super::receipt_for_invitation(&parsed)).unwrap();
         let receipt = std::fs::read_to_string(&receipt_path).unwrap();
         assert!(receipt.contains("\"world\": \"arena\""));
         assert!(receipt.contains(&parsed.publisher));
