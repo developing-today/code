@@ -54,7 +54,9 @@ use id_core::namespace_definition::{
     NamespaceId, RegistryId, Token,
 };
 use id_core::port::{Port, PortError};
-use id_store::port_adapter::{self, CommitAmbiguity, CommitOutcome, StoreProfile, redb_profile, turso_profile};
+use id_store::port_adapter::{
+    self, CommitAmbiguity, CommitOutcome, StoreProfile, redb_profile, turso_profile,
+};
 
 /// FNV-1a 64-bit digest of `bytes`, hex-encoded. The content
 /// address of a blob in this harness: deterministic, and any

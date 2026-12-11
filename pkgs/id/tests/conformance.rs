@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use id_core::port::{CapabilityId, OperationRequest, Port, PortError, PortKind, negotiate};
 use id_store::port_adapter::{
-    self,     AtomicScope, CommitAmbiguity, CommitOutcome, StoreProfile, TXN_MULTI_RECORD,
+    self, AtomicScope, CommitAmbiguity, CommitOutcome, StoreProfile, TXN_MULTI_RECORD,
     TXN_WHOLE_DATABASE, redb_profile, turso_profile,
 };
 use serde_json::{Value, json};
