@@ -19,6 +19,16 @@ fn ping(payload: Vec<u8>) -> Frame {
     Frame::new(FrameType::Ping, 0, 0, payload).unwrap()
 }
 
+fn window_update(stream_id: u32, amount: u32) -> Frame {
+    Frame::new(
+        FrameType::WindowUpdate,
+        stream_id,
+        0,
+        amount.to_be_bytes().to_vec(),
+    )
+    .unwrap()
+}
+
 #[test]
 fn mapped_stream_zero_control_flood_is_bounded_and_drain_releases_capacity() {
     let mut source = LiveLeg::default();
@@ -96,6 +106,61 @@ fn control_byte_limit_rejects_atomically_including_frames_bypassing_codec() {
     assert_eq!(leg.queued_frames(), 4);
     while leg.pop_next().is_some() {}
     leg.enqueue_control(ping(vec![])).unwrap();
+}
+
+#[test]
+fn enqueue_control_rejects_window_update_without_credit_or_queue_changes() {
+    // Oracle: WINDOW_UPDATE is a source-leg credit mutation, never a control
+    // frame; rejection preserves both mux windows and never emits the frame.
+    let mut leg = LiveLeg::new();
+    assert!(leg.open_stream(1, StreamPriority::Bulk));
+    leg.send_data(Frame::data(1, 0, vec![0; 4]).unwrap())
+        .unwrap();
+    let before_stream = leg.stream_available(1);
+    let before_connection = leg.connection_available();
+
+    let error = leg.enqueue_control(window_update(1, 4)).unwrap_err();
+    assert_eq!(
+        error.error_reason().unwrap(),
+        Some(id::serve_proxy::ErrorReason::ProtocolViolation)
+    );
+    assert_eq!(leg.stream_available(1), before_stream);
+    assert_eq!(leg.connection_available(), before_connection);
+    assert_eq!(leg.queued_frames(), 1);
+    assert_eq!(leg.pop_next().unwrap().ty, FrameType::Data);
+    assert_eq!(leg.pop_next(), None);
+
+    leg.enqueue_control(ping(vec![])).unwrap();
+    assert_eq!(leg.pop_next(), Some(ping(vec![])));
+}
+
+#[test]
+fn paired_window_update_still_grants_credit_on_the_source_leg() {
+    // Oracle: a valid paired WINDOW_UPDATE replenishes only source-leg credit
+    // and is consumed rather than forwarded to the destination leg.
+    let mut source = LiveLeg::new();
+    let mut destination = LiveLeg::new();
+    assert!(source.open_stream(1, StreamPriority::Bulk));
+    assert!(destination.open_stream(2, StreamPriority::Bulk));
+    let mut stream_ids = StreamIdMap::default();
+    assert!(stream_ids.register(1, 2));
+    source
+        .send_data(Frame::data(1, 0, vec![0; 4]).unwrap())
+        .unwrap();
+    let destination_credit = destination.stream_available(2);
+
+    route_paired_frame(
+        &mut source,
+        &mut destination,
+        &stream_ids,
+        PairedLegSide::Left,
+        window_update(1, 4),
+    )
+    .unwrap();
+
+    assert_eq!(source.stream_available(1), Some(64 * 1024));
+    assert_eq!(destination.stream_available(2), destination_credit);
+    assert_eq!(destination.queued_frames(), 0);
 }
 
 proptest! {
