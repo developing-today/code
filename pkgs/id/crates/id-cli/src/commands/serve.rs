@@ -529,6 +529,8 @@ pub struct ServeOptions {
     pub world_idle_secs: Option<u64>,
     /// Serve the worlds directory as a host-mode data root (#10693).
     pub world_host: bool,
+    /// JSON configuration for a hosted world's member read replica.
+    pub world_member_read_replica_config: Option<PathBuf>,
     /// Serve worlds inside this jurisdiction partition only (#3898).
     pub world_partition: Option<String>,
     /// Refuse signed world requests for this many seconds after startup (`0` none).
@@ -973,6 +975,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         world_storage_max_per_account,
         world_idle_secs,
         world_host,
+        world_member_read_replica_config,
         world_partition,
         world_boot_window_secs,
         world_caps,
@@ -1003,6 +1006,10 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // Validate the effective options, not just Clap input: config/programmatic
     // callers must never split hosted control and serving storage roots.
     worlds::validate_partition_options(world, ephemeral, world_host, world_partition.as_deref())?;
+    ensure!(
+        world_member_read_replica_config.is_none() || (world && world_host && !ephemeral),
+        "--world-member-read-replica-config requires durable --world --world-host"
+    );
     // Resolved early (not at the group-warning block below) so the gossip
     // receive task can fold the same log for receipt-side membership scoping
     // (#4363): a channel the receiver holds no fold for scopes to empty.
@@ -1488,6 +1495,10 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
                 ))?))
             })
             .transpose()?;
+        let member_read_replica = world_member_read_replica_config
+            .as_deref()
+            .map(|path| worlds::load_member_read_replica_config(path, runtime))
+            .transpose()?;
         let storage = ServeWorlds {
             ephemeral,
             admin_token: world_admin_token.clone(),
@@ -1520,10 +1531,15 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             partition: world_partition,
         };
         let opener: Arc<dyn id_worlds::world_hub::WorldOpener> = match &host {
-            Some(host) => Arc::new(id_worlds::host_opener::HostedOpener::new(
-                storage,
-                Arc::clone(host),
-            )),
+            Some(host) => {
+                let opener = id_worlds::host_opener::HostedOpener::new(storage, Arc::clone(host));
+                match member_read_replica {
+                    Some(replicas) => {
+                        Arc::new(opener.with_member_read_replica_opener(Arc::new(replicas)))
+                    }
+                    None => Arc::new(opener),
+                }
+            }
             None => Arc::new(storage),
         };
         let hub = WorldHub::new(
