@@ -138,6 +138,24 @@ Invariants pinned by `test/read-api.test.ts`:
   item with no chain serves empty ancestors and the chain-break
   sentence; an unknown ref 404s. Nothing is fabricated.
 
+### CF-7 indexed negative item reads (#14947)
+
+The hosted async `/api/item/<ref>.json` first probes `pm_items_ref_idx`
+with `SELECT 1 ... WHERE ref = ? LIMIT 1`. Missing refs return the same
+structured 404 without loading any pool payload rows. Known refs still
+load the pool for genealogy parity: this is not the completed indexed
+item surface and adds one indexed probe to successful requests.
+
+Projection source: snapshot-landed `pm_items`; migration 0001 creates
+its ref index. Rebuild the index with `REINDEX pm_items_ref_idx` (no new
+writer or schema). `test/read-api-async.test.ts` records the comparison:
+on fixture pools of 0, 1 and 5 rows, negative reads previously materialised
+0, 1 and 5 payload rows respectively; now they materialise zero, and
+`EXPLAIN QUERY PLAN` must select the covering ref index. Sync/async body
+parity remains the response oracle. This is fixture row-count evidence,
+not a live hosted latency measurement; production data/binding and the
+other CF-7 surfaces remain outstanding.
+
 ## H4 slice — surface C agent request acceptance (#14262)
 
 `src/agent-front-door.ts` layers the component H design §§4.2/4.5
