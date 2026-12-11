@@ -9,7 +9,7 @@ import unittest
 
 from unittest.mock import patch
 
-from app_roster import RosterError, find_apps, main, diff_rosters, render_roster, scan_apps
+from app_roster import RosterError, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps
 
 
 def write_app(root: Path, folder: str, app_id: str, hosts: tuple[str, ...]) -> Path:
@@ -142,6 +142,30 @@ class AppRosterTests(unittest.TestCase):
         path.write_text(path.read_text().replace("[interfaces]", "[interfaces]\ncli = false"))
         with self.assertRaisesRegex(RosterError, "expected a table per interface"):
             scan_apps(self.apps)
+
+    def test_matrix_does_not_infer_a_pass_between_apps_or_surface_kinds(self):
+        candidates = find_apps([
+            {"id": app, "hosts": ["web"], "interfaces": ["web"]}
+            for app in ["alpha", "beta"]
+        ], "manifest", [], [])
+        result = execution_matrix(candidates, {("alpha", "host:web"): [{"task": "read"}]})
+        self.assertEqual(result["schema"], "id.app-evidence/1")
+        self.assertEqual(result["manifest_sha256"], "manifest")
+        self.assertEqual([s["status"] for a in result["apps"] for s in a["surfaces"]],
+                         ["historical-receipt", "unverified", "unverified", "unverified"])
+        self.assertEqual(result["apps"][1]["surfaces"][0]["receipts"], [])
+
+    def test_receipts_require_revision_run_and_scope(self):
+        path = self.apps / "receipts.toml"
+        receipt = ('[[receipt]]\napp="alpha"\nsurface="host:web"\ntask="read"\n'
+                   'revision="' + "a" * 40 + '"\nrun="https://github.com/org/repo/actions/runs/1"\n')
+        path.write_text(receipt)
+        self.assertIn(("alpha", "host:web"), load_receipts(path))
+        for invalid in [receipt * 2, receipt.replace("host:", ""), receipt.replace("a" * 40, "abc"),
+                        receipt.replace("https:", "file:"), receipt.replace("read", " ")]:
+            path.write_text(invalid)
+            with self.assertRaises(RosterError):
+                load_receipts(path)
 
 
 if __name__ == "__main__":

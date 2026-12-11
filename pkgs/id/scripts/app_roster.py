@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate or check the manifest-derived packaged app roster.
 
-Usage: python3 -I pkgs/id/scripts/app_roster.py (--write | --check | --find)
+Usage: python3 -I pkgs/id/scripts/app_roster.py (--write | --check | --find | --matrix)
 
 The roster mirrors the immediate-child app.toml discovery rule in
 crates/id-cli/src/app_manifest.rs. Its host values are declarations only,
@@ -26,6 +26,7 @@ ID_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[3]
 APPS_ROOT = ID_ROOT / "apps"
 ROSTER_PATH = ID_ROOT / "book/reference/app-roster.md"
+RECEIPTS_PATH = ID_ROOT / "book/reference/app-receipts.toml"
 APP_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
@@ -191,26 +192,78 @@ def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> d
     }
 
 
+def load_receipts(path: Path) -> dict:
+    """Load historical observations. Never infer a pass for the current build."""
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise RosterError(f"{path}: cannot read receipts: {exc}") from exc
+    if set(data) != {"receipt"} or not isinstance(data["receipt"], list):
+        raise RosterError(f"{path}: expected a receipt array")
+
+    index = {}
+    for number, record in enumerate(data["receipt"], start=1):
+        if (
+            not isinstance(record, dict)
+            or set(record) != {"app", "surface", "task", "revision", "run"}
+            or not all(isinstance(v, str) and v.strip() for v in record.values())
+            or not APP_ID.fullmatch(record["app"])
+            or not re.fullmatch(r"(host|interface):[^:\s]+", record["surface"])
+            or not re.fullmatch(r"[0-9a-f]{40}", record["revision"])
+            or not re.fullmatch(r"https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[1-9][0-9]*", record["run"])
+        ):
+            raise RosterError(f"{path}: invalid receipt {number}")
+        key = (record["app"], record["surface"])
+        items = index.setdefault(key, [])
+        if record in items:
+            raise RosterError(f"{path}: duplicate receipt {number}")
+        items.append(record)
+    return index
+
+
+def execution_matrix(result: dict, index: dict) -> dict:
+    """Keep host and interface evidence separate even when their names coincide."""
+    apps = []
+    for app in result["apps"]:
+        surfaces = []
+        for kind, names in (("host", app["hosts"]), ("interface", app["interfaces"])):
+            for name in sorted(set(names)):
+                key = f"{kind}:{name}"
+                receipts = index.get((app["id"], key), [])
+                surfaces.append({
+                    "surface": key,
+                    "status": "historical-receipt" if receipts else "unverified",
+                    "receipts": receipts,
+                })
+        apps.append({"id": app["id"], "surfaces": surfaces})
+    return {**result, "schema": "id.app-evidence/1", "apps": apps}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true", help="write the generated roster")
     mode.add_argument("--check", action="store_true", help="fail with a row diff if stale")
     mode.add_argument("--find", action="store_true", help="list matching declarations as JSON")
+    mode.add_argument("--matrix", action="store_true", help="join declarations to historical task receipts")
     parser.add_argument("--host", action="append", default=[], help="require this supported host (repeatable)")
     parser.add_argument("--interface", action="append", default=[], help="require this interface table (repeatable)")
     args = parser.parse_args(argv)
-    if (args.host or args.interface) and not args.find:
-        parser.error("--host and --interface require --find")
+    if (args.host or args.interface) and not (args.find or args.matrix):
+        parser.error("--host and --interface require --find or --matrix")
     if any(not value.strip() for value in args.host + args.interface):
         parser.error("filters must be nonempty")
 
     try:
         rows, revision = scan_manifests(tracked_manifest_paths(REPO_ROOT), APPS_ROOT)
-        if args.find:
+        if args.find or args.matrix:
             result = find_apps(rows, revision, args.host, args.interface)
+            if args.matrix:
+                result = execution_matrix(result, load_receipts(RECEIPTS_PATH))
             print(json.dumps(result, sort_keys=True, indent=2))
             return 0
+        if args.check:
+            load_receipts(RECEIPTS_PATH)
         rendered = render_roster(rows, revision)
     except RosterError as exc:
         print(f"app roster: {exc}", file=sys.stderr)
