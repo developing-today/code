@@ -100,12 +100,17 @@ impl id_worlds::world_hub::WorldOpener for MemberReadReplicaOpener {
     fn list(&self) -> Vec<String> {
         vec![self.world.clone()]
     }
+
+    fn durable(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(all(test, feature = "world-state"))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod member_replica_config_tests {
     use super::*;
+    use id_worlds::world_hub::WorldOpener;
 
     // Oracle: the named config opens its verified read-only replica, while
     // a differently named world and create/admin-first access stay primary-only.
@@ -221,6 +226,14 @@ mod member_replica_config_tests {
 
             fn exists(&self, _name: &str) -> bool {
                 true
+            }
+
+            fn list(&self) -> Vec<String> {
+                vec!["arena".to_owned()]
+            }
+
+            fn durable(&self) -> bool {
+                false
             }
         }
 
