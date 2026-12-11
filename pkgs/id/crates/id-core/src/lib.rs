@@ -37,6 +37,7 @@ pub mod connectivity;
 pub mod content_id;
 pub mod custody;
 pub mod discovery;
+pub mod discovery_search;
 pub mod durable_write;
 pub mod existence_receipt;
 pub mod frames;

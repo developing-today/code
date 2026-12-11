@@ -70,6 +70,7 @@
 - [Design: the public registry endpoint — views, filters and honesty rules](design/registry-endpoint.md)
 - [Design: first apps and the ecosystem](design/first-apps.md)
 - [Design: scale, performance and adversarial hardening](design/scale-hardening.md)
+- [Design: signed platform performance evidence](design/platform-performance-class.md)
 - [Roadmap, issue map and the design-record index](design/roadmap-and-issue-map.md)
 - [High-level roadmap](design/high-level-roadmap.md)
 
