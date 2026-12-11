@@ -53,3 +53,31 @@ surface = "interface:cli"
 task = "save an authorized revision without overwriting an existing file"
 revision = "c4d6d38b1f8db4e4b88a4ced25949d8dce1328c8"
 run = "https://github.com/dezren39/fleet/actions/runs/48884148240"
+
+[[receipt]]
+app = "meeting-planner"
+surface = "interface:cli"
+task = "resolve daylight-saving gaps and folds and export a shared calendar slot"
+revision = "84a868ed0db701d8dede6813e95b9b51c8d41562"
+run = "https://github.com/dezren39/fleet/actions/runs/48884975530"
+
+[[receipt]]
+app = "meeting-planner"
+surface = "interface:web"
+task = "download the same iCalendar event in Chromium and check the suggested slot"
+revision = "84a868ed0db701d8dede6813e95b9b51c8d41562"
+run = "https://github.com/dezren39/fleet/actions/runs/48884975530"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:web"
+task = "search and open in script-disabled Chromium and reject open after revocation"
+revision = "152648ec9ee861145eda1d2fb9565f478444d853"
+run = "https://github.com/dezren39/fleet/actions/runs/48888050243"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:web"
+task = "load the basic HTML form, search and open a permitted revision with Lynx"
+revision = "152648ec9ee861145eda1d2fb9565f478444d853"
+run = "https://github.com/dezren39/fleet/actions/runs/48888050243"
