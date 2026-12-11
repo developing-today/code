@@ -5878,7 +5878,11 @@ mod serve_tests {
         let tmp = TempDir::new().unwrap();
         let mut command = StdCommand::new(get_binary_path());
         command.args([
-            "serve", "--ephemeral", "--no-relay", "--no-gossip", "--no-mdns",
+            "serve",
+            "--ephemeral",
+            "--no-relay",
+            "--no-gossip",
+            "--no-mdns",
         ]);
         // SAFETY: runs only in the forked child, touches stack storage and
         // async-signal-safe libc resource-limit calls, and never alters the
