@@ -57,7 +57,10 @@ def terminal(port, app):
     if app_id != "atlas-notes":
         raise ValueError("expected atlas-notes manifest")
     print(display(app["name"]))
-    print("Commands: search WORDS | inspect N | open N | quit")
+    account = "reader-a"
+    session = request(port, app_id, "session", {"account": account})["session"]
+    print("ID session: Reader A")
+    print("Commands: reader a|b | publish | search WORDS | inspect N | open N | quit")
     hits = []
     token = None
     while True:
@@ -71,9 +74,17 @@ def terminal(port, app):
         if command == "quit":
             return
         try:
-            if command == "search" and argument:
+            if command == "reader" and argument in ("a", "b"):
+                account = "reader-" + argument
+                session = request(port, app_id, "session", {"account": account})["session"]
                 hits, token = [], None
-                result = request(port, app_id, "search", {"query": argument})
+                print(f"ID session: Reader {argument.upper()}")
+            elif command == "publish":
+                result = request(port, app_id, "publish", {"session": session})
+                print("Created " + " and ".join(display(item) for item in result["published"]))
+            elif command == "search" and argument:
+                hits, token = [], None
+                result = request(port, app_id, "search", {"query": argument, "session": session})
                 response = result["response"]
                 status = response["status"]
                 if status["kind"] == "unavailable":
@@ -100,14 +111,14 @@ def terminal(port, app):
                 if command == "inspect":
                     explain(hit)
                     continue
-                opened = request(port, app_id, "open", {"token": token, "index": index})
+                opened = request(port, app_id, "open", {"token": token, "index": index, "session": session})
                 if opened["source"] != hit["source"] or opened["provenance_id"] != hit["provenance_id"]:
                     raise ValueError("opened revision differs from the selected result")
                 print(f"Opened: {source_label(opened['source'])}")
                 for paragraph in opened["text"].split("\n"):
                     print(display(paragraph))
             else:
-                print("Commands: search WORDS | inspect N | open N | quit")
+                print("Commands: reader a|b | publish | search WORDS | inspect N | open N | quit")
         except (OSError, http.client.HTTPException):
             hits, token = [], None
             print("Unavailable: local Atlas Notes service. Start the service and search again.")

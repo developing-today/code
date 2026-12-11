@@ -28,6 +28,7 @@ id-core = { path = "../id-core", default-features = false, features = [
   "world",
 ] }
 id-events = { path = "../id-events", default-features = false }
+id-grants = { path = "../id-grants" }
 id-sync = { path = "../id-sync", default-features = false }
 iroh-tickets = "1"
 libc = "0.2"
@@ -43,7 +44,6 @@ subtle = "2"
 tracing = "0.1"
 
 [dev-dependencies]
-id-grants = { path = "../id-grants" }
 id-core = { path = "../id-core", default-features = false, features = [
   "test-utils",
 ] }
