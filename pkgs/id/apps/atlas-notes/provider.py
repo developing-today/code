@@ -30,7 +30,7 @@ def index_documents(path, documents):
             db.execute("INSERT INTO chunks VALUES (?,?,0,?,?,?)", (cid,sid,text,sid,"shareable"))
             db.execute("INSERT INTO session_labels VALUES (?,?,?,?,?,?,?,?)",
                        (sid,"id","note","[]","[]","shareable","high","1.0"))
-            db.execute("INSERT INTO chunks_fts VALUES (?,?)", (cid,text))
+            db.execute("INSERT INTO chunks_fts (rowid,text) VALUES (?,?)", (cid,text))
         db.commit()
 
 class Atlas:
