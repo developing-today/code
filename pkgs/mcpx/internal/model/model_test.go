@@ -207,7 +207,7 @@ func TestProfileRouterAutoUsesConfiguredProviderThenSampling(t *testing.T) {
 	if err != nil || resp.Text != "configured" || resp.Provider != "openai" {
 		t.Fatalf("unprefixed auto result = %+v, %v; want keyed openai provider", resp, err)
 	}
-	resp, err := configured.Generate(context.Background(), Request{Model: "p"})
+	resp, err = configured.Generate(context.Background(), Request{Model: "p"})
 	if err != nil || resp.Text != "configured" || resp.Provider != "openai" {
 		t.Fatalf("profile auto result = %+v, %v; want keyed openai provider", resp, err)
 	}
