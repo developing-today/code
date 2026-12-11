@@ -5,6 +5,7 @@
 // a valid credential reaches only its own binding; unauthenticated
 // and mis-bound requests are refused with an explicit error before
 // any namespace access.
+import { mintWorldCallerContext } from "../src/world-caller-context.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -258,4 +259,46 @@ test("the CSE choice is forwarded only from the caller record; a client header n
   await worker.fetch(req("/v1/state", { authorization: `Bearer ${TOKEN_B}`, "x-client-side-encryption": "1" }), env);
   assert.equal(seen.requests[1].headers.get(HDR_CSE), null);
   assert.equal(seen.requests[1].headers.get("x-client-side-encryption"), null);
+});
+
+// Oracle: standard JWS HS256 verified independently with Web Crypto; exact
+// claims are the service-boundary contract, not world capability authority.
+test("world caller context binds resolved identity, audience and short expiry", async () => {
+  const secret = new Uint8Array(32).fill(42);
+  const config = { secret, issuer: "https://hosted.example", audience: "world-service" };
+  for (const jurisdiction of ["us", "eu"] as const) {
+    const token = await mintWorldCallerContext({ bindingId: A, jurisdiction }, config, 1_800_000_000);
+    const parts = token.split(".");
+    assert.equal(parts.length, 3);
+    assert.deepEqual(JSON.parse(Buffer.from(parts[0], "base64url").toString()), { alg: "HS256", typ: "JWT" });
+    assert.deepEqual(JSON.parse(Buffer.from(parts[1], "base64url").toString()), {
+      iss: config.issuer, aud: config.audience, sub: A, jurisdiction,
+      iat: 1_800_000_000, exp: 1_800_000_030,
+    });
+    assert.match(token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const signature = Buffer.from(parts[2], "base64url");
+    const message = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+    assert.equal(await crypto.subtle.verify("HMAC", key, signature, message), true);
+    const tampered = new TextEncoder().encode(`${parts[0]}.${parts[1]}x`);
+    assert.equal(await crypto.subtle.verify("HMAC", key, signature, tampered), false);
+    const wrongKey = await crypto.subtle.importKey("raw", new Uint8Array(32).fill(43), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    assert.equal(await crypto.subtle.verify("HMAC", wrongKey, signature, message), false);
+  }
+});
+
+test("world caller context refuses invalid key, identity, audience or clock", async () => {
+  const caller = { bindingId: A, jurisdiction: "us" as const };
+  const config = { secret: new Uint8Array(32), issuer: "worker", audience: "world-service" };
+  for (const size of [0, 1, 31]) {
+    await assert.rejects(mintWorldCallerContext(caller, { ...config, secret: new Uint8Array(size) }, 100));
+  }
+  for (const now of [-1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER]) {
+    await assert.rejects(mintWorldCallerContext(caller, config, now));
+  }
+  for (const field of ["issuer", "audience"] as const) {
+    await assert.rejects(mintWorldCallerContext(caller, { ...config, [field]: "" }, 100));
+  }
+  await assert.rejects(mintWorldCallerContext({ ...caller, bindingId: "" }, config, 100));
+  await assert.rejects(mintWorldCallerContext({ ...caller, jurisdiction: "foreign" as never }, config, 100));
 });
