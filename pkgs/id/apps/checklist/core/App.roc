@@ -288,12 +288,12 @@ handle_export_vtodo = |model, args| {
                     done: item.done,
                 })
                 match Icalendar.export_tasks(stamp, tasks) {
-                        Ok(calendar) => { ..model, last_msg: calendar }
-                        Err(Icalendar.TaskFailure.EmptyCalendar) => { ..model, last_msg: "ERROR: vtodo_empty_list" }
-                        Err(Icalendar.TaskFailure.TooManyTasks) => { ..model, last_msg: "ERROR: vtodo_list_too_large" }
-                        Err(Icalendar.TaskFailure.BadStamp) => { ..model, last_msg: "ERROR: invalid_vtodo_stamp" }
-                        Err(Icalendar.TaskFailure.BadTask({ reason, .. })) =>
-                            { ..model, last_msg: "ERROR: invalid_vtodo_task ${vtodo_task_problem(reason)}" }
+                    Ok(calendar) => { ..model, last_msg: calendar }
+                    Err(Icalendar.TaskFailure.EmptyCalendar) => { ..model, last_msg: "ERROR: vtodo_empty_list" }
+                    Err(Icalendar.TaskFailure.TooManyTasks) => { ..model, last_msg: "ERROR: vtodo_list_too_large" }
+                    Err(Icalendar.TaskFailure.BadStamp) => { ..model, last_msg: "ERROR: invalid_vtodo_stamp" }
+                    Err(Icalendar.TaskFailure.BadTask({ reason, .. })) =>
+                        { ..model, last_msg: "ERROR: invalid_vtodo_task ${vtodo_task_problem(reason)}" }
                 }
             }
         }
