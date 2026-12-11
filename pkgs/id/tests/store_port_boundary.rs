@@ -7,8 +7,9 @@
 //! assignments below.
 //!
 //! Each mapped port has one concrete type family and authority. Multiple
-//! ports may share an owning crate. The local [`StorePort`] trait is implemented once per port,
-//! for that port's own type only, so assigning a second port's kind or
+//! ports may share an owning crate. The local [`StorePort`] trait is
+//! implemented once per port, for that port's own type only, so assigning a
+//! second port's kind or
 //! authority to a type is a compile error at the `impl` site, and the
 //! runtime classification validator rejects any table that flattens two
 //! ports into one kind.
@@ -106,7 +107,7 @@ enum FlatteningError {
 }
 
 /// Validate a classification table against the boundary invariant:
-/// exactly the four known kinds, each exactly once, each with its own
+/// each required kind exactly once, each with its own
 /// authority.
 fn validate_classification(entries: &[PortEntry]) -> Result<(), FlatteningError> {
     let mut kinds = BTreeSet::new();
@@ -237,7 +238,7 @@ fn fixture_rejects_flattening_all_stores_into_one() {
     assert_eq!(
         validate_classification(&flattened),
         Err(FlatteningError::DuplicateKind("store")),
-        "a fixture that flattens the four ports into one store kind must be rejected"
+        "a fixture that flattens the mapped ports into one store kind must be rejected"
     );
 
     // Flattening by authority instead of by kind is rejected too: neither
