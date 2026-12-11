@@ -3750,6 +3750,7 @@
       "id": "id.rust.crate-tests",
       "paths": [
         "pkgs/id/crates/id-caps/tests/query_cap_non_interference.rs",
+        "pkgs/id/crates/id-caps/tests/query_policy.rs",
         "pkgs/id/crates/id-client/tests/android_dependency_boundary.rs",
         "pkgs/id/crates/id-client/tests/authenticated_session.rs",
         "pkgs/id/crates/id-client/tests/enrollment_envelope.rs",

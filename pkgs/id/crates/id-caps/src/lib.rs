@@ -51,6 +51,7 @@ pub mod portal;
 pub mod preflight;
 pub mod query_cap;
 pub mod query_ceiling;
+pub mod query_policy;
 pub mod role_config;
 pub mod shared_review;
 pub mod specialization;

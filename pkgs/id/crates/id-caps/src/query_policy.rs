@@ -1,0 +1,81 @@
+//! Graph-wide data classification composed with existing graph authority.
+//!
+//! This policy is for trusted server-side callers of
+//! [`id_core::graph::query::run`]. It does not change the standalone
+//! capability-serving functions in [`crate::query_cap`]. Mixed-class
+//! rows/fields require a separate projection; classify a whole graph at
+//! its maximum effective level when using this adapter (#22047).
+
+use std::collections::HashMap;
+
+use id_core::graph::query::{DisclosureProfile, GraphReadPolicy};
+use id_core::signed_envelope::LogicalGraphId;
+use sha2::{Digest as _, Sha256};
+
+/// Data sensitivity and requester clearance, ordered S0 through S3 (#5817).
+/// This is not a provider manifest's effect/risk classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum QuerySensitivity {
+    /// Public.
+    S0,
+    /// Internal.
+    S1,
+    /// Confidential: the classification of genuinely unclassified data.
+    #[default]
+    S2,
+    /// Restricted: never available to remote queries.
+    S3,
+}
+
+/// Execution origin resolved by the serving server, never by query input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryOrigin {
+    /// Local execution.
+    Local,
+    /// Remote execution; restricted data is always withheld.
+    Remote,
+}
+
+/// A deny-wins decorator over graph authority and trusted classifications.
+///
+/// Classification never grants access by itself. The server supplies the
+/// effective maximum classification for each graph, requester clearance,
+/// and origin. A missing label means S2, not public. Do not omit known S3
+/// labels or let the client select its own clearance/origin.
+pub struct ClassifiedGraphPolicy<'a> {
+    /// Existing graph authority; its revocation generation is preserved.
+    pub authority: &'a dyn GraphReadPolicy,
+    /// Server-owned classification catalogue, uniformly applied per graph.
+    pub classifications: &'a HashMap<LogicalGraphId, QuerySensitivity>,
+    /// Requester's server-resolved clearance.
+    pub clearance: QuerySensitivity,
+    /// Server-resolved execution origin.
+    pub origin: QueryOrigin,
+}
+
+impl GraphReadPolicy for ClassifiedGraphPolicy<'_> {
+    fn may_read(&self, _graph: &LogicalGraphId) -> bool {
+        // Safe deny-all scaffold for the failing-first acceptance test.
+        false
+    }
+
+    fn authority_generation(&self) -> u64 {
+        let mut hash = Sha256::new();
+        hash.update(b"id/classified-graph-policy/v1\0");
+        hash.update(self.authority.authority_generation().to_be_bytes());
+        hash.update([self.clearance as u8]);
+        hash.update([match self.origin {
+            QueryOrigin::Local => 0,
+            QueryOrigin::Remote => 1,
+        }]);
+        let digest = hash.finalize();
+        let mut generation = [0_u8; 8];
+        generation.copy_from_slice(&digest[..8]);
+        u64::from_be_bytes(generation)
+    }
+
+    fn disclosure_profile(&self) -> DisclosureProfile {
+        // S3 withholding must not reveal whether a named graph exists.
+        DisclosureProfile::LowDisclosure
+    }
+}
