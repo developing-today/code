@@ -534,49 +534,6 @@ fn format_message(
     Ok(formatted)
 }
 
-fn format_message(
-    source: &str,
-    locale: &LanguageIdentifier,
-    message_id: &str,
-    arguments: &MessageArguments,
-) -> Result<String, LocalizationError> {
-    let resource = parse_resource(source)?;
-    let mut bundle = FluentBundle::new(vec![locale.clone()]);
-    bundle
-        .add_builtins()
-        .map_err(|error| LocalizationError::InvalidResource(format!("{error:?}")))?;
-    bundle
-        .add_resource(resource)
-        .map_err(|errors| LocalizationError::InvalidResource(format!("{errors:?}")))?;
-    let message = bundle
-        .get_message(message_id)
-        .ok_or_else(|| LocalizationError::UnknownMessage(message_id.to_owned()))?;
-    let pattern = message
-        .value()
-        .ok_or_else(|| LocalizationError::UnsupportedConstruct(message_id.to_owned()))?;
-    let mut fluent_arguments = FluentArgs::new();
-    for (key, value) in arguments {
-        match value {
-            MessageArgument::Text(value) => fluent_arguments.set(key.as_str(), value.as_str()),
-            MessageArgument::Number(value) => fluent_arguments.set(
-                key.as_str(),
-                FluentNumber::new(f64::from(*value), FluentNumberOptions::default()),
-            ),
-        }
-    }
-    let mut errors = Vec::new();
-    let formatted = bundle
-        .format_pattern(pattern, Some(&fluent_arguments), &mut errors)
-        .into_owned();
-    if !errors.is_empty() {
-        return Err(LocalizationError::FormatFailure {
-            message: message_id.to_owned(),
-            details: format!("{errors:?}"),
-        });
-    }
-    Ok(formatted)
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -748,7 +705,7 @@ long-label = عنوان عربي طويل { $value }
         ));
     }
 
-    proptest! {
+    proptest::proptest! {
         #[test]
         fn arbitrary_overlay_text_cannot_add_host_record_keys(value in "[A-Za-z0-9_-]{1,48}") {
             // Oracle: message keys outside the packaged allow-list are
@@ -758,7 +715,7 @@ long-label = عنوان عربي طويل { $value }
                 source: format!("checklist-event-id = {value}"),
                 ..arabic_overlay()
             };
-            prop_assert!(matches!(
+            proptest::prop_assert!(matches!(
                 catalog.validate_overlay(overlay),
                 Err(LocalizationError::NonTranslatableMessage(_))
             ));
