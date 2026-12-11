@@ -566,7 +566,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       button.setAttribute("data-world-form-action", action.id);
       if (kind === "cancel") button.className = "id-world-form-cancel";
       button.addEventListener("click", () => {
-        const current = active?.form_id === form.form_id ? active : form;
+        const current: FormSurface = active && active.form_id === form.form_id ? active : form;
         const frame = formResultFrame(current, action.id, collect(current));
         if (frame) options.send(frame);
       });
