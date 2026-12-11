@@ -6,6 +6,77 @@ This page maintains bounded, normal-entry-point execution receipts for a utility
 and a game; it is not an exhaustive conformance matrix. See also the curated
 [starter catalogue](../research/starter-catalogue.md).
 
+## Find candidates for a host pair
+
+From a repository checkout with Python 3.11 or later, ask for the intersection
+of all the declarations you need. Use the first query for apps that declare
+both interface tables and the second for programs that declare both runtimes.
+
+```sh
+python3 -I pkgs/id/scripts/app_roster.py --find --interface web --interface cli
+python3 -I pkgs/id/scripts/app_roster.py --find --host roc-stdio --host roc-html
+```
+
+Atlas Notes has direct interfaces. A program with a stdio adapter can lack a
+CLI command table. Keep those queries separate unless you need both contracts.
+You can combine filters, repeat them or omit them to return every tracked app.
+Names match exactly. An unknown name yields a successful empty list.
+
+The JSON format `id.app-declarations/1` records the required names, app IDs,
+host lists and interface table names. Its manifest hash covers all inputs,
+including excluded apps. A table name alone says nothing about its completeness.
+Run each candidate through its normal entry point before recording a pass.
+
+## Inspect evidence by app
+
+Run `python3 -I pkgs/id/scripts/app_roster.py --matrix` with any of the same
+filters. Filters select apps. Each matching app retains every declared host and
+interface, including untested ones. An empty surface list means the manifest
+declares neither. A receipt for a WebAssembly runtime does not certify a web
+interface, even when both are in the same package.
+
+The `id.app-evidence/1` JSON distinguishes `unverified` from `historical-receipt`.
+Read the task, run and source revision before using a receipt. These are
+selected successful observations. They do not predict the current build.
+The manifest digest identifies the candidate set only.
+
+To record another observation, append a table to the [receipt ledger](app-receipts.toml).
+Use the exact app ID, a declared `host:name` or `interface:name`, a specific
+task, the full source commit and the Fleet run URL. Confirm the target
+command and observed result in that run first. The roster check validates the
+record shape offline. Removed surfaces retain their history in the ledger and
+disappear from the current matrix.
+
+## Try a task across two hosts
+
+### Find a meeting time without a calendar account
+
+In [Meeting Planner](../../apps/meeting-planner/README.md), use Python 3.11 or later
+with IANA time zone data. Run from the repository root.
+
+```sh
+cd pkgs/id/apps/meeting-planner
+python3 planner.py plan --at 2026-03-12T08:30 --from-zone America/Chicago --zones Europe/London --minutes 30
+python3 planner.py serve
+```
+
+Open the printed URL and enter the same date, local time, cities and duration.
+The first shared slot starts at 09:00 Chicago time and 14:00 London time.
+Download the suggested calendar event. The [cross-host run](https://github.com/dezren39/fleet/actions/runs/48884975530)
+compared the file with terminal output and exercised a skipped and a repeated
+local hour. The example uses a fixed date so the expected offset is reproducible.
+
+### Read a note without JavaScript
+
+Start [Atlas Notes](../../apps/atlas-notes/README.md) with its local session helper.
+Publish the sample notes as Reader A and grant Reader B the orchard revision.
+Choose **Search using basic HTML** at `/atlas-notes`. As Reader B, search for
+`orchard` and open `note-a` at `r2`. Repeat the search, revoke from the
+other host before opening, and expect the old result to be refused.
+The [basic HTML run](https://github.com/dezren39/fleet/actions/runs/48888050243)
+exercised Chromium without scripts and a Lynx form submission. Lynx is a text
+browser using the web interface. Its receipt stays separate from the CLI.
+
 ## Coverage and receipts
 
 The [QOTD manifest](../../apps/qotd/app.toml) and

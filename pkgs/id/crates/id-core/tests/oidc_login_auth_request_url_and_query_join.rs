@@ -6,16 +6,16 @@
     missing_debug_implementations
 )]
 
-use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use id_core::login_binding::AuthAccount;
 use id_core::oidc_login::{
-    AuthorizationRequest, IdTokenPolicy, Jwks, MAX_ID_TOKEN_BYTES, OidcError, PKCE_METHOD, Pkce,
-    random_token, token_request_body, validate_id_token,
+    random_token, token_request_body, validate_id_token, AuthorizationRequest, IdTokenPolicy, Jwks,
+    OidcError, Pkce, MAX_ID_TOKEN_BYTES, PKCE_METHOD,
 };
 use ring::rand::SystemRandom;
-use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
-use serde_json::{Value as Json, json};
+use ring::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_FIXED_SIGNING};
+use serde_json::{json, Value as Json};
 
 const ISSUER: &str = "https://accounts.example";
 const CLIENT: &str = "client-app.example";
@@ -107,9 +107,18 @@ fn authorization_request_url_encodes_params_and_preserves_existing_query() {
         "https://app.example/cb",
         &pkce,
     );
-    assert!(
-        req_with_query
-            .url()
-            .starts_with("https://idp.example/auth?prompt=consent&")
+    assert!(req_with_query
+        .url()
+        .starts_with("https://idp.example/auth?prompt=consent&"));
+
+    let req_with_fragment = AuthorizationRequest::new(
+        "https://idp.example/auth#section",
+        "client-3",
+        "https://app.example/cb",
+        &pkce,
     );
+    let url = req_with_fragment.url();
+    assert!(url.starts_with("https://idp.example/auth?response_type=code&"));
+    assert!(url.ends_with("#section"));
+    assert!(url.find("response_type=code").unwrap() < url.find('#').unwrap());
 }
