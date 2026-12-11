@@ -385,7 +385,7 @@ pub use discovery::{
     PeerDiscovery, PeerInfo, ResolvedConfig, STALE_CHECK_INTERVAL, STALE_THRESHOLD, defaults,
     defaults_provenance, resolve_config,
 };
-pub use id_cli::cli::{Cli, Command, KeyCommand, KeysetCommand, TagCommand, WorldCommand};
+pub use id_cli::cli::{Cli, Command, KeyCommand, KeysetCommand, TagCommand};
 pub use id_cli::commands::{
     PeekOptions, PeersOptions, ReplContext, ReplContextInner, SearchOptions, ServeInfo,
     ServeOptions, cmd_find, cmd_find_matches, cmd_get_local, cmd_get_multi, cmd_get_one,

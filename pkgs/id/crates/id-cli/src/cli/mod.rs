@@ -389,16 +389,6 @@ fn parse_world_partition(raw: &str) -> Result<String, String> {
     }
 }
 
-/// The arguments of `id serve`, extracted from the `Command`
-/// variant into their own `Args` struct (#4751): clap's derive inlines
-/// a struct-style variant's argument construction into the parent
-/// enum's `augment_subcommands`, and at this variant's size the
-/// generated function's stack frame - summed with the Cli/Command
-/// frames above it - overflows the default thread stack on every
-/// parse in debug builds, aborting the lib test binary. As a tuple
-/// variant over an `Args` struct, the construction lives in its own
-/// functions (ServeArgs::augment_args / from_arg_matches) and the
-/// parent enum's frame stays small.
 /// The arguments of `id join`: one canonical invitation ticket and the
 /// non-identity connection options the existing invitation join supports.
 #[derive(Args, Debug)]
@@ -454,6 +444,16 @@ impl JoinTicketArgs {
     }
 }
 
+/// The arguments of `id serve`, extracted from the `Command`
+/// variant into their own `Args` struct (#4751): clap's derive inlines
+/// a struct-style variant's argument construction into the parent
+/// enum's `augment_subcommands`, and at this variant's size the
+/// generated function's stack frame - summed with the Cli/Command
+/// frames above it - overflows the default thread stack on every
+/// parse in debug builds, aborting the lib test binary. As a tuple
+/// variant over an `Args` struct, the construction lives in its own
+/// functions (ServeArgs::augment_args / from_arg_matches) and the
+/// parent enum's frame stays small.
 #[derive(Args, Debug)]
 pub struct ServeArgs {
     /// Use in-memory storage instead of persistent disk storage.
