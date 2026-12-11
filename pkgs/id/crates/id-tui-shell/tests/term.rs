@@ -77,7 +77,11 @@ fn physical_arrows_reach_document_input_once_per_plain_press() {
             keys.handle(key).unwrap(),
             Action::Send(frames::input(sequence, None).unwrap())
         );
-        for modifier in [KeyModifiers::SHIFT, KeyModifiers::CONTROL, KeyModifiers::ALT] {
+        for modifier in [
+            KeyModifiers::SHIFT,
+            KeyModifiers::CONTROL,
+            KeyModifiers::ALT,
+        ] {
             assert_eq!(term::key(&press(code, modifier)), None);
         }
         for kind in [KeyEventKind::Repeat, KeyEventKind::Release] {
