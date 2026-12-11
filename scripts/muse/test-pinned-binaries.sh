@@ -6,7 +6,7 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TOOL="$HERE/pinned-binaries.sh"
+TOOL="${TOOL:-$HERE/pinned-binaries.sh}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fails=0
@@ -87,11 +87,115 @@ printf '%s\n' "$data" >"$WORK/missing-header.tsv"
 "$TOOL" --validate --table "$WORK/missing-header.tsv" >/dev/null 2>&1
 check_rc "missing-header-rejected" 1 $?
 
+# A blank interior field plus a seventh column can be collapsed by Bash's
+# whitespace IFS and misread as a valid six-column row.
+{
+  printf '%s\n' "$header"
+  printf '%s\n' $'tailscale\t\t1.104.7\thttps://example.invalid/tailscale.tgz\te56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c\ttgz\t--version'
+} >"$WORK/shifted-empty-column.tsv"
+"$TOOL" --validate --table "$WORK/shifted-empty-column.tsv" >/dev/null 2>&1
+check_rc "empty-column-and-extra-field-rejected" 1 $?
+
 # --- case 7: usage errors exit 2 ---------------------------------------
 "$TOOL" >/dev/null 2>&1
 check_rc "no-mode-is-usage-error" 2 $?
 "$TOOL" --report --bogus >/dev/null 2>&1
 check_rc "unknown-flag-is-usage-error" 2 $?
+
+# --- case 8: verified artifacts stage without changing live binaries ----
+FIXTURES="$WORK/fixtures"
+mkdir -p "$FIXTURES/ts/tailscale_1.2.3_amd64" "$FIXTURES/live"
+printf '#!/bin/sh\necho tailscale\n' >"$FIXTURES/ts/tailscale_1.2.3_amd64/tailscale"
+printf '#!/bin/sh\necho tailscaled\n' >"$FIXTURES/ts/tailscale_1.2.3_amd64/tailscaled"
+tar -czf "$FIXTURES/tailscale_1.2.3_amd64.tgz" -C "$FIXTURES/ts" tailscale_1.2.3_amd64
+python3 - "$FIXTURES/bws-1.2.3.zip" <<'PY'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr("bws-x86_64/bws", "#!/bin/sh\necho bws\n")
+PY
+python3 - "$FIXTURES/restic-1.2.3.bz2" <<'PY'
+import bz2
+import sys
+with open(sys.argv[1], "wb") as output:
+    output.write(bz2.compress(b"#!/bin/sh\necho restic\n"))
+PY
+TS_SHA=$(sha256sum "$FIXTURES/tailscale_1.2.3_amd64.tgz" | cut -d' ' -f1)
+BWS_SHA=$(sha256sum "$FIXTURES/bws-1.2.3.zip" | cut -d' ' -f1)
+RESTIC_SHA=$(sha256sum "$FIXTURES/restic-1.2.3.bz2" | cut -d' ' -f1)
+printf 'binary\tversion\turl\tsha256\tformat\tversion_args\n' >"$WORK/stage.tsv"
+printf 'tailscale\t1.2.3\thttps://example.invalid/tailscale_1.2.3_amd64.tgz\t%s\ttgz\t--version\n' "$TS_SHA" >>"$WORK/stage.tsv"
+printf 'tailscaled\t1.2.3\thttps://example.invalid/tailscale_1.2.3_amd64.tgz\t%s\ttgz\t--version\n' "$TS_SHA" >>"$WORK/stage.tsv"
+printf 'bws\t1.2.3\thttps://example.invalid/bws-1.2.3.zip\t%s\tzip\t--version\n' "$BWS_SHA" >>"$WORK/stage.tsv"
+printf 'restic\t1.2.3\thttps://example.invalid/restic-1.2.3.bz2\t%s\tbz2\tversion\n' "$RESTIC_SHA" >>"$WORK/stage.tsv"
+printf 'op\t-\t-\t-\t-\t--version\n' >>"$WORK/stage.tsv"
+mkdir -p "$WORK/fakebin"
+cat >"$WORK/fakebin/curl" <<'SH'
+#!/bin/sh
+out=
+url=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+  -o) out=$2; shift 2 ;;
+  -*) shift ;;
+  *) url=$1; shift ;;
+  esac
+done
+cp "$FIXTURES/$(basename "$url")" "$out"
+if [ -n "${RACE_DEST:-}" ]; then
+  mkdir "$RACE_DEST" 2>/dev/null || true
+fi
+SH
+chmod +x "$WORK/fakebin/curl"
+printf 'live-restic-before\n' >"$FIXTURES/live/restic"
+out="$(FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" "$TOOL" --stage --stage-dir "$WORK/staged" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check "verified-artifacts-stage" "staged verified binaries" "$out" "$rc"
+for binary in tailscale tailscaled bws restic; do
+  if [ -x "$WORK/staged/$binary" ]; then
+    echo "PASS staged-executable-$binary"
+  else
+    echo "FAIL staged-executable-$binary"
+    fails=$((fails + 1))
+  fi
+done
+op_staged=1
+[ -e "$WORK/staged/op" ] || op_staged=0
+check_rc "unpinned-op-not-staged" 0 "$op_staged"
+live_rc=1
+cmp -s "$FIXTURES/live/restic" <(printf 'live-restic-before\n') && live_rc=0
+check_rc "live-binary-untouched" 0 "$live_rc"
+
+# A bad artifact leaves no partial stage directory.
+sed "s/$BWS_SHA/$(printf '%064d' 0)/" "$WORK/stage.tsv" >"$WORK/bad-stage.tsv"
+FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" "$TOOL" --stage --stage-dir "$WORK/bad-staged" --table "$WORK/bad-stage.tsv" >/dev/null 2>&1
+check_rc "stage-checksum-failure" 1 $?
+partial_stage=0
+[ -e "$WORK/bad-staged" ] && partial_stage=1
+check_rc "checksum-failure-no-partial-directory" 0 "$partial_stage"
+
+# Existing destinations are never overwritten.
+mkdir "$WORK/existing-stage"
+printf 'preserve\n' >"$WORK/existing-stage/marker"
+FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" "$TOOL" --stage --stage-dir "$WORK/existing-stage" --table "$WORK/stage.tsv" >/dev/null 2>&1
+check_rc "stage-destination-must-be-new" 1 $?
+preserved_rc=1
+grep -q '^preserve$' "$WORK/existing-stage/marker" && preserved_rc=0
+check_rc "existing-stage-preserved" 0 "$preserved_rc"
+
+# A destination created during download must not be replaced at publication.
+# The oracle is the destination's unchanged empty state and the nonzero result.
+RACE_DEST="$WORK/raced-stage" FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" \
+  "$TOOL" --stage --stage-dir "$WORK/raced-stage" --table "$WORK/stage.tsv" >/dev/null 2>&1
+check_rc "stage-raced-empty-destination" 1 $?
+raced_contents=1
+[ ! -e "$WORK/raced-stage/tailscale" ] && raced_contents=0
+check_rc "raced-empty-destination-preserved" 0 "$raced_contents"
+
+"$TOOL" --stage >/dev/null 2>&1
+check_rc "stage-requires-directory" 2 $?
+"$TOOL" --report --stage-dir "$WORK/wrong-mode" >/dev/null 2>&1
+check_rc "stage-directory-only-with-stage" 2 $?
 
 if [ "$fails" -eq 0 ]; then
   echo "ALL PASS"
