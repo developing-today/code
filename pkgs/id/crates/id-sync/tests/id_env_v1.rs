@@ -7,12 +7,15 @@
 use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
     Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
-    CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError, EnvelopeFieldsV1,
-    JournalBuffer, JournalBufferError, JournalLinkV1, PayloadV1, ReplyRouteV1, check_carrier_floor,
-    check_reply_route_floor, open_frame,
+    CanonicalIngress, CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError,
+    EnvelopeFieldsV1, IngressError, IngressOutcome, JournalBuffer, JournalBufferError,
+    JournalLinkV1, PayloadV1, ReplyRouteV1, check_carrier_floor, check_reply_route_floor,
+    open_frame,
 };
 use id_sync::wire_frame::carrier::{self, CarrierClass};
-use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES};
+use id_sync::wire_frame::{
+    ErrorCode, FLAG_ENCRYPTED, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES,
+};
 use proptest::{prop_assert, prop_assert_eq};
 
 fn hex(bytes: &[u8]) -> String {
@@ -670,6 +673,67 @@ fn bounded_journal_buffer_releases_a_contiguous_chain_after_its_gap_arrives() {
         ]
     );
     assert_eq!(buffer.buffered_len(), 0);
+}
+
+#[test]
+fn canonical_ingress_buffers_carrier_arrival_and_admits_the_released_journal_in_order() {
+    // Oracle: the signed journal links define order regardless of carrier arrival;
+    // admission must receive only the contiguous prefix and mark exact replay duplicate.
+    let make_entry = |seq: u64, previous: [u8; 32], id: u8| {
+        let mut entry = fields(0, id, &[id]);
+        entry.body_kind = BodyKindV1::JournalAppend;
+        entry.journal_link = Some(JournalLinkV1 {
+            start_id: [0xD1; 32],
+            prev_hash: previous,
+            seq,
+        });
+        entry.sign(&key(3)).unwrap()
+    };
+    let first = make_entry(0, [0; 32], 0xD2);
+    let second = make_entry(1, first.content_hash().unwrap(), 0xD3);
+    let unit = |entry: &CanonicalEnvelopeV1| {
+        let frame_bytes = entry.to_frame(carrier_frame(), Some(&route())).unwrap();
+        carrier::wrap(CarrierClass::Text, &frame_bytes).unwrap()
+    };
+    let first_unit = unit(&first);
+    let second_unit = unit(&second);
+    let mut ingress = CanonicalIngress::new(4);
+
+    assert_eq!(
+        ingress.receive("email", 1, &second_unit, 1_200_000, |_| false),
+        Ok(IngressOutcome::Buffered { waiting: 1 })
+    );
+    assert_eq!(
+        ingress.receive("email", 1, &first_unit, 1_200_000, |_| false),
+        Ok(IngressOutcome::Admitted(vec![
+            Admitted::Fresh,
+            Admitted::Fresh
+        ]))
+    );
+    assert_eq!(
+        ingress.receive("email", 1, &first_unit, 1_200_000, |_| false),
+        Ok(IngressOutcome::Admitted(vec![Admitted::Duplicate]))
+    );
+}
+
+#[test]
+fn canonical_ingress_does_not_trust_an_unsigned_encrypted_frame_flag_for_its_floor() {
+    // Oracle: carrier floors use the registered carrier tier unless encryption
+    // has separate proof; a mutable frame flag alone cannot raise that tier.
+    let mut carrier_frame = carrier_frame();
+    carrier_frame.flags |= FLAG_ENCRYPTED;
+    let frame_bytes = envelope().to_frame(carrier_frame, Some(&route())).unwrap();
+    let unit = carrier::wrap(CarrierClass::Text, &frame_bytes).unwrap();
+    let mut ingress = CanonicalIngress::new(4);
+
+    assert_eq!(
+        ingress.receive("email", 2, &unit, 1_200_000, |_| false),
+        Err(IngressError::Envelope(EnvelopeError::CarrierDowngrade {
+            carrier: "email".to_owned(),
+            tier: 1,
+            required: 2,
+        }))
+    );
 }
 
 #[test]

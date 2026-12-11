@@ -5409,6 +5409,7 @@ dependencies = [
  "id-caps",
  "id-core",
  "id-events",
+ "id-grants",
  "id-sync",
  "iroh",
  "iroh-base",

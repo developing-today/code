@@ -3346,6 +3346,19 @@
       "notes": "Basic-tier PR gate for the deploy registry checks (#7322); before this workflow the two checks ran only in the full flake check on main / the nix-ci schedule."
     },
     {
+      "id": "pkgs.deploy.drift-census-target",
+      "paths": ["pkgs/deploy/test_drift_census_target.py"],
+      "invocation": "python3 -I pkgs/deploy/test_drift_census_target.py",
+      "venue": {
+        "workflow": ".github/workflows/deploy-flake-checks.yml",
+        "job_step": "deploy-flake-checks / Test sandbox drift census target wiring (#14134 U1)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [14134]
+    },
+    {
       "id": "cargo-target-broker.python",
       "paths": [
         "infra/cargo-target-broker/tests/test_cargo_target_broker.py",
@@ -3491,6 +3504,21 @@
       },
       "status": "mapped",
       "notes": "Existing nightly full-flake check runs test-sandbox over default workspace members; this crate's integration targets are distinct from the five explicit PR targets added by #10329."
+    },
+    {
+      "id": "id.rust.id-directory.atlas-reader-grant",
+      "paths": [
+        "pkgs/id/crates/id-directory/tests/atlas_reader_grant.rs"
+      ],
+      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "test-sandbox / cargo nextest --all-features",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Exercises the DirectoryAuth session, rooted selective grant, and reader-scoped search/open composition."
     },
     {
       "id": "id.rust.id-events.integration",
