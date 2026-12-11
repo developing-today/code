@@ -26,7 +26,7 @@ pub use crate::world_limits::SandboxLimits;
 /// One kind of guest invocation, as counted by [`CallMetrics`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GuestCall {
-    /// Module start function plus `plaza_init`, run once at instantiation.
+    /// Module start function, ABI negotiation and `plaza_init`, run once at instantiation.
     Init,
     /// `plaza_update`, including the input allocation and free around it.
     Update,
@@ -612,6 +612,26 @@ impl Sandbox {
         let instance = Instance::new(&mut store, &self.module, &[]).map_err(|e| {
             anyhow::anyhow!("instantiate guest (start functions are fuel-limited): {e}")
         })?;
+        // Missing getter means legacy v1. Check export presence, not just
+        // get_func: a non-function export must fail rather than opt out.
+        if instance
+            .get_export(&mut store, "plaza_abi_version")
+            .is_some()
+        {
+            let getter = instance
+                .get_typed_func::<(), i32>(&mut store, "plaza_abi_version")
+                .map_err(|e| {
+                    anyhow::anyhow!("guest `plaza_abi_version` must be `() -> i32`: {e}")
+                })?;
+            let version = getter.call(&mut store, ()).map_err(|e| {
+                anyhow::anyhow!("guest `plaza_abi_version` failed (trap or fuel exhausted): {e}")
+            })?;
+            ensure!(
+                i64::from(version) == i64::from(crate::program_bundle::PLAZA_ABI_VERSION),
+                "unsupported guest ABI version {version}; this runner supports v{} only",
+                crate::program_bundle::PLAZA_ABI_VERSION
+            );
+        }
         let memory = instance
             .get_memory(&mut store, "memory")
             .ok_or_else(|| anyhow::anyhow!("guest must export linear memory as `memory`"))?;
@@ -715,8 +735,8 @@ impl Sandbox {
         let model = init.call(&mut store, seed.cast_signed()).map_err(|e| {
             anyhow::anyhow!("guest `plaza_init` failed (trap or fuel exhausted): {e}")
         })?;
-        // One budget covers the start function and `plaza_init`: both ran
-        // on the fuel set above.
+        // One budget covers the start function, ABI getter and `plaza_init`:
+        // all ran on the fuel set above, without a refill between them.
         let mut metrics = CallMetrics::default();
         metrics.record(GuestCall::Init, fuel_spent(&store, self.limits.fuel));
         Ok(WorldInstance {
@@ -1665,6 +1685,147 @@ mod tests {
     fn compile(wat: &str, limits: SandboxLimits) -> Result<Sandbox> {
         let wasm = wat::parse_str(wat)?;
         Sandbox::compile(&wasm, limits)
+    }
+
+    // Oracle for ABI negotiation tests: roc-world/ABI.md version policy.
+    // Add an export to a complete legacy-v1 guest without a binary fixture.
+    fn abi_guest(export: &str) -> String {
+        ECHO.replacen("(module", &format!("(module {export}"), 1)
+    }
+
+    #[test]
+    fn test_abi_negotiation_absent_is_legacy_v1() {
+        let mut world = compile(ECHO, SandboxLimits::default())
+            .unwrap()
+            .instantiate(7)
+            .unwrap();
+        assert_eq!(world.view().unwrap(), b"hello");
+    }
+
+    #[test]
+    fn test_abi_negotiation_one_runs_once_before_init() {
+        let guest = abi_guest(
+            r#"(global $negotiated (mut i32) (i32.const 0))
+               (func (export "plaza_abi_version") (result i32)
+                 (if (global.get $negotiated) (then unreachable))
+                 (global.set $negotiated (i32.const 1))
+                 (i32.const 1))"#,
+        )
+        .replace(
+            r#"(func (export "plaza_init") (param i64) (result i32) (i32.const 0))"#,
+            r#"(func (export "plaza_init") (param i64) (result i32)
+                 (if (i32.ne (global.get $negotiated) (i32.const 1)) (then unreachable))
+                 (global.set $negotiated (i32.const 2))
+                 (i32.const 0))"#,
+        );
+        let mut world = compile(&guest, SandboxLimits::default())
+            .unwrap()
+            .instantiate(7)
+            .unwrap();
+        assert_eq!(world.view().unwrap(), b"hello");
+    }
+
+    #[test]
+    fn test_abi_negotiation_rejects_unsupported_values_before_init() {
+        for version in [i32::MIN, -1, 0, 2, i32::MAX] {
+            let guest = abi_guest(&format!(
+                r#"(func (export "plaza_abi_version") (result i32) (i32.const {version}))"#,
+            ));
+            assert_abi_rejected_before_init(&guest, "unsupported guest ABI version");
+        }
+    }
+
+    mod abi_negotiation_properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            // Oracle: the only admitted explicit version is JSON ABI v1.
+            #[test]
+            fn test_abi_negotiation_version_matches_v1_model(version in any::<i32>()) {
+                let guest = abi_guest(&format!(
+                    r#"(func (export "plaza_abi_version") (result i32) (i32.const {version}))"#,
+                ));
+                let result = compile(&guest, SandboxLimits::default())
+                    .unwrap()
+                    .instantiate(7);
+                prop_assert_eq!(result.is_ok(), version == 1);
+            }
+        }
+    }
+
+    fn assert_abi_rejected_before_init(guest: &str, expected: &str) {
+        // If init is reached first, its trap produces the wrong error.
+        let guest = guest.replace(
+            r#"(func (export "plaza_init") (param i64) (result i32) (i32.const 0))"#,
+            r#"(func (export "plaza_init") (param i64) (result i32) unreachable)"#,
+        );
+        let error = compile(&guest, SandboxLimits::default())
+            .unwrap()
+            .instantiate(7)
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error:#}");
+        assert!(!error.to_string().contains("`plaza_init`"), "{error:#}");
+    }
+
+    #[test]
+    fn test_abi_negotiation_rejects_malformed_exports_before_init() {
+        for export in [
+            r#"(global (export "plaza_abi_version") i32 (i32.const 1))"#,
+            r#"(func (export "plaza_abi_version") (param i32) (result i32) (i32.const 1))"#,
+            r#"(func (export "plaza_abi_version") (result i64) (i64.const 1))"#,
+            r#"(func (export "plaza_abi_version"))"#,
+            r#"(func (export "plaza_abi_version") (result i32 i32) (i32.const 1) (i32.const 1))"#,
+        ] {
+            assert_abi_rejected_before_init(
+                &abi_guest(export),
+                "guest `plaza_abi_version` must be `() -> i32`",
+            );
+        }
+    }
+
+    #[test]
+    fn test_abi_negotiation_rejects_traps_and_fuel_exhaustion_before_init() {
+        for body in ["unreachable", "(loop $spin (br $spin)) unreachable"] {
+            let guest = abi_guest(&format!(
+                r#"(func (export "plaza_abi_version") (result i32) {body})"#,
+            ));
+            assert_abi_rejected_before_init(
+                &guest,
+                "guest `plaza_abi_version` failed (trap or fuel exhausted)",
+            );
+        }
+    }
+
+    #[test]
+    fn test_abi_negotiation_shares_startup_fuel_and_metrics_with_init() {
+        let guest = abi_guest(
+            r#"(func $start nop nop)
+               (start $start)
+               (func (export "plaza_abi_version") (result i32) nop nop (i32.const 1))"#,
+        );
+        let world = compile(&guest, SandboxLimits::default())
+            .unwrap()
+            .instantiate(7)
+            .unwrap();
+        let spent = world.last_fuel(GuestCall::Init);
+        assert!(spent > 1);
+        // One less than measured startup fuel cannot complete init. A refill
+        // between start, negotiation and init would incorrectly admit it.
+        let error = compile(
+            &guest,
+            SandboxLimits {
+                fuel: spent - 1,
+                ..SandboxLimits::default()
+            },
+        )
+        .unwrap()
+        .instantiate(7)
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("guest `plaza_init` failed"),
+            "{error:#}"
+        );
     }
 
     #[test]
