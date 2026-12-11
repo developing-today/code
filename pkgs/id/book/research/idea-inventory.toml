@@ -264,7 +264,7 @@ unblocks = "importers, backlinks, AI over notes, graph apps; Notion importer #65
 [[idea]]
 id = "IDEA-0019"
 title = "The id:// URI scheme"
-statement = "A portable `id://` URI scheme names objects and namespaces in text form, with per-namespace handlers and encodings (#9117). Parser/serializer and namespace selection exist in id-core; #22072 adds the canonical-length check after IDNA expansion, with an exact-boundary regression and property round-trip tests. End-to-end handler dispatch and extension-encoding adoption remain to be proven."
+statement = "A portable `id://` URI scheme names objects and namespaces in text form, with per-namespace handlers and encodings (#9117). Parser/serializer and namespace selection exist in id-core; #22072 adds the canonical-length check after IDNA expansion, with an exact-boundary regression and property round-trip tests. PR #22419 adds runtime dispatch of the selected namespace handler and a server-installed extension decoder, covered by an end-to-end regression."
 area = "discovery"
 kind = "proposal"
 size = "M"
