@@ -1,5 +1,11 @@
 # Current ID issue map
 
+## December 11 pickup order
+
+Use the [ordered list of 502 issues](ordered-pickup.md) for the latest census and [ID through 2031](five-year-roadmap.md) for the first twelve weeks, application and platform decisions, and recovery tests. The [machine-readable census](evidence/pickup-census-2026-12-11.json) records the scope, rank and dependency evidence. Recheck active claims before pickup.
+
+[Atlas Notes search](https://github.com/developing-today/code/issues/21851) and [checklist VTODO export](https://github.com/developing-today/code/issues/21871) have landed. Keep the separate [session and personal notebook follow-up](https://github.com/developing-today/code/issues/21887) open until its full user-owned workflow is covered. The tables below preserve earlier pickup decisions.
+
 ## App pickup after the December 10 census
 
 | Product | Demonstrated | Next pickup |
