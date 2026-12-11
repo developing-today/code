@@ -963,6 +963,20 @@ route = "/tic-tac-toe"
         assert_eq!(manifest.accessibility, None);
     }
 
+    fn asset_manifest() -> String {
+        format!(
+            "{MANIFEST}\n[assets]\ndefault_pack = \"id://blob/blake3:{}#classic\"\n\n[[assets.slots]]\nid = \"board_tileset\"\nkind = \"tileset_grid\"\nmime_allow = [\"image/png\", \"image/webp\"]\nmax_encoded_bytes = 262144\nmax_decoded_bytes = 4194304\ntile_width = [16, 64]\ntile_height = 32\ngrid_cols = 6\ngrid_rows = 2\n",
+            "a".repeat(64)
+        )
+    }
+
+    #[test]
+    fn asset_slot_declaration_is_accepted_by_actual_parser() {
+        // Oracle: the implemented declaration subset of Track F §1 is legal.
+        let result = parse_app_manifest(&asset_manifest(), "tic-tac-toe");
+        assert!(result.is_ok(), "valid asset declaration refused: {result:?}");
+    }
+
     #[test]
     fn parses_accessibility_section() {
         // The chip8 declaration (#18854), verbatim field values.
