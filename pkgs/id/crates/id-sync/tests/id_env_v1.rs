@@ -8,9 +8,9 @@ use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
     Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
     CanonicalIngress, CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError,
-    EnvelopeFieldsV1, IngressError, IngressOutcome, JournalBuffer, JournalBufferError,
-    JournalLinkV1, PayloadV1, ReplyRouteV1, check_carrier_floor, check_reply_route_floor,
-    open_frame,
+    EnvelopeFieldsV1, IngressConsumer, IngressError, IngressOutcome, JournalBuffer,
+    JournalBufferError, JournalLinkV1, PayloadV1, ReplyRouteV1, TransportIngress,
+    check_carrier_floor, check_reply_route_floor, open_frame,
 };
 use id_sync::wire_frame::carrier::{self, CarrierClass};
 use id_sync::wire_frame::{
@@ -734,6 +734,124 @@ fn canonical_ingress_does_not_trust_an_unsigned_encrypted_frame_flag_for_its_flo
             required: 2,
         }))
     );
+}
+
+/// A transport consumer that records every routed envelope in order.
+#[derive(Debug, Default)]
+struct RecordingConsumer(Vec<([u8; 16], Admitted)>);
+
+impl IngressConsumer for RecordingConsumer {
+    fn consume(&mut self, envelope: &CanonicalEnvelopeV1, admitted: Admitted) {
+        self.0.push((envelope.fields.envelope_id, admitted));
+    }
+}
+
+#[test]
+fn transport_ingress_routes_admitted_envelopes_to_the_consumer_on_every_carrier() {
+    // Oracle: the signed envelope is the meaning, so every registered
+    // carrier's receive callback must route the identical envelope to
+    // the transport's consumer with the identical verdict.
+    let frame_bytes = envelope()
+        .to_frame(carrier_frame(), Some(&route()))
+        .unwrap();
+    for carrier_name in ["quic", "tor", "wss", "mqtt", "rest", "email", "idbundle"] {
+        let class = carrier::class_of(carrier_name).unwrap();
+        let unit = carrier::wrap(class, &frame_bytes).unwrap();
+        let tier = carrier::security_tier_of(carrier_name).unwrap();
+        let mut transport =
+            TransportIngress::new(carrier_name, tier, 4, RecordingConsumer::default());
+        assert_eq!(transport.carrier_name(), carrier_name);
+        assert_eq!(
+            transport.receive_callback(&unit, 1_200_000, |_| false),
+            Ok(IngressOutcome::Admitted(vec![Admitted::Fresh])),
+            "carrier {carrier_name}"
+        );
+        assert_eq!(
+            transport.consumer().0,
+            vec![([0xE1; 16], Admitted::Fresh)],
+            "carrier {carrier_name}"
+        );
+    }
+}
+
+#[test]
+fn transport_ingress_routes_the_released_journal_chain_to_the_consumer_in_order() {
+    // Oracle: the signed journal links define the consumer's delivery
+    // order; a forward gap routes nothing until its predecessor arrives,
+    // then the whole contiguous chain is routed in journal order.
+    let make_entry = |seq: u64, previous: [u8; 32], id: u8| {
+        let mut entry = fields(0, id, &[id]);
+        entry.body_kind = BodyKindV1::JournalAppend;
+        entry.journal_link = Some(JournalLinkV1 {
+            start_id: [0xE7; 32],
+            prev_hash: previous,
+            seq,
+        });
+        entry.sign(&key(3)).unwrap()
+    };
+    let first = make_entry(0, [0; 32], 0xE8);
+    let second = make_entry(1, first.content_hash().unwrap(), 0xE9);
+    let unit = |entry: &CanonicalEnvelopeV1| {
+        let frame_bytes = entry.to_frame(carrier_frame(), Some(&route())).unwrap();
+        carrier::wrap(CarrierClass::Message, &frame_bytes).unwrap()
+    };
+    let mut transport = TransportIngress::new("mqtt", 2, 4, RecordingConsumer::default());
+
+    assert_eq!(
+        transport.receive_callback(&unit(&second), 1_200_000, |_| false),
+        Ok(IngressOutcome::Buffered { waiting: 1 })
+    );
+    assert_eq!(transport.consumer().0, Vec::new());
+    assert_eq!(
+        transport.receive_callback(&unit(&first), 1_200_000, |_| false),
+        Ok(IngressOutcome::Admitted(vec![
+            Admitted::Fresh,
+            Admitted::Fresh
+        ]))
+    );
+    assert_eq!(
+        transport.consumer().0,
+        vec![
+            ([0xE8; 16], Admitted::Fresh),
+            ([0xE9; 16], Admitted::Fresh)
+        ]
+    );
+    assert_eq!(
+        transport.receive_callback(&unit(&first), 1_200_000, |_| false),
+        Ok(IngressOutcome::Admitted(vec![Admitted::Duplicate]))
+    );
+    assert_eq!(
+        transport.consumer().0.last(),
+        Some(&([0xE8; 16], Admitted::Duplicate))
+    );
+}
+
+#[test]
+fn transport_ingress_routes_nothing_when_the_shared_ingress_refuses() {
+    // Oracle: a refused unit — an unknown carrier, or a carrier below
+    // the receiver's floor — reaches no consumer, whatever the payload.
+    let frame_bytes = envelope()
+        .to_frame(carrier_frame(), Some(&route()))
+        .unwrap();
+    let unit = carrier::wrap(CarrierClass::Text, &frame_bytes).unwrap();
+
+    let mut unknown = TransportIngress::new("carrier-x", 1, 4, RecordingConsumer::default());
+    assert_eq!(
+        unknown.receive_callback(&unit, 1_200_000, |_| false),
+        Err(IngressError::UnknownCarrier("carrier-x".to_owned()))
+    );
+    assert_eq!(unknown.consumer().0, Vec::new());
+
+    let mut below_floor = TransportIngress::new("email", 2, 4, RecordingConsumer::default());
+    assert_eq!(
+        below_floor.receive_callback(&unit, 1_200_000, |_| false),
+        Err(IngressError::Envelope(EnvelopeError::CarrierDowngrade {
+            carrier: "email".to_owned(),
+            tier: 1,
+            required: 2,
+        }))
+    );
+    assert_eq!(below_floor.consumer().0, Vec::new());
 }
 
 #[test]
