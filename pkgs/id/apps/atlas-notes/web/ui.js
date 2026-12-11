@@ -1,5 +1,7 @@
 const search = document.querySelector("#search");
 const query = document.querySelector("#query");
+const reader = document.querySelector("#reader");
+const publish = document.querySelector("#publish");
 const status = document.querySelector("#status");
 const results = document.querySelector("#results");
 const list = results.querySelector("ol");
@@ -7,6 +9,40 @@ const opened = document.querySelector("#opened");
 
 let currentRequest;
 let activeToken;
+let session;
+
+async function openSession(account) {
+  const result = await post("session", { account });
+  session = result.session;
+  activeToken = undefined;
+  list.replaceChildren();
+  results.hidden = true;
+  clearOpened();
+  publish.disabled = account !== "reader-a";
+}
+
+reader.addEventListener("change", async () => {
+  status.textContent = "Opening ID session…";
+  try {
+    await openSession(reader.value);
+    status.textContent = reader.value === "reader-a"
+      ? "Reader A session active."
+      : "Reader B session active; only granted revisions are searchable.";
+  } catch {
+    status.textContent = "Could not open the ID session.";
+  }
+});
+
+publish.addEventListener("click", async () => {
+  if (!session || reader.value !== "reader-a") return;
+  status.textContent = "Publishing two notes through Reader A's ID session…";
+  try {
+    const result = await post("publish", { session });
+    status.textContent = "Created " + result.published.join(" and ") + ". Search as Reader A or switch to Reader B.";
+  } catch {
+    status.textContent = "Reader A's current ID session could not publish the sample notes.";
+  }
+});
 
 function clearOpened() {
   opened.hidden = true;
@@ -50,7 +86,7 @@ async function openHit(token, index) {
   const signal = startRequest();
   status.textContent = "Opening the permitted revision…";
   try {
-    const revision = await post("open", { token, index }, signal);
+    const revision = await post("open", { token, index, session }, signal);
     if (signal.aborted) return;
     document.querySelector("#identity").textContent = revisionLabel(revision.source);
     document.querySelector("#provenance").textContent = "Provenance: " + revision.provenance_id;
@@ -96,7 +132,8 @@ search.addEventListener("submit", async (event) => {
   list.replaceChildren();
   status.textContent = "Searching…";
   try {
-    const { response, token } = await post("search", { query: query.value }, signal);
+    if (!session) await openSession(reader.value);
+    const { response, token } = await post("search", { query: query.value, session }, signal);
     if (signal.aborted) return;
     if (response.status.kind === "unavailable") {
       status.textContent = "Search unavailable: " + response.status.reason;
@@ -118,4 +155,10 @@ search.addEventListener("submit", async (event) => {
     activeToken = undefined;
     status.textContent = "Search unavailable. Try again when the provider is online.";
   }
+});
+
+openSession(reader.value).then(() => {
+  status.textContent = "Reader A ID session active. Create the sample notes to begin.";
+}).catch(() => {
+  status.textContent = "Could not open the ID session.";
 });
