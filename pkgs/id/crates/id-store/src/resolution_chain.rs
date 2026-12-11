@@ -370,24 +370,35 @@ mod tests {
     #[test]
     fn quorum_counts_distinct_upstreams_not_candidates() {
         // Oracle: one upstream asserting a target twice is one agreement,
-        // so k = 2 is not reached even though two candidates match.
+        // so k = 2 is not reached even though two candidates match and a
+        // second upstream is configured (it simply does not assert the
+        // target).
         let query = NamePath::new(["chess"], ComparisonProfile::Exact).unwrap();
         let friends = store_with(&[
             ("chess", b"target-a", "guild", 1),
             ("chess", b"target-a", "guild", 2),
         ]);
+        let empty = NameCandidateStore::default();
         let signers = BTreeSet::from([
             SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes(),
             SigningKey::from_bytes(&[2; 32]).verifying_key().to_bytes(),
         ]);
+        let no_signers = BTreeSet::new();
 
         let result = resolve_quorum(
             &query,
-            &[UpstreamCandidates {
-                authority: "friends",
-                store: &friends,
-                authorized_signers: &signers,
-            }],
+            &[
+                UpstreamCandidates {
+                    authority: "friends",
+                    store: &friends,
+                    authorized_signers: &signers,
+                },
+                UpstreamCandidates {
+                    authority: "unavailable",
+                    store: &empty,
+                    authorized_signers: &no_signers,
+                },
+            ],
             QuorumPolicy::new(2).unwrap(),
         )
         .unwrap();
