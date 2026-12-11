@@ -1184,8 +1184,51 @@ fn take_children(lines: &[String], i: &mut usize, indent: usize) -> Vec<String> 
 
 fn table_cells(line: &str) -> Vec<String> {
     let inner = line.trim().trim_start_matches('|');
-    let inner = inner.strip_suffix('|').unwrap_or(inner);
-    inner.split('|').map(|c| c.trim().to_owned()).collect()
+    // Strip one trailing delimiter pipe — but only when it is a real
+    // delimiter: a trailing `\|` is an escaped literal pipe belonging
+    // to the last cell (#22456).
+    let inner = match inner.strip_suffix('|') {
+        Some(stripped) if !has_odd_backslash_run(stripped) => stripped,
+        _ => inner,
+    };
+    split_table_row(inner)
+}
+
+/// Whether `s` ends with an odd-length run of backslashes, i.e. a
+/// following character would be backslash-escaped.
+fn has_odd_backslash_run(s: &str) -> bool {
+    s.chars().rev().take_while(|&c| c == '\\').count() % 2 == 1
+}
+
+/// Split a Markdown table row body on unescaped `|` delimiters
+/// (#22456). A pipe preceded by an odd run of backslashes is escaped
+/// and stays in the cell text, backslash included: the inline parser
+/// owns the single unescape step, so the literal `|` survives
+/// rich-text conversion exactly once, while `\\|` (even parity) is
+/// a literal backslash followed by a real delimiter.
+fn split_table_row(inner: &str) -> Vec<String> {
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut backslashes = 0usize;
+    for c in inner.chars() {
+        match c {
+            '\\' => {
+                backslashes += 1;
+                cell.push(c);
+            }
+            '|' if backslashes % 2 == 0 => {
+                cells.push(cell.trim().to_owned());
+                cell = String::new();
+                backslashes = 0;
+            }
+            _ => {
+                backslashes = 0;
+                cell.push(c);
+            }
+        }
+    }
+    cells.push(cell.trim().to_owned());
+    cells
 }
 
 /// `[text](target)` spanning the whole string.
@@ -1413,5 +1456,160 @@ mod tests {
     fn export_paths_may_not_escape_the_root() {
         let files = BTreeMap::from([("../x.md".to_owned(), b"# X".to_vec())]);
         assert!(ExportArchive::from_files(files).is_err());
+    }
+
+    #[test]
+    fn table_cells_do_not_split_escaped_pipes() {
+        // #22456 minimal case: the escaped pipe is cell content, so
+        // the row has exactly two cells; the backslash stays in the
+        // cell text for the inline parser to unescape exactly once.
+        assert_eq!(
+            table_cells("| left \\| right | pipeline |"),
+            vec!["left \\| right".to_owned(), "pipeline".to_owned()]
+        );
+        // Multiple escaped pipes in one cell.
+        assert_eq!(
+            table_cells("| a \\| b \\| c | d |"),
+            vec!["a \\| b \\| c".to_owned(), "d".to_owned()]
+        );
+        // Escaped pipes at both cell edges.
+        assert_eq!(
+            table_cells("| \\| a | b \\| |"),
+            vec!["\\| a".to_owned(), "b \\|".to_owned()]
+        );
+        // A row-ending escaped pipe is content, not a delimiter.
+        assert_eq!(
+            table_cells("| a | b \\|"),
+            vec!["a".to_owned(), "b \\|".to_owned()]
+        );
+        // Ordinary delimiters and empty cells are unchanged.
+        assert_eq!(
+            table_cells("| a || b |"),
+            vec!["a".to_owned(), String::new(), "b".to_owned()]
+        );
+        // Backslash parity: `\\\\|` is a literal backslash and then
+        // a real delimiter.
+        assert_eq!(
+            table_cells("| a \\\\| b |"),
+            vec!["a \\\\".to_owned(), "b".to_owned()]
+        );
+    }
+
+    #[test]
+    fn table_with_escaped_pipe_normalizes_to_two_columns() {
+        // #22456 regression through normalization + rich-text
+        // conversion: the example table has width 2 and the exact
+        // expected cell text, the literal pipe unescaped exactly once.
+        let archive = ExportArchive::from_files(BTreeMap::new()).unwrap();
+        let path_to_id = BTreeMap::new();
+        let uuid_to_id = BTreeMap::new();
+        let mut normalizer = Normalizer {
+            page_path: "Alpha 11111111111111111111111111111111.md",
+            page_id: "export-page".to_owned(),
+            next: 0,
+            children: BTreeMap::new(),
+            path_to_id: &path_to_id,
+            uuid_to_id: &uuid_to_id,
+            archive: &archive,
+        };
+        let lines: Vec<String> = [
+            "| Command | Meaning |",
+            "| --- | --- |",
+            "| left \\| right | pipeline |",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let blocks = normalizer.blocks(&lines);
+        assert_eq!(blocks.len(), 1);
+        let table = &blocks[0];
+        assert_eq!(table["type"], json!("table"));
+        assert_eq!(table["table"]["table_width"], json!(2));
+        assert_eq!(table["table"]["has_column_header"], json!(true));
+        let table_id = table["id"].as_str().unwrap().to_owned();
+        let rows = &normalizer.children[&table_id];
+        let cell_texts: Vec<Vec<String>> = rows
+            .iter()
+            .map(|row| {
+                row["table_row"]["cells"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|cell| {
+                        cell.as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|item| item["plain_text"].as_str().unwrap_or("").to_owned())
+                            .collect::<String>()
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            cell_texts,
+            vec![
+                vec!["Command".to_owned(), "Meaning".to_owned()],
+                vec!["left | right".to_owned(), "pipeline".to_owned()],
+            ]
+        );
+    }
+
+    #[test]
+    fn property_table_cells_retain_generated_literal_cells() {
+        // Oracle: `property_table_cells_retain_literal_cells` — each
+        // generated cell is escaped independently (backslash first,
+        // then pipe: the Markdown rule), the escaped cells are joined
+        // into a row, and a reference unescaper (backslash + ASCII
+        // punctuation yields the punctuation; anything else is kept
+        // verbatim) must recover exactly the generated cells (trimmed,
+        // as the parser trims) from the parsed row: cell boundaries
+        // and literal text survive the round trip.
+        use proptest::prelude::*;
+        let check = |cells: &Vec<String>| -> Result<(), TestCaseError> {
+            let escape = |cell: &str| cell.replace('\\', "\\\\").replace('|', "\\|");
+            let row = format!(
+                "| {} |",
+                cells
+                    .iter()
+                    .map(|c| escape(c))
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            );
+            let unescape = |cell: &str| {
+                let mut out = String::new();
+                let mut chars = cell.chars();
+                while let Some(c) = chars.next() {
+                    if c == '\\' {
+                        match chars.next() {
+                            Some(n) if n.is_ascii_punctuation() => out.push(n),
+                            Some(n) => {
+                                out.push('\\');
+                                out.push(n);
+                            }
+                            None => out.push('\\'),
+                        }
+                    } else {
+                        out.push(c);
+                    }
+                }
+                out
+            };
+            let parsed: Vec<String> = table_cells(&row).iter().map(|c| unescape(c)).collect();
+            let expected: Vec<String> = cells.iter().map(|c| c.trim().to_owned()).collect();
+            prop_assert_eq!(parsed, expected);
+            Ok(())
+        };
+        let config = ProptestConfig {
+            cases: 256,
+            ..ProptestConfig::default()
+        };
+        let cell = proptest::collection::vec(
+            proptest::sample::select(vec!['a', 'b', ' ', '|', '\\', '-']),
+            0..12,
+        )
+        .prop_map(|chars| chars.into_iter().collect::<String>());
+        proptest!(config, |(cells in proptest::collection::vec(cell, 1..5))| {
+            check(&cells)?;
+        });
     }
 }
