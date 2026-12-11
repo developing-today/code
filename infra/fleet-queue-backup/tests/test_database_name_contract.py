@@ -4,8 +4,8 @@
 Oracle: README, runbook, and schedule registry consistently name the live
 database `fleet-queue` and the backup copy `fleet-queue-backup`. The
 runbook labels the current Turso source separately from the post-CF-2 D1
-source; post-CF-3 (#14943) the registry records D1 `fleet-queue` as the
-live source and the Turso leg as the retired former source.
+source. The registry records the retired Turso leg and the D1 exporter without
+claiming D1 is live while CF-2 cutover remains unverified.
 
 Run: python3 -I tests/test_database_name_contract.py
 """
@@ -37,11 +37,16 @@ class DatabaseNameContractTests(unittest.TestCase):
 
     def test_schedule_registry_labels_source_and_backup_database(self):
         registry = _normalized(ROOT / "doc" / "fleet-schedule-registry.md")
-        # Post-CF-3 (#14943): D1 `fleet-queue` is the live source; the Turso
-        # leg is retired and recorded as the former source.
+        # CF-2 authority is unresolved: the retired Turso leg and active D1
+        # exporter must remain distinct, without claiming the exporter is live.
         self.assertTrue("former source: Turso `fleet-queue`" in registry)
-        self.assertTrue("source: live D1 `fleet-queue`" in registry)
-        self.assertTrue("backup D1 `fleet-queue-backup`" in registry)
+        self.assertTrue(
+            "D1 `fleet-queue` → backup D1 `fleet-queue-backup`" in registry
+        )
+        self.assertTrue(
+            "do not count the D1 export as the live queue backup until CF-2 cutover is verified"
+            in registry
+        )
 
 
 if __name__ == "__main__":
