@@ -1,6 +1,6 @@
 use fleet_queue::work::authority::{
-    check_field_ownership, FieldClass, FieldOwner, FieldOwnershipPolicy, FieldOwnershipRequest,
-    OwnershipDisposition, OwnershipRefusal, FIELD_AUTHORITY_SCHEMA_VERSION,
+    FIELD_AUTHORITY_SCHEMA_VERSION, FieldClass, FieldOwner, FieldOwnershipPolicy,
+    FieldOwnershipRequest, OwnershipDisposition, OwnershipRefusal, check_field_ownership,
 };
 use fleet_queue::work::contracts::AuthenticatedPrincipal;
 
@@ -82,7 +82,10 @@ fn specialized_field_classes_route_to_their_owners() {
                 dry_run: false,
             },
         );
-        assert_eq!(decision.disposition, OwnershipDisposition::Routed(expected_owner));
+        assert_eq!(
+            decision.disposition,
+            OwnershipDisposition::Routed(expected_owner)
+        );
     }
 }
 

@@ -5302,6 +5302,7 @@ dependencies = [
  "base64 0.23.1",
  "blake3",
  "clap",
+ "data-encoding",
  "distributed-topic-tracker",
  "ed25519-dalek 3.0.0",
  "futures-lite",
@@ -5386,6 +5387,8 @@ dependencies = [
  "blake3",
  "cbor-core",
  "chacha20poly1305 0.11.0",
+ "chrono",
+ "chrono-tz",
  "curve25519-dalek 5.1.0",
  "ed25519-dalek 3.0.0",
  "flate2",
@@ -5562,6 +5565,14 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "id-import-local"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "proptest",
 ]
 
 [[package]]
@@ -5826,6 +5837,7 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "flate2",
  "futures-lite",
+ "hmac 0.13.0",
  "id-caps",
  "id-core",
  "id-directory",
