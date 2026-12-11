@@ -261,6 +261,8 @@ pub enum IdEncoding {
     /// padding. A positional encoding, so every byte round-trips and
     /// leading zero bytes are preserved.
     Base64UrlNoPad,
+    /// RFC 4648 §6 lowercase base32 without `=` padding.
+    Base32Lower,
 }
 
 impl IdEncoding {
@@ -271,6 +273,7 @@ impl IdEncoding {
             IdEncoding::Base36Lower => "base36-lower",
             IdEncoding::Base58Btc => "base58-btc",
             IdEncoding::Base64UrlNoPad => "base64url-nopad",
+            IdEncoding::Base32Lower => "base32-lower",
         }
     }
 
@@ -289,6 +292,7 @@ impl IdEncoding {
             IdEncoding::Base36Lower => encode_base36_lower(bytes),
             IdEncoding::Base58Btc => encode_base58_btc(bytes),
             IdEncoding::Base64UrlNoPad => encode_base64url_nopad(bytes),
+            IdEncoding::Base32Lower => encode_base32_lower(bytes),
         }
     }
 
@@ -310,6 +314,7 @@ impl IdEncoding {
             IdEncoding::Base36Lower => decode_base36_lower(text),
             IdEncoding::Base58Btc => decode_base58_btc(text),
             IdEncoding::Base64UrlNoPad => decode_base64url_nopad(text),
+            IdEncoding::Base32Lower => decode_base32_lower(text),
         }
     }
 }
@@ -415,6 +420,60 @@ fn decode_base64url_nopad(text: &str) -> Result<Vec<u8>, IdEncodingError> {
     Ok(decoded)
 }
 
+const BASE32_LOWER_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+fn encode_base32_lower(bytes: &[u8]) -> String {
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(5) * 8);
+    let mut buffer = 0u16;
+    let mut bits = 0u32;
+    for &byte in bytes {
+        buffer = (buffer << 8) | u16::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            encoded.push(char::from(
+                BASE32_LOWER_ALPHABET[usize::from((buffer >> bits) as u8 & 0x1f)],
+            ));
+            buffer &= (1u16 << bits) - 1;
+        }
+    }
+    if bits > 0 {
+        encoded.push(char::from(
+            BASE32_LOWER_ALPHABET[usize::from((buffer << (5 - bits)) as u8 & 0x1f)],
+        ));
+    }
+    encoded
+}
+
+fn decode_base32_lower(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    if text.len() % 8 == 1 || text.len() % 8 == 3 || text.len() % 8 == 6 {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    let mut decoded = Vec::with_capacity(text.len() * 5 / 8);
+    let mut buffer = 0u16;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let value = BASE32_LOWER_ALPHABET
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or_else(|| match byte {
+                b'A'..=b'Z' | b'=' => IdEncodingError::NonCanonical,
+                _ => IdEncodingError::InvalidDigit,
+            })?;
+        buffer = (buffer << 5) | value as u16;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            decoded.push((buffer >> bits) as u8);
+            buffer &= (1u16 << bits) - 1;
+        }
+    }
+    if buffer != 0 || encode_base32_lower(&decoded) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
+}
+
 /// Registered identifier encodings in stable iteration order.
 pub const fn id_encodings() -> &'static [IdEncoding] {
     &[
@@ -422,6 +481,7 @@ pub const fn id_encodings() -> &'static [IdEncoding] {
         IdEncoding::Base36Lower,
         IdEncoding::Base58Btc,
         IdEncoding::Base64UrlNoPad,
+        IdEncoding::Base32Lower,
     ]
 }
 
@@ -4209,6 +4269,7 @@ mod tests {
                 IdEncoding::Base36Lower,
                 IdEncoding::Base58Btc,
                 IdEncoding::Base64UrlNoPad,
+                IdEncoding::Base32Lower,
             ]
         );
         let encoding = id_encodings()[0];
@@ -4346,6 +4407,97 @@ mod tests {
             IdEncoding::Base64UrlNoPad.decode("Zg!"),
             Err(IdEncodingError::InvalidDigit)
         );
+    }
+
+    /// Oracle: RFC 4648 §6 vectors in lowercase unpadded form, plus
+    /// leading-zero prefixes, must match the base32 alphabet.
+    #[test]
+    fn id_encoding_base32_preserves_leading_zero_bytes() {
+        assert_eq!(IdEncoding::Base32Lower.as_str(), "base32-lower");
+        for (plain, encoded) in [
+            ("", ""),
+            ("f", "my"),
+            ("fo", "mzxq"),
+            ("foo", "mzxw6"),
+            ("foob", "mzxw6yq"),
+            ("fooba", "mzxw6ytb"),
+            ("foobar", "mzxw6ytboi"),
+        ] {
+            assert_eq!(
+                IdEncoding::Base32Lower.encode(plain.as_bytes()),
+                encoded,
+                "encoding {plain:?}"
+            );
+            assert_eq!(
+                IdEncoding::Base32Lower.decode(encoded),
+                Ok(plain.as_bytes().to_vec()),
+                "decoding {encoded:?}"
+            );
+        }
+        assert_eq!(IdEncoding::Base32Lower.encode(&[0x00]), "aa");
+        assert_eq!(IdEncoding::Base32Lower.decode("aa"), Ok(vec![0x00]));
+        assert_eq!(IdEncoding::Base32Lower.encode(&[0x00, 0x00, 0x01]), "aaaac");
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("aaaac"),
+            Ok(vec![0x00, 0x00, 0x01])
+        );
+    }
+
+    /// Oracle: base32 accepts only its lowercase alphabet; padding,
+    /// uppercase, an out-of-alphabet byte, impossible lengths, and
+    /// non-zero trailing bits are each rejected.
+    #[test]
+    fn id_encoding_base32_rejects_noncanonical_and_invalid() {
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("MY======"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("MY"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("m"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("mz"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("mza"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("MZ"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("mzxw6yt!"),
+            Err(IdEncodingError::InvalidDigit)
+        );
+    }
+
+    /// Oracle: every registered encoding encodes and decodes the same
+    /// byte sample exactly once, and rejects a byte outside its alphabet.
+    #[test]
+    fn every_registered_id_encoding_round_trips_and_rejects_invalid() {
+        let sample = [0x00, 0x00, 0x01, 0x02, 0xfe, 0xff];
+        for &encoding in id_encodings() {
+            let text = encoding.encode(&sample);
+            assert_eq!(
+                encoding.decode(&text),
+                Ok(sample.to_vec()),
+                "{} round trip",
+                encoding.as_str()
+            );
+            assert_eq!(
+                encoding.decode("!!"),
+                Err(IdEncodingError::InvalidDigit),
+                "{} must reject a byte outside its alphabet",
+                encoding.as_str()
+            );
+        }
     }
 
     /// Oracle: fixed Base36 values and leading-zero prefixes must match the base-36 alphabet.
