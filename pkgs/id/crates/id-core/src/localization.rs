@@ -308,8 +308,13 @@ impl MessageCatalog {
         if !self.variables_by_id.contains_key(message_id) {
             return Err(LocalizationError::UnknownMessage(message_id.to_owned()));
         }
+        // ValidatedOverlay is transferable between catalogs. Recheck it under
+        // this catalog's release and trust policy before serving any text.
+        let selected_overlay = selected_overlay
+            .map(|overlay| self.validate_overlay(overlay.overlay.clone()))
+            .transpose()?;
         let requested = LanguageIdentifier::from_str(requested_locale).ok();
-        let overlay_matches = selected_overlay.filter(|overlay| {
+        let overlay_matches = selected_overlay.as_ref().filter(|overlay| {
             requested
                 .as_ref()
                 .is_some_and(|locale| locale == &overlay.locale)
