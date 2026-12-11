@@ -52,7 +52,8 @@ PY
 
 classes="$(mktemp -d)"
 trap 'rm -rf "$classes"' EXIT
-javac -d "$classes" \
-  app/src/main/java/org/developingtoday/id/NdefUriDecoder.java \
+javac --release 8 -d "$classes" \
+  app/src/main/java/org/developingtoday/id/NdefUriDecoder.java
+javac -cp "$classes" -d "$classes" \
   app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java
 java -ea -cp "$classes" org.developingtoday.id.NdefUriDecoderFixtureTest
