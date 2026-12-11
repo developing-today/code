@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { GraphZoomModel, viewportCellsForPane, type PaneMetrics, type ZoomInput } from "./world-viewport";
 
@@ -58,7 +59,7 @@ describe("local graph pinch zoom", () => {
   it("replays the shared Android and web trace without changing remote input", () => {
     // Oracle: graph-pinch-trace/v1 contains exact expected transform and
     // lifecycle checkpoints shared with id-worlds' Android-side model test.
-    const fixture = JSON.parse(readFileSync(new URL("../../contract/graph-pinch-trace.v1.json", import.meta.url), "utf8")) as {
+    const fixture = JSON.parse(readFileSync(resolve(process.cwd(), "../contract/graph-pinch-trace.v1.json"), "utf8")) as {
       schema: string;
       cases: { name: string; events: ZoomInput[]; checkpoints: { after: number; gesture: unknown; transform: unknown }[] }[];
     };
