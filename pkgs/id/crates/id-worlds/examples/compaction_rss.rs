@@ -123,8 +123,8 @@ fn main() -> Result<()> {
         reopened == replacement,
         "compaction reopen differs from replacement"
     );
-    // Keep recovered history live: freed setup allocations must not mask the
-    // rewrite buffer by being reused, and all retained input is in baseline.
+    // Keep recovered history live so its allocations cannot be reused by the
+    // rewrite buffer. Previously freed allocator capacity can still be reused.
     std::hint::black_box(&recovered);
     println!(
         "{}",

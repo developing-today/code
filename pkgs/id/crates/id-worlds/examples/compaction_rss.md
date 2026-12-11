@@ -27,12 +27,13 @@ the replacement. It then resets Linux's peak counter with
 Unsupported peak reset fails rather than silently reporting lifetime peak.
 
 `additional_peak_bytes = max(0, peak_rss_bytes - baseline_rss_bytes)` is
-**additional rewrite memory**, not total journal/world memory. Setup and
-replacement inputs remain resident throughout, preventing freed recovery
-allocations from masking the rewrite buffer. Absolute baseline and peak,
-serialized old/replacement byte counts, elapsed microseconds, PID, and the
-replacement digest are reported alongside it. Sampling `/proc` has small
-measurement overhead; sub-page differences are not meaningful.
+**incremental process residency during rewrite**, not total allocated bytes
+or total journal/world memory. Setup and replacement inputs remain live,
+preventing reuse of those allocations, but previously freed allocator capacity
+can still mask new allocations. A small RSS delta does not prove bounded
+allocation. Absolute baseline and peak, serialized old/replacement byte counts,
+elapsed microseconds, PID, and the replacement digest are also reported.
+Linux RSS accounting is approximate; small differences are not meaningful.
 
 The oracle is exact canonical JSONL BLAKE3 equality followed by reopened
 `JournalEntry` equality, both checked **after** the peak sample. This proves
@@ -57,7 +58,8 @@ does not claim to fix recovery's O(n) memory or meet the issue's end-to-end
 ## Slice acceptance
 
 After this slice, the command above emits isolated rewrite RSS observations
-and validates each replacement against two exact oracles. No product behavior
+and validates each replacement against a BLAKE3 byte-integrity oracle and
+exact reopened value equality. No product behavior
 changes, so no product red/green result is claimed. The next implementation
 slice should run the same probe before/after bounded streaming serialization,
 plus the existing compaction failure/atomicity tests. Full issue completion
