@@ -267,6 +267,46 @@ describe("dashboard pages", () => {
     expect(html).not.toContain("old-source");
   });
 
+  // Oracle: the captured-page JSON contract, displayed as escaped evidence;
+  // absence is not an empty history, and queries never imply hosted parity.
+  test("events page reports honest absence and rejects unsupported queries", async () => {
+    const { res, html } = await get("/events");
+    expect(res?.status).toBe(200);
+    expect(html).toContain("events projection is not loaded");
+    expect(html).toContain("latestSnapshotAt: null");
+    expect((await get("/events?cursor=next")).res?.status).toBe(400);
+    expect((await get("/events", { method: "POST" })).res?.status).toBe(405);
+    expect((await get("/api/events.json")).res).toBeNull();
+  });
+
+  test("events page renders latest captured source evidence with escaped metadata and payload", async () => {
+    const db = await seededDb();
+    const page = { events: [{ title: "<script>unsafe()</script>" }], health: { ok: false },
+      activity: { gaps: ["missing-source"] }, pagination: { cursor: "next-page" } };
+    for (const [id, source, receipt] of [["old", "old-source", T1], ["latest<script>", "source<script>", T2]]) {
+      db.run(`INSERT INTO pm_events_snapshots (snapshot_id, generated_at, source, events_json, recorded_at)
+        VALUES (?, ?, ?, ?, ?)`, [id!, T1, source!, JSON.stringify(page), receipt!]);
+    }
+    const handler = createDashboardHandler({ db: asyncFromSync(db), now: () => T2 });
+    const res = await handler(new Request("https://pm.test/events"));
+    const html = await res!.text();
+    expect(res?.status).toBe(200);
+    for (const text of ["source&lt;script&gt;", "latest&lt;script&gt;", T1,
+      "&lt;script&gt;unsafe()&lt;/script&gt;", "health", "missing-source", "next-page", "not hosted guarantees"])
+      expect(html).toContain(text);
+    expect(html).not.toContain("old-source");
+    expect(html).not.toContain("<script>");
+    expect((await get("/")).html).toContain('href="/events"');
+  });
+
+  test("malformed events snapshots fail instead of appearing as empty history", async () => {
+    const db = await seededDb();
+    db.run(`INSERT INTO pm_events_snapshots (snapshot_id, generated_at, source, events_json, recorded_at)
+      VALUES (?, ?, ?, ?, ?)`, ["bad", T1, "fixture", '{}', T2]);
+    const handler = createDashboardHandler({ db: asyncFromSync(db), now: () => T2 });
+    await expect(handler(new Request("https://pm.test/events"))).rejects.toThrow("events array");
+  });
+
   test("the dashboard is read-only and leaves other paths to the API", async () => {
     expect((await get("/roadmap", { method: "POST" })).res?.status).toBe(405);
     expect((await get("/api/projects.json")).res).toBeNull();
