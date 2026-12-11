@@ -53,6 +53,11 @@
 // door (the aggregator's copy is its laptop store and its
 // fleet-feed publisher).
 //
+// Door calls retry transport failures (see fetchDoor below):
+// the seat's egress drops individual connection attempts while
+// the door itself is healthy, and a single attempt per call made
+// every stall a consumer-visible "door unreachable".
+//
 // import is the migration verb (door route only, no leg
 // fallback): it reads a laptop-store-shaped JSON file ({sets:
 // [...] | {setId: record}, drafts: {setId: draft}}), posts every
@@ -260,6 +265,39 @@ async function doorToken(): Promise<string | null> {
   return secretByName("fleet.hosted-decisions-token");
 }
 
+/** Door transport retry (worker-route fix, 2026-12-11): the
+ * seat's egress to the door — direct to the resolver's fake-IP
+ * range, or through the egress proxy when NODE_USE_ENV_PROXY is
+ * set — drops or stalls individual connection attempts
+ * (connect timeouts and multi-second proxy stalls measured on
+ * the seat), while the door itself stays healthy. One attempt
+ * per call turned every such stall into a consumer-visible
+ * "door unreachable". Retry TRANSPORT failures only (fetch
+ * rejects before any HTTP answer: connect, TLS, abort): an
+ * HTTP answer of any status is the door speaking and is never
+ * retried — the callers' status handling decides what it
+ * means. Every door write is idempotent by contract (submit by
+ * setId, import by merge, retire, draft-put), so re-sending
+ * after a lost response is safe. Attempts: 3, backoff 1s / 3s,
+ * each attempt with its own 30s abort. */
+const DOOR_FETCH_ATTEMPTS = 3;
+const DOOR_FETCH_BACKOFF_MS: readonly number[] = [1_000, 3_000];
+
+async function fetchDoor(url: string, init: RequestInit): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < DOOR_FETCH_ATTEMPTS; attempt++) {
+    try {
+      return await fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
+    } catch (err) {
+      lastError = err;
+      if (attempt < DOOR_FETCH_ATTEMPTS - 1) {
+        await new Promise((resolve) => setTimeout(resolve, DOOR_FETCH_BACKOFF_MS[attempt]));
+      }
+    }
+  }
+  throw lastError;
+}
+
 interface SubmitAnswer {
   setId: string;
   pageUrl: string;
@@ -313,11 +351,10 @@ async function tryDoor(set: DecisionSetInput, refresh: boolean): Promise<LegResu
   const base = doorBaseUrl();
   let res: Response;
   try {
-    res = await fetch(`${base}/v1/decisions/sets`, {
+    res = await fetchDoor(`${base}/v1/decisions/sets`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ decisionSet: set, source: "decisions-ledger", ...(refresh ? { refresh: true } : {}) }),
-      signal: AbortSignal.timeout(30_000),
     });
   } catch {
     return { skip: `door unreachable at ${base}` };
@@ -370,11 +407,10 @@ async function tryLaptop(payloadJson: string, refresh: boolean): Promise<LegResu
 async function doorFetch(path: string, method: string, body?: unknown): Promise<Response> {
   const token = await doorToken();
   if (!token) fail("door token unavailable (fleet.hosted-decisions-token)");
-  return fetch(`${doorBaseUrl()}${path}`, {
+  return fetchDoor(`${doorBaseUrl()}${path}`, {
     method,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    signal: AbortSignal.timeout(30_000),
   }).catch(() => fail(`door unreachable at ${doorBaseUrl()}`));
 }
 
