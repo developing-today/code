@@ -114,5 +114,5 @@ fn web_route_refuses_wrong_principal_without_running_handler() {
 
     assert!(format!("{err:?}").contains("Unauthorized") || format!("{err:?}").contains("Gate"));
     assert_eq!(runs.load(Ordering::SeqCst), 0);
-    assert!(ledger.get(&op("web-wrong-principal-1")).unwrap().is_none());
+    assert!(ledger.entry(&op("web-wrong-principal-1")).is_none());
 }
