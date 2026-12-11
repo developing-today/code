@@ -1506,6 +1506,7 @@ dependencies = [
  "sha1",
  "sha2",
  "tokio",
+ "unicode-segmentation",
  "ureq",
  "url",
  "zeroize",

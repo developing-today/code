@@ -197,17 +197,33 @@ describe("broker reads", () => {
     expect(await client.findByDedupeKey("k")).toBeNull();
   });
 
-  test("findTaskBySessionId matches the live binding, then the cleared record (#5555)", async () => {
-    const live = { ...row7, id: 8, status: "claimed", progress: { session_id: "ses_live" } };
-    const cleared = { ...row7, id: 9, status: "done", progress: { session_cleared: { session_id: "ses_old" } } };
-    stubBroker((_path, body) => {
-      const rows = body.status === "claimed" ? [live] : body.status === "done" ? [cleared] : [];
+  test("findTaskBySessionId: one exact broker call, live before cleared (#5555/#21696)", async () => {
+    // Oracle: #21696 acceptance - 1 call (was up to 320), live/cleared/
+    // none/late-status, and no substring or other-session row returned.
+    const live = { ...row7, id: 8, status: "claimed", progress: { session_id: "ses_x" } };
+    const cleared = { ...row7, id: 9, status: "done", progress: { session_cleared: { session_id: "ses_x" } } };
+    const old = { ...row7, id: 10, status: "done", progress: { session_cleared: { session_id: "ses_old" } } };
+    const all = [cleared, live, old];
+    const calls = stubBroker((_path, body) => {
+      const rows = all.filter((r) => {
+        const p = r.progress as Record<string, any>;
+        return p.session_id === body.session_id || p.session_cleared?.session_id === body.session_id;
+      });
       return { ok: true, rows, total: rows.length };
     });
     const client = new QueueClient("http://broker.test", "tok-1");
-    expect((await client.findTaskBySessionId("ses_live"))?.id).toBe(8);
-    expect((await client.findTaskBySessionId("ses_old"))?.id).toBe(9);
-    expect(await client.findTaskBySessionId("ses_nope")).toBeNull();
+    expect((await client.findTaskBySessionId("ses_x"))?.id).toBe(8);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body).toMatchObject({ session_id: "ses_x", rich: true });
+    expect((await client.findTaskBySessionId("ses_old"))?.id).toBe(10);
+    expect(await client.findTaskBySessionId("ses_")).toBeNull();
+    expect(calls).toHaveLength(3);
+  });
+
+  test("findTaskBySessionId fails closed if an old broker ignores the filter (#21696)", async () => {
+    stubBroker(() => ({ ok: true, rows: [row7], total: 1 }));
+    const client = new QueueClient("http://broker.test", "tok-1");
+    await expect(client.findTaskBySessionId("ses_x")).rejects.toBeInstanceOf(QueueError);
   });
 
   test("findTaskBySessionId fails closed on a broker refusal (it backs the repo gate)", async () => {
