@@ -2,14 +2,10 @@ name: fleet python tests
 
 # Test verification for the Python suites under pkgs/fleet (#17753).
 #
-# The fleet book's testing chapter catalogues pkgs/fleet/tests/ (five
-# suites: the broker heartbeat/lease SQL, the laptop-agent cutover gate
-# for #16089, the fetch-failure parity suite for #16088, the Python CLI
-# v1 selector contract, and the tailnet proxy env contract) plus the
-# two pkgs/fleet/archer-slack suites as the package's Python test
-# surface — but no workflow, flake check, or other runner ever executed
-# them. This main-only workflow runs all seven after a push to main that
-# touches the paths below. It has no PR trigger, per the repository CI policy.
+# The fleet Python suites are stdlib unittest with no network or
+# credentials. This main-only workflow runs the matching suites after a
+# push to main that touches the paths below. It has no PR trigger, per the
+# repository CI policy.
 #
 # All seven suites are stdlib unittest with no network and no
 # credentials; each file is run individually (the fleet-queue-backup
