@@ -283,6 +283,7 @@ fn decode_bound(value: &Value) -> Result<Option<i64>, AreaError> {
 #[cfg(test)]
 mod tests {
     use super::{Area, AreaPoint, TimeRange};
+    use proptest::prelude::*;
 
     /// Oracle: the ID canonical-CBOR profile plus the Area value itself.
     #[test]
@@ -323,6 +324,31 @@ mod tests {
         ]);
         let bytes = encode_canonical(&wrong_profile).unwrap();
         assert!(Area::from_canonical_bytes(&bytes).is_err());
+    }
+
+    fn area_strategy() -> impl Strategy<Value = Area> {
+        (
+            any::<String>(),
+            prop::collection::vec(any::<String>(), 0..8),
+            option::of(any::<i64>()),
+            option::of(any::<i64>()),
+        )
+            .prop_map(|(namespace, path_prefix, start, end)| Area {
+                namespace,
+                path_prefix,
+                time: TimeRange { start, end },
+            })
+    }
+
+    /// Oracle: value equality under the canonical-CBOR Area codec.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn generated_area_values_round_trip(area in area_strategy()) {
+            let encoded = area.to_canonical_bytes().unwrap();
+            prop_assert_eq!(Area::from_canonical_bytes(&encoded), Ok(area));
+        }
     }
 
     fn area(ns: &str, path: &[&str], start: Option<i64>, end: Option<i64>) -> Area {
