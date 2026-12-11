@@ -4,7 +4,10 @@ Checked at 2026-12-11T04:35:22Z for queue task #27975.
 
 ## Capability readback
 
-The browser was unavailable in this session.
+At 2026-12-11T04:35:22Z, `cua.getState` returned `apps: []` and
+`browsers: []`. No connected Chrome or built-in browser tools were
+available in the session's tool inventory. No already-authenticated
+`pm.security.cab` session was accessible.
 
 ## Result and boundary
 

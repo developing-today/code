@@ -25,6 +25,7 @@ class AuthenticatedUiCheckTests(unittest.TestCase):
         text = " ".join(DOC.read_text().lower().split())
         self.assertIn("no signed-in page was inspected", text)
         self.assertIn("no prompt reply was sent", text)
+        self.assertIn("console service and redeploy timer were not stopped or changed", text)
         self.assertIn("acceptance remains unverified", text)
 
 
