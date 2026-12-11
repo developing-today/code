@@ -9,9 +9,12 @@
 //!      session broker to port 4800, `GET /secret/<name>`, with the
 //!      token *file* named in the request (the session broker reads it
 //!      per request and sends `X-Agent-Token`; fleet never opens it);
-//!   2. the **`bws` CLI fallback** — `bws secret list` + `get`, the
+//!   2. the **embedded Bitwarden SDK source**, when explicitly enabled
+//!      in config — local access-token auth and decryption, before the
+//!      unchanged `bws` CLI fallback;
+//!   3. the **`bws` CLI fallback** — `bws secret list` + `get`, the
 //!      same shape the secrets broker itself uses to fill its cache;
-//!   3. the **`op` CLI**, where a vault is named
+//!   4. the **`op` CLI**, where a vault is named
 //!      (`FLEET_OP_VAULT`): `op read op://<vault>/<name>/<field>`.
 //!      A seat that keeps its secrets in 1Password resolves the same
 //!      names without a broker or a Bitwarden token ([`OpSource`]).
@@ -74,6 +77,11 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fleet_proxy_proto::{Request, Response};
+
+#[cfg(feature = "bws-sdk")]
+mod bws_sdk;
+#[cfg(feature = "bws-sdk")]
+use bws_sdk::BwsSdkSource;
 
 /// A resolved secret value. Construct only from a source; the inner
 /// string is reachable only via [`SecretValue::expose`].
@@ -725,6 +733,23 @@ pub enum CacheBypass {
     NoCache,
 }
 
+fn push_bws_sources(
+    sources: &mut Vec<Box<dyn SecretSource>>,
+    config: &fleet_config::Config,
+    project_id: Option<String>,
+) {
+    #[cfg(feature = "bws-sdk")]
+    if let Some(source) = BwsSdkSource::from_config(config, project_id.as_deref()) {
+        sources.push(Box::new(source));
+    }
+    #[cfg(not(feature = "bws-sdk"))]
+    let _ = config;
+    sources.push(Box::new(match project_id {
+        Some(project_id) => BwsSource::with_project(project_id),
+        None => BwsSource::new(),
+    }));
+}
+
 impl Resolver {
     pub fn new(sources: Vec<Box<dyn SecretSource>>) -> Resolver {
         Resolver { sources }
@@ -787,7 +812,7 @@ impl Resolver {
             BrokerSource::new(config.broker_socket(), config.secrets_token_file())
                 .with_retry_policy(broker_retry),
         ));
-        sources.push(Box::new(BwsSource::new()));
+        push_bws_sources(&mut sources, config, None);
         if let Some(op) = OpSource::from_config_or_discovery(config) {
             sources.push(Box::new(op));
         }
@@ -858,7 +883,7 @@ impl Resolver {
         match selection.store {
             StoreKind::Auto => {
                 let mut sources = broker_legs;
-                sources.push(Box::new(BwsSource::new()));
+                push_bws_sources(&mut sources, config, None);
                 if let Some(op) = OpSource::from_config_or_discovery(config) {
                     sources.push(Box::new(op));
                 }
@@ -866,11 +891,7 @@ impl Resolver {
             }
             StoreKind::Bitwarden => {
                 let mut sources = broker_legs;
-                let bws = match selection.vault.as_deref() {
-                    Some(project) => BwsSource::with_project(project.to_string()),
-                    None => BwsSource::new(),
-                };
-                sources.push(Box::new(bws));
+                push_bws_sources(&mut sources, config, selection.vault.clone());
                 Resolver::new(sources)
             }
             StoreKind::OnePassword => {
@@ -2922,6 +2943,37 @@ mod tests {
         };
         let store = BwsStore::from_config_for(&config, &bw_no_vault).unwrap();
         assert_eq!(store.project_id, "config-project");
+    }
+
+    #[cfg(feature = "bws-sdk")]
+    #[test]
+    fn embedded_bws_source_is_opt_in_and_precedes_the_cli_fallback() {
+        // Oracle (#13950): default-chain names are unchanged when off;
+        // opt-in inserts SDK before the existing BWS CLI fallback.
+        let mut config = fleet_config::Config::default();
+        let default_names = Resolver::default_chain(&config).source_names();
+        assert!(!default_names.contains(&"bws-sdk"), "{default_names:?}");
+
+        config.secrets.bws_embedded_read = true;
+        config.secrets.bws_organization_id =
+            Some("00000000-0000-0000-0000-000000000001".to_string());
+        let names = Resolver::default_chain(&config).source_names();
+        let sdk_at = names
+            .iter()
+            .position(|name| *name == "bws-sdk")
+            .expect("opt-in SDK source is present");
+        assert_eq!(names[sdk_at + 1], "bws", "{names:?}");
+
+        let selected = StoreSelection {
+            store: StoreKind::Bitwarden,
+            vault: Some("00000000-0000-0000-0000-000000000002".to_string()),
+        };
+        let names = Resolver::chain_for(&config, &selected).source_names();
+        let sdk_at = names
+            .iter()
+            .position(|name| *name == "bws-sdk")
+            .expect("selected Bitwarden chain includes SDK source");
+        assert_eq!(names[sdk_at + 1], "bws", "{names:?}");
     }
 
     #[test]
