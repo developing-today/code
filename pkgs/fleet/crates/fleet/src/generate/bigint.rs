@@ -182,7 +182,10 @@ impl BigUint {
     /// Draw a value uniform in `[0, self)` from `entropy`, by
     /// rejection: draw `bit_len` bits, mask the excess, retry while
     /// the value is out of range (acceptance probability > 1/2).
-    pub(super) fn draw_below(&self, entropy: &mut dyn EntropySource) -> Result<BigUint, EntropyError> {
+    pub(super) fn draw_below(
+        &self,
+        entropy: &mut dyn EntropySource,
+    ) -> Result<BigUint, EntropyError> {
         debug_assert!(!self.is_zero());
         let bits = self.bit_len();
         let nbytes = bits.div_ceil(8);
