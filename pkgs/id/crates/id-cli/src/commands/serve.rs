@@ -336,6 +336,8 @@ use process::get_process_start_time;
 pub use process::is_process_alive;
 #[cfg(test)]
 use process::parse_proc_stat_start_time;
+#[cfg(test)]
+use process::parse_proc_stat_state;
 
 /// Creates the serve lock file with connection information as JSON.
 ///
@@ -3280,6 +3282,69 @@ mod tests {
             assert!(is_process_alive(pid, Some(actual)));
             assert!(!is_process_alive(pid, Some(actual + 1)));
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn parse_proc_stat_state_reads_field_3_by_independent_oracle() {
+        // Hand-counted stat lines: after "(comm)" the FIRST field is
+        // the state (field 3 overall). Neighbouring fields are
+        // numbers, so extracting any other field fails the assertion.
+        assert_eq!(
+            parse_proc_stat_state("1234 (my proc) Z 4 5 6 7 8 9 10"),
+            Some('Z')
+        );
+        // comm containing parentheses: parsing resumes after the
+        // FINAL ')', so the state is still the first field after it.
+        assert_eq!(
+            parse_proc_stat_state("1234 (weird (proc) name) X 4 5 6"),
+            Some('X')
+        );
+        assert_eq!(parse_proc_stat_state("1234 (p) S 4 5"), Some('S'));
+        // Malformed inputs have no state to read.
+        assert_eq!(parse_proc_stat_state(""), None);
+        assert_eq!(parse_proc_stat_state("1234 (unclosed Z 1 2 3"), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn test_is_process_alive_zombie_child_is_dead() {
+        // #22452 regression: a child that has exited but has not been
+        // reaped is a zombie — it keeps its PID and its recorded
+        // start time, and kill(pid, 0) succeeds — yet it is dead and
+        // must not pass the serve lock liveness check.
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleep child");
+        let pid = child.id();
+        let start_time = get_process_start_time(pid);
+        assert!(is_process_alive(pid, start_time));
+        child.kill().expect("kill child (SIGKILL, no reap)");
+        // Poll until the child shows as a zombie in /proc; the Child
+        // handle is deliberately NOT waited on, so nothing reaps it.
+        let mut is_zombie = false;
+        for _ in 0..200 {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            if parse_proc_stat_state(&stat) == Some('Z') {
+                is_zombie = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(is_zombie, "killed unreaped child must be a zombie");
+        // Dead with the matching start time, and with no start time.
+        assert!(!is_process_alive(pid, start_time));
+        assert!(!is_process_alive(pid, None));
+        // Reap (guard against leaking the zombie into other tests)
+        // and confirm the answer stays dead.
+        let _ = child.wait();
+        assert!(!is_process_alive(pid, start_time));
+        assert!(!is_process_alive(pid, None));
     }
 
     #[test]

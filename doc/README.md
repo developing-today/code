@@ -2,6 +2,10 @@
 
 This page says where each kind of document lives in this repository and how it changes. [`planning/DOCUMENTATION_ARCHITECTURE.md`](../planning/DOCUMENTATION_ARCHITECTURE.md) gives the placement rules and their reasons. [`DOCUMENTATION_PROTOCOL.md`](DOCUMENTATION_PROTOCOL.md) says when to write a dated record and how to add to it. These are defaults: an exception is fine when the PR that makes it says why.
 
+## Recent design records
+
+- [Issue #21492 design spikes](2026-12-11T16-00-16Z_design_id-21492-feature-spikes/2026-12-11T16-00-16Z_design_id-21492-feature-spikes.md) — bounded decisions and verification gates for the five-tier authoring gradient, `IDBUNDLE` delta sync, and Croquet-style input reflection; the Inspector and Glk/Quetzal runtime criteria remain open.
+
 ## Recent implementation records
 
 - [Opt-in pooled hub profile (#22004)](2026-12-11T15-36-00Z_feature_pooled_hub_profile/2026-12-11T15-36-00Z_feature_pooled_hub_profile.md) — bounded shared engine and profile-separated compilation caches; lane oc-code-07.
