@@ -38,6 +38,8 @@ assert "external fun nativeTouch" in bridge, "shell must expose the touch relay"
 assert "setOnTouchListener" in source and "nativeTouch" in source, "surface touches must be relayed"
 assert "nativeTouch" in (root / "../crates/id-android-remote/src/android_jni.rs").read_text()
 assert "AndroidGestures" in (root / "../crates/id-android-remote/src/android_jni.rs").read_text(), "touches go through the design's gesture translator"
+decoder = (root / "app/src/main/java/org/developingtoday/id/NdefUriDecoder.java").read_text()
+assert "class NdefUriDecoder" in decoder and "URI" in decoder, "the NDEF URI decoder must be reader-independent"
 gradle = (root / "app/build.gradle.kts").read_text()
 assert '"cargo"' in gradle and '"ndk"' in gradle, "Gradle must build the Rust bridge"
 native = (root / "../crates/id-android-remote/src/android_jni.rs").read_text()
@@ -47,3 +49,10 @@ assert "WorldClient" in core and "WorldProtocol" not in core + native, "the Andr
 assert "VpnService" not in source and "VpnService" not in manifest.attrib
 print("PASS: Android remote-drive shell and Rust JNI client are wired (incl. touch relay through the gesture translator); Internet-only permission; no VPN or implicit host")
 PY
+
+classes="$(mktemp -d)"
+trap 'rm -rf "$classes"' EXIT
+javac -d "$classes" \
+  app/src/main/java/org/developingtoday/id/NdefUriDecoder.java \
+  app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java
+java -ea -cp "$classes" org.developingtoday.id.NdefUriDecoderFixtureTest

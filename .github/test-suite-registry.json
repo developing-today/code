@@ -3318,7 +3318,11 @@
     },
     {
       "id": "id.android-shell.structure",
-      "paths": ["pkgs/id/android/check-android-shell.sh"],
+      "paths": [
+        "pkgs/id/android/check-android-shell.sh",
+        "pkgs/id/android/app/src/main/java/org/developingtoday/id/NdefUriDecoder.java",
+        "pkgs/id/android/app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java"
+      ],
       "invocation": "bash pkgs/id/android/check-android-shell.sh",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
