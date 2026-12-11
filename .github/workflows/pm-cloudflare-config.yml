@@ -107,6 +107,9 @@ jobs:
           PMCF_BRIDGE_TOKEN: ${{ secrets.PMCF_BRIDGE_TOKEN }}
           PMCF_BROKER_ACCESS_ID: ${{ secrets.PMCF_BROKER_ACCESS_ID }}
           PMCF_BROKER_ACCESS_SECRET: ${{ secrets.PMCF_BROKER_ACCESS_SECRET }}
+          PMCF_GITHUB_APP_ID: ${{ secrets.PMCF_GITHUB_APP_ID }}
+          PMCF_GITHUB_APP_PRIVATE_KEY: ${{ secrets.PMCF_GITHUB_APP_PRIVATE_KEY }}
+          PMCF_GITHUB_APP_INSTALLATION_ID: ${{ secrets.PMCF_GITHUB_APP_INSTALLATION_ID }}
           PMCF_REFRESH_TOKENS: ${{ inputs.refresh_tokens }}
         run: |
           # The input goes through the env; it is never interpolated into
