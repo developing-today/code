@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -170,16 +171,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port",type=int,default=18690)
     parser.add_argument("--policy",type=Path,help="Operator-managed fixture reader JSON")
-    parser.add_argument("--atlas-binary",type=Path,help="Use an isolated real atlas-search serve process")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--atlas-binary",type=Path,help="Path to atlas-search (default: locate it on PATH)")
+    modes.add_argument("--fixture",action="store_true",help="Use the Rust exact reference without an Atlas service")
     args = parser.parse_args()
     binary = os.environ.get("ID_ATLAS_NOTES_CONTRACT") or shutil.which("id-atlas-notes")
     if not binary:
         parser.error("launch with id-atlas-notes or set ID_ATLAS_NOTES_CONTRACT to its path")
+    atlas = args.atlas_binary or (None if args.fixture else shutil.which("atlas-search"))
+    if not args.fixture and not atlas:
+        parser.error("atlas-search was not found; supply --atlas-binary PATH or select --fixture")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     manifest = tomllib.loads((APP / "app.toml").read_text())
     notebook = Notebook(binary,args.policy)
     with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
-        if args.atlas_binary:
-            notebook.atlas = stack.enter_context(running_atlas(args.atlas_binary,Path(temp),
+        if atlas:
+            notebook.atlas = stack.enter_context(running_atlas(atlas,Path(temp),
                                                                 notebook.documents(notebook.initial_reader)))
         with HTTPServer(("127.0.0.1",args.port),Handler) as server:
             server.notebook = notebook

@@ -64,7 +64,7 @@ def running_atlas(binary, directory, documents):
     index_documents(database, documents)
     token = secrets.token_urlsafe(32)
     config = directory / "atlas.json"
-    with config.open("x", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
+    with open(config, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
         json.dump({"clients":[{"name":"notebook","token":token,"ceiling_cap":"shareable"}]}, handle)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
