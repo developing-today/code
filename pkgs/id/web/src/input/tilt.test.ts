@@ -16,8 +16,8 @@ type TraceFixture = {
 
 const fixture = JSON.parse(readFileSync(resolve(process.cwd(), "src/input/tilt-traces.json"), "utf8")) as TraceFixture;
 
-// Oracle: the checked-in browser-tilt-trace/v1 corpus specifies the exact
-// screen-to-device axis transform, degree-to-radian conversion, and activation clock.
+// Oracle: the checked-in browser-tilt-trace/v1 corpus specifies exact
+// device-local axes, degree-to-radian conversion, and activation-clock outputs.
 describe("browser tilt trace normalization", () => {
   it("replays rotated-screen and unavailable-axis traces deterministically", () => {
     expect(fixture.schema).toBe("browser-tilt-trace/v1");
@@ -55,7 +55,7 @@ describe("browser tilt activation", () => {
     for (const listener of listeners) {
       listener({ rotationRate: { alpha: 180, beta: 90, gamma: 0 } });
     }
-    expect(samples).toEqual([{ xRadS: 0, yRadS: Math.PI / 2, zRadS: Math.PI, elapsedSinceActivationUs: 25_000 }]);
+    expect(samples).toEqual([{ xRadS: Math.PI / 2, yRadS: 0, zRadS: Math.PI, elapsedSinceActivationUs: 25_000 }]);
     for (const listener of listeners) {
       listener({ rotationRate: { alpha: 180, beta: 90, gamma: null } });
     }
