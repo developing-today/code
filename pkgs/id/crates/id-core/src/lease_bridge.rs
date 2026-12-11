@@ -258,6 +258,33 @@ mod tests {
         );
     }
 
+    /// Oracle: mismatched holder/grantor generations must change neither side.
+    #[test]
+    fn mismatched_epoch_does_not_mutate_either_side() {
+        for expected_epoch in [0, 2] {
+            let mut table = table();
+            let lease = table.grant(LeaseDomain::Capability, "alice", SCOPE, 1_000, 0).unwrap();
+            let mut map = LeaseMap::new();
+            map.register(lease.id.0, 1_000, expected_epoch).unwrap();
+            let answers = renew_against(&mut map, "alice", &mut table, 5_000, 100, 0);
+            assert!(matches!(answers[0].1, BatchRenewal::Failed(LeaseError::StaleEpoch { presented, current }) if presented == expected_epoch && current == lease.epoch));
+            assert_eq!(map.expires_at(lease.id.0), Some(1_000));
+            assert_eq!(table.live_lease(lease.id, 100), Some(&lease));
+            assert!(!table.is_live(lease.id, 1_000));
+        }
+    }
+
+    /// Oracle: both bridge paths use WireLease::anchor's saturating duration arithmetic.
+    #[test]
+    fn renewal_margin_cannot_move_deadline_before_receipt() {
+        let mut table = table();
+        let lease = table.grant(LeaseDomain::Capability, "alice", SCOPE, 1_000, 0).unwrap();
+        let mut map = LeaseMap::new();
+        track_received(&mut map, &lease, 0, 0).unwrap();
+        renew_against(&mut map, "alice", &mut table, 5, 100, u64::MAX);
+        assert_eq!(map.expires_at(lease.id.0), Some(100));
+    }
+
     #[test]
     fn transit_margin_can_consume_ttl_without_underflow() {
         let mut map = LeaseMap::new();
