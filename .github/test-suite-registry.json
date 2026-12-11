@@ -3509,9 +3509,7 @@
     },
     {
       "id": "id.rust.id-directory.atlas-reader-grant",
-      "paths": [
-        "pkgs/id/crates/id-directory/tests/atlas_reader_grant.rs"
-      ],
+      "paths": ["pkgs/id/crates/id-directory/tests/atlas_reader_grant.rs"],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -5006,9 +5004,7 @@
     },
     {
       "id": "id.book.app-roster",
-      "paths": [
-        "pkgs/id/scripts/test_app_roster.py"
-      ],
+      "paths": ["pkgs/id/scripts/test_app_roster.py"],
       "invocation": "python3 -B -m unittest discover -s pkgs/id/scripts -p test_app_roster.py",
       "venue": {
         "workflow": ".github/workflows/id-docs.yml",

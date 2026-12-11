@@ -194,7 +194,8 @@ load_tool_pins() {
       die "tools: pinned-binaries table download failed"
     fi
   fi
-  if ! pins=$(python3 - "$table" <<'PY'
+  if ! pins=$(
+    python3 - "$table" <<'PY'
 import re
 import sys
 from urllib.parse import urlsplit

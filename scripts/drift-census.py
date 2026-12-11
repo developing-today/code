@@ -303,9 +303,7 @@ def collect_laptop(
                 running = json.loads(out).get("configurationRevision") or "unreadable"
             except ValueError:
                 pass
-        lag = (
-            _running_generation_age_s(now) if running != "unreadable" else None
-        )
+        lag = _running_generation_age_s(now) if running != "unreadable" else None
     rows = [
         evaluate(
             "laptop",
