@@ -32,3 +32,5 @@ export, and independent restore flow against both the browser WebAssembly
 runtime and native stdio binary.
 
 A [metric-prefix practice deck and Anki Basic text export walkthrough](examples/README.md) show how to transfer authored cards. Session snapshots include both deck and review progress for private host restarts.
+
+After running the web build, serve the ID directory with `python3 -m http.server --directory pkgs/id` from the repository root and open `http://localhost:8000/apps/study/web/`. The browser keeps the full session in local storage. To transfer to another device, export the deck and personal progress separately.
