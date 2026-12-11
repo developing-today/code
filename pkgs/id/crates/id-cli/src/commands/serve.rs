@@ -107,7 +107,9 @@ mod protocols;
 mod startup;
 mod web_bindings;
 
-pub use web_bindings::{WebBinding, WebContentTarget, parse_web_binding_line, resolve_web_bindings};
+pub use web_bindings::{
+    WebBinding, WebContentTarget, parse_web_binding_line, resolve_web_bindings,
+};
 
 use gossip::{
     GROUP_WARNING_INTERVAL, GroupWarningWatcher, MAX_STALE_PROBES_PER_PASS,

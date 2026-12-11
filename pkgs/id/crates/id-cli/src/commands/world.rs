@@ -31,9 +31,9 @@ mod journal;
 mod locks;
 mod manifest_apply;
 mod owner;
-mod replica;
 #[cfg(feature = "sandbox-exec")]
 mod program;
+mod replica;
 mod scaffold;
 mod template;
 #[cfg(test)]
