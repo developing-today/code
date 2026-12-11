@@ -239,6 +239,96 @@ test("import --dry-run prints the plan and never contacts the door", async () =>
   }
 });
 
+/** An oversized set: 50 items each carrying ~40 KB of question
+ * context, ~2 MB serialized — over the 900,000-byte part cap,
+ * so the import must split it (into 3 parts at this size). */
+function bigRecord(setId: string): StoredDecisionSet {
+  const filler = "x".repeat(40_000);
+  return {
+    setId,
+    title: "CLI oversized set",
+    token: LAPTOP_TOKEN,
+    createdAt: "2026-11-13T09:00:00.000Z",
+    source: "pm-aggregator",
+    items: Array.from({ length: 50 }, (_, i) => ({
+      ledgerId: `big-item-${i}`,
+      title: `Big item ${i}`,
+      group: "Decisions",
+      links: [],
+      questions: [
+        {
+          qid: `big-item-${i}#1`,
+          question: `Big question ${i}?`,
+          context: filler,
+          options: [{ id: "yes", label: "Yes" }],
+          resolution: {
+            kind: "answered",
+            optionId: "yes",
+            optionLabel: "Yes",
+            at: "2026-11-13T10:00:00.000Z",
+            via: "decisions-page",
+          },
+        },
+      ],
+    })),
+  } as unknown as StoredDecisionSet;
+}
+
+test("import splits an oversized set into parts and lands it complete", async () => {
+  const record = bigRecord("cli-big-set");
+  assert.ok(JSON.stringify(record).length > 1_800_000, "fixture must exceed two part caps");
+  const store = new FixtureDecisionsStore();
+  const dir = mkdtempSync(join(tmpdir(), "decisions-cli-big-"));
+  const server = await serveDoor(store);
+  try {
+    const storePath = writeStoreFile(dir, "laptop-store.json", { sets: [record], drafts: {} });
+
+    const first = await runCli(["import", "--store", storePath], doorEnv(server.base));
+    assert.equal(first.code, 0, first.stderr);
+    assert.deepEqual(jsonLines(first.stdout), [
+      { setId: "cli-big-set", result: "imported", parts: 3 },
+      { sets: 1, drafts: 0, imported: 1, exists: 0, merged: 0, conflicts: 0, errors: 0 },
+    ]);
+
+    // Landed complete and verbatim, with exactly one
+    // set.imported event for the whole split import.
+    const stored = await store.getSet("cli-big-set");
+    assert.deepEqual(JSON.parse(JSON.stringify(stored)), JSON.parse(JSON.stringify(record)));
+    assert.equal((await store.listEvents("cli-big-set")).filter((e) => e.kind === "set.imported").length, 1);
+
+    // A second split run is all exists: no part appends twice.
+    const second = await runCli(["import", "--store", storePath], doorEnv(server.base));
+    assert.equal(second.code, 0, second.stderr);
+    assert.deepEqual(jsonLines(second.stdout), [
+      { setId: "cli-big-set", result: "exists", parts: 3 },
+      { sets: 1, drafts: 0, imported: 0, exists: 1, merged: 0, conflicts: 0, errors: 0 },
+    ]);
+    assert.equal((await store.getSet("cli-big-set"))?.items.length, 50);
+    assert.equal((await store.listEvents("cli-big-set")).filter((e) => e.kind === "set.imported").length, 1);
+  } finally {
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("import --dry-run reports the split plan (parts: n) without sending", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "decisions-cli-big-dry-"));
+  try {
+    const storePath = writeStoreFile(dir, "laptop-store.json", { sets: [bigRecord("cli-big-set")], drafts: {} });
+    const run = await runCli(["import", "--store", storePath, "--dry-run"], {
+      DECISIONS_DOOR_URL: "http://127.0.0.1:1",
+      DECISIONS_DOOR_TOKEN: "",
+    });
+    assert.equal(run.code, 0, run.stderr);
+    assert.deepEqual(jsonLines(run.stdout), [
+      { setId: "cli-big-set", result: "dry-run", parts: 3 },
+      { sets: 1, drafts: 0, imported: 0, exists: 0, merged: 0, conflicts: 0, errors: 0 },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("list, draft and draft-put read and write through the door", async () => {
   const store = new FixtureDecisionsStore();
   await store.putSet(laptopRecord("cli-fresh-set"));
