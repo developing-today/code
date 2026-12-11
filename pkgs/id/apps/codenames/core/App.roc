@@ -222,7 +222,21 @@ stdio_view : Model -> Str
 stdio_view = |m| Line.format_lines(List.concat(projection(m), [m.last_msg]))
 
 layout : Model, U64, U64 -> Str
-layout = |m, _w, _h| view(m)
+layout = |m, _w, _h| Line.format_lines(List.concat(
+    [view(m), layout_action(m)],
+    projection(m),
+))
+
+layout_action : Model -> Str
+layout_action = |m| if m.viewer == "spectator" {
+    "READ ONLY: follow the clue and revealed words"
+} else if is_spymaster(m.viewer, m.team) and m.phase == "clue" {
+    "ACTION: clue <word> <count>"
+} else if is_agent(m.viewer, m.team) and m.phase == "guess" {
+    "ACTION: guess <1..25> or end"
+} else {
+    "WAIT: ${m.team} ${m.phase}"
+}
 
 records : Model -> Str
 records = |m| json(RocJson.Object([
