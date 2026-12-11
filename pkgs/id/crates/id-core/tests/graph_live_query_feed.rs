@@ -463,17 +463,9 @@ proptest! {
 fn multi_pattern_refresh_spends_query_budget_only_on_affected_joins() {
     let policy = reads(&[1], 0);
     let mut initial: Vec<_> = (0u32..64)
-        .map(|index| {
-            fact(
-                1,
-                index + 1,
-                &format!("noise-{index}"),
-                "knows",
-                "nobody",
-            )
-        })
+        .map(|index| fact(1, index + 1, &format!("noise-{index}"), "knows", "nobody"))
         .collect();
-    initial.push(fact(1, 1_000, "bea", "likes", "tea"));
+    initial.push(fact(1, 65, "alice", "knows", "bea"));
 
     let mut host = host();
     let mut feed = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
@@ -485,7 +477,7 @@ fn multi_pattern_refresh_spends_query_budget_only_on_affected_joins() {
     )
     .unwrap();
 
-    initial.push(fact(1, 65, "alice", "knows", "bea"));
+    initial.push(fact(1, 1_000, "bea", "likes", "tea"));
     let profile = Profile {
         max_steps: 2,
         ..Profile::INITIAL
