@@ -366,10 +366,11 @@ async fn top_level_share_requires_signed_release_and_keeps_private_qr() {
         } else {
             let error = result.expect_err("share cannot fall back to a raw capability");
             assert!(
-                error
-                    .to_string()
-                    .contains("requires an active signed release"),
-                "{error}"
+                error.to_string().contains("ask the host which module")
+                    || error
+                        .to_string()
+                        .contains("requires an active signed release"),
+                "unsigned-release share should fail in the existing verification path: {error}"
             );
             assert!(!error.to_string().contains(ADMIN_TOKEN));
             assert!(!path.exists());

@@ -22,3 +22,11 @@ README and book CLI inventories must include the new entry point. Book counts ar
 - [Join adapter design](../2026-12-11T13-52-48Z_feature_id-join-ticket/2026-12-11T13-52-48Z_feature_id-join-ticket.md).
 - `crates/id-cli/src/cli/world.rs`, `crates/id-cli/src/commands/world.rs`, `src/main.rs`.
 - Prior public Atlas lookup query `01a26592-eebe-7e64-baf3-fdefc146453b` (shareable ceiling) disclosed no hits; live source is the authority.
+
+---
+
+## 2026-12-11T15-57-00Z Update: Red evidence and implementation
+
+The generic public-parser test at `c66c9247fdf16e1f081790f63a851cdaf501f9a0` compiled remotely and failed exactly on `InvalidSubcommand(share)` (0 passed, 1 failed), establishing the pre-fix behavior: [Fleet run 48815951358](https://github.com/dezren39/fleet/actions/runs/48815951358), terminal failure as expected.
+
+Implementation commit `285f89b29913ed1bc6d018d49910b14690bdbd5d` adds the explicit adapter/main dispatch and parser, conversion, Debug, strict-option, environment-contract and property tests. A loopback host test exercises successful signed-release share issuance and private create-only QR output, and refuses issuance without an active signed release. The existing invite implementation remains unchanged. Parser/count measurement [run 48818583016](https://github.com/dezren39/fleet/actions/runs/48818583016) compiled and ran 182 parser tests successfully, including the new cases, and measured **46 top-level / 186 leaf commands**. The run failed only because the five live-checked book files still carried 45/185; all five are now synced from that measurement. Signed-invitation tests and root feature checks are [run 48819391846](https://github.com/dezren39/fleet/actions/runs/48819391846), pending at this checkpoint, not claimed passing.
