@@ -109,11 +109,12 @@ fn web_route_refuses_unknown_signature_suite_before_handler() {
         predecessor: None,
         signer_id: "alice".to_string(),
         key: key(11).verifying_key().to_bytes(),
-        suite: "rsa-unsupported".to_string(),
+        suite: SUITE_ED25519.to_string(),
         payload_id: PayloadId::of(RAW, &payload).unwrap(),
         payload_length: payload.len() as u64,
     };
-    let env = Envelope::sign(body, payload, &key(11)).unwrap();
+    let mut env = Envelope::sign(body, payload, &key(11)).unwrap();
+    env.body.suite = "rsa-unsupported".to_string();
     let runs = Arc::new(AtomicUsize::new(0));
     let runs_c = runs.clone();
 
