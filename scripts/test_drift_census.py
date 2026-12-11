@@ -312,6 +312,99 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
             self.assertIsNone(snapshot._git_tag_revision("git-aaaaaaaaaaaa"))
         self.assertIsNone(snapshot._git_tag_revision("release-aaaaaaaaaaaa"))
 
+    def test_unreadable_revision_diagnostics_expose_shape_without_values(self):
+        version_id = "12345678-1234-1234-1234-123456789abc"
+        message_secret = "deploy-secret-value-should-not-leak"
+        tag_secret = "gha-aaaaaaaaaaaa"
+        token_secret = "private-token-value-should-not-leak"
+
+        def open_api(request, timeout):
+            if "/workers/scripts/decision-events/deployments?" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "deployments": [
+                                    {
+                                        "versions": [
+                                            {"version_id": version_id, "percentage": 100}
+                                        ]
+                                    }
+                                ]
+                            },
+                        }
+                    ).encode()
+                )
+            if "/workers/workers/decision-events/versions/" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "annotations": {
+                                    "workers/message": message_secret,
+                                    "workers/tag": tag_secret,
+                                    "private/key": token_secret,
+                                },
+                                "metadata": {"annotations": {"workers/tag": "git-short"}},
+                            },
+                        }
+                    ).encode()
+                )
+            raise AssertionError(f"unexpected Cloudflare API request: {request.full_url}")
+
+        diagnostics = {}
+        worker = [{"name": "decision-events", "state": "in service"}]
+        with patch.object(snapshot, "urlopen", side_effect=open_api):
+            observed = snapshot.observe_workers(
+                worker, "0" * 32, "test-token", diagnostics=diagnostics
+            )
+
+        self.assertEqual(observed, {"decision-events": "unreadable"})
+        diagnostic = diagnostics["decision-events"]
+        self.assertIn("annotations=top-level+metadata", diagnostic)
+        self.assertIn("message=present-non-sha", diagnostic)
+        self.assertIn("tag=gha-12-hex+malformed-known-prefix", diagnostic)
+        self.assertNotIn(message_secret, diagnostic)
+        self.assertNotIn(tag_secret, diagnostic)
+        self.assertNotIn(token_secret, diagnostic)
+        self.assertNotIn("private/key", diagnostic)
+
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = pathlib.Path(directory) / "workers.json"
+            inventory.write_text(json.dumps({"workers": worker}))
+            output = pathlib.Path(directory) / "snapshot.json"
+            with (
+                patch.dict(
+                    snapshot.os.environ,
+                    {"CLOUDFLARE_ACCOUNT_ID": "0" * 32, "CLOUDFLARE_API_TOKEN": "test-token"},
+                ),
+                patch.object(snapshot, "urlopen", side_effect=open_api),
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+            ):
+                self.assertEqual(
+                    snapshot.main(
+                        [
+                            "--workers-json",
+                            str(inventory),
+                            "--main-rev",
+                            "a" * 40,
+                            "--output",
+                            str(output),
+                        ]
+                    ),
+                    0,
+                )
+            log = stdout.getvalue()
+            self.assertIn("unreadable metadata: decision-events:", log)
+            self.assertIn("tag=gha-12-hex+malformed-known-prefix", log)
+            self.assertNotIn(message_secret, log)
+            self.assertNotIn(tag_secret, log)
+            self.assertNotIn(token_secret, log)
+            self.assertNotIn("private/key", log)
+            self.assertNotIn("diagnostics", output.read_text())
+
     def test_snapshot_does_not_guess_from_split_deployment(self):
         workers = [
             {
