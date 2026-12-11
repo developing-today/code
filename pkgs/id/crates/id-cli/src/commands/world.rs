@@ -2538,6 +2538,26 @@ mod tests {
     };
 
     #[test]
+    fn join_receipt_requires_snapshot_not_replay() {
+        // Oracle: --after replaces the admission snapshot with replay frames;
+        // a snapshot receipt cannot be requested for that mode.
+        assert!(
+            crate::cli::try_parse_on_big_stack([
+                "id",
+                "world",
+                "join",
+                "--invitation",
+                "opaque",
+                "--receipt",
+                "receipt.json",
+                "--after",
+                "0",
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
     fn a_second_cli_client_can_select_the_invitation_without_node_or_capability_args() {
         let parsed = crate::cli::try_parse_on_big_stack([
             "id",

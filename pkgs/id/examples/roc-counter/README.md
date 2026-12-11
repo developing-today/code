@@ -85,7 +85,8 @@ contains `node`, `world`, `publisher`, `module_hash`, `release_identity` and the
 redacted command `id world join --invitation`, never the invitation or guest
 capability. Its path must not exist: it is create-only and mode `0600` on Unix.
 Choose a new filename for another receipt; an existing path fails without
-changing its bytes. For a noninteractive admission-only receipt, add
+changing its bytes. `--receipt` cannot be combined with `--after`: replay
+replaces the snapshot that proves admission. For a noninteractive admission-only receipt, add
 `--command-mode --json </dev/null`; the CLI waits for admission/receipt before
 exiting. Capture only the **join** output and receipt, never the host's share
 output or a shell trace (`set -x`). The bearer is still a process argument while
