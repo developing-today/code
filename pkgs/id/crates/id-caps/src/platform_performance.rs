@@ -219,9 +219,9 @@ pub fn assess_update_budget(
     required_updates_per_second: u64,
 ) -> PerformanceBudgetStatus {
     if expected_host_profile.trim().is_empty() {
-        return PerformanceBudgetStatus::Refused(
-            PerformanceEvidenceRefusal::InvalidField("expected_host_profile"),
-        );
+        return PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::InvalidField(
+            "expected_host_profile",
+        ));
     }
     if required_updates_per_second == 0 {
         return PerformanceBudgetStatus::Refused(
@@ -236,14 +236,21 @@ pub fn assess_update_budget(
         return PerformanceBudgetStatus::Unknown;
     };
     if verified.host_profile != expected_host_profile {
-        return PerformanceBudgetStatus::Refused(
-            PerformanceEvidenceRefusal::HostProfileMismatch {
-                expected: expected_host_profile.to_owned(),
-                observed: verified.host_profile.clone(),
-            },
-        );
+        return PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::HostProfileMismatch {
+            expected: expected_host_profile.to_owned(),
+            observed: verified.host_profile.clone(),
+        });
     }
-    let observed_updates_per_second = verified.minimum_updates_per_second;
+    classify_update_rate(
+        required_updates_per_second,
+        verified.minimum_updates_per_second,
+    )
+}
+
+fn classify_update_rate(
+    required_updates_per_second: u64,
+    observed_updates_per_second: u64,
+) -> PerformanceBudgetStatus {
     if observed_updates_per_second >= required_updates_per_second {
         PerformanceBudgetStatus::MeetsBudget {
             required_updates_per_second,
@@ -524,6 +531,33 @@ mod tests {
                 .windows(b"frame-rate".len())
                 .any(|window| window == b"frame-rate")
         );
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn update_budget_uses_the_signed_minimum_as_its_threshold(
+            required in 1_u64..u64::MAX,
+            observed in 1_u64..u64::MAX,
+        ) {
+            let status = classify_update_rate(required, observed);
+
+            // Oracle: the minimum signed updates/second meets the requested
+            // budget iff it is at least the required threshold.
+            proptest::prop_assert_eq!(
+                status.meets_budget(),
+                observed >= required,
+            );
+            if observed < required {
+                proptest::prop_assert_eq!(
+                    status,
+                    PerformanceBudgetStatus::BelowBudget {
+                        required_updates_per_second: required,
+                        observed_updates_per_second: observed,
+                        limiting_dimension: PerformanceLimitDimension::UpdateThroughput,
+                    },
+                );
+            }
+        }
     }
 
     #[test]
