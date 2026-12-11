@@ -15,7 +15,7 @@ conflating signed manifest validation with runtime guest admission.
 **Verified when:** a benign v2 getter and wrong-signature getters produce the
 expected typed variants before init; valid v1 and legacy guests still run.
 Oracle: the version/signature policy in `pkgs/id/examples/roc-world/ABI.md`.
-Narrow command: `cd pkgs/id && cargo test -p id-worlds --lib abi_negotiation`.
+Narrow command: `cd pkgs/id && cargo test -p id-worlds --lib abi_negotiation` (run from the ID workspace root; the package is `id-worlds`, not root package `id`).
 First commit adds the enum and regression tests before wiring the errors;
 the tests compile but cannot downcast the existing string-only errors.
 
