@@ -22,6 +22,7 @@ import {
   parseDocumentsPage,
 } from "./documents";
 import { loadWorldSnapshot, saveWorldSnapshot, type StoredWorldSnapshot } from "./world-snapshot-store";
+import { planOfflineWorkingSet, type OfflineWorkingSetObject } from "./offline-working-set";
 import { applyScreenPatch, renderWorldSurface, type ScreenPatch, type ScreenSurface } from "./world-surface";
 import { viewportCellsForPane } from "./world-viewport";
 
@@ -116,6 +117,12 @@ function initWorld(): void {
   const worldInput = element<HTMLInputElement>(root, "[data-world-world]");
   const recordsView = element<HTMLElement>(root, "[data-world-records]");
   const recordsRefresh = element<HTMLButtonElement>(root, "[data-world-records-refresh]");
+  const workingSetIds = element<HTMLInputElement>(root, "[data-world-working-set-ids]");
+  const workingSetMaxObjects = element<HTMLInputElement>(root, "[data-world-working-set-max-objects]");
+  const workingSetMaxBytes = element<HTMLInputElement>(root, "[data-world-working-set-max-bytes]");
+  const workingSetPlanButton = element<HTMLButtonElement>(root, "[data-world-working-set-plan]");
+  const workingSetStatus = element<HTMLOutputElement>(root, "[data-world-working-set-status]");
+  const workingSetResults = element<HTMLOListElement>(root, "[data-world-working-set-results]");
   const documentsList = element<HTMLElement>(root, "[data-world-documents]");
   const documentsView = element<HTMLElement>(root, "[data-world-document]");
   const documentsRefresh = element<HTMLButtonElement>(root, "[data-world-documents-refresh]");
@@ -217,6 +224,7 @@ function initWorld(): void {
     connectConsent = null;
     pendingRelease = null;
     connectGeneration += 1;
+    invalidateWorkingSetPlan("World selection changed. Join to refresh authorization and local availability.");
   });
   let cursor = 0;
   let renderedSurface: ScreenSurface | null = null;
@@ -227,6 +235,11 @@ function initWorld(): void {
   let recordsAfter: string | null = null;
   let recordsPending = false;
   let recordsRefetch = false;
+  // Current-session records have fresh host authorization only after a
+  // complete live records response. A cached snapshot is never enough to
+  // assert that the grant is still current while disconnected.
+  let liveRecordsReady = false;
+  let liveRecordsWorld: string | null = null;
   let documentsNames: string[] = [];
   let documentsAfter: string | null = null;
   let documentsPages = 0;
@@ -352,6 +365,84 @@ function initWorld(): void {
     status.textContent = text;
     status.dataset.state = state;
   };
+
+  const invalidateWorkingSetPlan = (message: string) => {
+    liveRecordsReady = false;
+    liveRecordsWorld = null;
+    if (workingSetPlanButton) workingSetPlanButton.disabled = true;
+    workingSetResults?.replaceChildren();
+    if (workingSetStatus) workingSetStatus.textContent = message;
+  };
+
+  const planLiveWorkingSet = () => {
+    if (
+      !workingSetIds ||
+      !workingSetMaxObjects ||
+      !workingSetMaxBytes ||
+      !workingSetPlanButton ||
+      !workingSetStatus ||
+      !workingSetResults
+    ) {
+      return;
+    }
+    if (
+      !liveRecordsReady ||
+      liveRecordsWorld !== selectedWorld() ||
+      socket?.readyState !== WebSocket.OPEN ||
+      hostMode
+    ) {
+      invalidateWorkingSetPlan("Join the world to refresh authorization and local availability.");
+      return;
+    }
+
+    const ids = workingSetIds.value
+      .split(/[\n,]/)
+      .map((id) => id.trim())
+      .filter(Boolean);
+    const maxObjects = Number(workingSetMaxObjects.value);
+    const maxBytes = Number(workingSetMaxBytes.value);
+    const stored = loadWorldSnapshot(localStorage, window.location.host, selectedWorld());
+    const storedRecords = stored?.records ?? {};
+    const inventory: OfflineWorkingSetObject[] = [];
+    const encoder = new TextEncoder();
+
+    for (const [id, value] of Object.entries(records)) {
+      let encoded: string | undefined;
+      try {
+        encoded = JSON.stringify(value);
+      } catch {
+        // Values delivered as JSON frames should be serializable. If a
+        // future record type is not, leave it out instead of guessing size.
+      }
+      if (encoded === undefined) continue;
+      inventory.push({
+        id,
+        // These records arrived in the current capability-authorized live
+        // session. Offline cached state alone never gets this authorization.
+        authorization: "granted",
+        locallyAvailable: Object.prototype.hasOwnProperty.call(storedRecords, id),
+        bytes: encoder.encode(encoded).byteLength,
+      });
+    }
+
+    try {
+      const plan = planOfflineWorkingSet({ ids, maxObjects, maxBytes }, inventory);
+      workingSetResults.replaceChildren();
+      for (const item of plan.items) {
+        const row = document.createElement("li");
+        row.textContent = `${item.id}: ${item.status}`;
+        workingSetResults.append(row);
+      }
+      workingSetStatus.textContent =
+        `${plan.readyObjects} ready / ${plan.requestedObjects} requested; ` +
+        `${plan.readyBytes} / ${plan.maxBytes} bytes saved locally.`;
+      workingSetPlanButton.disabled = false;
+    } catch {
+      invalidateWorkingSetPlan("Enter unique non-empty IDs and non-negative integer limits.");
+    }
+  };
+
+  workingSetPlanButton?.addEventListener("click", planLiveWorkingSet);
 
   const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value);
@@ -481,6 +572,7 @@ function initWorld(): void {
         // A live host snapshot proves journal continuity for this page
         // lifetime: later reconnects may resume from the live cursor.
         requiresFreshSnapshot = false;
+        invalidateWorkingSetPlan("Loading authorized records from the joined world…");
         renderParticipants(snapshot.participants);
         // #10927: a snapshot (re)starts the offline read model for
         // this world. Records are reset — the records fetch below
@@ -638,6 +730,14 @@ function initWorld(): void {
             offlineSnapshot.records = { ...records };
             persistOfflineSnapshot();
           }
+          if (socket?.readyState === WebSocket.OPEN && !hostMode && liveRecordsWorld === selectedWorld()) {
+            liveRecordsReady = true;
+            if (workingSetPlanButton) workingSetPlanButton.disabled = false;
+            if (workingSetStatus) {
+              workingSetStatus.textContent =
+                "Authorized records loaded. Check the local snapshot against your limits.";
+            }
+          }
           // #1458: a re-request arrived while this fetch was in flight
           // and was coalesced (see requestRecords). Now that a complete
           // set has rendered, run the refetch it was waiting for.
@@ -785,10 +885,12 @@ function initWorld(): void {
 
   const requestRecords = () => {
     if (hostMode) {
+      invalidateWorkingSetPlan("Join as a guest to check working-set readiness.");
       void refreshHostView();
       return;
     }
     if (socket?.readyState !== WebSocket.OPEN) {
+      invalidateWorkingSetPlan("Join the world to refresh authorization and local availability.");
       setStatus("Join the world before reading records", "error");
       return;
     }
@@ -799,9 +901,12 @@ function initWorld(): void {
     // recordsPending guard. Coalesce instead: note that a refetch is
     // due and run it when the in-flight fetch completes.
     if (recordsPending) {
+      invalidateWorkingSetPlan("Refreshing authorized records…");
       recordsRefetch = true;
       return;
     }
+    invalidateWorkingSetPlan("Loading authorized records from the joined world…");
+    liveRecordsWorld = selectedWorld();
     records = {};
     recordsAfter = null;
     recordsPending = true;
@@ -897,6 +1002,7 @@ function initWorld(): void {
   documentsRefresh?.addEventListener("click", requestDocuments);
 
   refreshHostView = async () => {
+    invalidateWorkingSetPlan("Join as a guest to check working-set readiness.");
     if (!admin || !hostViewButton) return;
     const secret = admin.value.trim();
     if (!secret) {
@@ -1132,6 +1238,7 @@ function initWorld(): void {
     });
     ws.addEventListener("error", () => {
       if (ws !== socket) return;
+      invalidateWorkingSetPlan("Connection failed; join again to refresh working-set readiness.");
       setStatus("World connection failed", "error");
     });
     ws.addEventListener("close", () => {
@@ -1143,6 +1250,7 @@ function initWorld(): void {
       documentsPending = false;
       documentsPages = 0;
       documentPending = false;
+      invalidateWorkingSetPlan("Disconnected. Join again to refresh authorization and local availability.");
       if (intentionalClose) return;
       // The server may have restarted or rebuilt its journal while this
       // socket was down. Without a durable history identity, the next
@@ -1439,6 +1547,7 @@ function initWorld(): void {
   // reuses that session's one-time choice for the same capability and
   // world; connect() still holds at the notice when there is none.
   const rejoin = (freshChoice: boolean) => {
+    invalidateWorkingSetPlan("Joining a world is required to refresh working-set readiness.");
     hostViewGeneration += 1;
     hostMode = false;
     chatForm.hidden = false;

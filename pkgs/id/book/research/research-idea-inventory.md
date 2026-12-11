@@ -22,9 +22,10 @@ The ID programme has been designing in public across dated design records, book 
 
 The [current issue map](current-issue-map.md) carries the operational pickup order and gates. Foundational research rank below measures dependency leverage. The inventory now covers **660 ideas and 531 directed edges**.
 
-| Tier 1 | Tier 2 | Tier 3 | Tier 4 | Recorded | Open-issue | Partially landed | Inferred | Set aside | Landed |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 39 | 128 | 484 | 9 | 446 | 179 | 17 | 9 | 9 | 0 |
+| Snapshot | Tier 1 | Tier 2 | Tier 3 | Tier 4 | Recorded | Open-issue | Partially landed | Inferred | Set aside | Landed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| December 10 pickup census | 39 | 128 | 484 | 9 | 446 | 179 | 17 | 9 | 9 | 0 |
+| App acceptance update | 39 | 128 | 484 | 9 | 446 | 178 | 18 | 9 | 9 | 0 |
 
 | ID | Filed work | Canonical prerequisites |
 | --- | --- | --- |
@@ -34,7 +35,7 @@ The [current issue map](current-issue-map.md) carries the operational pickup ord
 | IDEA-0660 | [#21844 Optional gyroscope navigation across Android and web](https://github.com/developing-today/code/issues/21844) | IDEA-0004, IDEA-0447 |
 | IDEA-0661 | [#21845 NDEF label to reader-authorized object preview](https://github.com/developing-today/code/issues/21845) | IDEA-0004, IDEA-0019 |
 | IDEA-0662 | [#21846 Cross-shell pinch zoom as a graph viewport action](https://github.com/developing-today/code/issues/21846) | IDEA-0263 |
-| IDEA-0663 | [#21851 Find a past note through Atlas and reopen the permitted source](https://github.com/developing-today/code/issues/21851) | IDEA-0093, IDEA-0302, IDEA-0646 |
+| IDEA-0663 | [#21851 Find a past note through Atlas and reopen the permitted source](https://github.com/developing-today/code/issues/21851) · [#21887 User-owned notebook and session grants](https://github.com/developing-today/code/issues/21887) | IDEA-0093, IDEA-0302, IDEA-0646 |
 | IDEA-0667 | [#21850 Manifest-derived ID app roster and per-surface evidence](https://github.com/developing-today/code/issues/21850) | IDEA-0452 |
 
 The [December filing census](../../../../doc/2026-12-11_id-pickup-review/phase2-filings.json) maps 47 earlier issues to 69 distinct ideas. All 69 issue numbers are now attached to their canonical rows. Among the 42 open filings, 62 recorded ideas moved to `open-issue` and two retained their `partially-landed` classification. Five closed filings retain their recorded status until code or acceptance evidence establishes what landed. Four existing ideas also gained current pickup issues for [bounded offline working sets #21852](https://github.com/developing-today/code/issues/21852), [measured ECS performance classes #21853](https://github.com/developing-today/code/issues/21853), [invitation-based friend hosting #21855](https://github.com/developing-today/code/issues/21855), and [portable checklist localization #21857](https://github.com/developing-today/code/issues/21857). The census records historical status and issue fields at its basis commit.
@@ -81,7 +82,7 @@ The load-bearing chains, with their canonical IDs:
 1. **Partition into five ordered strata:**
    - Actionable **Tier 1 Foundations** (`39` entries, of which `3` are `partially-landed`; `0` new dependencies on Tier > 1 — the `4` upstream-owned Tier 1 -> Tier > 1 edges are listed in the dependency-graph section)
    - Actionable **Tier 2 Programmes** (`128` entries, of which `6` are `partially-landed`)
-   - Actionable **Tier 3 Items** (`484` entries, of which `8` are `partially-landed`)
+   - Actionable **Tier 3 Items** (`484` entries, of which `9` are `partially-landed`)
    - **Landed** (`0` entries at present, sorted by `(tier, id)`)
    - **Tier 4 Set-Asides** (`9` entries, sorted by `id`)
 2. **Compute global DAG metrics once across all 660 entries:**
@@ -162,7 +163,7 @@ The load-bearing chains, with their canonical IDs:
 | 56 | `IDEA-0033` | 9 | 2 | Yes | 0 | `XL` | `recorded` | `(-9, -2, 0, 0, 2, 3, 'IDEA-0033')` | Adapter certification fixture pack (#5814 §7) |
 | 57 | `IDEA-0505` | 8 | 4 | Yes | 3 | `L` | `open-issue` | `(-8, -4, 0, 3, 2, 2, 'IDEA-0505')` | Live queries: declared query + journal position, with attributed retractions |
 | 58 | `IDEA-0031` | 8 | 3 | Yes | 0 | `XL` | `recorded` | `(-8, -3, 0, 0, 1, 3, 'IDEA-0031')` | Roc-defined multiplayer worlds |
-| 59 | `IDEA-0046` | 8 | 1 | Yes | 0 | `XL` | `recorded` | `(-8, -1, 0, 0, 1, 3, 'IDEA-0046')` | Metered fuel budget lifecycle |
+| 59 | `IDEA-0046` | 8 | 1 | No | 0 | `XL` | `recorded` | `(-8, -1, 1, 0, 1, 3, 'IDEA-0046')` | Metered fuel budget lifecycle |
 
 ### Tier 4 — the set-asides (`IDEA-0433..IDEA-0441`, 9 entries)
 
@@ -206,6 +207,8 @@ The nine recorded set-asides remain unchanged so rejected, superseded, or duplic
 - **Keep graph symmetry and priority live.** Every `IDEA-####` token in `depends_on` must carry its reciprocal token in `unblocks`, with zero cycles and zero landed rows waiting on an actionable prerequisite; do not add Tier 1 prerequisites that point to Tier > 1 (the few upstream-owned exceptions are listed in the dependency-graph section). Re-run the Priority-Queue Kahn sort whenever Phase 3 or Phase 4 changes the graph materially.
 
 ## Change log
+
+- App acceptance update — Attached the checklist export [#21871](https://github.com/developing-today/code/issues/21871) to IDEA-0602 and IDEA-0604, and the user-session follow-up [#21887](https://github.com/developing-today/code/issues/21887) to IDEA-0663. The [current pickup map](current-issue-map.md#app-pickup-after-the-december-10-census) records the demonstrated real-service and fixture scopes.
 
 - 2026-12-10 — Reconciled 69 historical issue mappings from the dated filing census and attached four new pickup issues to existing ideas. Open-issue reachability is reflected in the priority tables.
 

@@ -1,5 +1,12 @@
 # Current ID issue map
 
+## App pickup after the December 10 census
+
+| Product | Demonstrated | Next pickup |
+| --- | --- | --- |
+| Atlas Notes | In a real local Atlas HTTP full-text service, the keyboard-driven terminal and Chromium hosts searched an isolated synthetic notebook for `orchard`, inspected `pub-a2` and opened exactly `note-a @ r2`. A separate ID exact-fixture run exercised the installed terminal launcher. [Merged app at 4b92d3e3](https://github.com/developing-today/code/tree/4b92d3e327ab41b4253888cbe9b6ae0dc35efe4d/pkgs/id/apps/atlas-notes) · [PR #21883](https://github.com/developing-today/code/pull/21883) · [Final locked two-host run](https://github.com/dezren39/fleet/actions/runs/48695437064/job/149681294907) · [Real-service session and policy checks](https://github.com/dezren39/fleet/actions/runs/48693732966/job/149675477487) · [Exact-fixture terminal](https://github.com/dezren39/fleet/actions/runs/48692161228/job/149670092802) | Bind an actual ID session to the reader of its own published notes. Demonstrate two accounts, granting and revoking one revision, and reopening after restart. [#21887](https://github.com/developing-today/code/issues/21887) |
+| Portable checklist export | The calendar package serializes bounded VTODO snapshots with stable UIDs, Unicode folding, completion state and explicit timestamps. [Serializer #21874](https://github.com/developing-today/code/pull/21874) | Expose the export from a reconciled checklist, preserve list identity and compare the resulting tasks in two independent readers. This is shared work for IDEA-0602 and IDEA-0604. [#21871](https://github.com/developing-today/code/issues/21871) |
+
 ## December 10 pickup order
 
 Start with the [product milestones and parallel work](https://github.com/developing-today/code/blob/main/doc/2026-12-11_id-pickup-review/README.md) and the [machine-readable issue census](evidence/pickup-census-2026-12-10.json). The census scanned **684 open repository issues** at 2026-12-11T00:14Z. The three ID labels covered 150 issues; the fourth roadmap label brought the total to 151. The table includes **187** after adding research filings, programme children and relevant cross-project dependencies.

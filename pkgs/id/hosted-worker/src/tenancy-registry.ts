@@ -1,7 +1,7 @@
 // The authoritative account/binding reader for the hosted ID world.
 
 import { hexToBytes, verifyEd25519 } from "./ed25519.ts";
-import { FailClosed, parseBindingId } from "./routing.ts";
+import { FailClosed, parseBindingId, parseJurisdiction } from "./routing.ts";
 import { tenantWorkerScriptName } from "./tenant-worker-binding.ts";
 
 /** The small D1 statement surface used by the central tenancy registry. */
@@ -20,6 +20,9 @@ export interface RegistryBinding {
   bindingId: string;
   bindingStatus: string;
   accountState: string;
+  /** The central tenant row's active jurisdiction, when one has been
+   * published. The front door uses this as its routing authority. */
+  tenantJurisdiction?: string | null;
   /** The provisioned per-tenant D1 id, or null for legacy tenants. */
   tenantDatabaseId?: string | null;
   tenantBackend?: string | null;
@@ -224,6 +227,7 @@ type RegistryRow = Record<string, unknown> & {
   binding_status: string;
   account_state: string;
   tenant_state?: string | null;
+  tenant_jurisdiction?: string | null;
   tenant_database_id?: string | null;
   tenant_backend?: string | null;
   tenant_worker_activation?: string | null;
@@ -249,6 +253,7 @@ const LOOKUP_BINDING = `
          b.status AS binding_status,
          a.state AS account_state,
          t.state AS tenant_state,
+         t.jurisdiction AS tenant_jurisdiction,
          t.database_id AS tenant_database_id,
          t.backend AS tenant_backend,
          t.tenant_worker_activation AS tenant_worker_activation
@@ -742,6 +747,7 @@ export class TenancyRegistry {
     }
     if (row === null) return null;
     const tenantState = row.tenant_state ?? null;
+    const tenantJurisdiction = row.tenant_jurisdiction ?? null;
     const tenantDatabaseId = row.tenant_database_id ?? null;
     const tenantBackend = row.tenant_backend ?? null;
     const tenantWorkerActivation = parseTenantWorkerActivation(row.tenant_worker_activation ?? null, tenantDatabaseId);
@@ -751,6 +757,7 @@ export class TenancyRegistry {
       typeof row.binding_status !== "string" ||
       typeof row.account_state !== "string" ||
       (tenantState !== null && typeof tenantState !== "string") ||
+      (tenantJurisdiction !== null && typeof tenantJurisdiction !== "string") ||
       (tenantDatabaseId !== null && typeof tenantDatabaseId !== "string") ||
       (tenantBackend !== null && typeof tenantBackend !== "string") ||
       (tenantDatabaseId !== null && tenantBackend !== "d1")
@@ -761,10 +768,22 @@ export class TenancyRegistry {
         "central tenancy registry returned an invalid binding record; failing closed",
       );
     }
+    if (tenantJurisdiction !== null) {
+      try {
+        parseJurisdiction(tenantJurisdiction);
+      } catch {
+        throw new FailClosed(
+          503,
+          "invalid_tenancy_registry_record",
+          "central tenancy registry returned an invalid tenant jurisdiction; failing closed",
+        );
+      }
+    }
     return {
       bindingId: row.binding_id,
       bindingStatus: row.binding_status,
       accountState: row.account_state,
+      tenantJurisdiction,
       tenantState,
       tenantDatabaseId,
       tenantBackend,
