@@ -5,7 +5,7 @@
 #   scripts/muse/pinned-binaries.sh [--table <path>] [--bin-dir <dir>]
 #                                    (--validate | --report)
 #
-# --validate checks the table's shape only: one header row, unique
+# --validate checks the table's shape only: one exact first header row, unique
 # binary names, and for every pinned row a semver version, an https
 # source URL, a 64-hex SHA-256 and a known artifact format; an
 # unpinned row must carry "-" in version/url/sha256/format. Exits 0
@@ -115,8 +115,40 @@ rows() {
   done <"$TABLE" | awk -F '\t' '$1 != "binary"'
 }
 
+validate_header() {
+  local expected=$'binary\tversion\turl\tsha256\tformat\tversion_args'
+  local line first=1 headers=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+    '' | \#*) continue ;;
+    esac
+    if [ "$first" -eq 1 ]; then
+      first=0
+      if [ "$line" != "$expected" ]; then
+        echo "pinned-binaries: table must start with the expected tab-separated header" >&2
+        return 1
+      fi
+    fi
+    if [ "$line" = "$expected" ]; then
+      headers=$((headers + 1))
+      if [ "$headers" -gt 1 ]; then
+        echo "pinned-binaries: repeated table header" >&2
+        return 1
+      fi
+    elif [[ "$line" == binary$'\t'* ]]; then
+      echo "pinned-binaries: malformed table header" >&2
+      return 1
+    fi
+  done <"$TABLE"
+  if [ "$headers" -ne 1 ]; then
+    echo "pinned-binaries: expected exactly one table header" >&2
+    return 1
+  fi
+}
+
 validate() {
   local errors=0 seen="" binary version url sha256 format vargs extra
+  validate_header || return 1
   while IFS=$'\t' read -r binary version url sha256 format vargs extra; do
     if [ -n "${extra:-}" ]; then
       echo "pinned-binaries: $binary: too many fields" >&2
