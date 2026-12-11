@@ -618,6 +618,178 @@ test("dual-held with only non-resolution differences answers exists and changes 
   assert.equal((await store.listEvents("dual-held-set")).filter((e) => e.kind === "set.imported").length, 0);
 });
 
+const CHUNK_TOKEN = "fixture-page-token-for-chunked-set-0003";
+
+function chunkedRecord(setId = "chunked-set-1") {
+  const item = (n: number, resolved: boolean) => ({
+    ledgerId: `chunk-item-${n}`,
+    title: `Chunk item ${n}`,
+    group: "Decisions",
+    links: [] as string[],
+    questions: [
+      {
+        qid: `chunk-item-${n}#1`,
+        question: `Chunk question ${n}?`,
+        options: [{ id: "yes", label: "Yes" }],
+        ...(resolved
+          ? {
+              resolution: {
+                kind: "answered",
+                optionId: "yes",
+                optionLabel: "Yes",
+                at: "2026-11-13T10:00:00.000Z",
+                via: "decisions-page",
+              },
+            }
+          : {}),
+      },
+    ],
+  });
+  return {
+    setId,
+    title: "Chunked set",
+    token: CHUNK_TOKEN,
+    createdAt: "2026-11-13T09:00:00.000Z",
+    source: "pm-aggregator",
+    items: [item(1, true), item(2, true), item(3, false)],
+  };
+}
+
+type ChunkedRecord = ReturnType<typeof chunkedRecord>;
+
+function partReq(record: ChunkedRecord, itemIndexes: number[], index: number, of: number, final: boolean): Request {
+  const slice = { ...record, items: itemIndexes.map((i) => record.items[i]!) };
+  return importReq({ record: slice, part: { index, of, final } });
+}
+
+test("a set split across 3 parts lands complete and deep-equal, with the event and publish only on final", async () => {
+  const store = new FixtureDecisionsStore();
+  const { deps, published } = await makeImportDeps(store);
+  const record = chunkedRecord();
+
+  const p0 = await dispatch(partReq(record, [0], 0, 3, false), deps);
+  assert.equal(p0.status, 200);
+  const a0 = (await p0.json()) as ImportAnswer & { created?: boolean };
+  assert.equal(a0.result, "part");
+  assert.equal(a0.created, true);
+  // No event, no publish before the final part.
+  assert.equal((await store.listEvents("chunked-set-1")).filter((e) => e.kind === "set.imported").length, 0);
+  assert.deepEqual(published, []);
+  assert.deepEqual((await store.getSet("chunked-set-1"))?.items.map((i) => i.ledgerId), ["chunk-item-1"]);
+
+  const p1 = await dispatch(partReq(record, [1], 1, 3, false), deps);
+  assert.equal(p1.status, 200);
+  assert.equal(((await p1.json()) as ImportAnswer).result, "part");
+  assert.equal((await store.listEvents("chunked-set-1")).filter((e) => e.kind === "set.imported").length, 0);
+  assert.deepEqual(published, []);
+
+  const p2 = await dispatch(partReq(record, [2], 2, 3, true), deps);
+  assert.equal(p2.status, 200);
+  const a2 = (await p2.json()) as ImportAnswer;
+  assert.equal(a2.result, "merged");
+  // The final part reports whole-set totals as stored.
+  assert.deepEqual(
+    { items: a2.items, questions: a2.questions, resolved: a2.resolved },
+    { items: 3, questions: 3, resolved: 2 },
+  );
+
+  // Complete and verbatim: the stored record is the source record.
+  const stored = await store.getSet("chunked-set-1");
+  assert.deepEqual(JSON.parse(JSON.stringify(stored)), record);
+
+  // Exactly one set.imported event, and one publish attempt.
+  const events = (await store.listEvents("chunked-set-1")).filter((e) => e.kind === "set.imported");
+  assert.equal(events.length, 1);
+  assert.equal(events[0]!.record.parted, true);
+  assert.ok(!JSON.stringify(events[0]).includes(CHUNK_TOKEN));
+  assert.deepEqual(published, ["chunked-set-1"]);
+});
+
+test("parts are order-independent: part 2 before part 1 lands the same end state", async () => {
+  const store = new FixtureDecisionsStore();
+  const { deps } = await makeImportDeps(store);
+  const record = chunkedRecord("chunked-set-reordered");
+  assert.equal((await dispatch(partReq(record, [0], 0, 3, false), deps)).status, 200);
+  assert.equal((await dispatch(partReq(record, [2], 2, 3, true), deps)).status, 200);
+  assert.equal((await dispatch(partReq(record, [1], 1, 3, false), deps)).status, 200);
+  const stored = await store.getSet("chunked-set-reordered");
+  // Same items, questions and resolutions as the source (item
+  // order follows arrival, so compare as a ledgerId-keyed set).
+  assert.equal(stored?.items.length, 3);
+  const byLedger = new Map((stored?.items ?? []).map((i) => [i.ledgerId, i]));
+  for (const item of record.items) assert.deepEqual(byLedger.get(item.ledgerId), item);
+  assert.equal(stored?.token, CHUNK_TOKEN);
+  assert.equal(stored?.title, "Chunked set");
+  // The final part still fired the only set.imported event.
+  assert.equal(
+    (await store.listEvents("chunked-set-reordered")).filter((e) => e.kind === "set.imported").length,
+    1,
+  );
+});
+
+test("a part for an existing door set appends only missing items and never rewrites the header", async () => {
+  const store = new FixtureDecisionsStore();
+  const { deps } = await makeImportDeps(store);
+  const record = chunkedRecord("chunked-set-existing");
+  // The door already holds item 1 (unresolved) and item 3, under
+  // its own token/createdAt.
+  const doorSet = JSON.parse(JSON.stringify(record)) as unknown as StoredDecisionSet;
+  doorSet.token = DOOR_COPY_TOKEN;
+  doorSet.createdAt = "2026-12-02T09:00:00.000Z";
+  delete doorSet.items[0]!.questions[0]!.resolution;
+  doorSet.items = [doorSet.items[0]!, doorSet.items[2]!];
+  await store.putSet(doorSet);
+
+  const res = await dispatch(partReq(record, [0, 1, 2], 0, 1, true), deps);
+  assert.equal(res.status, 200);
+  const answer = (await res.json()) as ImportAnswer & { itemsAppended?: number };
+  assert.equal(answer.result, "merged");
+  assert.equal(answer.itemsAppended, 1);
+  assert.equal(answer.resolutionsCopied, 1);
+  assert.deepEqual(answer.conflicts, []);
+  assert.deepEqual(
+    { items: answer.items, questions: answer.questions, resolved: answer.resolved },
+    { items: 3, questions: 3, resolved: 2 },
+  );
+
+  const stored = await store.getSet("chunked-set-existing");
+  assert.equal(stored?.token, DOOR_COPY_TOKEN);
+  assert.equal(stored?.createdAt, "2026-12-02T09:00:00.000Z");
+  // Item 2 appended after the held items; item 1 kept its place
+  // and gained the part's resolution; item 3 untouched.
+  assert.deepEqual(
+    stored?.items.map((i) => i.ledgerId),
+    ["chunk-item-1", "chunk-item-3", "chunk-item-2"],
+  );
+  assert.deepEqual(stored?.items[0]?.questions[0]?.resolution, record.items[0]!.questions[0]!.resolution);
+});
+
+test("a malformed part descriptor or part slice is refused 400 before anything is stored", async () => {
+  const store = new FixtureDecisionsStore();
+  const deps = await makeDeps(store);
+  const record = chunkedRecord("chunked-set-bad");
+
+  const badIndex = await dispatch(
+    importReq({ record: { ...record, items: [record.items[0]] }, part: { index: 2, of: 2, final: false } }),
+    deps,
+  );
+  assert.equal(badIndex.status, 400);
+  assert.equal(((await badIndex.json()) as { error: string }).error, "decision_set_import_invalid");
+
+  const noFinal = await dispatch(
+    importReq({ record: { ...record, items: [record.items[0]] }, part: { index: 0, of: 2 } }),
+    deps,
+  );
+  assert.equal(noFinal.status, 400);
+
+  const badSlice = JSON.parse(JSON.stringify(record)) as Record<string, unknown>;
+  badSlice.items = [{ ...(record.items[0] as unknown as Record<string, unknown>), title: "" }];
+  const badRecord = await dispatch(importReq({ record: badSlice, part: { index: 0, of: 2, final: false } }), deps);
+  assert.equal(badRecord.status, 400);
+
+  assert.equal((await store.listSets()).length, 0);
+});
+
 test("drafts round-trip verbatim through the routes, and the index reports content", async () => {
   const deps = await makeDeps(new FixtureDecisionsStore());
   const draft = {
