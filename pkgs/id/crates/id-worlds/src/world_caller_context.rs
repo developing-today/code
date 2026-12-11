@@ -5,7 +5,7 @@
 //! the bearer and resolving its active binding on the hosted Worker.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use sha2::Sha256;
 use thiserror::Error;
@@ -290,7 +290,8 @@ mod tests {
             Err(InvalidWorldCallerContext)
         );
         let mut parts = token.split('.').map(str::to_owned).collect::<Vec<_>>();
-        parts[1].replace_range(0..1, if parts[1].starts_with('A') { "B" } else { "A" });
+        let replacement = if parts[1].starts_with('A') { "B" } else { "A" };
+        parts[1].replace_range(0..1, replacement);
         assert_eq!(
             verifier.verify(&parts.join("."), NOW),
             Err(InvalidWorldCallerContext)
