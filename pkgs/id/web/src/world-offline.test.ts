@@ -174,6 +174,18 @@ describe("world page offline read model (#10927)", () => {
     document.body.innerHTML = "";
   });
 
+  it("offers explicit ID and byte/object limits for an offline working-set plan", () => {
+    // Oracle: a reader must be able to name a bounded request before the
+    // page reports which currently authorized records are available offline.
+    const section = root.querySelector<HTMLElement>("[data-world-working-set]");
+    expect(section).not.toBeNull();
+    expect(section?.querySelector("[data-world-working-set-ids]")).not.toBeNull();
+    expect(section?.querySelector("[data-world-working-set-max-objects]")).not.toBeNull();
+    expect(section?.querySelector("[data-world-working-set-max-bytes]")).not.toBeNull();
+    expect(section?.querySelector("[data-world-working-set-plan]")).not.toBeNull();
+    expect(section?.querySelector("[data-world-working-set-results]")).not.toBeNull();
+  });
+
   it("persists the snapshot store as frames arrive", async () => {
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
     await clickWorldJoin(root);
@@ -304,5 +316,53 @@ describe("world page offline read model (#10927)", () => {
     expect(q("[data-world-records]").textContent).toContain("new projection");
     expect(q("[data-world-records]").textContent).not.toContain("old projection");
     expect(document.body.textContent).not.toContain("must not be trusted or rendered");
+  });
+
+  it("shows a bounded live plan from authorized, locally saved records and clears it on disconnect", async () => {
+    // Oracle: only records received in the live authorized session and
+    // read back from this host/world snapshot can be ready. The projection
+    // reports IDs/status/counts only and is invalidated when the socket closes.
+    vi.resetModules();
+    FakeSocket.all.length = 0;
+    serviceWorker = new FakeServiceWorkerContainer();
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: serviceWorker });
+    sessionStorage.clear();
+    localStorage.clear();
+    document.body.innerHTML = worldPageMarkup();
+    await import("./world");
+    root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
+    q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
+    await clickWorldJoin(root);
+
+    const socket = FakeSocket.all.at(-1) as FakeSocket;
+    socket.open();
+    socket.deliver({
+      type: "snapshot",
+      snapshot: { world_id: "lobby", current_sequence: 1, participants: [{ id: 1, display_name: "ada" }] },
+    });
+    socket.deliver({
+      type: "records",
+      records: { small: "ok", private: "private-payload" },
+      next_after: null,
+    });
+
+    q<HTMLInputElement>("[data-world-working-set-ids]").value = "small, private, missing";
+    q<HTMLInputElement>("[data-world-working-set-max-objects]").value = "1";
+    q<HTMLInputElement>("[data-world-working-set-max-bytes]").value = "6";
+    q<HTMLButtonElement>("[data-world-working-set-plan]").click();
+
+    const results = q<HTMLOListElement>("[data-world-working-set-results]");
+    expect(results.textContent).toContain("small: ready");
+    expect(results.textContent).toContain("private: over_budget");
+    expect(results.textContent).toContain("missing: missing");
+    expect(results.textContent).not.toContain("private-payload");
+    expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("1 ready");
+
+    q<HTMLInputElement>("[data-world-capability]").value = "";
+    socket.close();
+    await vi.waitFor(() => {
+      expect(results.textContent).toBe("");
+      expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("Join");
+    });
   });
 });
