@@ -401,6 +401,313 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
     }
 }
 
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// Metadata for one `IDBUNDLE/2` entry after successful streaming
+/// verification (see [`verify_idbundle_v2`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdBundleV2VerifiedEntry {
+    /// Confined relative entry name (no leading `/`, no `..`).
+    pub name: String,
+    /// Absolute offset of the entry's framing marker in the archive.
+    pub offset: u64,
+    /// Payload size in bytes (framing header and index agree).
+    pub length: u64,
+    /// Lowercase 64-hex-char BLAKE3-256 digest of the payload.
+    pub blake3: String,
+}
+
+fn read_exact_or_decode<R: std::io::Read>(
+    source: &mut R,
+    buffer: &mut [u8],
+    what: &str,
+) -> Result<(), IdBundleError> {
+    source.read_exact(buffer).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            IdBundleError::DecodeError(format!("truncated IDBUNDLE/2 {what}"))
+        } else {
+            IdBundleError::IoError(error.to_string())
+        }
+    })
+}
+
+/// Stream-verify an `IDBUNDLE/2` archive written by [`IdBundleV2Writer`].
+///
+/// The footer and trailing `IDX2` index are validated first (footer magic,
+/// index length, index BLAKE3 digest), then every entry is checked in
+/// archive order: entries must tile the payload section contiguously from
+/// the end of the prefix to the start of the index, each framing header
+/// must agree with its index record (offset, payload length, name), entry
+/// names must satisfy the same path-safety rules as `IDBUNDLE/1` and be
+/// unique, and each payload is hashed through a fixed-size buffer — never
+/// buffered in full — and compared against its index BLAKE3 digest.
+///
+/// Returns the verified entry metadata in archive order. Any violation is
+/// a hard error; nothing is returned for a partially valid archive.
+///
+/// # Errors
+///
+/// Returns the first integrity violation encountered: invalid header or
+/// footer, malformed or digest-mismatched index, unsafe or duplicate
+/// entry names, framing/index disagreement, entry digest mismatch, or an
+/// underlying I/O failure.
+pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
+    mut source: R,
+) -> Result<Vec<IdBundleV2VerifiedEntry>, IdBundleError> {
+    use std::io::{Seek, SeekFrom};
+
+    let archive_len = source
+        .seek(SeekFrom::End(0))
+        .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+    // Smallest legal archive: prefix + IDX2 magic + entry count (0 entries)
+    // + index digest + index length + footer magic.
+    let minimum_len = (IDBUNDLE_V2_PREFIX.len() + 4 + 4 + 32 + 8 + IDBUNDLE_V2_FOOTER_MAGIC.len())
+        as u64;
+    if archive_len < minimum_len {
+        return Err(IdBundleError::InvalidHeader(format!(
+            "IDBUNDLE/2 archive too short: {archive_len} bytes"
+        )));
+    }
+
+    // Prefix.
+    source
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+    let mut prefix = [0_u8; 10];
+    read_exact_or_decode(&mut source, &mut prefix, "prefix")?;
+    if &prefix != IDBUNDLE_V2_PREFIX {
+        return Err(IdBundleError::InvalidHeader(hex_bytes(&prefix)));
+    }
+
+    // Footer tail: index digest (32) || index length (8) || footer magic (8).
+    let tail_len = 32 + 8 + IDBUNDLE_V2_FOOTER_MAGIC.len() as u64;
+    source
+        .seek(SeekFrom::Start(archive_len - tail_len))
+        .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+    let mut tail = vec![0_u8; usize::try_from(tail_len).unwrap_or(48)];
+    read_exact_or_decode(&mut source, &mut tail, "footer")?;
+    if &tail[40..] != IDBUNDLE_V2_FOOTER_MAGIC {
+        return Err(IdBundleError::InvalidHeader(
+            "IDBUNDLE/2 footer magic mismatch".into(),
+        ));
+    }
+    let stored_index_digest = &tail[..32];
+    let index_len = u64::from_le_bytes(
+        tail[32..40]
+            .try_into()
+            .map_err(|_| IdBundleError::DecodeError("footer index length".into()))?,
+    );
+    if index_len < 8 || index_len > archive_len - minimum_len + 8 {
+        return Err(IdBundleError::DecodeError(format!(
+            "IDBUNDLE/2 index length out of range: {index_len}"
+        )));
+    }
+    let index_start = archive_len - tail_len - index_len;
+
+    // Index: read the metadata table (payloads are never buffered; the
+    // index is entry metadata, exactly what the writer retains in memory).
+    source
+        .seek(SeekFrom::Start(index_start))
+        .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+    let mut index = vec![
+        0_u8;
+        usize::try_from(index_len)
+            .map_err(|_| IdBundleError::DecodeError("index length overflow".into()))?
+    ];
+    read_exact_or_decode(&mut source, &mut index, "index")?;
+    let actual_index_digest = blake3::hash(&index);
+    if actual_index_digest.as_bytes() != stored_index_digest {
+        return Err(IdBundleError::ManifestDigestMismatch {
+            expected: hex_bytes(stored_index_digest),
+            actual: actual_index_digest.to_hex().to_string(),
+        });
+    }
+    if &index[..4] != IDBUNDLE_V2_INDEX_MAGIC {
+        return Err(IdBundleError::InvalidHeader(
+            "IDBUNDLE/2 index magic mismatch".into(),
+        ));
+    }
+    let entry_count = u32::from_le_bytes(
+        index[4..8]
+            .try_into()
+            .map_err(|_| IdBundleError::DecodeError("index entry count".into()))?,
+    ) as usize;
+    let mut cursor = 8_usize;
+    let mut index_entries: Vec<IdBundleV2IndexEntry> = Vec::with_capacity(entry_count);
+    for _ in 0..entry_count {
+        if cursor + 20 > index.len() {
+            return Err(IdBundleError::DecodeError(
+                "IDBUNDLE/2 index entry overruns index".into(),
+            ));
+        }
+        let offset = u64::from_le_bytes(
+            index[cursor..cursor + 8]
+                .try_into()
+                .map_err(|_| IdBundleError::DecodeError("index entry offset".into()))?,
+        );
+        let length = u64::from_le_bytes(
+            index[cursor + 8..cursor + 16]
+                .try_into()
+                .map_err(|_| IdBundleError::DecodeError("index entry length".into()))?,
+        );
+        let name_len = u32::from_le_bytes(
+            index[cursor + 16..cursor + 20]
+                .try_into()
+                .map_err(|_| IdBundleError::DecodeError("index entry name length".into()))?,
+        ) as usize;
+        cursor += 20;
+        if cursor + name_len + 32 > index.len() {
+            return Err(IdBundleError::DecodeError(
+                "IDBUNDLE/2 index entry name/digest overruns index".into(),
+            ));
+        }
+        let name = String::from_utf8(index[cursor..cursor + name_len].to_vec())
+            .map_err(|error| IdBundleError::DecodeError(error.to_string()))?;
+        cursor += name_len;
+        let mut digest = [0_u8; 32];
+        digest.copy_from_slice(&index[cursor..cursor + 32]);
+        cursor += 32;
+        index_entries.push(IdBundleV2IndexEntry {
+            name,
+            offset,
+            length,
+            digest,
+        });
+    }
+    if cursor != index.len() {
+        return Err(IdBundleError::DecodeError(format!(
+            "IDBUNDLE/2 index has {} trailing bytes",
+            index.len() - cursor
+        )));
+    }
+
+    // Entries: framing + payload digests, streamed in archive order. The
+    // writer emits entries contiguously; require exact tiling so no byte
+    // of the payload section is unaccounted for.
+    let mut verified = Vec::with_capacity(index_entries.len());
+    let mut names = std::collections::BTreeSet::new();
+    let mut expected_offset = IDBUNDLE_V2_PREFIX.len() as u64;
+    let mut buffer = [0_u8; 64 * 1024];
+    for entry in &index_entries {
+        if !is_safe_entry_name(&entry.name) {
+            return Err(IdBundleError::UnsafeEntryName(entry.name.clone()));
+        }
+        if !names.insert(entry.name.clone()) {
+            return Err(IdBundleError::DuplicateEntry(entry.name.clone()));
+        }
+        if entry.offset != expected_offset {
+            return Err(IdBundleError::DecodeError(format!(
+                "IDBUNDLE/2 entry {:?} offset {} does not continue payload section at {}",
+                entry.name, entry.offset, expected_offset
+            )));
+        }
+        source
+            .seek(SeekFrom::Start(entry.offset))
+            .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+        let mut marker = [0_u8; 1];
+        read_exact_or_decode(&mut source, &mut marker, "entry header")?;
+        if marker[0] != 1 {
+            return Err(IdBundleError::DecodeError(format!(
+                "IDBUNDLE/2 entry {:?} has invalid framing marker {}",
+                entry.name, marker[0]
+            )));
+        }
+        let mut lens = [0_u8; 16];
+        read_exact_or_decode(&mut source, &mut lens, "entry header")?;
+        let name_len = u32::from_le_bytes(
+            lens[..4]
+                .try_into()
+                .map_err(|_| IdBundleError::DecodeError("entry name length".into()))?,
+        ) as usize;
+        let media_type_len = u32::from_le_bytes(
+            lens[4..8]
+                .try_into()
+                .map_err(|_| IdBundleError::DecodeError("entry media type length".into()))?,
+        ) as usize;
+        let framed_length = u64::from_le_bytes(
+            lens[8..16]
+                .try_into()
+                .map_err(|_| IdBundleError::DecodeError("entry payload length".into()))?,
+        );
+        if framed_length != entry.length {
+            return Err(IdBundleError::EntryLengthMismatch {
+                name: entry.name.clone(),
+                expected: entry.length,
+                actual: framed_length,
+            });
+        }
+        let mut framed_name = vec![0_u8; name_len];
+        read_exact_or_decode(&mut source, &mut framed_name, "entry name")?;
+        if framed_name != entry.name.as_bytes() {
+            return Err(IdBundleError::DecodeError(format!(
+                "IDBUNDLE/2 framed name does not match index for entry {:?}",
+                entry.name
+            )));
+        }
+        // Skip the media type (not recorded in the index).
+        source
+            .seek(SeekFrom::Current(
+                i64::try_from(media_type_len).map_err(|_| {
+                    IdBundleError::DecodeError("media type length overflow".into())
+                })?,
+            ))
+            .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+
+        let mut remaining = entry.length;
+        let mut hasher = blake3::Hasher::new();
+        while remaining > 0 {
+            let limit = usize::try_from(remaining.min(buffer.len() as u64))
+                .map_err(|_| IdBundleError::DecodeError("entry chunk length overflow".into()))?;
+            let count = source
+                .read(&mut buffer[..limit])
+                .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+            if count == 0 {
+                return Err(IdBundleError::EntryLengthMismatch {
+                    name: entry.name.clone(),
+                    expected: entry.length,
+                    actual: entry.length - remaining,
+                });
+            }
+            hasher.update(&buffer[..count]);
+            remaining -= count as u64;
+        }
+        let actual_digest = hasher.finalize();
+        if actual_digest.as_bytes() != &entry.digest {
+            return Err(IdBundleError::EntryDigestMismatch {
+                name: entry.name.clone(),
+                expected: hex_bytes(&entry.digest),
+                actual: actual_digest.to_hex().to_string(),
+            });
+        }
+        verified.push(IdBundleV2VerifiedEntry {
+            name: entry.name.clone(),
+            offset: entry.offset,
+            length: entry.length,
+            blake3: actual_digest.to_hex().to_string(),
+        });
+        expected_offset = entry
+            .offset
+            .checked_add(17)
+            .and_then(|v| v.checked_add(name_len as u64))
+            .and_then(|v| v.checked_add(media_type_len as u64))
+            .and_then(|v| v.checked_add(entry.length))
+            .ok_or_else(|| IdBundleError::DecodeError("archive offset overflow".into()))?;
+    }
+    if expected_offset != index_start {
+        return Err(IdBundleError::DecodeError(format!(
+            "IDBUNDLE/2 payload section ends at {expected_offset}, index starts at {index_start}"
+        )));
+    }
+    Ok(verified)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -471,6 +778,118 @@ mod tests {
                 actual: 7,
             })
         );
+    }
+
+
+    #[test]
+    fn v2_verifier_accepts_writer_output_and_returns_metadata() {
+        use std::io::Cursor;
+
+        // Second payload crosses the 64 KiB streaming buffer boundary.
+        let big: Vec<u8> = (0..150_000_u32).map(|i| (i % 251) as u8).collect();
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry("notes/hello.md", "text/markdown", 7, Cursor::new(b"# Hello"))
+            .unwrap();
+        writer
+            .add_entry(
+                "data/big.bin",
+                "application/octet-stream",
+                big.len() as u64,
+                Cursor::new(&big),
+            )
+            .unwrap();
+        writer.finish().unwrap();
+
+        let verified = verify_idbundle_v2(Cursor::new(&encoded)).unwrap();
+        assert_eq!(verified.len(), 2);
+        assert_eq!(verified[0].name, "notes/hello.md");
+        assert_eq!(verified[0].offset, 10);
+        assert_eq!(verified[0].length, 7);
+        assert_eq!(verified[0].blake3, blake3::hash(b"# Hello").to_hex().to_string());
+        assert_eq!(verified[1].name, "data/big.bin");
+        assert_eq!(verified[1].length, big.len() as u64);
+        assert_eq!(
+            verified[1].blake3,
+            blake3::hash(&big).to_hex().to_string()
+        );
+    }
+
+    #[test]
+    fn v2_verifier_accepts_an_empty_bundle() {
+        use std::io::Cursor;
+
+        let mut encoded = Vec::new();
+        let writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer.finish().unwrap();
+        assert_eq!(verify_idbundle_v2(Cursor::new(&encoded)).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn v2_verifier_rejects_a_tampered_payload() {
+        use std::io::Cursor;
+
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry("a.txt", "text/plain", 5, Cursor::new(b"abcde"))
+            .unwrap();
+        writer.finish().unwrap();
+        // Flip the first payload byte ('a' sits after prefix + 17-byte
+        // header + 5-byte name + 10-byte media type).
+        let payload_start = 10 + 17 + 5 + 10;
+        encoded[payload_start] ^= 0xff;
+        assert!(matches!(
+            verify_idbundle_v2(Cursor::new(&encoded)),
+            Err(IdBundleError::EntryDigestMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn v2_verifier_rejects_a_tampered_index() {
+        use std::io::Cursor;
+
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry("a.txt", "text/plain", 5, Cursor::new(b"abcde"))
+            .unwrap();
+        writer.finish().unwrap();
+        // Flip a byte inside the index (first index byte is the IDX2 magic,
+        // 48-byte footer tail + index length from the end).
+        let index_start = encoded
+            .windows(4)
+            .position(|window| window == b"IDX2")
+            .unwrap();
+        encoded[index_start + 10] ^= 0xff;
+        assert!(matches!(
+            verify_idbundle_v2(Cursor::new(&encoded)),
+            Err(IdBundleError::ManifestDigestMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn v2_verifier_rejects_truncated_and_bad_footer_archives() {
+        use std::io::Cursor;
+
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry("a.txt", "text/plain", 5, Cursor::new(b"abcde"))
+            .unwrap();
+        writer.finish().unwrap();
+
+        let truncated = &encoded[..encoded.len() - 20];
+        assert!(verify_idbundle_v2(Cursor::new(truncated)).is_err());
+
+        let mut bad_footer = encoded.clone();
+        let last = bad_footer.len() - 1;
+        bad_footer[last] ^= 0xff;
+        assert!(matches!(
+            verify_idbundle_v2(Cursor::new(&bad_footer)),
+            Err(IdBundleError::InvalidHeader(_))
+        ));
     }
 
     #[test]
