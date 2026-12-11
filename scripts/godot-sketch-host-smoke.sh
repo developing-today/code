@@ -108,12 +108,16 @@ test -s "$sketch_wasm" || {
   exit 1
 }
 
-id_expression="let flake = builtins.getFlake \"path:$repo_root?dir=pkgs/id\"; in flake.packages.x86_64-linux.id-web.overrideAttrs (_: { doCheck = false; })"
-if ! id_package="$(nix build --impure --expr "$id_expression" --no-link --print-out-paths)"; then
-  echo "godot-sketch-host-smoke: pinned ID runtime build failed; package tests are disabled for this smoke" >&2
-  exit 1
+if [[ -n "${ID_GODOT_HOST_BIN:-}" ]]; then
+  id_bin="$ID_GODOT_HOST_BIN"
+else
+  id_expression="let flake = builtins.getFlake \"path:$repo_root?dir=pkgs/id\"; in flake.packages.x86_64-linux.id-web.overrideAttrs (_: { doCheck = false; })"
+  if ! id_package="$(nix build --impure --expr "$id_expression" --no-link --print-out-paths)"; then
+    echo "godot-sketch-host-smoke: pinned ID runtime build failed; package tests are disabled for this smoke" >&2
+    exit 1
+  fi
+  id_bin="$id_package/bin/id"
 fi
-id_bin="$id_package/bin/id"
 test -x "$id_bin" || {
   echo "godot-sketch-host-smoke: pinned ID runtime output has no executable id binary" >&2
   exit 1

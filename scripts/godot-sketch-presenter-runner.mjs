@@ -70,8 +70,11 @@ function nativeScene() {
       const line = output.split(/\r?\n/).find(line => line.startsWith("ID_GODOT_RESULT "));
       if (expectedFailure) {
         if (line) return reject(new Error("negative desktop regression unexpectedly produced a drawn result"));
-        if (!timedOut && code !== 0) return reject(new Error("negative desktop regression crashed"));
-        return done({ expected_failure: true, reason: "no drawn result; refusal not observed (weaker native negative oracle)" });
+        const refusal = output.split(/\r?\n/).find(line => line.startsWith("ID_GODOT_REFUSAL "));
+        if (timedOut || code !== 0 || !refusal || !/join|module|hash|denied/i.test(refusal)) {
+          return reject(new Error("negative desktop regression did not observe host join refusal"));
+        }
+        return done({ expected_failure: true, reason: "host refused missing-hash join; no snapshot or drawn result", refusal: refusal.slice("ID_GODOT_REFUSAL ".length) });
       }
       if (timedOut || code !== 0 || !line) return reject(new Error("desktop scene did not return a drawn result"));
       try { done(validate(JSON.parse(line.slice("ID_GODOT_RESULT ".length)))); }

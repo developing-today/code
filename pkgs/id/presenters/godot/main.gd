@@ -258,6 +258,8 @@ func _handle_frame(frame: Dictionary) -> void:
 			else:
 				_set_status("Received a view without text data", true)
 		"error":
+			if smoke_mode:
+				print("ID_GODOT_REFUSAL " + str(frame.get("code", "join-refused")))
 			_set_status("World error: %s" % frame.get("message", "unspecified"), true)
 		_:
 			# Other contract frames (events, replies and future additions) are
