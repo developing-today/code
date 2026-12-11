@@ -317,3 +317,37 @@ test("D1 session: the wrong ID key is refused at AUTH", async () => {
   const client = new BridgeClient(clientEnd, { store: makeStore(), key: impostor, bindingId: BINDING, now: () => NOW });
   await assert.rejects(() => client.sync(), /auth_failed/);
 });
+
+test("D1 store reads match the native bridge store for signed chains and fork-truncated prefixes", async () => {
+  const native = makeStore();
+  const d1 = new D1BridgeStore(fakeD1Binding());
+  await d1.ensureSchema();
+
+  const alice = await importIdKey(new Uint8Array(32).fill(68));
+  const bob = await importIdKey(new Uint8Array(32).fill(69));
+  const aliceChain = await chainOf(alice, 0, 2, null);
+  const [bobHead] = await chainOf(bob, 0, 1, null);
+  const fork = await signEvent(alice, {
+    seq: 1,
+    backlink: aliceChain[0].idBytes,
+    kind: "message",
+    body: new TextEncoder().encode("rival"),
+  });
+
+  for (const batch of [[aliceChain[0], aliceChain[1], bobHead], [fork]]) {
+    const expected = native.ingestBatch(batch, NOW);
+    const actual = await d1.ingestBatch(batch, NOW);
+    assert.deepEqual(actual, expected, "both stores must accept and fork the same signed events");
+  }
+
+  assert.deepEqual(await d1.canonical(), native.canonical(), "the fork truncates both applied prefixes equally");
+  assert.deepEqual(await d1.heads(), native.heads(), "latest chain heads agree");
+  assert.deepEqual(await d1.appliedEvents(), native.appliedEvents(), "stored event bytes agree exactly");
+  assert.equal(await d1.storedBytes(), native.storedBytes(), "both stores count signed and proof bytes equally");
+
+  const page = await d1.eventsFrom(new Map(), 20);
+  const nativeSyncSet = native.heldEvents().sort(
+    (left, right) => left.author.localeCompare(right.author) || left.seq - right.seq || left.id.localeCompare(right.id),
+  );
+  assert.deepEqual(page, { events: nativeSyncSet, more: false }, "ordered range reads include the same fork evidence");
+});

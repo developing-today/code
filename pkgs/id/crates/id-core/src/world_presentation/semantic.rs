@@ -19,8 +19,14 @@ pub const MAX_SEMANTIC_NODES: usize = 4096;
 /// Maximum top-level actions permitted in a `semantic/1` document.
 pub const MAX_SEMANTIC_ACTIONS: usize = 64;
 
-/// Allowed element tag names (`#5849` vocabulary + 4 additive layout/embed
-/// elements: `panel`, `split`, `status-bar`, `embed-slot`).
+/// Allowed element tag names: the 39-element unified vocabulary (#21535).
+///
+/// That is the 32 elements of decision #5849, plus `code`, `pre` and
+/// `divider` for program text and breaks, plus the four layout and embed
+/// elements `panel`, `split`, `status-bar` and `embed-slot`. `id-render`'s
+/// source registry (`id_render::vocabulary::REGISTRY`) names the same 39,
+/// plus its two source-only kinds `conditional` and `raw`; a test in
+/// `id-platform-html` fails if the two lists drift apart.
 pub const ALLOWED_SEMANTIC_KINDS: &[&str] = &[
     "document",
     "page",
@@ -51,6 +57,7 @@ pub const ALLOWED_SEMANTIC_KINDS: &[&str] = &[
     "sidebar",
     "tabs",
     "tab",
+    "settings",
     "note",
     "code",
     "pre",
@@ -655,6 +662,35 @@ mod tests {
         assert!(text.contains("[1] Next Page (/next)"));
         assert!(text.contains("[Embedded app: chess] Play Chess"));
         assert!(text.contains("[Action refresh] Refresh"));
+    }
+
+    #[test]
+    fn settings_holds_preferences_on_the_wire() {
+        // `Ui.settings` has always emitted this shape; before #21535 the
+        // wire validator rejected it as an unknown kind.
+        let json = r#"{
+            "kind": "semantic",
+            "version": 1,
+            "title": "Prefs",
+            "root": {
+                "kind": "settings",
+                "attrs": {"title": "Preferences"},
+                "children": [
+                    {"kind": "preference", "attrs": {"kind": "toggle", "label": "Dark mode", "bind": "dark", "value": true}}
+                ]
+            },
+            "actions": []
+        }"#;
+        let parsed = parse_surface(json).unwrap().unwrap();
+        let WorldSurface::Semantic(surface) = parsed else {
+            panic!("expected WorldSurface::Semantic");
+        };
+        let SemanticNode::Element(root) = &surface.root else {
+            panic!("expected an element root");
+        };
+        assert_eq!(root.kind, "settings");
+        assert_eq!(root.children.len(), 1);
+        assert_eq!(ALLOWED_SEMANTIC_KINDS.len(), 39);
     }
 
     #[test]

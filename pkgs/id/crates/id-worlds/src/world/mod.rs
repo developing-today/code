@@ -40,6 +40,7 @@ mod handle;
 mod handoff_operations;
 pub mod hotness;
 mod http_fetch;
+mod http_request;
 mod journal;
 mod metrics;
 pub mod native_handoff;
@@ -223,13 +224,19 @@ pub struct WorldLimits {
     /// Capabilities the server allows any world to use. Runtime configuration,
     /// not journaled; a world's own ceiling and grants only narrow it.
     pub server_caps: BTreeSet<String>,
-    /// Hosts the `http.fetch` provider may fetch from (#1062): the
-    /// admin allowlist. Runtime configuration, not journaled; empty
-    /// by default, which refuses every fetch. Entries are matched
-    /// exactly against the URL's normalized host — no wildcards, no
-    /// implied subdomains. A bare host admits only the scheme's
-    /// default port; `host:port` admits that port only.
+    /// Hosts the `http.fetch` and `http.request` providers may reach (#1062,
+    /// #21545): the admin allowlist. Runtime configuration, not journaled;
+    /// empty by default, which refuses every request. Entries are matched
+    /// exactly against the URL's normalized host — no wildcards, no implied
+    /// subdomains. A bare host admits only the scheme's default port;
+    /// `host:port` admits that port only.
     pub http_fetch_hosts: BTreeSet<String>,
+    /// Host-only credentials used by `http.request`; names and header
+    /// bindings are runtime configuration and never enter the world journal.
+    pub http_request_bindings: Vec<id_caps::http_request::HostHeaderBinding>,
+    /// Directory of private files named by `http_request_bindings`. The
+    /// secret bytes are read only by the host executor, never by the program.
+    pub http_request_secret_dir: Option<std::path::PathBuf>,
 }
 
 impl Default for WorldLimits {
@@ -248,6 +255,8 @@ impl Default for WorldLimits {
             grant_on_use: false,
             server_caps: crate::world_caps::default_ceiling_names(),
             http_fetch_hosts: BTreeSet::new(),
+            http_request_bindings: Vec::new(),
+            http_request_secret_dir: None,
         }
     }
 }

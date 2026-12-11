@@ -4,6 +4,8 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [ID pickup review and patch handoff](2026-12-11_id-pickup-review/README.md) — December 10 Central. Cross-host apps, Atlas search and hosting, game engines, input and ESP32, producer patch dispositions, and the current issue order.
+
 - [ID research fan-out — Phase 1 start approval and verification of record](2026-12-09T15-35-25Z_report_id-phase1-verification/README.md) — Drew approved starting Phase 1 of #18437 on 2026-12-09; verification against main and the GitHub API shows Phase 1 (nine tracks A–I) was already executed 2026-12-02/03: nine dated records (~1.52 MB), book chapters, all nine track PRs merged, inventory accounting cross-checked (652 entries). No duplicate fan-out launched; the open remainder is Phase 2's filing backlog (512 entries without issues).
 - [Roc weekly news — week ending 2026-12-07](2026-12-07T14-58-26Z_research_roc-weekly-news/2026-12-07T14-58-26Z_research_roc-weekly-news.md) — Edition 3 of the weekly Roc digest: Roc 0.1.0 officially released (2026-11-30), 0.1.1 expected December 2026, post-release bugs and fuzzing (#13636, #13654), roc-ray 0.14.0, the Talon package manager, Advent of Code 2026, the launch-thread LLM dispute, and a negative media sweep (no new talks/podcasts; no catalogue append); full Zulip sweep — 1,202 messages, no mentions of Drew.
 - [MOB-02 runtime integration boundary (#20414)](2026-12-06T06-10-33Z_design_mob-02-runtime-integration-boundary/README.md) — smallest safe consumer boundary for the lifecycle projection: the #9921 project-page context that already reads the broker snapshot; the /queue panel never sees it; lane 2337-N.
