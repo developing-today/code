@@ -30,27 +30,54 @@ public final class NdefUriDecoder {
         NOT_ID_URI
     }
 
-    public sealed interface Result permits Candidate, Rejected {}
+    public interface Result {}
 
     /** Untrusted URI text to pass to the existing ID URI parser before preview. */
-    public record Candidate(String uriText) implements Result {}
+    public static final class Candidate implements Result {
+        private final String uriText;
 
-    /** A typed refusal; no navigation or preview action is performed here. */
-    public record Rejected(Rejection reason) implements Result {}
-
-    /** Only the NDEF fields relevant to URI decoding cross this boundary. */
-    public record Record(short tnf, byte[] type, byte[] payload) {
-        public Record {
-            type = type == null ? null : type.clone();
-            payload = payload == null ? null : payload.clone();
+        public Candidate(String uriText) {
+            this.uriText = uriText;
         }
 
-        @Override
+        public String uriText() {
+            return uriText;
+        }
+    }
+
+    /** A typed refusal; no navigation or preview action is performed here. */
+    public static final class Rejected implements Result {
+        private final Rejection reason;
+
+        public Rejected(Rejection reason) {
+            this.reason = reason;
+        }
+
+        public Rejection reason() {
+            return reason;
+        }
+    }
+
+    /** Only the NDEF fields relevant to URI decoding cross this boundary. */
+    public static final class Record {
+        private final short tnf;
+        private final byte[] type;
+        private final byte[] payload;
+
+        public Record(short tnf, byte[] type, byte[] payload) {
+            this.tnf = tnf;
+            this.type = type == null ? null : type.clone();
+            this.payload = payload == null ? null : payload.clone();
+        }
+
+        public short tnf() {
+            return tnf;
+        }
+
         public byte[] type() {
             return type == null ? null : type.clone();
         }
 
-        @Override
         public byte[] payload() {
             return payload == null ? null : payload.clone();
         }
