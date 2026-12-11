@@ -5,7 +5,9 @@ use fleet_secrets::provider::{FakeProvider, NativeUpdateRequest, ProviderError};
 #[test]
 fn provider_error_display_is_value_free_and_informative() {
     let nid = NativeId::new("nat-99");
-    let e1 = ProviderError::Inaccessible { native_id: nid.clone() };
+    let e1 = ProviderError::Inaccessible {
+        native_id: nid.clone(),
+    };
     assert!(e1.to_string().contains("nat-99"));
 
     let e2 = ProviderError::RevisionMismatch {
@@ -16,7 +18,9 @@ fn provider_error_display_is_value_free_and_informative() {
     let msg = e2.to_string();
     assert!(msg.contains("r1") && msg.contains("r2"));
 
-    let e3 = ProviderError::Unsupported { operation: "delete" };
+    let e3 = ProviderError::Unsupported {
+        operation: "delete",
+    };
     assert!(e3.to_string().contains("delete"));
 }
 
@@ -26,11 +30,17 @@ fn fake_provider_seed_and_guard_insufficient_rules() {
     let lid = LogicalId::new("db.password");
     let binding = provider.seed(
         lid.clone(),
-        vec![("password".to_string(), FieldValue::Present(SecretValue::from_resolved("pw1".to_string())))],
+        vec![(
+            "password".to_string(),
+            FieldValue::Present(SecretValue::from_resolved("pw1".to_string())),
+        )],
     );
 
     assert_eq!(provider.logical_of(&binding.native_id), Some(lid));
-    assert_eq!(provider.current_revision(&binding.native_id), Some(binding.revision.clone()));
+    assert_eq!(
+        provider.current_revision(&binding.native_id),
+        Some(binding.revision.clone())
+    );
 
     let unguarded_protected = NativeUpdateRequest {
         binding: binding.clone(),

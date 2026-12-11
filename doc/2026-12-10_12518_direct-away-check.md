@@ -13,14 +13,14 @@ The `pm-console.service` and its one-minute `pm-console-redeploy.timer`
 were active before the check. The redeploy timer was stopped temporarily
 so it could not restart the console during the acceptance window.
 
-| UTC time | Console service | Redeploy timer | Worker `hostSeen` | Direct mode |
-| --- | --- | --- | --- | --- |
-| 2026-12-10 16:21:48 | stop requested | stopped | — | — |
-| 2026-12-10 16:22:01 | inactive | inactive | 16:21:37Z | on; primary |
-| 2026-12-10 16:23:46 | inactive | inactive | 16:21:37Z | on; primary |
-| 2026-12-10 16:26:04 | inactive | inactive | 16:21:37Z | on; primary |
-| 2026-12-10 16:27:10 | inactive before restart | inactive before restart | 16:21:37Z | on; primary |
-| 2026-12-10 16:27:15 | active | active | 16:27:12Z | on; primary |
+| UTC time            | Console service         | Redeploy timer          | Worker `hostSeen` | Direct mode |
+| ------------------- | ----------------------- | ----------------------- | ----------------- | ----------- |
+| 2026-12-10 16:21:48 | stop requested          | stopped                 | —                 | —           |
+| 2026-12-10 16:22:01 | inactive                | inactive                | 16:21:37Z         | on; primary |
+| 2026-12-10 16:23:46 | inactive                | inactive                | 16:21:37Z         | on; primary |
+| 2026-12-10 16:26:04 | inactive                | inactive                | 16:21:37Z         | on; primary |
+| 2026-12-10 16:27:10 | inactive before restart | inactive before restart | 16:21:37Z         | on; primary |
+| 2026-12-10 16:27:15 | active                  | active                  | 16:27:12Z         | on; primary |
 
 The confirmed inactive interval lasted 5m09s (16:22:01Z–16:27:10Z), and
 the stop request to restart lasted 5m22s. The Worker continued to answer

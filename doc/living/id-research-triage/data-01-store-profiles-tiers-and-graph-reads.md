@@ -9,23 +9,24 @@
 
 ## 1. Entry Accounting Table (11 Entries)
 
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0492` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Declared store profile per namespace is already marked `status = "open-issue"` without an `issue` number; backfill TOML. |
-| `IDEA-0493` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Journal-rebuild conformance test for every store profile is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
-| `IDEA-0494` | 2 | **Clustered -> Packet D1-A** | S3-compatible blob tier behind `content_store.rs` keyed by hash, with journal hash-verified replay as integrity check and local disk as first tier. |
-| `IDEA-0495` | 2 | **Deduped -> open `#21512`** | Parquet snapshot export per namespace is covered by `#21512` (tiered Parquet + Iceberg cold-history compactor on ObjectBucketPort). |
-| `IDEA-0496` | 2 | **Clustered -> Packet D1-B** | Hosted journal fan-out projection with consumer-group cursors, evaluating Redpanda/NATS-class brokers strictly as projection transport. |
-| `IDEA-0497` | 3 | **Deduped -> open `#21500`** | GraphBLAS sparse-matrix backlinks experiment is covered by `#21500` (SuiteSparse:GraphBLAS + LAGraph `GraphAcceleratorPort` prototype). |
-| `IDEA-0498` | 2 | **Clustered -> Packet D1-C** | Falcor-style path-set graph reads across hosts with per-path failure semantics and journal-sequence staleness answers. |
-| `IDEA-0499` | 2 | **Clustered -> Packet D1-A** | Cross-namespace content-addressed blob store with journal-reachability GC generalizing `graph_gc.rs` to bytes. |
-| `IDEA-0501` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Cursor-resume authority recheck is marked `status = "open-issue"` without an `issue` number (also covered by `#21519`); backfill TOML. |
-| `IDEA-0503` | 2 | **Clustered -> Packet D1-D** | Per-namespace revocation-freshness contracts for graph reads (serve-and-name-position by default; fail-closed policy proof where required). |
-| `IDEA-0505` | 2 | **Deduped -> open `#21519` / `#21460`** | Live queries (declared query + journal position + attributed retractions) are covered by `#21519` (retraction table) and `#21460` (live-query subscriptions). |
+| Entry ID    | Tier | Disposition                                           | Target Packet / Existing Issue / Reason                                                                                                                       |
+| ----------- | ---- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IDEA-0492` | 1    | **Flagged: `status=open-issue` (backfill TOML link)** | Declared store profile per namespace is already marked `status = "open-issue"` without an `issue` number; backfill TOML.                                      |
+| `IDEA-0493` | 1    | **Flagged: `status=open-issue` (backfill TOML link)** | Journal-rebuild conformance test for every store profile is marked `status = "open-issue"` without an `issue` number; backfill TOML.                          |
+| `IDEA-0494` | 2    | **Clustered -> Packet D1-A**                          | S3-compatible blob tier behind `content_store.rs` keyed by hash, with journal hash-verified replay as integrity check and local disk as first tier.           |
+| `IDEA-0495` | 2    | **Deduped -> open `#21512`**                          | Parquet snapshot export per namespace is covered by `#21512` (tiered Parquet + Iceberg cold-history compactor on ObjectBucketPort).                           |
+| `IDEA-0496` | 2    | **Clustered -> Packet D1-B**                          | Hosted journal fan-out projection with consumer-group cursors, evaluating Redpanda/NATS-class brokers strictly as projection transport.                       |
+| `IDEA-0497` | 3    | **Deduped -> open `#21500`**                          | GraphBLAS sparse-matrix backlinks experiment is covered by `#21500` (SuiteSparse:GraphBLAS + LAGraph `GraphAcceleratorPort` prototype).                       |
+| `IDEA-0498` | 2    | **Clustered -> Packet D1-C**                          | Falcor-style path-set graph reads across hosts with per-path failure semantics and journal-sequence staleness answers.                                        |
+| `IDEA-0499` | 2    | **Clustered -> Packet D1-A**                          | Cross-namespace content-addressed blob store with journal-reachability GC generalizing `graph_gc.rs` to bytes.                                                |
+| `IDEA-0501` | 1    | **Flagged: `status=open-issue` (backfill TOML link)** | Cursor-resume authority recheck is marked `status = "open-issue"` without an `issue` number (also covered by `#21519`); backfill TOML.                        |
+| `IDEA-0503` | 2    | **Clustered -> Packet D1-D**                          | Per-namespace revocation-freshness contracts for graph reads (serve-and-name-position by default; fail-closed policy proof where required).                   |
+| `IDEA-0505` | 2    | **Deduped -> open `#21519` / `#21460`**               | Live queries (declared query + journal position + attributed retractions) are covered by `#21519` (retraction table) and `#21460` (live-query subscriptions). |
 
 ## 2. Issue-Ready Packets
 
 ### Packet D1-A: S3-compatible content-store blob tier and cross-namespace reachability GC
+
 - **Proposed title**: `feat(id-store): add S3-compatible blob tier behind content_store.rs and cross-namespace journal-reachability GC`
 - **Covers**: `IDEA-0494`, `IDEA-0499`
 - **Problem statement**: Local disk alone limits hosted blob durability, and per-namespace blob silos waste storage while risking premature deletion of shared content-addressed bytes.
@@ -35,6 +36,7 @@
   2. Share one content-addressed blob store across namespaces with reachability GC generalized from `graph_gc.rs` so no namespace can collect another's live blob.
 
 ### Packet D1-B: Hosted journal fan-out projection and broker-class transport evaluation
+
 - **Proposed title**: `design(id-store): specify hosted journal fan-out projection with consumer-group cursors and evaluate broker-class log transports`
 - **Covers**: `IDEA-0496`
 - **Problem statement**: High-fan-out hosted readers need consumer-group-style cursors over a journal projection without introducing a second event source of truth beside the journal.
@@ -43,6 +45,7 @@
   1. Define the journal fan-out projection cursor contract building on envelope outbox cursors and benchmark Redpanda/NATS-class transports strictly as disposable projection pipes.
 
 ### Packet D1-C: Falcor-style path-set graph reads across disconnected and federated hosts
+
 - **Proposed title**: `feat(id-graph): implement Falcor-style path-set graph reads with per-path error and journal-sequence staleness semantics`
 - **Covers**: `IDEA-0498`
 - **Problem statement**: Federated and intermittently connected clients need a path-set read shape where each host resolves against its own stores, failures isolate per path, and staleness is reported as a journal sequence.
@@ -51,6 +54,7 @@
   1. Define the path-set request/response schema and verify per-path error isolation plus explicit journal-sequence staleness stamps across multi-host fixtures.
 
 ### Packet D1-D: Per-namespace revocation-freshness contracts for graph reads
+
 - **Proposed title**: `feat(id-graph,id-caps): add per-namespace revocation-freshness contracts (Zanzibar-style position tokens without global sequencer)`
 - **Covers**: `IDEA-0503`
 - **Problem statement**: Graph reads lack a per-namespace freshness contract distinguishing default serve-and-name-the-position offline reads from high-assurance fail-closed policy proof requirements.
