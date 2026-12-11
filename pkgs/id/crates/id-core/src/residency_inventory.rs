@@ -145,6 +145,18 @@ impl Inventory {
         self.resources.iter().find(|r| &r.id == id)
     }
 
+    /// Resource classes both present and declared absent contradict the deployment.
+    fn declaration_conflicts(&self) -> Vec<DenyReason> {
+        ResourceKind::ALL
+            .into_iter()
+            .filter(|kind| {
+                self.declared_absent.contains(kind)
+                    && self.resources.iter().any(|r| r.kind == *kind)
+            })
+            .map(|kind| DenyReason::OutOfPolicy(kind.plane()))
+            .collect()
+    }
+
     /// Resource classes whose placement cannot be established: neither recorded nor
     /// declared absent. Each maps to a `PlaneUnknown` denial for its plane — from the
     /// policy's point of view that plane's placement is unknown.
@@ -222,12 +234,13 @@ fn admit_world(
     now: u64,
     verifier: &dyn EvidenceVerifier,
 ) -> Decision {
-    let unsupported = inventory.unsupported();
+    let mut inventory_issues = inventory.unsupported();
+    inventory_issues.extend(inventory.declaration_conflicts());
     admit(
         scope,
         &WORLD_PLANES,
         &inventory.hops(),
-        unsupported,
+        inventory_issues,
         now,
         verifier,
     )
@@ -279,7 +292,7 @@ pub fn admit_work_submission(
     if matches!(scope, Scope::Unscoped) {
         return Decision::Allow;
     }
-    let mut extra = Vec::new();
+    let mut extra = inventory.declaration_conflicts();
     let mut hops: Vec<Hop<'_>> = Vec::new();
     match inventory.record(host) {
         Some(record) if record.kind == ResourceKind::ExecutionHost => {
@@ -399,6 +412,44 @@ mod tests {
             )
             .is_allow()
         );
+    }
+
+    // Oracle: a recorded resource kind cannot also be declared absent. All
+    // evidence and policy inputs are otherwise valid, isolating this invariant.
+    fn assert_declaration_model(conflict: bool, operation: usize, unscoped: bool) {
+        let mut inv = inventory();
+        if conflict {
+            inv.declared_absent.insert(ResourceKind::Backup);
+        }
+        let scope = if unscoped { Scope::Unscoped } else { scoped() };
+        let decision = match operation {
+            0 => admit_world_create(&inv, &scope, NOW, &OK),
+            1 => admit_world_open(&inv, &scope, NOW, &OK),
+            2 => admit_world_restore(&inv, &scope, NOW, &OK),
+            _ => admit_work_submission(&inv, &scope, &ResourceId("host".into()), NOW, &OK),
+        };
+        assert_eq!(decision.is_allow(), unscoped || !conflict);
+        if !unscoped && conflict {
+            assert!(matches!(decision, Decision::Deny(reasons) if reasons.contains(&DenyReason::OutOfPolicy(Plane::Storage))));
+        }
+    }
+
+    #[test]
+    fn test_declaration_consistency_finite_model() {
+        for conflict in [false, true] {
+            for operation in 0..4 {
+                for unscoped in [false, true] {
+                    assert_declaration_model(conflict, operation, unscoped);
+                }
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn test_declaration_consistency_property(conflict in proptest::prelude::any::<bool>(), operation in 0usize..4, unscoped in proptest::prelude::any::<bool>()) {
+            assert_declaration_model(conflict, operation, unscoped);
+        }
     }
 
     #[test]
