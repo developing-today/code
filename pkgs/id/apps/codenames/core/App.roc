@@ -203,10 +203,10 @@ next_team = |m, why| {
 }
 
 view : Model -> Str
-view = |m| Line.format_lines(List.concat(
-    ["CODENAMES team=${m.team} phase=${m.phase} clue=${m.clue} ${U64.to_str(m.clue_count)} commit=${short(m.commitment)}"],
-    projection(m),
-))
+view = |m| Line.format_lines(List.concat([header(m)], projection(m)))
+
+header : Model -> Str
+header = |m| "CODENAMES team=${m.team} phase=${m.phase} clue=${m.clue} ${U64.to_str(m.clue_count)} commit=${short(m.commitment)}"
 
 projection : Model -> List(Str)
 projection = |m| List.map(seq(25), |i| {
@@ -223,7 +223,7 @@ stdio_view = |m| Line.format_lines(List.concat(projection(m), [m.last_msg]))
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| Line.format_lines(List.concat(
-    [view(m), layout_action(m)],
+    [header(m), layout_action(m)],
     projection(m),
 ))
 
