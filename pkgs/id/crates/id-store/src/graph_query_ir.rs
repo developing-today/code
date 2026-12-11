@@ -168,7 +168,9 @@ fn query_digest(pattern: &Pattern) -> [u8; 32] {
                 hasher.update(&(bytes.len() as u64).to_be_bytes());
                 hasher.update(bytes);
             }
-            None => hasher.update(&[0]),
+            None => {
+                hasher.update(&[0]);
+            }
         };
     }
     *hasher.finalize().as_bytes()
