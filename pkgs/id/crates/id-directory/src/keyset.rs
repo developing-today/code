@@ -609,11 +609,7 @@ pub fn fold_with_recovery(
 ) -> Result<KeysetState> {
     let (state, lamport) = genesis_state(log, trusted_genesis_hash)?;
     let mut branches = HashMap::new();
-    let fold = Fold {
-        log,
-        final_heads,
-        rule,
-    };
+    let fold = Fold::new(log, final_heads, rule);
     Ok(fold.extend(state, lamport, &mut branches)?.state)
 }
 
@@ -780,14 +776,57 @@ const fn is_recovery(record: &KeysetRecord) -> bool {
     matches!(record.entry, KeysetEntry::RecoveryRotation { .. })
 }
 
-/// One fold's fixed inputs.
-struct Fold<'a> {
-    log: &'a Log,
-    final_heads: &'a BTreeSet<String>,
-    rule: &'a dyn RecoveryRule,
+/// Counts continuation-candidate examinations during a fold, so the
+/// linear-work oracle can assert the index avoids repeated log scans.
+#[cfg(test)]
+mod fold_work {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static CONTINUATIONS_EXAMINED: AtomicUsize = AtomicUsize::new(0);
+
+    pub(super) fn reset() {
+        CONTINUATIONS_EXAMINED.store(0, Ordering::SeqCst);
+    }
+
+    pub(super) fn note(n: usize) {
+        CONTINUATIONS_EXAMINED.fetch_add(n, Ordering::SeqCst);
+    }
+
+    pub(super) fn examined() -> usize {
+        CONTINUATIONS_EXAMINED.load(Ordering::SeqCst)
+    }
 }
 
-impl Fold<'_> {
+/// One fold's fixed inputs.
+struct Fold<'a> {
+    final_heads: &'a BTreeSet<String>,
+    rule: &'a dyn RecoveryRule,
+    /// Continuation candidates keyed by their `prev_hash`, built once
+    /// per fold. A chain step looks up its successors here instead of
+    /// rescanning the whole log, so a linear history folds in time
+    /// proportional to its records rather than quadratically.
+    continuation_index: HashMap<&'a str, Vec<&'a KeysetRecord>>,
+}
+
+impl<'a> Fold<'a> {
+    fn new(log: &'a Log, final_heads: &'a BTreeSet<String>, rule: &'a dyn RecoveryRule) -> Self {
+        let mut continuation_index: HashMap<&'a str, Vec<&'a KeysetRecord>> = HashMap::new();
+        // Insertion order follows the BTreeMap's merge-key order, so
+        // sibling order at a fork is unchanged from the log scan this
+        // index replaces.
+        for record in log.records.values() {
+            continuation_index
+                .entry(record.prev_hash.as_str())
+                .or_default()
+                .push(record);
+        }
+        Self {
+            final_heads,
+            rule,
+            continuation_index,
+        }
+    }
+
     /// The state a valid continuation of `state` installs, if `record`
     /// is one.
     fn continuation(&self, state: &KeysetState, record: &KeysetRecord) -> Option<KeysetState> {
@@ -819,12 +858,12 @@ impl Fold<'_> {
         branches: &mut HashMap<String, Branch>,
     ) -> Result<Branch> {
         let candidates: Vec<(&KeysetRecord, KeysetState)> = self
-            .log
-            .records
-            .values()
+            .continuation_index
+            .get(state.head_hash.as_str())
+            .into_iter()
+            .flatten()
             .filter(|record| {
-                record.prev_hash == state.head_hash
-                    && record.lamport > head_lamport
+                record.lamport > head_lamport
                     && !matches!(
                         &record.entry,
                         KeysetEntry::Genesis { .. } | KeysetEntry::Checkpoint { .. }
@@ -835,6 +874,8 @@ impl Fold<'_> {
                     .map(|candidate| (record, candidate))
             })
             .collect();
+        #[cfg(test)]
+        fold_work::note(candidates.len());
         if candidates.is_empty() {
             return Ok(Branch {
                 state,
@@ -2160,6 +2201,37 @@ mod tests {
             for log in [&forward, &reverse, &merged] {
                 prop_assert_eq!(fold(log, &genesis_hash).unwrap(), expected.clone());
             }
+        }
+    }
+
+    /// Oracle: a fold's continuation work is linear in the record count
+    /// of a linear history. Before the per-fold `prev_hash` index, each
+    /// chain step rescanned the whole log (Θ(n²) comparisons over n
+    /// records); with the index each step examines only its one
+    /// successor, so the counted examinations equal the number of
+    /// non-genesis records rather than growing faster.
+    #[test]
+    fn fold_examines_linear_continuations_over_a_linear_history() {
+        let ops = [HistoryOp::Bind(0), HistoryOp::Bind(1), HistoryOp::Bind(2)];
+        for n in [8usize, 16, 32, 64] {
+            let mut model = HistoryModel::new();
+            for index in 0..n {
+                model.apply(&ops[index % ops.len()]);
+            }
+            let genesis_hash = model.records[0].hash.clone();
+            let mut log = Log::default();
+            for record in &model.records {
+                assert!(log.insert(record.clone()).is_ok());
+            }
+            fold_work::reset();
+            let state = fold(&log, &genesis_hash).expect("linear history folds");
+            assert_eq!(state, model.state);
+            assert_eq!(state.records_folded as usize, n + 1);
+            assert_eq!(
+                fold_work::examined(),
+                n,
+                "each step examines its single successor, not the whole log"
+            );
         }
     }
 }
