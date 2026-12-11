@@ -15,8 +15,8 @@
 
 use std::fmt;
 
-use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use rand::RngExt as _;
 use ring::signature::{self, RsaPublicKeyComponents, UnparsedPublicKey};
 use serde_json::Value as Json;
@@ -147,14 +147,21 @@ impl AuthorizationRequest {
             ("code_challenge", self.code_challenge.as_str()),
             ("code_challenge_method", PKCE_METHOD),
         ];
-        let separator = if self.endpoint.contains('?') {
-            '&'
-        } else {
-            '?'
-        };
-        let mut url = self.endpoint.clone();
+        let (endpoint, fragment) = self
+            .endpoint
+            .split_once('#')
+            .map_or((self.endpoint.as_str(), None), |(endpoint, fragment)| {
+                (endpoint, Some(fragment))
+            });
+        let separator = if endpoint.contains('?') { '&' } else { '?' };
+        let mut url = String::with_capacity(self.endpoint.len() + 256);
+        url.push_str(endpoint);
         url.push(separator);
         url.push_str(&form_encode(&params));
+        if let Some(fragment) = fragment {
+            url.push('#');
+            url.push_str(fragment);
+        }
         url
     }
 }
@@ -455,7 +462,7 @@ fn percent_encode(text: &str, out: &mut String) {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use ring::rand::SystemRandom;
-    use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
+    use ring::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_FIXED_SIGNING};
 
     use super::*;
 
@@ -714,9 +721,7 @@ mod tests {
             &pkce,
         );
         let url = request.url();
-        assert!(
-            url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?response_type=code&")
-        );
+        assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?response_type=code&"));
         assert!(url.contains("redirect_uri=https%3A%2F%2Fid.example%2Fcb%3Fx%3D1"));
         assert!(url.contains("code_challenge_method=S256"));
         assert!(url.contains(&format!("nonce={}", request.nonce)));

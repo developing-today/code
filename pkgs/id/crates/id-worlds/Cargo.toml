@@ -112,6 +112,7 @@ tracing = "0.1"
 zeroize = "1"
 wasmtime = { version = "=49.0.7", default-features = false, features = [
   "cranelift",
+  "pooling-allocator",
   "runtime",
   "std",
 ], optional = true }

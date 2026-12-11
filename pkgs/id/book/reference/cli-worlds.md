@@ -41,8 +41,12 @@ id world invite <NODE> --name <NAME> [--admin-token <TOKEN>] [OPTIONS]
 | `--role`        | `spectator\|observer\|player\|guest\|delegator\|builder\|moderator` | `guest`                        | Role preset. `spectator` sees the world but not the chat; `observer` also reads chat; `player` also inputs; `guest` also chats; `delegator` may also mint narrower capabilities. `builder` and `moderator` complete the set of seven accepted values. Any other value is a clap error, exit `2`. |
 | `--expires-in`  | duration, e.g. `12h`, `3d`                                          | `7 days`                       | How long the invite works. The maximum is `30 days`.                                                                                                                                                                                                                                             |
 | `--uses`        | integer                                                             | unlimited                      | How many committed actions the invite may take. Must be at least `1` when given.                                                                                                                                                                                                                 |
+| `--world`       | world name                                                          | host default                   | Select the exact named world; required with `--share`.                                                                                                                                                                                                                                           |
+| `--addr`        | `IP:PORT`                                                            | —                              | Direct host address; repeatable. With `--share`, at most 16 are embedded as the ticket's default dial hints.                                                                                                                                                                                     |
+| `--share`       | switch                                                              | off                            | Print a complete `id://ticket/<base32>` invitation instead of the raw capability; requires `--world` and a verifiable signed release, and defaults to one use.                                                                                                                                  |
+| `--qr-svg`      | file path                                                            | —                              | Write the same invitation payload to a private, create-only SVG file; requires `--share`.                                                                                                                                                                                                       |
 
-Behaviour: only the capability goes to stdout, so it can be captured into a variable or a file. Give that string to the participant; it is the `--capability` value (or the `ID_WORLD_CAPABILITY` environment value) for `records`, `mirror`, `download` and `join`. Losing it is losing the invite: re-invite rather than trying to recover it. The `--expires-in` and `--uses` bounds are checked locally, before the host is contacted.
+Behaviour: without `--share`, only the capability goes to stdout, so it can be captured into a variable or a file. Give that string to the participant; it is the `--capability` value (or the `ID_WORLD_CAPABILITY` environment value) for `records`, `mirror`, `download` and `join`. With `--share`, the printed ticket carries any supplied direct address hints; the joiner uses them by default and can override them with `id join --addr`. More than 16 hints fails locally before the host is contacted. Losing the invite is losing the capability: re-invite rather than trying to recover it. The `--expires-in` and `--uses` bounds are checked locally, before the host is contacted.
 
 Example — invite a toy participant named `toy-guest` as a player for 12 hours:
 
@@ -188,9 +192,38 @@ $ id world join 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash` is a clap error, exit `2`.
 
+## `id share`
+
+Mint a complete `id://ticket/<base32>` invitation through the same signed-release path as `id world invite --share`. This command is a client of an already-running host, not a hosting command. It never falls back to printing a raw capability.
+
+```sh
+id share <NODE> --name <NAME> --world <WORLD> [--admin-token <TOKEN>] [OPTIONS]
+```
+
+| Argument/flag | Default | Meaning |
+| --- | --- | --- |
+| `<NODE>` | required | Host node ID (64 hex characters). |
+| `--name` | required | Participant display name. |
+| `--world` | required | Exact named world; no host-default or `ID_WORLD` fallback. |
+| `--admin-token` | `ID_WORLD_ADMIN_TOKEN` | Host admin secret; required from the flag or environment. |
+| `--role` | guest | `spectator`, `observer`, `player`, `guest`, `delegator`, `builder` or `moderator`. |
+| `--expires-in` | 7 days | Duration such as `12h`; maximum 30 days. |
+| `--uses` | 1 | Maximum committed actions; at least 1. |
+| `--addr` | none | Repeatable direct `IP:PORT` address hints (maximum 16). When sharing, these are embedded in the ticket as the joiner's default dial hints. |
+| `--no-relay` | false | Direct-only connection. |
+| `--qr-svg` | none | Write the identical ticket payload as a private, create-only SVG QR file. |
+
+```sh
+id share "$NODE" --name Friend --world garden --expires-in 12h --qr-svg invite.svg
+# Send the printed id://ticket/... invitation to the friend, who runs:
+id join 'id://ticket/XYZ...'
+```
+
+The host must have an active release signed by a trusted publisher. Bounds and named-world validation run before connecting; authorization and signed-release verification use the existing invite handler. A missing/unverifiable signed release fails instead of emitting a raw capability. The QR file is never overwritten. No extra `--share` flag is needed or accepted. Unknown identity/release overrides, extra positional nodes and alternate transport flags fail in the parser. `world invite` keeps its raw-capability default and explicit `--share` mode.
+
 ## `id join`
 
-A one-argument shorthand for a complete `id://ticket/<base32>` invitation. It accepts no node or capability arguments: the ticket carries both, plus the exact world and the signed-release identity, and the command verifies them with the same path as `world join --invitation`.
+A one-argument shorthand for a complete `id://ticket/<base32>` invitation. It accepts no node or capability arguments: the ticket carries both, plus the exact world, signed-release identity, and any direct address hints supplied when it was minted. The command verifies it with the same path as `world join --invitation`.
 
 ```
 id join <TICKET> [--addr IP:PORT] [--no-relay] [--after N] [--receipt PATH] [--command-mode [--json]]
@@ -198,13 +231,15 @@ id join <TICKET> [--addr IP:PORT] [--no-relay] [--after N] [--receipt PATH] [--c
 
 | Flag             | Argument | Default | Meaning                                                                 |
 | ---------------- | -------- | ------- | ----------------------------------------------------------------------- |
-| `<TICKET>`       | string   | required | The complete invitation from `id world invite --share`.                 |
-| `--addr`         | `IP:PORT` | —      | Direct host address; repeatable, skips discovery.                      |
+| `<TICKET>`       | string   | required | The complete invitation from `id share` or `id world invite --share`.                 |
+| `--addr`         | `IP:PORT` | —      | Direct host address; repeatable, skips discovery. These explicit values override address hints in the ticket. |
 | `--no-relay`     | switch   | off     | Direct connections only.                                               |
 | `--after`        | integer  | —       | Replay events after this sequence instead of receiving a snapshot.     |
 | `--receipt`      | path     | —       | Write a private JSON receipt after the first snapshot.                 |
 | `--command-mode` | switch   | off     | Parse stdin as commands rather than sending every line as chat.        |
 | `--json`         | switch   | off     | JSONL local responses; requires `--command-mode`.                      |
+
+With no `--addr`, `id join` tries the ticket's direct address hints before Iroh discovery. Older tickets without hints continue to use discovery. Use `--addr` to choose a different route explicitly.
 
 Examples:
 
