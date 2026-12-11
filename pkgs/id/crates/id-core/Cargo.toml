@@ -24,6 +24,8 @@ test-provider = []
 [dependencies]
 anyhow = "1"
 argon2 = "0.6"
+chrono = "0.4"
+chrono-tz = "0.10"
 chacha20poly1305 = "0.11"
 # Shared host-side catalog formatting for the portable checklist
 # localization slice (#21857.1); web and roc-stdio consume the same resolved
