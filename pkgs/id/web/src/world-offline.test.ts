@@ -120,6 +120,10 @@ describe("offline working-set storage (#21852)", () => {
       { id: "small", authorization: "granted", locallyAvailable: true, bytes: 4 },
       { id: "private", authorization: "denied", locallyAvailable: true, bytes: 20 },
     ]);
+    expect(plan.items).toEqual([
+      { id: "small", status: "ready" },
+      { id: "private", status: "denied" },
+    ]);
     expect(saveOfflineWorkingSet(storage, "example.test", "lobby", request, plan, {
       small: "ok",
       private: "secret",
