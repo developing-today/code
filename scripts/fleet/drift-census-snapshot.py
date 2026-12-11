@@ -106,11 +106,20 @@ def observe_workers(
     return observed
 
 
+class StoreOnce(argparse.Action):
+    """Store one declared option value, rejecting repeated occurrences."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"{option_string or self.dest} may be specified only once")
+        setattr(namespace, self.dest, values)
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(allow_abbrev=False)
-    result.add_argument("--workers-json", required=True)
-    result.add_argument("--main-rev", required=True)
-    result.add_argument("--output", required=True)
+    result.add_argument("--workers-json", required=True, action=StoreOnce)
+    result.add_argument("--main-rev", required=True, action=StoreOnce)
+    result.add_argument("--output", required=True, action=StoreOnce)
     return result
 
 

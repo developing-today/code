@@ -162,6 +162,28 @@ class CloudflareLagTests(unittest.TestCase):
 class CloudflareLiveSnapshotTests(unittest.TestCase):
     """The scheduled census reads live Cloudflare deployment metadata."""
 
+    def test_cli_rejects_duplicate_options_before_file_or_network_io(self):
+        """The oracle is the CLI contract: each declared option occurs once."""
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = pathlib.Path(directory) / "workers.json"
+            inventory.write_text('{"workers":[{"name":"one","state":"in service"}]}')
+            output = pathlib.Path(directory) / "snapshot.json"
+            base = ["--workers-json", str(inventory), "--main-rev", "a" * 40, "--output", str(output)]
+
+            for duplicate in ("--workers-json", "--main-rev", "--output"):
+                args = base + [duplicate, str(inventory) if duplicate != "--main-rev" else "b" * 40]
+                with self.subTest(option=duplicate):
+                    with patch.dict(snapshot.os.environ, {"CLOUDFLARE_ACCOUNT_ID": "0" * 32, "CLOUDFLARE_API_TOKEN": "test-token"}):
+                        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                            with patch.object(snapshot.Path, "read_text") as read_inventory, patch.object(snapshot, "urlopen") as request:
+                                with self.assertRaises(SystemExit) as raised:
+                                    snapshot.main(args)
+                    self.assertEqual(raised.exception.code, 2)
+                    self.assertIn(duplicate, stderr.getvalue())
+                    read_inventory.assert_not_called()
+                    request.assert_not_called()
+                    self.assertFalse(output.exists())
+
     def test_snapshot_uses_active_revision_and_keeps_unreadable_workers_visible(self):
         version_id = "12345678-1234-1234-1234-123456789abc"
         requests = []
