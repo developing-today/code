@@ -284,7 +284,7 @@ id = [
 # verb or registry capability yet, so it is in full alone and never in
 # serve or connect. zeroize and getrandom are the same pins the id
 # domain already links.
-generate = ["dep:zeroize", "dep:getrandom", "dep:unicode-segmentation"]
+generate = ["dep:zeroize", "dep:getrandom", "dep:unicode-segmentation", "dep:sha2"]
 # The pass-1 tool adapters (design #10390 slice S1): `fleet opencode`,
 # `openchamber`, `mcpx` and the `endpoint`/`raw` verbs of `fleet id`.
 # A working-seat client surface, so full only.
