@@ -1925,6 +1925,8 @@ where
     // scripted client's normal leave.
     let frames_printed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let frames_flag = frames_printed.clone();
+    let first_frame = std::sync::Arc::new(tokio::sync::Notify::new());
+    let reader_first_frame = first_frame.clone();
     let presenter = std::sync::Arc::new(std::sync::Mutex::new(presenter));
     let reader_presenter = presenter.clone();
     let mut reader = tokio::spawn(async move {
@@ -1968,14 +1970,16 @@ where
                 }
                 None => println!("{}", String::from_utf8_lossy(&body)),
             }
-            frames_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            if receipt.is_none() && !frames_flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                reader_first_frame.notify_one();
+            }
         }
         anyhow::Ok(())
     });
     let mut lines = BufReader::new(PreloadedStdin::new(replay)).lines();
-    // True once stdin hit EOF before the first server frame: the
-    // stdin arm is then disabled (it would return EOF forever) and
-    // the reader arm ends the pump when the stream closes.
+    // EOF before admission waits for the reader's first successfully printed
+    // frame (and any receipt write). A retained notification avoids a race
+    // between observing EOF and the reader completing that first frame.
     let mut eof_before_first_frame = false;
     let result = loop {
         tokio::select! {
@@ -2008,17 +2012,10 @@ where
                 // closing stdin (interactive users have Ctrl-C). Keeping
                 // the pump alive past EOF hung every scripted join until
                 // the server happened to close the connection first.
-                // One exception to that rule: EOF before the first server
-                // frame. The join request
-                // has been sent but its answer, a snapshot or a refusal
-                // frame such as "join denied", is still in flight, and
-                // breaking here aborts the reader before the answer can
-                // print, so a scripted join with stdin already closed
-                // (the one-shot probe shape) could never observe a
-                // refusal. A refusal closes the stream right after the
-                // error frame, so the pump waits: the stdin arm is
-                // disabled and the reader arm ends the pump when the
-                // stream closes, after the refusal has printed.
+                // EOF before the first frame must not abort an in-flight
+                // snapshot/receipt or refusal. Wait for the reader to finish
+                // the first frame or fail, rather than waiting indefinitely
+                // for a successfully joined host to close its live stream.
                 None => {
                     if frames_printed.load(std::sync::atomic::Ordering::SeqCst) {
                         break Ok(());
@@ -2030,6 +2027,7 @@ where
             ended = &mut reader => {
                 break ended.context("reader task")?;
             }
+            _ = first_frame.notified(), if eof_before_first_frame => break Ok(()),
             _ = tokio::signal::ctrl_c() => break Ok(()),
         }
     };
@@ -2724,7 +2722,9 @@ mod tests {
             )
             .spawn();
         let home = tempfile::tempdir().unwrap();
-        let receipt_path = home.path().join("receipt.json");
+        let receipt_path = std::env::var_os("ID_CLI_RECEIPT_PATH")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.path().join("receipt.json"));
         let mut expected_receipt = None;
         for overwrite in [false, true] {
             // Exercise the normal host-side share entry point too. Its output
@@ -2760,6 +2760,12 @@ mod tests {
                 .find(|line| line.starts_with("idworld:invite:v1:"))
                 .unwrap();
             let invitation = invitation::WorldInvitation::decode(paste).unwrap();
+            assert_eq!(invitation.publisher, bundle.manifest().author);
+            assert_eq!(invitation.module_hash, bundle.manifest().content_hash);
+            assert_eq!(
+                invitation.release_identity,
+                id_worlds::program_bundle::release_manifest_identity(&bundle.record().manifest)
+            );
             let output = tokio::process::Command::new(&binary)
                 .current_dir(home.path())
                 .args(["world", "join", "--invitation", paste, "--receipt"])
