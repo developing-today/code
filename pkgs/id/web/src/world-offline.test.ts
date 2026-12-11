@@ -130,6 +130,25 @@ describe("offline working-set storage (#21852)", () => {
     expect(planOfflineWorkingSet(fixture.request, stale).readyObjects).toBe(0);
   });
 
+  it("keeps lost local readback distinct from a budget refusal after filling the budget", () => {
+    const plan = planOfflineWorkingSet(
+      { ids: ["ready", "evicted", "refused", "local"], maxObjects: 1, maxBytes: 6 },
+      [
+        { id: "ready", authorization: "granted", locallyAvailable: true, bytes: 6 },
+        { id: "evicted", authorization: "granted", locallyAvailable: false, bytes: 4 },
+        { id: "refused", authorization: "over_budget", locallyAvailable: false, bytes: 0 },
+        { id: "local", authorization: "granted", locallyAvailable: true, bytes: 1 },
+      ],
+    );
+    expect(plan.items).toEqual([
+      { id: "ready", status: "ready" },
+      { id: "evicted", status: "missing" },
+      { id: "refused", status: "over_budget" },
+      { id: "local", status: "over_budget" },
+    ]);
+    expect([plan.readyObjects, plan.readyBytes]).toEqual([1, 6]);
+  });
+
   it("matches the shared web and native-shell readiness fixture", () => {
     // Oracle: the shared fixture is the cross-presenter status/count contract;
     // presenters expose requested IDs and statuses only, never denied values.

@@ -140,6 +140,79 @@ pub struct WorldInviteArgs {
     pub qr_svg: Option<PathBuf>,
 }
 
+/// The arguments of `id share`: always mint a signed-release invitation,
+/// never a raw capability. A named world is required at the CLI boundary.
+#[derive(Args)]
+pub struct ShareTicketArgs {
+    /// The host's node ID (64 hex characters).
+    pub node: String,
+    /// Admin secret configured with `serve --world-admin-token`.
+    #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
+    pub admin_token: String,
+    /// Display name for the new participant.
+    #[arg(long)]
+    pub name: String,
+    /// Exact named world on the host (no default-world fallback).
+    #[arg(long)]
+    pub world: String,
+    /// Role preset; defaults to guest.
+    #[arg(long, value_parser = ["spectator", "observer", "player", "guest", "delegator", "builder", "moderator"])]
+    pub role: Option<String>,
+    /// How long the invite works (default 7 days, maximum 30 days).
+    #[arg(long, value_name = "DURATION", value_parser = crate::helpers::parse_duration_secs)]
+    pub expires_in: Option<u64>,
+    /// How many committed actions the invite may take (default 1; at least 1).
+    #[arg(long, value_name = "N")]
+    pub uses: Option<u32>,
+    /// Direct socket address of the host (repeatable); skips discovery.
+    #[arg(long = "addr")]
+    pub addrs: Vec<SocketAddr>,
+    /// Disable relay servers (direct connection only).
+    #[arg(long)]
+    pub no_relay: bool,
+    /// Write the same ticket as a private, create-only SVG QR image.
+    #[arg(long, value_name = "PATH")]
+    pub qr_svg: Option<PathBuf>,
+}
+
+impl fmt::Debug for ShareTicketArgs {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ShareTicketArgs")
+            .field("node", &self.node)
+            .field("admin_token", &"<redacted>")
+            .field("name", &self.name)
+            .field("world", &self.world)
+            .field("role", &self.role)
+            .field("expires_in", &self.expires_in)
+            .field("uses", &self.uses)
+            .field("addrs", &self.addrs)
+            .field("no_relay", &self.no_relay)
+            .field("qr_svg", &self.qr_svg)
+            .finish()
+    }
+}
+
+impl ShareTicketArgs {
+    /// Reuse the existing invite handler's authorization, bounded issuance,
+    /// signed-release verification and identical ticket/QR output.
+    #[must_use]
+    pub fn into_world_invite(self) -> WorldInviteArgs {
+        WorldInviteArgs {
+            node: self.node,
+            admin_token: self.admin_token,
+            name: self.name,
+            role: self.role,
+            world: Some(self.world),
+            addrs: self.addrs,
+            no_relay: self.no_relay,
+            expires_in: self.expires_in,
+            uses: self.uses,
+            share: true,
+            qr_svg: self.qr_svg,
+        }
+    }
+}
+
 /// The arguments of `id world install`, extracted into
 /// their own `Args` struct for the same reason as `ServeArgs`
 /// (#4751): keeping clap's derive-generated construction in its
