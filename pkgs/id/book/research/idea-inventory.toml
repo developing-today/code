@@ -155,14 +155,15 @@ unblocks = "all guest app proofs; IDEA-0552, IDEA-0616"
 [[idea]]
 id = "IDEA-0011"
 title = "Adopt the IndexedDB request-batch profile"
-statement = "Proposed #9082 verdict: adopt the bounded, opt-in browser record-store adapter demonstrated in Chromium, with contract version 2 and whole-database atomic commit."
+statement = "Adopt the bounded, opt-in browser record-store adapter demonstrated in Chromium, with contract version 2 and whole-database atomic commit per request batch; stronger retention and cross-engine claims remain separate."
 area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/store.md", "pkgs/id/book/design/high-level-roadmap.md"]
-depends_on = "#9082 owner disposition; store abstraction, adapter contract"
+status = "landed"
+sources = ["pkgs/id/book/research/store.md", "pkgs/id/book/design/high-level-roadmap.md", "pkgs/id/browser/src/indexeddb_store.ts", "pkgs/id/tests/fixtures/port-v1.json", "pkgs/id/browser/test/indexeddb_conformance.test.ts"]
+issues = [9082, 22066]
+depends_on = "record-store abstraction and adapter contract v2 (#9082 disposition completed)"
 unblocks = "#9110 conformance, browser offline drafts; service-worker offline web apps (item 23); IDEA-0555"
 
 [[idea]]
@@ -263,13 +264,14 @@ unblocks = "importers, backlinks, AI over notes, graph apps; Notion importer #65
 [[idea]]
 id = "IDEA-0019"
 title = "The id:// URI scheme"
-statement = "A portable `id://` URI scheme names objects and namespaces in text form, with per-namespace handlers and encodings (#9117)."
+statement = "A portable `id://` URI scheme names objects and namespaces in text form, with per-namespace handlers and encodings (#9117). Parser/serializer and namespace selection exist in id-core; #22072 adds the canonical-length check after IDNA expansion, with an exact-boundary regression and property round-trip tests. End-to-end handler dispatch and extension-encoding adoption remain to be proven."
 area = "discovery"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/foundations.md"]
+status = "open-issue"
+sources = ["pkgs/id/book/design/foundations.md", "pkgs/id/crates/id-core/src/id_uri.rs", "pkgs/id/crates/id-core/src/id_namespace.rs"]
+issues = [22072]
 depends_on = "content addressing"
 unblocks = "graph apps item 15, federation addressing, walk skeleton; IDEA-0561, IDEA-0597, IDEA-0629; IDEA-0661"
 
