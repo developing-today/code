@@ -1,6 +1,6 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `2e8f0e34eb6b7d49c29f73a673d12c2647a410b2eaffefa210d8180653ede351` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `2b484430e2d577b51591710c6d000b7a03483b4229dc919926dad8f78829e8a9` (sorted paths and manifest contents).
 
 Tracked app manifests: **71**.
 
@@ -26,7 +26,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `checklist` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `chess` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `chip8` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
-| `codenames` | `program/` | roc-world, roc-stdio |
+| `codenames` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `colony` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `connect-four` | `program/` | roc-world |
 | `contacts` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
