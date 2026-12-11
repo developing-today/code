@@ -1091,8 +1091,12 @@ impl Normalizer<'_> {
         let payload = if target.contains("://") {
             json!({"type": "external", "external": {"url": target}, "caption": caption})
         } else {
+            // Presence is deliberately not checked here (#22138): an
+            // absent local file must still normalize to an image block
+            // so the converter's fetch fails and records a MissingFile
+            // (§4 fidelity accounting) instead of the line silently
+            // degrading to a paragraph with a clean outcome.
             let path = self.resolve_rel(target);
-            self.archive.file(&path)?;
             json!({"type": "file", "file": {"url": path}, "caption": caption})
         };
         Some(self.block("image", payload, Vec::new()))

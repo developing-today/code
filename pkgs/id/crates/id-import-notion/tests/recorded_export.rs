@@ -11,7 +11,7 @@ use id_import_notion::export::{
     ExportApi, ExportArchive, ExportFileFetcher, ExportKind, MatchConfidence, match_export,
     record_export_matches,
 };
-use id_import_notion::{Acquisition, Inventory, Manifest, NOTION_API_VERSION, NotionApi};
+use id_import_notion::{Acquisition, Inventory, Manifest, NOTION_API_VERSION, NotionApi, Outcome};
 use serde_json::{Value, json};
 
 const ALPHA: &str = "11111111-1111-1111-1111-111111111111";
@@ -752,4 +752,74 @@ proptest::proptest! {
             assert_eq!(matched.inventory_id, None);
         }
     }
+}
+
+/// #22138 regression. Oracle: every absent local image target is
+/// represented in missing-file accounting and prevents a clean
+/// Files/Content result; present and external images are unaffected.
+#[test]
+fn missing_export_image_is_accounted_not_normalized_to_a_paragraph() {
+    let convert = |files: BTreeMap<String, Vec<u8>>| {
+        let archive = ExportArchive::from_files(files).unwrap();
+        let mut manifest = manifest_for(vec![page(ALPHA, "Alpha", None)], &["export"]);
+        assert_eq!(manifest.assign_page_identities(&mut mint).unwrap(), 1);
+        record_export_matches(&mut manifest, &archive);
+        let mut api = ExportApi::new(&archive, &manifest).unwrap();
+        let conversion = convert_page(
+            &mut api,
+            &mut ExportFileFetcher::new(&archive),
+            &mut manifest,
+            ALPHA,
+        )
+        .unwrap();
+        (conversion, manifest)
+    };
+    let alpha_md = |image_line: &str| {
+        BTreeMap::from([(
+            format!("Alpha {ALPHA_HEX}.md"),
+            format!("# Alpha\n\n{image_line}\n").into_bytes(),
+        )])
+    };
+
+    // Absent local image: the reference survives normalization as an
+    // image block, the fetch failure lands in the missing-file ledger,
+    // and the page cannot report clean.
+    let (conversion, manifest) = convert(alpha_md("![Pic](missing.png)"));
+    let kinds: Vec<&str> = conversion
+        .content
+        .blocks
+        .iter()
+        .map(|b| b.block_type.as_str())
+        .collect();
+    assert_eq!(kinds, ["image"], "missing image must not become a paragraph");
+    let image = &conversion.content.blocks[0];
+    assert!(image.blob_hash.is_none());
+    assert!(image.missing_file.is_some());
+    assert_eq!(conversion.missing_files.len(), 1);
+    assert_eq!(manifest.page_missing_files[ALPHA].len(), 1);
+    assert_eq!(manifest.objects[ALPHA].outcome, Outcome::Degraded);
+
+    // Present local image (control): bytes are fetched and hashed, the
+    // ledger stays empty, and the page stays clean.
+    let mut files = alpha_md("![Pic](pic.png)");
+    files.insert("pic.png".to_owned(), PICTURE.to_vec());
+    let (conversion, manifest) = convert(files);
+    assert_eq!(conversion.content.blocks[0].block_type, "image");
+    assert_eq!(
+        conversion.content.blocks[0].blob_hash.as_deref(),
+        Some(blake3::hash(PICTURE).to_hex().as_str())
+    );
+    assert!(conversion.missing_files.is_empty());
+    assert_eq!(manifest.objects[ALPHA].outcome, Outcome::Clean);
+
+    // External image (control): the URL is carried, nothing is fetched,
+    // and the page stays clean.
+    let (conversion, manifest) = convert(alpha_md("![Pic](https://example.com/pic.png)"));
+    assert_eq!(conversion.content.blocks[0].block_type, "image");
+    assert_eq!(
+        conversion.content.blocks[0].url.as_deref(),
+        Some("https://example.com/pic.png")
+    );
+    assert!(conversion.missing_files.is_empty());
+    assert_eq!(manifest.objects[ALPHA].outcome, Outcome::Clean);
 }
