@@ -15,7 +15,7 @@ The [QOTD manifest](../../apps/qotd/app.toml) and
 | --- | --- | --- |
 | `roc-world` | Unverified here | Unverified here |
 | `roc-web-wasm` | Unverified here | Unverified here |
-| `roc-stdio` | Receipt pending | Receipt pending |
+| `roc-stdio` | Pass: native session below | Pass: native session below |
 | `roc-html` | Unverified here | Unverified here |
 | `roc-gopher` | Unverified here | Unverified here |
 | `roc-gemini` | Unverified here | Unverified here |
@@ -26,6 +26,44 @@ The [QOTD manifest](../../apps/qotd/app.toml) and
 it does not mean unsupported or known broken. A passing stdio session does not
 prove the web, world, HTML or network adapters. Receipts are revision-specific,
 not promises that every subsequent revision or operating system works.
+
+### Recorded native receipts — 2026-12-11 UTC
+
+Both receipts come from the **completed, successful** Fleet run
+[48729870637](https://github.com/dezren39/fleet/actions/runs/48729870637/job/149796355197)
+on GitHub-hosted Linux x86_64 at source revision
+[`6d09a4a870e03fa842a6b7567ffb9e5f53733cba`](https://github.com/developing-today/code/tree/6d09a4a870e03fa842a6b7567ffb9e5f53733cba).
+The dispatched command extracted and executed the first `bash` fence from
+[this page at that revision](https://github.com/developing-today/code/blob/6d09a4a870e03fa842a6b7567ffb9e5f53733cba/pkgs/id/book/reference/app-witnesses.md).
+Toolchain: Roc `nightly-2026-10-04-130536d`, Zig 0.16 via the ID flake;
+`ID_DISPLAY=text`. Each native process exited zero; the harness checked output
+and absence of ESC bytes, then printed a JSON `RECEIPT` with the source revision.
+
+| App | Host / normal entry point | Input lines, in order | Observed result at 06:44:01 UTC |
+| --- | --- | --- | --- |
+| `qotd` (utility) | `roc-stdio` / `pkgs/id/apps/qotd/stdio/qotd-stdio` after `bash pkgs/id/apps/qotd/stdio/build.sh` | `date 2026-12-11`, `clear_corpus`, `quit` | Pass: corpus 10, index 7, Butler Lampson quote; clearing yielded corpus 0, fallback true, Dijkstra quote; `BYE qotd` |
+| `tic-tac-toe` (game) | `roc-stdio` / `pkgs/id/apps/tic-tac-toe/stdio/tic-tac-toe-stdio` after `bash pkgs/id/apps/tic-tac-toe/stdio/build.sh` | `0`, `3`, `1`, `4`, `2`, `records`, `quit` | Pass: `XXXOO----  plays=5 winner=X`; records parsed with board `XXXOO----`, plays 5, winner X; matching `BYE` |
+
+Selected stdout retained here so the observed result survives run-log expiry:
+
+```text
+QOTD date=2026-12-11 corpus=10 fallback=false index=7 banner_chars=98
+BANNER: "All problems in computer science can be solved by another level of indirection." — Butler Lampson
+QOTD date=2026-12-11 corpus=0 fallback=true index=0 banner_chars=66
+BANNER: "Simplicity is prerequisite for reliability." — Edsger W. Dijkstra
+CORPUS_CLEARED fallback=true
+BYE qotd
+XXXOO----  plays=5 winner=X
+{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}
+BYE XXXOO----  plays=5 winner=X
+```
+
+That run also passed the book structure/link check (131 chapters, zero errors)
+and manifest freshness check (71 manifests). Its stdout is in the job log, not
+a published `fleet-output` artifact: the initial command wrote beneath a nested
+`target/` directory. The reproduction command below now honors `FLEET_OUTPUT_DIR`
+and strengthens the quote oracle to assert the observed banners, not only state
+headers. Those harness improvements do not retroactively change the recorded run.
 
 ## Reproduce the native sessions
 
