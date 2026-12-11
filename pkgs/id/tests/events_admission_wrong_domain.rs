@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -121,7 +127,13 @@ fn foreign_domain_carrier_is_refused_by_events_admission() {
     let ev = signed_event(11, 0, None);
     let env = carrier_domain("id/other", "alice", 11, TENANT_A, ev.bytes.clone());
     let err = admission
-        .admit(&mut store, op("op-ev-dom"), &env, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-ev-dom"),
+            &env,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert!(ledger.entry(&op("op-ev-dom")).is_none());

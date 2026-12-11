@@ -68,24 +68,30 @@ fn gate_backup() -> AdmissionGate {
     )
 }
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use id::admission::{OutboxEvent, OutboxHook};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct DenyReauth;
 impl Reauthorizer for DenyReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
     fn reauthorize(
         &self,
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized { problem: "denied".to_string() })
+        Err(AdmissionRejection::Unauthorized {
+            problem: "denied".to_string(),
+        })
     }
 }
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())

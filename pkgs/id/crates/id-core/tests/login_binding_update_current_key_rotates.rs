@@ -68,5 +68,8 @@ fn current_key_update_rotates_key_and_rejects_wrong_or_missing_authority() {
     let ok_update = SignedBinding::update(s2, &k2, &k1).unwrap();
     let stored = registry.update(ok_update, &NoRecoveryThreshold).unwrap();
     assert_eq!(stored.statement.generation, 2);
-    assert_eq!(registry.bound_key(&acct), Some(k2.verifying_key().to_bytes()));
+    assert_eq!(
+        registry.bound_key(&acct),
+        Some(k2.verifying_key().to_bytes())
+    );
 }

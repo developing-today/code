@@ -142,7 +142,8 @@ pub(super) fn cmd_meta(rest: &[String]) -> i32 {
 /// `/lane-share-rows` terminal-task rows for an inclusive date
 /// range, tally them with the pure lane-share core, and print the
 /// `lane-share.json` document (per-day tallies, rolling 7-day
-/// executed share, below-floor alert fire dates). `--from` and
+/// executed share, below-floor alert dates with their miss breakdowns).
+/// `--from` and
 /// `--through` name the range; without them, `--days <n>` (default
 /// 8 — a full 7-day window plus the day it closes on) ending today
 /// (UTC) is used. `--out <path>` also writes the document to a

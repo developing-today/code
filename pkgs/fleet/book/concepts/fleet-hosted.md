@@ -14,7 +14,8 @@ since: **bridge** (#14373) and **kv-upload** (#13318, both covered by
 their own section in this chapter below), **kv** (#13316, covered by
 the kv reference chapter), **secrets** (#17180, covered by its own
 section in this chapter below), **decisions** (#18224, covered by
-its own section in this chapter below), **feed** (#18229), and
+its own section in this chapter below), **feed** (#18229, covered by
+its own section in this chapter below), and
 **actions-exec** (#18230, covered by its own section in this chapter
 below). The door inventory of record is `HOSTED_DOORS` in
 `src/capabilities.ts`, mirrored by the `/health` door list. Work enqueued at the hosted queue door is claimed at the native
@@ -181,7 +182,10 @@ Two triggers run that one check:
    handler used to run the same sweep on a cron trigger
    (`*/15 * * * *`); it is retired (C2-S4, #17079; design D8 —
    it ran inert, its scope never populated in production), and
-   the Worker declares no cron trigger now.
+   that trigger is gone. The one cron trigger the Worker
+   declares now is the feed builder's (`*/5 * * * *`, #20764;
+   see The feed door, below) — not a revival of the sweep,
+   which stays an on-demand door only.
 
 The check is idempotent by construction: duplicate deliveries
 converge on one database row and at most one triage task, and a create
@@ -277,6 +281,36 @@ leg's webhook URL is a plain var and its shared secret a Worker
 secret; the calls ride the `DECISION_EVENTS` service binding,
 because a Worker's public fetch to another Worker's workers.dev
 URL in the same account never reaches it.
+
+## The feed door
+
+The feed door (#18229, `src/feed-door.ts`, store on the `FEED_KV`
+KV namespace binding when declared) serves the one published
+fleet-feed consumer projection — `{generatedAt, answers,
+decisionResolutions, sections}` — that off-laptop consumers read.
+Until 2026-12-08 its only producer was the laptop PM aggregator:
+its collector assembled the document from laptop-local sources
+and published it beside its local write, so with the laptop leg
+down the door went stale or stayed absent. The hosted feed
+builder (#20764, `src/feed-builder.ts`, the producer half of the
+#14866 Cloudflare-first cutover) is the Cloudflare-side producer
+for the projection's hosted-owned sections. On the Worker's one
+cron trigger (`*/5 * * * *` — the collector's own cadence, declared
+in `wrangler.toml`) its scheduled handler regenerates the
+projection from hosted state: `decisionResolutions` is built
+fresh from the decisions door's D1 store (the door is the store
+of record for door-raised sets, so its record wins a
+`setId`:`qid` collision with a carried record), the `decisions`
+and `feed-hosted` sections are restamped fresh, and the sections
+the builder owns no hosted source for — `answers`,
+`decisionDrafts`, the remaining sections — are carried from the
+stored projection verbatim, never edited and never invented.
+The built projection is validated through the feed door's own
+`parseFeedPublish` before anything is written, so the builder
+can never park a document the door itself would refuse; with no
+decisions store or no feed store wired the build refuses and
+the scheduled handler logs and skips — fail closed, never a
+partial write.
 
 ## The actions-exec door
 
@@ -420,7 +454,8 @@ same `QUEUE_D1` binding:
 
 `wrangler.toml` declares the `QUEUE_D1` binding, the bridge
 service binding, and the secrets door's `SECRETS_KV` KV namespace
-binding (#17141); it declares no R2, Durable Objects or queues,
+binding (#17141), and the feed builder's `*/5 * * * *` cron
+trigger (#20764); it declares no R2, Durable Objects or queues,
 and `INGESTION_REPOS` is commented out, so a scope-less sweep
 call fails closed. The first production deployment was
 #14870; the remaining doors' production wiring is owned elsewhere.
@@ -482,6 +517,15 @@ the laptop conductor is a fallback claimant through the same
 door. Its own README is the package record; deployment runs
 through the CF-1 versions workflow, with caller provisioning by
 hash only (the token's plaintext lives in the vault by name).
+
+A third hosted Worker landed in the package on 2026-12-08:
+`pkgs/fleet/drive-door/`, the hosted read door to the Google
+Drive patch-exchange folders — a standalone Worker in the
+fleet-conductor-hosted shape (CF-1 versions deployment,
+fleet-hosted-style caller auth, both gates fail-closed) whose
+service account reads the four exchange roots so seat egress
+never has to. Its own README is the package record; the
+package map is in [Repository layout](../development/layout.md).
 
 ## Sources
 

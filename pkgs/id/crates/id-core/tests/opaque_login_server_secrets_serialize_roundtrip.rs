@@ -49,7 +49,10 @@ fn server_secrets_round_trip_and_reject_malformed_bytes() {
     let auth = pending_server.finish(&finalization).unwrap();
     assert_eq!(auth.account(), &account);
     assert_eq!(
-        unwrapper.unwrap_id_key(&record.wrapped_id_key).unwrap().to_bytes(),
+        unwrapper
+            .unwrap_id_key(&record.wrapped_id_key)
+            .unwrap()
+            .to_bytes(),
         id_key.to_bytes()
     );
 }

@@ -1176,6 +1176,7 @@ fn render_argument_schema(schema: &ArgumentSchema) -> String {
                         ArgumentType::String => "string",
                         ArgumentType::UnsignedInteger => "u64",
                         ArgumentType::Object => "object",
+                        ArgumentType::Array => "list",
                     };
                     if field.required {
                         format!("{}: {}", field.name, type_name)

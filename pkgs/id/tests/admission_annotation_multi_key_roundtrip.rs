@@ -123,7 +123,9 @@ fn multi_namespace_annotations_persist_in_ledger_and_replay() {
     }));
 
     let env = signed_env("alice", &key(31), b"multi-ns".to_vec());
-    let _ = pipeline.run(op("store-mns-1"), &env, &ctx("alice"), |_| Ok(())).unwrap();
+    let _ = pipeline
+        .run(op("store-mns-1"), &env, &ctx("alice"), |_| Ok(()))
+        .unwrap();
     let rec = ledger.entry(&op("store-mns-1")).expect("ledger entry");
     assert_eq!(rec.annotations.len(), 2);
     assert_eq!(rec.annotations[0].namespace(), "auth");

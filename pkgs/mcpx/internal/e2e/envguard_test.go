@@ -276,6 +276,7 @@ var safeMCPX = map[string]struct{}{
 	"MCPX_SCRIPT_ON_SUCCESS":                    {},
 	"MCPX_SCRIPT_PREFIX":                        {},
 	"MCPX_SCRIPT_PROFILES":                      {},
+	"MCPX_SCRIPT_RESULT_BUDGET":                 {},
 	"MCPX_SCRIPT_RUNTIME":                       {},
 	"MCPX_SCRIPT_RUNTIMES":                      {},
 	"MCPX_SCRIPT_RUNTIME_ORDER":                 {},

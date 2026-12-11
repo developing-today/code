@@ -1,10 +1,16 @@
 //! Chained PrepareInput annotations visibility oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -106,15 +112,29 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct EmitFirst(HookId);
 impl PrepareHook for EmitFirst {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/first" }
-    fn priority(&self) -> i32 { 1 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/first"
+    }
+    fn priority(&self) -> i32 {
+        1
+    }
     fn prepare(&self, input: &PrepareInput<'_>) -> PrepareDecision {
         assert!(input.annotations.is_empty());
         PrepareDecision::Annotate(vec![
@@ -128,13 +148,23 @@ struct ObserveSecond {
     seen: Arc<Mutex<Vec<(String, String, Vec<u8>)>>>,
 }
 impl PrepareHook for ObserveSecond {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { "ns/second" }
-    fn priority(&self) -> i32 { 2 }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        "ns/second"
+    }
+    fn priority(&self) -> i32 {
+        2
+    }
     fn prepare(&self, input: &PrepareInput<'_>) -> PrepareDecision {
         let mut guard = self.seen.lock().unwrap();
         for ann in input.annotations {
-            guard.push((ann.namespace().to_string(), ann.key().to_string(), ann.value().to_vec()));
+            guard.push((
+                ann.namespace().to_string(),
+                ann.key().to_string(),
+                ann.value().to_vec(),
+            ));
         }
         PrepareDecision::Annotate(vec![
             Annotation::new("ns/second", "ack", b"ok".to_vec()).unwrap(),
@@ -151,20 +181,35 @@ fn second_prepare_hook_sees_first_hook_annotations() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(ObserveSecond { id: HookId::new("h2").unwrap(), seen: seen.clone() }));
+    pipeline.register_prepare(Arc::new(ObserveSecond {
+        id: HookId::new("h2").unwrap(),
+        seen: seen.clone(),
+    }));
     pipeline.register_prepare(Arc::new(EmitFirst(HookId::new("h1").unwrap())));
     let admission = FriendEnvelopeAdmission::new(pipeline);
 
     let alice = key(11);
     let bob = key(22);
-    let env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 204)).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 204)).unwrap(),
+    );
     let FriendEnvelopeAdmissionOutcome::Committed { annotations, .. } = admission
-        .admit(OperationId::new("fe-prior-ann").unwrap(), &env, &ctx(), |_| Ok(()))
+        .admit(
+            OperationId::new("fe-prior-ann").unwrap(),
+            &env,
+            &ctx(),
+            |_| Ok(()),
+        )
         .unwrap()
     else {
         panic!("expected Committed");
     };
-    assert_eq!(*seen.lock().unwrap(), vec![("ns/first".to_string(), "tag".to_string(), b"v1".to_vec())]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![("ns/first".to_string(), "tag".to_string(), b"v1".to_vec())]
+    );
     let keys: Vec<&str> = annotations.iter().map(Annotation::key).collect();
     assert_eq!(keys, ["tag", "ack"]);
 }

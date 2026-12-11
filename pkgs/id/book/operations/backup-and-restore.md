@@ -112,6 +112,16 @@ id host start hosts/b alpha
 
 `export` talks to the running host through its control socket. `import` uses the socket when a host is running on the target root and writes the root directly when none is. The restored world carries its journal, its directory and its module files, and its journal bytes are identical to the source's.
 
+### Moving a world for good: migrate-out
+
+`export` copies a world while it keeps serving, so the copy goes stale as soon as the source takes another write. To move a world from one host to another for good (#20627), use `id host migrate-out <ROOT> <WORLD> <FILE>` on the source host instead of steps 2 and 3. It stops the world, records it archived so nothing wakes or writes it, and exports it, so the file holds every write the source ever accepted. The source records the handoff and refuses to `restore` the world afterwards. Then copy the file and import it on the target as in steps 4 to 6.
+
+- **A transfer failed:** run `migrate-out` again with a new file name. It exports the same journal head again.
+- **The move is called off:** run `id host abort-migration <ROOT> <WORLD>` on the source, and only if the target never imported the world. The source then serves it again.
+- **The move is done:** keep the archived world on the source as a cold copy, or delete it with `id host delete-world`.
+
+People and apps that reach the world by the old host's address need the new address; nothing in the world records which host serves it.
+
 ## Scheduled snapshots of hosted worlds
 
 A running world host can take these exports on a schedule and prune old ones. Scheduled snapshots are off until you set a policy.

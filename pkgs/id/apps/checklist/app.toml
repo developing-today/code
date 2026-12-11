@@ -1,0 +1,21 @@
+[app]
+id = "checklist"
+name = "Checklist"
+version = "0.1.0"
+description = "Offline shared checklists on a mergeable operation log: writers tick, reword and reorder items apart, sync in any order, and see concurrent edits as marked conflicts."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/checklist"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/checklist-web.wasm"
+purity = "pure"
+permissions = []
