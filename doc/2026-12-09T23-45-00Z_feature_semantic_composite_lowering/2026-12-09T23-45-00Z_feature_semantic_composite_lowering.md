@@ -71,3 +71,19 @@ New module `lower_semantic/composite_line.rs`, dispatched from `lower_gopher_nod
 - A `dialog` with a false `show` slot is not rendered.
 
 Remaining: slice 4, one vocabulary table shared by the four lowerers with a drift test.
+
+## 2026-12-10T19:45:00Z Progress: slice 4 (one 39-element vocabulary)
+
+- `id-core`'s wire list gains `settings`, which `Ui.settings` already emitted and
+  the validator rejected. The wire list is now the 39 elements.
+- `id-render`'s source registry gains the seven wire elements (`code`, `pre`,
+  `divider`, `panel`, `split`, `status-bar`, `embed-slot`) as data rows, with the
+  attributes `Ui.roc` emits. Web element rows map six of them to the tags the
+  semantic HTML lowering already emits; `embed-slot` keeps the layer default.
+- `<text>` may now hold inline `<code>`.
+- The semantic HTML lowering read `split`'s direction from `direction`, but the
+  wire attribute is `dir`, so a vertical split rendered horizontally. It now reads
+  `dir` (still accepting `direction`) and stacks a vertical split.
+- `id-platform-html/tests/vocabulary.rs` fails when the two lists drift, and
+  lowers one instance of every element on HTML, terminal (no escape bytes in plain
+  mode), Gopher and Gemini.
