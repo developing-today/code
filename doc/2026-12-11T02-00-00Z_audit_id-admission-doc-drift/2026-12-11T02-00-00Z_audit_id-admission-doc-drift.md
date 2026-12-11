@@ -1,9 +1,11 @@
 # ID docs-versus-code drift audit — slice 1: admission gate, signed envelope, canonical CBOR
 
 Issue: #20792 (bounded slice claimed by lane 1937-M, 2026-12-10).
-Baseline: `developing-today/code` main at `1fb55381d50f5e2d3400fa7bc25c9da0f04c5198`
-(the head this audit's worktree branched from; line numbers below are
-that head's).
+Baseline: claims read and verified at `developing-today/code` main
+`1fb55381d50f5e2d3400fa7bc25c9da0f04c5198` (line numbers below are
+that head's); the five audited source files were re-diffed against
+this slice's branch base and are unchanged, so every verdict stands
+at the landing head.
 
 ## Coverage statement
 
