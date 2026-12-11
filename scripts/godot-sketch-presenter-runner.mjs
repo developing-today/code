@@ -7,6 +7,7 @@ if (process.argv.length !== 2) {
 // before importing the library; the credential is injected only in memory.
 delete process.env.DEBUG;
 delete process.env.PWDEBUG;
+delete process.env.NODE_DEBUG;
 const { chromium } = await import("playwright");
 const { spawn } = await import("node:child_process");
 const { createServer, request } = await import("node:http");
