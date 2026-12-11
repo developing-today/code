@@ -1,6 +1,6 @@
 use fleet_queue::work::activity::{
-    cap_status, parse_link_next, snapshot_needed, PageCursor, GITHUB_PR_COMMIT_CAP,
-    GITHUB_PR_FILE_CAP,
+    GITHUB_PR_COMMIT_CAP, GITHUB_PR_FILE_CAP, PageCursor, cap_status, parse_link_next,
+    snapshot_needed,
 };
 
 #[test]

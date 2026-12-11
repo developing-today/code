@@ -1355,9 +1355,9 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
     )
     .map_err(|m| (2, m))?;
     let backend: Box<dyn SearchBackend + Send + Sync> = match args.local_db {
-        Some(path) => Box::new(
-            LocalBackend::open_publish_file(&path, &settings.vec_table).map_err(map_err)?,
-        ),
+        Some(path) => {
+            Box::new(LocalBackend::open_publish_file(&path, &settings.vec_table).map_err(map_err)?)
+        }
         None => Box::new(TursoBackend::new(&settings.vec_table).map_err(map_err)?),
     };
     let shared = std::sync::Arc::new(server::SharedEmbedder::new(std::sync::Arc::new(
