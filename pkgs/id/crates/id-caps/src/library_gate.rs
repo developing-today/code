@@ -13,6 +13,9 @@
 //! discovered-used (whole import closure) ⊆ world requested set
 //! ```
 //!
+//! The discovered-used set is authoritative only when its analysis is
+//! certified; an uncertified/unknown result refuses even when the set is empty.
+//!
 //! A failure is a compile-time refusal of the import — never a degraded
 //! library, a stubbed capability, or a warning. Every refusal carries
 //! the §5 diagnostic: the code `import_requirement_unmet`, one subreason
@@ -98,7 +101,7 @@ pub struct GateFailure {
 /// The gate's decision on one resolved import.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GateOutcome {
-    /// All three §3 checks hold; the import may compile.
+    /// All §3 checks hold and the discovered-used analysis is certified.
     Accepted,
     /// Resolution itself refused (cycle, unknown manifest, pin
     /// conflict); the gate does not re-decide it.
