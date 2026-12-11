@@ -304,14 +304,18 @@ it is — a valid world capability, minted by the host's admin with
 | `id`            |                                | Print local node public ID                              |
 | `key`           |                                | Export or import a passphrase-wrapped identity key      |
 | `keyset`        |                                | Show or change the identity's admin and device keys     |
+| `setup`         |                                | Create a native ID: key, recovery codes, genesis        |
 | `peers`         |                                | Discover and list known peers                           |
 | `world`         |                                | Mint invites for, and join, multiplayer worlds          |
+| `join`          |                                | Join a world from one `id://ticket` invitation          |
+| `share`         |                                | Mint a signed-release `id://ticket` for a named world   |
 | `gallery`       |                                | Administer a program gallery directory                  |
 | `registry`      |                                | Browse, search and show worlds in registry lists        |
 | `shell-listing` |                                | Publish, inspect and attest signed shell listings       |
 | `petname`       |                                | List the petnames one owner gave, read-only             |
 | `login`         |                                | Login bindings, challenge proofs and key unlock         |
 | `match-audit`   |                                | Export and verify signed match-audit v0 logs            |
+| `moderation`    |                                | Sign, inspect and resolve moderation labels             |
 | `walk`          |                                | The #9106 walking skeleton, driven by hand              |
 | `host`          |                                | Host mode: run a data root of worlds and operate it     |
 | `mcp`           |                                | Serve ID's general MCP gateway over stdio               |

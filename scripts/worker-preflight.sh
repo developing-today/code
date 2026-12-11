@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: worker-preflight.sh
 # Operator preflight: verifies this Git worktree is safe for worker Git operations.
+# Checks the origin/main shadow branch and the integrity of the tracked
+# .opencode/opencode.jsonc working copy (conflict markers or a dramatically
+# truncated file would silently disable every routed model; see #21937).
 # Accepts no positional arguments.
 
 set -euo pipefail
@@ -26,6 +29,26 @@ else
   if [[ $status -ne 1 ]]; then
     printf 'worker-preflight: could not verify %s (git show-ref exited %s)\n' "$stray_ref" "$status" >&2
     exit 2
+  fi
+fi
+
+# Config-integrity guard (#21937): an unparseable stub (for example a stash-pop
+# merge-conflict casualty) disables the route plugin and makes every routed
+# model fail with provider.no-route. Fail loudly here instead of at session time.
+config_rel='.opencode/opencode.jsonc'
+config_abs="$repo_root/$config_rel"
+if [[ -f $config_abs ]]; then
+  if grep -qE '^(<<<<<<<|=======|>>>>>>>)' "$config_abs"; then
+    printf 'worker-preflight: refusing to continue: %s contains unresolved merge-conflict markers; a stub like this disables every routed model. Restore it from HEAD (git checkout HEAD -- %s) before doing Git-based work.\n' "$config_rel" "$config_rel" >&2
+    exit 1
+  fi
+
+  actual_bytes="$(wc -c <"$config_abs" | tr -d '[:space:]')"
+  if head_bytes="$(git -C "$repo_root" cat-file -s "HEAD:$config_rel" 2>/dev/null)"; then
+    if ((actual_bytes * 2 < head_bytes)); then
+      printf 'worker-preflight: refusing to continue: %s is %s bytes but HEAD holds %s bytes (less than half); this looks like a truncated stub that would disable routed models. Restore it from HEAD before doing Git-based work.\n' "$config_rel" "$actual_bytes" "$head_bytes" >&2
+      exit 1
+    fi
   fi
 fi
 

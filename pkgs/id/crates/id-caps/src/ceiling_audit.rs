@@ -40,8 +40,7 @@
 
 use crate::cap_class::CLASS_UNKNOWN;
 use crate::world_caps::{
-    DefaultCeiling, PROVIDER_REGISTRY, ProviderKind, ProviderManifest, ProviderRegistry,
-    ProviderSide,
+    DefaultCeiling, PROVIDER_REGISTRY, ProviderKind, ProviderRegistry, ProviderSide, PurityLevel,
 };
 
 /// One provider's effective authority, as the registry leg of the D7
@@ -67,6 +66,8 @@ pub struct CeilingAuditEntry {
     /// standing authority a new world starts with before anyone
     /// narrows or widens it.
     pub in_default_ceiling: bool,
+    /// Minimum Track G [`PurityLevel`] required by this provider (`IDEA-0615`).
+    pub min_purity_level: PurityLevel,
 }
 
 /// A standing D7 audit flag raised by the registry leg. Flags are
@@ -97,6 +98,32 @@ pub enum CeilingAuditFinding {
         /// Provider name the finding is about.
         name: &'static str,
     },
+    /// A provider standing in the default ceiling requires a purity level
+    /// above the audited baseline ceiling (Track G §4.4, `IDEA-0615`).
+    DefaultCeilingBreaksPureBaseline {
+        /// Provider name the finding is about.
+        name: &'static str,
+        /// Minimum [`PurityLevel`] required by the provider.
+        min_level: PurityLevel,
+    },
+    /// A provider standing in the default ceiling is fail-closed
+    /// [`PurityLevel::UnscopedImpure`] (e.g. unscoped sensor/exec/speech or
+    /// unclassified provider; Track G §4.4, `IDEA-0615`).
+    UnscopedImpureInDefaultCeiling {
+        /// Provider name the finding is about.
+        name: &'static str,
+    },
+    /// A provider's derived minimum [`PurityLevel`] exceeds the level
+    /// declared for it, or fails closed as [`PurityLevel::UnscopedImpure`]
+    /// (Track G §4.4, `IDEA-0615`).
+    PurityLevelExceedsDeclaration {
+        /// Provider name the finding is about.
+        name: &'static str,
+        /// Purity level declared for the provider or world.
+        declared: PurityLevel,
+        /// Derived minimum purity level from the registry.
+        derived: PurityLevel,
+    },
 }
 
 impl CeilingAuditFinding {
@@ -106,8 +133,22 @@ impl CeilingAuditFinding {
         match self {
             Self::IncludedAtEntry { name }
             | Self::SideContractViolation { name, .. }
-            | Self::UndescribableInDefaultCeiling { name } => name,
+            | Self::UndescribableInDefaultCeiling { name }
+            | Self::DefaultCeilingBreaksPureBaseline { name, .. }
+            | Self::UnscopedImpureInDefaultCeiling { name }
+            | Self::PurityLevelExceedsDeclaration { name, .. } => name,
         }
+    }
+
+    /// True iff this finding is a Track G purity audit finding (`IDEA-0615`).
+    #[must_use]
+    pub const fn is_purity_finding(&self) -> bool {
+        matches!(
+            self,
+            Self::DefaultCeilingBreaksPureBaseline { .. }
+                | Self::UnscopedImpureInDefaultCeiling { .. }
+                | Self::PurityLevelExceedsDeclaration { .. }
+        )
     }
 }
 
@@ -137,6 +178,24 @@ impl CeilingAudit {
     pub fn in_default_ceiling(&self) -> impl Iterator<Item = &CeilingAuditEntry> {
         self.entries.iter().filter(|entry| entry.in_default_ceiling)
     }
+
+    /// Lattice join of [`CeilingAuditEntry::min_purity_level`] across all
+    /// providers standing in the default ceiling (`PurityLevel::L1Pure` when
+    /// no provider stands in the default ceiling).
+    #[must_use]
+    pub fn effective_default_purity_level(&self) -> PurityLevel {
+        self.in_default_ceiling()
+            .fold(PurityLevel::L1Pure, |acc, entry| {
+                acc.join(entry.min_purity_level)
+            })
+    }
+
+    /// Every Track G purity audit finding raised by this enumeration.
+    pub fn purity_findings(&self) -> impl Iterator<Item = &CeilingAuditFinding> {
+        self.findings
+            .iter()
+            .filter(|finding| finding.is_purity_finding())
+    }
 }
 
 /// Enumerate the effective provider authority in `registry` and
@@ -148,6 +207,7 @@ pub fn audit_registry(registry: &ProviderRegistry) -> CeilingAudit {
     let mut findings = Vec::new();
     for manifest in registry.entries() {
         let in_default_ceiling = manifest.default_ceiling == DefaultCeiling::Included;
+        let min_purity_level = manifest.min_purity_level();
         entries.push(CeilingAuditEntry {
             name: manifest.name,
             manifest_version: manifest.version,
@@ -156,6 +216,7 @@ pub fn audit_registry(registry: &ProviderRegistry) -> CeilingAudit {
             class: manifest.class,
             default_ceiling: manifest.default_ceiling,
             in_default_ceiling,
+            min_purity_level,
         });
         if in_default_ceiling {
             findings.push(CeilingAuditFinding::IncludedAtEntry {
@@ -183,11 +244,74 @@ pub fn audit_default_registry() -> CeilingAudit {
     audit_registry(&PROVIDER_REGISTRY)
 }
 
+/// Enumerate `registry` with standing D7 findings PLUS Track G purity-ceiling
+/// findings against `max_default_purity` (`IDEA-0615`).
+///
+/// Any provider standing in [`DefaultCeiling::Included`] whose minimum purity
+/// level is [`PurityLevel::UnscopedImpure`] ALWAYS raises
+/// [`CeilingAuditFinding::UnscopedImpureInDefaultCeiling`] (fail-closed even
+/// if `max_default_purity` is [`PurityLevel::UnscopedImpure`]). Any provider
+/// in the default ceiling with `min_purity_level > max_default_purity` raises
+/// [`CeilingAuditFinding::DefaultCeilingBreaksPureBaseline`].
+#[must_use]
+pub fn audit_registry_with_purity_ceiling(
+    registry: &ProviderRegistry,
+    max_default_purity: PurityLevel,
+) -> CeilingAudit {
+    let mut audit = audit_registry(registry);
+    let mut purity_findings = Vec::new();
+    for entry in audit.in_default_ceiling() {
+        if entry.min_purity_level == PurityLevel::UnscopedImpure {
+            purity_findings
+                .push(CeilingAuditFinding::UnscopedImpureInDefaultCeiling { name: entry.name });
+        }
+        if entry.min_purity_level > max_default_purity {
+            purity_findings.push(CeilingAuditFinding::DefaultCeilingBreaksPureBaseline {
+                name: entry.name,
+                min_level: entry.min_purity_level,
+            });
+        }
+    }
+    audit.findings.extend(purity_findings);
+    audit
+}
+
+/// Audit [`PROVIDER_REGISTRY`] against a default-ceiling purity threshold.
+#[must_use]
+pub fn audit_default_registry_with_purity_ceiling(max_default_purity: PurityLevel) -> CeilingAudit {
+    audit_registry_with_purity_ceiling(&PROVIDER_REGISTRY, max_default_purity)
+}
+
+/// Audit declared purity levels for a slice of `(provider_name, declared)`
+/// pairs against `registry` (Track G §4.4, `IDEA-0615`).
+///
+/// Fails closed: any unregistered name, `"*"`, `"<unknown>"`, `"RegistryProbe"`,
+/// or certified-lattice overflow (`derived > declared` or `!derived.is_certified()`)
+/// emits [`CeilingAuditFinding::PurityLevelExceedsDeclaration`].
+#[must_use]
+pub fn audit_declared_purity(
+    registry: &ProviderRegistry,
+    declarations: &[(&'static str, PurityLevel)],
+) -> Vec<CeilingAuditFinding> {
+    let mut findings = Vec::new();
+    for &(name, declared) in declarations {
+        let derived = registry.min_purity_level_for_name(name);
+        if derived > declared || !derived.is_certified() {
+            findings.push(CeilingAuditFinding::PurityLevelExceedsDeclaration {
+                name,
+                declared,
+                derived,
+            });
+        }
+    }
+    findings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cap_class::{CLASS_CHAT_WRITE, CLASS_WORLD_RECORDS};
-    use crate::world_caps::{ArgumentSchema, RequiredScope};
+    use crate::world_caps::{ArgumentSchema, ProviderManifest, RequiredScope};
     use std::collections::BTreeSet;
 
     const fn manifest(
@@ -351,5 +475,112 @@ mod tests {
             "shipped catalog must not carry side-contract findings: {:?}",
             audit.findings
         );
+    }
+
+    static PURE_INCLUDED: &[ProviderManifest] = &[manifest(
+        "Screen",
+        DefaultCeiling::Included,
+        ProviderSide::Host,
+        crate::cap_class::CLASS_NONE,
+    )];
+
+    #[test]
+    fn pure_only_registry_passes_l1_purity_ceiling_without_purity_findings() {
+        let audit = audit_registry_with_purity_ceiling(
+            &ProviderRegistry::new(PURE_INCLUDED),
+            PurityLevel::L1Pure,
+        );
+        assert_eq!(audit.entries[0].min_purity_level, PurityLevel::L1Pure);
+        assert_eq!(audit.effective_default_purity_level(), PurityLevel::L1Pure);
+        assert_eq!(audit.purity_findings().count(), 0);
+    }
+
+    #[test]
+    fn shipped_catalog_purity_ceiling_flags_speech_synthesize_and_non_l1_defaults() {
+        let audit_l4 = audit_default_registry_with_purity_ceiling(PurityLevel::L4GraphContained);
+        assert_eq!(
+            audit_l4.effective_default_purity_level(),
+            PurityLevel::UnscopedImpure
+        );
+        let purity_l4: Vec<CeilingAuditFinding> = audit_l4.purity_findings().copied().collect();
+        assert_eq!(
+            purity_l4,
+            vec![
+                CeilingAuditFinding::UnscopedImpureInDefaultCeiling {
+                    name: "speech.synthesize",
+                },
+                CeilingAuditFinding::DefaultCeilingBreaksPureBaseline {
+                    name: "speech.synthesize",
+                    min_level: PurityLevel::UnscopedImpure,
+                },
+            ]
+        );
+
+        let audit_l1 = audit_default_registry_with_purity_ceiling(PurityLevel::L1Pure);
+        let breaks_l1: Vec<&'static str> = audit_l1
+            .purity_findings()
+            .filter_map(|f| match f {
+                CeilingAuditFinding::DefaultCeilingBreaksPureBaseline { name, .. } => Some(*name),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(breaks_l1.len(), 22);
+        assert!(breaks_l1.contains(&"chat.say"));
+        assert!(breaks_l1.contains(&"time.now"));
+        assert!(breaks_l1.contains(&"speech.synthesize"));
+        assert!(!breaks_l1.contains(&"Screen"));
+
+        // Even when caller asks for UnscopedImpure ceiling, UnscopedImpureInDefaultCeiling still fires.
+        let audit_top = audit_default_registry_with_purity_ceiling(PurityLevel::UnscopedImpure);
+        assert!(audit_top.purity_findings().any(|f| matches!(
+            f,
+            CeilingAuditFinding::UnscopedImpureInDefaultCeiling {
+                name: "speech.synthesize"
+            }
+        )));
+    }
+
+    #[test]
+    fn audit_declared_purity_enforces_lattice_and_fails_closed_on_unknowns() {
+        let clean = audit_declared_purity(
+            &PROVIDER_REGISTRY,
+            &[
+                ("Screen", PurityLevel::L1Pure),
+                ("time.now", PurityLevel::L3JournalPure),
+                ("chat.say", PurityLevel::L4GraphContained),
+                ("http.fetch", PurityLevel::L5FetchImpure),
+            ],
+        );
+        assert_eq!(clean, Vec::new());
+
+        let violations = audit_declared_purity(
+            &PROVIDER_REGISTRY,
+            &[
+                ("http.fetch", PurityLevel::L4GraphContained),
+                ("*", PurityLevel::UnscopedImpure),
+                ("<unknown>", PurityLevel::UnscopedImpure),
+                ("RegistryProbe", PurityLevel::UnscopedImpure),
+                ("unregistered.provider", PurityLevel::UnscopedImpure),
+            ],
+        );
+        assert_eq!(violations.len(), 5);
+        assert_eq!(
+            violations[0],
+            CeilingAuditFinding::PurityLevelExceedsDeclaration {
+                name: "http.fetch",
+                declared: PurityLevel::L4GraphContained,
+                derived: PurityLevel::L5FetchImpure,
+            }
+        );
+        for finding in &violations[1..] {
+            assert!(finding.is_purity_finding());
+            assert!(matches!(
+                finding,
+                CeilingAuditFinding::PurityLevelExceedsDeclaration {
+                    derived: PurityLevel::UnscopedImpure,
+                    ..
+                }
+            ));
+        }
     }
 }

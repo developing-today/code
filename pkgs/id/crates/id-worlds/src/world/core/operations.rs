@@ -1985,11 +1985,14 @@ impl WorldCore {
         Ok(())
     }
 
-    /// Return the current bounded snapshot after validating join scope. Its
-    /// events are the viewer's projection: no chat without `chat` or
-    /// `history`, and no install seeds (#240).
+    /// Return the current bounded snapshot after validating join scope and
+    /// remaining committed-action budget. Reading does not spend a use, but
+    /// an exhausted capability cannot open a new snapshot. Its events are the
+    /// viewer's projection: no chat without `chat` or `history`, and no
+    /// install seeds (#240).
     pub fn snapshot(&self, token: &JoinCapability) -> Result<WorldSnapshot> {
         let participant_id = self.authorize(token, WorldScopes::JOIN)?;
+        self.ensure_uses_left(participant_id)?;
         Ok(self.snapshot_unchecked(self.viewer_scopes(participant_id)))
     }
 
@@ -2075,17 +2078,19 @@ impl WorldCore {
         // `effective_scopes_seeded` only removes bits, so a required
         // authority bit survives only when every record in the chain
         // actually carries it.
-        if !(!record.revoked
-            && self
-                .effective_scopes_seeded(participant_id, WorldScopes::all_recognized())
-                .is_some_and(|scopes| scopes.contains(required)))
-        {
+        let scopes = self
+            .effective_scopes_seeded(participant_id, WorldScopes::all_recognized())
+            .filter(|scopes| !record.revoked && scopes.contains(required));
+        let Some(scopes) = scopes else {
             return Err(CapabilityDenied::new(
                 "invalid, revoked, or insufficient world capability",
             )
             .into());
-        }
+        };
         self.ensure_not_expired(participant_id)?;
+        // The admission locks run after the scope check and only narrow it
+        // (#21488, design §4.1).
+        self.check_admission_locks(participant_id, required, scopes)?;
         Ok(participant_id)
     }
 
@@ -2133,6 +2138,11 @@ impl WorldCore {
             oldest_retained_sequence,
             events: events.into_iter().collect(),
             participants,
+            // A replica refuses every local mutation, so its current
+            // sequence is the verified cursor it serves from (#20628).
+            replica: self.replica_mode.then_some(ReplicaFreshness {
+                verified_through_sequence: self.sequence,
+            }),
         }
     }
 }

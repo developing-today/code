@@ -41,7 +41,7 @@ this profile covers **which work fits the worker**, and why.
    convention: producer-complete is not done).
 2. **Its expectations can be wrong.** Authoring from prose, it
    sometimes misreads shipped semantics. The landing side corrects the
-   *test* to the documented production behaviour; production code is
+   _test_ to the documented production behaviour; production code is
    never bent to fit a producer expectation inside a landing.
 3. **It cannot do feedback-loop work.** Anything whose correctness is
    only discoverable by compiling, running, profiling, or debugging is

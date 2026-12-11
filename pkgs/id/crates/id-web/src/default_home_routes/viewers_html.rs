@@ -313,10 +313,7 @@ fn sanitize_href_url(raw_val: &str) -> (String, bool) {
     }
 
     // Reject any embedded ASCII control characters in emitted href
-    if trimmed
-        .bytes()
-        .any(|b| b <= 0x1F || b == 0x7F)
-    {
+    if trimmed.bytes().any(|b| b <= 0x1F || b == 0x7F) {
         return ("#blocked-unsafe-url".to_owned(), true);
     }
 
@@ -347,9 +344,7 @@ fn sanitize_img_src_url(raw_val: &str) -> Option<String> {
     {
         return None;
     }
-    if normalized.starts_with('/')
-        || lower.starts_with("http://")
-        || lower.starts_with("https://")
+    if normalized.starts_with('/') || lower.starts_with("http://") || lower.starts_with("https://")
     {
         return Some(trimmed.to_owned());
     }
@@ -421,7 +416,11 @@ fn find_rawtext_close(input: &str, from: usize, tag: &str) -> Option<usize> {
                 while close < bytes.len() && bytes[close] != b'>' {
                     close += 1;
                 }
-                return Some(if close < bytes.len() { close + 1 } else { close });
+                return Some(if close < bytes.len() {
+                    close + 1
+                } else {
+                    close
+                });
             }
         }
         i += 1;
@@ -487,10 +486,7 @@ fn parse_tag_attributes(input: &str, start: usize) -> (Vec<(String, String)>, bo
                 }
             } else {
                 let val_start = i;
-                while i < bytes.len()
-                    && !bytes[i].is_ascii_whitespace()
-                    && bytes[i] != b'>'
-                {
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
                     i += 1;
                 }
                 input[val_start..i].clone_into(&mut attr_val);

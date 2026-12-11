@@ -1,0 +1,196 @@
+const search = document.querySelector("#search");
+const query = document.querySelector("#query");
+const reader = document.querySelector("#reader");
+const publish = document.querySelector("#publish");
+const grant = document.querySelector("#grant");
+const revoke = document.querySelector("#revoke");
+const status = document.querySelector("#status");
+const results = document.querySelector("#results");
+const list = results.querySelector("ol");
+const opened = document.querySelector("#opened");
+
+let currentRequest;
+let activeToken;
+let session;
+grant.disabled = true;
+revoke.disabled = true;
+
+async function openSession(account) {
+  const result = await post("session", { account });
+  session = result.session;
+  activeToken = undefined;
+  list.replaceChildren();
+  results.hidden = true;
+  clearOpened();
+  publish.disabled = account !== "reader-a";
+  grant.disabled = account !== "reader-a";
+  revoke.disabled = account !== "reader-a";
+}
+
+reader.addEventListener("change", async () => {
+  status.textContent = "Opening ID session…";
+  try {
+    await openSession(reader.value);
+    status.textContent = reader.value === "reader-a"
+      ? "Reader A session active."
+      : "Reader B session active; only granted revisions are searchable.";
+  } catch {
+    status.textContent = "Could not open the ID session.";
+  }
+});
+
+grant.addEventListener("click", async () => {
+  if (!session || reader.value !== "reader-a") return;
+  status.textContent = "Granting Reader B access to note-a@r2…";
+  try {
+    const result = await post("grant", { session });
+    status.textContent = result.already_active
+      ? "Reader B already has the note-a@r2 grant."
+      : "Granted Reader B access to note-a@r2.";
+  } catch {
+    status.textContent = "Reader A's current ID session could not grant access.";
+  }
+});
+
+revoke.addEventListener("click", async () => {
+  if (!session || reader.value !== "reader-a") return;
+  status.textContent = "Revoking Reader B's note-a@r2 grant…";
+  try {
+    const result = await post("revoke", { session });
+    status.textContent = result.revoked
+      ? "Revoked Reader B's note-a@r2 grant."
+      : "Reader B has no active note-a@r2 grant.";
+  } catch {
+    status.textContent = "Reader A's current ID session could not revoke access.";
+  }
+});
+
+publish.addEventListener("click", async () => {
+  if (!session || reader.value !== "reader-a") return;
+  status.textContent = "Publishing two notes through Reader A's ID session…";
+  try {
+    const result = await post("publish", { session });
+    status.textContent = "Created " + result.published.join(" and ") + ". Search as Reader A or switch to Reader B.";
+  } catch {
+    status.textContent = "Reader A's current ID session could not publish the sample notes.";
+  }
+});
+
+function clearOpened() {
+  opened.hidden = true;
+  for (const id of ["identity", "provenance", "text"]) {
+    document.getElementById(id).textContent = "";
+  }
+}
+
+function startRequest() {
+  currentRequest?.abort();
+  currentRequest = new AbortController();
+  clearOpened();
+  return currentRequest.signal;
+}
+
+async function post(action, body, signal) {
+  const response = await fetch("/api/atlas-notes/" + action, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) throw new Error("request failed");
+  return response.json();
+}
+
+function addText(parent, tag, text) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  parent.append(element);
+  return element;
+}
+
+function revisionLabel(source) {
+  return source.source_id + " · " + source.revision_id;
+}
+
+async function openHit(token, index) {
+  if (token !== activeToken) return;
+  const signal = startRequest();
+  status.textContent = "Opening the permitted revision…";
+  try {
+    const revision = await post("open", { token, index, session }, signal);
+    if (signal.aborted) return;
+    document.querySelector("#identity").textContent = revisionLabel(revision.source);
+    document.querySelector("#provenance").textContent = "Provenance: " + revision.provenance_id;
+    document.querySelector("#text").textContent = revision.text;
+    opened.hidden = false;
+    document.querySelector("#opened-title").focus();
+    status.textContent = "Revision opened.";
+  } catch {
+    if (signal.aborted) return;
+    activeToken = undefined;
+    list.replaceChildren();
+    results.hidden = true;
+    status.textContent = "This revision could not be opened. Search again to check current access.";
+    query.focus();
+  }
+}
+
+function showHit(hit, index, token) {
+  const item = document.createElement("li");
+  const details = document.createElement("details");
+  item.append(details);
+  addText(details, "summary", revisionLabel(hit.source));
+  addText(details, "p", "Matched terms: " + hit.matched_terms.join(", "));
+  addText(details, "p", "Provenance: " + hit.provenance_id);
+  if (hit.permitted_links.length > 0) {
+    addText(details, "h3", "Permitted one-hop links");
+    const links = document.createElement("ul");
+    details.append(links);
+    for (const link of hit.permitted_links) {
+      addText(links, "li", revisionLabel(link.target) + " · " + link.edge_id + " · " + link.provenance_id);
+    }
+  }
+  const open = addText(details, "button", "Open exact revision");
+  open.addEventListener("click", () => openHit(token, index));
+  list.append(item);
+}
+
+search.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const signal = startRequest();
+  activeToken = undefined;
+  results.hidden = true;
+  list.replaceChildren();
+  status.textContent = "Searching…";
+  try {
+    if (!session) await openSession(reader.value);
+    const { response, token } = await post("search", { query: query.value, session }, signal);
+    if (signal.aborted) return;
+    if (response.status.kind === "unavailable") {
+      status.textContent = "Search unavailable: " + response.status.reason;
+      return;
+    }
+    if (response.status.kind !== "ready") throw new Error("unknown search status");
+    if (response.hits.length === 0) {
+      status.textContent = "No matching notes.";
+      return;
+    }
+    activeToken = token;
+    response.hits.forEach((hit, index) => showHit(hit, index, token));
+    results.hidden = false;
+    status.textContent = response.hits.length + (response.hits.length === 1 ? " result." : " results.");
+    list.querySelector("summary").focus();
+  } catch {
+    if (signal.aborted) return;
+    list.replaceChildren();
+    activeToken = undefined;
+    status.textContent = "Search unavailable. Try again when the provider is online.";
+  }
+});
+
+openSession(reader.value).then(() => {
+  status.textContent = "Reader A ID session active. Create the sample notes to begin.";
+}).catch(() => {
+  status.textContent = "Could not open the ID session.";
+});

@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -55,6 +61,8 @@ fn empty_payload_envelope_roundtrips_and_admits() {
     assert_eq!(decoded.body.payload_length, 0);
 
     let r1 = gate.admit(&env, &ctx("alice", TENANT_A)).unwrap();
-    let r2 = gate.admit_canonical(&wire, &ctx("alice", TENANT_A)).unwrap();
+    let r2 = gate
+        .admit_canonical(&wire, &ctx("alice", TENANT_A))
+        .unwrap();
     assert_eq!(r1.envelope_id(), r2.envelope_id());
 }

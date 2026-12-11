@@ -125,8 +125,10 @@ fn search(shard_dir: &Path) -> Vec<(i64, f64)> {
         &set,
         &FanoutQuery {
             qvec: &[1.0, 0.0, 0.0],
-            shard_top_k: 10,
-            global_top_k: 10,
+            // Above the live snapshot's 17 contracts, so the
+            // every-chunk-is-searchable assertion is not capped by k.
+            shard_top_k: 64,
+            global_top_k: 64,
             filters: &filters,
             topics: None,
             ceiling: TierCeiling(Tier::Internal),
@@ -259,4 +261,143 @@ proptest! {
         prop_assert_eq!(&first[0].facts.source_ref, &second[0].facts.source_ref);
         prop_assert_ne!(&first[0].facts.content_address, &second[0].facts.content_address);
     }
+}
+
+/// Live-input snapshot of the C4 source, captured 2026-12-08T17:09:01Z from
+/// the laptop aggregator (`GET /api/forecasts.json`, 17 contracts, all
+/// `quota_exhaustion`). Live operational quota amounts are redacted to the
+/// neutral fixture values (remaining 10 / limit 100); live identity fields
+/// (`type`/`subjectRef`/`asOf`/`scope`/`modelVersion`), shape, and order are
+/// verbatim. Refresh this fixture from the live source when the contract
+/// count or types change; see #19596 slice 3.
+const LIVE_FIXTURE: &str = include_str!("fixtures/c8i-forecasts-live-2026-12-08.json");
+
+#[test]
+fn live_forecast_snapshot_is_searchable_replayable_and_retry_safe() {
+    let dir = temp_dir("live-cycle");
+    let state_dir = dir.join("state");
+    let shard_dir = dir.join("shards");
+    let registry = Registry::open(&dir.join("registry.db")).expect("registry");
+    let unit_db = dir.join("unit.db");
+    registry
+        .provision(&unit_db, UNIT, "c4-forecast-source", Tier::Internal, NOW)
+        .expect("provision forecast unit");
+    let conn = Connection::open(&unit_db).expect("open unit staging DB");
+    let items = discover_forecast_contracts(LIVE_FIXTURE, SOURCE_URL).expect("discover live C4");
+    let rediscovered =
+        discover_forecast_contracts(LIVE_FIXTURE, SOURCE_URL).expect("rediscover live C4");
+
+    // All 17 live contracts convert, each with a stable identity and a
+    // content-addressed revision; discovery itself is deterministic.
+    assert_eq!(items.len(), 17);
+    assert_eq!(rediscovered.len(), 17);
+    let mut refs: Vec<&str> = items.iter().map(|i| i.facts.source_ref.as_str()).collect();
+    refs.sort_unstable();
+    refs.dedup();
+    assert_eq!(refs.len(), 17, "live source identities are distinct");
+    for (item, again) in items.iter().zip(rediscovered.iter()) {
+        assert_eq!(item.facts.source_ref, again.facts.source_ref);
+        assert_eq!(item.facts.content_address, again.facts.content_address);
+        assert_eq!(item.sensitivity, Tier::Internal);
+        assert!(item.facts.content_address.is_some());
+        assert!(item.text.contains("quota_exhaustion"));
+    }
+    assert!(
+        items
+            .iter()
+            .any(|i| i.facts.source_ref.ends_with("quota:meta")),
+        "live snapshot carries the quota:meta contract"
+    );
+
+    // Failed staging is retryable: no cursor advances and no partial item lands.
+    conn.execute_batch(
+        "CREATE TRIGGER fail_chunk BEFORE INSERT ON chunks_raw \
+         BEGIN SELECT RAISE(ABORT, 'fixture staging failure'); END;",
+    )
+    .expect("install failure trigger");
+    assert!(
+        run_once_with_staging(
+            &state_dir,
+            &request("live-run-fail", &items),
+            &items,
+            &conn,
+            UNIT
+        )
+        .is_err()
+    );
+    assert_eq!(cursor(&load_state(&state_dir).unwrap()), (Vec::new(), 0));
+    assert_eq!(staged_counts(&conn), (0, 0));
+    conn.execute_batch("DROP TRIGGER fail_chunk")
+        .expect("remove failure trigger");
+
+    let first = run_once_with_staging(
+        &state_dir,
+        &request("live-run-1", &items),
+        &items,
+        &conn,
+        UNIT,
+    )
+    .expect("successful live cycle");
+    assert_eq!(first.report.as_ref().unwrap().items_accepted, 17);
+    let after_first = load_state(&state_dir).unwrap();
+    let staged_after_first = staged_counts(&conn);
+    assert_eq!(staged_after_first.0, 17);
+    assert!(staged_after_first.1 >= 17);
+
+    let replay = run_once_with_staging(
+        &state_dir,
+        &request("live-run-2", &items),
+        &items,
+        &conn,
+        UNIT,
+    )
+    .expect("idempotent live replay");
+    assert_eq!(replay.report.as_ref().unwrap().items_accepted, 0);
+    assert!(
+        replay
+            .records
+            .iter()
+            .filter(|record| { record.reason_code.as_deref() == Some("duplicate-content") })
+            .count()
+            == 17,
+        "every live contract replays as duplicate-content"
+    );
+    assert_eq!(load_state(&state_dir).unwrap().landed, after_first.landed);
+    assert_eq!(staged_counts(&conn), staged_after_first);
+    drop(conn);
+
+    let promoted = embed_unit_into_shard(
+        &registry,
+        UNIT,
+        &shard_dir,
+        "c4-forecasts",
+        &ForecastEmbedder,
+        NOW,
+    )
+    .expect("promote live forecast source");
+    assert_eq!(promoted.items, 17);
+    assert_eq!(
+        registry.lookup(UNIT).unwrap().unwrap().state,
+        UnitState::Merged
+    );
+    let hits = search(&shard_dir);
+    assert!(
+        !hits.is_empty(),
+        "the live C4 forecasts are searchable after one cycle"
+    );
+    let shard = Connection::open(&promoted.shard_path).expect("open promoted shard");
+    let top_text: String = shard
+        .query_row(
+            "SELECT text FROM chunks WHERE id = ?1",
+            [hits[0].0],
+            |row| row.get(0),
+        )
+        .expect("top result text");
+    assert!(
+        top_text.contains("quota_exhaustion"),
+        "quota query ranks a live forecast first: {top_text:?}"
+    );
+    assert_eq!(hits.len(), promoted.chunks);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

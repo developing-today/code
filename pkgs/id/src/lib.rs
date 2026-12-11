@@ -215,6 +215,7 @@ pub mod bench_only_filter;
 pub mod blob_gate;
 #[cfg(feature = "world-state")]
 pub mod boards;
+pub mod composition;
 pub use id_core::connectivity;
 pub use id_store::admission;
 pub use id_store::chain;
@@ -261,6 +262,7 @@ pub mod hosted_export;
 pub mod hosted_freeze;
 pub mod hosted_ingest;
 pub mod hosted_migration;
+pub mod hosted_registry;
 pub mod hosted_transfer;
 pub mod hosted_world_partition;
 pub use id_directory::invite;

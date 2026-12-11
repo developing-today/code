@@ -951,3 +951,36 @@ Each candidate issue below is verified to have **no existing open twin** in the 
     - **Dependencies:** `IDEA-0014`, `#10215` (NATS JetStream proves `MessageStreamPort` first)
     - **Acceptance Criteria:**
       - Contingent V4 adapter (`rdkafka v0.40+`) speaking standard Kafka protocol over static operator-managed partitioned topics (explicitly avoiding dynamic per-tenant topic creation that triggers Redpanda BSL 1.1 restrictions) and passing the shared `MessageStreamPort` conformance suite.
+
+## 2026-12-09T23-40-00Z Implementation: deduplication scopes first slice (#21506)
+
+The first slice of `IDEA-0560` adds `id_store::dedup_scope`. The
+physical deduplication key now depends on the scope content is stored
+in: `Local` (a single-user store, keyed by content), `Tenant` (one
+tenant in one jurisdiction of a shared bucket, a BLAKE3 keyed hash under
+a host-held secret for that pair) and opt-in `Public` (its own content
+namespace). `DedupIndex` answers "stored or deduplicated" only inside the
+scope asked about, so a shared bucket's answer never changes with what
+other tenants, jurisdictions or scopes hold, which closes the
+confirmation-of-a-file oracle. A shared bucket refuses `Local`, and a
+tenant pair with no secret is refused rather than downgraded. The keyed
+locator AEAD wiring into the bucket adapter and physical deletion over
+the reference index and generation authority remain open under #21506.
+
+## 2026-12-09T23-55-00Z Implementation: high-frequency capture bridge first slice (#21503)
+
+`IDEA-0559` lands as `id_worlds::capture_bridge`. A `CaptureRing` appends
+each frame to a local flat file as `[seq][len][frame][mac]`, chaining a
+keyed BLAKE3 MAC under a host-held key, so the per-frame cost is one append
+and one keyed hash with no signature. Every 256 frames or 2,000 ms (caller
+supplied time), `seal` compresses the pending frames with zlib into one
+`id.blob/v1` object (`application/vnd.id.capture-segment`) and commits it
+with one signed `id.journal.entry/v1` whose inline payload
+(`id.capture.segment/v1`) carries the frame range, the blob's envelope id
+and the public state hash before and after the segment. `ReplayCursor`
+checks the bytes against the signed blob, the entry against the blob,
+sequence continuity and the recomputed state chain, and returns the exact
+frames. Recovery keeps every verified record, truncates a torn tail, and
+fails closed on an altered record or the wrong key. Still open under
+#21503: the throughput and p99 tick benchmark in `pkgs/id/benches/`, and
+wiring the bridge into a live world host.

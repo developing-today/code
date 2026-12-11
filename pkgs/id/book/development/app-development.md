@@ -222,6 +222,22 @@ The same app meets two kinds of transport:
 
 `notes-wall` passes both tests: every view is a complete page, and every action is a single line command. For real shared state across participants, host the program as a world (`id serve --world`); the capability and journal rules in [Capabilities, ceilings and providers](../concepts/capabilities.md) then apply.
 
+An app that only feels right over push can say so in an optional `[platforms.transport]` table (#21549). It is advisory: no carrier is refused for it, except one below `min_carrier_tier`.
+
+```toml
+[platforms.transport]
+latency_class = "realtime"        # realtime, interactive, turn-based or async
+target_tick_hz = 20               # 1 to 1000; not for async apps
+max_comfortable_rtt_ms = 150      # 1 to 60000
+min_carrier_tier = 2              # 0 to 3, the join-time security tiers
+supports_asymmetric = false       # true when server push plus requests (SSE) is enough
+preferred_carriers = ["quic", "ws"]  # from poll, sse, ws, quic; best first
+degraded_carriers = ["poll"]
+degraded_warning = "Polling makes movement stutter; use a WebSocket or QUIC client."
+```
+
+`GET /v1/apps/{app}/manifest` serves it as `transport`. A client compares it with the carrier it would use through `id_caps::transport_suitability::transport_preflight`, which returns warnings (polling a real-time or interactive app, polling slower than the tick, a round trip above the comfortable one, a degraded carrier, a tier below the minimum) and the better carriers to suggest.
+
 Further reading for apps that grow beyond a single self-contained model:
 
 - [Data: store pluralism, graph access patterns, and namespaces](../research/research-data.md) — content-addressed blob objects (`id.blob/v1`), graph-native journals (`id.journal/v1`), and per-namespace store profiles.

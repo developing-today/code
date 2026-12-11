@@ -84,13 +84,17 @@ impl Reauthorizer for AllowReauth {
 
 struct DenyReauth;
 impl Reauthorizer for DenyReauth {
-    fn policy_epoch(&self) -> u64 { 5 }
+    fn policy_epoch(&self) -> u64 {
+        5
+    }
     fn reauthorize(
         &self,
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized { problem: "revoked".to_string() })
+        Err(AdmissionRejection::Unauthorized {
+            problem: "revoked".to_string(),
+        })
     }
 }
 
@@ -111,8 +115,19 @@ fn backup_admission_reauth_revocation_blocks_upload() {
     let up_sig = sign_upload(&alice, &blob, 1).unwrap();
     let up_env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
 
-    assert!(admission
-        .admit_upload(&mut store, op("bk-rev-up"), &up_env, &alice_pub, 1, &up_sig, &ctx("alice", TENANT_A), 1000)
-        .is_err());
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-rev-up"),
+                &up_env,
+                &alice_pub,
+                1,
+                &up_sig,
+                &ctx("alice", TENANT_A),
+                1000
+            )
+            .is_err()
+    );
     assert!(store.record(&alice_pub).is_none());
 }

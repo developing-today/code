@@ -32,10 +32,12 @@ pub mod block_list;
 pub mod boundary;
 pub mod boundary_surfaces;
 pub mod canonical_cbor;
+pub mod cap_area;
 pub mod connectivity;
 pub mod content_id;
 pub mod custody;
 pub mod discovery;
+pub mod discovery_search;
 pub mod durable_write;
 pub mod existence_receipt;
 pub mod frames;
@@ -57,7 +59,13 @@ pub mod iroh_hash;
 pub mod json_unique;
 pub mod key_envelope;
 pub mod layout;
+pub mod lease;
+pub mod lease_bridge;
+pub mod lease_delegation;
+pub mod lease_map;
+pub mod lease_signed;
 pub mod location_ref;
+pub mod localization;
 pub mod login_binding;
 pub mod membership;
 pub mod migration_control;
@@ -104,12 +112,13 @@ pub mod test_forgeries;
 
 #[cfg(feature = "world-state")]
 pub mod petname;
+pub mod petname_skeleton;
 #[cfg(feature = "world-state")]
 pub mod screen_codec;
 #[cfg(feature = "world-state")]
 pub mod world_presentation;
 
-#[cfg(feature = "web")]
+#[cfg(feature = "qr")]
 pub mod qr;
 
 /// A request the directory refuses, carried in the error so transports can

@@ -934,6 +934,13 @@ fn persist_cache_snapshot(state: &State) -> Result<(), String> {
 /// reason to skip it.
 fn parse_rfc3339_unix(s: &str) -> Option<u64> {
     let s = s.trim();
+    // RFC 3339 is ASCII-only. Reject anything else up front so the
+    // byte slicing below (`split_at`, `&tail[1..3]`) can never hit a
+    // non-char-boundary and panic on a malformed `revisionDate`
+    // (#21001, issue: the function promises `None`, never a panic).
+    if !s.is_ascii() {
+        return None;
+    }
     let (dt, offset_s): (&str, i64) =
         if let Some(z) = s.strip_suffix('Z').or_else(|| s.strip_suffix('z')) {
             (z, 0)
@@ -4096,6 +4103,13 @@ mod tests {
             "2026-13-01T00:00:00Z",
             "2026-01-01 00:00:00",
             "2026-01-01T25:00:00Z",
+            // Non-ASCII must return None, never panic (#21001): the
+            // pre-fix `split_at`/`&tail[1..3]` byte slicing panicked on
+            // inputs whose multi-byte characters straddle those offsets.
+            "ééé",
+            "2026-01-01T00:00:00+éé:00",
+            "2026-01-01T00:00:00Zé",
+            "2026-01-01T00:00:00+02:0é",
         ] {
             assert_eq!(parse_rfc3339_unix(bad), None, "reject {bad}");
         }

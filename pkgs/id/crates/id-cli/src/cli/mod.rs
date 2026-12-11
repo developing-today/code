@@ -29,13 +29,17 @@
 //!   id         Print node ID
 //!   key        Export or import a local identity key
 //!   keyset     Show or change this identity's keyset (admin key and devices)
+//!   setup      Create a native ID: key, recovery codes, published genesis
 //!   peers      Discover and list known peers
 //!   tag        Manage metadata tags (set, del, list, search) (aliases: label, link)
 //!   world        Mint invites for, and join, multiplayer worlds hosted over Iroh
+//!   share        Mint a signed-release id://ticket invitation for one world
+//!   join         Join a world from one id://ticket invitation
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
 //!   registry     Browse, search and show worlds in registry lists
 //!   shell-listing Publish, inspect and attest signed shell listings
 //!   petname      List the petnames one owner gave, read-only, from a petnames journal
+//!   moderation   Sign, inspect and resolve id.label/1 moderation labels from local files
 //!   login        Login bindings, challenge proofs and key unlock
 //!   match-audit Export and verify signed match-audit v0 logs
 //!   walk       The #9106 walking skeleton, driven by hand (stored nodes, sync, reports)
@@ -124,9 +128,11 @@ pub mod hosted;
 pub mod login;
 pub mod match_audit;
 pub mod mcp;
+pub mod moderation;
 pub mod nav;
 pub mod petname;
 pub mod registry;
+pub mod setup;
 pub mod shell_listing;
 pub mod tag;
 pub mod talk;
@@ -143,22 +149,25 @@ pub use hosted::{HostedCommand, HostedTarget};
 pub use login::{LoginBindingArgs, LoginCommand};
 pub use match_audit::MatchAuditCommand;
 pub use mcp::McpCommand;
+pub use moderation::ModerationCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
+pub use setup::SetupArgs;
 pub use shell_listing::{ShellListingArgs, ShellListingCommand};
 pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
 pub use world::{
-    JournalCommand, ProgramCommand, ProgramPolicyArg, WorldAnnounceArgs, WorldApplyArgs,
-    WorldCapsArgs, WorldCommand, WorldCompileArgs, WorldCrossWorldWriteArgs, WorldDevArgs,
-    WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs, WorldFileScopeArgs,
-    WorldForceCrossWorldWriteArgs, WorldInstallArgs, WorldInviteArgs, WorldIsolationArgs,
-    WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLogsArgs, WorldLookupArgs,
-    WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs, WorldProfileArgs, WorldProgramArgs,
-    WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs, WorldReplicaArgs, WorldRuntimeArgs,
-    WorldSshTunnelArgs, WorldStatsArgs, WorldVerifyArgs, WorldVia,
+    JoinTicketArgs, JournalCommand, ProgramCommand, ProgramPolicyArg, ShareTicketArgs,
+    WorldAnnounceArgs, WorldApplyArgs, WorldCapsArgs, WorldCommand, WorldCompileArgs,
+    WorldCrossWorldWriteArgs, WorldDevArgs, WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs,
+    WorldFileScopeArgs, WorldForceCrossWorldWriteArgs, WorldInstallArgs, WorldInviteArgs,
+    WorldIsolationArgs, WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLockArgs,
+    WorldLogsArgs, WorldLookupArgs, WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs,
+    WorldProfileArgs, WorldProgramArgs, WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs,
+    WorldReplicaArgs, WorldRuntimeArgs, WorldSshTunnelArgs, WorldStatsArgs, WorldTagArgs,
+    WorldVerifyArgs, WorldVia,
 };
 pub use writer_sets::WriterSetCommand;
 
@@ -628,6 +637,11 @@ pub struct ServeArgs {
     /// `id host list` shows the states.
     #[arg(long, requires = "world", conflicts_with = "ephemeral")]
     pub world_host: bool,
+    /// JSON configuration for an already-synchronized member read replica.
+    /// The file names one hosted world, its replica directory, the pinned
+    /// writer source key, and that writer's signed admission lease.
+    #[arg(long, requires_all = ["world", "world_host"])]
+    pub world_member_read_replica_config: Option<PathBuf>,
     /// Serve worlds inside one jurisdiction partition (#3898). Every world
     /// this server creates is bound to the label before its first journal
     /// byte; a world bound to another partition, or never bound, is treated
@@ -690,6 +704,21 @@ pub struct ServeArgs {
     /// `*` is refused here.
     #[arg(long, value_name = "NAMES", value_delimiter = ',', requires = "world")]
     pub world_allowed_caps: Option<Vec<String>>,
+    /// Host[:port] entries admitted for `http.fetch` and `http.request`.
+    /// Repeat for additional exact host entries.
+    #[arg(
+        long = "world-http-fetch-host",
+        value_name = "HOST[:PORT]",
+        requires = "world"
+    )]
+    pub world_http_fetch_hosts: Vec<String>,
+    /// JSON array of host-bound `http.request` header bindings. Contains
+    /// secret names only; secret values live in separate private files.
+    #[arg(long, value_name = "FILE", requires = "world")]
+    pub world_http_request_bindings: Option<PathBuf>,
+    /// Private directory containing one 0600 file per bound secret name.
+    #[arg(long, value_name = "DIR", requires = "world")]
+    pub world_http_request_secret_dir: Option<PathBuf>,
     /// The Roc binary used to compile sources sent to `id world compile`
     /// (default: $`ID_ROC_BIN` or `roc` from PATH).
     #[arg(long, env = "ID_ROC_BIN")]
@@ -1520,6 +1549,19 @@ pub enum Command {
     /// ```
     #[command(subcommand)]
     World(Box<WorldCommand>),
+    /// Join a world from one self-contained `id://ticket/<base32>` ticket.
+    ///
+    /// The ticket from `id world invite --share` carries the host, capability,
+    /// exact world, and signed-release identity; this command verifies all
+    /// four through the same path as `id world join --invitation`. It rejects
+    /// explicit node, capability, module/release or alternate-transport
+    /// arguments because those would override what the ticket authorizes.
+    Join(JoinTicketArgs),
+    /// Mint one self-contained `id://ticket/<base32>` invitation for a named world.
+    ///
+    /// Uses the same admin authorization and signed-release verification as
+    /// `id world invite --share`. Defaults to one use; never prints a raw capability.
+    Share(ShareTicketArgs),
     /// Administer a program gallery directory: removals, appeals, review,
     /// posture and operator tags, all on the public transparency list.
     Gallery(GalleryArgs),
@@ -1548,6 +1590,16 @@ pub enum Command {
         /// The petname action to run.
         #[command(subcommand)]
         command: PetnameCommand,
+    },
+    /// Sign, inspect and resolve `id.label/1` moderation labels from local
+    /// files. Labels are advisory; nothing is published, hidden or deleted.
+    Moderation {
+        /// Print JSON instead of lines.
+        #[arg(long, global = true)]
+        json: bool,
+        /// The moderation action to run.
+        #[command(subcommand)]
+        command: ModerationCommand,
     },
     /// Export and verify signed match-audit v0 logs.
     #[command(subcommand)]
@@ -1796,6 +1848,20 @@ pub enum Command {
         #[command(subcommand)]
         command: KeysetCommand,
     },
+    /// Create a native ID through the setup ceremony (#20411): generate
+    /// its key into a key file, show ten recovery codes once, check one
+    /// is typed back, then sign and publish the genesis record. An
+    /// incomplete setup is finished with `--resume` or deleted with
+    /// `--abort`; setup never generates over an existing key file.
+    ///
+    /// # Examples
+    ///
+    /// ```bash
+    /// id setup --variant c
+    /// id setup --variant c --resume
+    /// id setup --abort
+    /// ```
+    Setup(SetupArgs),
     /// Discover and list known peers.
     ///
     /// Discovers other `id` servers via gossip-based networking, RPC

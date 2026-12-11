@@ -1,17 +1,17 @@
-//! A NATS JetStream-shaped ordered-stream adapter behind the stable
+//! A NATS `JetStream`-shaped ordered-stream adapter behind the stable
 //! message-stream port (slice 9110-08, #10215).
 //!
 //! **Contract proof only.** This crate shows that a second
 //! ordered-stream adapter fits [`MessageStreamPort`] without any change
-//! to the port's core semantics. It models JetStream's stream and
+//! to the port's core semantics. It models `JetStream`'s stream and
 //! consumer behaviour in memory. It does not link a NATS client, open a
 //! socket or select a deployment, and nothing should wire it into a
 //! production path: the issue's start trigger for a production adapter
 //! is a named product consumer, and none has been named.
 //!
-//! # How JetStream maps onto the port
+//! # How `JetStream` maps onto the port
 //!
-//! | Port concept | JetStream concept modelled here |
+//! | Port concept | `JetStream` concept modelled here |
 //! |---|---|
 //! | [`StreamOffset`] | The stream sequence. It starts at 1 and never repeats while the stream exists. |
 //! | `append` with an idempotency key | A publish carrying a `Nats-Msg-Id` header. |
@@ -27,7 +27,7 @@
 //!   adapter has one subject and so one ordering scope.
 //! - **Redelivery.** `read` does not advance a consumer. Anything not
 //!   acked is returned again on the next read, so delivery is
-//!   at-least-once. JetStream's `ack_wait` and `max_deliver` timers are
+//!   at-least-once. `JetStream`'s `ack_wait` and `max_deliver` timers are
 //!   not modelled. Under the port, redelivery is driven by the reader,
 //!   not by a timer.
 //! - **Deduplication.** A retry carrying the same idempotency key
@@ -66,7 +66,7 @@ use id_core::port::{
     StreamRecord,
 };
 
-/// JetStream's default duplicate window: two minutes.
+/// `JetStream`'s default duplicate window: two minutes.
 pub const DEFAULT_DUPLICATE_WINDOW_MS: u64 = 120_000;
 
 /// The NATS server's default `max_payload`: 1 MiB.
@@ -83,7 +83,7 @@ pub enum StorageType {
     Memory,
 }
 
-/// The stream's configuration, using JetStream's names. A limit set to
+/// The stream's configuration, using `JetStream`'s names. A limit set to
 /// `None` is unlimited.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamConfig {
@@ -134,7 +134,7 @@ struct Stored {
     payload: Vec<u8>,
 }
 
-/// The in-memory JetStream-shaped stream. Time is explicit: the
+/// The in-memory `JetStream`-shaped stream. Time is explicit: the
 /// stream's clock starts at zero and moves only through
 /// [`NatsStream::advance_clock`], so every trace is deterministic.
 #[derive(Debug, Clone)]
@@ -231,11 +231,11 @@ impl NatsStream {
     }
 
     /// The first retained sequence, or `last_seq + 1` when the stream
-    /// is empty (JetStream reports the same).
+    /// is empty (`JetStream` reports the same).
     pub fn first_seq(&self) -> u64 {
         self.messages
             .front()
-            .map_or(self.last_seq.saturating_add(1), |m| m.seq)
+            .map_or_else(|| self.last_seq.saturating_add(1), |m| m.seq)
     }
 
     /// The last sequence ever assigned. It does not go down when
@@ -263,12 +263,12 @@ impl NatsStream {
                 self.dedup.clear();
                 if self.config.duplicate_window_ms > 0 {
                     for message in &self.messages {
-                        if let Some(key) = &message.msg_id {
-                            if self.in_window(message.at_ms) {
-                                self.dedup
-                                    .entry(key.clone())
-                                    .or_insert((message.seq, message.at_ms));
-                            }
+                        if let Some(key) = &message.msg_id
+                            && self.in_window(message.at_ms)
+                        {
+                            self.dedup
+                                .entry(key.clone())
+                                .or_insert((message.seq, message.at_ms));
                         }
                     }
                 }
@@ -283,7 +283,7 @@ impl NatsStream {
         }
     }
 
-    fn in_window(&self, at_ms: u64) -> bool {
+    const fn in_window(&self, at_ms: u64) -> bool {
         at_ms.saturating_add(self.config.duplicate_window_ms) > self.now_ms
     }
 
@@ -349,10 +349,10 @@ impl MessageStreamPort for NatsStream {
         } else {
             None
         };
-        if let Some(key) = &msg_id {
-            if let Some((seq, _)) = self.dedup.get(key) {
-                return Ok(StreamOffset(*seq));
-            }
+        if let Some(key) = &msg_id
+            && let Some((seq, _)) = self.dedup.get(key)
+        {
+            return Ok(StreamOffset(*seq));
         }
         self.last_seq = self.last_seq.saturating_add(1);
         let seq = self.last_seq;

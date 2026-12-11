@@ -295,9 +295,15 @@ export default {
   // drain-due for any queued kind whose oldest item has reached its
   // age threshold — the age leg cannot fire on an append, and it
   // runs here so the signal is raised even while the Muse host is
-  // down. Registered in doc/fleet-schedule-registry.md (Surface 7).
-  async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
+  // down. The daily cron enforces the #5693 90-day ci_events hot
+  // window. Both schedules are registered in doc/fleet-schedule-registry.md.
+  async scheduled(event: ScheduledEvent, env: Env): Promise<void> {
     configureTursoGateway(env.D1GW);
-    await ageSweep(env, new Date());
+    if (event.cron === "17 4 * * *") {
+      const platform = new Turso(env.TURSO_PLATFORM_URL, env.TURSO_PLATFORM_TOKEN);
+      await platform.execute("DELETE FROM ci_events WHERE received_at < datetime('now', '-90 days')");
+      return;
+    }
+    if (event.cron === "*/5 * * * *") await ageSweep(env, new Date());
   },
 };

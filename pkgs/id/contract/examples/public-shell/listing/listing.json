@@ -13,8 +13,8 @@
   "targets": ["x86_64-unknown-linux-gnu"],
   "contract": {
     "version": 1,
-    "revision": 22,
-    "digest": "blake3:cb5fe768ea3fa8b894ded3247fa3039ca376d16983726e87c093125508a90082"
+    "revision": 26,
+    "digest": "blake3:eb830df7be5245a3e9eedd5ee74b0b7351d0fe80e583119f7ff13bfb23a64d4b"
   },
   "statement": {
     "sends": ["chat", "join", "records", "resize"],
@@ -26,7 +26,7 @@
   "evidence": [
     {
       "kind": "conformance-report",
-      "digest": "blake3:95e68181108a1ad8411626dacd2bc7bca63d76c71f93df1a807d381b2cab5e2c"
+      "digest": "blake3:8f2ed0d6d8353ff8e03916ea61be308bd489bbbf2c9c2e9dd6c1c80cccd6e219"
     }
   ]
 }

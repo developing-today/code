@@ -233,10 +233,78 @@ describe("dashboard pages", () => {
     expect(truncated.html).toContain("latest snapshot emitted 4 of 6 reported items");
   });
 
-  test("quota page names the gap instead of inventing numbers", async () => {
+  test("quota page names the unloaded projection instead of inventing numbers", async () => {
     const { res, html } = await get("/quota");
     expect(res?.status).toBe(200);
-    expect(html).toContain("Quota and usage are not in the tenant store yet.");
+    expect(html).toContain("quota projection is not loaded");
+    expect(html).toContain("latestSnapshotAt: null");
+  });
+
+  test("quota page renders the latest tenant projection and its freshness safely", async () => {
+    const db = await seededDb();
+    const oldQuota = { used: 2, limit: 10 };
+    const latestQuota = { used: 7, limit: 10, note: "<script>unsafe()</script>" };
+    db.run(
+      `INSERT INTO pm_quota_snapshots (snapshot_id, generated_at, source, quota_json, recorded_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      ["old", "2026-11-23T05:00:00.000Z", "old-source", JSON.stringify(oldQuota), "2026-11-23T05:00:01.000Z"],
+    );
+    db.run(
+      `INSERT INTO pm_quota_snapshots (snapshot_id, generated_at, source, quota_json, recorded_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      ["latest", "2026-11-23T06:30:00.000Z", "fixture-source", JSON.stringify(latestQuota), "2026-11-23T06:30:01.000Z"],
+    );
+    const handler = createDashboardHandler({ db: asyncFromSync(db), now: () => T2 });
+    const res = await handler(new Request("https://pm.test/quota"));
+    const html = await res?.text();
+
+    expect(res?.status).toBe(200);
+    expect(html).toContain("fixture-source");
+    expect(html).toContain("latest");
+    expect(html).toContain("2026-11-23T06:30:00.000Z");
+    expect(html).toContain("&lt;script&gt;unsafe()&lt;/script&gt;");
+    expect(html).not.toContain("<script>unsafe()</script>");
+    expect(html).not.toContain("old-source");
+  });
+
+  // Oracle: the captured-page JSON contract, displayed as escaped evidence;
+  // absence is not an empty history, and queries never imply hosted parity.
+  test("events page reports honest absence and rejects unsupported queries", async () => {
+    const { res, html } = await get("/events");
+    expect(res?.status).toBe(200);
+    expect(html).toContain("events projection is not loaded");
+    expect(html).toContain("latestSnapshotAt: null");
+    expect((await get("/events?cursor=next")).res?.status).toBe(400);
+    expect((await get("/events", { method: "POST" })).res?.status).toBe(405);
+    expect((await get("/api/events.json")).res).toBeNull();
+  });
+
+  test("events page renders latest captured source evidence with escaped metadata and payload", async () => {
+    const db = await seededDb();
+    const page = { events: [{ title: "<script>unsafe()</script>" }], health: { ok: false },
+      activity: { gaps: ["missing-source"] }, pagination: { cursor: "next-page" } };
+    for (const [id, source, receipt] of [["old", "old-source", T1], ["latest<script>", "source<script>", T2]]) {
+      db.run(`INSERT INTO pm_events_snapshots (snapshot_id, generated_at, source, events_json, recorded_at)
+        VALUES (?, ?, ?, ?, ?)`, [id!, T1, source!, JSON.stringify(page), receipt!]);
+    }
+    const handler = createDashboardHandler({ db: asyncFromSync(db), now: () => T2 });
+    const res = await handler(new Request("https://pm.test/events"));
+    const html = await res!.text();
+    expect(res?.status).toBe(200);
+    for (const text of ["source&lt;script&gt;", "latest&lt;script&gt;", T1,
+      "&lt;script&gt;unsafe()&lt;/script&gt;", "health", "missing-source", "next-page", "not hosted guarantees"])
+      expect(html).toContain(text);
+    expect(html).not.toContain("old-source");
+    expect(html).not.toContain("<script>");
+    expect((await get("/")).html).toContain('href="/events"');
+  });
+
+  test("malformed events snapshots fail instead of appearing as empty history", async () => {
+    const db = await seededDb();
+    db.run(`INSERT INTO pm_events_snapshots (snapshot_id, generated_at, source, events_json, recorded_at)
+      VALUES (?, ?, ?, ?, ?)`, ["bad", T1, "fixture", '{}', T2]);
+    const handler = createDashboardHandler({ db: asyncFromSync(db), now: () => T2 });
+    await expect(handler(new Request("https://pm.test/events"))).rejects.toThrow("events array");
   });
 
   test("the dashboard is read-only and leaves other paths to the API", async () => {

@@ -59,7 +59,10 @@ fn mutating_any_signed_field_payload_or_signature_fails_verification() {
 
     let mut bad_sig = base.clone();
     bad_sig.signature[31] ^= 0x01;
-    assert_eq!(bad_sig.verify(&dispatch).unwrap_err().class(), "bad_signature");
+    assert_eq!(
+        bad_sig.verify(&dispatch).unwrap_err().class(),
+        "bad_signature"
+    );
 
     let mut bad_domain = base.clone();
     bad_domain.body.domain = "id/conf/tampered".to_string();

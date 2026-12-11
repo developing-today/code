@@ -15,10 +15,9 @@
 //! built-in and a runtime-filed provider are indistinguishable downstream
 //! of admission.
 //!
-//! The two open questions routed to parent #5686 (key-rotation semantics;
-//! federation-scope admission) are NOT answered here: the record's
-//! conservative default holds — a rotated key is a new provider identity
-//! that must be admitted from `excluded` like any other.
+//! Key rotation remains the #5898 conservative default: a rotated key is
+//! a new provider identity with no inherited admission or grants. A
+//! federation intent must be enabled and admitted locally by each registry.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -26,8 +25,8 @@ use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, Verifying
 use sha2::{Digest as _, Sha256};
 
 use crate::world_caps::{
-    ArgumentSchema, ArgumentType, CLIENT_PROVIDER_NAMESPACE, DefaultCeiling, ProviderBound,
-    ProviderKind, ProviderManifest, ProviderRegistry, ProviderSide, RequiredScope,
+    ArgumentSchema, ArgumentType, DefaultCeiling, ProviderBound, ProviderKind, ProviderManifest,
+    ProviderRegistry, ProviderSide, RequiredScope, CLIENT_PROVIDER_NAMESPACE,
 };
 
 /// The declaration format version this implementation reads and writes.
@@ -638,6 +637,8 @@ pub enum DeclarationRefusal {
     /// The record exists but is in the wrong lifecycle state for the
     /// requested transition (D6).
     WrongLifecycleState,
+    /// A federation-scoped declaration was not enabled by this registry's local policy.
+    FederationScopeNotConfigured,
 }
 
 impl DeclarationRefusal {
@@ -655,6 +656,7 @@ impl DeclarationRefusal {
             Self::ExpiredManifest => "declaration.expired",
             Self::UnknownManifest => "declaration.unknown_manifest",
             Self::WrongLifecycleState => "declaration.wrong_lifecycle_state",
+            Self::FederationScopeNotConfigured => "declaration.federation_scope_not_configured",
         }
     }
 }
@@ -769,6 +771,7 @@ pub struct DeclarationRegistry {
     records: BTreeMap<String, FiledRecord>,
     name_owner: HashMap<String, ProviderIdentity>,
     highest: HashMap<(ProviderIdentity, String), (u64, u64)>,
+    federation_scopes: BTreeSet<String>,
 }
 
 impl DeclarationRegistry {
@@ -776,6 +779,20 @@ impl DeclarationRegistry {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Enable local admission for one federation intent. This policy is
+    /// stored on this registry only; it does not follow a filed manifest.
+    pub fn allow_federation_scope(
+        &mut self,
+        intent: impl Into<String>,
+    ) -> Result<(), DeclarationRefusal> {
+        let intent = intent.into();
+        if intent.trim().is_empty() {
+            return Err(DeclarationRefusal::ProhibitedContent);
+        }
+        self.federation_scopes.insert(intent);
+        Ok(())
     }
 
     /// Load the compile-time catalog as host-attested declarations
@@ -882,6 +899,11 @@ impl DeclarationRegistry {
             .ok_or(DeclarationRefusal::UnknownManifest)?;
         if record.state != LifecycleState::Filed {
             return Err(DeclarationRefusal::WrongLifecycleState);
+        }
+        if let DeclarationScope::Federation(intent) = &record.declaration.scope {
+            if !self.federation_scopes.contains(intent) {
+                return Err(DeclarationRefusal::FederationScopeNotConfigured);
+            }
         }
         let admission = AdmissionRecord {
             manifest_digest: digest.to_owned(),
@@ -992,15 +1014,15 @@ impl DeclarationRegistry {
         Ok(())
     }
 
-    /// Advance time (D6): live or admitted declarations past their
-    /// absolute expiry become stale; stale declarations are then
+    /// Advance time (D6): live, admitted, or suspended declarations at
+    /// their absolute expiry become stale; stale declarations are then
     /// tombstoned by [`DeclarationRegistry::sweep_tombstones`].
     /// Expiry is absolute — use never renews it (#5904 §5).
     pub fn tick(&mut self, now: u64) {
         for record in self.records.values_mut() {
             if matches!(
                 record.state,
-                LifecycleState::Live | LifecycleState::Admitted
+                LifecycleState::Live | LifecycleState::Admitted | LifecycleState::Suspended
             ) && record.declaration.expires_at.is_some_and(|e| e <= now)
             {
                 record.state = LifecycleState::Stale;
@@ -1176,6 +1198,7 @@ fn render_argument_schema(schema: &ArgumentSchema) -> String {
                         ArgumentType::String => "string",
                         ArgumentType::UnsignedInteger => "u64",
                         ArgumentType::Object => "object",
+                        ArgumentType::Array => "list",
                     };
                     if field.required {
                         format!("{}: {}", field.name, type_name)
@@ -1382,6 +1405,70 @@ mod tests {
         );
     }
 
+    /// Oracle: #22114 federation decision — admission policy is local to
+    /// each registry; a home admission does not admit a filed copy.
+    #[test]
+    fn federation_scope_requires_local_configuration_and_admission() {
+        let provider = key(14);
+        let mut declaration = declaration(&provider, "federated.provider", 1);
+        declaration.scope = DeclarationScope::Federation("federation.example".to_owned());
+        let signed = SignedManifest::sign(declaration, &provider);
+
+        let mut invalid_policy = DeclarationRegistry::new();
+        assert_eq!(
+            invalid_policy.allow_federation_scope("  "),
+            Err(DeclarationRefusal::ProhibitedContent)
+        );
+
+        let mut home = DeclarationRegistry::new();
+        home.allow_federation_scope("federation.example")
+            .expect("home policy configures the federation intent");
+        let home_digest = home
+            .file_signed(&signed, 200)
+            .expect("manifest files at home");
+        let home_admission = home
+            .admit(&home_digest, "home-registry", 210)
+            .expect("home registry admits locally");
+        assert_eq!(home_admission.ceiling, DefaultCeiling::Excluded);
+        home.mark_live(&home_digest)
+            .expect("home declaration goes live");
+        assert_eq!(home.declaration_view().len(), 1);
+
+        // Only the signed manifest is copied to the peer registry. Its
+        // independent filing has no admission and remains undiscoverable.
+        let mut peer = DeclarationRegistry::new();
+        let peer_digest = peer
+            .file_signed(&signed, 220)
+            .expect("manifest files at peer");
+        let filed = peer
+            .fetch_by_digest(&peer_digest)
+            .expect("peer filing exists");
+        assert_eq!(filed.state, LifecycleState::Filed);
+        assert!(filed.admission.is_none());
+        assert!(peer.declaration_view().is_empty());
+        assert!(peer
+            .resolve_tuple(&signed.declaration.provider, "echo", 1)
+            .is_none());
+        assert_eq!(
+            peer.admit(&peer_digest, "peer-registry", 230),
+            Err(DeclarationRefusal::FederationScopeNotConfigured)
+        );
+        assert_eq!(
+            DeclarationRefusal::FederationScopeNotConfigured.code(),
+            "declaration.federation_scope_not_configured"
+        );
+
+        peer.allow_federation_scope("federation.example")
+            .expect("peer policy configures the federation intent independently");
+        let peer_admission = peer
+            .admit(&peer_digest, "peer-registry", 240)
+            .expect("peer registry admits locally");
+        assert_eq!(peer_admission.ceiling, DefaultCeiling::Excluded);
+        peer.mark_live(&peer_digest)
+            .expect("peer declaration goes live");
+        assert_eq!(peer.declaration_view().len(), 1);
+    }
+
     /// Oracle: D2 extensions — an unknown required extension is a
     /// refusal; an unknown optional one is ignored; a prohibited
     /// namespace is refused as prohibited content.
@@ -1405,11 +1492,9 @@ mod tests {
             required: false,
             value: "x".to_owned(),
         }];
-        assert!(
-            registry
-                .file_signed(&SignedManifest::sign(optional, &provider), 200)
-                .is_ok()
-        );
+        assert!(registry
+            .file_signed(&SignedManifest::sign(optional, &provider), 200)
+            .is_ok());
         let mut smuggled = declaration(&provider, "ext.provider", 2);
         smuggled.extensions = vec![ManifestExtension {
             namespace: "secret.store".to_owned(),
@@ -1528,6 +1613,43 @@ mod tests {
             registry.file_signed(&late, 10_001),
             Err(DeclarationRefusal::ExpiredManifest)
         );
+    }
+
+    proptest::proptest! {
+        /// Oracle: D2/D6 absolute expiry and I9 immutable availability state.
+        /// Suspension must not extend a signed offer's lifetime, for any
+        /// valid expiry timestamp or later tick (including u64::MAX).
+        #[test]
+        fn test_suspended_declaration_expires_without_changing_manifest(
+            expires_at in 201_u64..=u64::MAX,
+            delay in proptest::num::u64::ANY,
+        ) {
+            let provider = key(20);
+            let mut offer = declaration(&provider, "suspended.provider", 1);
+            offer.expires_at = Some(expires_at);
+            let signed = SignedManifest::sign(offer.clone(), &provider);
+            let mut registry = DeclarationRegistry::new();
+            let digest = registry.file_signed(&signed, 200).expect("files");
+            registry.admit(&digest, "registry-1", 200).expect("admitted");
+            registry.mark_live(&digest).expect("live");
+            registry.suspend(&digest).expect("suspends");
+
+            registry.tick(expires_at - 1);
+            proptest::prop_assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Suspended);
+            proptest::prop_assert!(registry.declaration_view().is_empty());
+            registry.tick(expires_at);
+            proptest::prop_assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Stale);
+            proptest::prop_assert_eq!(registry.resume(&digest), Err(DeclarationRefusal::WrongLifecycleState));
+            registry.tick(expires_at.saturating_add(delay));
+            proptest::prop_assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Stale);
+            registry.sweep_tombstones();
+            let record = registry.fetch_by_digest(&digest).expect("audit record kept");
+            proptest::prop_assert_eq!(record.state, LifecycleState::Tombstoned);
+            proptest::prop_assert_eq!(&record.declaration, &offer);
+            proptest::prop_assert_eq!(&record.digest, &digest);
+            proptest::prop_assert!(registry.declaration_view().is_empty());
+            proptest::prop_assert_eq!(registry.resume(&digest), Err(DeclarationRefusal::WrongLifecycleState));
+        }
     }
 
     /// Oracle: scope item 1 — the canonical encoding is deterministic,

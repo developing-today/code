@@ -416,13 +416,56 @@ enum FailureClass {
     Other,
 }
 
+/// Drop `gh api --verbose` request echoes from classification input.
+/// Verbose stderr prints the request line, headers and body before the
+/// response; a write payload containing e.g. "rate limit" must not fake
+/// a pre-execution refusal and get a possibly-executed mutation replayed
+/// under another token (#21333). Response lines (`< ...`), the
+/// `* Request took` trailer and anything after them are kept, so genuine
+/// refusal text still classifies. A request echo with no response marker
+/// is dropped to end of input: that classifies Other, which never retries
+/// a write and still retries reads.
+fn strip_verbose_request_echo(output: &str) -> String {
+    fn is_request_line(line: &str) -> bool {
+        let Some(rest) = line.strip_prefix("> ") else {
+            return false;
+        };
+        let method = rest.split_whitespace().next().unwrap_or("");
+        matches!(
+            method,
+            "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+        ) && rest.contains(" HTTP/")
+    }
+    let mut kept = Vec::new();
+    let mut in_request = false;
+    for line in output.lines() {
+        if !in_request
+            && (line.starts_with("* Request at ")
+                || line.starts_with("* Request to ")
+                || is_request_line(line))
+        {
+            in_request = true;
+            continue;
+        }
+        if in_request {
+            if line.starts_with("< ") || line.starts_with("* Request took") {
+                in_request = false;
+            } else {
+                continue;
+            }
+        }
+        kept.push(line);
+    }
+    kept.join("\n")
+}
+
 /// Classify a failed attempt from its captured output.
 /// Oracle: the real gh CLI's and GitHub API's refusal strings, as
 /// observed fleet-side (code#8887, code#1408, code#6129) — the same
 /// strings project-reconcile.sh's `is_limit` ladder keys on, widened
 /// with the permission shapes.
 fn classify_failure(output: &str) -> FailureClass {
-    let lower = output.to_lowercase();
+    let lower = strip_verbose_request_echo(output).to_lowercase();
     if lower.contains("rate limit")
         || lower.contains("rate_limit")
         || lower.contains("too many requests")
@@ -601,6 +644,23 @@ fn owner_hint(args: &[String]) -> Option<String> {
             None
         };
         if let Some(v) = value {
+            // `gh -R [HOST/]OWNER/REPO`: strip an optional scheme/host
+            // prefix so `github.com/dezren39/r` yields `dezren39`, not
+            // `github.com` (#21333). GitHub owners contain no dot; hosts do
+            // (or are localhost).
+            let v = match v.split_once("://") {
+                Some((_, rest)) => rest.split_once('/').map(|(_, r)| r).unwrap_or(""),
+                None => {
+                    let first = v.split('/').next().unwrap_or("");
+                    if (first.contains('.') && first != "." && first != "..")
+                        || first == "localhost"
+                    {
+                        v.split_once('/').map(|(_, r)| r).unwrap_or(v)
+                    } else {
+                        v
+                    }
+                }
+            };
             let owner = v.split('/').next().unwrap_or("");
             if !owner.is_empty() && owner != "." && owner != ".." {
                 return Some(owner.to_string());
@@ -2071,59 +2131,15 @@ fn tiers_all_from_lists(entries: &[(GhApp, Vec<String>)]) -> Vec<TokenSource> {
 /// through the rotation. Only a LEADING `--raw` is ours: later
 /// positions belong to `gh` (its own `--raw-field` family lives
 /// further along the command line, never first).
-fn raw_args(args: &[String], raw_env: bool) -> Option<Vec<String>> {
-    if args.first().is_some_and(|a| a == "--raw") {
-        return Some(args[1..].to_vec());
-    }
-    if raw_env {
-        return Some(args.to_vec());
-    }
-    None
-}
-
-/// Raw mode: exec the real `gh` with the caller's ambient
-/// environment untouched — no token resolved, none injected, no
-/// failover. Stdio is inherited (not captured) so interactive
-/// `gh` behaves exactly as it does unwrapped; the exit code is
-/// the child's own. The one deliberate exception to "untouched"
-/// is the shim recursion guard (SHIM_GUARD_ENV): without it a
-/// PATH `gh` that is the gh-fleet shim re-enters fleet instead
-/// of reaching the pristine gh raw mode promises (#14650).
-fn run_raw(gh_bin: &str, args: &[String]) -> i32 {
-    match Command::new(gh_bin)
-        .args(args)
-        .env(SHIM_GUARD_ENV, "1")
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-    {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("fleet gh --raw: {}", spawn_failure_message(gh_bin, &e));
-            EXIT_UNRESOLVED
-        }
-    }
-}
-
-fn closure_binding(
-    initialize: impl FnOnce() -> Result<Option<String>, String>,
-) -> gh_closure::Binding {
-    let resolved_session_id = match initialize() {
-        Ok(id) => id,
-        Err(error) => {
-            eprintln!("fleet gh: {error}; closure record will omit the session id");
-            return gh_closure::Binding::from_failed_session_resolution();
-        }
-    };
-    gh_closure::Binding::from_resolved_session_id(resolved_session_id)
-}
-
 // ---------------------------------------------------------------------------
 // `fleet git-credential` — the git credential helper (code#16577), in
 // the `git_credential` submodule (split for the production-line guard,
 // #16255 slice 14). Re-exported so existing paths are unchanged.
 // ---------------------------------------------------------------------------
+mod closures;
+use closures::closure_binding;
+mod raw;
+use raw::{raw_args, run_raw};
 
 mod git_credential;
 
@@ -2195,7 +2211,7 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
         };
     }
     if args.first().is_some_and(|a| a == "closures") {
-        return run_closures(&args[1..]);
+        return closures::run_closures(&args[1..]);
     }
     // Sync verbs (#10973, step 2.2 of #9016): strictly-parsed typed
     // verbs that rewrite to the canonical gh call. The rewrite is
@@ -2434,34 +2450,6 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     code
 }
 
-/// `fleet gh closures [<item>]`: print closure records, one JSON
-/// object per line, optionally only those for one item number.
-fn run_closures(tail: &[String]) -> i32 {
-    if tail.len() == 1 && matches!(tail[0].as_str(), "--help" | "-h") {
-        println!("{CLOSURES_USAGE}");
-        return EXIT_OK;
-    }
-    if tail.len() > 1 {
-        return usage_error(&format!(
-            "unexpected argument '{}' for 'fleet gh closures'",
-            tail[1]
-        ));
-    }
-    let log = match std::fs::read_to_string(gh_closure::log_path()) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            eprintln!("fleet gh closures: cannot read the closure log: {e}");
-            return EXIT_UNRESOLVED;
-        }
-    };
-    let item = tail.first().map(|s| s.trim_start_matches('#'));
-    for r in gh_closure::query(&log, item) {
-        println!("{r}");
-    }
-    EXIT_OK
-}
-
 // ---------------------------------------------------------------------------
 // Cache flags + `cache-serve` / `cache-status` (code#10742), in the
 // `cache_serve` submodule (split for the production-line guard,
@@ -2567,6 +2555,15 @@ mod tests {
             classify_failure("error connecting to api.github.com"),
             FailureClass::Other
         );
+        // #21333: a --verbose write whose echoed payload contains a
+        // trigger phrase is not a pre-execution refusal, and must not
+        // be retried as if unexecuted.
+        let verbose_write = "* Request at 2026-12-10T00:00:00Z\n* Request to https://api.github.com/repos/o/r/issues/1/comments\n> POST /repos/o/r/issues/1/comments HTTP/1.1\n> Host: api.github.com\n\n{\"body\":\"rate limit bad credentials http 429\"}\n< HTTP/2.0 422 Unprocessable Entity\n* Request took 10ms\ngh: Validation Failed (HTTP 422)";
+        assert_eq!(classify_failure(verbose_write), FailureClass::Other);
+        assert!(!may_retry(classify_failure(verbose_write), false, true));
+        // Genuine response-side refusal after the echo still classifies.
+        let verbose_refused = "* Request at 2026-12-10T00:00:00Z\n> POST /repos/o/r/issues HTTP/1.1\n{\"body\":\"hello\"}\n< HTTP/2.0 429 Too Many Requests\n* Request took 10ms\ngh: API rate limit exceeded (HTTP 429)";
+        assert_eq!(classify_failure(verbose_refused), FailureClass::RateLimit);
     }
 
     // oracle: the #8887 retry-safety rule — writes repeat only on
@@ -2860,6 +2857,21 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         assert_eq!(owner_hint(&args).as_deref(), Some("developing-today"));
+        // #21333: host-qualified -R/--repo/--owner values.
+        for a in [
+            vec!["issue", "list", "-R", "github.com/dezren39/private-repo"],
+            vec!["issue", "list", "--repo=github.com/dezren39/private-repo"],
+            vec![
+                "issue",
+                "list",
+                "-R",
+                "https://github.com/dezren39/private-repo",
+            ],
+            vec!["repo", "list", "--owner", "github.com/dezren39"],
+        ] {
+            let a: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+            assert_eq!(owner_hint(&a).as_deref(), Some("dezren39"), "{a:?}");
+        }
         let order = rotation_with(&args, None, &Owners::default());
         assert_eq!(
             order,

@@ -1069,7 +1069,6 @@ in
       asciinema
       awesome
       banner
-      bc
       binutils
       brillo
       bsdgames
@@ -1110,7 +1109,6 @@ in
       timg
       tiny
       tmux
-      wayland
       zig # For Web support, used to build roc wasm static library
       expect # unbuffer
       figlet
@@ -1151,7 +1149,6 @@ in
       hledger
       hledger-iadd
       hledger-interest
-      usbutils
       usbtop
       usbrip
       usbview
@@ -1188,10 +1185,8 @@ in
       kittysay
       lf
       libsixel
-      libusb1
       libusb-compat-0_1
       pkg-config
-      libusb1
       hidapi
       lightdm
       llvmPackages.bintools
@@ -1238,12 +1233,10 @@ in
       elmPackages.elm-format
       go_1_27 # highest released Go, matching the devshell and mcpx's go.mod
       haskellPackages.ormolu
-      nushell
       nvd
       oils-for-unix # todo: osh default shell?
       opentofu
       pixcat
-      playerctl
       python312Packages.pycritty
       rPackages.fortunes
       ranger
@@ -1288,7 +1281,6 @@ in
       # https://github.com/DeterminateSystems/nix-netboot-serve
       ubootTools
       # uboot<raspberryModel>
-      statix
       syslinux
       tailscale
       taoup
@@ -1302,7 +1294,6 @@ in
       # xdg-desktop-portal-hyprland
       # xorg.xcursorthemes
       xwayland
-      yazi
       yq
       zathura
       magic-wormhole-rs
@@ -1337,7 +1328,6 @@ in
       vlc
       wineWow64Packages.stable # renamed from wineWowPackages
       #fontconfig
-      font-manager
 
       # Printers and drivers
       brlaser # printer driver

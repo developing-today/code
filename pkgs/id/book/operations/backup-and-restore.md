@@ -78,7 +78,7 @@ Keys have their own export path, separate from file copying: `id key export <OUT
 
 1. Install an `id` binary of a build that reads the backed-up formats. Format versions are real constraints here: an event store at `id.events.store.v9` is read by a binary that knows v9 (v8 is also accepted by the current code); a world journal written in a newer format than the binary reads fails `journal check`. An old store binary is a known failure shape in the other direction too; see [Troubleshooting](troubleshooting.md).
 2. Place the copied data directory where the restored node will run, with the hidden files intact and the key files access-controlled.
-3. Do not restore `.iroh-serve.lock` as a live lock. If a copied lock file is present and no serve is running, the surveys record no code path that clears or ignores a stale lock; that gap is listed in [Troubleshooting](troubleshooting.md) as unverified. **Unverified:** whether a leftover lock blocks the next serve or the REPL's mode detection only.
+3. Do not restore `.iroh-serve.lock` as a live lock. A valid copied lock is reclaimed only when the local liveness probe identifies its recorded owner as dead. A copied PID may name an unrelated live local process, an old lock may lack a start time, a malformed lock cannot be parsed, and non-Unix platforms do not reclaim automatically. Before starting the restored node, stop or prevent concurrent starts, confirm no process owns the restored data directory, then remove the copied `.iroh-serve.lock` only; leave `.iroh-serve.lock.guard` intact. See [Troubleshooting](troubleshooting.md) for the stale-lock path and its manual-removal fallback.
 4. Start the node pointed at the restored directory:
 
 ```text
@@ -111,6 +111,16 @@ id host start hosts/b alpha
 ```
 
 `export` talks to the running host through its control socket. `import` uses the socket when a host is running on the target root and writes the root directly when none is. The restored world carries its journal, its directory and its module files, and its journal bytes are identical to the source's.
+
+### Moving a world for good: migrate-out
+
+`export` copies a world while it keeps serving, so the copy goes stale as soon as the source takes another write. To move a world from one host to another for good (#20627), use `id host migrate-out <ROOT> <WORLD> <FILE>` on the source host instead of steps 2 and 3. It stops the world, records it archived so nothing wakes or writes it, and exports it, so the file holds every write the source ever accepted. The source records the handoff and refuses to `restore` the world afterwards. Then copy the file and import it on the target as in steps 4 to 6.
+
+- **A transfer failed:** run `migrate-out` again with a new file name. It exports the same journal head again.
+- **The move is called off:** run `id host abort-migration <ROOT> <WORLD>` on the source, and only if the target never imported the world. The source then serves it again.
+- **The move is done:** keep the archived world on the source as a cold copy, or delete it with `id host delete-world`.
+
+People and apps that reach the world by the old host's address need the new address; nothing in the world records which host serves it.
 
 ## Scheduled snapshots of hosted worlds
 

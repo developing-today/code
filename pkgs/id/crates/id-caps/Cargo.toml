@@ -21,6 +21,7 @@ test-provider = []
 
 [dependencies]
 anyhow = "1"
+blake3 = "1"
 id-core = { path = "../id-core", default-features = false }
 serde = { version = "1", features = ["derive"] }
 ed25519-dalek = { version = "3", features = ["rand_core"] }

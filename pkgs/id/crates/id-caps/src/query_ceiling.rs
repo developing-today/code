@@ -182,6 +182,11 @@ impl fmt::Display for CeilingAttenuateError {
 
 impl std::error::Error for CeilingAttenuateError {}
 
+/// Domain separation tag for [`CeilingReadPolicy::authority_generation`],
+/// distinct from `QueryCap`'s tag so cursors cannot be replayed across cap
+/// types or across distinct logical graphs.
+const CEILING_GRAPH_GENERATION_DOMAIN: &[u8] = b"id/query-ceiling-graph-gen/v1\0";
+
 /// The engine read policy derived from a [`CeilingQueryCap`]: exactly
 /// the cap's graph is readable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +197,18 @@ struct CeilingReadPolicy {
 impl GraphReadPolicy for CeilingReadPolicy {
     fn may_read(&self, graph: &LogicalGraphId) -> bool {
         *graph == self.graph
+    }
+
+    fn authority_generation(&self) -> u64 {
+        use sha2::{Digest as _, Sha256};
+
+        let mut hasher = Sha256::new();
+        hasher.update(CEILING_GRAPH_GENERATION_DOMAIN);
+        hasher.update(self.graph.as_bytes());
+        let digest = hasher.finalize();
+        u64::from_be_bytes([
+            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+        ])
     }
 }
 

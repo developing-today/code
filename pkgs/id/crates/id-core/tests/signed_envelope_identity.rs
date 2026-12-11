@@ -463,3 +463,32 @@ proptest! {
         }
     }
 }
+
+/// #21556: the envelope reader refuses a non-text key with the same
+/// rule `canonical_cbor::validate_record` applies, so the two record
+/// validators agree on non-text keys.
+#[test]
+fn non_text_body_keys_reject_like_validate_record() {
+    let signer = key(7);
+    let body = body_for(&signer, b"payload", RAW);
+    let Value::Map(mut entries) = body.to_value().unwrap() else {
+        panic!("a body encodes as a map");
+    };
+    entries.insert(0, (Value::UInt(0), Value::Text("hidden".to_owned())));
+    let tampered = Value::Map(entries);
+    assert!(matches!(
+        Body::from_value(&tampered),
+        Err(EnvelopeError::Field {
+            problem: "keys must be text",
+            ..
+        })
+    ));
+    let spec = canonical_cbor::RecordSpec {
+        known_fields: &[],
+        critical_fields: &[],
+    };
+    assert_eq!(
+        canonical_cbor::validate_record(&tampered, &spec),
+        Err(CborError::NonTextRecordKey)
+    );
+}
