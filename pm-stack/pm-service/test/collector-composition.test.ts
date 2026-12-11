@@ -172,3 +172,12 @@ test("scheduled hosted composition captures configured events in the active juri
   expect(report.landedBoardIds).toEqual([]);
   expect(calls).toEqual(["events-fetch:https://aggregator.test/api/events.json", "atomic-batch"]);
 });
+
+test("configured events capture refuses a collector without the selected tenant D1 store", async () => {
+  const calls: string[] = [];
+  await expect(run({
+    HOSTED_COLLECTOR: {},
+    PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json",
+  })).rejects.toThrow("hosted events capture requires the jurisdiction-selected D1 composition");
+  expect(calls).toEqual([]);
+});
