@@ -255,6 +255,9 @@ export interface EdgeOptions {
   direct?: {
     enabled: boolean;
     githubToken?: string;
+    githubAppId?: string;
+    githubAppPrivateKey?: string;
+    githubAppInstallationId?: string;
     queueToken?: string;
     /** The PM stack's own bridge credential and the bridge Worker's
      * service binding (#14373): with both, `message.send` and the
