@@ -51,6 +51,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::lease::{LeaseDomain, LeaseId, WireLease};
 use crate::residency::Jurisdiction;
 
 /// Durable identifier of one migration. Chosen by the creator, unique per
@@ -192,6 +193,31 @@ impl Lease {
     /// Whether the lease is still live at `now_ms`.
     pub fn is_live(&self, now_ms: u64) -> bool {
         now_ms < self.expires_at_ms
+    }
+
+    /// Return the migration operator lease in the unified relative-time wire
+    /// form. The durable migration record keeps its absolute deadline for
+    /// recovery and CAS; only this boundary value crosses machines.
+    pub fn wire_form(&self, migration_id: &MigrationId, now_ms: u64) -> WireLease {
+        let mut scope_hasher = blake3::Hasher::new();
+        scope_hasher.update(b"id/migration-operator-lease/scope/v1\0");
+        scope_hasher.update(migration_id.0.as_bytes());
+        let mut id_hasher = blake3::Hasher::new();
+        id_hasher.update(b"id/migration-operator-lease/id/v1\0");
+        id_hasher.update(migration_id.0.as_bytes());
+        id_hasher.update(&self.fencing_token.to_be_bytes());
+        let mut id_bytes = [0; 8];
+        id_bytes.copy_from_slice(&id_hasher.finalize().as_bytes()[..8]);
+        WireLease {
+            id: LeaseId(u64::from_be_bytes(id_bytes)),
+            domain: LeaseDomain::Capability,
+            holder: self.holder.clone(),
+            scope: *scope_hasher.finalize().as_bytes(),
+            epoch: self.fencing_token,
+            granted_ttl_ms: self.expires_at_ms.saturating_sub(now_ms),
+            renewable: false,
+            max_renew_ttl_ms: 0,
+        }
     }
 }
 
@@ -1038,6 +1064,31 @@ mod tests {
             .acquire_lease(rec.version(), "op-b", 1_200, TTL)
             .unwrap();
         assert!(lease.fencing_token > first, "tokens are never reused");
+    }
+
+    #[test]
+    fn migration_operator_wire_form_uses_relative_ttl_and_fresh_fencing() {
+        // Oracle: the wire duration is the source record's remaining TTL,
+        // contains no absolute clock value, and carries the record's fresh
+        // fencing token. Durable recovery still retains the absolute lease.
+        let mut rec = record();
+        let original = rec.lease().unwrap().clone();
+        let first = original.wire_form(&rec.id, 2_500);
+        assert_eq!(first.granted_ttl_ms, original.expires_at_ms - 2_500);
+        assert_eq!(first.epoch, original.fencing_token);
+        assert_eq!(first.holder, original.holder);
+        assert!(!serde_json::to_string(&first)
+            .unwrap()
+            .contains("expires_at_ms"));
+
+        let new_lease = rec
+            .acquire_lease(rec.version(), "op-b", 1_000 + TTL, TTL)
+            .unwrap();
+        let second = new_lease.wire_form(&rec.id, 1_000 + TTL);
+        assert!(second.epoch > first.epoch);
+        assert_eq!(second.granted_ttl_ms, TTL);
+        assert_eq!(first.scope, second.scope);
+        assert_eq!(rec.lease().unwrap().expires_at_ms, 1_000 + 2 * TTL);
     }
 
     #[test]
