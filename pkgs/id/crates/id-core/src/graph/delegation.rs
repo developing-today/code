@@ -295,6 +295,23 @@ pub struct Grant {
     pub predecessor: Option<EnvelopeId>,
 }
 
+/// A per-permission upper bound on offline use of one signed grant.
+///
+/// `scope` keeps the resource boundary attached to the permission, so a
+/// caller can disclose the interval for the affected capability/resource
+/// class without consulting a global online verifier. It can contain
+/// private resource terms; do not log or serialize it as diagnostic data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfflineExposureBound {
+    /// The permission whose stale-use window is bounded.
+    pub permission: Permission,
+    /// The exact resources this grant covers.
+    pub scope: Scope,
+    /// Maximum seconds of offline use after a remote revocation, assuming
+    /// the local authority frontier was current when the revocation occurred.
+    pub max_after_revocation_secs: u64,
+}
+
 /// Why a delegation record or request was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DelegationError {
@@ -458,6 +475,43 @@ fn require_canonical(payload: &[u8], value: &Value) -> Result<(), DelegationErro
 }
 
 impl Grant {
+    /// Bounds stale offline use per permission for this signed grant.
+    ///
+    /// Reads remain eligible on a stale frontier under this profile, so
+    /// their bound is the full signed grant lifetime. Other permissions are
+    /// refused once the authority frontier exceeds
+    /// [`Profile::max_revocation_staleness_secs`], so their upper bound is
+    /// the lesser of that interval and the grant lifetime. If the frontier
+    /// is already stale when a revocation occurs, the remaining exposure is
+    /// lower. Ancestor grants can also expire sooner, so callers evaluating
+    /// a chain should intersect the reported upper bounds along that chain.
+    ///
+    /// This is reporting only: it neither authorizes a request nor changes
+    /// the signed grant or the rules in [`DelegationSet::authorize`].
+    #[must_use]
+    pub fn offline_exposure_bounds(&self, profile: &Profile) -> Vec<OfflineExposureBound> {
+        let lease_secs = self.expires.saturating_sub(self.not_before);
+        [
+            Permission::Read,
+            Permission::Append,
+            Permission::Edit,
+            Permission::Moderate,
+            Permission::Delegate,
+        ]
+        .into_iter()
+        .filter(|permission| self.permissions.has(*permission))
+        .map(|permission| OfflineExposureBound {
+            permission,
+            scope: self.scope.clone(),
+            max_after_revocation_secs: if permission == Permission::Read {
+                lease_secs
+            } else {
+                lease_secs.min(profile.max_revocation_staleness_secs)
+            },
+        })
+        .collect()
+    }
+
     fn to_value(&self) -> Result<Value, DelegationError> {
         Ok(Value::Array(vec![
             Value::UInt(PAYLOAD_VERSION),

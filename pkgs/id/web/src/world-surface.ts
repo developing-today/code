@@ -38,6 +38,9 @@ export function applyScreenPatch(previous: ScreenSurface, patch: ScreenPatch): S
   ) {
     return null;
   }
+  // An empty diff means the rendered grid is already current; reuse its
+  // immutable base instead of copying every cell for a no-op frame.
+  if (patch.runs.length === 0) return previous;
   const cells = previous.cells.slice();
   let coveredUntil = 0;
   for (const run of patch.runs) {
@@ -818,6 +821,17 @@ export function renderWorldSurface(root: HTMLElement, surface: ScreenSurface): b
 
   root.replaceChildren(grid);
   return true;
+}
+
+/** Apply a screen patch and render only when it changes the visible cells. */
+export function applyScreenPatchAndRender(
+  root: HTMLElement,
+  previous: ScreenSurface,
+  patch: ScreenPatch,
+): ScreenSurface | null {
+  const next = applyScreenPatch(previous, patch);
+  if (!next || next === previous) return next;
+  return renderWorldSurface(root, next) ? next : null;
 }
 
 /* ------------------------------------------------------------------ */
