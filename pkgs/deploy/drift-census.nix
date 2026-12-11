@@ -27,6 +27,10 @@ writeShellApplication {
       exit 2
     fi
 
+    # Probe the installed seat binaries, which are separate from the
+    # packaged Fleet CLI used below to post findings.
+    export PATH="/home/hatch/.local/share/muse-bootstrap/bin:/home/hatch/tools/bin:/home/hatch/tools:/home/hatch/.local/bin:$PATH"
+
     report="$(python3 -I ${../../scripts/drift-census.py} \
       --plane sandbox --root ${censusRoot} --format json)"
     body="$(printf '%s\n' "$report" | \
@@ -36,7 +40,7 @@ writeShellApplication {
       exit 0
     fi
 
-    fleet gh issue comment 14134 --body "$body"
+    ${fleet}/bin/fleet gh issue comment 14134 --body "$body"
     echo "sandbox drift census report filed on #14134"
   '';
 }
