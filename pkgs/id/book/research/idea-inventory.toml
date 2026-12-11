@@ -1998,7 +1998,7 @@ unblocks = "hosted onboarding, account recovery"
 [[idea]]
 id = "IDEA-0151"
 title = "Stale serve-lock recovery path"
-statement = "A `.iroh-serve.lock` left by a dead process is detected and cleared automatically: `get_serve_info` and `publish_serve_lock_reclaiming_stale_locked` in `pkgs/id/crates/id-cli/src/commands/serve.rs` probe the recorded PID (and, on Linux, the process start time) through `is_process_alive` and remove the lock only when the owner is dead, under the stable `.iroh-serve.lock.guard` sidecar lock. The book now documents the automatic path and the manual-removal fallback for platforms without liveness evidence (#22217)."
+statement = "On Unix, a `.iroh-serve.lock` left by a dead process is detected and cleared automatically: `get_serve_info` and `publish_serve_lock_reclaiming_stale_locked` in `pkgs/id/crates/id-cli/src/commands/serve.rs` probe the recorded PID through `is_process_alive` and remove the lock only when the owner is dead, under the stable `.iroh-serve.lock.guard` sidecar lock; Linux PID-reuse detection needs both recorded and current start times. Non-Unix platforms, malformed locks and copied locks naming an unrelated live PID are not reclaimed and need the documented manual removal (#22217)."
 area = "identity"
 kind = "open-question"
 size = "S"
