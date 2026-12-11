@@ -822,14 +822,21 @@ unblocks = "permission UX, capability-change notices on reconnect; Safe app/worl
 [[idea]]
 id = "IDEA-0061"
 title = "Capability-class assignment design pass for newly registered cap names"
-statement = "A capability name registered after the shipped class table carries CLASS_UNKNOWN (always disclosing) until a design pass assigns it a class."
+statement = "The newly registered outbound capabilities http.request and ws.connect reuse the existing net.out class because both preserve the operator host-and-port allowlist boundary."
 area = "capabilities"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/crates/id-caps/src/cap_class.rs:21"]
-depends_on = "#5999 §2.4 class table, #13004 precedent"
+status = "landed"
+sources = [
+  "doc/2026-12-11T16-11-00Z_design_id_new_network_capability_classes/2026-12-11T16-11-00Z_design_id_new_network_capability_classes.md",
+  "pkgs/id/crates/id-caps/src/cap_class.rs",
+  "pkgs/id/crates/id-caps/src/world_caps/catalog.rs",
+  "https://github.com/developing-today/code/pull/21662",
+  "https://github.com/developing-today/code/issues/22112",
+]
+issues = [22112, 21545, 21547, 13004, 5999]
+depends_on = "#5999 §2.2–2.4 class semantics; #13004 capability-class assignment precedent; #21545 and #21547 provider contracts"
 unblocks = "precise change-notice disclosure for new capabilities"
 
 [[idea]]
