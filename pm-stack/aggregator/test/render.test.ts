@@ -41,6 +41,7 @@ import {
   fixtureSource,
 } from "../src/sources/fixtures.ts";
 import {
+  cardCommentHtml,
   renderAttention,
   renderBoard,
   renderItem,
@@ -53,6 +54,14 @@ import {
 } from "../src/render.ts";
 
 const items = new Map(FIXTURE_ITEMS.map((i) => [i.ref, i]));
+
+test("attention card comments expose the operator token control on a fresh browser", () => {
+  // Oracle: COMMENT_SCRIPT reads operatorToken from FormData and uses the
+  // forget control to clear localStorage; both controls must exist in the card form.
+  const html = cardCommentHtml("gh:developing-today/code#21876", undefined, [], { identities: [] });
+  expect(html).toContain('<input type="password" name="operatorToken"');
+  expect(html).toContain("data-forget-operator-token");
+});
 
 describe("ref parsing", () => {
   test("parses repo-qualified refs", () => {

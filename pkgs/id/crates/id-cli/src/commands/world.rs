@@ -26,6 +26,7 @@ use crate::{
 };
 
 mod announce;
+mod invitation;
 mod join;
 mod journal;
 mod locks;
@@ -119,18 +120,60 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 no_relay,
                 expires_in,
                 uses,
+                share,
                 ..
             } = args;
             id_worlds::world_session::check_invite_bounds(expires_in, uses)
                 .map_err(anyhow::Error::msg)?;
+            let share_world = if share {
+                let named_world = world
+                    .as_deref()
+                    .filter(|world| !world.is_empty())
+                    .context("--share requires --world so the invitation names one exact world")?;
+                id_worlds::world_hub::validate_world_name(named_world)?;
+                Some(named_world.to_owned())
+            } else {
+                None
+            };
             let (endpoint, mut client) = connect(&node, &addrs, no_relay, world.as_deref()).await?;
-            let result = client
-                .invite_with_role(&admin_token, &name, expires_in, uses, role.as_deref())
-                .await;
+            let invite_uses = if share { Some(uses.unwrap_or(1)) } else { uses };
+            let capability = client
+                .invite_with_role(
+                    &admin_token,
+                    &name,
+                    expires_in,
+                    invite_uses,
+                    role.as_deref(),
+                )
+                .await?;
+            let output = if share {
+                let verified = join::verified_module(&mut client, &capability)
+                    .await?
+                    .context("--share requires an active signed release the host can verify")?;
+                let invitation = invitation::WorldInvitation::new(
+                    node,
+                    share_world.context("missing named invitation world")?,
+                    capability,
+                    verified.module_hash,
+                    verified
+                        .release_identity
+                        .context("verified release did not include a release identity")?,
+                    verified
+                        .publisher
+                        .context("verified release did not include a publisher")?,
+                )
+                .map_err(anyhow::Error::msg)?
+                .encode()
+                .map_err(anyhow::Error::msg)?;
+                format!("Invitation (pasteable text and QR payload):\n{invitation}")
+            } else {
+                capability
+            };
             client.close();
             endpoint.close().await;
-            // Only the capability goes to stdout, so it can be captured.
-            println!("{}", result?);
+            // The default remains the raw capability for script compatibility;
+            // --share explicitly prints the complete paste/QR payload.
+            println!("{output}");
             Ok(())
         }
         WorldCommand::Install(args) => {
@@ -1018,6 +1061,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             let crate::cli::WorldJoinArgs {
                 node,
                 capability,
+                invitation,
                 after,
                 command_mode,
                 json,
@@ -1029,7 +1073,35 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                 module_hash,
                 release_identity,
             } = args;
-            let given = join::given_module(module_hash, release_identity);
+            let parsed_invitation = invitation
+                .as_deref()
+                .map(invitation::WorldInvitation::decode)
+                .transpose()
+                .map_err(anyhow::Error::msg)?;
+            anyhow::ensure!(
+                parsed_invitation.is_none() || node.is_none(),
+                "use either --invitation or NODE with --capability"
+            );
+            let (node, capability, world, given) = if let Some(invite) = &parsed_invitation {
+                check_invitation_world(invite, world.as_deref())?;
+                (
+                    invite.node.clone(),
+                    invite.capability.clone(),
+                    Some(invite.world.clone()),
+                    Some(join::JoinModule {
+                        module_hash: invite.module_hash.clone(),
+                        release_identity: Some(invite.release_identity.clone()),
+                        publisher: Some(invite.publisher.clone()),
+                    }),
+                )
+            } else {
+                (
+                    node.context("join requires a host node ID")?,
+                    capability.context("join requires --capability")?,
+                    world,
+                    join::given_module(module_hash, release_identity),
+                )
+            };
             match via {
                 WorldVia::Iroh => {
                     if ssh_host_key.is_some() {
@@ -1037,14 +1109,42 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     }
                     let (endpoint, mut client) =
                         connect(&node, &addrs, no_relay, world.as_deref()).await?;
-                    let module = match join::bound_module(&mut client, &capability, given).await {
+                    let module_result = if parsed_invitation.is_some() {
+                        join::verified_module(&mut client, &capability).await
+                    } else {
+                        join::bound_module(&mut client, &capability, given).await
+                    };
+                    let module = match module_result {
                         Ok(module) => module,
                         Err(error) => {
                             client.close();
                             endpoint.close().await;
+                            if parsed_invitation.is_some()
+                                && format!("{error:#}").contains("join denied")
+                            {
+                                bail!("{INVITATION_REFUSAL}");
+                            }
                             return Err(error);
                         }
                     };
+                    if let Some(invite) = &parsed_invitation {
+                        let Some(module) = module.as_ref() else {
+                            client.close();
+                            endpoint.close().await;
+                            bail!("invitation names a signed app release, but the world has none");
+                        };
+                        if !invitation_matches_release(invite, module) {
+                            client.close();
+                            endpoint.close().await;
+                            bail!(
+                                "invitation publisher or signed release does not match this world"
+                            );
+                        }
+                        eprintln!(
+                            "Invitation verified for world {} and publisher {}",
+                            invite.world, invite.publisher
+                        );
+                    }
                     let join = join::join_frame(&capability, after, module.as_ref());
                     let first = id_worlds::world_net::route_frame(&join, world.as_deref());
                     let (conn, send, recv) = client.into_parts();
@@ -1057,6 +1157,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                         command_mode,
                         json,
                         &capability,
+                        parsed_invitation.is_some(),
                         replay,
                         presenter,
                     )
@@ -1066,6 +1167,10 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     result
                 }
                 WorldVia::Ssh => {
+                    anyhow::ensure!(
+                        parsed_invitation.is_none(),
+                        "pasteable invitations currently use the verified Iroh join path"
+                    );
                     if !addrs.is_empty() || no_relay {
                         bail!("--addr and --no-relay apply to --via iroh only");
                     }
@@ -1235,6 +1340,7 @@ async fn join_over_ssh(
         command_mode,
         json,
         capability,
+        false,
         replay,
         presenter,
     )
@@ -1787,6 +1893,7 @@ async fn pump<R, W>(
     command_mode: bool,
     json: bool,
     capability: &str,
+    invitation_mode: bool,
     replay: Vec<u8>,
     presenter: Option<id_worlds::world_terminal::TierPresenter>,
 ) -> Result<()>
@@ -1805,6 +1912,10 @@ where
     let reader_presenter = presenter.clone();
     let mut reader = tokio::spawn(async move {
         while let Some(body) = read_frame_from(&mut recv).await? {
+            if invitation_mode && is_invitation_join_refusal(&body) {
+                eprintln!("{INVITATION_REFUSAL}");
+                anyhow::bail!("invitation refused; no access was granted");
+            }
             let rendered = {
                 let mut guard = reader_presenter
                     .lock()
@@ -1907,6 +2018,38 @@ where
         let _ = out.flush();
     }
     result
+}
+
+const INVITATION_REFUSAL: &str = "Invitation refused: it may name another world or be expired or revoked; check the invitation and ask the host for a fresh one.";
+
+fn is_invitation_join_refusal(body: &[u8]) -> bool {
+    let Ok(frame) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return false;
+    };
+    frame["type"] == "error" && frame["message"] == "join denied"
+}
+
+fn invitation_matches_release(
+    invitation: &invitation::WorldInvitation,
+    release: &join::JoinModule,
+) -> bool {
+    release.module_hash == invitation.module_hash
+        && release.release_identity.as_deref() == Some(invitation.release_identity.as_str())
+        && release.publisher.as_deref() == Some(invitation.publisher.as_str())
+}
+
+fn check_invitation_world(
+    invitation: &invitation::WorldInvitation,
+    requested_world: Option<&str>,
+) -> Result<()> {
+    if let Some(requested_world) = requested_world {
+        anyhow::ensure!(
+            requested_world == invitation.world,
+            "invitation names world {}; --world requested {requested_world}",
+            invitation.world
+        );
+    }
+    Ok(())
 }
 
 /// Check a transcript against the shell contract, returning a summary.
@@ -2283,13 +2426,290 @@ fn read_presentation_policy(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    #[test]
+    fn cli_accepts_one_complete_pasteable_invitation_for_join() {
+        // Oracle: Clap accepts the invite envelope as the complete input,
+        // without requiring the legacy node and capability arguments.
+        let parsed = crate::cli::try_parse_on_big_stack([
+            "id",
+            "world",
+            "join",
+            "--invitation",
+            "idworld:invite:v1:opaque",
+        ]);
+        assert!(
+            parsed.is_ok(),
+            "invitation-only join should parse: {parsed:?}"
+        );
+    }
+
     use super::manifest_apply::{ordered_steps, read_compile_sources, step_is_applied};
     use super::{
-        PumpLine, check_contract, check_journal_bytes, check_suite_file, journal_backup,
-        local_transcript_record, print_journal_check, pump_command, read_execution_profile,
-        read_presentation_policy, render_view_frame, scaffold_world, world_list_plain_row,
-        world_provenance,
+        INVITATION_REFUSAL, PumpLine, WorldClient, check_contract, check_invitation_world,
+        check_journal_bytes, check_suite_file, invitation, invitation_matches_release,
+        is_invitation_join_refusal, join, journal_backup, local_transcript_record,
+        print_journal_check, pump_command, read_execution_profile, read_presentation_policy,
+        render_view_frame, scaffold_world, world_list_plain_row, world_provenance,
     };
+
+    #[test]
+    fn a_second_cli_client_can_select_the_invitation_without_node_or_capability_args() {
+        let parsed = crate::cli::try_parse_on_big_stack([
+            "id",
+            "world",
+            "join",
+            "--invitation",
+            "idworld:invite:v1:opaque",
+        ])
+        .unwrap();
+        let Some(crate::cli::Command::World(command)) = parsed.command else {
+            panic!("world invitation parsed to a different command");
+        };
+        let crate::cli::WorldCommand::Join(args) = *command else {
+            panic!("world invitation parsed to a different world command");
+        };
+        assert_eq!(args.invitation.as_deref(), Some("idworld:invite:v1:opaque"));
+        assert!(args.node.is_none());
+        assert!(args.capability.is_none());
+        assert!(!format!("{args:?}").contains("opaque"));
+
+        let host_node = "11".repeat(32);
+        let legacy = crate::cli::try_parse_on_big_stack([
+            "id",
+            "world",
+            "join",
+            host_node.as_str(),
+            "--capability",
+            "capability-secret",
+        ])
+        .unwrap();
+        let Some(crate::cli::Command::World(command)) = legacy.command else {
+            panic!("legacy join parsed to a different command");
+        };
+        let crate::cli::WorldCommand::Join(args) = *command else {
+            panic!("legacy join parsed to a different world command");
+        };
+        assert_eq!(args.node.as_deref(), Some(host_node.as_str()));
+        assert!(!format!("{args:?}").contains("capability-secret"));
+    }
+
+    #[test]
+    fn invitation_join_checks_the_signed_publisher_and_gives_a_non_oracular_refusal() {
+        let invitation = super::invitation::WorldInvitation::new(
+            "11".repeat(32),
+            "arena".to_owned(),
+            "test-capability-not-a-secret".to_owned(),
+            "22".repeat(32),
+            "33".repeat(32),
+            "44".repeat(32),
+        )
+        .unwrap();
+        assert!(check_invitation_world(&invitation, Some("arena")).is_ok());
+        assert!(check_invitation_world(&invitation, Some("other-world")).is_err());
+        let release = super::join::JoinModule {
+            module_hash: invitation.module_hash.clone(),
+            release_identity: Some(invitation.release_identity.clone()),
+            publisher: Some(invitation.publisher.clone()),
+        };
+        assert!(invitation_matches_release(&invitation, &release));
+
+        let other_publisher = super::join::JoinModule {
+            publisher: Some("55".repeat(32)),
+            ..release.clone()
+        };
+        assert!(!invitation_matches_release(&invitation, &other_publisher));
+
+        assert!(is_invitation_join_refusal(
+            br#"{"type":"error","message":"join denied"}"#
+        ));
+        assert!(!is_invitation_join_refusal(
+            br#"{"type":"snapshot","world_id":"arena"}"#
+        ));
+        assert!(INVITATION_REFUSAL.contains("another world"));
+        assert!(INVITATION_REFUSAL.contains("expired"));
+        assert!(INVITATION_REFUSAL.contains("revoked"));
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn a_second_clean_client_joins_the_named_signed_world_from_the_invitation() {
+        use std::{collections::BTreeSet, time::Duration};
+
+        use ed25519_dalek::SigningKey;
+        use id_worlds::program_bundle::{
+            CapabilityReleaseInputs, ProgramSpec, export_with_capability_release,
+        };
+        use iroh::{
+            Endpoint, EndpointAddr, TransportAddr,
+            endpoint::{RelayMode, presets},
+            protocol::Router,
+        };
+        use iroh_blobs::store::mem::MemStore;
+
+        let publisher_key = SigningKey::from_bytes(&[7; 32]);
+        let bundle = export_with_capability_release(
+            include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec(),
+            ProgramSpec {
+                name: "counter",
+                version: 1,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            CapabilityReleaseInputs {
+                requested: BTreeSet::from(["chat.say".to_owned()]),
+                optional: BTreeSet::new(),
+            },
+            &publisher_key,
+        )
+        .unwrap();
+        let world = id_worlds::world::WorldHandle::spawn(
+            id_worlds::world::WorldCore::new("arena", id_worlds::world::WorldLimits::default())
+                .unwrap(),
+        );
+        let service = id_worlds::world_session::WorldService::new(world, Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![publisher_key.verifying_key().to_bytes()]);
+        service
+            .install_bundle(Some("admin"), &bundle.to_bytes(), 1)
+            .await
+            .unwrap();
+
+        let server_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let loopback = server_endpoint.bound_sockets()[0];
+        let host = EndpointAddr::from_parts(server_endpoint.id(), [TransportAddr::Ip(loopback)]);
+        let router = Router::builder(server_endpoint.clone())
+            .accept(
+                id_worlds::world_net::WORLD_ALPN,
+                id_worlds::world_net::WorldProtocol::new(
+                    id_worlds::world_hub::WorldHub::single_named("arena", service),
+                ),
+            )
+            .spawn();
+
+        let issuer_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut issuer = WorldClient::connect(&issuer_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let capability = issuer
+            .invite_with_role("admin", "friend", Some(600), None, None)
+            .await
+            .unwrap();
+        issuer.close();
+        issuer_endpoint.close().await;
+
+        let verifier_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut verifier = WorldClient::connect(&verifier_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let release = join::verified_module(&mut verifier, &capability)
+            .await
+            .unwrap()
+            .unwrap();
+        let invitation = invitation::WorldInvitation::new(
+            server_endpoint.id().to_string(),
+            "arena".to_owned(),
+            capability.clone(),
+            release.module_hash,
+            release.release_identity.unwrap(),
+            release.publisher.unwrap(),
+        )
+        .unwrap();
+        let paste = invitation.encode().unwrap();
+        let parsed = invitation::WorldInvitation::decode(&paste).unwrap();
+        verifier.close();
+        verifier_endpoint.close().await;
+
+        // This endpoint has no issuer session and receives only the pasted
+        // payload. It verifies the signed publisher and joins the named world.
+        let second_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut second = WorldClient::connect(&second_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some(&parsed.world));
+        let verified = join::verified_module(&mut second, &parsed.capability)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(invitation_matches_release(&parsed, &verified));
+        second
+            .send_json(&join::join_frame(&parsed.capability, None, Some(&verified)))
+            .await
+            .unwrap();
+        let snapshot = second.recv_json().await.unwrap().unwrap();
+        assert_eq!(snapshot["type"], "snapshot");
+        assert_eq!(snapshot["snapshot"]["world_id"], "arena");
+        second.close();
+        second_endpoint.close().await;
+
+        // A one-second invitation is refused after expiry without admission.
+        let short_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut short_issuer = WorldClient::connect(&short_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let expired_capability = short_issuer
+            .invite_with_role("admin", "expired", Some(1), Some(1), None)
+            .await
+            .unwrap();
+        short_issuer.close();
+        short_endpoint.close().await;
+        tokio::time::sleep(Duration::from_millis(1_100)).await;
+
+        let expired_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut expired = WorldClient::connect(&expired_endpoint, host)
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        expired
+            .send_json(&join::join_frame(
+                &expired_capability,
+                None,
+                Some(&verified),
+            ))
+            .await
+            .unwrap();
+        let refusal = expired.recv_json().await.unwrap().unwrap();
+        assert!(is_invitation_join_refusal(
+            &serde_json::to_vec(&refusal).unwrap()
+        ));
+        assert_ne!(refusal["type"], "snapshot");
+        expired.close();
+        expired_endpoint.close().await;
+
+        let _ = router.shutdown().await;
+        server_endpoint.close().await;
+    }
 
     #[cfg(all(feature = "world-state", not(feature = "sandbox-exec")))]
     #[tokio::test]
