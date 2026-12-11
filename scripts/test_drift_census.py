@@ -26,6 +26,12 @@ _spec = importlib.util.spec_from_file_location("drift_census", HERE / "drift-cen
 census = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(census)
 
+_snapshot_spec = importlib.util.spec_from_file_location(
+    "drift_census_snapshot", HERE / "fleet" / "drift-census-snapshot.py"
+)
+snapshot = importlib.util.module_from_spec(_snapshot_spec)
+_snapshot_spec.loader.exec_module(snapshot)
+
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
 WINDOW = 24 * 60 * 60
 
@@ -151,6 +157,53 @@ class CloudflareLagTests(unittest.TestCase):
         report = census.summary(rows)
         self.assertFalse(report["silent"])
         self.assertEqual(set(report["needs_you"]), {"old-worker", "unknown-worker"})
+
+
+class CloudflareLiveSnapshotTests(unittest.TestCase):
+    """The scheduled census observes each in-service Worker's live /version."""
+
+    def test_snapshot_uses_live_revision_and_keeps_unreadable_workers_visible(self):
+        def open_version(request, timeout):
+            self.assertEqual(timeout, 10)
+            if request.full_url == "https://one.example/version":
+                return io.BytesIO(json.dumps({"version": "a" * 40}).encode())
+            raise TimeoutError("offline")
+
+        workers = [
+            {
+                "name": "one",
+                "state": "in service",
+                "address": "https://one.example",
+                "lastDeployedCommit": "b" * 40,
+            },
+            {
+                "name": "two",
+                "state": "in service",
+                "address": "https://two.example",
+                "lastDeployedCommit": "c" * 40,
+            },
+            {
+                "name": "not-deployed",
+                "state": "not deployed",
+                "address": None,
+            },
+        ]
+        with patch.object(snapshot, "urlopen", side_effect=open_version):
+            observed = snapshot.observe_workers(workers)
+        self.assertEqual(observed, {"one": "a" * 40, "two": "unreadable"})
+
+    def test_snapshot_rejects_non_https_addresses_before_request(self):
+        workers = [
+            {
+                "name": "unsafe",
+                "state": "in service",
+                "address": "http://example.test",
+            }
+        ]
+        with patch.object(snapshot, "urlopen") as request:
+            observed = snapshot.observe_workers(workers)
+        request.assert_not_called()
+        self.assertEqual(observed, {"unsafe": "unreadable"})
 
 
 class BuildTests(unittest.TestCase):
