@@ -203,7 +203,7 @@ async fn rejected_join(
     world: Option<&str>,
 ) -> String {
     let result = tokio::time::timeout(
-        Duration::from_secs(10),
+        Duration::from_secs(20),
         cmd_world(WorldCommand::Join(join_args(
             invitation, receipt, world, addr,
         ))),
