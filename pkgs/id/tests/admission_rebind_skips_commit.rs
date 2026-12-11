@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -122,13 +122,18 @@ fn rebind_refusal_short_circuits_before_prepare_reauth_and_commit() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(CountPrepare { id: HookId::new("p").unwrap(), n: prep_n.clone() }));
+    pipeline.register_prepare(Arc::new(CountPrepare {
+        id: HookId::new("p").unwrap(),
+        n: prep_n.clone(),
+    }));
 
     let alice = key(11);
     let e1 = signed_env("alice", &alice, TENANT_A, b"first".to_vec());
     let e2 = signed_env("alice", &alice, TENANT_A, b"second".to_vec());
 
-    pipeline.run(op("op-rb"), &e1, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    pipeline
+        .run(op("op-rb"), &e1, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
 
     let mut commit_ran = false;
     let err = pipeline

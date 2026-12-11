@@ -98,25 +98,67 @@ fn backup_admission_refuses_unknown_signer_on_upload_and_delete() {
     let kh = key_hash(&alice_pub);
 
     let unk_sig = sign_upload(&charlie, &blob, 1).unwrap();
-    let unk_up = carrier(BACKUP_UPLOAD_DOMAIN, "charlie", &key(59), TENANT_A, blob.clone());
-    assert!(admission
-        .admit_upload(&mut store, op("bk-unk-up"), &unk_up, &charlie_pub, 1, &unk_sig, &ctx("charlie", TENANT_A), 1000)
-        .is_err());
+    let unk_up = carrier(
+        BACKUP_UPLOAD_DOMAIN,
+        "charlie",
+        &key(59),
+        TENANT_A,
+        blob.clone(),
+    );
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-unk-up"),
+                &unk_up,
+                &charlie_pub,
+                1,
+                &unk_sig,
+                &ctx("charlie", TENANT_A),
+                1000
+            )
+            .is_err()
+    );
     assert!(store.record(&charlie_pub).is_none());
     assert!(store.record(&alice_pub).is_none());
 
     let ok_sig = sign_upload(&alice, &blob, 1).unwrap();
-    let ok_up = carrier(BACKUP_UPLOAD_DOMAIN, "alice", &key(51), TENANT_A, blob.clone());
+    let ok_up = carrier(
+        BACKUP_UPLOAD_DOMAIN,
+        "alice",
+        &key(51),
+        TENANT_A,
+        blob.clone(),
+    );
     let _ = admission
-        .admit_upload(&mut store, op("bk-ok-up2"), &ok_up, &alice_pub, 1, &ok_sig, &ctx("alice", TENANT_A), 1000)
+        .admit_upload(
+            &mut store,
+            op("bk-ok-up2"),
+            &ok_up,
+            &alice_pub,
+            1,
+            &ok_sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
         .unwrap();
     assert!(store.record(&alice_pub).is_some());
 
     let del_msg = delete_message(&kh, 1);
     let del_sig = sign_delete(&charlie, 1);
     let unk_del = carrier(BACKUP_DELETE_DOMAIN, "charlie", &key(59), TENANT_A, del_msg);
-    assert!(admission
-        .admit_delete(&mut store, op("bk-unk-del"), &unk_del, &charlie_pub, 1, &del_sig, &ctx("charlie", TENANT_A))
-        .is_err());
+    assert!(
+        admission
+            .admit_delete(
+                &mut store,
+                op("bk-unk-del"),
+                &unk_del,
+                &charlie_pub,
+                1,
+                &del_sig,
+                &ctx("charlie", TENANT_A)
+            )
+            .is_err()
+    );
     assert!(store.record(&alice_pub).is_some());
 }

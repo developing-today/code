@@ -95,7 +95,9 @@ fn file_operation_ledger_persists_twelve_ops_across_restart() {
             Arc::new(MemoryOutboxJournal::new()),
         );
         for (i, env) in envs.iter().take(6).enumerate() {
-            let out = pipeline.run(op(&format!("fl-op-{i}")), env, &ctx("alice"), |_| Ok(())).unwrap();
+            let out = pipeline
+                .run(op(&format!("fl-op-{i}")), env, &ctx("alice"), |_| Ok(()))
+                .unwrap();
             assert!(matches!(out, PipelineOutcome::Committed { .. }));
         }
     }
@@ -107,7 +109,9 @@ fn file_operation_ledger_persists_twelve_ops_across_restart() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     for (i, env) in envs.iter().enumerate() {
-        let out = pipeline.run(op(&format!("fl-op-{i}")), env, &ctx("alice"), |_| Ok(())).unwrap();
+        let out = pipeline
+            .run(op(&format!("fl-op-{i}")), env, &ctx("alice"), |_| Ok(()))
+            .unwrap();
         if i < 6 {
             assert!(matches!(out, PipelineOutcome::AlreadyCommitted { .. }));
         } else {

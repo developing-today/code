@@ -1,0 +1,20 @@
+[app]
+id = "patience"
+name = "Patience"
+version = "0.1.0"
+description = "A one-player Roc world patience (Klondike-style solitaire) game with a seeded deal and face-down cards kept out of every view."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/patience"
+
+[platforms]
+supported = ["roc-world"]
+default_surface = "text"
+line_mode = true
+purity = "pure"
+permissions = []

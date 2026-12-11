@@ -120,6 +120,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
         ClientFrame::Info { .. }
         | ClientFrame::Metrics { .. }
         | ClientFrame::Records { .. }
+        | ClientFrame::SelectedRecords { .. }
         | ClientFrame::RecordsTicket { .. }
         | ClientFrame::Documents { .. }
         | ClientFrame::Document { .. }
@@ -763,6 +764,12 @@ pub(crate) async fn run_world_session<I: SessionIo>(
         | ClientFrame::SetCrossWorldWrite { .. }
         | ClientFrame::ForceCrossWorldWrite { .. }
         | ClientFrame::SetFileScope { .. }
+        | ClientFrame::SetWorldLock { .. }
+        | ClientFrame::ClearWorldLock { .. }
+        | ClientFrame::GetWorldLocks { .. }
+        | ClientFrame::TestWorldLock { .. }
+        | ClientFrame::AddTag { .. }
+        | ClientFrame::RemoveTag { .. }
         | ClientFrame::Chat { .. }
         | ClientFrame::Attenuate { .. }
         | ClientFrame::DelegateToFriend { .. }
@@ -940,6 +947,33 @@ async fn query_session<I: SessionIo>(
                     token,
                     prefix.as_deref(),
                     after.as_deref(),
+                )
+                .await
+                {
+                    let _ = send_error(service.frame_meter(), io, message).await;
+                    return;
+                }
+            }
+            ClientFrame::SelectedRecords {
+                capability,
+                ids,
+                max_objects,
+                max_bytes,
+                request_id,
+            } => {
+                let token = JoinCapability::from_wire(capability);
+                if service.world().participant_id(token.clone()).await.is_ok() {
+                    io.mark_authorized();
+                }
+                if let Err(message) = selected_records_session(
+                    service.frame_meter(),
+                    service.world(),
+                    io,
+                    token,
+                    &ids,
+                    max_objects,
+                    max_bytes,
+                    request_id,
                 )
                 .await
                 {

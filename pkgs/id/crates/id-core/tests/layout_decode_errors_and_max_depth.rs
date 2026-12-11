@@ -4,7 +4,10 @@ use id_core::layout::{LayoutError, MAX_DEPTH, decode};
 
 #[test]
 fn decode_rejects_malformed_duplicate_keys_and_unknown_kind() {
-    assert!(matches!(decode("{not-json"), Err(LayoutError::InvalidJson(_))));
+    assert!(matches!(
+        decode("{not-json"),
+        Err(LayoutError::InvalidJson(_))
+    ));
     assert!(matches!(
         decode(r#"{"kind":"leaf","slot_id":"a","slot_id":"b"}"#),
         Err(LayoutError::InvalidJson(_))
@@ -14,7 +17,9 @@ fn decode_rejects_malformed_duplicate_keys_and_unknown_kind() {
         Err(LayoutError::InvalidJson(_))
     ));
     assert!(matches!(
-        decode(r#"{"kind":"split","dir":"diagonal","weights":[1],"children":[{"kind":"leaf","slot_id":"a"}]}"#),
+        decode(
+            r#"{"kind":"split","dir":"diagonal","weights":[1],"children":[{"kind":"leaf","slot_id":"a"}]}"#
+        ),
         Err(LayoutError::InvalidJson(_))
     ));
 }

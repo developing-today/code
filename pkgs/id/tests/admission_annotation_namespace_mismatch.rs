@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,8 +96,12 @@ impl Reauthorizer for FlexReauth {
 
 struct BadNsPrep(HookId);
 impl PrepareHook for BadNsPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "owned" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "owned"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         PrepareDecision::Annotate(vec![
             Annotation::new("foreign", "k", b"v".to_vec()).unwrap(),

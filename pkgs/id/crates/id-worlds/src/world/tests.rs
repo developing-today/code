@@ -1763,7 +1763,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1865,7 +1865,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2081,7 +2081,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -7287,7 +7287,7 @@ mod tests {
         );
         // Version 25 (#18853, safety reports and operator blocks)
         // has since landed and is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
 
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["entry"], "chat_refused");
@@ -7414,7 +7414,7 @@ mod tests {
     }
 
     #[test]
-    fn a_host_issued_limit_draws_down_through_every_delegation() {
+    fn a_host_issued_limit_draws_down_through_every_delegation_and_closes_snapshots() {
         let mut core = world(8);
         let (_, owner) = core
             .issue_capability(
@@ -7434,6 +7434,7 @@ mod tests {
                 "Bo",
             )
             .unwrap();
+        assert!(core.snapshot(&owner).is_ok(), "a read does not spend a use");
         core.chat(&child, "one").unwrap();
         core.chat(&child, "two").unwrap();
         core.chat(&owner, "last").unwrap();
@@ -7442,7 +7443,39 @@ mod tests {
             "the host's limit bounds the delegate"
         );
         assert!(core.chat(&owner, "over").is_err());
-        assert!(core.snapshot(&owner).is_ok(), "reading is not a use");
+        assert!(
+            core.snapshot(&owner).is_err(),
+            "an exhausted capability cannot receive a new snapshot"
+        );
+    }
+
+    #[test]
+    fn snapshot_access_matches_remaining_committed_action_budget() {
+        use proptest::prelude::*;
+
+        proptest!(|(budget in 1_u32..=4, actions in 0_u32..=6, reads in 0_u8..=4)| {
+            let mut core = world(16);
+            let (_, token) = core.issue_capability(
+                "Ada",
+                WorldScopes::GUEST,
+                CapabilityBounds {
+                    uses: Some(budget),
+                    ..CapabilityBounds::default()
+                },
+            ).unwrap();
+
+            for _ in 0..reads {
+                prop_assert!(core.snapshot(&token).is_ok(), "reads do not spend uses");
+            }
+            for action in 0..actions {
+                if action < budget {
+                    core.chat(&token, "committed action").unwrap();
+                } else {
+                    prop_assert!(core.chat(&token, "over budget").is_err());
+                }
+                prop_assert_eq!(core.snapshot(&token).is_ok(), action + 1 < budget);
+            }
+        });
     }
 
     #[test]
@@ -8299,6 +8332,81 @@ mod tests {
         let mut restored = WorldCore::restore("test-world", WorldLimits::default(), compacted)
             .unwrap()
             .core;
+        restored.active_module_hash = Some("module".to_owned());
+        let again = restored.checkpoint_entries("{}".to_owned()).unwrap();
+        assert_eq!(revocations(&again), expected);
+    }
+
+    /// #21336: a delegated capability revoked directly, and then again
+    /// with its ancestor, keeps its own revoker through a checkpoint. The
+    /// checkpoint writes participants in ID order, so on restore the
+    /// parent's revocation is replayed before the child is issued; the
+    /// child then read as revoked by inheritance, and its own `Revoked`
+    /// entry kept only the time, so the next checkpoint wrote `by: None`.
+    #[test]
+    fn test_checkpoint_keeps_a_direct_revoker_under_a_revoked_ancestor_21336() {
+        fn revocations(entries: &[JournalEntry]) -> Vec<(u64, Option<u64>)> {
+            entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    JournalEntry::Revoked {
+                        participant_id, by, ..
+                    } => Some((*participant_id, *by)),
+                    _ => None,
+                })
+                .collect()
+        }
+        let mut core = world(8);
+        core.active_module_hash = Some("module".to_owned());
+        let root = WorldScopes::GUEST.union(WorldScopes::DELEGATE);
+        let (owner, owner_token) = core
+            .issue_capability("Owner", root, CapabilityBounds::default())
+            .unwrap();
+        let (direct, _) = core
+            .delegate(
+                &owner_token,
+                WorldScopes::GUEST,
+                CapabilityBounds::default(),
+                "Direct",
+                None,
+            )
+            .unwrap();
+        let (cascaded, _) = core
+            .delegate(
+                &owner_token,
+                WorldScopes::GUEST,
+                CapabilityBounds::default(),
+                "Cascaded",
+                None,
+            )
+            .unwrap();
+        let (moderator, _) = join(&mut core, "Moderator");
+        let (admin, _) = join(&mut core, "Admin");
+        assert!(owner.id < direct.id && owner.id < cascaded.id);
+        assert_eq!(
+            core.revoke_tree_by(direct.id, Some(moderator.id)),
+            vec![direct.id]
+        );
+        let mut revoked = core.revoke_tree_by(owner.id, Some(admin.id));
+        revoked.sort_unstable();
+        assert_eq!(revoked, vec![owner.id, cascaded.id]);
+
+        let expected = vec![
+            (owner.id, Some(admin.id)),
+            (direct.id, Some(moderator.id)),
+            (cascaded.id, None),
+        ];
+        let compacted = core.checkpoint_entries("{}".to_owned()).unwrap();
+        assert_eq!(revocations(&compacted), expected);
+
+        let mut restored = WorldCore::restore("test-world", WorldLimits::default(), compacted)
+            .unwrap()
+            .core;
+        assert_eq!(
+            restored.capabilities[&direct.id].revoked_by,
+            Some(moderator.id)
+        );
+        assert_eq!(restored.capabilities[&cascaded.id].revoked_by, None);
         restored.active_module_hash = Some("module".to_owned());
         let again = restored.checkpoint_entries("{}".to_owned()).unwrap();
         assert_eq!(revocations(&again), expected);
@@ -15201,7 +15309,7 @@ mod schedule_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
     }
 
     #[tokio::test]
@@ -18030,7 +18138,7 @@ mod template_roles_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
     }
 
     #[test]
@@ -18182,7 +18290,7 @@ mod http_fetch_sources_journal_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
     }
 
     #[test]
@@ -18570,7 +18678,7 @@ mod safety_records_journal_tests {
     #[test]
     fn safety_record_entries_require_version_25_and_it_is_the_newest() {
         assert_eq!(JOURNAL_VERSION_SAFETY_RECORDS, 25);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_GOVERNANCE_GRANTS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         let report = report_entry();
         assert_eq!(
             journal_version_required_by(&report),

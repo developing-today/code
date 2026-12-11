@@ -25,7 +25,11 @@ fn clock_before_marker_saturates_to_zero_without_underflow() {
     };
 
     assert!(!authorizes_clear_delete(Some(&positive_grace), &marker, 0));
-    assert!(!authorizes_clear_delete(Some(&positive_grace), &marker, 499));
+    assert!(!authorizes_clear_delete(
+        Some(&positive_grace),
+        &marker,
+        499
+    ));
     assert!(authorizes_clear_delete(Some(&zero_grace), &marker, 500));
     assert!(authorizes_clear_delete(Some(&zero_grace), &marker, 499));
 }

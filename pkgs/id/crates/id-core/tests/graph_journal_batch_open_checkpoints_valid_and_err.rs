@@ -19,7 +19,11 @@ fn open_checkpoints_batch_opens_valid_and_reports_failing_index() {
     let journal_id = EnvelopeId::from_content_id(raw_content_id(b"genesis-cp-batch"));
     let dispatch = ProfileDispatch::default();
 
-    assert!(open_checkpoints_batch(Vec::new(), &dispatch).unwrap().is_empty());
+    assert!(
+        open_checkpoints_batch(Vec::new(), &dispatch)
+            .unwrap()
+            .is_empty()
+    );
 
     let e1 = EnvelopeId::from_content_id(raw_content_id(b"e1"));
     let e2 = EnvelopeId::from_content_id(raw_content_id(b"e2"));
@@ -36,7 +40,8 @@ fn open_checkpoints_batch_opens_valid_and_reports_failing_index() {
         witness_sigs: Vec::new(),
     };
     let d1 = cp1.attestation_digest();
-    cp1.witness_sigs.push(WitnessAttestation::sign(&witness, &d1));
+    cp1.witness_sigs
+        .push(WitnessAttestation::sign(&witness, &d1));
     let opened1 = cp1.sign(graph, "ctx", "writer", &writer).unwrap();
 
     let mut cp2 = JournalCheckpoint {
@@ -49,7 +54,8 @@ fn open_checkpoints_batch_opens_valid_and_reports_failing_index() {
         witness_sigs: Vec::new(),
     };
     let d2 = cp2.attestation_digest();
-    cp2.witness_sigs.push(WitnessAttestation::sign(&witness, &d2));
+    cp2.witness_sigs
+        .push(WitnessAttestation::sign(&witness, &d2));
     let opened2 = cp2.sign(graph, "ctx", "writer", &writer).unwrap();
 
     let ok = open_checkpoints_batch_with_chunk_size(

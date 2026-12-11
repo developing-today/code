@@ -133,9 +133,8 @@ pub const fn source_of(name: &str) -> CapSource {
 
         // External inputs. The sandbox has no journaled executor, so a
         // read of it is treated as an external input until one exists.
-        b"http.fetch" | b"net.connect" | b"exec.python" | b"form.result" | b"fs.sandbox.read" => {
-            CapSource::External
-        }
+        b"http.fetch" | b"http.request" | b"ws.connect" | b"net.connect" | b"exec.python"
+        | b"form.result" | b"fs.sandbox.read" => CapSource::External,
 
         // Bridges to other apps and worlds.
         b"ipc.call" | b"ipc.subscribe" | b"portal.send" | b"layout.integrate" => {

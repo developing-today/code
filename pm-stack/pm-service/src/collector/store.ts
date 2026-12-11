@@ -14,6 +14,8 @@
  * with no lease row the hosted writer records epoch 0.
  */
 import type { SqlDb } from "../tenant-store/migrate.ts";
+import type { AsyncSqlDb } from "../tenant-store/libsql-http.ts";
+import type { AsyncAtomicSqlDb, SqlStatement } from "../tenant-store/atomic.ts";
 import {
   validateBoardDef,
   validateMetadataBlock,
@@ -85,6 +87,43 @@ export interface LandedSnapshot {
   now: string;
 }
 
+const SNAPSHOT_HEADER_SQL = `INSERT INTO pm_snapshots (snapshot_id, board_id, generated_at, reported_total, emitted_entries, writer, epoch, audit_json, recorded_at)
+       VALUES (?, ?, ?, ?, ?, 'hosted', ?, ?, ?)`;
+
+const BOARD_ITEMS_DELETE_SQL = "DELETE FROM pm_items WHERE board_id = ?";
+
+const POOL_ITEM_INSERT_SQL = `INSERT INTO pm_items (board_id, item_id, snapshot_id, ref, repo, number, content_kind, state, draft, title,
+       url, project_url, issue_url, database_id, author, labels_json, status, area, horizon, kind,
+       milestone_title, milestone_due_on, milestone_closed_at, sub_issues_total, sub_issues_completed,
+       parent_ref, epic_ref, blocked_by_json, blocks_json, historical_parent_refs_json, spawn_rollup_json,
+       edge_diagnostics_json, item_updated_at, closed_at, merged_at, item_json, recorded_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+const METADATA_COPY_SQL = `INSERT INTO pm_item_metadata (ref, repo, number, kind, pm_meta, direct_parent_ref, direct_parent_kind,
+       lineage_design_ref, lineage_roadmap_item_ref, lineage_priority_ref,
+       provenance_session_id, provenance_lane, provenance_queue_id, provenance_json, metadata_json, recorded_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (ref) DO UPDATE SET
+       pm_meta = excluded.pm_meta,
+       direct_parent_ref = excluded.direct_parent_ref,
+       direct_parent_kind = excluded.direct_parent_kind,
+       lineage_design_ref = excluded.lineage_design_ref,
+       lineage_roadmap_item_ref = excluded.lineage_roadmap_item_ref,
+       lineage_priority_ref = excluded.lineage_priority_ref,
+       provenance_session_id = excluded.provenance_session_id,
+       provenance_lane = excluded.provenance_lane,
+       provenance_queue_id = excluded.provenance_queue_id,
+       provenance_json = excluded.provenance_json,
+       metadata_json = excluded.metadata_json,
+       recorded_at = excluded.recorded_at`;
+
+/** The board's current writer-of-record lease epoch, awaited through
+ * the async read surface (0 when no lease row exists yet). */
+export async function writerEpochAsync(db: AsyncSqlDb, boardId: string): Promise<number> {
+  const rows = await db.all<{ epoch: number }>("SELECT epoch FROM pm_writer_leases WHERE board_id = ?", [boardId]);
+  return rows[0]?.epoch ?? 0;
+}
+
 /**
  * Land one board's snapshot in a single transaction: append the
  * header, replace the board's pool rows with this snapshot's rows,
@@ -96,10 +135,34 @@ export interface LandedSnapshot {
 export function landSnapshot(db: SqlDb, landed: LandedSnapshot): void {
   const epoch = writerEpoch(db, landed.boardId);
   db.transaction(() => {
-    db.run(
-      `INSERT INTO pm_snapshots (snapshot_id, board_id, generated_at, reported_total, emitted_entries, writer, epoch, audit_json, recorded_at)
-       VALUES (?, ?, ?, ?, ?, 'hosted', ?, ?, ?)`,
-      [
+    for (const statement of snapshotLandingStatements(landed, epoch)) {
+      db.run(statement.sql, statement.params);
+    }
+  });
+}
+
+/**
+ * The async twin (CF-5c, #14969). Same statements, built by the same
+ * functions above: the lease epoch is SELECTed first, then every
+ * header, board-delete, item insert and valid metadata copy lands as
+ * one `AsyncAtomicSqlDb.batch` — D1 runs those in one transaction and
+ * resolves only after commit, so a late failure rolls the whole
+ * landing back. An invalid metadata block emits no statement and so
+ * preserves any existing copy; other boards are untouched.
+ */
+export async function landSnapshotAsync(db: AsyncAtomicSqlDb, landed: LandedSnapshot): Promise<void> {
+  const epoch = await writerEpochAsync(db, landed.boardId);
+  await db.batch(snapshotLandingStatements(landed, epoch));
+}
+
+/** Every statement of one landing, in transaction order — shared by
+ * the synchronous oracle and the async batch so the two cannot drift
+ * on SQL, column order, or metadata eligibility. */
+function snapshotLandingStatements(landed: LandedSnapshot, epoch: number): SqlStatement[] {
+  const statements: SqlStatement[] = [
+    {
+      sql: SNAPSHOT_HEADER_SQL,
+      params: [
         landed.snapshotId,
         landed.boardId,
         landed.generatedAt,
@@ -109,27 +172,25 @@ export function landSnapshot(db: SqlDb, landed: LandedSnapshot): void {
         JSON.stringify(landed.audit),
         landed.now,
       ],
-    );
-    db.run("DELETE FROM pm_items WHERE board_id = ?", [landed.boardId]);
-    for (const item of landed.items) insertPoolItem(db, landed, item);
-    if (landed.bodies) {
-      for (const item of landed.items) {
-        const body = landed.bodies.get(item.ref);
-        if (body !== undefined) upsertMetadataCopy(db, item, body, landed.now);
-      }
+    },
+    { sql: BOARD_ITEMS_DELETE_SQL, params: [landed.boardId] },
+  ];
+  for (const item of landed.items) statements.push(poolItemStatement(landed, item));
+  if (landed.bodies) {
+    for (const item of landed.items) {
+      const body = landed.bodies.get(item.ref);
+      if (body === undefined) continue;
+      const statement = metadataCopyStatement(item, body, landed.now);
+      if (statement !== undefined) statements.push(statement);
     }
-  });
+  }
+  return statements;
 }
 
-function insertPoolItem(db: SqlDb, landed: LandedSnapshot, item: ProjectPoolItem): void {
-  db.run(
-    `INSERT INTO pm_items (board_id, item_id, snapshot_id, ref, repo, number, content_kind, state, draft, title,
-       url, project_url, issue_url, database_id, author, labels_json, status, area, horizon, kind,
-       milestone_title, milestone_due_on, milestone_closed_at, sub_issues_total, sub_issues_completed,
-       parent_ref, epic_ref, blocked_by_json, blocks_json, historical_parent_refs_json, spawn_rollup_json,
-       edge_diagnostics_json, item_updated_at, closed_at, merged_at, item_json, recorded_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
+function poolItemStatement(landed: LandedSnapshot, item: ProjectPoolItem): SqlStatement {
+  return {
+    sql: POOL_ITEM_INSERT_SQL,
+    params: [
       landed.boardId,
       item.id,
       landed.snapshotId,
@@ -168,16 +229,15 @@ function insertPoolItem(db: SqlDb, landed: LandedSnapshot, item: ProjectPoolItem
       JSON.stringify(item),
       landed.now,
     ],
-  );
+  };
 }
 
-/** Store the tenant DB's copy of an item's §12 Metadata block when
- * the body carries a valid one; an invalid block stores nothing
- * (the canonical record lives on GitHub; a bad copy must not
- * displace a good one). */
-function upsertMetadataCopy(db: SqlDb, item: ProjectPoolItem, body: string, now: string): void {
+/** The tenant DB's copy of an item's §12 Metadata block when the body
+ * carries a valid one; an invalid block yields no statement, so the
+ * canonical record on GitHub (and any good existing copy) stands. */
+function metadataCopyStatement(item: ProjectPoolItem, body: string, now: string): SqlStatement | undefined {
   const parsed = metadataBlockFromBody(body);
-  if (parsed === null || validateMetadataBlock(parsed).length) return;
+  if (parsed === null || validateMetadataBlock(parsed).length) return undefined;
   const block = parsed as PmMetadataBlock;
   const parent = block.direct_parent;
   const provenance = block.provenance;
@@ -185,25 +245,9 @@ function upsertMetadataCopy(db: SqlDb, item: ProjectPoolItem, body: string, now:
     const value = provenance[key];
     return typeof value === "string" && value ? value : null;
   };
-  db.run(
-    `INSERT INTO pm_item_metadata (ref, repo, number, kind, pm_meta, direct_parent_ref, direct_parent_kind,
-       lineage_design_ref, lineage_roadmap_item_ref, lineage_priority_ref,
-       provenance_session_id, provenance_lane, provenance_queue_id, provenance_json, metadata_json, recorded_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (ref) DO UPDATE SET
-       pm_meta = excluded.pm_meta,
-       direct_parent_ref = excluded.direct_parent_ref,
-       direct_parent_kind = excluded.direct_parent_kind,
-       lineage_design_ref = excluded.lineage_design_ref,
-       lineage_roadmap_item_ref = excluded.lineage_roadmap_item_ref,
-       lineage_priority_ref = excluded.lineage_priority_ref,
-       provenance_session_id = excluded.provenance_session_id,
-       provenance_lane = excluded.provenance_lane,
-       provenance_queue_id = excluded.provenance_queue_id,
-       provenance_json = excluded.provenance_json,
-       metadata_json = excluded.metadata_json,
-       recorded_at = excluded.recorded_at`,
-    [
+  return {
+    sql: METADATA_COPY_SQL,
+    params: [
       item.ref,
       item.repo,
       item.number,
@@ -221,7 +265,7 @@ function upsertMetadataCopy(db: SqlDb, item: ProjectPoolItem, body: string, now:
       JSON.stringify(block),
       now,
     ],
-  );
+  };
 }
 
 /** Record one ingest finding (design §3 acceptance: a board failure

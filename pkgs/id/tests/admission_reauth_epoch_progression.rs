@@ -107,7 +107,12 @@ fn monotonic_policy_epoch_is_recorded_on_each_committed_outcome() {
         reauth.epoch.store(expected_epoch, Ordering::SeqCst);
         let env = signed_env("alice", &alice, TENANT_A, format!("p-{step}").into_bytes());
         let out = pipeline
-            .run(op(&format!("op-ep-{step}")), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+            .run(
+                op(&format!("op-ep-{step}")),
+                &env,
+                &ctx("alice", TENANT_A),
+                |_| Ok(()),
+            )
             .unwrap();
         match out {
             PipelineOutcome::Committed { policy_epoch, .. } => {

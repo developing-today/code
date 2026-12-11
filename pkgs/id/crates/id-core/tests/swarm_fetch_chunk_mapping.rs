@@ -8,10 +8,7 @@ fn byte_range_to_chunks_maps_aligned_and_partial_ranges() {
     assert_eq!(CHUNK_BYTES, 1024);
     assert_eq!(byte_range_to_chunks(ByteRange::new(0, 0)), (0, 0));
     assert_eq!(byte_range_to_chunks(ByteRange::new(0, 1)), (0, 1));
-    assert_eq!(
-        byte_range_to_chunks(ByteRange::new(0, CHUNK_BYTES)),
-        (0, 1)
-    );
+    assert_eq!(byte_range_to_chunks(ByteRange::new(0, CHUNK_BYTES)), (0, 1));
     assert_eq!(
         byte_range_to_chunks(ByteRange::new(0, CHUNK_BYTES + 1)),
         (0, 2)

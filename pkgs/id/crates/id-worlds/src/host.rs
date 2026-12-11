@@ -53,12 +53,14 @@ use crate::world_storage::{JOURNAL_FILE, WalkLimits, inventory};
 use crate::world_store::{OpenReport, open_world, open_world_in_partition};
 
 mod live;
+mod migrate;
 
 pub use live::{
     HOST_KEY_NAME, HostCeilings, WorldEgress, WorldInspection, WorldRunLimits, import_into_root,
     inspect_world, open_in_root, settings_body, snapshot_live_world, snapshot_settings_body,
 };
 use live::{open_in_root_with_jurisdiction, restore_export_dir};
+pub use migrate::MigrationOut;
 
 /// Version of the [`HostFile`] schema written by this module.
 pub const HOST_FILE_VERSION: u32 = 1;
@@ -192,6 +194,11 @@ pub struct WorldRecord {
     /// from a caller-supplied label.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     regions: BTreeMap<String, String>,
+    /// This host handed the world to another host (#20627): it is fenced
+    /// archived at the recorded journal head and refuses a plain restore
+    /// until an operator aborts the migration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migrated_out: Option<MigrationOut>,
 }
 
 impl WorldRecord {
@@ -779,6 +786,7 @@ impl HostFile {
         let prior = record.state;
         check_transition(name, prior, to)?;
         check_automation(name, record, to, actor)?;
+        migrate::check_fence(name, record, to)?;
         record.state = to;
         record.history.push(StateChange {
             at_secs,
@@ -3659,6 +3667,7 @@ mod tests {
                 disk_limit_bytes: (pinned && !operator).then_some(1 << 20),
                 jurisdiction: None,
                 regions: BTreeMap::new(),
+                migrated_out: None,
             });
         let file = (
             proptest::collection::hash_map(name, record, 0..5),

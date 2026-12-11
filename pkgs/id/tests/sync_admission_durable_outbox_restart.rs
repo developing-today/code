@@ -54,7 +54,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -104,12 +110,14 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use id::admission::{FileOperationLedger, FileOutboxJournal, HookId, OutboxEvent, OutboxHook};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 struct FlakyOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("offline".to_string())
@@ -139,9 +147,15 @@ fn sync_admission_durable_outbox_recovers_after_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+        p.register_outbox(Arc::new(FlakyOut(
+            HookId::new("o1").unwrap(),
+            fail.clone(),
+            cnt.clone(),
+        )));
         let adm = SyncAdmission::new(p, Arc::new(Mutex::new(RevocationRegistry::new())));
-        let _ = adm.admit(&mut store, op("sy-dob-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
+        let _ = adm
+            .admit(&mut store, op("sy-dob-1"), &env, &ctx("alice", TENANT_A), 0)
+            .unwrap();
         assert_eq!(cnt.load(Ordering::SeqCst), 0);
     }
 
@@ -152,7 +166,11 @@ fn sync_admission_durable_outbox_recovers_after_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail, cnt.clone())));
+    p2.register_outbox(Arc::new(FlakyOut(
+        HookId::new("o1").unwrap(),
+        fail,
+        cnt.clone(),
+    )));
     // retry_outbox() returns the hooks still pending after the pass; a
     // successful redelivery leaves none pending.
     let remaining = p2.retry_outbox().unwrap();

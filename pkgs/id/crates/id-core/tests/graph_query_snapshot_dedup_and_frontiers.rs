@@ -55,6 +55,9 @@ fn snapshot_dedups_per_graph_and_isolates_visible_frontier() {
     // visible_frontier for g1-only policy equals graph_frontier(&g1) and ignores g2.
     let s_only_g1 = Snapshot::new(vec![a1]);
     let policy_g1 = SingleGraph(g1);
-    assert_eq!(s_fwd.visible_frontier(&policy_g1), s_fwd.graph_frontier(&g1));
+    assert_eq!(
+        s_fwd.visible_frontier(&policy_g1),
+        s_fwd.graph_frontier(&g1)
+    );
     assert_eq!(s_fwd.visible_frontier(&policy_g1), s_only_g1.frontier());
 }

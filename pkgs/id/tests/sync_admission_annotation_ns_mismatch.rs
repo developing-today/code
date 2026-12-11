@@ -54,7 +54,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -108,10 +114,16 @@ use id::admission::{Annotation, HookId, PrepareDecision, PrepareHook, PrepareInp
 
 struct BadNsPrep(HookId);
 impl PrepareHook for BadNsPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "own" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "own"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new("foreign", "k", b"v".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("foreign", "k", b"v".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -130,5 +142,9 @@ fn sync_admission_foreign_annotation_namespace_refused() {
 
     let ev = signed_event(62, 0, None);
     let env = carrier_domain(SYNC_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
-    assert!(admission.admit(&mut store, op("sy-bns-1"), &env, &ctx("alice", TENANT_A), 0).is_err());
+    assert!(
+        admission
+            .admit(&mut store, op("sy-bns-1"), &env, &ctx("alice", TENANT_A), 0)
+            .is_err()
+    );
 }

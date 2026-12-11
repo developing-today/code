@@ -614,4 +614,35 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn semantic_v2_tables_agree_between_core_and_render() {
+        assert_eq!(
+            id_core::world_presentation::ALLOWED_SEMANTIC_V2_KINDS,
+            id_render::semantic_v2::SEMANTIC_V2_KINDS
+        );
+        assert_eq!(
+            id_core::world_presentation::SEMANTIC_TONES,
+            id_render::semantic_v2::TONES
+        );
+        assert_eq!(
+            id_core::world_presentation::MAX_SPARKLINE_POINTS,
+            id_render::semantic_v2::MAX_SPARKLINE_POINTS
+        );
+    }
+
+    #[test]
+    fn semantic_v2_view_renders_natively_end_to_end() {
+        let view = r#"{"kind":"semantic","version":2,"title":"Ops","root":{"kind":"page","children":[
+            {"kind":"meter","attrs":{"label":"Queue","value":7,"max":20}},
+            {"kind":"sparkline","attrs":{"title":"Latency","points":"3,1,2"}}
+        ]},"actions":[]}"#;
+        let html = render_view_to_html("ops", view, "/ops/action");
+        assert!(
+            html.contains("<meter min=\"0\" max=\"20\" value=\"7\" aria-label=\"Queue\">"),
+            "{html}"
+        );
+        assert!(html.contains("<figure class=\"id-sparkline\">"), "{html}");
+        assert!(html.contains("<tr><td>3</td><td>2</td></tr>"), "{html}");
+    }
 }

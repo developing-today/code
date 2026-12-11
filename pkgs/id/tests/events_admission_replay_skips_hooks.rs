@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -105,13 +111,17 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use id::admission::{HookId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "cnt" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "cnt"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -120,7 +130,9 @@ impl PrepareHook for CntPrep {
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -145,8 +157,12 @@ fn events_admission_replay_skips_prepare_and_outbox_hooks() {
     let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
 
-    let _ = admission.admit(&mut store, op("ev-rsh-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
-    let r = admission.admit(&mut store, op("ev-rsh-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
+    let _ = admission
+        .admit(&mut store, op("ev-rsh-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap();
+    let r = admission
+        .admit(&mut store, op("ev-rsh-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap();
     assert!(matches!(r, EventsAdmissionOutcome::AlreadyCommitted { .. }));
     assert_eq!(pc.load(Ordering::SeqCst), 1);
     assert_eq!(oc.load(Ordering::SeqCst), 1);

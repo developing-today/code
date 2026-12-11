@@ -1,0 +1,20 @@
+[app]
+id = "paddle-ball"
+name = "Paddle Ball"
+version = "0.1.0"
+description = "A two-player Roc world paddle-and-ball game on the host tick clock, first to five points."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/paddle-ball"
+
+[platforms]
+supported = ["roc-world"]
+default_surface = "text"
+line_mode = false
+purity = "impure"
+permissions = ["time.tick"]

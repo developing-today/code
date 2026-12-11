@@ -5,13 +5,13 @@
     "": {
       "name": "pm-service",
       "devDependencies": {
-        "@cloudflare/workers-types": "^5.20261203.1",
+        "@cloudflare/workers-types": "^5.20261205.1",
         "typescript": "^7.0.2",
       },
     },
   },
   "packages": {
-    "@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261203.1", "", {}, "sha512-eGUKXCBOnUGtTbDp+9KgyGOjVsJzxA3tRVUOy9NPgrBc7r/uI8PVXwigRgO9jVXFlY2lp9UWpyIQKj0pT7wkmQ=="],
+    "@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261205.1", "", {}, "sha512-6TPtZEco0Ez3ZVBLf0wf3dz1ZZhTNUmRQS/sO8poe7Q9wx9N7I3/NFdBw+yzFbzM4XDU0XsHEYtBGWrtzE9xxQ=="],
 
     "@typescript/typescript-aix-ppc64": ["@typescript/typescript-aix-ppc64@7.0.2", "", { "os": "aix", "cpu": "ppc64" }, "sha512-MTKKkWB7p/0E9xi1d1tHtZ5PiLkGEMIq88pK2CubZjOsLtYTLqhgIgi6zepFa+9GHZ6h05NMCkQxGKiPXMxXtQ=="],
 

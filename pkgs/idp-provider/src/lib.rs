@@ -392,6 +392,7 @@ pub fn build_app_with_saml_metadata(
         .route("/door/{name}/callback", get(doors::door_callback))
         .route("/account/pending", get(account::pending_list))
         .route("/account/links", get(account::links_list))
+        .route("/account", get(account::account_page))
         .route(
             "/account/pending/approve",
             axum::routing::post(account::pending_approve),

@@ -102,19 +102,31 @@ fn web_route_reusing_operation_id_with_different_body_sha_refused() {
     let p1 = serde_json::to_vec(&WebRouteRequest {
         method: "PUT".to_string(),
         path: "/v1/obj".to_string(),
-        body_sha256: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string()),
-    }).unwrap();
+        body_sha256: Some(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
+        ),
+    })
+    .unwrap();
     let p2 = serde_json::to_vec(&WebRouteRequest {
         method: "PUT".to_string(),
         path: "/v1/obj".to_string(),
-        body_sha256: Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string()),
-    }).unwrap();
+        body_sha256: Some(
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string(),
+        ),
+    })
+    .unwrap();
     let e1 = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, p1);
     let e2 = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, p2);
 
     assert!(matches!(
-        admission.admit_route(op("web-bsha-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(())).unwrap(),
+        admission
+            .admit_route(op("web-bsha-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap(),
         WebRouteAdmissionOutcome::Committed { .. }
     ));
-    assert!(admission.admit_route(op("web-bsha-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
+    assert!(
+        admission
+            .admit_route(op("web-bsha-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
 }

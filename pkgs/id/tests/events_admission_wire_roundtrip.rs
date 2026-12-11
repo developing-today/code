@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -121,8 +127,27 @@ fn events_admission_admits_wire_roundtripped_carrier_and_replays() {
     let orig = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
     let decoded = Envelope::decode(&orig.canonical_bytes().unwrap()).unwrap();
 
-    let first = admission.admit(&mut store, op("ev-wire-1"), &decoded, &ctx("alice", TENANT_A), 0).unwrap();
-    let replay = admission.admit(&mut store, op("ev-wire-1"), &orig, &ctx("alice", TENANT_A), 0).unwrap();
+    let first = admission
+        .admit(
+            &mut store,
+            op("ev-wire-1"),
+            &decoded,
+            &ctx("alice", TENANT_A),
+            0,
+        )
+        .unwrap();
+    let replay = admission
+        .admit(
+            &mut store,
+            op("ev-wire-1"),
+            &orig,
+            &ctx("alice", TENANT_A),
+            0,
+        )
+        .unwrap();
     assert!(matches!(first, EventsAdmissionOutcome::Committed { .. }));
-    assert!(matches!(replay, EventsAdmissionOutcome::AlreadyCommitted { .. }));
+    assert!(matches!(
+        replay,
+        EventsAdmissionOutcome::AlreadyCommitted { .. }
+    ));
 }

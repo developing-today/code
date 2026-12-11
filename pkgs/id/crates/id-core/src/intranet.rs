@@ -361,7 +361,11 @@ impl IntranetDeclaration {
         if self.idp_issuers.iter().any(|i| i.is_empty()) {
             return Err(IntranetError::EmptyIdentity("IdP issuer"));
         }
-        if self.break_glass.as_ref().is_some_and(|bg| bg.role.is_empty()) {
+        if self
+            .break_glass
+            .as_ref()
+            .is_some_and(|bg| bg.role.is_empty())
+        {
             return Err(IntranetError::EmptyIdentity("break-glass role"));
         }
         Ok(())

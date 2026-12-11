@@ -1,11 +1,17 @@
 //! Durable commit-failure retry-after-restart oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -62,13 +68,23 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct CountOutbox(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CountOutbox {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -91,13 +107,19 @@ fn meta_durable_failed_commit_resumes_cleanly_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let ob = Arc::new(AtomicUsize::new(0));
     let alice = key(11);
-    let env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     let op_id = OperationId::new("mp-dur-retry-1").unwrap();
 
     {
         let admission = build(dir.path(), ob.clone());
         let err = admission
-            .admit_request(op_id.clone(), &env, &ctx(), |_| Err::<(), _>("io err".to_string()))
+            .admit_request(op_id.clone(), &env, &ctx(), |_| {
+                Err::<(), _>("io err".to_string())
+            })
             .unwrap_err();
         assert_eq!(err.stage(), "commit");
         assert_eq!(err.class(), "commit_failed");
@@ -107,7 +129,9 @@ fn meta_durable_failed_commit_resumes_cleanly_after_restart() {
     {
         let restarted = build(dir.path(), ob.clone());
         assert!(matches!(
-            restarted.admit_request(op_id, &env, &ctx(), |_| Ok(())).unwrap(),
+            restarted
+                .admit_request(op_id, &env, &ctx(), |_| Ok(()))
+                .unwrap(),
             MetaProtocolAdmissionOutcome::Committed { .. }
         ));
         assert_eq!(ob.load(Ordering::SeqCst), 1);

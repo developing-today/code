@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -113,6 +113,11 @@ fn pipeline_reusing_operation_id_under_different_signer_refused() {
     let ea = signed_env("alice", &key(11), TENANT_A, b"same".to_vec());
     let eb = signed_env("bob", &key(22), TENANT_A, b"same".to_vec());
 
-    let _ = p.run(op("st-rds-1"), &ea, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
-    assert!(p.run(op("st-rds-1"), &eb, &ctx("bob", TENANT_A), |_| Ok(())).is_err());
+    let _ = p
+        .run(op("st-rds-1"), &ea, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
+    assert!(
+        p.run(op("st-rds-1"), &eb, &ctx("bob", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
 }

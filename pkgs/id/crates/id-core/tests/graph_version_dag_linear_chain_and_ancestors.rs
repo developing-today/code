@@ -23,8 +23,14 @@ fn linear_chain_populates_forward_reverse_and_transitive_ancestor_indices() {
         assert!(dag.add_version(ver(b)).unwrap().is_empty());
     }
 
-    assert_eq!(dag.admit(SucceedsEdge::new(cref(1), cref(2))), Ok(Admission::Accepted));
-    assert_eq!(dag.admit(SucceedsEdge::new(cref(2), cref(3))), Ok(Admission::Accepted));
+    assert_eq!(
+        dag.admit(SucceedsEdge::new(cref(1), cref(2))),
+        Ok(Admission::Accepted)
+    );
+    assert_eq!(
+        dag.admit(SucceedsEdge::new(cref(2), cref(3))),
+        Ok(Admission::Accepted)
+    );
 
     assert_eq!(dag.successors_of(&cref(1)), vec![cref(2)]);
     assert_eq!(dag.predecessors_of(&cref(3)), vec![cref(2)]);

@@ -15,7 +15,11 @@ fn open_entries_batch_matches_single_open_entry_across_chunk_sizes() {
     let journal_id = EnvelopeId::from_content_id(raw_content_id(b"genesis-batch"));
     let dispatch = ProfileDispatch::default();
 
-    assert!(open_entries_batch(Vec::new(), &dispatch).unwrap().is_empty());
+    assert!(
+        open_entries_batch(Vec::new(), &dispatch)
+            .unwrap()
+            .is_empty()
+    );
 
     let mut prev = journal_id;
     let mut envelopes = Vec::new();
@@ -37,7 +41,8 @@ fn open_entries_batch_matches_single_open_entry_across_chunk_sizes() {
     }
 
     let batch_default = open_entries_batch(envelopes.clone(), &dispatch).unwrap();
-    let batch_chunked = open_entries_batch_with_chunk_size(envelopes.clone(), &dispatch, 2).unwrap();
+    let batch_chunked =
+        open_entries_batch_with_chunk_size(envelopes.clone(), &dispatch, 2).unwrap();
     assert_eq!(batch_default.len(), 5);
     assert_eq!(batch_chunked, batch_default);
 

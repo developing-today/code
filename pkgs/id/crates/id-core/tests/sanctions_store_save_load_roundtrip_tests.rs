@@ -6,11 +6,11 @@
     missing_debug_implementations
 )]
 
-use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_core::boundary::EnforcementPoint;
 use id_core::sanctions::{ListSource, ListVersion, SanctionsBoundary, SanctionsEntry};
 use id_core::sanctions_store::sign_list;
+use std::collections::BTreeSet;
 
 fn supplier_key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -61,19 +61,29 @@ fn store_save_load_roundtrips_and_reports_io_and_codec_errors() {
     let key = supplier_key(6);
 
     let mut store = ListVersionStore::new();
-    store.stage(signed_version(&key, "persist", 1, 100, vec![country("CU")])).unwrap();
+    store
+        .stage(signed_version(&key, "persist", 1, 100, vec![country("CU")]))
+        .unwrap();
     store.validate("persist", 1, &key.verifying_key()).unwrap();
     store.activate("persist", 1, 100).unwrap();
-    store.stage(signed_version(&key, "persist", 2, 200, vec![country("IR")])).unwrap();
+    store
+        .stage(signed_version(&key, "persist", 2, 200, vec![country("IR")]))
+        .unwrap();
 
     store.save(&path).unwrap();
     let loaded = ListVersionStore::load(&path).unwrap();
     assert_eq!(loaded, store);
 
     let missing = dir.path().join("does_not_exist.json");
-    assert!(matches!(ListVersionStore::load(&missing), Err(ListStoreError::Io(_))));
+    assert!(matches!(
+        ListVersionStore::load(&missing),
+        Err(ListStoreError::Io(_))
+    ));
 
     let corrupt = dir.path().join("corrupt.json");
     std::fs::write(&corrupt, b"{not valid json").unwrap();
-    assert!(matches!(ListVersionStore::load(&corrupt), Err(ListStoreError::Codec(_))));
+    assert!(matches!(
+        ListVersionStore::load(&corrupt),
+        Err(ListStoreError::Codec(_))
+    ));
 }

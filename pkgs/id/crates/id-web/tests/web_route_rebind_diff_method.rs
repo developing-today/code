@@ -118,15 +118,25 @@ fn rebinding_operation_id_from_get_to_delete_on_same_path_is_refused() {
     );
 
     admission
-        .admit_route(op("op-same-path"), &env_get, &ctx("alice", TENANT_A), |_| Ok(()))
+        .admit_route(
+            op("op-same-path"),
+            &env_get,
+            &ctx("alice", TENANT_A),
+            |_| Ok(()),
+        )
         .unwrap();
 
     let mut del_ran = false;
     let err = admission
-        .admit_route(op("op-same-path"), &env_del, &ctx("alice", TENANT_A), |_| {
-            del_ran = true;
-            Ok(())
-        })
+        .admit_route(
+            op("op-same-path"),
+            &env_del,
+            &ctx("alice", TENANT_A),
+            |_| {
+                del_ran = true;
+                Ok(())
+            },
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "replay");
     assert!(!del_ran);

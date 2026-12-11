@@ -51,3 +51,6 @@ jobs:
 
       - name: Test the fleet Rust workspace
         run: cargo +1.99.1 test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked
+
+      - name: Test the Fleet SSH CA crate (#21760)
+        run: cargo +1.99.1 test --manifest-path pkgs/fleet/crates/fleet-ca-ssh/Cargo.toml --all-targets --locked

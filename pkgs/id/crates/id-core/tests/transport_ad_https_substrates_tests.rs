@@ -6,12 +6,12 @@
     missing_debug_implementations
 )]
 
-use std::cell::RefCell;
 use ed25519_dalek::SigningKey;
 use id_core::transport_advertisement::{
     RendezvousSubstrate, Substrate, TransportAdvertisement, WellKnownSubstrate, rendezvous_url,
     well_known_url,
 };
+use std::cell::RefCell;
 
 #[test]
 fn https_substrates_fetch_expected_urls_and_handle_bad_payloads() {

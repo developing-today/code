@@ -12,7 +12,8 @@ fn presentation_ref_json_omits_empty_collections_and_roundtrips_full_payload() {
         r#"{"asset":"hero@1"}"#
     );
 
-    let full_json = r#"{"asset":"hero@2","filters":["tint@1","fx/glow@3"],"parts":{"cape":["fx/sparkle@1"]}}"#;
+    let full_json =
+        r#"{"asset":"hero@2","filters":["tint@1","fx/glow@3"],"parts":{"cape":["fx/sparkle@1"]}}"#;
     let full: PresentationRef = serde_json::from_str(full_json).unwrap();
     assert_eq!(serde_json::to_string(&full).unwrap(), full_json);
 }
