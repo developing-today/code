@@ -2535,8 +2535,8 @@ mod tests {
         check_invitation_world, check_journal_bytes, check_suite_file, invitation,
         invitation_matches_release, is_invitation_join_refusal, join, journal_backup,
         local_transcript_record, print_journal_check, pump_command, read_execution_profile,
-        read_presentation_policy, render_view_frame, scaffold_world, world_list_plain_row,
-        world_provenance, write_join_receipt,
+        read_presentation_policy, receipt_for_invitation, render_view_frame, scaffold_world,
+        world_list_plain_row, world_provenance, write_join_receipt,
     };
 
     #[test]
