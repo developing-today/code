@@ -145,7 +145,7 @@ EOF
     _proxy_env_drift_cleanup
     return 1
   fi
-  if ! grep -Fq 'if [ ! -S "$SB_SOCK" ] || ! pgrep -f' "$TRACKED_DIR/init-ensure.sh" ||
+  if ! grep -Fq "if ! pgrep -f 'fleet serve secrets-broker' >/dev/null 2>&1; then" "$TRACKED_DIR/init-ensure.sh" ||
     ! grep -Fq '"$FLEET_BIN_OK" serve secrets-broker' "$TRACKED_DIR/init-ensure.sh" ||
     ! grep -Fq 'SB_HEALTHY_PID="$SB_PID"' "$TRACKED_DIR/init-ensure.sh" ||
     ! grep -Fq 'run_laptop_channel_heal "$LAPTOP_CHANNEL_HEAL" "$SB_HEALTHY_PID"' "$TRACKED_DIR/init-ensure.sh"; then
@@ -157,6 +157,109 @@ EOF
   _proxy_env_drift_cleanup
 }
 
+# Regression oracle for #21948: tri-state secrets-broker health (an
+# empty/failed read is UNKNOWN, never "not refreshing") and verified
+# process exit before the socket is removed or a respawn is attempted.
+_sb_supervision_test() {
+  (
+    set -u
+    local tmp
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/seat-scripts-sb.XXXXXX") || exit 1
+    _sb_cleanup() { rm -rf "$tmp"; }
+
+    sed -n '/^sb_health_state() {$/,/^}$/p' "$TRACKED_DIR/init-ensure.sh" >"$tmp/health.sh"
+    sed -n '/^sb_wait_exit() {$/,/^}$/p' "$TRACKED_DIR/init-ensure.sh" >"$tmp/wait.sh"
+    if [ ! -s "$tmp/health.sh" ] || [ ! -s "$tmp/wait.sh" ]; then
+      echo "TEST FAIL (#21948): init-ensure.sh lacks sb_health_state/sb_wait_exit"
+      _sb_cleanup
+      exit 1
+    fi
+    # shellcheck disable=SC1090
+    . "$tmp/health.sh"
+    # shellcheck disable=SC1090
+    . "$tmp/wait.sh"
+
+    mkdir -p "$tmp/bin-health"
+    cat >"$tmp/bin-health/curl" <<'EOF'
+#!/usr/bin/env bash
+via=tcp
+for a in "$@"; do [ "$a" = "--unix-socket" ] && via=uds; done
+if [ "$via" = uds ]; then
+  rc=${FAKE_CURL_UDS_RC:-0}; out=${FAKE_CURL_UDS:-}
+else
+  rc=${FAKE_CURL_TCP_RC:-0}; out=${FAKE_CURL_TCP:-}
+fi
+[ "$rc" = 0 ] || exit "$rc"
+printf '%s' "$out"
+EOF
+    chmod +x "$tmp/bin-health/curl"
+
+    cat >"$tmp/state.sh" <<EOF
+#!/usr/bin/env bash
+. "$tmp/health.sh"
+sb_health_state /tmp/fake-sb.sock 4800
+EOF
+    sb_fail() {
+      echo "TEST FAIL (#21948): $1"
+      _sb_cleanup
+      exit 1
+    }
+    check_state() {
+      local want="$1"
+      shift
+      local got
+      got=$(env "$@" bash "$tmp/state.sh")
+      [ "$got" = "$want" ] || sb_fail "health state wanted $want got $got"
+    }
+    PATH="$tmp/bin-health:$PATH"
+    check_state serving FAKE_CURL_UDS='{"serving":true,"refreshing":false}'
+    check_state refreshing FAKE_CURL_UDS='{"serving":false,"refreshing":true}'
+    check_state idle FAKE_CURL_UDS='{"serving":false,"refreshing":false}'
+    check_state idle FAKE_CURL_UDS_RC=7 FAKE_CURL_TCP='{"serving":false,"refreshing":false}'
+    check_state unknown FAKE_CURL_UDS_RC=7 FAKE_CURL_TCP_RC=7
+    check_state unknown FAKE_CURL_UDS='garbage' FAKE_CURL_TCP_RC=7
+
+    # Exited: SIGTERM is trapped, the real SIGKILL half-way out wins.
+    bash -c 'trap "" TERM; sleep 60' &
+    pid=$!
+    sleep 0.05
+    builtin kill -TERM "$pid" 2>/dev/null || true
+    verdict=$(sb_wait_exit "$pid" 2)
+    [ "$verdict" = exited ] || sb_fail "verify-exit reported '$verdict' for a killable pid"
+    wait "$pid" 2>/dev/null || true
+
+    # Alive: kill/ps shell functions simulate a process that survives
+    # SIGTERM and SIGKILL. A shell function shadows the builtin, so the
+    # extraction under test still sees the same command names.
+    kill() { return 0; }
+    ps() { [ "$1" = "-o" ] && printf 'S\n'; return 0; }
+    bash -c 'trap "" TERM; sleep 60' &
+    pid=$!
+    sleep 0.05
+    verdict=$(sb_wait_exit "$pid" 1)
+    [ "$verdict" = alive ] || sb_fail "verify-exit reported '$verdict' for a surviving pid"
+    unset -f kill ps
+    builtin kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+
+    # Static order: socket removal only follows a verified exit, and the
+    # dead-broker spawn gate no longer starts a competitor.
+    wait_line=$(grep -n 'sb_wait_exit "$SB_PID" 15' "$TRACKED_DIR/init-ensure.sh" | head -1 | cut -d: -f1)
+    rm_line=$(grep -n 'rm -f "$SB_SOCK"' "$TRACKED_DIR/init-ensure.sh" | head -1 | cut -d: -f1)
+    if [ -z "$wait_line" ] || [ -z "$rm_line" ]; then
+      sb_fail "init-ensure.sh lacks the verified-exit/socket-removal sequence"
+    fi
+    [ "$wait_line" -lt "$rm_line" ] || sb_fail "socket removal precedes verified exit"
+    if grep -Fq 'for _ in 1 2 3 4 5 6 7 8 9 10; do' "$TRACKED_DIR/init-ensure.sh"; then
+      sb_fail "unverified fixed-sleep exit wait is still present"
+    fi
+
+    echo "TEST PASS (#21948): health is tri-state and exit is verified before socket removal"
+    _sb_cleanup
+  )
+}
+
 if ! _proxy_env_drift_test; then fail=1; fi
+if ! _sb_supervision_test; then fail=1; fi
 if [ "$fail" -eq 0 ]; then echo "seat-scripts: all tracked copies match installed copies; fix markers present"; fi
 exit "$fail"

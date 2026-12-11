@@ -15,6 +15,60 @@ TIMER_UNIT=/etc/systemd/system/init-ensure.timer
 INIT=/home/hatch/tools/init.sh
 mkdir -p "$LOG_DIR"
 
+# --- Secrets-broker supervision primitives (code#21948) ---
+# Tri-state health. Only a body that was actually read may report a
+# state; an empty or failed read is `unknown` and must never satisfy a
+# "not refreshing" condition. UDS is read first, then the loopback TCP
+# leg (a broker can serve over an unlinked UDS inode).
+sb_health_state() {
+  # $1 socket path, $2 loopback TCP port
+  local sock="$1" port="$2" uds="" tcp="" read_ok=0
+  if uds=$(curl -fsS -m 3 --unix-socket "$sock" http://broker/health 2>/dev/null); then
+    read_ok=1
+    printf '%s' "$uds" | grep -q '"serving":true' && { echo serving; return 0; }
+    printf '%s' "$uds" | grep -q '"refreshing":true' && { echo refreshing; return 0; }
+  fi
+  if tcp=$(curl -fsS -m 3 "http://127.0.0.1:${port}/health" 2>/dev/null); then
+    read_ok=1
+    printf '%s' "$tcp" | grep -q '"serving":true' && { echo serving; return 0; }
+    printf '%s' "$tcp" | grep -q '"refreshing":true' && { echo refreshing; return 0; }
+  fi
+  if [ "$read_ok" -eq 1 ] &&
+    printf '%s' "${uds:-$tcp}" | grep -q '"refreshing":false'; then
+    echo idle
+    return 0
+  fi
+  echo unknown
+  return 0
+}
+
+# Bounded verify-exit for a broker pid (code#21948). The caller has
+# already sent SIGTERM. SIGKILL at the halfway point; a zombie counts as
+# exited. Prints `exited` (rc 0) or `alive` (rc 1) — an `alive` verdict
+# must stop the caller from removing the socket and respawning.
+sb_wait_exit() {
+  # $1 pid, $2 timeout seconds (default 15)
+  local pid="$1" timeout="${2:-15}" start now stat
+  start=$(date +%s)
+  while kill -0 "$pid" 2>/dev/null; do
+    stat=$(ps -o stat= -p "$pid" 2>/dev/null | cut -c1)
+    [ "$stat" = "Z" ] && { echo exited; return 0; }
+    now=$(date +%s)
+    [ $((now - start)) -ge $((timeout / 2)) ] &&
+      kill -KILL "$pid" 2>/dev/null || true
+    [ $((now - start)) -ge "$timeout" ] && break
+    sleep 0.5
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    stat=$(ps -o stat= -p "$pid" 2>/dev/null | cut -c1)
+    [ "$stat" = "Z" ] && { echo exited; return 0; }
+    echo alive
+    return 1
+  fi
+  echo exited
+  return 0
+}
+
 # --- Previous-failure surfacing: report a failed init exactly once ---
 if [ -f "$STATUS" ]; then
   END_DT=$(grep '^end_datetime=' "$STATUS" 2>/dev/null | cut -d= -f2- || echo "")
@@ -207,29 +261,51 @@ except Exception:
   SB_SOCK=/home/hatch/.config/secrets-broker/broker.sock
   SB_LOG=/home/hatch/.cache/secrets-broker/broker.log
   SB_PID=$(pgrep -f 'fleet serve secrets-broker' 2>/dev/null | sort -n | head -1)
-  if [ -n "$SB_PID" ] && [ -S "$SB_SOCK" ] &&
-    ! curl -fsS -m 3 --unix-socket "$SB_SOCK" http://broker/health 2>/dev/null | grep -q '"serving":true'; then
-    SB_AGE=$(ps -o etimes= -p "$SB_PID" 2>/dev/null | tr -d ' ')
-    # A broker mid-refresh is alive, not dead: a cold refresh shells
-    # out to bws per secret (242 fetches) and takes ~4 min, longer
-    # under load. Killing it restarts the refresh from zero — that
-    # loop (threshold 120s < refresh time) kept the broker from ever
-    # serving on 2026-11-23 (code#13081). Only a broker that is old
-    # AND has no live bws children counts as stuck.
-    if [ "${SB_AGE:-0}" -ge 900 ] && ! pgrep -P "$SB_PID" -f 'bws secret' >/dev/null 2>&1; then
-      kill "$SB_PID" 2>/dev/null
-      for _ in 1 2 3 4 5 6 7 8 9 10; do
-        kill -0 "$SB_PID" 2>/dev/null || break
-        sleep 0.5
-      done
-      rm -f "$SB_SOCK"
-    fi
+  if [ -n "$SB_PID" ]; then
+    case "$(sb_health_state "$SB_SOCK" 4800)" in
+    serving|refreshing|unknown)
+      # Serving or mid-refresh, or no readable health evidence: leave the
+      # live broker alone. An empty/failed read is UNKNOWN, never a
+      # "not refreshing" that permits a kill (code#21948).
+      ;;
+    idle)
+      SB_AGE=$(ps -o etimes= -p "$SB_PID" 2>/dev/null | tr -d ' ')
+      # A broker mid-refresh is alive, not dead: a cold refresh shells
+      # out to bws per secret (242 fetches) and takes ~4 min, longer
+      # under load. Killing it restarts the refresh from zero — that
+      # loop (threshold 120s < refresh time) kept the broker from ever
+      # serving on 2026-11-23 (code#13081). Only a broker that is old
+      # AND has no live bws children counts as stuck.
+      if [ "${SB_AGE:-0}" -ge 900 ] && ! pgrep -P "$SB_PID" -f 'bws secret' >/dev/null 2>&1; then
+        kill "$SB_PID" 2>/dev/null
+        # The socket is removed only after the old process is verifiably
+        # gone. A survivor that would not die keeps its socket; a live
+        # broker on an intact socket beats a dead respawn on an
+        # unlinked one (code#21948).
+        if [ "$(sb_wait_exit "$SB_PID" 15)" = exited ]; then
+          rm -f "$SB_SOCK"
+        else
+          echo "init-ensure: secrets-broker pid $SB_PID would not exit; keeping socket and not respawning" >>"$LOG"
+        fi
+      fi
+      ;;
+    esac
   fi
-  if [ ! -S "$SB_SOCK" ] || ! pgrep -f 'fleet serve secrets-broker' >/dev/null 2>&1; then
+  # Spawn only when no broker process exists at all. A live process with
+  # a missing socket is still UNKNOWN/owned; spawning may collide on TCP
+  # and produce the unlinked-inode failure (code#21948).
+  if ! pgrep -f 'fleet serve secrets-broker' >/dev/null 2>&1; then
     mkdir -p /home/hatch/.cache/secrets-broker /home/hatch/.config/secrets-broker
     exec 9>"/home/hatch/.cache/secrets-broker/.broker-ensure.lock"
     if flock -n 9; then
-      if [ -n "$FLEET_BIN_OK" ] && [ -s /home/hatch/.config/secrets-broker/token ]; then
+      # Recheck after acquiring the start lock. If no broker owns the
+      # socket, removing a stale pathname is safe; a live process blocks
+      # both removal and respawn.
+      if ! pgrep -f 'fleet serve secrets-broker' >/dev/null 2>&1; then
+        rm -f "$SB_SOCK"
+      fi
+      if ! pgrep -f 'fleet serve secrets-broker' >/dev/null 2>&1 &&
+        [ -n "$FLEET_BIN_OK" ] && [ -s /home/hatch/.config/secrets-broker/token ]; then
         # PATH must include a `bws`: the broker shells out to it for
         # every vault refresh (2026-11-22).
         setsid nohup env PATH="/home/hatch/.local/share/hatch-recovery/bin:/home/hatch/tools/bin:/home/hatch/tools:$PATH" \
