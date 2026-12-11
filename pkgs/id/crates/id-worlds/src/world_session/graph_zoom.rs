@@ -1,6 +1,13 @@
 //! Local graph viewport zoom state. Pinch samples update presentation state and
 //! never become remote pointer or capability frames.
 
+use std::collections::BTreeMap;
+
+/// Smallest graph zoom scale.
+pub const MIN_GRAPH_SCALE: f64 = 0.5;
+/// Largest graph zoom scale.
+pub const MAX_GRAPH_SCALE: f64 = 4.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewportTransform {
     pub offset_x: f64,
@@ -52,6 +59,19 @@ struct Point {
     y: f64,
 }
 
+impl Point {
+    fn midpoint(self, other: Self) -> Self {
+        Self {
+            x: (self.x + other.x) / 2.0,
+            y: (self.y + other.y) / 2.0,
+        }
+    }
+
+    fn distance(self, other: Self) -> f64 {
+        (self.x - other.x).hypot(self.y - other.y)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct PinchBaseline {
     first_pointer_id: u64,
@@ -65,16 +85,151 @@ struct PinchBaseline {
 pub struct GraphZoomModel {
     transform: ViewportTransform,
     gesture: ZoomGesture,
+    contacts: BTreeMap<u64, Point>,
+    baseline: Option<PinchBaseline>,
+    cancelled_until_empty: bool,
 }
 
 impl GraphZoomModel {
     pub fn handle(&mut self, input: ZoomInput) -> ZoomSnapshot {
-        // The fixture test fails until the local gesture model is implemented.
-        let _ = input;
+        match input {
+            ZoomInput::Down { pointer_id, x, y } => {
+                if !x.is_finite() || !y.is_finite() {
+                    return self.snapshot();
+                }
+                if self.cancelled_until_empty || self.contacts.contains_key(&pointer_id) {
+                    self.contacts.entry(pointer_id).or_insert(Point { x, y });
+                    self.cancelled_until_empty = true;
+                    self.baseline = None;
+                    self.gesture = ZoomGesture::Cancelled;
+                    return self.snapshot();
+                }
+                self.contacts.insert(pointer_id, Point { x, y });
+                match self.contacts.len() {
+                    1 => self.gesture = ZoomGesture::Single { pointer_id },
+                    2 => self.begin_pinch(),
+                    _ => {
+                        self.cancelled_until_empty = true;
+                        self.baseline = None;
+                        self.gesture = ZoomGesture::Cancelled;
+                    }
+                }
+            }
+            ZoomInput::Move { pointer_id, x, y } => {
+                if !x.is_finite() || !y.is_finite() || self.cancelled_until_empty {
+                    return self.snapshot();
+                }
+                let Some(point) = self.contacts.get_mut(&pointer_id) else {
+                    return self.snapshot();
+                };
+                *point = Point { x, y };
+                if matches!(self.gesture, ZoomGesture::Pinch { .. }) {
+                    self.update_pinch();
+                }
+            }
+            ZoomInput::Up { pointer_id } => {
+                self.contacts.remove(&pointer_id);
+                if self.cancelled_until_empty {
+                    if self.contacts.is_empty() {
+                        self.cancelled_until_empty = false;
+                        self.gesture = ZoomGesture::Idle;
+                    }
+                    return self.snapshot();
+                }
+                if matches!(
+                    self.gesture,
+                    ZoomGesture::Pinch {
+                        first_pointer_id,
+                        second_pointer_id
+                    } if pointer_id == first_pointer_id || pointer_id == second_pointer_id
+                ) {
+                    self.baseline = None;
+                    self.gesture = self
+                        .contacts
+                        .keys()
+                        .next()
+                        .copied()
+                        .map_or(ZoomGesture::Idle, |pointer_id| ZoomGesture::Single {
+                            pointer_id,
+                        });
+                } else if self.gesture == (ZoomGesture::Single { pointer_id }) {
+                    self.gesture = ZoomGesture::Idle;
+                }
+            }
+            ZoomInput::Cancel => {
+                self.contacts.clear();
+                self.baseline = None;
+                self.cancelled_until_empty = false;
+                self.gesture = ZoomGesture::Idle;
+            }
+        }
+        self.snapshot()
+    }
+
+    fn snapshot(&self) -> ZoomSnapshot {
         ZoomSnapshot {
             gesture: self.gesture,
             transform: self.transform,
         }
+    }
+
+    fn begin_pinch(&mut self) {
+        let mut ids = self.contacts.keys().copied();
+        let (Some(first_pointer_id), Some(second_pointer_id)) = (ids.next(), ids.next()) else {
+            return;
+        };
+        self.gesture = ZoomGesture::Pinch {
+            first_pointer_id,
+            second_pointer_id,
+        };
+        self.baseline = None;
+        self.update_pinch();
+    }
+
+    fn update_pinch(&mut self) {
+        let ZoomGesture::Pinch {
+            first_pointer_id,
+            second_pointer_id,
+        } = self.gesture
+        else {
+            return;
+        };
+        let (Some(first), Some(second)) = (
+            self.contacts.get(&first_pointer_id).copied(),
+            self.contacts.get(&second_pointer_id).copied(),
+        ) else {
+            return;
+        };
+        let centroid = first.midpoint(second);
+        let distance = first.distance(second);
+        let Some(baseline) = self.baseline else {
+            if distance > 0.0 {
+                self.baseline = Some(PinchBaseline {
+                    first_pointer_id,
+                    second_pointer_id,
+                    centroid,
+                    distance,
+                    transform: self.transform,
+                });
+            }
+            return;
+        };
+        if baseline.first_pointer_id != first_pointer_id
+            || baseline.second_pointer_id != second_pointer_id
+            || baseline.distance <= 0.0
+        {
+            return;
+        }
+        let requested_scale = baseline.transform.scale * distance / baseline.distance;
+        let scale = requested_scale.clamp(MIN_GRAPH_SCALE, MAX_GRAPH_SCALE);
+        let scale_ratio = scale / baseline.transform.scale;
+        self.transform = ViewportTransform {
+            offset_x: centroid.x
+                - scale_ratio * (baseline.centroid.x - baseline.transform.offset_x),
+            offset_y: centroid.y
+                - scale_ratio * (baseline.centroid.y - baseline.transform.offset_y),
+            scale,
+        };
     }
 }
 

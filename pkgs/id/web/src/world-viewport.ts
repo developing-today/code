@@ -13,6 +13,8 @@ export type PaneMetrics = {
 export type ViewportCells = { width: number; height: number };
 
 export type ViewportTransform = { offsetX: number; offsetY: number; scale: number };
+export const MIN_GRAPH_SCALE = 0.5;
+export const MAX_GRAPH_SCALE = 4;
 export type ZoomGesture =
   | { kind: "idle" }
   | { kind: "single"; pointerId: number }
@@ -28,9 +30,108 @@ export type ZoomInput =
 /** Local-only pinch state; this never emits a remote input frame. */
 export class GraphZoomModel {
   #snapshot: ZoomSnapshot = { gesture: { kind: "idle" }, transform: { offsetX: 0, offsetY: 0, scale: 1 } };
+  #contacts = new Map<number, { x: number; y: number }>();
+  #baseline: { pointerIds: [number, number]; centroid: { x: number; y: number }; distance: number; transform: ViewportTransform } | null = null;
+  #cancelledUntilEmpty = false;
 
-  handle(_input: ZoomInput): ZoomSnapshot {
-    return this.#snapshot;
+  handle(input: ZoomInput): ZoomSnapshot {
+    switch (input.type) {
+      case "down": {
+        if (!Number.isFinite(input.x) || !Number.isFinite(input.y)) return this.#current();
+        if (this.#cancelledUntilEmpty || this.#contacts.has(input.id)) {
+          if (!this.#contacts.has(input.id)) this.#contacts.set(input.id, { x: input.x, y: input.y });
+          this.#cancelledUntilEmpty = true;
+          this.#baseline = null;
+          this.#snapshot = { ...this.#snapshot, gesture: { kind: "cancelled" } };
+          return this.#current();
+        }
+        this.#contacts.set(input.id, { x: input.x, y: input.y });
+        if (this.#contacts.size === 1) {
+          this.#snapshot = { ...this.#snapshot, gesture: { kind: "single", pointerId: input.id } };
+        } else if (this.#contacts.size === 2) {
+          this.#beginPinch();
+        } else {
+          this.#cancelledUntilEmpty = true;
+          this.#baseline = null;
+          this.#snapshot = { ...this.#snapshot, gesture: { kind: "cancelled" } };
+        }
+        return this.#current();
+      }
+      case "move": {
+        if (!Number.isFinite(input.x) || !Number.isFinite(input.y) || this.#cancelledUntilEmpty) return this.#current();
+        if (!this.#contacts.has(input.id)) return this.#current();
+        this.#contacts.set(input.id, { x: input.x, y: input.y });
+        if (this.#snapshot.gesture.kind === "pinch") this.#updatePinch();
+        return this.#current();
+      }
+      case "up": {
+        this.#contacts.delete(input.id);
+        if (this.#cancelledUntilEmpty) {
+          if (this.#contacts.size === 0) {
+            this.#cancelledUntilEmpty = false;
+            this.#snapshot = { ...this.#snapshot, gesture: { kind: "idle" } };
+          }
+          return this.#current();
+        }
+        const gesture = this.#snapshot.gesture;
+        if (gesture.kind === "pinch" && gesture.pointerIds.includes(input.id)) {
+          this.#baseline = null;
+          const [pointerId] = this.#contacts.keys();
+          this.#snapshot = { ...this.#snapshot, gesture: pointerId === undefined ? { kind: "idle" } : { kind: "single", pointerId } };
+        } else if (gesture.kind === "single" && gesture.pointerId === input.id) {
+          this.#snapshot = { ...this.#snapshot, gesture: { kind: "idle" } };
+        }
+        return this.#current();
+      }
+      case "cancel":
+        this.#contacts.clear();
+        this.#baseline = null;
+        this.#cancelledUntilEmpty = false;
+        this.#snapshot = { ...this.#snapshot, gesture: { kind: "idle" } };
+        return this.#current();
+    }
+  }
+
+  #beginPinch(): void {
+    const pointerIds = [...this.#contacts.keys()].sort((a, b) => a - b) as [number, number];
+    this.#snapshot = { ...this.#snapshot, gesture: { kind: "pinch", pointerIds } };
+    this.#baseline = null;
+    this.#updatePinch();
+  }
+
+  #updatePinch(): void {
+    const gesture = this.#snapshot.gesture;
+    if (gesture.kind !== "pinch") return;
+    const first = this.#contacts.get(gesture.pointerIds[0]);
+    const second = this.#contacts.get(gesture.pointerIds[1]);
+    if (first === undefined || second === undefined) return;
+    const centroid = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
+    const distance = Math.hypot(first.x - second.x, first.y - second.y);
+    if (this.#baseline === null) {
+      if (distance > 0) this.#baseline = { pointerIds: gesture.pointerIds, centroid, distance, transform: this.#snapshot.transform };
+      return;
+    }
+    const baseline = this.#baseline;
+    if (baseline.pointerIds[0] !== gesture.pointerIds[0] || baseline.pointerIds[1] !== gesture.pointerIds[1] || baseline.distance <= 0) return;
+    const requestedScale = baseline.transform.scale * distance / baseline.distance;
+    const scale = Math.max(MIN_GRAPH_SCALE, Math.min(MAX_GRAPH_SCALE, requestedScale));
+    const ratio = scale / baseline.transform.scale;
+    this.#snapshot = {
+      ...this.#snapshot,
+      transform: {
+        offsetX: centroid.x - ratio * (baseline.centroid.x - baseline.transform.offsetX),
+        offsetY: centroid.y - ratio * (baseline.centroid.y - baseline.transform.offsetY),
+        scale,
+      },
+    };
+  }
+
+  #current(): ZoomSnapshot {
+    const gesture = this.#snapshot.gesture;
+    const copiedGesture = gesture.kind === "pinch"
+      ? { kind: "pinch" as const, pointerIds: [...gesture.pointerIds] as [number, number] }
+      : { ...gesture };
+    return { gesture: copiedGesture, transform: { ...this.#snapshot.transform } };
   }
 }
 
