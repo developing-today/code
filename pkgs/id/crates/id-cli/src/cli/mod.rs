@@ -634,6 +634,11 @@ pub struct ServeArgs {
     /// `id host list` shows the states.
     #[arg(long, requires = "world", conflicts_with = "ephemeral")]
     pub world_host: bool,
+    /// JSON configuration for an already-synchronized member read replica.
+    /// The file names one hosted world, its replica directory, the pinned
+    /// writer source key, and that writer's signed admission lease.
+    #[arg(long, requires_all = ["world", "world_host"])]
+    pub world_member_read_replica_config: Option<PathBuf>,
     /// Serve worlds inside one jurisdiction partition (#3898). Every world
     /// this server creates is bound to the label before its first journal
     /// byte; a world bound to another partition, or never bound, is treated
