@@ -24,7 +24,7 @@ The [current issue map](current-issue-map.md) carries the operational pickup ord
 
 | Tier 1 | Tier 2 | Tier 3 | Tier 4 | Recorded | Open-issue | Partially landed | Inferred | Set aside | Landed |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 39 | 128 | 484 | 9 | 448 | 177 | 17 | 9 | 9 | 0 |
+| 39 | 128 | 484 | 9 | 446 | 179 | 17 | 9 | 9 | 0 |
 
 | ID | Filed work | Canonical prerequisites |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ The [current issue map](current-issue-map.md) carries the operational pickup ord
 | IDEA-0663 | [#21851 Find a past note through Atlas and reopen the permitted source](https://github.com/developing-today/code/issues/21851) | IDEA-0093, IDEA-0302, IDEA-0646 |
 | IDEA-0667 | [#21850 Manifest-derived ID app roster and per-surface evidence](https://github.com/developing-today/code/issues/21850) | IDEA-0452 |
 
-The [December filing census](../../../../doc/2026-12-11_id-pickup-review/phase2-filings.json) maps 47 earlier issues to 69 distinct ideas. All 69 issue numbers are now attached to their canonical rows. Among the 42 open filings, 62 recorded ideas moved to `open-issue` and two retained their `partially-landed` classification. Five closed filings retain their recorded status until code or acceptance evidence establishes what landed. Two existing ideas also gained current pickup issues for [bounded offline working sets #21852](https://github.com/developing-today/code/issues/21852) and [measured ECS performance classes #21853](https://github.com/developing-today/code/issues/21853). The census records historical status and issue fields at its basis commit.
+The [December filing census](../../../../doc/2026-12-11_id-pickup-review/phase2-filings.json) maps 47 earlier issues to 69 distinct ideas. All 69 issue numbers are now attached to their canonical rows. Among the 42 open filings, 62 recorded ideas moved to `open-issue` and two retained their `partially-landed` classification. Five closed filings retain their recorded status until code or acceptance evidence establishes what landed. Four existing ideas also gained current pickup issues for [bounded offline working sets #21852](https://github.com/developing-today/code/issues/21852), [measured ECS performance classes #21853](https://github.com/developing-today/code/issues/21853), [invitation-based friend hosting #21855](https://github.com/developing-today/code/issues/21855), and [portable checklist localization #21857](https://github.com/developing-today/code/issues/21857). The census records historical status and issue fields at its basis commit.
 
 ## The dependency graph
 
@@ -207,7 +207,7 @@ The nine recorded set-asides remain unchanged so rejected, superseded, or duplic
 
 ## Change log
 
-- 2026-12-10 — Reconciled 69 historical issue mappings from the dated filing census and attached two new pickup issues to existing ideas. Open-issue reachability is reflected in the priority tables.
+- 2026-12-10 — Reconciled 69 historical issue mappings from the dated filing census and attached four new pickup issues to existing ideas. Open-issue reachability is reflected in the priority tables.
 
 - 2026-12-10 — Added 8 published pickup issues, audited reciprocal edges, and recomputed the displayed Tier 1 and Tier 2 priority tables.
 
