@@ -17,7 +17,17 @@ const SERVER_S3 = "// no applier loop started\n";
 const ANSWER = "actions-exec-ext:h1:1@2026-12-11T05:00:00Z";
 const APPLIED_LEDGER = JSON.stringify({
   version: 1,
-  records: [{ answerId: ANSWER, ledgerId: "h1", handle: "h1", approve: true, answeredAt: "2026-12-11T05:00:00Z", state: "applied", updatedAt: "2026-12-11T05:00:01Z" }],
+  records: [
+    {
+      answerId: ANSWER,
+      ledgerId: "h1",
+      handle: "h1",
+      approve: true,
+      answeredAt: "2026-12-11T05:00:00Z",
+      state: "applied",
+      updatedAt: "2026-12-11T05:00:01Z",
+    },
+  ],
 });
 const EMPTY_LEDGER = JSON.stringify({ version: 1, records: [] });
 
@@ -27,10 +37,14 @@ async function fixture(files) {
   return {
     dir,
     args: (...extra) => [
-      "--deployed-applier", join(dir, "applier.ts"),
-      "--deployed-server", join(dir, "server.ts"),
-      "--ledger-file", join(dir, "ledger.json"),
-      "--answer-id", ANSWER,
+      "--deployed-applier",
+      join(dir, "applier.ts"),
+      "--deployed-server",
+      join(dir, "server.ts"),
+      "--ledger-file",
+      join(dir, "ledger.json"),
+      "--answer-id",
+      ANSWER,
       ...extra,
     ],
   };
@@ -102,10 +116,14 @@ describe("verify-actions-exec-apply verdicts", () => {
     const dir = await mkdtemp(join(tmpdir(), "verify-apply-"));
     cleanups.push(dir);
     const r = await run([
-      "--deployed-applier", join(dir, "missing.ts"),
-      "--deployed-server", join(dir, "server.ts"),
-      "--ledger-file", join(dir, "ledger.json"),
-      "--answer-id", ANSWER,
+      "--deployed-applier",
+      join(dir, "missing.ts"),
+      "--deployed-server",
+      join(dir, "server.ts"),
+      "--ledger-file",
+      join(dir, "ledger.json"),
+      "--answer-id",
+      ANSWER,
     ]);
     expect(r.code).toBe(2);
     expect(r.err).toMatch(/cannot read deployed applier/);

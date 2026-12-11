@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "muse" / "init-ensure.sh"
 IDLE = '{"serving":false,"refreshing":false}'
 
-FAKES = r'''
+FAKES = r"""
 record() { printf '%s\n' "$*" >>"$TRACE"; }
 pgrep() {
   if [ "$1" = -P ]; then [ "$CHILD" = 1 ]; return; fi
@@ -62,7 +62,7 @@ flock() {
   return 0
 }
 setsid() { record spawn; }
-'''
+"""
 
 
 class SecretsBrokerSafetyTest(unittest.TestCase):
@@ -83,11 +83,23 @@ class SecretsBrokerSafetyTest(unittest.TestCase):
             state.write_text(overrides.pop("initial", "live"))
             trace = root / "trace"
             trace.touch()
-            env = dict(os.environ, STATE=str(state), TRACE=str(trace),
-                       UDS_BODY=IDLE, TCP_BODY=IDLE, UDS_RC="0", TCP_RC="0",
-                       AGE="1000", CHILD="0", OTHER="0", PS_MODE="normal",
-                       EXIT_ON="term", AFTER_EXIT="absent", PGREP_ERROR="0",
-                       ARRIVE_AT_LOCK="0")
+            env = dict(
+                os.environ,
+                STATE=str(state),
+                TRACE=str(trace),
+                UDS_BODY=IDLE,
+                TCP_BODY=IDLE,
+                UDS_RC="0",
+                TCP_RC="0",
+                AGE="1000",
+                CHILD="0",
+                OTHER="0",
+                PS_MODE="normal",
+                EXIT_ON="term",
+                AFTER_EXIT="absent",
+                PGREP_ERROR="0",
+                ARRIVE_AT_LOCK="0",
+            )
             present = overrides.pop("socket_present", False)
             expect_log = overrides.pop("expect_log", False)
             env.update({key: str(value) for key, value in overrides.items()})
@@ -97,8 +109,15 @@ class SecretsBrokerSafetyTest(unittest.TestCase):
                     sock.bind(str(root / ".config/secrets-broker/broker.sock"))
                 block = self.block.replace("/home/hatch", str(root))
                 result = subprocess.run(
-                    ["bash", "-c", "set -u\nFLEET_BIN_OK=fake\n" + FAKES + block + "\nwait\n"],
-                    env=env, capture_output=True, text=True, timeout=5,
+                    [
+                        "bash",
+                        "-c",
+                        "set -u\nFLEET_BIN_OK=fake\n" + FAKES + block + "\nwait\n",
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 if expect_log:
@@ -111,28 +130,42 @@ class SecretsBrokerSafetyTest(unittest.TestCase):
                 sock.close()
 
     def test_unknown_health_matrix_is_inert_even_without_socket(self):
-        unknown = ["", '{"serving":false,"refreshing":false', "not json",
-                   '{"serving":false,"refreshing":"false"}',
-                   '{"refreshing":false}', '[]', 'null',
-                   IDLE + " trailing", '{"serving":0,"refreshing":false}']
+        unknown = [
+            "",
+            '{"serving":false,"refreshing":false',
+            "not json",
+            '{"serving":false,"refreshing":"false"}',
+            '{"refreshing":false}',
+            "[]",
+            "null",
+            IDLE + " trailing",
+            '{"serving":0,"refreshing":false}',
+        ]
         for body, present in itertools.product(unknown, [False, True]):
             with self.subTest(body=body, socket_present=present):
-                self.assertEqual(self.run_leg(UDS_BODY=body, TCP_BODY=body,
-                                              socket_present=present), [])
+                self.assertEqual(
+                    self.run_leg(UDS_BODY=body, TCP_BODY=body, socket_present=present),
+                    [],
+                )
 
     def test_failed_curl_discards_even_complete_or_partial_output(self):
         for body in [IDLE, IDLE[:-1]]:
             with self.subTest(body=body):
-                self.assertEqual(self.run_leg(UDS_BODY=body, TCP_BODY=body,
-                                              UDS_RC=28, TCP_RC=18), [])
+                self.assertEqual(
+                    self.run_leg(UDS_BODY=body, TCP_BODY=body, UDS_RC=28, TCP_RC=18), []
+                )
 
     def test_positive_health_on_either_leg_wins(self):
         for flag, leg, present in itertools.product(
-                ["serving", "refreshing"], ["UDS_BODY", "TCP_BODY"], [False, True]):
+            ["serving", "refreshing"], ["UDS_BODY", "TCP_BODY"], [False, True]
+        ):
             body = '{"serving":false,"refreshing":false}'.replace(
-                f'"{flag}":false', f'"{flag}":true')
+                f'"{flag}":false', f'"{flag}":true'
+            )
             with self.subTest(flag=flag, leg=leg, present=present):
-                self.assertEqual(self.run_leg(**{leg: body, "socket_present": present}), [])
+                self.assertEqual(
+                    self.run_leg(**{leg: body, "socket_present": present}), []
+                )
 
     def test_young_or_child_busy_broker_is_inert(self):
         for overrides in [{"AGE": 899}, {"CHILD": 1}]:
@@ -142,8 +175,12 @@ class SecretsBrokerSafetyTest(unittest.TestCase):
     def test_idle_whitespace_json_and_one_unknown_leg_can_restart(self):
         for leg in ["UDS_BODY", "TCP_BODY"]:
             with self.subTest(leg=leg):
-                events = self.run_leg(**{leg: '{ "serving" : false, "refreshing" : false }',
-                                         ("TCP_BODY" if leg == "UDS_BODY" else "UDS_BODY"): ""})
+                events = self.run_leg(
+                    **{
+                        leg: '{ "serving" : false, "refreshing" : false }',
+                        ("TCP_BODY" if leg == "UDS_BODY" else "UDS_BODY"): "",
+                    }
+                )
                 self.assertEqual(events[0], "kill 101")
                 self.assertTrue(events[1].startswith("rm -f "), events)
                 self.assertEqual(events[2:], ["flock", "spawn"])
@@ -154,7 +191,9 @@ class SecretsBrokerSafetyTest(unittest.TestCase):
                 events = self.run_leg(PS_MODE=mode, EXIT_ON="never", expect_log=True)
                 self.assertEqual(events.count("sleep"), 20)
                 self.assertIn("kill -9 101", events)
-                self.assertFalse(any(e.startswith("rm ") or e == "spawn" for e in events))
+                self.assertFalse(
+                    any(e.startswith("rm ") or e == "spawn" for e in events)
+                )
 
     def test_pid_absence_is_exit_evidence_even_when_ps_is_unavailable(self):
         for mode in ["error", "empty"]:

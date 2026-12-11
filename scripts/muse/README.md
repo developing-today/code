@@ -56,13 +56,13 @@ and not required otherwise (userspace tailnet).
 
 ## Where things come from
 
-| Piece                                 | Source                                                                                                         |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `fleet`                               | GitHub release `fleet-static-<rev>` on this repo, asset `fleet-x86_64-linux-musl` (`nix build .#fleet-static`) |
-| `bws`, `restic`, `tailscale`, `tailscaled` | upstream releases, pinned by version, artifact URL and sha256 in `pinned-binaries.tsv` |
-| `~/.config`                           | restic repo `restic-sandbox-config` in R2                                                                      |
-| `~/tools`, dotfiles, the rest of home | restic repo `restic-sandbox-home` (one snapshot per top-level entry; latest of each)                           |
-| tailnet                               | `tailscale.auth-key`, joins as `muse`                                                                          |
+| Piece                                      | Source                                                                                                         |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `fleet`                                    | GitHub release `fleet-static-<rev>` on this repo, asset `fleet-x86_64-linux-musl` (`nix build .#fleet-static`) |
+| `bws`, `restic`, `tailscale`, `tailscaled` | upstream releases, pinned by version, artifact URL and sha256 in `pinned-binaries.tsv`                         |
+| `~/.config`                                | restic repo `restic-sandbox-config` in R2                                                                      |
+| `~/tools`, dotfiles, the rest of home      | restic repo `restic-sandbox-home` (one snapshot per top-level entry; latest of each)                           |
+| tailnet                                    | `tailscale.auth-key`, joins as `muse`                                                                          |
 
 Non-Fleet pins have one source: [`pinned-binaries.tsv`](pinned-binaries.tsv).
 The `tools` phase uses the table beside the script when present. A standalone
@@ -120,10 +120,10 @@ A match and `--check-only` never run the hooks.
 Gate hooks (both optional flags, each read-only and bounded by a
 10-second `timeout`, failing closed on timeout or unavailable `timeout`/`python3`):
 
-| Flag | Contract |
-| --- | --- |
+| Flag                            | Contract                                                                                                                                                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--broker-health-command <cmd>` | Runs under `bash -c`. Stdout must be a JSON object with an actual boolean `"refreshing": false`. `true` -> `deferred-refresh`; missing, failed, malformed, non-object, string `"false"`, `null` or other values -> `deferred-health`. |
-| `--safe-window-command <cmd>` | Runs under `bash -c`; exit 0 permits the swap, anything else -> `deferred-window`. Evaluated only after the broker hook permits. |
+| `--safe-window-command <cmd>`   | Runs under `bash -c`; exit 0 permits the swap, anything else -> `deferred-window`. Evaluated only after the broker hook permits.                                                                                                      |
 
 Both hooks receive `KEEPER_TARGET` (the installed target path), like
 `--health-command`. They must only observe state: do not start a refresh,
