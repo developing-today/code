@@ -135,6 +135,9 @@ pub struct WorldInviteArgs {
     /// verifiable signed app release; defaults to one use unless --uses is set.
     #[arg(long)]
     pub share: bool,
+    /// Write the same invitation as a private, create-only SVG QR image.
+    #[arg(long, requires = "share", value_name = "PATH")]
+    pub qr_svg: Option<PathBuf>,
 }
 
 /// The arguments of `id world install`, extracted into
@@ -274,6 +277,10 @@ pub struct WorldJoinArgs {
     /// One complete text invitation from `id world invite --share`.
     #[arg(long, value_name = "TEXT")]
     pub invitation: Option<String>,
+    /// Write a private, create-only JSON receipt after the invitation joins
+    /// and receives the world's first snapshot.
+    #[arg(long, requires = "invitation", value_name = "PATH")]
+    pub receipt: Option<PathBuf>,
     /// Replay events after this sequence instead of a full snapshot.
     #[arg(long)]
     pub after: Option<u64>,
@@ -326,6 +333,7 @@ impl fmt::Debug for WorldJoinArgs {
                 "invitation",
                 &self.invitation.as_ref().map(|_| "<redacted>"),
             )
+            .field("receipt", &self.receipt)
             .field("after", &self.after)
             .field("command_mode", &self.command_mode)
             .field("json", &self.json)

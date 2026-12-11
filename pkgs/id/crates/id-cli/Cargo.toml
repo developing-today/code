@@ -9,6 +9,7 @@ license = "MIT OR Apache-2.0"
 default = ["world-state", "sandbox-exec"]
 world-state = [
   "id-core/world-state",
+  "id-core/qr",
   "id-worlds/world-state",
   "dep:id-platform-gemini",
   "dep:id-platform-gopher",
