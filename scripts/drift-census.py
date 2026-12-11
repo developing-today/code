@@ -22,8 +22,9 @@ version request, or a caller-supplied snapshot); the module has no write path, a
 
 States:
   converged  pinned == running.
-  pending    running is behind, but inside the drift window (normal lag
-             between a pin landing and a converge pass picking it up).
+  pending    running is behind, but the running side converged inside
+             the drift window (its last activation falls within the
+             window, so a pass may still be settling).
   drifted    running is behind and beyond the drift window, or reports a
              version that cannot be read (the census never assumes a
              match it did not observe).
@@ -54,6 +55,10 @@ DEFAULT_WINDOW_S = 24 * 60 * 60
 
 # The seed inventory the design's §4 census names (section 7 inventory).
 LAPTOP_SERVICES = ("system-generation",)
+# The laptop plane's running side: the active generation's activation time.
+# lstat of this seam is read-only; following it would read the store path,
+# whose mtime is epoch 1.
+RUNNING_SYSTEM = Path("/run/current-system")
 SANDBOX_BINARIES = ("fleet", "tailscale", "bws", "op", "restic")
 
 # Version-probe arguments are per-binary: restic rejects --version and
@@ -264,6 +269,22 @@ def _lag_since(root: Path, rev: str, now: datetime) -> int | None:
     return max(0, int(now.timestamp()) - int(ts))
 
 
+def _running_generation_age_s(now: datetime) -> int | None:
+    """Age of the active system generation, in seconds.
+
+    §4 lag age is the running side's lag. The pin commit's own age is
+    main's activity, not the machine's staleness: a fresh commit used to
+    reset the row to `pending` for a full window while the generation
+    stayed days old. The activation time of `/run/current-system` is the
+    read-only record of when the machine last converged.
+    """
+    try:
+        activated = os.lstat(RUNNING_SYSTEM).st_mtime
+    except OSError:
+        return None
+    return max(0, int(now.timestamp() - activated))
+
+
 def collect_laptop(
     root: Path, now: datetime, window_s: int, fixture: dict | None = None
 ) -> list[Row]:
@@ -282,7 +303,7 @@ def collect_laptop(
                 running = json.loads(out).get("configurationRevision") or "unreadable"
             except ValueError:
                 pass
-        lag = _lag_since(root, pin, now) if pin != "unreadable" else None
+        lag = _running_generation_age_s(now) if running != "unreadable" else None
     rows = [
         evaluate(
             "laptop",
@@ -467,20 +488,20 @@ def collect_cloudflare(
     if not fixture:
         return []
     pin = fixture.get("main_rev", "unreadable")
-    lag = _lag_since(root, pin, now) if pin != "unreadable" else None
-    return [
-        evaluate(
-            "cloudflare",
-            worker,
-            pin,
-            fixture["workers"][worker],
-            None if fixture["workers"][worker] == pin else lag,
-            window_s,
-            [],
-            [],
+    rows = []
+    for worker, running in sorted(fixture.get("workers", {}).items()):
+        # A moving main pin must not reset an old deployment's drift window.
+        # Measure each running revision independently; missing commit history
+        # remains unknown (and therefore visible), never a fresh-pin estimate.
+        lag = (
+            _lag_since(root, running, now)
+            if running != pin and running != "unreadable"
+            else None
         )
-        for worker in sorted(fixture.get("workers", {}))
-    ]
+        rows.append(
+            evaluate("cloudflare", worker, pin, running, lag, window_s, [], [])
+        )
+    return rows
 
 
 # ------------------------------------------------------------- output

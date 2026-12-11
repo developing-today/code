@@ -1,5 +1,25 @@
 # Current ID issue map
 
+## December 11 pickup order
+
+Use the [ordered list of 502 issues](ordered-pickup.md) for the latest census and [ID through 2031](five-year-roadmap.md) for the first twelve weeks, application and platform decisions, and recovery tests. The [machine-readable census](evidence/pickup-census-2026-12-11.json) records the scope, rank and dependency evidence. Recheck active claims before pickup.
+
+[Atlas Notes search](https://github.com/developing-today/code/issues/21851) and [checklist VTODO export](https://github.com/developing-today/code/issues/21871) have landed. Keep the separate [session and personal notebook follow-up](https://github.com/developing-today/code/issues/21887) open until its full user-owned workflow is covered. The tables below preserve earlier pickup decisions.
+
+### Changes since the 21:59 UTC census
+
+The [two-host walkthroughs](../reference/app-witnesses.md) cover Meeting Planner
+and the basic HTML route for Atlas Notes. The [research ranking](research-idea-inventory.md)
+accounts for the new filings. Check the live issues before claiming a row.
+
+| Earlier pickup | What landed | Next decision |
+| --- | --- | --- |
+| Drive test batch | [Final open test](https://github.com/developing-today/code/pull/20954) | Reconcile the [six missing historical test citations](https://github.com/developing-today/code/issues/21054#issuecomment-7636710028) separately from the merge count. |
+| Roster, search and export | [Per-surface receipts](https://github.com/developing-today/code/pull/22601), [one permitted note revision](https://github.com/developing-today/code/pull/22580) and [basic HTML](https://github.com/developing-today/code/pull/22582) | Resolve [passage citations](https://github.com/developing-today/code/issues/22586) before adding them to [reading collections](https://github.com/developing-today/code/issues/22590). |
+| Meeting Planner | [Web and terminal calendar export](https://github.com/developing-today/code/pull/22579) | Move only a [selected date](https://github.com/developing-today/code/issues/22595) to a new draft. |
+| Input | [Terminal keys](https://github.com/developing-today/code/pull/22581), [motion contract](https://github.com/developing-today/code/pull/21862), [tag decoder](https://github.com/developing-today/code/pull/21867) and [pinch model](https://github.com/developing-today/code/pull/21882) | Wire the host adapters. Keep actual sensor and assistive hardware runs distinct. |
+| Preservation | [Permitted snapshot packaging](https://github.com/developing-today/code/pull/22578) | Verify [migration fidelity](https://github.com/developing-today/code/issues/22585) and [clean-host recovery](https://github.com/developing-today/code/issues/22587). |
+
 ## App pickup after the December 10 census
 
 | Product                   | Demonstrated                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Next pickup                                                                                                                                                                                                                                        |

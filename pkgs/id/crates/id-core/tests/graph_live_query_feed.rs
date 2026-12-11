@@ -9,6 +9,7 @@
 )]
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use id_core::graph::live_query::{
     FeedError, QueryFeed, decode_row_key, query_vis_key, row_key, support_of,
@@ -23,6 +24,7 @@ use id_core::graph::query::{
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
+use proptest::prelude::*;
 
 struct Reads {
     graphs: BTreeSet<u8>,
@@ -172,7 +174,7 @@ fn snapshot(host: &mut LiveSubHost, id: SubId) -> (Vec<(Vec<String>, usize)>, bo
 
 fn ops(host: &mut LiveSubHost, id: SubId) -> Vec<DeltaOp> {
     match host.poll(id).unwrap() {
-        SubEvent::Delta { batch, .. } => batch.ops,
+        SubEvent::Delta { batch, .. } => batch.ops.clone(),
         other => panic!("expected a delta, got {other:?}"),
     }
 }
@@ -187,6 +189,47 @@ fn base() -> Vec<StoredAssertion> {
         fact(1, 2, "bob", "likes", "x"),
         fact(1, 3, "alice", "likes", "y"),
     ]
+}
+
+fn liked_facts(mask: u8) -> Vec<StoredAssertion> {
+    (0u8..8)
+        .filter(|index| mask & (1 << index) != 0)
+        .map(|index| {
+            fact(
+                1,
+                u32::from(index) + 1,
+                &format!("subject-{index}"),
+                "likes",
+                &format!("object-{}", index % 3),
+            )
+        })
+        .collect()
+}
+
+fn join_facts(mask: u8) -> Vec<StoredAssertion> {
+    let mut facts = Vec::new();
+    for edge in 0u8..4 {
+        if mask & (1 << edge) != 0 {
+            facts.push(fact(
+                1,
+                u32::from(edge) + 1,
+                &format!("a{}", edge / 2),
+                "knows",
+                &format!("b{}", edge % 2),
+            ));
+        }
+        let like_bit = edge + 4;
+        if mask & (1 << like_bit) != 0 {
+            facts.push(fact(
+                1,
+                u32::from(like_bit) + 1,
+                &format!("b{}", edge / 2),
+                "likes",
+                &format!("tea{}", edge % 2),
+            ));
+        }
+    }
+    facts
 }
 
 #[test]
@@ -248,6 +291,210 @@ fn first_refresh_seeds_the_view_and_later_ones_commit_only_changes() {
 }
 
 #[test]
+fn one_pattern_refresh_spends_query_budget_only_on_changed_assertions() {
+    let policy = reads(&[1], 0);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(base()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+
+    // One old assertion is removed and one new assertion is added. A full
+    // evaluation of the three-row snapshot exceeds this budget; evaluating
+    // only the two changed assertions does not.
+    let next = Snapshot::new(vec![
+        fact(1, 1, "alice", "likes", "x"),
+        fact(1, 2, "bob", "likes", "x"),
+        fact(1, 4, "carol", "likes", "z"),
+    ]);
+    let profile = Profile {
+        max_steps: 2,
+        ..Profile::INITIAL
+    };
+    let outcome = feed.refresh(&next, &policy, &profile, &mut host).unwrap();
+
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
+    assert_eq!(feed.rows(), vec![(key(&["x"]), 2), (key(&["z"]), 1)]);
+}
+
+#[test]
+fn duplicate_cross_graph_supports_fall_back_to_full_evaluation() {
+    let policy = reads(&[1, 2], 0);
+    let first = fact(1, 1, "alice", "likes", "x");
+    let mut second_graph = first.clone();
+    second_graph.graph = LogicalGraphId::new([2; 32]);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(vec![first, second_graph.clone()]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(vec![second_graph]),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+
+    assert_eq!(outcome.head, None);
+    assert_eq!(feed.rows(), vec![(key(&["x"]), 1)]);
+}
+
+#[test]
+fn reused_support_id_moves_between_result_rows_without_stale_row() {
+    let policy = reads(&[1], 0);
+    let first = fact(1, 1, "alice", "likes", "x");
+    let mut replacement = fact(1, 1, "alice", "likes", "z");
+    // Deliberately reuse the support digest and index across distinct
+    // assertion identities, matching the host's support identity contract.
+    replacement.record = EnvelopeId::from_content_id(ContentId::new(
+        HashProfile::AtlasChunkSha256Utf8,
+        *first.record.content_id().digest(),
+    ));
+
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(vec![first]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(vec![replacement]),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
+    assert_eq!(feed.rows(), vec![(key(&["z"]), 1)]);
+}
+
+proptest! {
+    #[test]
+    fn one_pattern_incremental_rows_match_full_evaluation(before in any::<u8>(), after in any::<u8>()) {
+        let policy = reads(&[1], 0);
+        let mut incremental_host = host();
+        let mut incremental = QueryFeed::new(&[9; 32], liked(), 1_000);
+        incremental
+            .refresh(
+                &Snapshot::new(liked_facts(before)),
+                &policy,
+                &Profile::INITIAL,
+                &mut incremental_host,
+            )
+            .unwrap();
+        incremental
+            .refresh(
+                &Snapshot::new(liked_facts(after)),
+                &policy,
+                &Profile::INITIAL,
+                &mut incremental_host,
+            )
+            .unwrap();
+
+        // The oracle is a fresh feed, which computes the complete query result
+        // from the target snapshot without using incremental state.
+        let mut oracle_host = host();
+        let mut oracle = QueryFeed::new(&[9; 32], liked(), 1_000);
+        oracle
+            .refresh(
+                &Snapshot::new(liked_facts(after)),
+                &policy,
+                &Profile::INITIAL,
+                &mut oracle_host,
+            )
+            .unwrap();
+        prop_assert_eq!(incremental.rows(), oracle.rows());
+    }
+
+    #[test]
+    fn incremental_join_rows_match_full_evaluation(before in any::<u8>(), after in any::<u8>()) {
+        let policy = reads(&[1], 0);
+        let profile = Profile {
+            row_ceiling: 1,
+            ..Profile::INITIAL
+        };
+        let mut incremental_host = host();
+        let mut incremental = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+        incremental
+            .refresh(
+                &Snapshot::new(join_facts(before)),
+                &policy,
+                &profile,
+                &mut incremental_host,
+            )
+            .unwrap();
+        incremental
+            .refresh(
+                &Snapshot::new(join_facts(after)),
+                &policy,
+                &profile,
+                &mut incremental_host,
+            )
+            .unwrap();
+
+        // A fresh feed is the full-evaluation oracle for the target snapshot.
+        let mut oracle_host = host();
+        let mut oracle = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+        oracle
+            .refresh(
+                &Snapshot::new(join_facts(after)),
+                &policy,
+                &profile,
+                &mut oracle_host,
+            )
+            .unwrap();
+        prop_assert_eq!(incremental.rows(), oracle.rows());
+    }
+}
+
+#[test]
+fn multi_pattern_refresh_spends_query_budget_only_on_affected_joins() {
+    let policy = reads(&[1], 0);
+    let mut initial: Vec<_> = (0u32..64)
+        .map(|index| fact(1, index + 1, &format!("noise-{index}"), "knows", "nobody"))
+        .collect();
+    initial.push(fact(1, 65, "alice", "knows", "bea"));
+
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+    feed.refresh(
+        &Snapshot::new(initial.clone()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+
+    initial.push(fact(1, 1_000, "bea", "likes", "tea"));
+    let profile = Profile {
+        max_steps: 2,
+        ..Profile::INITIAL
+    };
+    let outcome = feed
+        .refresh(&Snapshot::new(initial), &policy, &profile, &mut host)
+        .unwrap();
+
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 0));
+    assert_eq!(feed.rows(), vec![(key(&["alice", "tea"]), 1)]);
+}
+
+#[test]
 fn changes_in_unreadable_graphs_never_reach_the_view() {
     let policy = reads(&[1], 0);
     let mut host = host();
@@ -269,6 +516,35 @@ fn changes_in_unreadable_graphs_never_reach_the_view() {
         .unwrap();
     assert_eq!(outcome.head, None);
     assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
+}
+
+#[test]
+fn unreadable_join_assertions_never_reach_the_live_view() {
+    let policy = reads(&[1], 0);
+    let known = fact(1, 1, "alice", "knows", "bea");
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+    feed.refresh(
+        &Snapshot::new(vec![known.clone()]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    let id = subscribe(&mut host, &feed);
+    snapshot(&mut host, id);
+
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(vec![known, fact(2, 2, "bea", "likes", "secret")]),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+    assert_eq!(outcome.head, None);
+    assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
+    assert!(feed.rows().is_empty());
 }
 
 #[test]
@@ -462,4 +738,151 @@ fn row_keys_round_trip_and_reject_truncation() {
         );
     }
     assert_eq!(decode_row_key(&encoded[..first]).unwrap(), values[..1]);
+}
+
+fn percentile_ms(samples: &[Duration], percentile: usize) -> f64 {
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    let index = ((sorted.len() - 1) * percentile).div_ceil(100);
+    sorted[index.min(sorted.len() - 1)].as_secs_f64() * 1_000.0
+}
+
+/// Cohort-shared fan-out profile for #21460's next slice. One
+/// [`QueryFeed`] per visibility scope evaluates and commits once per
+/// commit, and every subscriber of that scope receives the same delta
+/// batch. This is the shared path the per-subscription profile in
+/// `graph_subscription_live_deltas.rs` measured at 51.4 commits/s for
+/// 1,000 subscribers.
+///
+/// Run explicitly with
+/// `cargo test -p id-core --test graph_live_query_feed live_sub_cohort_fanout_profile -- --ignored --nocapture`
+///
+/// Oracle: **invariant** — subscribers only receive rows from the graph
+/// their policy may read, and within one visibility cohort every
+/// subscriber receives the same batch digest on every commit. The
+/// elapsed time and p50/p95/p99 commit times are the measurement output.
+#[test]
+#[ignore = "manual GraphSub cohort fan-out profile; dispatch remotely or run under the laptop build lock"]
+fn live_sub_cohort_fanout_profile() {
+    const COMMITS: usize = 1_000;
+
+    for subscriber_count in [100_usize, 1_000] {
+        let policy_a = reads(&[1], 0);
+        let policy_b = reads(&[2], 0);
+        let profile = Profile::INITIAL;
+        let mut host = LiveSubHost::new(HostConfig {
+            store_epoch: 1,
+            retention: 16,
+            ring_cap: 8,
+        });
+        let mut feed_a = QueryFeed::new(&[1; 32], liked(), 1_000);
+        let mut feed_b = QueryFeed::new(&[2; 32], liked(), 1_000);
+        let initial = Snapshot::new(vec![
+            fact(1, 1, "alice", "likes", "x0"),
+            fact(2, 1, "bob", "likes", "y0"),
+        ]);
+        feed_a
+            .refresh(&initial, &policy_a, &profile, &mut host)
+            .unwrap();
+        feed_b
+            .refresh(&initial, &policy_b, &profile, &mut host)
+            .unwrap();
+
+        let mut subscribers = Vec::with_capacity(subscriber_count);
+        for index in 0..subscriber_count {
+            let feed = if index % 2 == 0 { &feed_a } else { &feed_b };
+            let expected_prefix = if index % 2 == 0 { "x" } else { "y" };
+            let id = host
+                .register(Registration {
+                    vis_key: feed.vis_key(),
+                    initial_credits: 2,
+                    resume: None,
+                    page_rows: 1,
+                })
+                .unwrap();
+            let SubEvent::SnapshotPage { rows, complete, .. } = host.poll(id).unwrap() else {
+                panic!("registration must deliver a snapshot page");
+            };
+            assert!(complete, "one page is the whole snapshot");
+            assert_eq!(rows.len(), 1, "only the authorized graph is visible");
+            let values = decode_row_key(&rows[0].key).unwrap();
+            assert!(
+                text(&values[0]).starts_with(expected_prefix),
+                "graph visibility crossed a subscriber boundary in the snapshot"
+            );
+            subscribers.push((id, index % 2 == 0, expected_prefix));
+        }
+
+        let mut commit_times = Vec::with_capacity(COMMITS);
+        let mut delivered = 0_usize;
+        let start = Instant::now();
+        for commit in 1..=COMMITS {
+            let commit_index = u32::try_from(commit + 1).unwrap();
+            let (object_a, object_b) = if commit % 2 == 0 {
+                ("x0", "y0")
+            } else {
+                ("x1", "y1")
+            };
+            let snapshot = Snapshot::new(vec![
+                fact(1, commit_index, "alice", "likes", object_a),
+                fact(2, commit_index, "bob", "likes", object_b),
+            ]);
+            let commit_start = Instant::now();
+            // Two evaluations per commit, one per visibility key, no
+            // matter how many subscribers are registered on each.
+            feed_a
+                .refresh(&snapshot, &policy_a, &profile, &mut host)
+                .unwrap();
+            feed_b
+                .refresh(&snapshot, &policy_b, &profile, &mut host)
+                .unwrap();
+            let mut cohort_digests = [None, None];
+            for (id, is_a, expected_prefix) in &subscribers {
+                host.grant_credits(*id, 1).unwrap();
+                let SubEvent::Delta { batch, .. } = host.poll(*id).unwrap() else {
+                    panic!("each visible change yields one delta per subscriber");
+                };
+                for op in batch.ops.iter() {
+                    let values = match op {
+                        DeltaOp::Insert { key, .. }
+                        | DeltaOp::Retract { key, .. }
+                        | DeltaOp::Update { key, .. } => decode_row_key(key).unwrap(),
+                    };
+                    assert!(
+                        text(&values[0]).starts_with(expected_prefix),
+                        "graph visibility crossed a subscriber boundary in a delta"
+                    );
+                }
+                let digest = batch.digest().unwrap();
+                let digest_slot = &mut cohort_digests[if *is_a { 0 } else { 1 }];
+                match digest_slot {
+                    Some(expected) => assert_eq!(
+                        *expected, digest,
+                        "one cohort must share one batch per commit"
+                    ),
+                    None => *digest_slot = Some(digest),
+                }
+                delivered += 1;
+            }
+            assert_ne!(
+                cohort_digests[0], cohort_digests[1],
+                "two visibility keys must not share a batch"
+            );
+            commit_times.push(commit_start.elapsed());
+        }
+        let elapsed = start.elapsed();
+        let commits_per_second = f64::from(u32::try_from(COMMITS).unwrap()) / elapsed.as_secs_f64();
+        eprintln!(
+            "GraphSub cohort fan-out: subscribers={subscriber_count} cohorts=2 commits={COMMITS} \
+             evaluations={} delivered={delivered} elapsed_ms={:.3} \
+             commits_per_second={commits_per_second:.1} commit_ms_p50={:.3} \
+             commit_ms_p95={:.3} commit_ms_p99={:.3} cross_scope_leaks=0",
+            2 * COMMITS,
+            elapsed.as_secs_f64() * 1_000.0,
+            percentile_ms(&commit_times, 50),
+            percentile_ms(&commit_times, 95),
+            percentile_ms(&commit_times, 99),
+        );
+        assert_eq!(delivered, subscriber_count * COMMITS);
+    }
 }

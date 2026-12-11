@@ -15,7 +15,7 @@
  *   /releases         milestone snapshots and close-out cards
  *   /attention        needs-attention: open reconcile findings and the
  *                     collector-checked invariants over the snapshots
- *   /quota            quota/usage: named as not yet in the tenant store
+ *   /quota            quota/usage: latest tenant projection with freshness
  *
  * Read-only: GETs only, SELECTs only, no token read or written on this
  * path (E §2.3). Absence renders honestly: a board with no snapshot
@@ -29,10 +29,12 @@ import type { ReleaseSnapshot } from "../read-api/releases.ts";
 import {
   loadBoardSummariesAsync,
   loadPoolAsync,
+  loadQuotaProjectionAsync,
   loadReleaseSnapshotsAsync,
   loadRoadmapRowsAsync,
 } from "../read-api/async-store.ts";
-import type { BoardSummary } from "../read-api/store.ts";
+import { eventsProjectionJson } from "../read-api/events-projection.ts";
+import type { BoardSummary, QuotaProjectionSnapshot } from "../read-api/store.ts";
 import { freshnessFromSummaries, programFromPool, type ProgramView } from "../read-api/waves.ts";
 
 export interface DashboardDeps {
@@ -157,6 +159,7 @@ const NAV: [string, string][] = [
   ["/releases", "Releases"],
   ["/attention", "Needs attention"],
   ["/quota", "Quota"],
+  ["/events", "Events"],
 ];
 
 const CSS = `body{font:14px/1.45 system-ui,sans-serif;margin:0;color:#1f2328;background:#fff}
@@ -396,11 +399,21 @@ export function renderAttention(
   return page("Needs attention", `<h2>Coverage and audit</h2>${audit}<h2>Open findings</h2>${open}`, renderedAt);
 }
 
-export function renderQuota(renderedAt: string): Response {
+export function renderQuota(snapshot: QuotaProjectionSnapshot | null, renderedAt: string): Response {
+  if (!snapshot) {
+    return page(
+      "Quota",
+      `<p>The quota projection is not loaded. No quota or usage values are available from the tenant store yet.</p>
+<p class="muted">Data freshness: latestSnapshotAt: null</p>`,
+      renderedAt,
+    );
+  }
   return page(
     "Quota",
-    `<p>Quota and usage are not in the tenant store yet. The laptop aggregator reads them from its own stores, and no
-hosted slice lands them in this database, so this page shows nothing rather than numbers it cannot back.</p>`,
+    `<dl><dt>Source</dt><dd>${e(snapshot.source)}</dd>
+<dt>Snapshot</dt><dd>${e(snapshot.snapshotId)}</dd>
+<dt>Data freshness</dt><dd>${e(snapshot.generatedAt)}</dd></dl>
+<h2>Quota and usage</h2><pre>${e(JSON.stringify(snapshot.quota, null, 2))}</pre>`,
     renderedAt,
   );
 }
@@ -425,6 +438,7 @@ export function createDashboardHandler(deps: DashboardDeps): (req: Request) => P
       path === "/releases" ||
       path === "/attention" ||
       path === "/quota" ||
+      path === "/events" ||
       BOARD_PATH.test(path) ||
       ITEM_PATH.test(path);
     if (!owned) return null;
@@ -444,7 +458,18 @@ export function createDashboardHandler(deps: DashboardDeps): (req: Request) => P
       const [findings, boards] = await Promise.all([loadOpenFindingsAsync(deps.db), loadBoardSummariesAsync(deps.db)]);
       return renderAttention(findings, auditChecks(boards), at);
     }
-    if (path === "/quota") return renderQuota(at);
+    if (path === "/quota") return renderQuota(await loadQuotaProjectionAsync(deps.db), at);
+    if (path === "/events") {
+      const result = await eventsProjectionJson(deps.db, new URL(req.url).searchParams, () => at);
+      if (result.status === 400) return page("Events", `<p>${e(result.body.error)}</p>`, at, 400);
+      if (result.status === 503) return page("Events", `<p>The events projection is not loaded. No event history is available from the tenant store yet.</p>
+<p class="muted">Data freshness: latestSnapshotAt: null</p>`, at);
+      return page("Events", `<p>This is a captured source page. Source health, activity coverage/gaps and pagination are copied evidence, not hosted guarantees. Filtering and pagination are not supported here.</p>
+<dl><dt>Source</dt><dd>${e(result.body.source)}</dd>
+<dt>Snapshot</dt><dd>${e(result.body.freshness?.snapshotId)}</dd>
+<dt>Data freshness</dt><dd>${e(result.body.freshness?.latestSnapshotAt)}</dd></dl>
+<h2>Captured events page</h2><pre>${e(JSON.stringify(result.body.page, null, 2))}</pre>`, at);
+    }
     const boardMatch = BOARD_PATH.exec(path);
     if (boardMatch) {
       let id: string;

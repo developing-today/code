@@ -95,6 +95,15 @@ pub const PLAZA_ABI_FAMILY: &str = "plaza";
 /// The guest ABI version programs target today; `plaza_abi_version` returns it.
 pub const PLAZA_ABI_VERSION: u32 = 1;
 
+/// The compiler dialect of the pinned guest/library profile (IDEA-0010,
+/// #22064): Roc source compiled for the plaza platform.
+pub const PLAZA_COMPILER_DIALECT: &str = "roc-v1";
+
+/// The state codec of the pinned guest/library profile (IDEA-0010,
+/// #22064): `plaza_snapshot` bytes are UTF-8 text, per
+/// `examples/roc-world/ABI.md`.
+pub const PLAZA_STATE_CODEC: &str = "utf8-text-v1";
+
 /// A program's portable identity (D1): author key, per-author name, the
 /// author's version claim, and the content hash that is the fact.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +145,35 @@ impl AbiDescriptor {
         Self {
             family: PLAZA_ABI_FAMILY.to_owned(),
             version: PLAZA_ABI_VERSION,
+        }
+    }
+}
+
+/// The named guest/library profile a payload was built for (IDEA-0010,
+/// #22064): the compiler dialect and state codec that, together with the
+/// manifest's [`AbiDescriptor`] and D1 identity, pin what this build
+/// hosts. A bundle that states no profile is a legacy bundle, admitted
+/// under the recorded legacy profile — the same rule as a guest without
+/// the `plaza_abi_version` getter. A bundle that states a profile this
+/// build does not host is refused at the profile check.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuestProfile {
+    /// The compiler dialect the payload was compiled from.
+    pub compiler_dialect: String,
+    /// The codec `plaza_snapshot` bytes are written in: the replay codec.
+    pub state_codec: String,
+}
+
+impl GuestProfile {
+    /// The profile every current guest targets: Roc source compiled for
+    /// the plaza platform, with UTF-8 snapshot text as the state codec
+    /// (`examples/roc-world/ABI.md`).
+    #[must_use]
+    pub fn plaza_v1() -> Self {
+        Self {
+            compiler_dialect: PLAZA_COMPILER_DIALECT.to_owned(),
+            state_codec: PLAZA_STATE_CODEC.to_owned(),
         }
     }
 }
@@ -201,6 +239,15 @@ pub struct BundleManifest {
     /// Missing means the release is unknown to the browser and must be held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capability_release: Option<CapabilityReleaseDeclaration>,
+    /// The named guest/library profile this program was built for
+    /// (IDEA-0010, #22064), signed with the manifest: the compiler
+    /// dialect and state codec, pinned alongside the ABI descriptor
+    /// and the D1 identity. Absent (the default) states no profile and
+    /// the bundle is admitted as a legacy bundle; a stated profile that
+    /// differs from [`GuestProfile::plaza_v1`] refuses the install at
+    /// the profile check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<GuestProfile>,
 }
 
 /// Authoritative release inputs. `requested` comes from the signed program
@@ -305,6 +352,9 @@ pub enum BundleError {
     /// The manifest names an ABI this build does not host.
     #[error("bundle refused at the abi check: {0}")]
     Abi(String),
+    /// The manifest states a guest/library profile this build does not host.
+    #[error("bundle refused at the profile check: {0}")]
+    Profile(String),
     /// The fork lineage is malformed.
     #[error("bundle refused at the lineage check: {0}")]
     Lineage(String),
@@ -345,6 +395,7 @@ impl BundleError {
             Self::Framing(_) => "framing",
             Self::Manifest(_) => "manifest",
             Self::Abi(_) => "abi",
+            Self::Profile(_) => "profile",
             Self::Lineage(_) => "lineage",
             Self::Payload(_) => "payload",
             Self::ContentHash { .. } => "content_hash",
@@ -633,7 +684,7 @@ pub fn export(
     spec: ProgramSpec<'_>,
     author: &SigningKey,
 ) -> Result<ProgramBundle, BundleError> {
-    seal(payload, spec, Vec::new(), None, author, None)
+    seal(payload, spec, Vec::new(), None, author, None, None)
 }
 
 /// Export an original program (empty lineage) with an optional signed author
@@ -649,7 +700,25 @@ pub fn export_with_changelog(
     changelog: Option<&str>,
     author: &SigningKey,
 ) -> Result<ProgramBundle, BundleError> {
-    seal(payload, spec, Vec::new(), changelog, author, None)
+    seal(payload, spec, Vec::new(), changelog, author, None, None)
+}
+
+/// Export an original program stating the guest/library profile it was
+/// built for (IDEA-0010, #22064). The stated profile is signed with the
+/// manifest and checked by the same [`check_manifest`] [`ProgramBundle::decode`]
+/// applies, so a profile this build does not host is refused before signing.
+///
+/// # Errors
+///
+/// The spec, payload or stated profile fails the checks
+/// [`ProgramBundle::decode`] applies; nothing is signed in that case.
+pub fn export_with_profile(
+    payload: Vec<u8>,
+    spec: ProgramSpec<'_>,
+    profile: GuestProfile,
+    author: &SigningKey,
+) -> Result<ProgramBundle, BundleError> {
+    seal(payload, spec, Vec::new(), None, author, None, Some(profile))
 }
 
 /// Export a bundle with a capability release declaration derived from its
@@ -660,7 +729,7 @@ pub fn export_with_capability_release(
     inputs: CapabilityReleaseInputs,
     author: &SigningKey,
 ) -> Result<ProgramBundle, BundleError> {
-    seal(payload, spec, Vec::new(), None, author, Some(inputs))
+    seal(payload, spec, Vec::new(), None, author, Some(inputs), None)
 }
 
 /// Fork `parent` as a new program signed by `author` (D3).
@@ -684,7 +753,7 @@ pub fn fork(
 ) -> Result<ProgramBundle, BundleError> {
     let mut lineage = parent.manifest.lineage.clone();
     lineage.push(parent.identity());
-    seal(payload, spec, lineage, None, author, None)
+    seal(payload, spec, lineage, None, author, None, None)
 }
 
 /// Fork `parent` as a new program signed by `author` with an optional signed
@@ -703,7 +772,7 @@ pub fn fork_with_changelog(
 ) -> Result<ProgramBundle, BundleError> {
     let mut lineage = parent.manifest.lineage.clone();
     lineage.push(parent.identity());
-    seal(payload, spec, lineage, changelog, author, None)
+    seal(payload, spec, lineage, changelog, author, None, None)
 }
 
 /// Fork a bundle while deriving a fresh, signed capability declaration for
@@ -717,7 +786,7 @@ pub fn fork_with_capability_release(
 ) -> Result<ProgramBundle, BundleError> {
     let mut lineage = parent.manifest.lineage.clone();
     lineage.push(parent.identity());
-    seal(payload, spec, lineage, None, author, Some(inputs))
+    seal(payload, spec, lineage, None, author, Some(inputs), None)
 }
 
 fn seal(
@@ -727,6 +796,7 @@ fn seal(
     changelog: Option<&str>,
     author: &SigningKey,
     release_inputs: Option<CapabilityReleaseInputs>,
+    profile: Option<GuestProfile>,
 ) -> Result<ProgramBundle, BundleError> {
     let content_hash = module_hash(&payload);
     let payload_sha256 = encode_hex(Sha256::digest(&payload).as_slice());
@@ -748,6 +818,7 @@ fn seal(
         http_fetch_sources: spec.http_fetch_sources.to_vec(),
         level: spec.level.cloned(),
         capability_release,
+        profile,
     };
     check_manifest(&manifest)?;
     check_payload(&payload)?;
@@ -971,6 +1042,14 @@ fn check_manifest(manifest: &BundleManifest) -> Result<VerifyingKey, BundleError
         return Err(BundleError::Abi(format!(
             "the payload targets {} v{}; this build hosts {PLAZA_ABI_FAMILY} v{PLAZA_ABI_VERSION}",
             manifest.abi.family, manifest.abi.version
+        )));
+    }
+    if let Some(profile) = &manifest.profile
+        && profile != &GuestProfile::plaza_v1()
+    {
+        return Err(BundleError::Profile(format!(
+            "the payload targets dialect {} with state codec {}; this build hosts dialect {PLAZA_COMPILER_DIALECT} with state codec {PLAZA_STATE_CODEC}",
+            profile.compiler_dialect, profile.state_codec
         )));
     }
     if manifest.lineage.len() > MAX_LINEAGE_DEPTH {
@@ -1662,6 +1741,62 @@ mod tests {
         let error = ProgramBundle::decode(&with_manifest(&bytes, edited.as_bytes())).unwrap_err();
         assert_eq!(error.check(), "abi", "{error}");
         assert!(error.to_string().contains("plaza v2"), "{error}");
+    }
+
+    #[test]
+    fn test_profile_pin_admitted_and_foreign_profiles_refused() {
+        // Oracle: the pinned plaza v1 profile in examples/roc-world/ABI.md
+        // (dialect roc-v1, state codec utf8-text-v1). A separately changed
+        // dialect or codec gets the expected refusal.
+        let key = alice();
+        let pinned = export_with_profile(
+            PAYLOAD.to_vec(),
+            spec("chess", 3),
+            GuestProfile::plaza_v1(),
+            &key,
+        )
+        .unwrap();
+        assert_eq!(pinned.manifest().profile, Some(GuestProfile::plaza_v1()));
+        let decoded = ProgramBundle::decode(&pinned.to_bytes()).unwrap();
+        assert_eq!(decoded.manifest().profile, Some(GuestProfile::plaza_v1()));
+        assert_eq!(decoded.record().verify().unwrap().profile, Some(GuestProfile::plaza_v1()));
+
+        for foreign in [
+            GuestProfile {
+                compiler_dialect: PLAZA_COMPILER_DIALECT.to_owned(),
+                state_codec: "cbor-v1".to_owned(),
+            },
+            GuestProfile {
+                compiler_dialect: "zig-v1".to_owned(),
+                state_codec: PLAZA_STATE_CODEC.to_owned(),
+            },
+        ] {
+            let error = export_with_profile(PAYLOAD.to_vec(), spec("chess", 3), foreign, &key)
+                .unwrap_err();
+            assert_eq!(error.check(), "profile", "{error}");
+        }
+
+        let bytes = pinned.to_bytes();
+        let (range, _) = layout(&bytes);
+        let manifest = std::str::from_utf8(&bytes[range]).unwrap();
+        let edited = manifest.replacen(
+            r#""state_codec":"utf8-text-v1""#,
+            r#""state_codec":"cbor-v1""#,
+            1,
+        );
+        assert_ne!(edited, manifest);
+        let error = ProgramBundle::decode(&with_manifest(&bytes, edited.as_bytes())).unwrap_err();
+        assert_eq!(error.check(), "profile", "{error}");
+        assert!(error.to_string().contains("cbor-v1"), "{error}");
+    }
+
+    #[test]
+    fn test_legacy_bundle_without_profile_still_admitted() {
+        // Oracle: ABI.md's legacy rule, applied to profiles: a bundle that
+        // states no profile is a legacy bundle and verifies as before.
+        let decoded = ProgramBundle::decode(&original().to_bytes()).unwrap();
+        assert_eq!(decoded.manifest().profile, None);
+        assert_eq!(decoded.record().verify().unwrap().profile, None);
     }
 
     #[test]

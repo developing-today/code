@@ -25,12 +25,12 @@ import { loadWorldSnapshot, saveWorldSnapshot, type StoredWorldSnapshot } from "
 import {
   loadOfflineWorkingSet,
   planOfflineWorkingSet,
+  observationsFromSelectedResponse,
   saveOfflineWorkingSet,
-  type OfflineWorkingSetObject,
   type OfflineWorkingSetPlan,
   type OfflineWorkingSetRequest,
 } from "./offline-working-set";
-import { applyScreenPatch, renderWorldSurface, type ScreenPatch, type ScreenSurface } from "./world-surface";
+import { applyScreenPatchAndRender, renderWorldSurface, type ScreenPatch, type ScreenSurface } from "./world-surface";
 import { viewportCellsForPane } from "./world-viewport";
 
 type WorldFrame = {
@@ -39,6 +39,7 @@ type WorldFrame = {
     | "event"
     | "view"
     | "records"
+    | "selected_records"
     | "documents"
     | "document"
     | "invite"
@@ -73,6 +74,8 @@ type WorldFrame = {
   invite?: { capability?: string; participant_id?: number; display_name?: string };
   capability?: string;
   records?: Record<string, unknown>;
+  requestId?: number;
+  selection?: unknown;
   names?: string[];
   size?: number;
   text?: string;
@@ -242,11 +245,19 @@ function initWorld(): void {
   let recordsAfter: string | null = null;
   let recordsPending = false;
   let recordsRefetch = false;
+  let pendingWorkingSetRequest: (OfflineWorkingSetRequest & { requestId: number }) | null = null;
+  let pendingWorkingSetPersist = false;
+  let nextWorkingSetRequestId = 1;
+  let workingSetRefetch = false;
   // Current-session records have fresh host authorization only after a
   // complete live records response. A cached snapshot is never enough to
   // assert that the grant is still current while disconnected.
   let liveRecordsReady = false;
   let liveRecordsWorld: string | null = null;
+  // A transport socket is not a joined world session. Input and other
+  // guest requests stay blocked until this connection receives an
+  // authorization-bearing server frame (snapshot/event/view).
+  let sessionJoined = false;
   let documentsNames: string[] = [];
   let documentsAfter: string | null = null;
   let documentsPages = 0;
@@ -374,9 +385,14 @@ function initWorld(): void {
     status.dataset.state = state;
   };
 
-  const invalidateWorkingSetPlan = (message: string) => {
+  const invalidateWorkingSetPlan = (message: string, cancelSelected = true) => {
     liveRecordsReady = false;
     liveRecordsWorld = null;
+    if (cancelSelected) {
+      pendingWorkingSetRequest = null;
+      pendingWorkingSetPersist = false;
+      workingSetRefetch = false;
+    }
     if (workingSetPlanButton) workingSetPlanButton.disabled = true;
     workingSetResults?.replaceChildren();
     if (workingSetStatus) workingSetStatus.textContent = message;
@@ -393,8 +409,7 @@ function initWorld(): void {
   };
 
   const renderSavedOfflineWorkingSet = (world: string | null) => {
-    if (!workingSetIds || !workingSetMaxObjects || !workingSetMaxBytes || !workingSetStatus || !workingSetResults)
-      return;
+    if (!workingSetIds || !workingSetMaxObjects || !workingSetMaxBytes || !workingSetStatus || !workingSetResults) return;
     workingSetResults.replaceChildren();
     const saved = loadOfflineWorkingSet(localStorage, window.location.host, world);
     if (!saved) {
@@ -418,37 +433,21 @@ function initWorld(): void {
 
   const revalidateSavedWorkingSet = () => {
     const saved = loadOfflineWorkingSet(localStorage, window.location.host, selectedWorld());
-    if (!saved || !workingSetStatus) return;
-    const inventory: OfflineWorkingSetObject[] = saved.ids.flatMap((id) => {
-      if (!Object.prototype.hasOwnProperty.call(records, id)) return [];
-      let encoded: string | undefined;
-      try {
-        encoded = JSON.stringify(records[id]);
-      } catch {
-        return [];
-      }
-      if (encoded === undefined) return [];
-      // The protocol returns only records authorized by the current
-      // capability and has no per-ID denial list. Absent IDs stay missing;
-      // the saved-record readback distinguishes local eviction from presence.
-      return [
-        {
-          id,
-          authorization: "granted" as const,
-          locallyAvailable: Object.prototype.hasOwnProperty.call(saved.savedRecords, id),
-          bytes: new TextEncoder().encode(encoded).byteLength,
-        },
-      ];
-    });
-    try {
-      const plan = planOfflineWorkingSet(saved, inventory);
-      renderWorkingSetItems(plan);
-      workingSetStatus.textContent =
-        `${plan.readyObjects} ready / ${plan.requestedObjects} requested; ` +
-        `${plan.readyBytes} / ${plan.maxBytes} bytes revalidated from local storage.`;
-    } catch {
-      workingSetStatus.textContent = "Saved working set could not be revalidated.";
-    }
+    // Multiple completed records refreshes coalesce behind the in-flight
+    // selected request rather than replacing its request-scoped evidence.
+    if (!saved || !workingSetStatus || !sessionJoined || socket?.readyState !== WebSocket.OPEN || pendingWorkingSetRequest) return;
+    pendingWorkingSetRequest = { ids: saved.ids, maxObjects: saved.maxObjects, maxBytes: saved.maxBytes, requestId: nextWorkingSetRequestId++ };
+    pendingWorkingSetPersist = false;
+    if (workingSetPlanButton) workingSetPlanButton.disabled = true;
+    socket.send(JSON.stringify({
+      type: "selected_records",
+      capability: capability.value.trim(),
+      requestId: pendingWorkingSetRequest.requestId,
+      ids: saved.ids,
+      maxObjects: saved.maxObjects,
+      maxBytes: saved.maxBytes,
+    }));
+    workingSetStatus.textContent = "Rechecking saved IDs with the joined world…";
   };
 
   const planLiveWorkingSet = () => {
@@ -472,60 +471,36 @@ function initWorld(): void {
       return;
     }
 
+    if (pendingWorkingSetRequest) return;
     const ids = workingSetIds.value
       .split(/[\n,]/)
       .map((id) => id.trim())
       .filter(Boolean);
     const maxObjects = Number(workingSetMaxObjects.value);
     const maxBytes = Number(workingSetMaxBytes.value);
-    const stored = loadWorldSnapshot(localStorage, window.location.host, selectedWorld());
-    const storedRecords = stored?.records ?? {};
-    const inventory: OfflineWorkingSetObject[] = [];
-    const encoder = new TextEncoder();
-
-    for (const [id, value] of Object.entries(records)) {
-      let encoded: string | undefined;
-      try {
-        encoded = JSON.stringify(value);
-      } catch {
-        // Values delivered as JSON frames should be serializable. If a
-        // future record type is not, leave it out instead of guessing size.
-      }
-      if (encoded === undefined) continue;
-      inventory.push({
-        id,
-        // These records arrived in the current capability-authorized live
-        // session. Offline cached state alone never gets this authorization.
-        authorization: "granted",
-        locallyAvailable: Object.prototype.hasOwnProperty.call(storedRecords, id),
-        bytes: encoder.encode(encoded).byteLength,
-      });
+    if (
+      ids.length === 0 || ids.length > 64 || new Set(ids).size !== ids.length ||
+      ids.some((id) => new TextEncoder().encode(id).byteLength > 256) ||
+      !Number.isSafeInteger(maxObjects) || maxObjects < 0 || maxObjects > 64 ||
+      !Number.isSafeInteger(maxBytes) || maxBytes < 0 || maxBytes > 786432
+    ) {
+      invalidateWorkingSetPlan("Enter up to 64 unique non-empty IDs and safe non-negative integer limits.");
+      return;
     }
-
-    try {
-      const request: OfflineWorkingSetRequest = { ids, maxObjects, maxBytes };
-      const plan = planOfflineWorkingSet(request, inventory);
-      if (!saveOfflineWorkingSet(localStorage, window.location.host, selectedWorld(), request, plan, records)) {
-        invalidateWorkingSetPlan("The working set could not be saved. No objects are marked ready offline.");
-        return;
-      }
-      const saved = loadOfflineWorkingSet(localStorage, window.location.host, selectedWorld());
-      if (!saved) {
-        invalidateWorkingSetPlan("The working set could not be read back. No objects are marked ready offline.");
-        return;
-      }
-      // The readback proves ready entries were persisted. Keep the live
-      // inventory facts for unselected entries so the UI can still explain
-      // that an available record was over budget instead of labeling it missing.
-      const persistedPlan = planOfflineWorkingSet(request, inventory);
-      renderWorkingSetItems(persistedPlan);
-      workingSetStatus.textContent =
-        `${persistedPlan.readyObjects} ready / ${persistedPlan.requestedObjects} requested; ` +
-        `${persistedPlan.readyBytes} / ${persistedPlan.maxBytes} bytes saved locally.`;
-      workingSetPlanButton.disabled = false;
-    } catch {
-      invalidateWorkingSetPlan("Enter unique non-empty IDs and non-negative integer limits.");
-    }
+    const request: OfflineWorkingSetRequest & { requestId: number } =
+      { ids, maxObjects, maxBytes, requestId: nextWorkingSetRequestId++ };
+    pendingWorkingSetRequest = request;
+    pendingWorkingSetPersist = true;
+    workingSetPlanButton.disabled = true;
+    if (workingSetStatus) workingSetStatus.textContent = "Checking selected IDs with the joined world…";
+    socket.send(JSON.stringify({
+      type: "selected_records",
+      capability: capability.value.trim(),
+      requestId: request.requestId,
+      ids,
+      maxObjects,
+      maxBytes,
+    }));
   };
 
   workingSetPlanButton?.addEventListener("click", planLiveWorkingSet);
@@ -620,8 +595,9 @@ function initWorld(): void {
     try {
       const frame = await decodeViewPatchAsync(bytes);
       if (frame && renderedSurface && renderedViewRevision === frame.base_view_revision) {
-        const patched = applyScreenPatch(renderedSurface, frame.patch);
-        if (patched && renderWorldSurface(view, patched)) {
+        const patched = applyScreenPatchAndRender(view, renderedSurface, frame.patch);
+        if (patched) {
+          sessionJoined = true;
           renderedSurface = patched;
           renderedViewRevision = frame.view_revision;
           resumeToken = frame.resume_token;
@@ -655,6 +631,7 @@ function initWorld(): void {
           return;
         }
         cursor = snapshot.current_sequence;
+        sessionJoined = true;
         // A live host snapshot proves journal continuity for this page
         // lifetime: later reconnects may resume from the live cursor.
         requiresFreshSnapshot = false;
@@ -687,6 +664,7 @@ function initWorld(): void {
           rejectFrame();
           return;
         }
+        sessionJoined = true;
         cursor = Math.max(cursor, event.sequence);
         // #10927: the stored resume position tracks every applied event.
         if (offlineSnapshot) {
@@ -717,14 +695,15 @@ function initWorld(): void {
           rejectFrame();
           return;
         }
+        sessionJoined = true;
         if (frame.patch) {
           if (
             renderedSurface &&
             renderedViewRevision === frame.base_view_revision &&
             typeof frame.view_revision === "number"
           ) {
-            const patched = applyScreenPatch(renderedSurface, frame.patch);
-            if (patched && renderWorldSurface(view, patched)) {
+            const patched = applyScreenPatchAndRender(view, renderedSurface, frame.patch);
+            if (patched) {
               renderedSurface = patched;
               renderedViewRevision = frame.view_revision;
               resumeToken = frame.resume_token ?? null;
@@ -795,6 +774,59 @@ function initWorld(): void {
         formPresenter.settle(frame);
         break;
       }
+      case "selected_records": {
+        const request = pendingWorkingSetRequest;
+        // A late reply must not consume a newer request (including after a
+        // reconnect). The socket handlers also reject obsolete connections.
+        if (!request || frame.requestId !== request.requestId) return;
+        if (workingSetRefetch && isSafeNonNegativeInteger(frame.sequence) && frame.sequence < cursor &&
+            socket?.readyState === WebSocket.OPEN && sessionJoined) {
+          // Ordinary records refreshes preserve the user's selected IDs and
+          // save intent. Replace stale evidence with one fresh correlated read.
+          pendingWorkingSetRequest = { ...request, requestId: nextWorkingSetRequestId++ };
+          workingSetRefetch = false;
+          socket.send(JSON.stringify({
+            type: "selected_records", capability: capability.value.trim(), ...pendingWorkingSetRequest,
+          }));
+          return;
+        }
+        pendingWorkingSetRequest = null;
+        const persist = pendingWorkingSetPersist;
+        pendingWorkingSetPersist = false;
+        workingSetRefetch = false;
+        try {
+          if (!isRecord(frame.records) || new TextEncoder().encode(raw).byteLength > 786432 ||
+              (frame.sequence !== undefined && !isSafeNonNegativeInteger(frame.sequence)) ||
+              (frame.sequence !== undefined && frame.sequence < cursor)) {
+            throw new RangeError("invalid selected records sequence or size");
+          }
+          const inventory = observationsFromSelectedResponse(request, frame.selection, frame.records, frame.records);
+          if (frame.sequence === undefined && inventory.some((item) => item.authorization !== "denied")) {
+            throw new RangeError("authorized results need a sequence");
+          }
+          const livePlan = planOfflineWorkingSet(request, inventory);
+          if (livePlan.readyObjects !== Object.keys(frame.records).length) {
+            throw new RangeError("selected response exceeded request limits");
+          }
+          if (persist && !saveOfflineWorkingSet(localStorage, window.location.host, selectedWorld(), request, livePlan, frame.records)) {
+            throw new RangeError("working set could not be saved and verified locally");
+          }
+          const stored = loadOfflineWorkingSet(localStorage, window.location.host, selectedWorld());
+          const localInventory = observationsFromSelectedResponse(request, frame.selection, frame.records, stored?.savedRecords ?? {});
+          const plan = planOfflineWorkingSet(request, localInventory);
+          renderWorkingSetItems(plan);
+          if (workingSetStatus) {
+            workingSetStatus.textContent = `${plan.readyObjects} ready / ${plan.requestedObjects} requested; ` +
+              `${plan.readyBytes} / ${plan.maxBytes} bytes confirmed by local readback.`;
+          }
+        } catch {
+          rejectFrame();
+          workingSetResults?.replaceChildren();
+          if (workingSetStatus) workingSetStatus.textContent = "Selected records could not be verified. No objects are marked ready.";
+        }
+        if (workingSetPlanButton) workingSetPlanButton.disabled = !liveRecordsReady;
+        break;
+      }
       case "records": {
         if (!recordsPending) return;
         if (!isWorldRecords(frame)) {
@@ -822,7 +854,8 @@ function initWorld(): void {
             if (loadOfflineWorkingSet(localStorage, window.location.host, selectedWorld())) {
               revalidateSavedWorkingSet();
             } else if (workingSetStatus) {
-              workingSetStatus.textContent = "Authorized records loaded. Check the local snapshot against your limits.";
+              workingSetStatus.textContent =
+                "Authorized records loaded. Check the local snapshot against your limits.";
             }
           }
           // #1458: a re-request arrived while this fetch was in flight
@@ -926,6 +959,14 @@ function initWorld(): void {
         documentsPending = false;
         documentsPages = 0;
         documentPending = false;
+        if (pendingWorkingSetRequest) {
+          pendingWorkingSetRequest = null;
+          pendingWorkingSetPersist = false;
+          workingSetRefetch = false;
+          workingSetResults?.replaceChildren();
+          if (workingSetStatus) workingSetStatus.textContent = "Selected records request failed. No objects are marked ready.";
+          if (workingSetPlanButton) workingSetPlanButton.disabled = !liveRecordsReady;
+        }
         setStatus(frame.message ?? "World request failed", "error");
         appendLine(log, `error: ${frame.message ?? "world request failed"}`);
         break;
@@ -956,7 +997,7 @@ function initWorld(): void {
   };
 
   const requestDocuments = () => {
-    if (socket?.readyState !== WebSocket.OPEN) {
+    if (!sessionJoined || socket?.readyState !== WebSocket.OPEN) {
       setStatus("Join the world before reading documents", "error");
       return;
     }
@@ -976,7 +1017,7 @@ function initWorld(): void {
       void refreshHostView();
       return;
     }
-    if (socket?.readyState !== WebSocket.OPEN) {
+    if (!sessionJoined || socket?.readyState !== WebSocket.OPEN) {
       invalidateWorkingSetPlan("Join the world to refresh authorization and local availability.");
       setStatus("Join the world before reading records", "error");
       return;
@@ -987,12 +1028,13 @@ function initWorld(): void {
     // as the result, while the fresh pages are then dropped by the
     // recordsPending guard. Coalesce instead: note that a refetch is
     // due and run it when the in-flight fetch completes.
+    if (pendingWorkingSetRequest) workingSetRefetch = true;
     if (recordsPending) {
-      invalidateWorkingSetPlan("Refreshing authorized records…");
+      invalidateWorkingSetPlan("Refreshing authorized records…", false);
       recordsRefetch = true;
       return;
     }
-    invalidateWorkingSetPlan("Loading authorized records from the joined world…");
+    invalidateWorkingSetPlan("Loading authorized records from the joined world…", false);
     liveRecordsWorld = selectedWorld();
     records = {};
     recordsAfter = null;
@@ -1011,7 +1053,7 @@ function initWorld(): void {
       setStatus("Host view is read-only", "error");
       return false;
     }
-    if (socket?.readyState !== WebSocket.OPEN) {
+    if (!sessionJoined || socket?.readyState !== WebSocket.OPEN) {
       setStatus("Join the world before sending game input", "error");
       return false;
     }
@@ -1183,6 +1225,7 @@ function initWorld(): void {
   hostViewButton?.addEventListener("click", () => void refreshHostView());
 
   const connect = async () => {
+    sessionJoined = false;
     const generation = ++connectGeneration;
     const token = capability.value.trim();
     if (!token) {
@@ -1325,6 +1368,7 @@ function initWorld(): void {
     });
     ws.addEventListener("error", () => {
       if (ws !== socket) return;
+      sessionJoined = false;
       invalidateWorkingSetPlan("Connection failed; join again to refresh working-set readiness.");
       renderSavedOfflineWorkingSet(selectedWorld());
       setStatus("World connection failed", "error");
@@ -1332,6 +1376,7 @@ function initWorld(): void {
     ws.addEventListener("close", () => {
       if (ws !== socket) return;
       socket = null;
+      sessionJoined = false;
       // This connection's records fetch, if any, can never complete.
       recordsPending = false;
       recordsRefetch = false;
@@ -1636,6 +1681,7 @@ function initWorld(): void {
   // reuses that session's one-time choice for the same capability and
   // world; connect() still holds at the notice when there is none.
   const rejoin = (freshChoice: boolean) => {
+    sessionJoined = false;
     invalidateWorkingSetPlan("Joining a world is required to refresh working-set readiness.");
     hostViewGeneration += 1;
     hostMode = false;
@@ -1694,7 +1740,7 @@ function initWorld(): void {
     }
     const text = chatInput.value.trim();
     if (!text) return;
-    if (socket?.readyState !== WebSocket.OPEN) {
+    if (!sessionJoined || socket?.readyState !== WebSocket.OPEN) {
       setStatus("Join the world before chatting", "error");
       return;
     }

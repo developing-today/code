@@ -31,7 +31,7 @@
     "prosemirror-search": "^1.1.1",
     "prosemirror-state": "^1.4.4",
     "prosemirror-view": "^1.44.2",
-    "shiki": "^4.6.0"
+    "shiki": "^4.6.1"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",

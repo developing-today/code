@@ -56,13 +56,28 @@ and not required otherwise (userspace tailnet).
 
 ## Where things come from
 
-| Piece                                 | Source                                                                                                         |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `fleet`                               | GitHub release `fleet-static-<rev>` on this repo, asset `fleet-x86_64-linux-musl` (`nix build .#fleet-static`) |
-| `bws`, `restic`, `tailscale`          | upstream releases, pinned by version and sha256 in the script                                                  |
-| `~/.config`                           | restic repo `restic-sandbox-config` in R2                                                                      |
-| `~/tools`, dotfiles, the rest of home | restic repo `restic-sandbox-home` (one snapshot per top-level entry; latest of each)                           |
-| tailnet                               | `tailscale.auth-key`, joins as `muse`                                                                          |
+| Piece                                      | Source                                                                                                         |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `fleet`                                    | GitHub release `fleet-static-<rev>` on this repo, asset `fleet-x86_64-linux-musl` (`nix build .#fleet-static`) |
+| `bws`, `restic`, `tailscale`, `tailscaled` | upstream releases, pinned by version, artifact URL and sha256 in `pinned-binaries.tsv`                         |
+| `~/.config`                                | restic repo `restic-sandbox-config` in R2                                                                      |
+| `~/tools`, dotfiles, the rest of home      | restic repo `restic-sandbox-home` (one snapshot per top-level entry; latest of each)                           |
+| tailnet                                    | `tailscale.auth-key`, joins as `muse`                                                                          |
+
+Non-Fleet pins have one source: [`pinned-binaries.tsv`](pinned-binaries.tsv).
+The `tools` phase uses the table beside the script when present. A standalone
+curl-downloaded script instead fetches the canonical table from
+`https://raw.githubusercontent.com/developing-today/code/main/scripts/muse/pinned-binaries.tsv`
+into a temporary file. No sibling helper script is required. Help and non-tools
+phases (including the persisted `--only tailnet,fleet` boot hook) never read or
+fetch the table. Missing, duplicate or invalid required pins fail before any
+artifact download; there are no hardcoded non-Fleet fallback pins.
+
+To change a non-Fleet pin, edit the table in a reviewed PR, keeping the
+`tailscale`/`tailscaled` artifact, version, checksum and format identical.
+The installer verifies downloaded archive checksums and preserves its existing
+skip-if-installed behavior; this is not a live-upgrade or service-restart hook.
+Fleet retains its separate release pin and environment overrides below.
 
 ## Publishing a new fleet build for Muse
 
@@ -86,7 +101,7 @@ current main without an operator remembering the manual step.
 ## Keeping a seat's fleet binary current
 
 ```bash
-scripts/muse/fleet-binary-keeper.sh              # restore on drift
+scripts/muse/fleet-binary-keeper.sh              # defer on drift (no hooks configured)
 scripts/muse/fleet-binary-keeper.sh --check-only # report drift only
 ```
 
@@ -95,6 +110,41 @@ The keeper compares the installed binary's sha256 (default target
 `fleet-static-*` release. On drift it downloads the release asset,
 verifies it against the published sum, and only then replaces the
 target; a failed verification never touches the installed binary.
+
+On actual drift the keeper now **fails closed by default**: without both
+gate hooks it does not swap. It records `pending=<tag>` and
+`status=deferred-health` (or `deferred-window` / `deferred-refresh`), exits
+4, and leaves the target and any existing `<target>.keeper-prev` untouched.
+A match and `--check-only` never run the hooks.
+
+Gate hooks (both optional flags, each read-only and bounded by a
+10-second `timeout`, failing closed on timeout or unavailable `timeout`/`python3`):
+
+| Flag                            | Contract                                                                                                                                                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--broker-health-command <cmd>` | Runs under `bash -c`. Stdout must be a JSON object with an actual boolean `"refreshing": false`. `true` -> `deferred-refresh`; missing, failed, malformed, non-object, string `"false"`, `null` or other values -> `deferred-health`. |
+| `--safe-window-command <cmd>`   | Runs under `bash -c`; exit 0 permits the swap, anything else -> `deferred-window`. Evaluated only after the broker hook permits.                                                                                                      |
+
+Both hooks receive `KEEPER_TARGET` (the installed target path), like
+`--health-command`. They must only observe state: do not start a refresh,
+request credentials, mutate services or detach children. Stderr is ignored;
+the broker command must exit 0 even when reporting `refreshing: true`.
+The timeout uses a further 2-second kill grace; do not evade its process
+group. All value options accept `--option value` or `--option=value`,
+reject empty values and duplicates, and reject unknown arguments before
+any subprocess or write. For values beginning with `-`, use equals syntax.
+
+The gate runs immediately before the backup and swap. It is a
+**point-in-time check, not a lock**: it does not coordinate a claim or make
+concurrent keepers race-free. The caller must externally synchronize both
+concurrent keepers and broker-refresh/work admission for the entire
+check/backup/swap/post-swap-health interval. A timer cadence alone, or a
+lock that refresh/admission paths do not also honor, is not sufficient.
+A stale "safe" answer does not by itself make a swap safe.
+After an allowed swap, the old binary is retained at `<target>.keeper-prev`;
+post-swap health failure restores it (exit 1). This change installs no
+hooks, synchronization, live service changes or schedules.
+
 Every run appends one line to
 `~/.local/state/fleet/fleet-binary-keeper.log` (matches included), so
 a keeper that silently stopped running is visible in the log's

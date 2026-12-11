@@ -96,6 +96,9 @@ jobs:
       - name: Test planted-bug preflight safety refusals
         run: python3 -I -m unittest discover -s pkgs/id/tests -p 'test_planted_bug_preflight.py' -v
 
+      - name: Run Atlas Notes shelf persistence oracle
+        run: python3 pkgs/id/apps/atlas-notes/verify_shelf.py
+
       # Fixture-only benchmark runner suites (#17825): no provider calls,
       # no Cargo build. Their Rust siblings in the same directory run via
       # id-bench.yml's cargo step; these two ran nowhere.

@@ -48,8 +48,9 @@ Five binaries exist in the workspace: three by Cargo's implicit
 declared by explicit `[[bin]]` sections in their `Cargo.toml`
 (`id-bevy-presenter`, `id-import-atproto`).
 
-- **The CLI** (`id`, from the root package). 44 top-level commands and
-  175 leaf commands (recounted 2026-12-10, from the clap enums in
+- **The CLI** (`id`, from the root package). 46 top-level commands and
+  186 leaf commands in the non-web profile (plus `login serve` with web
+  support; recounted from live Clap 2026-12-11, parser definitions in
   `crates/id-cli/src/cli/`). The 2026-12-03 recount found 230 distinct
   long flags by a balanced scan of every `#[arg(... long ...)]` field
   in `crates/id-cli/src/cli/*.rs`, test modules excluded: an explicit
@@ -88,7 +89,7 @@ declared by explicit `[[bin]]` sections in their `Cargo.toml`
   a production path.
 - **The native shell** (`id-native-shell`, Bevy). A desktop client for
   the F13.1 shell contract in `pkgs/id/contract/shell-contract.v1.json`
-  (contract `id-shell`, version 1, revision 22). It connects to a world
+  (contract `id-shell`, [current version and revision](../concepts/shells.md)). It connects to a world
   host, renders the host's view frames, and adds no frame kinds. Its
   argument parser is hand-rolled: it has no `--help` or `--version`, and
   an unknown flag is an error with exit code 2.
@@ -196,8 +197,8 @@ not embarrassments to smooth over. The surveys recorded 56 of them: the
 README gives `list` an `ls` alias the parser does not have (CLI-1);
 the README's Cargo quick start misdescribed `--no-default-features` (CLI-2, fixed with DES-10);
 the hosted Worker README's route list describes a first slice the code
-has passed (WEB-9); the MCP v1 tool list contains `presence.set`, a tool
-the bridge refuses on every call (WEB-13); `README.original.md` is not an
+has passed (WEB-9); the MCP v1 tool list once contained `presence.set`, a tool
+the bridge refused on every call (WEB-13, resolved by removing it in #22376); `README.original.md` is not an
 original README at all but the earliest ID concept sketch, with an access
 model the capability system replaced (DES-8; it now carries a status header stating that). Where a chapter meets one,
 it states the source behaviour, names the disagreement by its survey
