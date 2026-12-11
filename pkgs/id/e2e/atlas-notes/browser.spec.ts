@@ -226,6 +226,7 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
 
     await search(reader, "orchard");
     await expect(reader.locator("summary")).toHaveText(["note-a · r2"]);
+    await inspectFirst(reader);
     await reader.getByRole("button", { name: "Open exact revision" }).click();
     await expect(reader.getByRole("status")).toHaveText("Revision opened.");
     await expect(reader.locator("#text")).toHaveText("The orchard ledger records spring grafts.");
