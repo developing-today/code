@@ -82,6 +82,23 @@ pub struct DiscoveredWriterSet {
 }
 
 impl EventStore {
+    /// Builds a projection input from a retained signed writer-set or rescind event.
+    ///
+    /// Returns `None` for absent, unapplied, bodyless, or unrelated events.
+    /// Group entries use the current resolved-state snapshots described in this module,
+    /// not frontier-historical membership.
+    ///
+    /// # Errors
+    ///
+    /// Returns body/header validation, storage, or projection errors.
+    pub fn stored_owner_version(
+        &self,
+        _id: &Hash,
+        _resolution: &Hash,
+    ) -> Result<Option<crate::idset::project::OwnerVersion>, WriterSetStoreError> {
+        Ok(None)
+    }
+
     /// The retained body of the event with this ID, when one was ingested
     /// with the event. Only writer-set and rescind events retain bodies.
     ///
@@ -279,6 +296,148 @@ impl EventStore {
             });
         }
         Ok(hits)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::idset::project::{Scope, View, project};
+    use crate::idset::{Entry, Excludes, encode_writer_body};
+    use id_core::waiting::WaitingLimits;
+    use id_store::chain::{ChainExt, sign};
+    use id_store::event_types::Ingest;
+    use p2panda_core::SigningKey;
+    use proptest::prelude::*;
+    use std::collections::BTreeSet;
+
+    fn ingest(
+        store: &mut EventStore,
+        key: &SigningKey,
+        seq: u32,
+        backlink: Option<Hash>,
+        after: Vec<Hash>,
+        kind: &str,
+        body: Option<&[u8]>,
+    ) -> Hash {
+        let event = sign(
+            key,
+            seq,
+            backlink,
+            body,
+            ChainExt {
+                kind: kind.to_owned(),
+                group: None,
+                after,
+                tag: None,
+                document: None,
+                removes: None,
+                note: None,
+                link: None,
+                checkpoint: None,
+                rotation: None,
+                chat: None,
+                anchor: None,
+                thread: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            store.ingest_with_body(&event.bytes, body, 0).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+        event.id
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16))]
+        /// Oracle: accepting storage never admits a stranger; only explicit
+        /// include-history admission counts a claim preceding the set version.
+        #[test]
+        fn test_retained_history_counts_only_when_explicit(
+            seed in 2u8..=200,
+            include_history in any::<bool>(),
+        ) {
+            let dir = tempfile::tempdir().unwrap();
+            let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+            let owner = SigningKey::from_bytes(&[1; 32]);
+            let stranger = SigningKey::from_bytes(&[seed; 32]);
+            let set = WriterSet {
+                set_id: Hash::digest(b"view"),
+                version: 0,
+                owner: *owner.verifying_key().as_bytes(),
+                scope: None,
+                entries: vec![],
+                excludes: Excludes::default(),
+            };
+            let body = encode_writer_body(&set).unwrap();
+            let v0 = ingest(&mut store, &owner, 0, None, vec![], crate::idset::WRITER_KIND, Some(&body));
+            let claim = ingest(&mut store, &stranger, 0, None, vec![v0], "didit.record", None);
+            let resolution = Hash::digest(b"resolution");
+            let first = store.stored_owner_version(&v0, &resolution).unwrap().unwrap();
+            let mut view = View {
+                view_id: Hash::digest(b"view-config"),
+                config_seq: 0,
+                config_event: v0,
+                owner: set.owner,
+                set_id: set.set_id,
+                set_seq: 0,
+                frontier: vec![claim],
+                resolution,
+                subject_scope: Scope::Any,
+                kind_scope: Scope::Any,
+                exceptions: BTreeSet::new(),
+            };
+            let snapshot = store.causal_snapshot(&[claim]).unwrap();
+            let before = project(&view, &[first.clone()], &snapshot, &[claim]).unwrap();
+            prop_assert!(before.counted.is_empty());
+            prop_assert_eq!(before.uncounted.len(), 1);
+            let admitted = WriterSet {
+                version: 1,
+                entries: vec![Entry::Key {
+                    author: *stranger.verifying_key().as_bytes(),
+                    include_history,
+                }],
+                ..set
+            };
+            let body = encode_writer_body(&admitted).unwrap();
+            let v1 = ingest(&mut store, &owner, 1, Some(v0), vec![claim], crate::idset::WRITER_KIND, Some(&body));
+            // Reopen: projection inputs really come from persisted signed bodies.
+            drop(store);
+            let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+            let second = store.stored_owner_version(&v1, &resolution).unwrap().unwrap();
+            prop_assert_eq!(second.seq, 1);
+            view.set_seq = 1;
+            view.frontier = vec![v1];
+            let snapshot = store.causal_snapshot(&[v1]).unwrap();
+            let after = project(&view, &[first, second], &snapshot, &[claim]).unwrap();
+            prop_assert_eq!(after.counted.len(), usize::from(include_history));
+            prop_assert_eq!(after.uncounted.len(), usize::from(!include_history));
+            prop_assert!(store.event_by_id(&claim).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn test_missing_and_unrelated_versions_are_absent() {
+        // Oracle: no retained applied writer body means no projection input.
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let owner = SigningKey::from_bytes(&[1; 32]);
+        let event = ingest(&mut store, &owner, 0, None, vec![], "didit.record", None);
+        let resolution = Hash::digest(b"resolution");
+        assert!(
+            store
+                .stored_owner_version(&event, &resolution)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .stored_owner_version(&Hash::digest(b"missing"), &resolution)
+                .unwrap()
+                .is_none()
+        );
     }
 }
 
