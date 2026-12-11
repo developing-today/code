@@ -8,9 +8,11 @@ reading the inventory, making network requests, or writing the snapshot.
 Unknown and duplicate options are errors.
 
 The read-only snapshot reads each in-service Worker's active Cloudflare
-deployment and version metadata. A missing, split, or malformed active
-revision is emitted as `unreadable`, so the census reports the gap instead
-of trusting a repository deploy record or silently omitting the Worker.
+deployment and version metadata. It prefers the full revision in the version
+message, then resolves a repository-generated `git-<sha>` or `gha-<sha>` tag
+against fetched git history. Missing, split, ambiguous, or malformed revisions
+stay `unreadable`, so the census reports the gap rather than guessing or omitting
+the Worker.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import quote
@@ -38,6 +41,38 @@ def _cloudflare_json(url: str, api_token: str) -> dict:
     with urlopen(request, timeout=10) as response:
         document = json.loads(response.read(256 * 1024))
     return document if isinstance(document, dict) else {}
+
+
+def _git_tag_revision(tag: object) -> str | None:
+    """Resolve a repository-generated git-SHA tag only when git proves it unique."""
+    if not isinstance(tag, str):
+        return None
+    match = re.fullmatch(r"(?:git|gha)-([0-9a-fA-F]{12,40})", tag)
+    if not match:
+        return None
+    prefix = match.group(1).lower()
+    repository = Path(__file__).resolve().parents[2]
+    try:
+        result = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repository),
+                "rev-parse",
+                "--verify",
+                f"{prefix}^{{commit}}",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    revision = result.stdout.strip().lower()
+    if result.returncode != 0 or not SHA_RE.fullmatch(revision):
+        return None
+    return revision if revision.startswith(prefix) else None
 
 
 def _active_revision(worker_name: str, account_id: str, api_token: str) -> str:
@@ -73,16 +108,29 @@ def _active_revision(worker_name: str, account_id: str, api_token: str) -> str:
     if version.get("success") is not True:
         return "unreadable"
     result = version.get("result")
-    annotations = result.get("annotations") if isinstance(result, dict) else None
-    message = (
-        annotations.get("workers/message")
-        if isinstance(annotations, dict)
-        else None
-    )
-    if not isinstance(message, str):
+    if not isinstance(result, dict):
         return "unreadable"
-    match = re.search(r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])", message)
-    return match.group(0).lower() if match else "unreadable"
+    metadata = result.get("metadata")
+    annotations = [
+        result.get("annotations"),
+        metadata.get("annotations") if isinstance(metadata, dict) else None,
+    ]
+    for candidate in annotations:
+        message = (
+            candidate.get("workers/message") if isinstance(candidate, dict) else None
+        )
+        if isinstance(message, str):
+            match = re.search(
+                r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])", message
+            )
+            if match:
+                return match.group(0).lower()
+    for candidate in annotations:
+        tag = candidate.get("workers/tag") if isinstance(candidate, dict) else None
+        revision = _git_tag_revision(tag)
+        if revision:
+            return revision
+    return "unreadable"
 
 
 def observe_workers(
