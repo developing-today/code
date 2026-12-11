@@ -23,6 +23,19 @@ function necessarily runs during instantiation, before the host can call the
 getter. Guests should keep the getter independent of model initialization.
 See the [negotiation design record](../../../../doc/2026-12-11T15-33-00Z_design_roc_abi_negotiation/2026-12-11T15-33-00Z_design_roc_abi_negotiation.md).
 
+## Guest/library profile
+
+The pinned guest/library profile (IDEA-0010, #22064) names, alongside
+this ABI version, the compiler dialect and the state codec a guest was
+built for: dialect `roc-v1` (Roc source compiled for this platform) and
+state codec `utf8-text-v1` (snapshot bytes are UTF-8 text, as the
+`plaza_snapshot` contract below states). A program bundle may state the
+profile in its signed manifest (`program_bundle::GuestProfile`); a
+stated profile that differs from the pin is refused at install, before
+execution or replay, and a bundle that states no profile is a legacy
+bundle, admitted under the same legacy rule as a guest without the
+version getter.
+
 ## Module and value conventions
 
 - The guest is an import-free Wasm32 module. It exports its linear memory as
