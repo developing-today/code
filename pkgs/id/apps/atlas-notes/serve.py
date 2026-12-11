@@ -29,9 +29,9 @@ class Refused(Exception):
 class SessionAuthority:
     """Keep ID sessions and grants alive in one local Rust authority process."""
 
-    def __init__(self, binary):
+    def __init__(self, binary, state_path):
         self.process = subprocess.Popen(
-            [binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [binary, "--state", str(state_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, bufsize=1,
         )
         self.lock = threading.Lock()
@@ -54,11 +54,11 @@ class SessionAuthority:
 
 
 class Notebook:
-    def __init__(self, binary, policy_path, access_binary=None):
+    def __init__(self, binary, policy_path, access_binary=None, state_path=None):
         self.binary = binary
         self.book = json.loads((APP / "notebook.json").read_text())
         self.policy_path = policy_path
-        self.authority = SessionAuthority(access_binary) if access_binary else None
+        self.authority = SessionAuthority(access_binary, state_path) if access_binary else None
         self.published = self.authority is None
         self.fixture_reader = self.book["reader"]
         self.initial_reader = self.reader()
@@ -78,6 +78,16 @@ class Notebook:
         result = self.authority.call({"op": "publish", "token": session_token})
         self.published = True
         return result
+
+    def grant(self, session_token):
+        if self.authority is None:
+            raise ValueError("the fixture app has no live grants")
+        return self.authority.call({"op": "grant", "token": session_token})
+
+    def revoke(self, session_token):
+        if self.authority is None:
+            raise ValueError("the fixture app has no live grants")
+        return self.authority.call({"op": "revoke", "token": session_token})
 
     def reader(self, session_token=None):
         if self.authority is not None and session_token is not None:
@@ -248,7 +258,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local() or self.headers.get_content_type() != "application/json":
             return self.reply(403, {})
         base = "/api" + self.server.route
-        if self.path not in {base + "/session", base + "/publish", base + "/search", base + "/open"}:
+        if self.path not in {
+            base + "/session", base + "/publish", base + "/grant", base + "/revoke",
+            base + "/search", base + "/open",
+        }:
             return self.reply(404, {})
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -271,6 +284,15 @@ class Handler(BaseHTTPRequestHandler):
                 ):
                     return self.reply(400, {})
                 result = self.server.notebook.publish(payload["session"])
+            elif self.path.endswith("/grant") or self.path.endswith("/revoke"):
+                if (
+                    not isinstance(payload, dict)
+                    or set(payload) != {"session"}
+                    or not isinstance(payload["session"], str)
+                ):
+                    return self.reply(400, {})
+                operation = self.server.notebook.grant if self.path.endswith("/grant") else self.server.notebook.revoke
+                result = operation(payload["session"])
             elif self.path.endswith("/search"):
                 if (
                     not isinstance(payload, dict)
@@ -317,6 +339,10 @@ def main():
     parser.add_argument(
         "--policy", type=Path, help="Operator-managed fixture reader JSON"
     )
+    parser.add_argument(
+        "--state", type=Path,
+        help="Persistent local ID grant snapshot (default: XDG state directory)",
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
         "--atlas-binary",
@@ -335,6 +361,8 @@ def main():
             "launch with id-atlas-notes or set ID_ATLAS_NOTES_CONTRACT to its path"
         )
     access_binary = None if args.fixture or args.atlas_binary else args.access_binary
+    if args.state is not None and access_binary is None:
+        parser.error("--state requires the real ID session/grant authority")
     atlas = (
         args.atlas_binary
         if args.atlas_binary
@@ -348,7 +376,11 @@ def main():
         )
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     manifest = tomllib.loads((APP / "app.toml").read_text())
-    notebook = Notebook(binary, args.policy, access_binary)
+    state_path = args.state
+    if access_binary and state_path is None:
+        state_root = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
+        state_path = state_root / "atlas-notes" / "grants.json"
+    notebook = Notebook(binary, args.policy, access_binary, state_path)
     with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
         if notebook.authority:
             stack.callback(notebook.authority.close)

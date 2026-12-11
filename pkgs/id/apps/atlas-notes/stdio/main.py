@@ -60,7 +60,7 @@ def terminal(port, app):
     account = "reader-a"
     session = request(port, app_id, "session", {"account": account})["session"]
     print("ID session: Reader A")
-    print("Commands: reader a|b | publish | search WORDS | inspect N | open N | quit")
+    print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | quit")
     hits = []
     token = None
     while True:
@@ -79,6 +79,23 @@ def terminal(port, app):
                 session = request(port, app_id, "session", {"account": account})["session"]
                 hits, token = [], None
                 print(f"ID session: Reader {argument.upper()}")
+            elif command in ("grant", "revoke") and not argument:
+                if account != "reader-a":
+                    print("Only the current Reader A ID session can change grants.")
+                    continue
+                result = request(port, app_id, command, {"session": session})
+                if command == "grant":
+                    print(
+                        "Reader B already has the note-a@r2 grant."
+                        if result.get("already_active")
+                        else "Granted Reader B access to note-a@r2."
+                    )
+                else:
+                    print(
+                        "Revoked Reader B's note-a@r2 grant."
+                        if result["revoked"]
+                        else "Reader B has no active note-a@r2 grant."
+                    )
             elif command == "publish":
                 result = request(port, app_id, "publish", {"session": session})
                 print("Created " + " and ".join(display(item) for item in result["published"]))
@@ -118,7 +135,7 @@ def terminal(port, app):
                 for paragraph in opened["text"].split("\n"):
                     print(display(paragraph))
             else:
-                print("Commands: reader a|b | publish | search WORDS | inspect N | open N | quit")
+                print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | quit")
         except (OSError, http.client.HTTPException):
             hits, token = [], None
             print("Unavailable: local Atlas Notes service. Start the service and search again.")
