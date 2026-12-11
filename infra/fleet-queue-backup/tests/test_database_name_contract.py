@@ -24,16 +24,19 @@ def _normalized(path):
 class DatabaseNameContractTests(unittest.TestCase):
     def test_readme_names_live_plane_and_backup_copy_separately(self):
         readme = _normalized(ROOT / "infra" / "fleet-queue-backup" / "README.md")
-        self.assertTrue("live queue database is `fleet-queue`" in readme)
+        self.assertTrue("live queue database is D1 `fleet-queue`" in readme)
+        self.assertTrue("former live Turso `fleet-queue`" in readme)
         self.assertTrue("separate backup D1 database is `fleet-queue-backup`" in readme)
 
-    def test_runbook_distinguishes_current_and_target_sources(self):
+    def test_runbook_names_the_live_d1_source_and_active_export(self):
         runbook = _normalized(
             ROOT / "infra" / "fleet-queue-backup" / "docs" / "RUNBOOK.md"
         )
-        self.assertTrue("Current live source: Turso `fleet-queue`" in runbook)
-        self.assertTrue("After CF-2: live source is D1 `fleet-queue`" in runbook)
-        self.assertTrue("Backup target remains D1 `fleet-queue-backup`" in runbook)
+        self.assertTrue("Live queue database:** D1 `fleet-queue`" in runbook)
+        self.assertTrue("Backup D1 database:** D1 `fleet-queue-backup`" in runbook)
+        self.assertTrue("fleet-queue-backup-export-d1.service" in runbook)
+        self.assertTrue("fleet-queue-backup-export-d1.timer" in runbook)
+        self.assertTrue("former live Turso `fleet-queue` database" in runbook)
 
     def test_schedule_registry_labels_export_source_and_backup_database(self):
         registry = _normalized(ROOT / "doc" / "fleet-schedule-registry.md")
