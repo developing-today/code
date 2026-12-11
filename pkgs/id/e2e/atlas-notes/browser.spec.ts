@@ -60,9 +60,9 @@ test("browser fixture: inspect with keys, open exact revision, then refuse a sta
   await search(page, "orchard");
   await inspectFirst(page);
   await expect(page.locator("summary")).toHaveText("note-a · rev-2");
-  await expect(page.getByText("Matched terms: orchard")).toBeVisible();
+  await expect(page.locator("details").first().getByText("Matched terms: orchard")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Permitted one-hop links" })).toBeVisible();
-  await expect(page.getByRole("list", { name: "" }).last()).toContainText("edge-b");
+  await expect(page.locator("details ul")).toContainText("edge-b");
   await page.keyboard.press("Enter");
   await expect(page.locator("#text")).toHaveText("<b>orchard</b>");
   await expect(page.locator("#text b")).toHaveCount(0);
@@ -96,7 +96,7 @@ test("normal app host: find, inspect and open the exact permitted notebook revis
   await search(page, "orchard");
   await inspectFirst(page);
   await expect(page.locator("summary").first()).toHaveText("note-a · r2");
-  await expect(page.getByText("Matched terms: orchard")).toBeVisible();
+  await expect(page.locator("details").first().getByText("Matched terms: orchard")).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page.locator("#identity")).toHaveText("note-a · r2");
   await expect(page.locator("#provenance")).toHaveText("Provenance: pub-a2");
