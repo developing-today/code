@@ -811,10 +811,7 @@ fn transport_ingress_routes_the_released_journal_chain_to_the_consumer_in_order(
     );
     assert_eq!(
         transport.consumer().0,
-        vec![
-            ([0xE8; 16], Admitted::Fresh),
-            ([0xE9; 16], Admitted::Fresh)
-        ]
+        vec![([0xE8; 16], Admitted::Fresh), ([0xE9; 16], Admitted::Fresh)]
     );
     assert_eq!(
         transport.receive_callback(&unit(&first), 1_200_000, |_| false),
