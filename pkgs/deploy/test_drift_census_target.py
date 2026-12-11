@@ -26,6 +26,7 @@ class SandboxDriftCensusTargetTests(unittest.TestCase):
     def setUpClass(cls):
         cls.services = (DEPLOY / "services.nix").read_text()
         cls.deploy_default = (DEPLOY / "default.nix").read_text()
+        cls.lib_default = (ROOT / "lib" / "default.nix").read_text()
         cls.registry = (ROOT / "doc" / "fleet-schedule-registry.md").read_text()
 
     def test_target_declares_a_daily_persistent_sandbox_timer(self):
@@ -41,6 +42,7 @@ class SandboxDriftCensusTargetTests(unittest.TestCase):
         self.assertRegex(block, r'onCalendar = "\*-\*-\* 06:47:00";')
         self.assertIn("persistent = true;", block)
         self.assertIn("randomizedDelaySec = 600;", block)
+        self.assertIn('grep -q "sandbox-drift-census" list.txt', self.lib_default)
 
     def test_package_runs_the_read_only_sandbox_census_and_reports_findings(self):
         self.assertIn(
@@ -52,6 +54,8 @@ class SandboxDriftCensusTargetTests(unittest.TestCase):
         self.assertIn("--plane sandbox", package)
         self.assertIn("--format json", package)
         self.assertIn("fleet gh issue comment 14134", package)
+        self.assertIn("# Command line: no arguments.", package)
+        self.assertIn("if (($# != 0)); then", package)
 
     def test_registry_records_the_sandbox_timer(self):
         self.assertIn("`sandbox-drift-census.timer`", self.registry)

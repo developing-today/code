@@ -659,7 +659,7 @@ disabled; this PR does not claim a live systemd cutover. The kill-collector
 drill now pauses the in-process feed job through its state-file gate and
 refuses to run while the legacy collector timer remains active.
 
-### 2c. Sandbox systemd system timers (1 listed)
+### 2c. Sandbox systemd system timers (2 listed; 1 repo-shipped pending deployment)
 
 The sandbox's system-scope timers (the sandbox has no user bus). A listed
 timer here is a deploy target (design §4.4): its units are rendered with
@@ -672,6 +672,7 @@ from issue #1319.
 | timer unit             | cadence spec                                                | activates                | owner / scope                                                       | budget       | kill criteria | created    | last review |
 | ---------------------- | ----------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------- | ------------ | ------------- | ---------- | ----------- |
 | `quota-recorder.timer` | `OnCalendar=*:0/5` (Persistent=true, RandomizedDelaySec=20) | `quota-recorder.service` | sandbox (system systemd; deploy target `quota-recorder`, code#5770) | not recorded | not recorded  | 2026-10-28 | 2026-11-22  |
+| `sandbox-drift-census.timer` (repo-shipped; pending sandbox deployment) | `OnCalendar=*-*-* 06:47:00` (`Persistent=true`, `RandomizedDelaySec=600`) | `sandbox-drift-census.service` | Muse sandbox (system systemd; deploy target `sandbox-drift-census`; read-only `--plane sandbox` report on #14134) | not recorded | Disable if repeated probe or report failures file noisy findings; repair the pin or credential path before re-enabling | 2026-12-10 | 2026-12-10 |
 
 ### 2d. Laptop systemd system timers (1 listed; 1 active)
 

@@ -41,6 +41,7 @@ let
     mcpx = callPackage ../mcpx/package.nix { };
     routeProxy = callPackage ./route-proxy.nix { };
     quotaRecorder = callPackage ./quota-recorder.nix { };
+    driftCensus = callPackage ./drift-census.nix { inherit (fleetPkgs) fleet; };
     # The existing Cloudflare deploy apps (issue #5767, phase 1) — the
     # same callPackage expressions lib/default.nix uses for the
     # id-mail-deploy / pkarr-deploy / developing-today-backup-deploy

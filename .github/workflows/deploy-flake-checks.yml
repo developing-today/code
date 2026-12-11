@@ -36,4 +36,6 @@ jobs:
           echo "Executing flake checks: deploy-list, deploy-list-malformed"
           nix build             ".#checks.x86_64-linux.deploy-list"             ".#checks.x86_64-linux.deploy-list-malformed"             --print-build-logs
       - name: Test sandbox drift census target wiring (#14134 U1)
-        run: python3 -I pkgs/deploy/test_drift_census_target.py
+        run: |
+          nix build .#deployTargets.x86_64-linux.sandbox-drift-census.package --print-build-logs
+          python3 -I pkgs/deploy/test_drift_census_target.py
