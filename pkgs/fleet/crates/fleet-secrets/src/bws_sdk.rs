@@ -26,6 +26,7 @@ const BWS_SDK_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) enum BwsSdkFailure {
     MissingToken,
     RuntimeUnavailable,
+    DebugLoggingEnabled,
     Authentication,
     List,
     Malformed,
@@ -38,6 +39,7 @@ impl BwsSdkFailure {
         match self {
             Self::MissingToken => "Bitwarden access token unavailable",
             Self::RuntimeUnavailable => "Bitwarden SDK runtime unavailable",
+            Self::DebugLoggingEnabled => "Bitwarden SDK disabled with debug logging enabled",
             Self::Authentication => "Bitwarden SDK authentication failed",
             Self::List => "Bitwarden SDK secret listing failed",
             Self::Malformed => "Bitwarden SDK returned an invalid response",
@@ -153,7 +155,7 @@ impl BwsSdkClient for OfficialBwsSdkClient {
         // SDK 1.0 logs access-token request/login internals at Debug.
         // Refuse before reading credentials when that verbosity is enabled.
         if log::max_level() >= log::LevelFilter::Debug {
-            return Err(BwsSdkFailure::RuntimeUnavailable);
+            return Err(BwsSdkFailure::DebugLoggingEnabled);
         }
         // A synchronous SecretSource can also be called from async code.
         // Do not nest block_on (which panics); preserve CLI fallback instead.
