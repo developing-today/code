@@ -58,6 +58,33 @@ async function expectWasmReady(page: import("@playwright/test").Page) {
   }))).toMatchObject({ state: "ready" });
 }
 
+async function expectChecklistHeading(page: import("@playwright/test").Page) {
+  const heading = page.getByRole("heading", { name: "Checklist: todo" });
+  if (!(await heading.isVisible())) {
+    const diagnostics = await page.locator("roc-wasm-app").evaluate((host: HTMLElement & { sessionState: string }) => {
+      const stage = host.shadowRoot?.querySelector(".roc-stage") as HTMLElement | null;
+      const title = stage?.querySelector("h1") as HTMLElement | null;
+      const ancestors = [];
+      let node: HTMLElement | null = title;
+      while (node !== null) {
+        const style = getComputedStyle(node);
+        ancestors.push({ tag: node.tagName, hidden: node.hidden, display: style.display, visibility: style.visibility });
+        node = node.parentElement;
+      }
+      return {
+        state: host.sessionState,
+        stageHidden: stage?.hidden,
+        stageDisplay: stage ? getComputedStyle(stage).display : null,
+        stageVisibility: stage ? getComputedStyle(stage).visibility : null,
+        ancestors,
+        shadowText: host.shadowRoot?.textContent?.trim() ?? "",
+      };
+    });
+    throw new Error(`Checklist heading is hidden: ${JSON.stringify(diagnostics)}`);
+  }
+  await expect(heading).toBeVisible();
+}
+
 test("Checklist keeps the selected draft through resize and writes one edit per window", async ({ browser }) => {
   const context = await browser.newContext();
   const first = await context.newPage();
@@ -65,7 +92,7 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
 
   await first.goto(`${baseUrl}/apps/checklist/tests/web-resume.html`);
   await expectWasmReady(first);
-  await expect(first.getByRole("heading", { name: "Checklist: todo" })).toBeVisible();
+  await expectChecklistHeading(first);
 
   await first.getByRole("textbox", { name: "New task" }).fill("Morning plan");
   await first.getByRole("textbox", { name: "Task id" }).fill("task-1");
@@ -102,7 +129,7 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
 
   await second.goto(`${baseUrl}/apps/checklist/tests/web-resume.html?window=second`);
   await expectWasmReady(second);
-  await expect(second.getByRole("heading", { name: "Checklist: todo" })).toBeVisible();
+  await expectChecklistHeading(second);
   await expect.poll(async () => records(second, "checklist-second")).toMatchObject({ ops: 0, items: 0, selected: "" });
   await second.getByRole("textbox", { name: "New task" }).fill("Separate window");
   await second.getByRole("textbox", { name: "Task id" }).fill("other-1");
