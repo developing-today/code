@@ -6,7 +6,7 @@
       "events": [
         { "type": "down", "id": 42, "x": 0, "y": 0 },
         { "type": "down", "id": 7, "x": 10, "y": 0 },
-        { "type": "move", "id": 42, "x": 20, "y": 0 },
+        { "type": "move", "id": 42, "x": 30, "y": 0 },
         { "type": "up", "id": 42 },
         { "type": "move", "id": 7, "x": 15, "y": 0 },
         { "type": "up", "id": 7 },
@@ -17,12 +17,12 @@
         { "type": "cancel" }
       ],
       "checkpoints": [
-        { "after": 3, "gesture": { "kind": "pinch", "pointer_ids": [7, 42] }, "transform": { "offset_x": 5, "offset_y": 0, "scale": 2 } },
-        { "after": 5, "gesture": { "kind": "single", "pointer_id": 7 }, "transform": { "offset_x": 5, "offset_y": 0, "scale": 2 } },
-        { "after": 6, "gesture": { "kind": "idle" }, "transform": { "offset_x": 5, "offset_y": 0, "scale": 2 } },
-        { "after": 9, "gesture": { "kind": "pinch", "pointer_ids": [7, 42] }, "transform": { "offset_x": 10, "offset_y": 0, "scale": 4 } },
-        { "after": 10, "gesture": { "kind": "pinch", "pointer_ids": [7, 42] }, "transform": { "offset_x": 10, "offset_y": 40, "scale": 4 } },
-        { "after": 11, "gesture": { "kind": "idle" }, "transform": { "offset_x": 10, "offset_y": 40, "scale": 4 } }
+        { "after": 3, "gesture": { "kind": "pinch", "pointer_ids": [7, 42] }, "transform": { "offset_x": 10, "offset_y": 0, "scale": 2 } },
+        { "after": 5, "gesture": { "kind": "single", "pointer_id": 7 }, "transform": { "offset_x": 10, "offset_y": 0, "scale": 2 } },
+        { "after": 6, "gesture": { "kind": "idle" }, "transform": { "offset_x": 10, "offset_y": 0, "scale": 2 } },
+        { "after": 9, "gesture": { "kind": "pinch", "pointer_ids": [7, 42] }, "transform": { "offset_x": 20, "offset_y": 0, "scale": 4 } },
+        { "after": 10, "gesture": { "kind": "pinch", "pointer_ids": [7, 42] }, "transform": { "offset_x": 20, "offset_y": 40, "scale": 4 } },
+        { "after": 11, "gesture": { "kind": "idle" }, "transform": { "offset_x": 20, "offset_y": 40, "scale": 4 } }
       ]
     },
     {
