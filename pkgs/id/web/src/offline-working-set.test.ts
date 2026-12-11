@@ -13,7 +13,11 @@ describe("bounded offline working sets", () => {
     ];
 
     const result = planOfflineWorkingSet(
-      { ids: ["public", "large", "small", "unknown", "private", "evicted", "count-limited"], maxObjects: 2, maxBytes: 5 },
+      {
+        ids: ["public", "large", "small", "unknown", "private", "evicted", "count-limited"],
+        maxObjects: 2,
+        maxBytes: 5,
+      },
       objects,
     );
 
@@ -33,7 +37,7 @@ describe("bounded offline working sets", () => {
 
   it("is deterministic and never exceeds either request budget across generated inventories", () => {
     // Oracle: for every seeded generated input, the returned ready set is
-    // a prefix subsequence of requested IDs whose trusted byte sizes sum
+    // a request-order subsequence of IDs whose trusted byte sizes sum
     // within maxBytes and whose cardinality stays within maxObjects.
     let seed = 0x369;
     const random = (max: number): number => {

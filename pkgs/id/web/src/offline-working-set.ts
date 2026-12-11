@@ -1,5 +1,5 @@
 /**
- * Pure planning contract for an app-requested offline working set.
+ * #21852: pure planning contract for an app-requested offline working set.
  * The caller supplies only the authorization and local-storage facts it
  * already knows; the result contains requested IDs and statuses, never
  * object values or metadata from denied entries.
@@ -48,7 +48,10 @@ export function planOfflineWorkingSet(
   if (!isSafeNonNegativeInteger(request.maxObjects) || !isSafeNonNegativeInteger(request.maxBytes)) {
     throw new RangeError("working set limits must be safe non-negative integers");
   }
-  if (request.ids.some((id) => typeof id !== "string" || id.length === 0) || new Set(request.ids).size !== request.ids.length) {
+  if (
+    request.ids.some((id) => typeof id !== "string" || id.length === 0) ||
+    new Set(request.ids).size !== request.ids.length
+  ) {
     throw new RangeError("working set IDs must be non-empty and unique");
   }
 
