@@ -43,3 +43,7 @@ python3 pkgs/id/apps/atlas-notes/verify_grant.py --binary /path/to/id-atlas-note
 The named grant oracle is: Reader B's current session searches and opens exactly `note-a@r2`, and cannot see or open Reader A's unshared `note-b@r1`. The revocation oracle adds that a stale receipt is refused after Reader A revokes, a fresh search returns nothing, and the same denial and `note-b@r1` privacy hold after restart. `verify_hosts.sh` records independent browser and terminal JSON receipts under `target/fleet-output/atlas-notes/`.
 
 With the app listening, the browser smoke runs from `pkgs/id/e2e` with `ATLAS_NOTES_BASE_URL=http://127.0.0.1:18690 npx playwright test -c atlas-notes.config.ts`.
+
+## Search from an HTML-only browser
+
+Open `/atlas-notes`, follow **Search using basic HTML**, choose a local reader and submit the search form. Ranked results include the exact source, revision, match terms, provenance and permitted one-hop links. **Open exact revision** rechecks the current reader grant before displaying the note. This read surface uses native HTML forms and works with JavaScript disabled. The terminal or interactive web host can publish sample notes and manage grants on the same service.
