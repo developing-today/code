@@ -45,6 +45,6 @@ test -n "$base_url"
 python3 "$app_dir/stdio/verify_session.py" --binary "$id_binary" --port "${base_url##*:}"
 cd "$id_workspace/e2e"
 bun install --frozen-lockfile
-bun ./node_modules/@playwright/test/cli.js install chromium
+bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
 export ATLAS_NOTES_BASE_URL="$base_url"
 bun ./node_modules/@playwright/test/cli.js test -c atlas-notes.config.ts
