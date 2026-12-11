@@ -204,6 +204,8 @@ describe("form presenter", () => {
     expect(presenter.present(revised)).toBe(false);
     expect(root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')).toBeNull();
     expect(root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain("revision 1");
+    expect(presenter.present(first)).toBe(false);
+    expect(root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain("revision 2");
 
     root.querySelector<HTMLButtonElement>("[data-world-form-restart]")!.click();
     expect(presenter.active).toMatchObject({ revision: 2 });

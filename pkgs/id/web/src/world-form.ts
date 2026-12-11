@@ -391,7 +391,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       }
       let form = surface as FormSurface;
       if (pendingRevision && pendingRevision.next.form_id === form.form_id) {
-        pendingRevision.next = form;
+        if (formRevision(form) > formRevision(pendingRevision.next)) pendingRevision.next = form;
         renderRevisionWarning();
         return false;
       }
