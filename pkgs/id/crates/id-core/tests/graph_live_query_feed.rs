@@ -192,7 +192,7 @@ fn base() -> Vec<StoredAssertion> {
 }
 
 fn liked_facts(mask: u8) -> Vec<StoredAssertion> {
-    (0..8)
+    (0u8..8)
         .filter(|index| mask & (1 << index) != 0)
         .map(|index| {
             fact(

@@ -193,7 +193,7 @@ pub struct QueryFeed {
     vis_key: VisKey,
     max_rows: usize,
     rows: Rows,
-    snapshot: Option<Snapshot>,
+    previous_assertions: Option<Vec<query::StoredAssertion>>,
     authority: Option<u64>,
 }
 
@@ -209,7 +209,7 @@ impl QueryFeed {
             vis_key,
             max_rows,
             rows: Rows::new(),
-            snapshot: None,
+            previous_assertions: None,
             authority: None,
         }
     }
@@ -250,9 +250,10 @@ impl QueryFeed {
         let generation = policy.authority_generation();
         let policy_reset = self.authority.is_some_and(|prev| prev != generation);
         let next = if !policy_reset && self.query.patterns.len() == 1 {
-            match &self.snapshot {
+            match &self.previous_assertions {
                 Some(previous)
-                    if !previous.has_duplicate_supports() && !snapshot.has_duplicate_supports() =>
+                    if !snapshot.has_duplicate_supports()
+                        && !previous_supports_are_duplicated(previous) =>
                 {
                     evaluate_single_pattern_delta(
                         &self.query,
@@ -277,7 +278,7 @@ impl QueryFeed {
         let withdrawn = changes.len() - asserted;
         let head = host.commit(self.vis_key, changes)?;
         self.rows = next;
-        self.snapshot = Some(snapshot.clone());
+        self.previous_assertions = Some(snapshot.stored_assertions());
         if policy_reset {
             host.bump_policy_epoch(&self.vis_key);
         }
@@ -291,11 +292,18 @@ impl QueryFeed {
     }
 }
 
+fn previous_supports_are_duplicated(assertions: &[query::StoredAssertion]) -> bool {
+    let mut seen = BTreeSet::new();
+    assertions
+        .iter()
+        .any(|assertion| !seen.insert(assertion_support(assertion)))
+}
+
 /// Apply one-pattern assertion deltas to the materialized result.
 fn evaluate_single_pattern_delta(
     query: &Query,
     current: &Rows,
-    previous: &Snapshot,
+    previous: &[query::StoredAssertion],
     snapshot: &Snapshot,
     policy: &dyn GraphReadPolicy,
     profile: &Profile,

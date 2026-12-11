@@ -239,6 +239,16 @@ const fn assertion_ref(key: &AssertionKey) -> AssertionRef {
     }
 }
 
+fn stored_assertion_ref(assertion: &StoredAssertion) -> AssertionRef {
+    let id = assertion.record.content_id();
+    AssertionRef {
+        graph: *assertion.graph.as_bytes(),
+        tag: id.profile().tag(),
+        digest: *id.digest(),
+        index: assertion.index,
+    }
+}
+
 /// The capability scope a keyset cursor binds: a hash of the readable
 /// graphs, ascending.
 fn scope_hash(readable: &[[u8; 32]]) -> [u8; 32] {
@@ -400,23 +410,32 @@ impl Snapshot {
         })
     }
 
+    /// The stored assertions, without cloning the snapshot's query indexes.
+    pub(super) fn stored_assertions(&self) -> Vec<StoredAssertion> {
+        self.assertions
+            .iter()
+            .map(|(_, assertion)| assertion.clone())
+            .collect()
+    }
+
     /// Assertions present in this snapshot but not `previous`, followed by
     /// assertions present in `previous` but not this snapshot.
     pub(super) fn changed_assertions(
         &self,
-        previous: &Self,
+        previous: &[StoredAssertion],
     ) -> (Vec<StoredAssertion>, Vec<StoredAssertion>) {
+        let previous_ids: std::collections::HashSet<_> =
+            previous.iter().map(stored_assertion_ref).collect();
         let added = self
             .assertions
             .iter()
-            .filter(|(key, _)| !previous.by_id.contains_key(&assertion_ref(key)))
+            .filter(|(key, _)| !previous_ids.contains(&assertion_ref(key)))
             .map(|(_, assertion)| assertion.clone())
             .collect();
         let removed = previous
-            .assertions
             .iter()
-            .filter(|(key, _)| !self.by_id.contains_key(&assertion_ref(key)))
-            .map(|(_, assertion)| assertion.clone())
+            .filter(|assertion| !self.by_id.contains_key(&stored_assertion_ref(assertion)))
+            .cloned()
             .collect();
         (added, removed)
     }
