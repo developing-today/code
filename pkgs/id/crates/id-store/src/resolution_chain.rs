@@ -1,10 +1,12 @@
 //! Deterministic composition of signed name candidates from ordered upstreams.
 //!
-//! This is the priority-policy seam for the generalized namespace resolver:
-//! query each configured upstream in order, return every authorized match
-//! from the first upstream that has any, and do not silently choose between
-//! collisions inside that upstream. Lens projection and network graph walks
-//! remain separate steps.
+//! This is the policy seam for the generalized namespace resolver. The
+//! priority policy queries each configured upstream in order, returns every
+//! authorized match from the first upstream that has any, and does not
+//! silently choose between collisions inside that upstream. The quorum
+//! policy instead consults every upstream and trusts a target only once
+//! k distinct upstreams agree on it. Lens projection and network graph
+//! walks remain separate steps.
 
 use std::collections::BTreeSet;
 
@@ -56,6 +58,119 @@ pub fn resolve_priority(
     Ok(None)
 }
 
+/// An explicit k-of-n quorum policy for namespace resolution.
+///
+/// Where the priority policy trusts the first upstream that answers, a
+/// quorum policy trusts a target only once `required` distinct configured
+/// upstreams agree on it. The two policies are independent: configuring a
+/// quorum never changes what [`resolve_priority`] returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuorumPolicy {
+    /// How many distinct upstreams must assert the same target.
+    required: usize,
+}
+
+impl QuorumPolicy {
+    /// Build a policy requiring agreement from `required` distinct upstreams.
+    ///
+    /// `required` must be at least one; whether it exceeds the number of
+    /// configured upstreams can only be judged at resolution time, where it
+    /// is rejected by [`resolve_quorum`].
+    pub fn new(required: usize) -> Result<Self, NameCandidateError> {
+        if required == 0 {
+            return Err(NameCandidateError::Invalid(
+                "quorum must require at least one upstream",
+            ));
+        }
+        Ok(Self { required })
+    }
+
+    /// How many distinct upstreams must assert the same target.
+    #[must_use]
+    pub const fn required(&self) -> usize {
+        self.required
+    }
+}
+
+/// A target asserted by enough distinct upstreams to meet a quorum policy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuorumMatch {
+    /// The target bytes the agreeing upstreams assert.
+    pub target: Vec<u8>,
+    /// Labels of the agreeing upstreams, in chain order. Only upstreams
+    /// that assert `target` appear; disagreeing upstreams are not listed.
+    pub agreeing_authorities: Vec<String>,
+    /// Every authorized candidate asserting `target` from an agreeing
+    /// upstream, ordered by upstream chain order and, within one upstream,
+    /// by candidate ID. Collisions inside an agreeing upstream remain
+    /// visible, exactly as in the priority policy.
+    pub candidates: Vec<NameCandidate>,
+}
+
+/// Resolve `query` against a k-of-n quorum chain.
+///
+/// Every configured upstream is consulted. A target reaches quorum when at
+/// least `policy.required()` distinct upstreams each return one or more
+/// authorized candidates asserting that exact target; multiple candidates
+/// from a single upstream still count as one upstream's agreement. If
+/// several targets reach quorum, the winner is the one whose earliest
+/// agreeing upstream comes first in chain order, with target bytes as the
+/// final tie-break, so the result is fully deterministic for a fixed input.
+///
+/// Oracle: for a fixed input, group every authorized candidate by target;
+/// a group qualifies when the number of distinct upstreams contributing to
+/// it is at least k; the result is the qualifying group selected by
+/// (earliest contributing upstream index, target bytes), or `None` when no
+/// group qualifies.
+pub fn resolve_quorum(
+    query: &NamePath,
+    upstreams: &[UpstreamCandidates<'_>],
+    policy: QuorumPolicy,
+) -> Result<Option<QuorumMatch>, NameCandidateError> {
+    if policy.required() > upstreams.len() {
+        return Err(NameCandidateError::Invalid(
+            "quorum requires more upstreams than are configured",
+        ));
+    }
+    // target -> upstream index -> (authority, that upstream's candidates for the target)
+    let mut groups: std::collections::BTreeMap<
+        Vec<u8>,
+        std::collections::BTreeMap<usize, (String, Vec<NameCandidate>)>,
+    > = std::collections::BTreeMap::new();
+    for (index, upstream) in upstreams.iter().enumerate() {
+        for candidate in upstream.store.query(query, upstream.authorized_signers)? {
+            let by_upstream = groups.entry(candidate.target().to_vec()).or_default();
+            let (_, candidates) = by_upstream
+                .entry(index)
+                .or_insert_with(|| (upstream.authority.to_owned(), Vec::new()));
+            candidates.push(candidate);
+        }
+    }
+    let winner = groups
+        .into_iter()
+        .filter(|(_, by_upstream)| by_upstream.len() >= policy.required())
+        .min_by(|(left_target, left), (right_target, right)| {
+            let left_first = left.keys().next().copied().unwrap_or(usize::MAX);
+            let right_first = right.keys().next().copied().unwrap_or(usize::MAX);
+            left_first
+                .cmp(&right_first)
+                .then_with(|| left_target.cmp(right_target))
+        });
+    Ok(winner.map(|(target, by_upstream)| {
+        let mut agreeing_authorities = Vec::with_capacity(by_upstream.len());
+        let mut candidates = Vec::new();
+        for (_, (authority, mut upstream_candidates)) in by_upstream {
+            agreeing_authorities.push(authority);
+            candidates.append(&mut upstream_candidates);
+        }
+        QuorumMatch {
+            target,
+            agreeing_authorities,
+            candidates,
+        }
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -63,7 +178,7 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use proptest::prop_assert_eq;
 
-    use super::{UpstreamCandidates, resolve_priority};
+    use super::{QuorumPolicy, UpstreamCandidates, resolve_priority, resolve_quorum};
     use crate::name_candidates::{ComparisonProfile, NameCandidate, NameCandidateStore, NamePath};
 
     fn candidate(name: &str, target: &[u8], source: &str, seed: u8) -> NameCandidate {
@@ -163,6 +278,228 @@ mod tests {
         .unwrap();
 
         assert!(result.is_none());
+    }
+
+    fn store_with(entries: &[(&str, &[u8], &str, u8)]) -> NameCandidateStore {
+        let mut store = NameCandidateStore::default();
+        for (name, target, source, seed) in entries {
+            store.insert(candidate(name, target, source, *seed)).unwrap();
+        }
+        store
+    }
+
+    #[test]
+    fn quorum_reached_when_k_distinct_upstreams_agree() {
+        // Oracle: target-a is asserted by two distinct upstreams (friends,
+        // guild) and target-b by one (public); with k = 2 exactly the
+        // target-a group qualifies.
+        let query = NamePath::new(["chess"], ComparisonProfile::Exact).unwrap();
+        let friends = store_with(&[("chess", b"target-a", "guild", 1)]);
+        let guild = store_with(&[("chess", b"target-a", "guild", 2)]);
+        let public = store_with(&[("chess", b"target-b", "public", 3)]);
+        let signers1 = authorized(1);
+        let signers2 = authorized(2);
+        let signers3 = authorized(3);
+
+        let result = resolve_quorum(
+            &query,
+            &[
+                UpstreamCandidates {
+                    authority: "friends",
+                    store: &friends,
+                    authorized_signers: &signers1,
+                },
+                UpstreamCandidates {
+                    authority: "guild",
+                    store: &guild,
+                    authorized_signers: &signers2,
+                },
+                UpstreamCandidates {
+                    authority: "public",
+                    store: &public,
+                    authorized_signers: &signers3,
+                },
+            ],
+            QuorumPolicy::new(2).unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(result.target, b"target-a".to_vec());
+        assert_eq!(result.agreeing_authorities, ["friends", "guild"]);
+        assert_eq!(result.candidates.len(), 2);
+        assert!(
+            result
+                .candidates
+                .iter()
+                .all(|item| item.target() == b"target-a")
+        );
+    }
+
+    #[test]
+    fn quorum_not_reached_when_upstreams_disagree() {
+        // Oracle: each target is asserted by exactly one upstream, so no
+        // group reaches k = 2 and the result is None.
+        let query = NamePath::new(["chess"], ComparisonProfile::Exact).unwrap();
+        let friends = store_with(&[("chess", b"target-a", "guild", 1)]);
+        let public = store_with(&[("chess", b"target-b", "public", 2)]);
+        let signers1 = authorized(1);
+        let signers2 = authorized(2);
+
+        let result = resolve_quorum(
+            &query,
+            &[
+                UpstreamCandidates {
+                    authority: "friends",
+                    store: &friends,
+                    authorized_signers: &signers1,
+                },
+                UpstreamCandidates {
+                    authority: "public",
+                    store: &public,
+                    authorized_signers: &signers2,
+                },
+            ],
+            QuorumPolicy::new(2).unwrap(),
+        )
+        .unwrap();
+
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn quorum_counts_distinct_upstreams_not_candidates() {
+        // Oracle: one upstream asserting a target twice is one agreement,
+        // so k = 2 is not reached even though two candidates match and a
+        // second upstream is configured (it simply does not assert the
+        // target).
+        let query = NamePath::new(["chess"], ComparisonProfile::Exact).unwrap();
+        let friends = store_with(&[
+            ("chess", b"target-a", "guild", 1),
+            ("chess", b"target-a", "guild", 2),
+        ]);
+        let empty = NameCandidateStore::default();
+        let signers = BTreeSet::from([
+            SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes(),
+            SigningKey::from_bytes(&[2; 32]).verifying_key().to_bytes(),
+        ]);
+        let no_signers = BTreeSet::new();
+
+        let result = resolve_quorum(
+            &query,
+            &[
+                UpstreamCandidates {
+                    authority: "friends",
+                    store: &friends,
+                    authorized_signers: &signers,
+                },
+                UpstreamCandidates {
+                    authority: "unavailable",
+                    store: &empty,
+                    authorized_signers: &no_signers,
+                },
+            ],
+            QuorumPolicy::new(2).unwrap(),
+        )
+        .unwrap();
+
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn quorum_rejects_zero_and_oversized_requirements() {
+        // Oracle: k = 0 is not a policy, and a k larger than the configured
+        // chain can never be met, so both are contract errors, not misses.
+        let query = NamePath::new(["chess"], ComparisonProfile::Exact).unwrap();
+        let store = NameCandidateStore::default();
+        let signers = BTreeSet::new();
+
+        assert!(QuorumPolicy::new(0).is_err());
+        let result = resolve_quorum(
+            &query,
+            &[UpstreamCandidates {
+                authority: "friends",
+                store: &store,
+                authorized_signers: &signers,
+            }],
+            QuorumPolicy::new(2).unwrap(),
+        );
+        assert!(result.is_err());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn quorum_matches_the_distinct_upstream_count_model(
+            hits in proptest::collection::vec(proptest::bool::ANY, 1..6),
+            required in 1usize..4,
+        ) {
+            // Oracle: a straightforward model counts the distinct upstreams
+            // asserting the single target; quorum is reached exactly when
+            // that count is at least k, and the agreeing authorities are
+            // precisely the hitting upstreams in chain order.
+            let query = NamePath::new(["chess"], ComparisonProfile::Exact).unwrap();
+            let stores = hits
+                .iter()
+                .enumerate()
+                .map(|(index, hit)| {
+                    let mut store = NameCandidateStore::default();
+                    if *hit {
+                        store
+                            .insert(candidate("chess", b"target-a", "upstream", index as u8 + 1))
+                            .unwrap();
+                    }
+                    store
+                })
+                .collect::<Vec<_>>();
+            let signers = (0..hits.len())
+                .map(|index| authorized(index as u8 + 1))
+                .collect::<Vec<_>>();
+            let authorities = (0..hits.len())
+                .map(|index| format!("upstream-{index}"))
+                .collect::<Vec<_>>();
+            let upstreams = stores
+                .iter()
+                .zip(&signers)
+                .zip(&authorities)
+                .map(|((store, authorized_signers), authority)| UpstreamCandidates {
+                    authority,
+                    store,
+                    authorized_signers,
+                })
+                .collect::<Vec<_>>();
+
+            let expected_authorities: Vec<&str> = hits
+                .iter()
+                .enumerate()
+                .filter(|(_, hit)| **hit)
+                .map(|(index, _)| authorities[index].as_str())
+                .collect();
+            if required > hits.len() {
+                // Oracle: a quorum larger than the chain is a contract error.
+                assert!(
+                    resolve_quorum(&query, &upstreams, QuorumPolicy::new(required).unwrap())
+                        .is_err()
+                );
+            } else {
+                let result =
+                    resolve_quorum(&query, &upstreams, QuorumPolicy::new(required).unwrap())
+                        .unwrap();
+                if expected_authorities.len() >= required {
+                    let matched = result.unwrap();
+                    prop_assert_eq!(matched.target, b"target-a".to_vec());
+                    prop_assert_eq!(
+                        matched
+                            .agreeing_authorities
+                            .iter()
+                            .map(String::as_str)
+                            .collect::<Vec<_>>(),
+                        expected_authorities,
+                    );
+                } else {
+                    prop_assert_eq!(result, None);
+                }
+            }
+        }
     }
 
     proptest::proptest! {
