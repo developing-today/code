@@ -183,6 +183,21 @@ mod tests {
         assert!(WorldInvitation::decode(&legacy).unwrap() == original);
     }
 
+    #[test]
+    fn ticket_roundtrip_preserves_explicit_endpoint_address_hints() {
+        // Oracle: the v1 JSON envelope roundtrip preserves numeric socket
+        // hints exactly, including IPv6 bracket notation.
+        let mut value = serde_json::to_value(invitation()).unwrap();
+        value["endpoint_hints"] = serde_json::json!(["127.0.0.1:17001", "[::1]:17002"]);
+        let payload = data_encoding::BASE32_NOPAD.encode(&serde_json::to_vec(&value).unwrap());
+        let decoded = WorldInvitation::decode(&format!("id://ticket/{payload}")).unwrap();
+        let roundtrip = serde_json::to_value(decoded).unwrap();
+        assert_eq!(
+            roundtrip["endpoint_hints"],
+            serde_json::json!(["127.0.0.1:17001", "[::1]:17002"])
+        );
+    }
+
     proptest::proptest! {
         #[test]
         fn ticket_roundtrip_preserves_valid_bearers(capability in "[^\\p{Cc}]{1,256}") {
