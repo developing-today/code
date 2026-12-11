@@ -23,13 +23,35 @@ assert activity is not None and activity.get(ns + "name") == ".MainActivity"
 assert activity.get(ns + "exported") == "true"
 assert activity.find("intent-filter/action").get(ns + "name") == "android.intent.action.MAIN"
 permissions = [e.get(ns + "name") for e in manifest if e.tag.endswith("uses-permission")]
-assert permissions == ["android.permission.INTERNET"], "PoC may request only the normal Internet permission"
+assert permissions == ["android.permission.INTERNET", "android.permission.NFC"], "shell may request Internet and NFC permissions"
 assert not any("VPN" in p for p in permissions), "PoC must not request VPN permission"
+features = [e for e in manifest if e.tag.endswith("uses-feature")]
+assert any(e.get(ns + "name") == "android.hardware.nfc" and e.get(ns + "required") == "false" for e in features), "NFC must remain optional"
+assert activity.get(ns + "launchMode") == "singleTop", "foreground NDEF dispatch must reuse the active activity"
+filters = activity.findall("intent-filter")
+assert any(
+    any(action.get(ns + "name") == "android.nfc.action.NDEF_DISCOVERED" for action in intent_filter.findall("action"))
+    and any(data.get(ns + "scheme") == "id" for data in intent_filter.findall("data"))
+    for intent_filter in filters
+), "activity must receive id:// NDEF discovery intents"
 assert (root / "settings.gradle.kts").is_file()
 assert (root / "build.gradle.kts").is_file()
 assert (root / "app/build.gradle.kts").is_file()
 source = (root / "app/src/main/java/org/developingtoday/id/MainActivity.kt").read_text()
 assert "class MainActivity" in source
+assert "override fun onNewIntent(intent: Intent)" in source
+assert "NfcAdapter.EXTRA_NDEF_MESSAGES" in source
+assert "NfcAdapter.ACTION_NDEF_DISCOVERED" in source
+assert "enableForegroundDispatch" in source and "disableForegroundDispatch" in source
+assert "rawMessages.size != 1" in source, "one and only one NDEF message may be decoded"
+assert "PendingIntent.FLAG_MUTABLE" in source and "Build.VERSION_CODES.S" in source, "NFC dispatch must allow the system to attach tag data on Android 12+"
+assert "NdefUriDecoder.Record(record.tnf, record.type, record.payload)" in source
+assert "NdefUriDecoder.decode(records)" in source
+for outcome in ("ReaderUnavailable", "Denied", "Canceled", "Offline", "UnsupportedPayload"):
+  assert f"NdefReadOutcome.{outcome}" in source, f"missing typed NDEF outcome: {outcome}"
+handler = source.split("private fun handleNdefIntent", 1)[1].split("@Suppress(\"DEPRECATION\")", 1)[0]
+for forbidden in ("startActivity(", "ACTION_VIEW", "nativeStart(", "writeToTag", "enableEnrollment", "grantUriPermission("):
+  assert forbidden not in handler, f"NDEF handler must not trigger side effect: {forbidden}"
 assert "Not connected" in source, "shell must not imply a live relay"
 bridge = (root / "app/src/main/java/org/developingtoday/id/NativeBridge.kt").read_text()
 assert "System.loadLibrary(\"id_android_remote\")" in bridge
@@ -47,7 +69,7 @@ core = (root / "../crates/id-android-remote/src/lib.rs").read_text()
 assert "nativeStart" in native and "nativeSnapshot" in native and "nativeStop" in native
 assert "WorldClient" in core and "WorldProtocol" not in core + native, "the Android process must be a client only"
 assert "VpnService" not in source and "VpnService" not in manifest.attrib
-print("PASS: Android remote-drive shell and Rust JNI client are wired (incl. touch relay through the gesture translator); Internet-only permission; no VPN or implicit host")
+print("PASS: Android remote-drive shell, touch relay, foreground read-only NDEF dispatch, and typed reader states are wired; optional NFC; no VPN or implicit host")
 PY
 
 classes="$(mktemp -d)"

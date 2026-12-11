@@ -3354,6 +3354,8 @@
       "id": "id.android-shell.structure",
       "paths": [
         "pkgs/id/android/check-android-shell.sh",
+        "pkgs/id/android/app/src/main/AndroidManifest.xml",
+        "pkgs/id/android/app/src/main/java/org/developingtoday/id/MainActivity.kt",
         "pkgs/id/android/app/src/main/java/org/developingtoday/id/NdefUriDecoder.java",
         "pkgs/id/android/app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java"
       ],
