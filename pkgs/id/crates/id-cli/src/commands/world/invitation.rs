@@ -185,7 +185,7 @@ mod tests {
 
     proptest::proptest! {
         #[test]
-        fn ticket_roundtrip_preserves_valid_bearers(capability in "[a-zA-Z0-9_-]{1,512}") {
+        fn ticket_roundtrip_preserves_valid_bearers(capability in "[^\\p{Cc}]{1,256}") {
             // Oracle: lossless envelope roundtrip and RFC 4648 canonical alphabet.
             let mut original = invitation();
             original.capability = capability;
@@ -212,12 +212,35 @@ mod tests {
         ] {
             assert!(WorldInvitation::decode(&format!("id://ticket/{payload}")).is_err());
         }
+        let valid = invitation().encode().unwrap();
+        let payload = valid.strip_prefix("id://ticket/").unwrap();
+        for mutated in [payload.to_lowercase(), format!("{payload}=")] {
+            assert!(WorldInvitation::decode(&format!("id://ticket/{mutated}")).is_err());
+        }
+
+        // Change only unused trailing bits of an otherwise valid envelope.
+        let mut trailing = invitation();
+        while serde_json::to_vec(&trailing).unwrap().len() % 5 == 0 {
+            trailing.capability.push('x');
+        }
+        let mut text = trailing.encode().unwrap();
+        let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        let last = text.pop().unwrap() as u8;
+        let index = alphabet.iter().position(|byte| *byte == last).unwrap();
+        text.push(alphabet[index | 1] as char);
+        assert!(WorldInvitation::decode(&text).is_err());
+
+        let original = invitation();
+        let json = serde_json::to_string(&original).unwrap();
+        let duplicate = format!("{{\"version\":1,{}", json.strip_prefix('{').unwrap());
+        let mut unsupported = original;
+        unsupported.version = 2;
         for bytes in [
-            br#"{"version":1,"version":1}"#.as_slice(),
-            br#"{"version":2}"#.as_slice(),
-            b"not json".as_slice(),
+            duplicate.into_bytes(),
+            serde_json::to_vec(&unsupported).unwrap(),
+            b"not json".to_vec(),
         ] {
-            let text = format!("id://ticket/{}", data_encoding::BASE32_NOPAD.encode(bytes));
+            let text = format!("id://ticket/{}", data_encoding::BASE32_NOPAD.encode(&bytes));
             assert!(WorldInvitation::decode(&text).is_err());
         }
     }
