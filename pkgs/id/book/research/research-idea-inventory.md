@@ -208,6 +208,7 @@ The nine recorded set-asides remain unchanged so rejected, superseded, or duplic
 
 ## Change log
 
+- 2026-12-11 — Marked IDEA-0019 landed after merged PR #22419 completed #22072's runtime handler-dispatch and extension-decoding acceptance. Added the merged PR to the inventory sources; current TOML status counts are 437 recorded, 183 open-issue, 18 partially-landed, 4 landed, 9 inferred, and 9 set-aside. Refs #18437.
 - App acceptance update — Attached the checklist export [#21871](https://github.com/developing-today/code/issues/21871) to IDEA-0602 and IDEA-0604, and the user-session follow-up [#21887](https://github.com/developing-today/code/issues/21887) to IDEA-0663. The [current pickup map](current-issue-map.md#app-pickup-after-the-december-10-census) records the demonstrated real-service and fixture scopes.
 
 - 2026-12-10 — Reconciled 69 historical issue mappings from the dated filing census and attached four new pickup issues to existing ideas. Open-issue reachability is reflected in the priority tables.
