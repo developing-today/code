@@ -1,0 +1,45 @@
+{
+  "schema": "graph-pinch-trace/v1",
+  "cases": [
+    {
+      "name": "stable ids, out of order lift, reuse, and cancellation",
+      "events": [
+        { "type": "down", "id": 42, "x": 0, "y": 0 },
+        { "type": "down", "id": 7, "x": 10, "y": 0 },
+        { "type": "move", "id": 42, "x": 20, "y": 0 },
+        { "type": "up", "id": 42 },
+        { "type": "move", "id": 7, "x": 15, "y": 0 },
+        { "type": "up", "id": 7 },
+        { "type": "down", "id": 7, "x": 0, "y": 0 },
+        { "type": "down", "id": 42, "x": 0, "y": 10 },
+        { "type": "move", "id": 42, "x": 0, "y": 20 },
+        { "type": "cancel" }
+      ],
+      "checkpoints": [
+        { "after": 3, "gesture": { "kind": "pinch", "pointer_ids": [7, 42] }, "transform": { "offset_x": 5, "offset_y": 0, "scale": 2 } },
+        { "after": 5, "gesture": { "kind": "single", "pointer_id": 7 }, "transform": { "offset_x": 5, "offset_y": 0, "scale": 2 } },
+        { "after": 6, "gesture": { "kind": "idle" }, "transform": { "offset_x": 5, "offset_y": 0, "scale": 2 } },
+        { "after": 9, "gesture": { "kind": "pinch", "pointer_ids": [7, 42] }, "transform": { "offset_x": 10, "offset_y": 0, "scale": 4 } },
+        { "after": 10, "gesture": { "kind": "idle" }, "transform": { "offset_x": 10, "offset_y": 0, "scale": 4 } }
+      ]
+    },
+    {
+      "name": "third contact cancels zoom until all contacts lift",
+      "events": [
+        { "type": "down", "id": 1, "x": 0, "y": 0 },
+        { "type": "down", "id": 2, "x": 10, "y": 0 },
+        { "type": "move", "id": 2, "x": 20, "y": 0 },
+        { "type": "down", "id": 3, "x": 30, "y": 0 },
+        { "type": "move", "id": 2, "x": 30, "y": 0 },
+        { "type": "up", "id": 3 },
+        { "type": "up", "id": 1 },
+        { "type": "up", "id": 2 }
+      ],
+      "checkpoints": [
+        { "after": 4, "gesture": { "kind": "cancelled" }, "transform": { "offset_x": 0, "offset_y": 0, "scale": 2 } },
+        { "after": 5, "gesture": { "kind": "cancelled" }, "transform": { "offset_x": 0, "offset_y": 0, "scale": 2 } },
+        { "after": 8, "gesture": { "kind": "idle" }, "transform": { "offset_x": 0, "offset_y": 0, "scale": 2 } }
+      ]
+    }
+  ]
+}

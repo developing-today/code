@@ -12,6 +12,28 @@ export type PaneMetrics = {
 
 export type ViewportCells = { width: number; height: number };
 
+export type ViewportTransform = { offsetX: number; offsetY: number; scale: number };
+export type ZoomGesture =
+  | { kind: "idle" }
+  | { kind: "single"; pointerId: number }
+  | { kind: "pinch"; pointerIds: [number, number] }
+  | { kind: "cancelled" };
+export type ZoomSnapshot = { gesture: ZoomGesture; transform: ViewportTransform };
+export type ZoomInput =
+  | { type: "down"; id: number; x: number; y: number }
+  | { type: "move"; id: number; x: number; y: number }
+  | { type: "up"; id: number }
+  | { type: "cancel" };
+
+/** Local-only pinch state; this never emits a remote input frame. */
+export class GraphZoomModel {
+  #snapshot: ZoomSnapshot = { gesture: { kind: "idle" }, transform: { offsetX: 0, offsetY: 0, scale: 1 } };
+
+  handle(_input: ZoomInput): ZoomSnapshot {
+    return this.#snapshot;
+  }
+}
+
 /**
  * Convert the pane's pixel size to the cell viewport reported to the host.
  *

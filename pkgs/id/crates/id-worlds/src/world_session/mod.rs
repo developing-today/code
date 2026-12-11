@@ -80,6 +80,8 @@ mod documents;
 /// Producer-side Android gesture translation (#1831 slice S3a), used by
 /// the Android shell bridge through [`AndroidGestures`] (slice S3d).
 mod gesture;
+/// Local graph viewport zoom gestures; never part of the remote input protocol.
+pub mod graph_zoom;
 /// Bounded hex encoding (split from this module, #12671).
 mod hex;
 /// Module upload and install sessions (split from this module, #16255).

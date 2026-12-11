@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { viewportCellsForPane, type PaneMetrics } from "./world-viewport";
+import { GraphZoomModel, viewportCellsForPane, type PaneMetrics, type ZoomInput } from "./world-viewport";
 
 // Oracle: the cell-grid geometry itself — the reported viewport is the
 // pane's content box divided by the cell size (0.6em by 1em), floored and
@@ -50,5 +51,31 @@ describe("world pane viewport measurement", () => {
   it("falls back to a 16px font size when the computed size is unusable", () => {
     const cells = viewportCellsForPane(pane({ fontSize: 0 }));
     expect(cells).toEqual({ width: 29, height: 4 });
+  });
+});
+
+describe("local graph pinch zoom", () => {
+  it("replays the shared Android and web trace without changing remote input", () => {
+    // Oracle: graph-pinch-trace/v1 contains exact expected transform and
+    // lifecycle checkpoints shared with id-worlds' Android-side model test.
+    const fixture = JSON.parse(readFileSync(new URL("../../contract/graph-pinch-trace.v1.json", import.meta.url), "utf8")) as {
+      schema: string;
+      cases: { name: string; events: ZoomInput[]; checkpoints: { after: number; gesture: unknown; transform: unknown }[] }[];
+    };
+    expect(fixture.schema).toBe("graph-pinch-trace/v1");
+    for (const scenario of fixture.cases) {
+      const model = new GraphZoomModel();
+      const snapshots = scenario.events.map((event) => model.handle(event));
+      for (const checkpoint of scenario.checkpoints) {
+        const snapshot = snapshots[checkpoint.after - 1]!;
+        const gesture = snapshot.gesture.kind === "pinch"
+          ? { kind: snapshot.gesture.kind, pointer_ids: snapshot.gesture.pointerIds }
+          : snapshot.gesture.kind === "single"
+            ? { kind: snapshot.gesture.kind, pointer_id: snapshot.gesture.pointerId }
+            : { kind: snapshot.gesture.kind };
+        expect(gesture, `${scenario.name} after ${checkpoint.after} events`).toEqual(checkpoint.gesture);
+        expect({ offset_x: snapshot.transform.offsetX, offset_y: snapshot.transform.offsetY, scale: snapshot.transform.scale }, `${scenario.name} transform`).toEqual(checkpoint.transform);
+      }
+    }
   });
 });
