@@ -1698,12 +1698,14 @@ mod tests {
 
     #[test]
     fn compiler_discovery_uses_shared_roc_version() {
-        // Oracle: pkgs/id/nix/roc-version is the shared compiler version.
+        // Oracle: pkgs/id/nix/roc-version is the shared compiler tag;
+        // Nix uses its suffix (without `nightly-`) for the binary directory.
+        let tag = include_str!("../../../nix/roc-version").trim();
+        let suffix = tag.strip_prefix("nightly-").unwrap_or(tag);
         assert_eq!(
             roc_home_candidates(Some("/home/someone".to_owned())),
             vec![format!(
-                "/home/someone/.local/share/plaza-tools/roc/nightly-{0}/roc_nightly-linux_x86_64-{0}/roc",
-                include_str!("../../../nix/roc-version").trim()
+                "/home/someone/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{suffix}/roc"
             )]
         );
     }
@@ -1716,11 +1718,12 @@ mod tests {
         // exactly itself, so the pinned-roc path is unchanged.
         assert_eq!(roc_home_candidates(None), [] as [String; 0]);
         assert_eq!(roc_home_candidates(Some(String::new())), [] as [String; 0]);
+        let tag = include_str!("../../../nix/roc-version").trim();
+        let suffix = tag.strip_prefix("nightly-").unwrap_or(tag);
         assert_eq!(
             roc_home_candidates(Some("/home/someone".to_owned())),
             vec![format!(
-                "/home/someone/.local/share/plaza-tools/roc/nightly-{0}/roc_nightly-linux_x86_64-{0}/roc",
-                include_str!("../../../nix/roc-version").trim()
+                "/home/someone/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{suffix}/roc"
             )]
         );
     }
