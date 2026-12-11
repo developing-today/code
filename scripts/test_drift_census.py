@@ -18,6 +18,7 @@ import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 HERE = pathlib.Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("drift_census", HERE / "drift-census.py")
@@ -317,6 +318,14 @@ class SandboxVersionArgvTests(unittest.TestCase):
             self.assertTrue(argv[0].endswith(name), argv)
             self.assertEqual(argv[1:], self.EXPECTED[name], name)
 
+    def test_probe_uses_the_installed_binary_resolved_from_path(self):
+        with patch.object(
+            census.shutil, "which", return_value="/home/hatch/tools/bin/fleet"
+        ) as which:
+            argv = census.sandbox_version_argv("fleet")
+        which.assert_called_once_with("fleet")
+        self.assertEqual(argv, ["/home/hatch/tools/bin/fleet", "version"])
+
     def test_collect_sandbox_probes_restic_with_version_subcommand(self):
         seen = []
         original_run, original_pins = census._run, census.sandbox_pins
@@ -345,13 +354,19 @@ class SandboxVersionArgvTests(unittest.TestCase):
         self.assertNotEqual(restic.reason, "running version unreadable")
 
     def test_fleet_pin_and_running_probe_both_use_source_revision(self):
+        full_revision = "0123456789abcdef0123456789abcdef01234567"
         self.assertEqual(
             census.sandbox_running_version(
-                "fleet", "fleet 0.1.0\nDerived version: 0.1.0+abc1234\nSource rev: abc1234\n"
+                "fleet",
+                f"fleet 0.1.0\nDerived version: 0.1.0+{full_revision[:7]}\nSource rev: {full_revision}\n",
             ),
-            "abc1234",
+            "0123456",
         )
         self.assertEqual(census.sandbox_running_version("fleet", "fleet 0.1.0"), "unreadable")
+        row = census.evaluate(
+            "sandbox", "fleet", "0123456", "0123456", None, WINDOW, [], []
+        )
+        self.assertEqual(row.state, "converged")
 
     def test_fleet_pin_extracts_release_revision_from_bootstrap(self):
         with tempfile.TemporaryDirectory() as tmp:

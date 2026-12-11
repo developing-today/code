@@ -80,7 +80,9 @@ def sandbox_running_version(name: str, output: str | None) -> str:
     """Normalize a seat probe to the same value as its bootstrap pin."""
     if name == "fleet":
         match = re.search(r"^Source rev:\s*([0-9a-f]{7,40})\s*$", output or "", re.M)
-        return match.group(1) if match else "unreadable"
+        # bootstrap.sh pins the published release's seven-character tag;
+        # Fleet embeds the full source SHA in release builds.
+        return match.group(1)[:7] if match else "unreadable"
     return _version_of(output)
 
 
