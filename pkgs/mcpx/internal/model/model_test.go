@@ -181,6 +181,67 @@ func TestResolveAuto(t *testing.T) {
 	}
 }
 
+func TestProfileRouterAutoUsesConfiguredProviderThenSampling(t *testing.T) {
+	var providerCalls, samplerCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		providerCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"gpt-test","choices":[{"message":{"role":"assistant","content":"configured"}}]}`)
+	}))
+	defer srv.Close()
+
+	configured, err := Resolve(Config{
+		Provider:             "auto",
+		ProviderSettingsJSON: `{"openai":{"baseURL":"` + srv.URL + `"}}`,
+		ProfilesJSON:         `{"p":{"models":["auto/gpt-test"]}}`,
+		Sampler: func(context.Context, Request) (Response, error) {
+			samplerCalls.Add(1)
+			return Response{Text: "sampled"}, nil
+		},
+		LookupEnv: func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatalf("Resolve(auto with keyed provider and profile): %v", err)
+	}
+	resp, err := configured.Generate(context.Background(), Request{Model: "gpt-test"})
+	if err != nil || resp.Text != "configured" || resp.Provider != "openai" {
+		t.Fatalf("unprefixed auto result = %+v, %v; want keyed openai provider", resp, err)
+	}
+	resp, err := configured.Generate(context.Background(), Request{Model: "p"})
+	if err != nil || resp.Text != "configured" || resp.Provider != "openai" {
+		t.Fatalf("profile auto result = %+v, %v; want keyed openai provider", resp, err)
+	}
+	if providerCalls.Load() != 2 || samplerCalls.Load() != 0 {
+		t.Errorf("provider calls = %d, sampler calls = %d; configured provider must win", providerCalls.Load(), samplerCalls.Load())
+	}
+
+	sampled, err := Resolve(Config{
+		Provider:     "auto",
+		ProfilesJSON: `{"p":{"models":["auto/gpt-test"]}}`,
+		Sampler: func(_ context.Context, req Request) (Response, error) {
+			samplerCalls.Add(1)
+			return Response{Text: "sampled", Model: req.Model}, nil
+		},
+		LookupEnv: func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatalf("Resolve(auto with sampler and profile): %v", err)
+	}
+	resp, err = sampled.Generate(context.Background(), Request{Model: "p"})
+	if err != nil || resp.Text != "sampled" || resp.Provider != "sampling" {
+		t.Errorf("profile auto sampling result = %+v, %v; want sampling fallback", resp, err)
+	}
+
+	withoutPath, err := Resolve(Config{Provider: "auto", ProfilesJSON: `{"p":{"models":["auto/gpt-test"]}}`})
+	if err != nil {
+		t.Fatalf("Resolve(auto without path and profile): %v", err)
+	}
+	_, err = withoutPath.Generate(context.Background(), Request{Model: "p"})
+	if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "provider auto has no configured provider or sampling path") {
+		t.Errorf("profile auto without path error = %v, want a precise unavailable error", err)
+	}
+}
+
 func TestResolvePluginWithInstalledPath(t *testing.T) {
 	// #1925 (task 13246): with the plugin sampler binding installed,
 	// model.provider=plugin resolves to the plugin backend and
