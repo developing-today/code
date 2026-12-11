@@ -79,12 +79,11 @@ At `84c227bfe325e6387071d6bcd16e543bde1611d6`, remote Linux Fleet
 [run 48815053571](https://github.com/dezren39/fleet/actions/runs/48815053571)
 completed **Execute target command: success** for
 `cd pkgs/id && cargo test -p id-caps --lib preflight::tests`.
-The run was still saving post-job caches when that result was read; terminal
-workflow status and detailed log counts were not yet available. No local build
-or broad suite was run. Formatting and `git diff --check` passed.
+The completed run's command log reports **16 passed; 0 failed; 654 filtered out**,
+including the exact-set property and expression-grant regression tests.
+No local build or broad suite was run. Formatting and `git diff --check` passed.
 
 The parent reviewed the complete PR diff and requested no code changes. Main
 was merged without touching either changed code/book file; tested code is
 unchanged by that merge. This remains only a typed preflight reporting seam,
 not complete IDEA-0582 or the whole #21498 feature.
-
