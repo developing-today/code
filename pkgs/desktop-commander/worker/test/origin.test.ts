@@ -152,7 +152,7 @@ describe.each(rejectedOrigins)("noncanonical origin %s", (origin) => {
   });
 });
 
-describe.each([
+const canonicalOrigins: Array<{ name: string; origin: string; headers: Record<string, string> }> = [
   { name: "canonical", origin: CANONICAL, headers: {} },
   { name: "normalized default HTTPS port", origin: `${CANONICAL}:443`, headers: {} },
   {
@@ -162,7 +162,9 @@ describe.each([
       "x-forwarded-host": "other.example", "x-forwarded-proto": "http",
     },
   },
-])("$name", ({ origin, headers }) => {
+];
+
+describe.each(canonicalOrigins)("$name", ({ origin, headers }) => {
   it.each(routes)("retains $name behavior (canonical route-table oracle)", async (route) => {
     const { env, get, put, del, upstream } = await fixture();
     const response = await worker.fetch(requestFor(origin, route, headers), env);
