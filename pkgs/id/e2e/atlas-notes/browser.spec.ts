@@ -22,6 +22,12 @@ async function fixtureAssets(page: Page) {
   }));
 }
 
+async function fixtureSession(page: Page) {
+  await page.route(fixture + "/api/atlas-notes/session", async (route) => {
+    await route.fulfill({ json: { session: "fixture-session" } });
+  });
+}
+
 async function search(page: Page, query: string) {
   const input = page.getByRole("searchbox", { name: "Words from the note" });
   await input.fill(query);
@@ -38,17 +44,18 @@ async function inspectFirst(page: Page) {
 
 test("browser fixture: inspect with keys, open exact revision, then refuse a stale open", async ({ page }) => {
   await fixtureAssets(page);
+  await fixtureSession(page);
   let opens = 0;
   await page.route(fixture + "/api/atlas-notes/search", async (route) => {
     expect(route.request().method()).toBe("POST");
-    expect(route.request().postDataJSON()).toEqual({ query: "orchard" });
+    expect(route.request().postDataJSON()).toEqual({ query: "orchard", session: "fixture-session" });
     await route.fulfill({ json: { token: "view-receipt", response: {
       reader_id: "reader", policy_epoch: 1, generation: "g1",
       status: { kind: "ready" }, hits: [hit],
     } } });
   });
   await page.route(fixture + "/api/atlas-notes/open", async (route) => {
-    expect(route.request().postDataJSON()).toEqual({ token: "view-receipt", index: 0 });
+    expect(route.request().postDataJSON()).toEqual({ token: "view-receipt", index: 0, session: "fixture-session" });
     opens++;
     if (opens === 1) {
       await route.fulfill({ json: { source, provenance_id: "publication-a", text: "<b>orchard</b>" } });
@@ -76,6 +83,7 @@ test("browser fixture: inspect with keys, open exact revision, then refuse a sta
 
 test("browser fixture: empty results and unavailable retrieval are distinguishable", async ({ page }) => {
   await fixtureAssets(page);
+  await fixtureSession(page);
   await page.route(fixture + "/api/atlas-notes/search", async (route) => {
     const { query } = route.request().postDataJSON();
     const status = query === "empty" ? { kind: "ready" } : { kind: "unavailable", reason: "offline" };
@@ -93,6 +101,8 @@ test("normal app host: find, inspect and open the exact permitted notebook revis
   const base = process.env.ATLAS_NOTES_BASE_URL;
   test.skip(!base, "Run against serve.py with ATLAS_NOTES_BASE_URL to exercise the actual host");
   await page.goto(new URL("/atlas-notes", base).href);
+  await page.getByRole("button", { name: "Create Reader A sample notes" }).click();
+  await expect(page.getByRole("status")).toContainText("note-a@r2 and note-b@r1");
   await search(page, "orchard");
   await inspectFirst(page);
   await expect(page.locator("summary")).toHaveText(["note-a · r2", "note-b · r1"]);
@@ -108,4 +118,11 @@ test("normal app host: find, inspect and open the exact permitted notebook revis
   await search(page, "quasarzz");
   await expect(page.getByRole("status")).toHaveText("No matching notes.");
   await expect(page.locator("#text")).toBeEmpty();
+  await page.getByLabel("ID session").selectOption("reader-b");
+  await search(page, "orchard");
+  await expect(page.locator("summary")).toHaveText(["note-a · r2"]);
+  await inspectFirst(page);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#identity")).toHaveText("note-a · r2");
+  await expect(page.locator("#text")).toHaveText("The orchard ledger records spring grafts.");
 });

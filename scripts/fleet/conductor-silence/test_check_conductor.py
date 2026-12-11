@@ -18,6 +18,9 @@ Oracle: the verdict is a pure function of (cycle timestamps, now,
 threshold) — age arithmetic against the threshold, nothing else.
 """
 
+import contextlib
+import io
+import itertools
 import json
 import os
 import subprocess
@@ -320,6 +323,137 @@ class ConductorSilenceTests(unittest.TestCase):
         result = json.loads(proc.stdout)
         self.assertEqual(result["evaluation"]["status"], "error")
         self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
+
+
+class DispatchEvidenceTests(unittest.TestCase):
+    """Oracle: bounded completed-row model, independent of heartbeat/identity.
+
+    Invariants: only finished_at <= now is evidence; count is an exact
+    nonnegative int (not bool); newest is by completion, not input order;
+    driver/notes never establish identity; no history outside the page.
+    """
+
+    def row(self, minute=45, dispatched=None, **extra):
+        return {
+            "cycle_id": f"cycle-{minute}",
+            "driver": "hosted",
+            "finished_at": f"2026-11-25T12:{minute:02}:00Z",
+            "swept": None,
+            "dispatched": dispatched,
+            "nudged": None,
+            **extra,
+        }
+
+    def evidence(self, rows):
+        return run_fixture({"door_cycles": rows})["dispatch_evidence"]
+
+    def test_fresh_hosted_null_is_healthy_but_unobserved(self):
+        result = run_fixture({"door_cycles": [self.row()]})
+        self.assertEqual(result["evaluation"]["status"], "ok")
+        self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
+        evidence = result["dispatch_evidence"]
+        self.assertEqual(evidence["status"], "unobserved")
+        self.assertEqual(evidence["latest_cycle"]["driver"], "hosted")
+        self.assertIsNone(evidence["latest_cycle"]["dispatched"])
+        self.assertIsNone(evidence["newest_measured"])
+        self.assertEqual(evidence["identity"]["status"], "unavailable")
+
+    def test_zero_positive_and_invalid_counts_follow_exact_integer_oracle(self):
+        for value in [0, 2, None, True, False, -1, 1.5, "2", [], {}]:
+            with self.subTest(value=value):
+                evidence = self.evidence([self.row(dispatched=value)])
+                measured = type(value) is int and value >= 0
+                self.assertEqual(evidence["status"], "measured" if measured else "unobserved")
+                if measured:
+                    self.assertEqual(evidence["newest_measured"]["dispatched"], value)
+                else:
+                    self.assertIsNone(evidence["newest_measured"])
+                self.assertEqual(evidence["identity"]["status"], "unavailable")
+
+    def test_permutations_select_newest_completed_and_newest_measured_independently(self):
+        rows = [self.row(10, 0), self.row(20, 3, driver="archer"), self.row(45)]
+        for ordered in itertools.permutations(rows):
+            with self.subTest(order=[r["cycle_id"] for r in ordered]):
+                evidence = self.evidence(list(ordered))
+                self.assertEqual(evidence["latest_cycle"]["cycle_id"], "cycle-45")
+                self.assertEqual(evidence["newest_measured"]["cycle_id"], "cycle-20")
+                self.assertEqual(evidence["newest_measured"]["dispatched"], 3)
+
+    def test_future_incomplete_and_malformed_rows_cannot_measure_dispatch(self):
+        invalid = [
+            None, "row", {},
+            self.row(finished_at=None, started_at="2026-11-25T12:45:00Z", dispatched=8),
+            self.row(finished_at="2027-01-01T00:00:00Z", dispatched=8),
+            self.row(finished_at="broken", dispatched=8),
+            self.row(finished_at=123, dispatched=8),
+        ]
+        for row in invalid:
+            with self.subTest(row=row):
+                evidence = self.evidence([row, self.row(10, 0)])
+                self.assertEqual(evidence["newest_measured"]["dispatched"], 0)
+                self.assertEqual(evidence["latest_cycle"]["cycle_id"], "cycle-10")
+
+    def test_window_bound_and_identity_non_inference(self):
+        rows = [self.row(notes="enrolled identity; dispatch 99", driver="fleet-conductor")]
+        rows += [None] * (check_conductor.DOOR_CYCLES_LIMIT - 1)
+        rows += [self.row(20, 99)]
+        evidence = self.evidence(rows)
+        self.assertEqual(evidence["window"], {"limit": 5, "rows": 5})
+        self.assertEqual(evidence["status"], "unobserved")
+        self.assertEqual(evidence["identity"]["status"], "unavailable")
+        self.assertNotIn("notes", evidence["latest_cycle"])
+
+    def test_now_boundary_and_count_summary_use_completed_row_oracle(self):
+        evidence = self.evidence([
+            self.row(finished_at=NOW, dispatched=0, swept=4, nudged=True),
+        ])
+        self.assertEqual(evidence["status"], "measured")
+        self.assertEqual(evidence["latest_cycle"]["swept"], 4)
+        self.assertIsNone(evidence["latest_cycle"]["nudged"])
+        self.assertEqual(evidence["latest_cycle"]["finished_at"], NOW)
+
+    def test_readable_legacy_log_does_not_mine_dispatch_notes(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "conductor.md"
+            log.write_text(f"cycle {NOW}; dispatched 99; enrolled fleet-conductor")
+            with patch.object(check_conductor, "find_tracking_issue", return_value=None), \
+                 contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = check_conductor.main(["--log-file", str(log), "--now", NOW])
+        result = json.loads(out.getvalue())
+        self.assertEqual(rc, 0)
+        self.assertEqual(result["evaluation"]["status"], "ok")
+        self.assertEqual(result["dispatch_evidence"]["status"], "unavailable")
+        self.assertIsNone(result["dispatch_evidence"]["window"])
+
+    def test_empty_door_is_unobserved_not_unavailable(self):
+        evidence = self.evidence([])
+        self.assertEqual(evidence["status"], "unobserved")
+        self.assertIsNone(evidence["latest_cycle"])
+        self.assertEqual(evidence["window"]["rows"], 0)
+
+    def test_legacy_and_read_errors_are_unavailable_not_unobserved(self):
+        result = run_fixture({"cycles": [LAST_CYCLE]})
+        self.assertEqual(result["dispatch_evidence"]["status"], "unavailable")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = check_conductor.main(["--log-file", str(HERE / "missing.md"), "--now", NOW])
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(out.getvalue())["dispatch_evidence"]["status"], "unavailable")
+
+    def test_real_door_path_and_failure_use_same_evidence_contract(self):
+        from unittest.mock import patch
+        for fail in [False, True]:
+            with self.subTest(fail=fail):
+                with patch.object(check_conductor, "door_token", return_value="test"), \
+                     patch.object(check_conductor, "fetch_door_cycles", return_value=[self.row(45, 0)],
+                                  side_effect=OSError("unreadable") if fail else None), \
+                     patch.object(check_conductor, "find_tracking_issue", return_value=None), \
+                     contextlib.redirect_stdout(io.StringIO()) as out:
+                    rc = check_conductor.main(["--now", NOW])
+                result = json.loads(out.getvalue())
+                self.assertEqual(rc, 1 if fail else 0)
+                self.assertEqual(result["dispatch_evidence"]["status"], "unavailable" if fail else "measured")
+                self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
 
 
 if __name__ == "__main__":
