@@ -30,6 +30,7 @@ dht = ["id-sync/dht"]
 
 [dependencies]
 base64 = "0.23"
+data-encoding = "2.11.1"
 anyhow = "1"
 id-caps = { path = "../id-caps", default-features = false }
 id-core = { path = "../id-core", default-features = false }

@@ -32,6 +32,8 @@ claim any of these or promise queued delivery when a host sleeps.
 ## References
 
 - https://github.com/developing-today/code/issues/22017
-- ../../../../doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md
+- [Source design](../2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md)
+- Dependency: `data-encoding = "2.11.1"`, already present transitively in
+  Cargo.lock; promoted to a direct id-cli dependency for strict RFC 4648 encoding.
 - Atlas public-surface (shareable ceiling), query_id
   `01a264e5-6791-7c91-9cbf-8bf68ecf3f01`: no disclosed results; 184 withheld.
