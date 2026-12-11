@@ -407,6 +407,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         renderStoredDraftWarning(form);
         return false;
       }
+      if (storedMismatch) storedMismatch = null;
       if (pendingRevision && pendingRevision.next.form_id === form.form_id) {
         if (formRevision(form) > formRevision(pendingRevision.next)) pendingRevision.next = form;
         renderRevisionWarning();
