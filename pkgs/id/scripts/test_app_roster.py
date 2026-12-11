@@ -42,7 +42,17 @@ class AppRosterTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def roster(self):
-        return render_roster(scan_apps(self.apps), "a" * 40)
+        return render_roster(*scan_apps(self.apps))
+
+    def test_revision_tracks_manifest_bytes_and_ignores_other_app_files(self):
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        original = self.roster()
+        (manifest.parent / "README.md").write_text("App notes", encoding="utf-8")
+        self.assertEqual(self.roster(), original)
+
+        with manifest.open("a", encoding="utf-8") as stream:
+            stream.write("# Changed manifest metadata\n")
+        self.assertNotEqual(self.roster(), original)
 
     def test_addition_reports_the_exact_new_manifest_row(self):
         write_app(self.apps, "alpha", "alpha", ("roc-world",))

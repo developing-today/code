@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -56,11 +57,12 @@ def tracked_manifest_paths(repo_root: Path) -> list[Path]:
     return sorted(paths, key=lambda path: path.as_posix())
 
 
-def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> list[dict[str, object]]:
-    """Read roster fields, enforcing the ID/folder and unique-ID rules."""
+def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[dict[str, object]], str]:
+    """Return the rows and a revision for exactly the manifest inputs read."""
     root = apps_root.resolve()
     rows: list[dict[str, object]] = []
     seen: dict[str, Path] = {}
+    digest = hashlib.sha256()
 
     for manifest_path in sorted(manifest_paths, key=lambda path: path.as_posix()):
         folder = manifest_path.parent
@@ -69,9 +71,14 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> list[dict[str
             raise RosterError(f"{manifest_path}: app folder resolves outside {apps_root}")
 
         try:
-            manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, tomllib.TOMLDecodeError) as exc:
+            contents = manifest_path.read_bytes()
+            manifest = tomllib.loads(contents.decode("utf-8"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise RosterError(f"{manifest_path}: cannot read app.toml: {exc}") from exc
+
+        # NUL terminates the path; the following blob digest is always 32 bytes.
+        digest.update(manifest_path.relative_to(apps_root).as_posix().encode("utf-8") + b"\0")
+        digest.update(hashlib.sha256(contents).digest())
 
         app = manifest.get("app")
         app_id = app.get("id") if isinstance(app, dict) else None
@@ -110,27 +117,12 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> list[dict[str
             }
         )
 
-    return rows
+    return rows, digest.hexdigest()
 
 
-def scan_apps(apps_root: Path) -> list[dict[str, object]]:
+def scan_apps(apps_root: Path) -> tuple[list[dict[str, object]], str]:
     """Scan immediate child folders; useful for isolated fixture tests."""
     return scan_manifests(list(apps_root.glob("*/app.toml")), apps_root)
-
-
-def source_revision(repo_root: Path) -> str:
-    """Name the exact app-source tree, without depending on shallow history."""
-    result = subprocess.run(
-        ["git", "-C", str(repo_root), "rev-parse", "HEAD:pkgs/id/apps"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    revision = result.stdout.strip()
-    if result.returncode != 0 or not revision:
-        detail = result.stderr.strip() or "no Git tree found for pkgs/id/apps"
-        raise RosterError(f"cannot determine app source revision: {detail}")
-    return revision
 
 
 def _cell(value: str) -> str:
@@ -142,7 +134,7 @@ def render_roster(rows: list[dict[str, object]], revision: str) -> str:
     lines = [
         "# Current packaged app roster",
         "",
-        f"Source tree revision: `{revision}` (the tracked `pkgs/id/apps` tree at HEAD).",
+        f"Manifest input revision (SHA-256): `{revision}` (sorted paths and manifest contents).",
         "",
         f"Tracked app manifests: **{len(rows)}**.",
         "",
@@ -181,8 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        rows = scan_manifests(tracked_manifest_paths(REPO_ROOT), APPS_ROOT)
-        revision = source_revision(REPO_ROOT)
+        rows, revision = scan_manifests(tracked_manifest_paths(REPO_ROOT), APPS_ROOT)
         rendered = render_roster(rows, revision)
     except RosterError as exc:
         print(f"app roster: {exc}", file=sys.stderr)

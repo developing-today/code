@@ -1,6 +1,6 @@
 # Current packaged app roster
 
-Source tree revision: `501ae512264c6dba2322287fa1ba248b9562f39e` (the tracked `pkgs/id/apps` tree at HEAD).
+Manifest input revision (SHA-256): `4daef94fa9a820304748cec5c065242803a4a065df444ebaf5584107f8dc6e2e` (sorted paths and manifest contents).
 
 Tracked app manifests: **70**.
 
