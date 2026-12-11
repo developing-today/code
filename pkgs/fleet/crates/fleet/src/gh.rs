@@ -2137,9 +2137,9 @@ fn tiers_all_from_lists(entries: &[(GhApp, Vec<String>)]) -> Vec<TokenSource> {
 // #16255 slice 14). Re-exported so existing paths are unchanged.
 // ---------------------------------------------------------------------------
 mod closures;
-pub(super) use closures::closure_binding;
+use closures::closure_binding;
 mod raw;
-pub(super) use raw::{raw_args, run_raw};
+use raw::{raw_args, run_raw};
 
 mod git_credential;
 
