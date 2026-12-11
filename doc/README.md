@@ -2,8 +2,14 @@
 
 This page says where each kind of document lives in this repository and how it changes. [`planning/DOCUMENTATION_ARCHITECTURE.md`](../planning/DOCUMENTATION_ARCHITECTURE.md) gives the placement rules and their reasons. [`DOCUMENTATION_PROTOCOL.md`](DOCUMENTATION_PROTOCOL.md) says when to write a dated record and how to add to it. These are defaults: an exception is fine when the PR that makes it says why.
 
+## Recent design records
+
+- [Issue #21492 design spikes](2026-12-11T16-00-16Z_design_id-21492-feature-spikes/2026-12-11T16-00-16Z_design_id-21492-feature-spikes.md) — bounded decisions and verification gates for the five-tier authoring gradient, `IDBUNDLE` delta sync, and Croquet-style input reflection; the Inspector and Glk/Quetzal runtime criteria remain open.
+
 ## Recent implementation records
 
+- [Opt-in pooled hub profile (#22004)](2026-12-11T15-36-00Z_feature_pooled_hub_profile/2026-12-11T15-36-00Z_feature_pooled_hub_profile.md) — bounded shared engine and profile-separated compilation caches; lane oc-code-07.
+- [Typed Roc request generator (#21984), first slice](2026-12-11T15-30-00Z_feature_typed_roc_requests/2026-12-11T15-30-00Z_feature_typed_roc_requests.md) — registry-derived closed request declarations with fail-closed expression and purity checks; lane any-n.
 - [Asset slot declaration parsing (#21983)](2026-12-11T15-30-00Z_feature_asset_slot_declarations/2026-12-11T15-30-00Z_feature_asset_slot_declarations.md) — strict optional TOML contracts; no runtime media admission or visibility enforcement; lane oc-code-04.
 - [`id join <ticket>` (#22017)](2026-12-11T13-52-48Z_feature_id-join-ticket/2026-12-11T13-52-48Z_feature_id-join-ticket.md) — initial scope and fail-closed CLI boundary; lane code-g.
 - [Remove the unsupported v1 MCP presence setter (#22376)](2026-12-11T14-50-00Z_design_id_mcp_presence_removal/2026-12-11T14-50-00Z_design_id_mcp_presence_removal.md) — remove `presence.set` from the pinned agents-in-worlds MCP surface instead of adding a protocol frame; resolved WEB-13 and IDEA-0318; lane code-j.
@@ -535,6 +541,7 @@ Folders are named `<UTC datetime>_<kind>_<name>`. The kinds in use are `feature`
 - [Creator tooling & insight — public-world safety v3 outline](2026-11-24T16-12-00Z_design_id6310_creator_public_world_safety_v3_outline.md) (refined outline for #6310 under core #6282: per-operator reports and review queue, transparency log over the v1 moderation audit, appeals as linked queue items, no network-wide authority; gate #6309 verified closed 2026-11-24)
 - [Creator tooling & insight — creator ecosystem v4 outline](2026-11-28T23-46-00Z_design_id6311_creator_ecosystem_v4_outline.md) (refined outline for #6311 under core #6282: author dashboard as a local journal projection served identically on node and public endpoint, featured placement signals as recomputable functions over registry facts, growth/retention views under the no-surveillance line with minimum-bucket suppression, four proposed implementation slices; gate #6310 verified closed 2026-11-24)
 - [Capability classes for the post-#5999 registrations](2026-11-23T07-06-00Z_design_id_capability_class_assignments/2026-11-23T07-06-00Z_design_id_capability_class_assignments.md) (PROPOSED design pass for #13004: class assignments for the sixteen names #12982 left as CLASS_UNKNOWN — eight new classes, world.records extended to the kv/blob reads, cap.none for device.info — with the implementation slice gated on ratification)
+- [Capability classes for `http.request` and `ws.connect`](2026-12-11T16-11-00Z_design_id_new_network_capability_classes/2026-12-11T16-11-00Z_design_id_new_network_capability_classes.md) (IDEA-0061 / #22112: records why both allowlisted outbound providers reuse `net.out`, with no new class or table-version change)
 
 Two names break the pattern. They stay as they are because other documents link to them: `2026-03-23T00:00:00Z_feature_file_list_ui/` has colons in its name, and `2026-10-14T10-18-19Z_design_p7_2_cloudflare_workers.md` is a file, not a folder.
 

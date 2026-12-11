@@ -12,19 +12,27 @@ Keep the live queue and its backup copy distinct:
   D1 `fleet-queue-backup` after CF-2; this is a copy, not the live
   queue plane.
 
-Today the laptop timer exports the Turso live `fleet-queue` source to
-the D1 backup `fleet-queue-backup`, daily at 02:15 (plus up to 30 min
-randomized delay). CF-3 retargets that export to read from the live D1
-`fleet-queue` after CF-2; until then, the current Turso source stays
-in place.
+The intended pre-CF-2 schedule is the Turso-to-D1 export; after the
+verified CF-2 cutover, CF-3 uses the D1-to-D1 export. Live laptop state
+read on 2026-12-11 did not match that intended transition: the D1
+export timer was enabled and the Turso export timer was disabled while
+CF-2 #14942 remained OPEN. The most recent wrapper record was complete
+(`fleet-queue-backup-export-d1`, started 2026-12-10T08:30:38Z,
+finished 2026-12-10T10:05:00Z); the D1 restore drill passed on
+2026-12-11 (39 tables / 912,498 rows, export record
+2026-12-10T08:30:49Z). This verifies the copy and its restore path,
+but it does not establish which plane is authoritative while CF-2 is
+open. Do not count this as CF-3 live-source acceptance; reconcile the
+timer/source state with the verified CF-2 cutover and record a fresh
+post-cutover export and drill before closing #14943.
 
 Freshness target: the D1 copy's `_fleet_queue_backup_meta` row
 (key `export`) is never more than 24 hours old. The unified
 five-copy freshness readout that files an issue automatically when
 a copy misses its target is still outstanding on #8584; until it
-lands, a stale copy is spotted by the export service's own failure
-state (`systemctl --user status fleet-queue-backup-export.service`)
-and by reading the meta row:
+lands, a stale copy is spotted by the active export service's failure
+state (`fleet-queue-backup-export.service` or
+`fleet-queue-backup-export-d1.service`) and by reading the meta row:
 
 ```sql
 SELECT value FROM _fleet_queue_backup_meta WHERE key = 'export';
