@@ -35,6 +35,7 @@ struct TestHost {
     address: EndpointAddr,
     addr: SocketAddr,
     journal: WorldHandle,
+    module: Option<join::JoinModule>,
 }
 
 impl TestHost {
@@ -81,16 +82,28 @@ impl TestHost {
                 WorldProtocol::new(WorldHub::single_named("arena", service)),
             )
             .spawn();
-        Self {
+        let mut host = Self {
             endpoint,
             router,
             address,
             addr,
             journal,
-        }
+            module: None,
+        };
+        let metadata_reader = host.issue_raw("release-reader", 300, None).await;
+        let (metadata_endpoint, mut metadata_client) = host.connect().await;
+        host.module = Some(
+            join::verified_module(&mut metadata_client, &metadata_reader)
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        metadata_client.close();
+        metadata_endpoint.close().await;
+        host
     }
 
-    async fn issue(&self, name: &str, expires_secs: u64, uses: Option<u32>) -> (String, String) {
+    async fn connect(&self) -> (Endpoint, WorldClient) {
         let endpoint = Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .bind()
@@ -100,27 +113,34 @@ impl TestHost {
             .await
             .unwrap()
             .with_world(Some("arena"));
+        (endpoint, client)
+    }
+
+    async fn issue_raw(&self, name: &str, expires_secs: u64, uses: Option<u32>) -> String {
+        let (endpoint, mut client) = self.connect().await;
         let capability = client
             .invite_with_role(ADMIN_TOKEN, name, Some(expires_secs), uses, None)
             .await
             .unwrap();
-        let module = join::verified_module(&mut client, &capability)
-            .await
-            .unwrap()
-            .unwrap();
+        client.close();
+        endpoint.close().await;
+        capability
+    }
+
+    async fn issue(&self, name: &str, expires_secs: u64, uses: Option<u32>) -> (String, String) {
+        let capability = self.issue_raw(name, expires_secs, uses).await;
+        let module = self.module.as_ref().unwrap();
         let invitation = invitation::WorldInvitation::new(
             self.endpoint.id().to_string(),
             "arena".to_owned(),
             capability.clone(),
-            module.module_hash,
-            module.release_identity.unwrap(),
-            module.publisher.unwrap(),
+            module.module_hash.clone(),
+            module.release_identity.clone().unwrap(),
+            module.publisher.clone().unwrap(),
         )
         .unwrap()
         .encode()
         .unwrap();
-        client.close();
-        endpoint.close().await;
         (capability, invitation)
     }
 
@@ -133,21 +153,10 @@ impl TestHost {
     }
 
     async fn consume(&self, capability: &str) {
-        let endpoint = Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
-            .bind()
-            .await
-            .unwrap();
-        let mut client = WorldClient::connect(&endpoint, self.address.clone())
-            .await
-            .unwrap()
-            .with_world(Some("arena"));
-        let module = join::verified_module(&mut client, capability)
-            .await
-            .unwrap()
-            .unwrap();
+        let (endpoint, mut client) = self.connect().await;
+        let module = self.module.as_ref().unwrap();
         client
-            .send_json(&join::join_frame(capability, None, Some(&module)))
+            .send_json(&join::join_frame(capability, None, Some(module)))
             .await
             .unwrap();
         let snapshot = client.recv_json().await.unwrap().unwrap();
