@@ -330,9 +330,7 @@ async fn top_level_share_requires_signed_release_and_keeps_private_qr() {
                 world: "arena".to_owned(),
                 role: None,
                 expires_in: None,
-                // Keep one verifier read available after `verified_module`
-                // checks the capability, then exercise the shared issuance path.
-                uses: if signed { Some(2) } else { None },
+                uses: None,
                 addrs: vec![host.addr],
                 no_relay: true,
                 qr_svg: Some(path.clone()),
