@@ -1704,6 +1704,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compiler_discovery_uses_shared_roc_version() {
+        // Oracle: pkgs/id/nix/roc-version is the shared compiler version.
+        assert_eq!(
+            roc_home_candidates(Some("/home/someone".to_owned())),
+            vec![format!(
+                "/home/someone/.local/share/plaza-tools/roc/nightly-2026-10-04-130536d/roc_nightly-linux_x86_64-{}/roc",
+                include_str!("../../../nix/roc-version").trim()
+            )]
+        );
+    }
+
+    #[test]
     fn roc_home_candidates_follow_the_home_contract() {
         // Oracle: the home-resolution contract (issues #5762 / #5763) -
         // unset and empty HOME both yield no probe candidate (never a
