@@ -37,6 +37,7 @@ test("events projection: absence, deterministic latest page, parity and query ho
     for (const [id, generated, recorded, payload] of [
       ["z", "2026-12-11T00:30:00.000Z", "2026-12-11T00:31:00.000Z", page],
       ["a", "2026-12-11T00:30:00.000Z", "2026-12-11T00:31:00.000Z", { events: [] }],
+      ["zz", "2026-12-11T00:30:00.000Z", "2026-12-11T00:30:01.000Z", { events: [] }],
       ["older", "2026-12-10T00:00:00.000Z", "2026-12-11T00:59:00.000Z", { events: [] }],
     ] as const) {
       sql.run("INSERT INTO pm_events_snapshots VALUES (?, ?, ?, ?, ?)", [id, generated, "aggregator-events", JSON.stringify(payload), recorded]);

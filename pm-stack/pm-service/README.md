@@ -350,7 +350,11 @@ First wave of the CF-5 programme's M5 surfaces. Per-surface record:
   and pagination unchanged. Source cursors are evidence only, not hosted
   continuation tokens. All query parameters return 400 rather than silently
   ignoring filtering/pagination; POST remains 404. Missing projection returns
-  503 with null freshness; corrupt JSON/page shapes fail loudly. No writer,
+  503 with null freshness; malformed JSON or a missing/non-array `events`
+  field fails loudly (individual event/health fields are opaque source data).
+  Future writers must normalize both timestamps to UTC ISO-8601 with fixed
+  millisecond precision so text ordering agrees with chronological ordering.
+  No writer,
   complete ledger, HTML page, production binding or live cutover is included.
   #14865: zero new runtime writes; the migration creates only an empty table
   and latest-snapshot index. Before any writer/cutover, record its measured
