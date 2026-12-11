@@ -169,8 +169,23 @@ const capability = process.env.ID_WORLD_CAPABILITY;
 const world = process.env.ID_WORLD_NAME;
 if (!url || !capability || !world) throw new Error("host URL, world, or capability is missing");
 
+const releaseUrl = new URL(url);
+releaseUrl.protocol = releaseUrl.protocol === "wss:" ? "https:" : "http:";
+releaseUrl.pathname = "/api/world/current-release";
+releaseUrl.search = "";
+releaseUrl.searchParams.set("world", world);
+const releaseResponse = await fetch(releaseUrl, {
+  headers: { authorization: `Bearer ${capability}` },
+});
+if (!releaseResponse.ok) throw new Error("active module preflight was refused");
+const releaseProof = await releaseResponse.json();
+const expectedModuleHash = releaseProof.active_module_hash;
+if (typeof expectedModuleHash !== "string" || expectedModuleHash.length === 0 || expectedModuleHash.length > 64) {
+  throw new Error("active module preflight omitted its module hash");
+}
+
 const ws = new WebSocket(url);
-const report = { ws_url: url, snapshot: null, view_data: null };
+const report = { ws_url: url, active_module_hash: expectedModuleHash, snapshot: null, view_data: null };
 let finished = false;
 let resizeSent = false;
 const fail = (message) => {
@@ -188,6 +203,7 @@ ws.addEventListener("open", () => {
     type: "join",
     capability,
     world,
+    expected_module_hash: expectedModuleHash,
     after: null,
     screen_patches: false,
     screen_msgpack: false,
@@ -210,6 +226,7 @@ ws.addEventListener("message", async (event) => {
       detail.includes("world") ? "world-routing" :
       detail.includes("first frame must be a valid join") ? "invalid-first-frame" :
       detail.includes("timed out waiting for join") ? "join-timeout" :
+      detail.includes("join denied") ? "join-denied" :
       detail.includes("join") ? "join-frame" :
       detail.includes("admin") ? "admin" : "unspecified";
     return fail(`host refused the shell session (${reason})`);
