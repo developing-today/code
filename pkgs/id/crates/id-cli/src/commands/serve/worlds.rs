@@ -368,6 +368,7 @@ mod member_replica_config_tests {
             verified_journal,
         )
         .unwrap();
+        let snapshot_cursor = snapshot.cursor_after;
         let snapshot_frame = SignedReplicationEnvelope::sign(snapshot, &writer_key)
             .unwrap()
             .encode_frame()
@@ -379,7 +380,7 @@ mod member_replica_config_tests {
             source_key,
             journal_version,
             nonce,
-            receiver.committed_cursor().unwrap(),
+            snapshot_cursor,
             previous,
         );
         let terminal_frame = SignedReplicationEnvelope::sign(terminal, &writer_key)
