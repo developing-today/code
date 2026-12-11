@@ -40,17 +40,10 @@ async function exportBoth(commands) {
   const bytes = await readFile(join(root, "web/checklist-web.wasm"));
   const browser = await WebWasmApp.instantiate(bytes, 0n);
   for (const line of commands) browser.update(1, line);
-  function viewStrings(value) {
-    if (typeof value === "string") return [value];
-    if (typeof value !== "object" || value === null) return [];
-    return Object.values(value).flatMap(viewStrings);
-  }
-  const raw = browser.view();
-  const strings = raw.startsWith("{") ? viewStrings(JSON.parse(raw)) : [raw];
-  const visible = [...new Set(strings.flatMap(calendars))];
-  assert.equal(visible.length, 1, "browser view must expose the complete export");
-  assert.equal(visible[0], terminal[0], "browser and terminal export bytes differ");
-  return { web: visible[0], terminal: terminal[0] };
+  const web = browser.view();
+  assert.equal(web, terminal[0], "browser view and terminal export bytes differ");
+  assert.equal(browser.layout(80, 24), web, "resizing changed the exported bytes");
+  return { web, terminal: terminal[0] };
 }
 
 const main = await exportBoth(commands);

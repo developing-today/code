@@ -638,6 +638,18 @@ view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
 layout = |model, width, height| {
+    if exporting_calendar(model) {
+        model.last_msg
+    } else {
+        checklist_layout(model, width, height)
+    }
+}
+
+exporting_calendar : Model -> Bool
+exporting_calendar = |model| Str.starts_with(model.last_msg, "BEGIN:VCALENDAR\r\n")
+
+checklist_layout : Model, U64, U64 -> Str
+checklist_layout = |model, width, height| {
     w = if width == 0 { 80 } else { width }
     h = if height == 0 { 24 } else { height }
     ops = current_ops(model)
@@ -681,7 +693,7 @@ layout = |model, width, height| {
 
 stdio_view : Model -> Str
 stdio_view = |model| {
-    if Str.starts_with(model.last_msg, "BEGIN:VCALENDAR\r\n") {
+    if exporting_calendar(model) {
         model.last_msg
     } else {
         ops = current_ops(model)

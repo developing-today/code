@@ -32,7 +32,7 @@ All replicas live in one app instance, and `sync` stands in for the network. The
 - `quit`
 
 `export_vtodo` returns a CRLF iCalendar snapshot for the selected list in the
-current replica. The caller supplies a globally unique UID namespace and an
+current replica. An export displays the calendar text directly on the terminal and web; the next command returns to the checklist view. The caller supplies a globally unique UID namespace and an
 explicit UTC `DTSTAMP`; reuse both on later exports so task UIDs and bytes stay
 stable. UIDs combine the namespace, list and checklist item ID. The namespace
 is not generated or persisted by the app. Dots separate components; a plus-delimited decimal byte escapes punctuation that would collide with a separator. The same item ID in a different list or namespace remains distinct.
