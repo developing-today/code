@@ -23,7 +23,27 @@
 // the Rust proof of concept pins.
 
 import { bytesToHex } from "./ed25519.ts";
-import { parseEvent, type SignedEvent } from "./event.ts";
+import { decodeEvent, parseEvent, type SignedEvent } from "./event.ts";
+import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+function encodeWireBatch(events: Uint8Array[]): Uint8Array {
+  const size = 4 + events.reduce((sum, event) => sum + 4 + event.length, 0);
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, events.length);
+  let at = 4;
+  for (const event of events) {
+    view.setUint32(at, event.length);
+    at += 4;
+    out.set(event, at);
+    at += event.length;
+  }
+  return out;
+}
 
 export interface SqlStorageLike {
   exec(
@@ -189,6 +209,22 @@ export class BridgeStore {
       });
   }
 
+  /** Waiting event ids in arrival order: the order a replay must
+   * hold them in to rebuild the same pool (#15538 rehome). */
+  waitingByArrival(): string[] {
+    return this.sql
+      .exec("SELECT id FROM bridge_waiting ORDER BY arrival ASC")
+      .toArray()
+      .map((r) => r.id as string);
+  }
+
+  /** Events currently in the waiting pool (delivery pending: their
+   * dependencies are unmet). Read by the custody surface (#19097). */
+  waitingCount(): number {
+    const rows = this.sql.exec("SELECT COUNT(*) AS n FROM bridge_waiting").toArray();
+    return rows.length === 0 ? 0 : Number(rows[0].n);
+  }
+
   knownAuthors(): string[] {
     const rows = this.sql
       .exec(
@@ -351,6 +387,33 @@ export class BridgeStore {
       outcomes.push(this.ingestOne(entry, nowMs));
     }
     return outcomes;
+  }
+
+  /** Production Bridge ingress: require authenticated receipt evidence
+   * for this binding, topic, and exact wire batch before any mutation. */
+  async ingestVerifiedBatch(
+    receipt: VerifiedBridgeBatch,
+    bindingId: string,
+    topic: "push" | "ws",
+    wireBatch: Uint8Array,
+    rawEvents: Uint8Array[],
+    nowMs: number,
+  ): Promise<IngestOutcome[]> {
+    assertVerifiedBridgeBatch(receipt, bindingId, topic, wireBatch);
+    if (!sameBytes(encodeWireBatch(rawEvents), wireBatch)) {
+      throw new Error("Bridge events do not match the receipted batch");
+    }
+    const entries: SignedEvent[] = [];
+    for (const bytes of rawEvents) {
+      try {
+        entries.push(await decodeEvent(bytes));
+      } catch (error) {
+        throw new Error(
+          `the entire Bridge batch is refused before mutation: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    return this.ingestBatch(entries, nowMs);
   }
 
   private ingestOne(event: SignedEvent, nowMs: number): IngestOutcome {
@@ -730,6 +793,34 @@ export class BridgeStore {
     const next = (rows.length > 0 ? Number(rows[0].value) : 0) + 1;
     this.sql.exec("INSERT OR REPLACE INTO bridge_meta (key, value) VALUES ('arrival', ?)", String(next));
     return next;
+  }
+
+  /** Empty the event-log tables: stored events, chains, fork proofs,
+   * proof headers and the waiting pool with its arrival counter.
+   * Nonce and resume-token rows in bridge_meta stay: they belong to
+   * the session legs, not the log. Only the #15538 drain calls this,
+   * after the log has moved to D1 and one retention interval has
+   * passed (d1-drain.ts holds those checks). */
+  drainEventLog(): { events: number; proofHeaders: number; waiting: number } {
+    const count = (table: string) => Number(this.sql.exec(`SELECT COUNT(*) AS n FROM ${table}`).toArray()[0].n);
+    const report = {
+      events: count("bridge_events"),
+      proofHeaders: count("bridge_proof_headers"),
+      waiting: count("bridge_waiting"),
+    };
+    for (const table of [
+      "bridge_waiting_by_dep",
+      "bridge_waiting",
+      "bridge_proof_headers",
+      "bridge_proof_ids",
+      "bridge_forks",
+      "bridge_chains",
+      "bridge_events",
+    ]) {
+      this.sql.exec(`DELETE FROM ${table}`);
+    }
+    this.sql.exec("DELETE FROM bridge_meta WHERE key = 'arrival'");
+    return report;
   }
 
   /** Nonce and resume-token storage for the authenticated legs. */

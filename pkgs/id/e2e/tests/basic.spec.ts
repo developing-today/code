@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openExplorerHome, openFilesFromDefaultView } from "./route-helpers";
 
 /**
  * Basic E2E tests for the id web UI.
@@ -20,13 +21,13 @@ import { test, expect } from "@playwright/test";
 // ---------------------------------------------------------------------------
 
 test.describe("Home Page", () => {
-  test("loads with correct title", async ({ page }) => {
-    await page.goto("/");
-    await expect(page).toHaveTitle("Home - id");
+  test("full root opens Default View and offers the real Files entry link", async ({ page }) => {
+    await openFilesFromDefaultView(page);
+    await expect(page).toHaveTitle("Files - id");
   });
 
   test("shows world explorer, global chat, and separate document/tag feeds", async ({ page }) => {
-    await page.goto("/");
+    await openExplorerHome(page);
     await expect(page.getByRole("heading", { name: "World explorer" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Global chat" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Recent documents" })).toBeVisible();
@@ -58,7 +59,7 @@ test.describe("Home Page", () => {
   });
 
   test("has theme toggle in footer", async ({ page }) => {
-    await page.goto("/");
+    await openExplorerHome(page);
     await expect(page.locator("footer a", { hasText: "theme" })).toBeVisible();
   });
 
@@ -191,7 +192,7 @@ test.describe("Navigation", () => {
 
 test.describe("Theme", () => {
   test("page has default theme attribute", async ({ page }) => {
-    await page.goto("/");
+    await openExplorerHome(page);
     const html = page.locator("html");
     await expect(html).toHaveAttribute("data-theme", "sneak");
   });

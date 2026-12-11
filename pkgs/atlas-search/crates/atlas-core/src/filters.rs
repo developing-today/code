@@ -23,25 +23,26 @@ pub const SENS_ORDER: [&str; 4] = ["shareable", "personal", "local-only", "secre
 
 /// The canonical ladder names (#13506), rung for rung with
 /// [`SENS_ORDER`]. Accepted as ceiling input everywhere a ceiling is
-/// read; stored labels, SQL parameters and emitted JSON keep the
-/// legacy spellings until the label migration and output cutover land.
+/// read. Stored labels and SQL parameters keep legacy spellings;
+/// `Filters::describe` emits canonical `max_sensitivity` metadata as
+/// the first stage-4 output cutover.
 pub const CANONICAL_SENS_ORDER: [&str; 4] = ["public", "internal", "private", "sensitive"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Sensitivity {
-    Shareable,
-    Personal,
-    LocalOnly,
-    SecretBearing,
+    Public,
+    Internal,
+    Private,
+    Sensitive,
 }
 
 impl Sensitivity {
     pub fn from_name(name: &str) -> Option<Sensitivity> {
         match name {
-            "shareable" => Some(Sensitivity::Shareable),
-            "personal" => Some(Sensitivity::Personal),
-            "local-only" => Some(Sensitivity::LocalOnly),
-            "secret-bearing" => Some(Sensitivity::SecretBearing),
+            "shareable" => Some(Sensitivity::Public),
+            "personal" => Some(Sensitivity::Internal),
+            "local-only" => Some(Sensitivity::Private),
+            "secret-bearing" => Some(Sensitivity::Sensitive),
             _ => None,
         }
     }
@@ -54,10 +55,10 @@ impl Sensitivity {
     /// `internal`, which must never read as a ceiling rung.
     pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
         Sensitivity::from_name(name).or(match name {
-            "public" => Some(Sensitivity::Shareable),
-            "internal" => Some(Sensitivity::Personal),
-            "private" => Some(Sensitivity::LocalOnly),
-            "sensitive" => Some(Sensitivity::SecretBearing),
+            "public" => Some(Sensitivity::Public),
+            "internal" => Some(Sensitivity::Internal),
+            "private" => Some(Sensitivity::Private),
+            "sensitive" => Some(Sensitivity::Sensitive),
             _ => None,
         })
     }
@@ -76,9 +77,9 @@ impl Sensitivity {
         SENS_ORDER[self as usize]
     }
 
-    /// The canonical ladder name for this rung (#13506). Emitted
-    /// values still use [`Sensitivity::name`] until the output
-    /// cutover is decided.
+    /// The canonical ladder name for this rung (#13506). Output fields
+    /// are switched over independently; SQL bindings and stored-label
+    /// parsing continue to use [`Sensitivity::name`].
     pub fn canonical_name(self) -> &'static str {
         CANONICAL_SENS_ORDER[self as usize]
     }
@@ -91,7 +92,7 @@ impl Sensitivity {
 
     /// Every stored spelling a ceiling admits from explicitly rung-typed
     /// published labels (#13506 stage 2): legacy + canonical per rung.
-    /// SQL `IN` sets bind this; emitted values still use [`Sensitivity::name`].
+    /// SQL `IN` sets bind this; emitted-value cutover is separate.
     pub fn allowed_published(self) -> Vec<&'static str> {
         let mut out = Vec::with_capacity(2 * (self as usize + 1));
         for i in 0..=self as usize {
@@ -105,7 +106,7 @@ impl Sensitivity {
 impl Default for Sensitivity {
     /// The production default ceiling.
     fn default() -> Self {
-        Sensitivity::Personal
+        Sensitivity::Internal
     }
 }
 
@@ -355,12 +356,14 @@ impl Filters {
         (clauses, params)
     }
 
-    /// The Python's `Filters.describe` (field order preserved).
+    /// The search-envelope filter summary. `max_sensitivity` is a
+    /// public ceiling value, so it uses the canonical spelling; stored
+    /// labels and SQL parameters keep their legacy spellings.
     pub fn describe(&self) -> Json {
         let mut d = Map::new();
         d.insert(
             "max_sensitivity".to_string(),
-            Json::from(self.max_sensitivity.name()),
+            Json::from(self.max_sensitivity.canonical_name()),
         );
         let mut list = |key: &str, vals: &Vec<String>| {
             if !vals.is_empty() {
@@ -671,13 +674,29 @@ mod tests {
 
     #[test]
     fn ceiling_prefixes() {
-        assert_eq!(Sensitivity::Shareable.allowed(), vec!["shareable"]);
+        assert_eq!(Sensitivity::Public.allowed(), vec!["shareable"]);
         assert_eq!(
-            Sensitivity::Personal.allowed(),
+            Sensitivity::Internal.allowed(),
             vec!["shareable", "personal"]
         );
-        assert_eq!(Sensitivity::SecretBearing.allowed(), SENS_ORDER.to_vec());
+        assert_eq!(Sensitivity::Sensitive.allowed(), SENS_ORDER.to_vec());
         assert!(Sensitivity::from_name("bogus").is_none());
+    }
+
+    #[test]
+    fn sensitivity_debug_names_match_the_canonical_ladder() {
+        // Oracle: a golden map of Rust Debug output to the public
+        // identifier names. Separate parser and serde tests pin the
+        // persisted and wire spellings.
+        let expected = [
+            (Sensitivity::Public, "Public"),
+            (Sensitivity::Internal, "Internal"),
+            (Sensitivity::Private, "Private"),
+            (Sensitivity::Sensitive, "Sensitive"),
+        ];
+        for (sensitivity, expected) in expected {
+            assert_eq!(format!("{sensitivity:?}"), expected);
+        }
     }
 
     #[test]
@@ -723,10 +742,10 @@ mod tests {
             ],
         ];
         for (rung, expected) in [
-            Sensitivity::Shareable,
-            Sensitivity::Personal,
-            Sensitivity::LocalOnly,
-            Sensitivity::SecretBearing,
+            Sensitivity::Public,
+            Sensitivity::Internal,
+            Sensitivity::Private,
+            Sensitivity::Sensitive,
         ]
         .into_iter()
         .zip(expected)
@@ -747,16 +766,17 @@ mod tests {
             assert_eq!(Sensitivity::from_name(canonical), None);
         }
         assert_eq!(Sensitivity::from_ceiling_name("secret"), None);
-        // A canonical ceiling filters on the legacy stored spellings
-        // and echoes the legacy name until the output cutover.
+        // A canonical ceiling filters on both spellings of rung-typed
+        // published labels. Its internal legacy name is unchanged.
         let filters =
             Filters::new(vec![], vec![], vec![], vec![], "internal", None, None).expect("filters");
-        assert_eq!(filters.max_sensitivity, Sensitivity::Personal);
+        assert_eq!(filters.max_sensitivity, Sensitivity::Internal);
         assert_eq!(
             filters.max_sensitivity.allowed(),
             vec!["shareable", "personal"]
         );
         assert_eq!(filters.max_sensitivity.name(), "personal");
+        assert_eq!(filters.describe()["max_sensitivity"], "internal");
     }
 
     #[test]
@@ -932,7 +952,7 @@ mod tests {
         let f = default_filters();
         assert_eq!(
             f.describe(),
-            serde_json::json!({"max_sensitivity": "personal"})
+            serde_json::json!({"max_sensitivity": "internal"})
         );
         let f = Filters::new(
             vec!["code".into()],
@@ -946,8 +966,29 @@ mod tests {
         .unwrap();
         assert_eq!(
             f.describe().to_string(),
-            "{\"max_sensitivity\":\"personal\",\"kind\":[\"code\"],\"since\":\"2026-10-01\"}"
+            "{\"max_sensitivity\":\"internal\",\"kind\":[\"code\"],\"since\":\"2026-10-01\"}"
         );
+    }
+
+    #[test]
+    fn describe_emits_canonical_max_sensitivity_for_every_rung() {
+        // Golden oracle: the public ladder contract recorded in #13506 is
+        // public < internal < private < sensitive. Legacy ceiling inputs
+        // remain accepted, but emitted filter metadata uses those names.
+        for (legacy, canonical) in [
+            ("shareable", "public"),
+            ("personal", "internal"),
+            ("local-only", "private"),
+            ("secret-bearing", "sensitive"),
+        ] {
+            let filters = Filters::new(vec![], vec![], vec![], vec![], legacy, None, None)
+                .expect("legacy ceiling spelling remains accepted");
+            assert_eq!(
+                filters.describe()["max_sensitivity"].as_str(),
+                Some(canonical),
+                "legacy ceiling {legacy} must emit canonical name {canonical}"
+            );
+        }
     }
 
     #[test]

@@ -1184,6 +1184,7 @@ export function directConfig(edge: EdgeConfig): Config {
     devicesFile: "",
     edgeUrl: null,
     edgeKeyFile: "",
+    edgeEnrollCode: null,
     edgeDoneFile: "",
     machineName: "",
     decisionsFile: "",
@@ -1201,7 +1202,14 @@ export interface DirectClasses {
   work: Work;
   plan: Plan;
   trends: Trends;
-  queueEnqueue(packet: unknown): Promise<{ code: number; stdout: string; stderr: string }>;
+  /** File a task through the queue's enqueue verb, straight into the
+   * queue's store. With `wait`, a task that is filed new is filed
+   * already waiting (src/filing.ts `waiting`), in the same write, and
+   * the answer says so. */
+  queueEnqueue(
+    packet: unknown,
+    wait?: QueueWait,
+  ): Promise<{ code: number; stdout: string; stderr: string; waiting?: boolean }>;
   /** The Questions discovery section (#13491): the decision sets the
    * decision-events Worker holds, each with its state, read from the
    * Worker itself. Throws when this edge holds no decision-events
@@ -1235,7 +1243,10 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
   const ops = new Ops(config, edgeRun(config, options, fetchImpl, queueAct), options.seen ? queueFetch : fetchImpl);
   const clock = options.now ? () => new Date((options.now as () => number)()) : undefined;
   const work = new Work(ops, undefined, clock);
-  const queueEnqueue = async (packet: unknown): Promise<{ code: number; stdout: string; stderr: string }> => {
+  const queueEnqueue = async (
+    packet: unknown,
+    wait?: QueueWait,
+  ): Promise<{ code: number; stdout: string; stderr: string; waiting?: boolean }> => {
     // Only the synchronous verb's read set is staged locally. Decisions about
     // dedupe, identity, revival and label bands still belong to that verb.
     const { fields, encode, stmt, query, pipeline, decode } = queueWire(config, options, fetchImpl);
@@ -1313,7 +1324,13 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
         // shared hosted verb has not ported that rule yet. Conservatively hand
         // these candidates back to the machine rather than revive done work.
         // Failed/cancelled predecessors still use the shared revival path.
-        if (raw.some((row) => row.status === "done")) {
+        // Triage is native's own exception (#16349): a triage re-filing over
+        // completed triage is a reassessment, never absorbed, and files a
+        // fresh task linked to its predecessor, which is what the shared
+        // verb does with any finished predecessor. So completed rows send
+        // only other kinds of work back to a machine. An owner's reply on
+        // a prompt whose work is finished is the case that matters here.
+        if (payload.kind !== "triage" && raw.some((row) => row.status === "done")) {
           return { code: 1, stdout: "", stderr: "queue enqueue requires native completed-work dedupe" };
         }
         const snapshot = raw.map(decode);
@@ -1326,13 +1343,40 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
             stderr: String(response.error ?? "queue enqueue refused"),
           };
         }
-        const task = response.row as unknown as TaskRow;
+        const made = response.row as unknown as TaskRow;
         const metadata = {
           warnings: response.warnings,
           ...(response.work_identity_collision ? { work_identity_collision: response.work_identity_collision } : {}),
           ...(response.revived_from ? { revived_from: response.revived_from } : {}),
         };
-        if (task.id !== -1) return { code: 0, stdout: JSON.stringify({ queued: false, ...metadata }), stderr: "" };
+        // A task that was already there is the answer as it stands: what
+        // the owner named to wait for is not laid on work someone has.
+        if (made.id !== -1) {
+          return {
+            code: 0,
+            stdout: JSON.stringify({ queued: false, ...metadata }),
+            stderr: "",
+            ...(wait ? { waiting: false } : {}),
+          };
+        }
+        // Filed waiting: the verb's row, left as the block verb leaves a
+        // task, and that verb's event after the enqueue's own.
+        const asObject = (value: unknown) =>
+          value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, Json>) : {};
+        const task: TaskRow = wait
+          ? ({
+              ...made,
+              ...wait.row,
+              progress: { ...asObject(made.progress), ...wait.mark },
+              result: { ...asObject(made.result), ...wait.mark },
+            } as TaskRow)
+          : made;
+        const events = [
+          ...(await store.allEvents()),
+          ...(wait
+            ? [{ worker_id: "pm-console", task_id: -1, kind: "blocked", detail: wait.event, created_at: wait.at }]
+            : []),
+        ];
         // Optimistic read-set guard: no matching row may have appeared,
         // disappeared or changed since the read. A lost race re-runs the verb
         // against fresh state; this covers identity races as well as dedupe.
@@ -1355,7 +1399,7 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
           { stmt: insert, condition: { type: "ok", step: 0 } },
         ];
         const insertedId = `(SELECT max(id) FROM tasks WHERE queue = ? AND dedupe_key IS ?)`;
-        for (const event of await store.allEvents()) {
+        for (const event of events) {
           let detailSql = "?";
           const detailArgs: unknown[] = [JSON.stringify(event.detail)];
           if (event.kind === "revived_by") {
@@ -1394,7 +1438,12 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
           throw new Error("queue store returned an invalid enqueue batch");
         }
         if (resultBatch.step_results[1].affected_row_count === 1) {
-          return { code: 0, stdout: JSON.stringify({ queued: true, ...metadata }), stderr: "" };
+          return {
+            code: 0,
+            stdout: JSON.stringify({ queued: true, ...metadata, ...(wait ? { waiting: true } : {}) }),
+            stderr: "",
+            ...(wait ? { waiting: true } : {}),
+          };
         }
       }
       return { code: 1, stdout: "", stderr: "queue enqueue lost concurrent writes; retry the request" };
@@ -1412,9 +1461,10 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
   const questionSets = async (): Promise<QuestionsDiscovery> => {
     const source = options.decisionEvents;
     if (!source) throw new Error("the decision-events Worker is not configured on this edge");
+    const via = (source.fetch ?? fetchImpl) as Fetch;
     const workerFetch: Fetch = async (url, init) => {
       try {
-        const res = await fetchImpl(url, init);
+        const res = await via(url, init);
         options.seen?.({ to: "worker", write: false, status: res.status });
         return res;
       } catch (error) {
@@ -1590,6 +1640,22 @@ class ActStore extends FixtureQueueStore {
     this.touched = true;
     this.leaseDeleted = true;
   }
+}
+
+/** What a task filed waiting carries over the enqueue verb's row
+ * (src/filing.ts `waiting`): the columns the block verb sets, what it
+ * merges into progress and result, and its event. */
+export interface QueueWait {
+  row: {
+    status: string;
+    blocked_deps: Json;
+    dep_next_recheck_at: string;
+    dep_blocked_until: string;
+    dep_recheck_seconds: number;
+  };
+  mark: Record<string, Json>;
+  event: Record<string, Json>;
+  at: string;
 }
 
 export type QueueAct = (

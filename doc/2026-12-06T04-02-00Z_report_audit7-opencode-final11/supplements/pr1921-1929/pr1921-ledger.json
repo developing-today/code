@@ -1,0 +1,22 @@
+{
+  "pr": 1921,
+  "url": "https://github.com/developing-today-forks/opencode/pull/1921",
+  "verdict": "audit:complete",
+  "spawning_issues": [1897],
+  "issue_url": "https://github.com/developing-today-forks/opencode/issues/1897",
+  "reason": "Both requests_daily and tokens_minute now compute a published remaining count with Math.min(remaining, limit) before calculating usedPercent and valueLabel, so all window fields consistently use the clamped figure. The code records the whole-window-clamp disposition allowed by issue1897. Added assertions cover both over-limit pairs, including usedPercent=0, remainingPercent=100, and clamped labels. Independently fetched merged quota tests retain the in-range 100/40 => usedPercent60 control. Independently fetched merged types.ts confirms the Groq inventory describes only reset-duration parsing and inline window construction, not the over-limit disposition; its conditional update requirement therefore does not trigger.",
+  "acceptance_coverage": [
+    "Explicit whole-window disposition in both windows",
+    "Impossible remaining/limit label removed",
+    "Both over-limit examples plus existing in-range control",
+    "Conditional inventory requirement checked against merged file"
+  ],
+  "test_evidence": "PR body reports targeted Groq suite 9 pass/0 fail, including pre-existing1793 cases; not rerun during read-only audit.",
+  "evidence": [
+    "https://github.com/developing-today-forks/opencode/pull/1921/files",
+    "https://github.com/developing-today-forks/opencode/issues/1897#issuecomment-6702766102"
+  ],
+  "remainder": [],
+  "uncertainty": "No identified acceptance gap. The existing in-range control asserts usedPercent/reset but not all three label/percent fields; issue did not require every field in the control.",
+  "merge_commit_sha": "6631ec3d426b0f4a73cbbd376ecf004927e592fd"
+}

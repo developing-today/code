@@ -110,7 +110,7 @@ export function buildPacket(input: PacketInput, dedupeKey: string): Packet {
     },
     tests: ["As described in the task body; otherwise the repo's standard checks for the touched area"],
     risk: { level: "low", flags: [] },
-    priority_reason: `Caller-supplied dispatch priority (resolved to ${input.priority} on the queue design scale).`,
+    priority_reason: `Caller-supplied dispatch priority (resolved to ${input.priority}; lower values claim sooner).`,
     timebox_minutes: isTriage ? 20 : 45,
     max_attempts: 1000, // #8973: Drew order 2026-11-12 - new tasks default to 1000 on every creation path
     // #3418: explicit requirement only; see PacketInput.requiredBudgetMinutes.

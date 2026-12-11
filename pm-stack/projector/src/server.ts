@@ -619,7 +619,7 @@ async function routeRequest(req: Request, db: Client, env: ServerEnv, deps: Serv
   return jsonResponse(404, { error: "not_found" });
 }
 
-export function serve(db: Client, env: ServerEnv, port: number, deps: ServerDeps = {}): Bun.Server {
+export function serve(db: Client, env: ServerEnv, port: number, deps: ServerDeps = {}): Bun.Server<unknown> {
   // #9850 round 2 wiring: a background health-snapshot refresher and
   // the reconcile single-flight gate, so the request path never waits
   // on projection work. Explicit deps win (tests, embedders).

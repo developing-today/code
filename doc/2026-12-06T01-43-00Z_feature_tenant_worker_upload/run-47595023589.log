@@ -1,0 +1,976 @@
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	﻿2026-12-06T01:49:22.5875426Z ##[group]Run if [ ! -f test/routing.test.ts ]; then
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.5875762Z ^[[36;1mif [ ! -f test/routing.test.ts ]; then^[[0m
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.5876117Z ^[[36;1m  echo "::error::pkgs/id/hosted-worker/test/routing.test.ts is missing — the routing suite was not run."^[[0m
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.5876432Z ^[[36;1m  exit 1^[[0m
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.5876558Z ^[[36;1mfi^[[0m
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.5876692Z ^[[36;1mif [ ! -f package.json ]; then^[[0m
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.5877191Z ^[[36;1m  echo "::error::pkgs/id/hosted-worker/package.json is missing — the routing suite was not run."^[[0m
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.5877468Z ^[[36;1m  exit 1^[[0m
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.5877591Z ^[[36;1mfi^[[0m
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.5877707Z ^[[36;1mnpm test^[[0m
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.5915689Z shell: /usr/bin/bash -e {0}
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.5915872Z ##[endgroup]
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.6809950Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.6817593Z > test
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.6825115Z > node --experimental-transform-types --test test/routing.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/custody.test.ts test/currency.test.ts test/front-door.test.ts test/front-door-auth.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/d1-bridge-ingest-parity.test.ts test/d1-bridge-session.test.ts test/d1-rehome.test.ts test/d1-rehome-route.test.ts test/d1-serve.test.ts test/d1-blob-refs.test.ts test/d1-blob-dual-write.test.ts test/d1-provider.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenant-ops.test.ts test/tenant-worker-binding.test.ts test/tenancy-entry.test.ts test/tenancy-services-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/publish-index.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/publication-entry.test.ts test/gc-revocation-conformance.test.ts
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.6830576Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.8473656Z (node:2248) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.8542459Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.9158739Z ✔ valid producer is admitted with a full receipt (26.896619ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.9288782Z ✔ tampered payload is refused at the payload stage (13.213989ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.9439164Z ✔ forged and unsigned envelopes are refused as bad signatures (9.141423ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.9469560Z ✔ unknown signer and wrong principal fail signer binding (11.89353ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.9573717Z ✔ wrong tenant scope is unauthorized (7.624576ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.9649212Z ✔ oversized payload and unadmitted domain are policy refusals (9.8333ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.9759167Z ✔ garbage bytes are malformed; the blake3 profile is unsupported in this build (2.109715ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:22.9760461Z ✔ context fields are validated (3.218814ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.1304121Z (node:2254) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.1318310Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.2988692Z ✔ blob round-trip via reference indirection (136.819593ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.3097694Z ✔ user B cannot read user A's blob by hash; dedup grants B its own reference (17.307809ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.3326587Z ✔ delete removes only the caller's reference; shared bytes survive (15.461973ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.3358220Z ✔ blob routes stay behind the identity guard; schema is v3 (6.288002ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.3448787Z ✔ blobs are jurisdiction-local: same bytes in us and eu land in different buckets (8.865154ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.3494416Z ✔ missing jurisdiction bucket binding fails closed (7.914344ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.3898564Z (node:2255) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.3900050Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.3943682Z ✔ blake3 matches the official test vectors (34.540854ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.3944786Z ✔ blake3 of a chunk boundary differs from its neighbours (2.547487ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.4443349Z (node:2273) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.4444780Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.4446165Z ✔ HTTPS push/pull round trip with per-call proofs (53.442783ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.4562581Z ✔ HTTP Bridge admission fails closed until a complete B02 snapshot is installed (5.629639ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.4792523Z ✔ bridge HTTPS legs fail closed: no key, no proof, wrong key, replayed nonce (27.817463ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.4843469Z ✔ HTTP push refuses an invalid member before mutating any event in its batch (7.26432ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.4928518Z ✔ HTTP Bridge admission refuses a revoked peer or event author before mutation (6.658963ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.5019984Z ✔ HTTP admission reauthorizes B02 policy after deterministic prepare hooks (6.818115ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.5208305Z ✔ hosted admission orders prepare, commit and outbox and deduplicates exact replay (15.594705ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.5237056Z ✔ the storage ceiling refuses a push before anything is written (6.607536ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.5589137Z ✔ the WebSocket leg runs a full session through the real DO route (31.989421ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.5959687Z ✔ a hibernating bridge session survives an eviction before every frame (#15484) (40.236615ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.6032560Z ✔ a socket whose session state is gone is told session_lost and closed (#15484) (7.861254ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.6210381Z ✔ a damaged session row fails closed the same way (#15484) (6.889643ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:23.6301392Z ✔ without the hibernation API the WebSocket leg fails closed (#15484) (5.344974ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.1121446Z ✔ pull budgets the encoded batch size, not the payload sum (1493.433111ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2168718Z (node:2279) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2173054Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2198429Z ✔ ed25519 seam verifies the RFC 8032 test vector (22.699093ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2227960Z ✔ sign and decode round-trip a chain (21.684095ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2258142Z ✔ shared TypeScript-signed bridge fixtures decode in TypeScript (5.160314ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2277934Z ✔ a corrupted signature is refused (7.973464ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2308150Z ✔ an event re-keyed to another author is refused (7.839081ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2309490Z ✔ malformed shapes are refused with named reasons (2.200653ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2310194Z ✔ structural extension rules (parseEvent, signature aside) (5.82461ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2310926Z ✔ Rust-signed events verify and decode (cross-language fixtures) (5.941277ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2311577Z ✔ checkpoint payload extraction (4.139899ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2312327Z (node:2296) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2313073Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2313764Z ✔ two parties learn exactly the symmetric difference (90.94089ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2314449Z ✔ different local K and T still converge (10.919084ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2315093Z ✔ identical sets learn nothing and end on skips (1.346319ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2316433Z ✔ reconciliation cost is sublinear in the set size (6.713076ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2317196Z ✔ frames round-trip and bounds are checked (6.181731ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2317779Z ✔ malformed frames are refused (0.568781ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2318311Z ✔ params are validated like range.rs (0.46248ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2318871Z ✔ key bytes are author || seq_be64 || id (0.239173ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2319621Z (node:2306) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2320381Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2321023Z ✔ convergence in both directions in one session (83.793152ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2321745Z ✔ authenticated WebSocket BATCH passes its verified receipt to the store (13.574316ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2322551Z ✔ a verified receipt cannot be paired with event bytes from another batch (6.662299ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2323367Z ✔ an equal-height fork is detected by proof exchange, not heights (12.589008ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2324084Z ✔ withholding is detected from heads and the frontier (29.379454ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2324895Z ✔ replay into empty stores yields identical tables, both directions (24.171833ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2325627Z ✔ a dropped session retries, resumes, and never duplicates (17.562765ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2326404Z ✔ a resume token carries the next session; a stale one falls back to HELLO (20.409055ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2327167Z ✔ the wrong ID key is refused at AUTH (3.683739ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2327800Z ✔ a blown range budget ends the session with a named error (40.199454ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2328420Z ✔ batch bounds are enforced by the codec (0.684456ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2329084Z ✔ splitBatches budgets the encoded size, not the payload sum (0.258742ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2329841Z ✔ the default-limit 16 x 64 KiB case splits at 15 and every batch decodes (1.081427ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2330697Z ✔ property: every emitted batch is accepted by the decoder under the same limits (15.79637ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2331494Z ✔ sessions converge when only the encoded size separates the batches (18.181742ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2332486Z ✔ a held event that cannot fit any batch fails the session by name (5.380338ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2333209Z ✔ a client answer event that cannot fit any batch fails by name (4.62975ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2333923Z ✔ a duplicated key in a Head frame is refused and names the key (0.536973ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2334714Z (node:2319) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2335461Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2336182Z ✔ a chain is accepted in order; heads and canonical shape follow (18.478322ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2336874Z ✔ re-delivery is a duplicate, never a second copy (3.906306ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2337654Z ✔ out-of-order delivery waits, then releases in chain order (6.199848ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2338408Z ✔ an after-dependency holds the dependent until the dep lands (3.159264ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2339207Z ✔ an equal-height fork freezes the chain at the fork point (6.925527ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2340066Z ✔ a held rival forks with the newcomer (proof from the pool) (3.98233ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2340866Z ✔ a fork proof header is present for dependencies and duplicates (5.505297ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2341453Z ✔ waiting caps refuse with waiting_full (7.021042ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2341953Z ✔ waiting entries expire at the age cap (3.846045ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2342629Z ✔ checkpoint predecessors: accept the next segment, refuse a skip, wait on a gap (7.136972ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2343476Z (node:2330) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2344217Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2345168Z ✔ golden vectors encode and decode byte-exactly (6.175611ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2345770Z ✔ ambiguous encodings reject with typed errors (0.695643ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2346363Z ✔ nesting deeper than the limit rejects (0.376009ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2347113Z ✔ the encoder applies the decoder's depth limit (29.135119ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2347976Z ✔ unknown critical fields reject and others tolerate (0.40276ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2349677Z (node:2337) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2350411Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2351256Z ✔ issues a short-lived token scoped to the active tenant DB and stores metadata, not token (3.964954ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2352420Z ✔ refuses in the §7 prerequisite order and rejects ddl (1.639913ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2353171Z ✔ revokes idempotently by jti without retaining the bearer token (1.321827ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2354036Z ✔ retries issuer revocation after a failed attempt (1.911405ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2354750Z ✔ refuses a D1 tenant without calling the signer (#15538) (1.541945ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2355654Z (node:2344) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2356361Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2357230Z ✔ blobObjectKey: plaintext is the bare hash, encrypted is binding-scoped (0.974556ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2357981Z ✔ client-encrypted blobs dedupe only per user (§5.1/§7 oracle) (65.640743ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2358776Z ✔ plaintext and client-encrypted copies of identical bytes are separate objects (13.886193ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2359663Z ✔ the bound CSE choice is immutable identity; an absent context keeps the bound choice (13.079636ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2360493Z ✔ a malformed CSE context fails closed before any route runs (1.428944ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2361140Z ✔ state and export report the bound CSE choice (6.667607ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2361774Z ✔ front door forwards the caller's CSE context to the DO (5.995279ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2362428Z ✔ front door strips a client-supplied internal CSE header (2.188544ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2363394Z (node:2350) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2364106Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2364839Z ✔ proof 1: gateway transfer + signed snapshot verifies and is server-scoped (38.640583ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2365554Z ✔ proof 1b: gateway rejects an unsigned or wrongly-signed transfer (3.358386ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2366314Z ✔ proof 3: client-signed transfer and hold -> post cycle through the relay (8.845244ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2367071Z ✔ proof 1c: hold -> void releases the reservation (4.290167ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2367675Z ✔ proof 2: the intent is persisted before the gateway fetch (5.133073ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2368467Z ✔ proof 4: hibernation — response lost, wake reconciles, retry stays exactly one transfer (6.727718ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2369213Z ✔ proof 4b: mutated retry under the same request ID is a hard error (4.052747ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2369890Z ✔ ruling: cross-server transfer is bilateral signed double-entry (2.019759ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2370645Z (node:2363) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2371362Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2372009Z ✔ vocabulary: exactly the book's four words, verbatim (3.618209ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2372721Z ✔ parse: the four words parse; paraphrases and vaguer words fail closed (0.25113ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2373297Z ✔ derive: no evidence claims no state (1.448143ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2373832Z ✔ derive: a completed commit boundary alone is saved (0.167043ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2374474Z ✔ derive: an outstanding durable intent is pending, above saved (0.202126ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2375409Z ✔ derive: acceptance names the accepting peer, above pending (0.09885ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2376366Z ✔ derive: a live retention commitment is retained-until and names its end, above accepted (0.177599ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2377539Z ✔ derive: at expiry the promise is removed and weaker evidence shows through (0.105911ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2378506Z ✔ derive: an unparseable commitment time is not valid evidence (0.618877ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2379553Z (node:2370) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2380539Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2381503Z ✔ uploads and deletes keep the tenant D1 record and the serving index identical (52.536986ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2382549Z ✔ an unreachable tenant database refuses the upload and adds no serving row (6.683791ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2383559Z ✔ an unreachable tenant database refuses the delete and keeps the blob readable (4.61581ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2384369Z ✔ a failed schema bootstrap is refused, then retried on the next request (5.726822ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2385239Z ✔ with no tenant database bound, uploads and deletes use the serving index alone (8.623919ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2386032Z (node:2382) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2386681Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2387580Z ✔ record, read, list and remove through one tenant binding; the other binding sees nothing (2.809104ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2388504Z ✔ a second record of the same hash keeps the first row (0.479916ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2389138Z ✔ malformed references are refused before any write (0.673429ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2389734Z ✔ the store refuses to start without a binding (0.167163ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2390397Z ✔ reconcile adds, drops and fixes so the index matches the record (13.972448ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2391198Z ✔ reconcile of matching sets is empty, and an empty record drops the whole index (0.309278ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2392154Z ✔ rehome copies the serving index into the D1 record and verifies it (1.817191ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2395256Z ✔ rehome refuses a conflicting record row before writing anything (1.119285ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2395987Z ✔ rehome leaves record rows the index lacks for reconcile to add (0.712389ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2718876Z (node:2394) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2737556Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.2747820Z ✔ parity: in-order chain, re-delivery and a decode refusal (46.915397ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.3007955Z ✔ parity: out-of-order delivery waits, then releases in chain order (22.997559ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.3192343Z ✔ parity: an after-dependency holds the dependent until the dep lands (15.400641ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.3379052Z ✔ parity: an equal-height fork freezes; a successor and third rivals follow the two-lowest rule (26.790559ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.3485486Z ✔ parity: a held rival forks with the newcomer, and a fork releases nothing frozen (9.934183ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.3908955Z ✔ parity: a fork proof header is present for dependencies and duplicates (38.859044ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.3938153Z ✔ parity: waiting caps refuse with waiting_full (6.797473ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.4028284Z ✔ parity: waiting entries expire at the age cap, before the batch decides (8.414091ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.4172983Z ✔ parity: checkpoint predecessors accept, refuse a skip or a foreign session, and wait on a gap (14.395189ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.4543428Z (node:2401) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.4608121Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.4658438Z ✖ D1 session: convergence in both directions in one session (66.92924ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.4688116Z ✖ D1 session: an equal-height fork is found by proof exchange (15.371361ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.4949264Z ✔ D1 session: a resume token carries the next session (40.301378ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5121947Z ✖ D1 session: out-of-order arrivals wait in the D1 log until their backlink lands (10.233977ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5123473Z ✔ D1 session: the wrong ID key is refused at AUTH (5.28968ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5267302Z (node:2408) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5297870Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5299290Z ✔ append/read/head round trip through one tenant binding; the other binding reads nothing (9.028742ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5358557Z ✔ a non-contiguous append is refused, never silently stored (1.174598ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5418396Z ✔ known authors and heads cover every author, sorted (#15538 pull leg) (2.688631ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5478898Z ✔ eventsFrom pages stored events beyond each frontier in (author, seq) order (#15538 pull leg) (3.229741ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5487434Z ✔ eventsFrom reads only the binding it was given (#15538) (2.055843ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5525339Z ✔ a recorded fork keeps both headers, freezes the chain and is reported (#15538 fork state) (2.894834ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5548452Z ✔ a fork ahead of the stored run lets the prefix grow up to it, then refuses (#15538 fork state) (2.338461ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5579131Z ✔ a malformed fork is refused and records nothing (#15538 fork state) (1.091223ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5608098Z ✔ a held event waits only for missing dependencies and is released when they arrive (#15538 waiting) (3.213897ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5609297Z ✔ releasable events come in arrival order; parked ones and stored dependencies are handled (#15538 waiting) (1.951645ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.5638320Z ✔ the waiting set honours the per-author and total limits and expires by age (#15538 waiting) (1.642137ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.6429872Z (node:2423) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.6448531Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.7588726Z ✔ the database name is a pure function of the request id (4.416517ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.7617625Z ✔ create posts the tenant's name and jurisdiction with the bearer token (68.816107ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.7649294Z ✔ find adopts only the exact name and refuses an ambiguous answer (7.554269ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.7650282Z ✔ a duplicate create is a refusal the machine's adoption lookup resolves (1.815559ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.7678468Z ✔ faults are retryable and refusals permanent (3.36788ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.7702211Z ✔ a non-d1 backend is refused without calling the API (0.245962ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.7731053Z ✔ drop deletes by id and a database already gone is a success (1.863743ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.7805806Z ✔ the env builder needs both bindings and a real account id (0.181625ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.8394256Z (node:2430) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.8418308Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:25.9958866Z ✔ the rehome route copies the event log and blob references and verifies both (128.419634ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.0378683Z ✔ a second run confirms the earlier copy instead of refusing (49.769095ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.0755409Z ✔ a D1 event log that differs from the source refuses with 409 (37.862876ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.0950037Z ✔ a conflicting blob reference in the D1 record refuses with 409 (19.268748ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1138832Z ✔ with no tenant database bound the route refuses with 503 (17.483235ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1278851Z ✔ only the migration principal reaches the rehome route (15.313258ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1601967Z (node:2437) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1628033Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1644869Z ✔ rehome replays the whole event log and serves identically (77.986234ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1688226Z ✔ rehome replays the delta the source took during the snapshot (44.174222ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1689141Z ✔ rehome refuses a target that already holds events (16.328026ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1718181Z ✔ rehome refuses an event that no longer verifies, before writing anything (15.259637ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1718903Z ✔ rehome refuses when the replayed log does not match the source (33.320427ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1719594Z ✔ the drain empties the DO's event tables one retention interval after the flip (23.400014ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1720392Z ✔ the drain refuses a log the registry does not record as D1-resident, or before the interval (30.393815ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1721052Z ✔ the drain refuses when the DO holds an event D1 lacks (24.167266ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1721742Z ✔ after a rehome, export reads its events from D1 and stamps both watermarks (47.957056ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1932859Z (node:2446) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1948261Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.1978922Z ✖ after the switch the log is written and read in D1 only (49.721544ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.2173150Z ✖ the switch refuses when the log moved on since the rehome (20.802591ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.2188391Z ✔ the switch refuses with no tenant database bound (3.077961ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.2287189Z ✖ a D1-resident log with its binding gone fails closed instead of serving the old copy (10.390955ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.2398639Z ✖ after the switch an append is admitted against the D1 plane's ceiling (10.665932ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3208220Z (node:2466) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3268058Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3667765Z ✔ a plan issued by the provisioning gate enables the requested modes (1.884684ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3733378Z ✔ a hand-built plan that copies the gate's fields is not a validated plan (0.281146ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3781899Z ✔ a configuration object is not a validated plan (4.310748ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3799286Z ✔ enablement must name at least one production mode (0.211991ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3838385Z ✔ enablement rejects modes other than signup and migration (0.196959ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3868302Z ✔ duplicate modes collapse to the canonical order (0.13246ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3872503Z ✔ with no enablement active, production signup and migration are both disabled (0.249157ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3899285Z ✔ a hand-built enablement is not an enablement (0.131168ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3899979Z ✔ a mode that was not enabled is refused even when the other is (0.197799ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.3900674Z ✔ a gate-issued plan cannot be edited to widen what it enables (0.528611ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.5608421Z (node:2474) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.5690866Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.7068954Z ✖ export production: seeded DO yields the §6 sets, pinned to the fixture (107.200747ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.7258917Z ✖ export stays available from a read-only, at-cap store (24.926265ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.7342832Z ✖ a referenced blob R2 cannot produce fails the export loudly, naming the hash (13.132847ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.7428773Z ✖ an object citing content no referenced blob produces fails loudly, naming the cited hash (7.870708ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.7538694Z ✖ the export leg fails closed without a proof, like every bridge leg (11.700868ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.7950698Z (node:2481) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.7960498Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.7974752Z ✔ forged binding headers without a credential are refused 401 before any namespace access (44.511913ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.8042749Z ✔ an unknown credential is refused 401, and a non-*** is not a credential (2.31094ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.8048364Z ✔ with no caller directory configured the front door fails closed 503, headers and token notwithstanding (1.285637ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.8088600Z ✔ a malformed caller directory fails closed 503 instead of admitting a subset (6.371538ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.8123124Z ✔ a valid credential with no routing headers at all reaches its own binding, resolved server-side (5.067564ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.8124155Z ✔ a valid credential naming another binding in a header is refused 403 as mis-bound (4.309776ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.8147894Z ✔ a valid credential naming another jurisdiction in a header is refused 403 as mis-bound (1.51192ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.8151612Z ✔ each credential routes only to its own binding and jurisdiction (5.670637ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.8152415Z ✔ the ID key is forwarded only from the caller record; a client-supplied key is dropped (1.923262ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.8153154Z ✔ the caller credential itself is never forwarded to the object (0.786251ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.8153963Z ✔ the CSE choice is forwarded only from the caller record; a client header naming it is dropped (1.240278ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.9176768Z (node:2488) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:26.9209262Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.0284023Z ✔ a declared oversized body is refused at the front door without being read (43.561715ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.0310702Z ✔ a chunked oversized body stops being read at the limit plus one chunk (16.526827ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.0999287Z ✔ normal kv and blob PUTs still succeed end to end through the front door (20.894364ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1028517Z ✔ D1 tenants dispatch to only the Worker bound to their registry database id (5.751209ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1058386Z ✔ a D1 tenant fails closed when its per-tenant Worker namespace is missing (1.221149ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1088473Z ✔ an active D1 registry row without its database id fails closed (1.114598ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1100760Z ✔ a tenant Worker rejects a missing or mismatched registry database id before DO access (1.410095ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1107929Z ✔ with no ceiling, normal writes pass and the hard body bound still applies to declared length (1.940408ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1138257Z ✔ the front door consults the central registry and refuses a missing binding (1.188269ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1142397Z ✔ the front door resolves account and binding state from the central tenancy schema (3.251003ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1143647Z ✔ the front door refuses inactive central accounts and bindings before namespace access (1.803592ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1144419Z ✔ the front door fails closed when the central registry binding is absent (1.005002ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1145036Z ✔ the front door fails closed when the central registry query fails (1.103061ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1145639Z ✔ a central binding remains routable without a hosted-account projection (1.865615ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1146255Z ✔ migration projection refuses legacy-only binding before namespace access (1.924855ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1147027Z ✔ migration projection refuses legacy subject conflict before namespace access (1.913087ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1147685Z ✔ migration projection refuses legacy binding conflict before namespace access (1.827577ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1148344Z ✔ migration projection refuses jurisdiction mismatch before namespace access (1.490276ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1148961Z ✔ migration projection refuses migration fields before namespace access (1.422775ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1150115Z ✔ migration projection refuses migration phase before namespace access (1.510467ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1150740Z ✔ migration projection refuses routing epoch before namespace access (1.616989ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1151390Z ✔ migration projection refuses corrupt subject before namespace access (1.894519ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1152053Z ✔ migration projection refuses corrupt jurisdiction before namespace access (1.639192ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1152718Z ✔ migration projection refuses database failure before namespace access (1.148759ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1153403Z ✔ the migration projection cannot authorize a binding missing from the central registry (0.939212ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1154122Z ✔ the migration projection can pause a centrally registered binding during switch (1.812815ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1154901Z ✔ the central registry stays authoritative while the migration projection controls switch routing (3.313608ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1155696Z ✔ a client cannot reach migration control: the front door strips the principal header (#3404) (2.281194ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1156620Z ✔ the front door refuses a suspended or export-only tenant's writes before dispatch, and keeps reads open (#15538) (13.058414ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1157711Z ✔ the front door refuses every data-plane request for a tenant being deleted, but not its lifecycle routes (#15538) (2.046809ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1158513Z ✔ the front door reads the tenant's lifecycle from the central tenancy schema (#15538) (3.64495ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1218929Z ✔ the front door fails closed on a malformed tenant state (#15538) (0.841935ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1471180Z (node:2501) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1508248Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1509532Z ✔ gc-revocation conformance (R2): (a) reference created during sweep grace clears the candidate (54.763027ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1510608Z ✔ gc-revocation conformance (R2): (b) post-re-verify reference is serialized by the epoch fence via re-upload (22.836801ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1511467Z ✔ gc-revocation conformance (R2): (c) cross-partition reference resolution is refused (6.752776ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1513101Z ✔ gc-revocation conformance (R2): (d) hash presentation alone never serves bytes (7.030838ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1514048Z ✔ gc-revocation conformance (R2): (e) revocation by reference removal stops new capability minting within the TTL bound (8.137652ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1529272Z ✔ gc-revocation conformance (R2): (f) sole-referencer restricted erasure completes under the fence (10.525609ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1697774Z (node:2509) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1698601Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1699714Z ✔ mark opens an epoch and puts unreferenced content in candidate state with the tier grace (10.049818ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1700573Z ✔ a new reference clears the candidate, through the next mark or noteReferenced (2.340834ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1701417Z ✔ re-verify against authoritative rows rescues a candidate the stale index still lists (1.899777ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1702287Z ✔ past grace with no live reference, the delete runs under the epoch fence and is audited (2.933713ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1703169Z ✔ a reference admitted before the fence clears the candidate; one after it is told to re-stage (2.390139ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1703912Z ✔ a sweep never sees or deletes another partition's replicas (3.717269ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1704476Z ✔ public content uses the 24-hour grace (2.086029ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1705185Z ✔ sole-referencer erasure in tenant-restricted deletes at zero grace under the fence (1.910513ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1705951Z ✔ erasure of shared bytes deletes nothing and records an erasure note (5.343912ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.1706722Z ✔ erasure is refused outside tenant-restricted and when the policy does not allow it (2.738357ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.2928789Z (node:2526) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.2973772Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.3368718Z ✔ shared directory migration creates exactly the allowlisted table and columns (7.038018ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.3392080Z ✔ schema allowlist rejects a non-system table with a sqlite-like name (5.305784ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.3419938Z ✔ schema allowlist rejects generated columns (2.517152ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.3448453Z ✔ no graph, journal, blob, or private-profile column in the shared schema (0.83868ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.3461409Z ✔ the never-shared guard actually bites (0.322058ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:27.3477454Z ✔ record constructors expose exactly the allowlisted fields (0.431583ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0143666Z (node:2532) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0145463Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0146527Z ✔ CPython Mersenne Twister port matches CPython (2.268014ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0148340Z ✔ deterministic corpus matches the reference digest and round-trips (711.462775ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0158028Z ✔ readable vectors and content golden match the reference (0.500327ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0219083Z ✔ malformed corpus and negative content cases reject with the reference classes (0.768825ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0400599Z (node:2540) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0402250Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0403443Z ✔ migration 0002 creates identity_link + identity_link_event with the section 4.3 shape (3.616106ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0404492Z ✔ link ceremony: session + new-door proof links a door; resolve finds the account (2.154312ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0405440Z ✔ link refusals: bad door, unknown account, foreign or superseded actor binding, duplicate (1.857953ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0406856Z ✔ unlink round-trip: row retained as history, resolve stops, event recorded (1.94811ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0407910Z ✔ last-door guard: the single active link cannot be unlinked without a replacement (1.469004ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0408735Z ✔ last-door guard: unlink with a replacement in the same operation succeeds (1.757902ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0409487Z ✔ a door-identity belongs to one account ever, even after unlink (1.478209ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0410185Z ✔ relink after unlink reactivates the retained history row (1.688847ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0410842Z ✔ DB continuity: tenant rows are untouched across a relink (2.122004ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0411615Z ✔ atomicity: a failed audit insert on link leaves no mutation; the retry links with audit (2.021811ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0412504Z ✔ atomicity: a failed audit insert on relink leaves the history row unlinked; the retry reactivates (2.035462ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0413450Z ✔ atomicity: a failed audit insert on unlink leaves the door active; the retry unlinks with audit (2.203006ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0414311Z ✔ atomicity: a failed audit insert on the replacement's link aborts the swap untouched (2.487226ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0415220Z ✔ atomicity: a failed audit insert on the unlink event rolls back the whole swap, replacement included (2.267584ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0416093Z (node:2547) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0417429Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0418548Z ✔ a new migration keeps the source active and advances the routing epoch (1.419209ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0419164Z ✔ target stays non-serving until switch and activation follows switch (0.386826ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0419791Z ✔ a switched migration cannot roll back; recovery can only continue forward (0.466206ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0420686Z ✔ pre-switch abort returns to source with a fresh epoch and never serves target (0.15861ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0421171Z ✔ generated phase/event combinations preserve routing and serving invariants (0.440547ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0421602Z ✔ seeded event sequences preserve migration invariants across generated histories (53.987582ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0445646Z (node:2554) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0446423Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0447684Z ✔ a migration runs end to end and releases its lease (68.448522ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0448367Z ✔ a coordinator that crashes at user-object call 1 resumes to completion (21.285091ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0449208Z ✔ a coordinator that crashes at user-object call 2 resumes to completion (9.081332ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0449981Z ✔ a coordinator that crashes at user-object call 3 resumes to completion (11.310277ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0450733Z ✔ a coordinator that crashes at user-object call 4 resumes to completion (10.26886ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0451519Z ✔ a coordinator that crashes at user-object call 5 resumes to completion (13.342885ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0452274Z ✔ a coordinator that crashes at user-object call 6 resumes to completion (8.384807ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0453081Z ✔ an ambiguous directory step 1 (committed, response lost) is retried safely (8.123752ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0453889Z ✔ an ambiguous directory step 2 (committed, response lost) is retried safely (8.646884ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0454725Z ✔ an ambiguous directory step 3 (committed, response lost) is retried safely (9.067861ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0455513Z ✔ an ambiguous directory step 4 (committed, response lost) is retried safely (13.008528ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0456312Z ✔ an ambiguous directory step 5 (committed, response lost) is retried safely (5.809517ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0517790Z ✔ a second coordinator waits for the lease; a stale one loses it (6.474774ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0551789Z ✔ a directory step under an expired lease is refused even with a current record (3.357394ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0747995Z ✔ abort before the switch reopens the source and refuses a stale freeze; a new migration then succeeds (17.092853ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0794538Z ✔ abort after the switch is refused; the migration can only finish (7.732019ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0866362Z ✔ a failed drive releases its lease: an immediate retry by a new owner is not lease_held (#15828) (6.113868ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0927234Z ✔ a refused abort releases its lease: a new owner can take over at once (#15828) (6.597931ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.0940014Z ✔ a coordinator for another migration does not trample a running one (3.286587ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1006503Z ✔ production copyBlob verifies bytes on both sides, not just the key (#5523) (3.471857ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1224529Z (node:2561) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1248176Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1258127Z ✔ planFreeze: fresh, retried, held, sealed and stale (1.824493ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1287249Z ✔ control bodies and stored fences are validated strictly (0.615572ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1298465Z ✔ only the migration principal reaches the control routes (27.820433ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1299405Z ✔ a freeze acknowledges the watermark, refuses every mutation, and keeps reads open (14.072905ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1300233Z ✔ a freeze that lands during a blob write's R2 await refuses its commit (13.939664ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1300969Z ✔ a freeze closes live bridge sessions with a named error (1.850382ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1301743Z ✔ an abort unfreezes at a newer epoch, and a replayed freeze cannot re-freeze (4.988835ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1302437Z ✔ after the switch the source is sealed for good (3.732091ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.1303576Z ✔ control routes ignore the request cap and reject bad bodies (3.246967ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.5157922Z (node:2578) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.5223928Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.5728738Z ✔ operator route refuses when disabled and does not inspect client binding headers (28.181475ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.5758243Z ✔ operator route requires the dedicated bearer credential (9.010705ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.5858509Z ✔ operator route rejects unknown or missing command fields (6.205427ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.5918666Z ✔ operator command reports malformed binding ids as request errors (18.439392ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.5948318Z ✔ start dispatches through the coordinator and returns no subject key (4.340012ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.5978270Z ✔ resume refuses a stable account at a different target (2.543252ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.6002032Z ✔ abort after switch preserves forward-only recovery (2.150286ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.6358609Z (node:2585) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.6389076Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.6417867Z ✔ the source refuses a snapshot until the freeze is acknowledged for that migration and epoch (66.741902ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.6424855Z ✔ a client cannot ask for a snapshot without the migration principal (11.839473ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.6879292Z ✔ import, stage, then activate after the switch: the target serves the source's data (41.363952ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.6956174Z ✔ a tenant Worker UserDO stays fail-closed until activation proves the bound D1 id (12.675134ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7081261Z ✔ the target refuses a tampered, foreign or non-fresh import and leaves itself empty (11.167081ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7143610Z ✔ discarding a staged import empties the target so the migration can be retried (6.807048ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7168353Z ✔ bridge chain rows move with the snapshot (3.944103ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7194022Z ✔ parseSnapshot rejects unknown tables, bad columns and bad cells (0.371813ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7520480Z (node:2591) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7539894Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7541165Z ✔ conformance: put/verify/publish/head/read round trip serves verified bytes (40.165092ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7542133Z ✔ conformance: duplicate put_staged converges on one receipt (1.570328ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7542989Z ✔ conformance: interrupted write retries cleanly with nothing half-published (2.021291ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7543800Z ✔ conformance: orphan staged bytes cannot verify and are reaped (0.675493ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7544576Z ✔ conformance: checksum mismatch refuses verification and publication (2.893191ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7545467Z ✔ conformance: delayed visibility is tolerated and settles to verified bytes (1.620474ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7546288Z ✔ conformance: corrupt primary falls back to a verified replica (1.945136ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7547198Z ✔ conformance: missing primary serves from a verified replica (1.81607ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7547978Z ✔ conformance: capability scoping is enforced before any byte is touched (3.428842ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7548806Z ✔ conformance: a hash alone grants nothing; ranged reads stay inside the object (2.481437ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7549627Z ✔ conformance: staged content is not referenceable until published (0.869286ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7550447Z ✔ conformance: replica delete is conditional on the epoch fence and idempotent (1.167958ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7551299Z ✔ conformance: reaping spares published content and only takes expired staging (1.005763ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7552103Z ✔ conformance: adapter capabilities declare an honest matrix (0.227164ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7553221Z ✔ R2 capability matrix records the binding's honest limits (1.055909ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7554015Z ✔ R2 keys carry the partition prefix and partitions are isolated in one bucket (2.704606ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7554804Z ✔ R2 publish is retry-safe after the staged copy is dropped (1.224754ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7555506Z ✔ R2 fenced deletes emit audit events with the epoch (0.878761ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7556219Z ✔ R2 adapter refuses an empty capability key at construction (0.291371ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7629184Z (node:2604) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7648452Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7658245Z ✔ persistent duplicate signup returns the stored row without changing its policy (29.874339ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7685152Z ✔ read-only binding lookup returns matching stable records and leaves storage unchanged (3.466985ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7686067Z ✔ read-only binding lookup returns missing for unknown rows (2.428457ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7688539Z ✔ read-only binding lookup identifies a legacy-only row without mutation (3.327298ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7689378Z ✔ concurrent persistent signups for one subject preserve exactly one row (3.131342ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7690158Z ✔ a signup racing a legacy inventory leaves the subject in one table (2.973733ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7690920Z ✔ persistent signup rejects conflicting subject and binding mappings (2.415568ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7691736Z ✔ persistent signup fails closed before creating a row for invalid jurisdiction (3.95595ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7692572Z ✔ durable legacy inventory records a pre-existing account without a jurisdiction (1.77623ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7693401Z ✔ durable legacy inventory refuses any asserted jurisdiction, even on repeat (4.07467ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7694324Z ✔ duplicate durable legacy inventory returns the preserved entry; conflicting binding fails closed (2.457812ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7695300Z ✔ durable signup for a legacy-inventoried subject fails closed without creating a validated row (1.814698ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7696124Z ✔ durable inventory of an already-registered subject fails closed (1.734867ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7697431Z ✔ durable legacy inventory lists every entry ordered by subject key (1.78949ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7698261Z ✔ legacy inventory CHECK constraints reject malformed identity and any jurisdiction label (1.37355ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7699087Z ✔ durable legacy reads fail closed on records outside the legacy contract (1.746235ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7699942Z ✔ directory migration CHECK constraints reject malformed identity and routing metadata (2.001651ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7700774Z ✔ persistent reads reject records outside the per-phase account contract (2.7934ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7701574Z ✔ directory migration transitions advance epochs by compare-and-set (#3404) (3.947107ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7702388Z ✔ a retried transition returns the applied row; a stale one conflicts (#3404) (2.29814ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7703246Z ✔ transitions refuse steps out of order, foreign migration ids and bad targets (#3404) (1.983994ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7704123Z ✔ hosted README discloses the shared directory residency exception and its limits (1.154499ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7705046Z (node:2621) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7705785Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7969010Z ✔ provisionBucket creates through the API route with the jurisdiction and returns the read-back (2.061732ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.7998960Z ✔ provisionBucket is idempotent: an existing bucket is read back, not recreated or trusted (0.226072ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8033227Z ✔ provisionBucket surfaces a hard create failure instead of proceeding (0.545676ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8058044Z ✔ readBucketEvidence records a default-jurisdiction bucket as default, never as the claim (0.149085ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8068494Z ✔ readBucketEvidence finds a jurisdiction bucket only through its header-scoped probe (#2285) (0.441548ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8069397Z ✔ readBucketEvidence records an unverifiable bucket as null (missing or unreadable) (0.301577ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8070279Z ✔ captureCanaryEvidence passes results through verbatim and defaults the undetermined to unverified (0.267835ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8071071Z ✔ gatherAccountEvidence combines canary capture with bucket read-backs (0.270901ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8071763Z ✔ provisionAndValidate returns the gate's plan on the full verified path (0.919712ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8072575Z ✔ provisionAndValidate refuses when the bucket actually resides elsewhere, however it was created (0.97735ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8073460Z ✔ provisionAndValidate refuses on the canary's unavailable jurisdiction (explicit US diagnostic) (0.278822ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8074231Z ✔ provisionAndValidate creates nothing under an unsupported jurisdiction (0.334076ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8075051Z ✔ the API client sends the jurisdiction header on create and reads jurisdiction from the response (0.502611ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8075884Z ✔ the API client reports a response without a jurisdiction field as null, not as a claim (0.146713ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.8998741Z (node:2632) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9028212Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9428534Z ✔ verified us configuration yields the exact enablement plan (4.64868ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9488735Z ✔ verified eu configuration yields the exact enablement plan (0.425874ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9548511Z ✔ missing jurisdiction fails closed (no silent policy default) (0.223048ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9578132Z ✔ unsupported jurisdiction fails closed (0.098539ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9608332Z ✔ no unrestricted fallback: restricted namespace must be required (0.124038ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9638142Z ✔ jurisdiction with no deployed-account evidence fails closed as unverified (0.424914ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9668010Z ✔ unavailable US jurisdiction fails closed with an explicit diagnostic (0.219332ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9669414Z ✔ unverified restricted-namespace support fails closed (0.108395ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9669917Z ✔ unsupported runtime/types fail closed (3.198283ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9670351Z ✔ unverified runtime/types fail closed (0.239093ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9670810Z ✔ missing Durable Object binding fails closed (0.114343ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9671220Z ✔ missing bucket fails closed (0.115945ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9671694Z ✔ bucket binding must match the authoritative jurisdiction (0.338203ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9694342Z ✔ bucket whose declared jurisdiction disagrees with the configuration fails closed (0.095084ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9717852Z ✔ bucket with no R2 API read-back fails closed as unverified (0.110387ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9767880Z ✔ bucket whose API metadata cannot be read fails closed as unverified (0.096175ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9807877Z ✔ bucket actually residing in another jurisdiction fails closed (#2285 mixed R2 result) (0.089495ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:28.9868535Z ✔ a declared binding jurisdiction that agrees is still not verification (#2285) (0.091679ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.2085890Z (node:2633) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.2110614Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.2963028Z ✔ publication flow through the Worker entry point (#12807) (74.541587ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3118637Z ✔ CDN path through the entry point, staled by the GC sweep schedule (#12807) (15.145169ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3198291Z ✔ publication routes fail closed: unknown route, missing binding, missing publisher, missing key (3.487561ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3385159Z (node:2646) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3448263Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3475593Z ✔ published content is readable via the publication reference alone (26.465606ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3476623Z ✔ publish creates no byte copy and is idempotent (1.516977ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3477573Z ✔ a content hash alone cannot be published (1.704221ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3478338Z ✔ publish refuses content with no verified public replica (1.222141ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3479153Z ✔ unpublished content is refused new capabilities immediately (7.48863ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3479947Z ✔ never-published content is refused capabilities (1.042719ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3480722Z ✔ unpublish is limited to the publisher or an admin (1.613303ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3481528Z ✔ unpublish refuses a reference that is not a publication (1.154498ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3482353Z ✔ CDN path verifies while published and in the current epoch (6.931666ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3483269Z ✔ unpublish invalidates the CDN path at the next epoch, not instantly (6.951167ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3484117Z ✔ an epoch advance retires CDN paths even while still published (4.466363ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3484939Z ✔ non-CDN-eligible adapters serve under a capability only (2.07998ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3485759Z ✔ the service refuses a non-public database or a mismatched adapter (2.577072ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3486674Z (node:2653) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3517994Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3519357Z ✔ accepted signed publish writes exactly one publish_record and one index entry (40.421398ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3536200Z ✔ unsigned publish is refused before any write (5.775797ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3537074Z ✔ a signer key not bound to the publisher binding is refused (6.169041ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3537769Z ✔ a signature over different content is refused (6.11543ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3538478Z ✔ an artifact whose bytes do not match its declared digest is refused (4.66252ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3539635Z ✔ a kind outside the closed vocabulary is refused (3.232144ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3540251Z ✔ a tenant that is not active is refused (4.023092ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3540841Z ✔ a publisher whose role grant is revoked is refused (6.381313ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3541598Z ✔ the #9106 gate refuses a send_only peer class even with a valid signature and role (6.63759ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3542446Z ✔ the #9106 gate refuses when accept_data is not configured, however trusted the class (3.528393ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3543203Z ✔ the #9106 gate refuses an expired policy and a missing policy (3.732442ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3543964Z ✔ accept_signed_from with accept_data configured passes the gate (3.680303ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3544728Z ✔ replaying an admitted envelope is refused and writes nothing new (4.313973ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3545489Z ✔ re-publishing live content under a new envelope is refused as a replay (4.04133ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3546382Z ✔ the owning publisher retracts: record kept with retracted_at, index entry removed, lookup goes dark (4.291298ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3547289Z ✔ retracting an unknown publish is refused and writes nothing (4.785837ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3608270Z ✔ a binding without the owning tenant's publisher grant cannot retract (3.021706ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3668061Z ✔ a second retraction is refused as already retracted (3.4535ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.3698033Z ✔ retracted content can be published again under a new envelope (3.284013ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4288663Z (node:2672) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4310556Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4761959Z ✔ consume builds content -> referencing databases from the outbox (4.472453ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4838738Z ✔ removal events drop a database from the set; content with no live reference becomes a candidate (1.311045ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4860848Z ✔ consume is incremental and resumes from its cursor across small batches (1.752604ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4873450Z ✔ a replayed outbox prefix converges: an old create never resurrects a removed reference (1.209081ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4912155Z ✔ rebuild from the outboxes equals incremental folding (#9115 projection property) (2.820471ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4913166Z ✔ the index refuses a database or audit from another partition (1.117022ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4947155Z ✔ locations: publish marks fresh, a GC delete audit marks deleted with its epoch (0.837408ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4948276Z ✔ locators must be tagged r2/, laptop/ or drive/ locations (0.866111ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4949048Z ✔ reconcile on a consistent index reports zero drift and records the run (1.559462ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4950037Z ✔ reconcile measures missing and stale drift against authoritative rows (2.136906ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4950977Z ✔ reconcile with repair makes the index match, and later outbox events still apply on top (1.815559ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4952105Z ✔ reconcile flags an index entry whose content or class disagrees with the row (1.289893ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.4952882Z ✔ an event that claims another partition is refused, not indexed (1.711211ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5229643Z (node:2681) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5271760Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5328688Z ✔ migration file and embedded schema statements cannot drift (1.533422ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5388682Z ✔ a live reference grants read in its own partition via an authorized database (1.566322ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5411624Z ✔ the hash alone grants nothing: no reference, no access (0.492135ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5468563Z ✔ a tombstoned reference grants nothing; removal is revocation (3.196901ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5476507Z ✔ a reference in a database the caller is not authorized for grants nothing (1.864623ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5503913Z ✔ cross-partition refusal: a reference never grants outside its own partition (0.882486ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5531414Z ✔ publication: a live publication reference in the public DB grants any caller, unpublish revokes (0.66713ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5543123Z ✔ a publication reference cannot be minted outside the public database (0.659038ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5601808Z ✔ restricted-class minting requires an authorized writer of the source content (0.607996ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5624006Z ✔ tenant-restricted access requires the restricted class on the reference (1.230713ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5645959Z ✔ referencing is idempotent: a duplicate live create returns the row and emits no second event (0.649013ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5668138Z ✔ create and remove emit outbox events the index and GC consume, pageable by seq (4.304318ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5699741Z ✔ removing an unknown reference fails closed; a second remove is a no-op with no second event (0.810677ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5723358Z ✔ staged content is not referenceable (2.106069ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.5818912Z ✔ malformed content ids and binding ids fail closed (0.487047ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.6618901Z (node:2688) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.6620554Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8079136Z ✔ no cap configured: nothing is refused and usage reports no cap (63.456241ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8138524Z ✔ under, at and over the cap: the request past the cap is a retryable 429 (8.480422ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8147673Z ✔ the window resets and admits requests again (8.104833ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8178071Z ✔ a clock that moves backwards starts a fresh window rather than locking the caller out (2.71439ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8338382Z ✔ the default window is one day (4.066969ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8368233Z ✔ a malformed cap fails every request closed (9.563201ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8422719Z ✔ a zero cap refuses everything except the usage and export reads (2.09393ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8476441Z ✔ plain export stays available at the request cap and is not counted (5.858522ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8491757Z ✖ bridge export stays available at the request cap from a fresh challenge (43.543116ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8618318Z (node:2695) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8619279Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8620306Z ✔ namespace derivation exists only in the routing module and the test harness (6.760868ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8621157Z ✔ jurisdiction restriction is selected only in the routing module and the test harness (3.877211ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8622059Z ✔ the raw USERS binding is referenced only by routing, WFP metadata, and the front door (3.310573ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8622821Z ✔ the front door never derives IDs or stubs itself (0.324792ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8623369Z ✔ the test harness stays test-only (0.298442ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8624079Z (node:2701) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8624793Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8625390Z ✔ binding id must be a minted 32-hex id (2.5494ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8625948Z ✔ jurisdiction must be present and supported (0.263269ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8626627Z ✔ hosted account metadata requires an explicit supported jurisdiction (0.806691ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8627658Z ✔ hosted account creation fails closed before metadata exists for absent or invalid jurisdiction (0.332673ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8628444Z ✔ hosted account metadata rejects invalid identity inputs (0.200183ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8629231Z ✔ profile update changing jurisdiction fails closed and leaves the record unchanged (0.249007ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8630120Z ✔ profile update with the same or no jurisdiction succeeds with routing metadata unchanged (0.227004ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8631362Z ✔ duplicate signup reads the preserved record instead of overwriting it (0.152551ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8632077Z ✔ duplicate signup with a conflicting binding id fails closed (0.238911ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8632868Z ✔ legacy inventory records a pre-existing account without assigning a jurisdiction (0.390442ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8633688Z ✔ legacy inventory refuses to relabel an account with an asserted jurisdiction (0.304521ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8634377Z ✔ legacy inventory rejects invalid identity inputs (0.137669ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8635183Z ✔ duplicate legacy inventory returns the preserved entry; conflicting binding fails closed (0.150938ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8636113Z ✔ signup for a legacy-inventoried subject fails closed instead of creating a second store (0.325422ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8637407Z ✔ inventorying an already-registered subject as legacy fails closed (0.183197ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8638223Z ✔ userStub takes id and stub from the restricted namespace only (0.595592ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8638937Z ✔ userStub fails closed when restriction is unavailable (0.150698ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8639695Z ✔ a tenant D1 id selects its own Workers for Platforms script and binding (49.835145ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8640538Z ✔ tenant D1 dispatch fails closed for a missing namespace or invalid database id (2.867021ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8641417Z ✔ blobsBindingFor picks the bucket strictly from the authoritative jurisdiction (0.222948ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:29.8642243Z ✔ blobsBindingFor fails closed on a missing binding with no fallback (0.174294ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.0389241Z (node:2709) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.0428270Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1486525Z ✔ ladder: each step is entered at its threshold (4.988133ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1488139Z ✔ ladder: hysteresis holds a step until 10 points below its entry, so it never flaps (0.293184ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1489109Z ✔ ladder: per-step policy, journal appends allowed at every step (0.388037ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1489856Z ✔ ladder: the degrade order is a fixed prefix order, as a property (1.338968ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1490762Z ✔ admit: at the refused step a journal append succeeds and a non-journal write is a typed limit refusal (0.371022ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1491684Z ✔ admit: the hard ceiling refuses every class, journal appends included, and says so (0.203468ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1492497Z ✔ typed refusals: exactly the five kinds, each with an HTTP status (0.156828ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1512029Z ✔ typed refusals: fork carries both entries, never an overwrite (0.159572ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1515584Z ✔ typed refusals: version — newer refused, older only through a recorded migration (0.514158ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1518744Z ✔ read at watermark: serve at ≥ N, or refuse unavailable carrying the current watermark (1.30141ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1531368Z ✔ snapshot plus delta: contiguous replay reaches the target; gaps and short deltas are typed refusals (0.413055ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1533818Z ✔ capability flags are the declared values, and gate placement only (0.212832ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1535085Z ✔ manifest: created at generation 1, validated, advanced, and checked against a writer's generation (0.73923ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1536074Z ✔ manifest: D1 placement preserves the tenant database id (0.168315ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1537178Z ✔ manifest: D1 placement without a database id fails closed (0.154224ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1538169Z ✔ manifest: D1 cutover records its database id and clears it on cutover away (0.309088ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1539224Z ✔ manifest: missing, malformed or conflicting placement fails closed as placement_unknown (0.352363ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.1540466Z ✔ DO: usage moves through the ladder, and the refused step refuses KV growth with a typed refusal (52.235402ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.2122347Z ✖ DO: at the refused step a signed journal append (bridge push) still succeeds (62.114466ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.2158531Z ✔ DO: reads honour a requested watermark and refuse one the store has not reached (5.337913ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.2238546Z ✔ DO: the store records and serves its backend manifest, refusing stale or invalid placement (4.069532ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.2258361Z ✔ two planes: the tenant's step is the worse plane's, each plane keeps its own (0.344692ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.2298967Z ✔ two planes: a full D1 sheds work on the DO, naming the D1 plane (0.23073ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.2349233Z ✔ two planes: journal appends ride the reserve, and only their own plane's hard limit refuses them (0.159582ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.2468662Z (node:2722) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.2538080Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.2578346Z ✔ SyncCoord owns a tenant/peer session and durably advances its watermark (10.680532ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.2648446Z ✔ SyncCoord expires abandoned live ownership without losing its watermark (3.803168ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.3140898Z (node:2724) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.3168204Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.3198521Z ✖ sync session: key-based peer auth works with no bearer credential sent (83.856189ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.3246779Z ✔ sync endpoints do not accept bearer credentials (20.944714ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.5608504Z (node:2736) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.5638168Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6238921Z ✔ POST /v1/tenant/request is served through the Worker entry point (38.449789ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6268297Z ✔ a client-supplied actor role is stripped; the entry point mints owner (2.834111ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6283654Z ✔ unknown tenancy routes fail explicitly at the entry point (5.56097ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6315273Z ✔ tenancy routes stay behind the registry edge (0.878841ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6799014Z (node:2752) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6888456Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6957633Z ✔ migrations apply cleanly and create exactly the schema-of-record tables (6.570429ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6958758Z ✔ event-log residency defaults to the DO and admits only do | d1 (#15538) (1.745954ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6959974Z ✔ schema matches the section 2.1 baseline (plus the H2 link tables) column for column (1.701156ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6960808Z ✔ never central: no content, key, or token column in the schema (1.8421ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6961535Z ✔ the never-central guard actually bites (0.203668ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6962271Z ✔ peer principle: one participant_kind vocabulary, no hosted-only objects (1.579823ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6963585Z ✔ binding rule: at most one active binding per account, rebind chain allowed (1.516827ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6964473Z ✔ central registry creates an account idempotently and writes its first active binding (2.915284ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6965426Z ✔ the central tenant gate publishes and reads back the per-tenant D1 id (2.19884ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6966224Z ✔ central registry refuses an initial binding for a suspended account (1.944825ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6967049Z ✔ closed vocabularies and foreign keys are enforced (1.88221ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.6967762Z ✔ registry rows for every participant kind insert identically (1.56495ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.8221031Z (node:2760) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.8288281Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.9062018Z ✔ POST /v1/tenant/credentials mints a scoped credential for the caller's own active tenant (37.596456ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.9119562Z ✔ credential issuance refuses an unknown scope and mints nothing (2.914242ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.9192190Z ✔ credential issuance fails closed when no token issuer is bound (3.363312ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.9218611Z ✔ credential revocation revokes the caller's own credential through the entry point (5.044128ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.9219636Z ✔ identity links are served through the entry point under the H2 ceremony (10.53413ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:30.9299447Z ✔ identity link refuses an unknown door at the entry point (5.15795ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0518233Z (node:2767) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0518998Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0520546Z ✔ tenant Worker upload is platform-only, row-bound and never activates routing (51.677032ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0618859Z ✔ tenant Worker upload refuses absent uploader and mismatched receipts without activation (4.542298ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0678913Z ✔ the §4 lifecycle, end to end, with two-phase deletion (8.074115ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0679707Z ✔ tenant requests require an active account in the tenancy registry (2.195004ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0707958Z ✔ tenant operations read binding authority from the shared tenancy database (2.904558ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0741715Z ✔ concurrent sign-ups create exactly one database (§11 item 2) (30.196202ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0742621Z ✔ intent-first: a crash after creation adopts the existing database (6.281161ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0743234Z ✔ a create whose response is lost is adopted, not duplicated (5.40927ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0743829Z ✔ retryable failures retry with the same request id, then succeed (3.498192ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0744578Z ✔ retryable failures that outlast the attempts leave db_creating, never failed (5.892011ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0745262Z ✔ a permanent provider refusal fails the tenant and leaves no database (6.304136ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0745873Z ✔ validation: no database before a binding exists (§4) (13.768047ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0746440Z ✔ activation waits for observed schema bootstrap (§4 steps 5+7) (3.558448ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0747162Z ✔ only the actors §4 names can perform each step (22.900946ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0747737Z ✔ the named trigger actors work where §4 names them — and only there (6.689524ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0748380Z ✔ deletion refuses before export-only and inside the cooling-off window (4.282795ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0749080Z ✔ deletion refuses when the recorded request time is missing or unreadable (#15028) (12.291691ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0749748Z ✔ deletion completes once a valid request time is past the window (4.226179ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0750389Z ✔ transitions from the wrong state refuse, and repeats are idempotent (6.754998ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0751057Z ✔ no provider configured: provisioning fails closed, nothing is created (2.651876ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0752319Z ✔ tenant request records the routed jurisdiction, never a different one from the body (#5523) (4.61688ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0753027Z ✔ a d1 tenant records its D1 database id and is dropped by it (#15538) (9.018235ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0753640Z ✔ a d1 tenant adopts the D1 database its intent already made (#15538) (2.885399ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0754252Z ✔ a backend outside the vocabulary is refused before any row exists (2.017845ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0754937Z ✔ the D1 bindings build the Cloudflare provider; a lost create is adopted (#15538) (2.909966ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0755748Z ✔ each lifecycle transition publishes its state to the central registry the front door reads (#15538) (12.062654ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0756637Z ✔ a restricting transition the registry cannot record changes nothing; a lifting one heals on retry (#15538) (8.160526ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0757645Z ✔ a verified rehome flips the event log to D1 on the central row and the tenant's own (#15538) (5.452155ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0758411Z ✔ the event-log flip is the platform's, needs a report, a d1 backend and a live tenant (#15538) (13.634345ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0759162Z ✔ a flip the central registry cannot record changes nothing and heals on retry (#15538) (4.39194ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0759942Z ✔ the registry reads residency per tenant and refuses to invent a row it never published (#15538) (2.49043ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0986449Z (node:2775) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.0991534Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.1028173Z ✔ two tenants upload isolated multipart bindings; deterministic retries retain the SQLite namespace (36.101623ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.1058176Z ✔ HTTP failure, false/missing envelope, wrong script and lost response produce no receipt (18.433471ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.1078241Z ✔ invalid identity and absent jurisdiction bucket refuse before the account API (2.048061ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.2178890Z (node:2784) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.2205430Z (Use `node --trace-warnings ...` to show where the warning was created)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.2578994Z ✔ metering is accurate across kv and blob writes (28.408654ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.2753246Z ✔ at cap: writes fail closed, reads and export succeed, delete recovers headroom (5.233034ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.2757547Z ✔ kv PUT over headroom is refused early on declared length, and by a capped read when chunked (2.470902ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.2767173Z ✔ kv overwrite headroom counts the prior value (2.098427ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.2767919Z ✔ kv usage and the ceiling count UTF-8 bytes, not characters (#11349) (8.906766ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.2852627Z ✔ a deduped re-PUT of the same blob does not double-charge (6.244375ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.2853594Z ✔ export carries kv, blob references, and usage (4.040488ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3019612Z ℹ tests 587
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3019961Z ℹ suites 0
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3020176Z ℹ pass 572
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3020373Z ℹ fail 15
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3020574Z ℹ cancelled 0
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3020791Z ℹ skipped 0
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3020993Z ℹ todo 0
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3021220Z ℹ duration_ms 8589.827714
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3044966Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3045410Z ✖ failing tests:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3045577Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3045789Z test at test/d1-bridge-session.test.ts:222:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3046340Z ✖ D1 session: convergence in both directions in one session (66.92924ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3048057Z   Error: bridge session error bridge_revocation_state_unavailable: stored B02 revocation state is unreadable: no synchronized snapshot has been installed
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3048937Z       at BridgeClient.sync (/home/runner/work/code/code/pkgs/id/hosted-worker/src/bridge-session.ts:980:15)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3049729Z       at async <anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-bridge-session.test.ts:231:13)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3050941Z       at async bothWays (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-bridge-session.test.ts:212:13)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3051758Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-bridge-session.test.ts:228:30)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3052424Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3052901Z       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3053206Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3053384Z test at test/d1-bridge-session.test.ts:239:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3053943Z ✖ D1 session: an equal-height fork is found by proof exchange (15.371361ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3054719Z   Error: bridge session error bridge_revocation_state_unavailable: stored B02 revocation state is unreadable: no synchronized snapshot has been installed
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3055563Z       at BridgeClient.sync (/home/runner/work/code/code/pkgs/id/hosted-worker/src/bridge-session.ts:980:15)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3056309Z       at async <anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-bridge-session.test.ts:258:13)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3057211Z       at async bothWays (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-bridge-session.test.ts:212:13)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3058007Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-bridge-session.test.ts:255:22)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3058571Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3059018Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3059282Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3059445Z test at test/d1-bridge-session.test.ts:282:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3060025Z ✖ D1 session: out-of-order arrivals wait in the D1 log until their backlink lands (10.233977ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3060992Z   Error: bridge session error bridge_revocation_state_unavailable: stored B02 revocation state is unreadable: no synchronized snapshot has been installed
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3061811Z       at BridgeClient.sync (/home/runner/work/code/code/pkgs/id/hosted-worker/src/bridge-session.ts:980:15)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3062506Z       at async <anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-bridge-session.test.ts:291:13)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3063195Z       at async bothWays (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-bridge-session.test.ts:212:13)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3063915Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-bridge-session.test.ts:286:3)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3064490Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3064943Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3065222Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3065359Z test at test/d1-serve.test.ts:177:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3065876Z ✖ after the switch the log is written and read in D1 only (49.721544ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3066393Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3066727Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3067142Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3067316Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3067699Z       at push (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:147:10)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3068330Z       at async setup (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:173:20)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3069139Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:178:53)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3069746Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3070259Z       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3070678Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3070930Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3071164Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3071580Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3071814Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3072085Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3072296Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3072386Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3072551Z test at test/d1-serve.test.ts:221:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3073042Z ✖ the switch refuses when the log moved on since the rehome (20.802591ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3073528Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3073878Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3074066Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3074236Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3074629Z       at push (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:147:10)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3075303Z       at async setup (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:173:20)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3076040Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:222:40)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3076692Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3077351Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3077759Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3078001Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3078220Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3078433Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3078644Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3078892Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3079097Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3079199Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3079326Z test at test/d1-serve.test.ts:242:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3079948Z ✖ a D1-resident log with its binding gone fails closed instead of serving the old copy (10.390955ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3080543Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3081061Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3081223Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3081426Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3081812Z       at push (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:147:10)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3082481Z       at async setup (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:173:20)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3083227Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:243:34)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3083828Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3084336Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3084736Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3084989Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3085227Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3085438Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3085644Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3085894Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3086103Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3086199Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3086328Z test at test/d1-serve.test.ts:252:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3087003Z ✖ after the switch an append is admitted against the D1 plane's ceiling (10.665932ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3087522Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3087867Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3088054Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3088277Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3088659Z       at push (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:147:10)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3089300Z       at async setup (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:173:20)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3089963Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/d1-serve.test.ts:253:46)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3090535Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3091007Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3091403Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3091644Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3093018Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3093208Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3093416Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3093674Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3093890Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3093965Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3094056Z test at test/export.test.ts:216:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3094626Z ✖ export production: seeded DO yields the §6 sets, pinned to the fixture (107.200747ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3095162Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3095475Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3095637Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3095804Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3096170Z       at seedStore (/home/runner/work/code/code/pkgs/id/hosted-worker/test/export.test.ts:193:10)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3096840Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/export.test.ts:217:44)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3097526Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3098036Z       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3098424Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3098660Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3098881Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3099076Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3099283Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3099513Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3099696Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3099788Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3099931Z test at test/export.test.ts:282:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3100386Z ✖ export stays available from a read-only, at-cap store (24.926265ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3100833Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3101156Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3101317Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3101487Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3102011Z       at seedStore (/home/runner/work/code/code/pkgs/id/hosted-worker/test/export.test.ts:193:10)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3102668Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/export.test.ts:283:37)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3103202Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3103654Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3104027Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3104249Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3104449Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3104635Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3104830Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3105047Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3105228Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3105317Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3105454Z test at test/export.test.ts:297:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3105983Z ✖ a referenced blob R2 cannot produce fails the export loudly, naming the hash (13.132847ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3106492Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3106807Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3107136Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3107303Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3107661Z       at seedStore (/home/runner/work/code/code/pkgs/id/hosted-worker/test/export.test.ts:193:10)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3108313Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/export.test.ts:298:44)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3108838Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3109292Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3109654Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3109872Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3110078Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3110263Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3110457Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3110673Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3110851Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3110940Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3111070Z test at test/export.test.ts:307:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3111645Z ✖ an object citing content no referenced blob produces fails loudly, naming the cited hash (7.870708ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3112310Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3112627Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3112791Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3112963Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3113370Z       at TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/export.test.ts:324:10)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3113885Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3114327Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3114691Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3114914Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3115117Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3115305Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3115506Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3115721Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3115897Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3115994Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3116129Z test at test/export.test.ts:332:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3116606Z ✖ the export leg fails closed without a proof, like every bridge leg (11.700868ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3117264Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3117587Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3117746Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3117915Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3118291Z       at seedStore (/home/runner/work/code/code/pkgs/id/hosted-worker/test/export.test.ts:193:10)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3118969Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/export.test.ts:333:24)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3119504Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3119947Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3120435Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3120659Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3120861Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3121050Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3121247Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3121456Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3121632Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3121727Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3121874Z test at test/request-cap.test.ts:199:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3122406Z ✖ bridge export stays available at the request cap from a fresh challenge (43.543116ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3122899Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3123208Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3123401Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3123567Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3123959Z       at <anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/request-cap.test.ts:232:12)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3124608Z       at async withClock (/home/runner/work/code/code/pkgs/id/hosted-worker/test/request-cap.test.ts:69:12)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3125294Z       at async TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/request-cap.test.ts:201:3)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3125845Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3126289Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3126651Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3126866Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3128271Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3128456Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3128654Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3128866Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3129051Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3129139Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3129293Z test at test/storage-contract.test.ts:619:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3129850Z ✖ DO: at the refused step a signed journal append (bridge push) still succeeds (62.114466ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3130379Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3130695Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3130850Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3131060Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3131499Z       at TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/storage-contract.test.ts:639:10)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3132185Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3132612Z       at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3132969Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3133190Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3133406Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3133592Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3133724Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3133861Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3133975Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3134036Z 
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3134128Z test at test/sync-peer-auth.test.ts:106:1
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3134469Z ✖ sync session: key-based peer auth works with no bearer credential sent (83.856189ms)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3134785Z   AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3135007Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3135118Z   503 !== 200
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3135230Z   
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3135620Z       at TestContext.<anonymous> (/home/runner/work/code/code/pkgs/id/hosted-worker/test/sync-peer-auth.test.ts:125:10)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3136151Z       at async Test.run (node:internal/test_runner/test:1409:7)
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3136604Z       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3137101Z     generatedMessage: true,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3137327Z     code: 'ERR_ASSERTION',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3137524Z     actual: 503,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3137711Z     expected: 200,
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3137910Z     operator: 'strictEqual',
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3138127Z     diff: 'simple'
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3138311Z   }
+full (main tier): hosted-worker routing suite	Run the hosted-worker routing suite	2026-12-06T01:49:31.3232353Z ##[error]Process completed with exit code 1.

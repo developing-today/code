@@ -193,6 +193,23 @@ jobs:
           task: suggestions
           repo: ${{ steps.resolve.outputs.repo }}
 
+      - name: Attach code scheduled issues to the scheduled-tasks epic
+        if: steps.resolve.outputs.repo == 'developing-today/code'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPO: ${{ steps.resolve.outputs.repo }}
+          BOLT_ISSUE_NUMBER: ${{ steps.bolt.outputs.issue_number }}
+          PALETTE_ISSUE_NUMBER: ${{ steps.palette.outputs.issue_number }}
+          SUGGESTIONS_ISSUE_NUMBER: ${{ steps.suggestions.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          bash .pm-central/.github/scripts/attach-scheduled-issues-to-epic.sh \
+            --repo "$TARGET_REPO" \
+            --bolt "$BOLT_ISSUE_NUMBER" \
+            --palette "$PALETTE_ISSUE_NUMBER" \
+            --suggestions "$SUGGESTIONS_ISSUE_NUMBER"
+
       - name: Summarize the dispatched tasks
         if: always()
         shell: bash

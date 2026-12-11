@@ -11,6 +11,7 @@ import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { bytesToHex, importIdKey } from "../src/ed25519.ts";
 import { signEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -30,12 +31,15 @@ function fakeSql() {
 }
 
 function makeDO(env: Record<string, unknown> = {}) {
+  const sql = fakeSql();
   const state = {
     id: { name: A },
-    storage: { sql: fakeSql() },
+    storage: { sql },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
-  return new UserDO(state as never, env as never);
+  const d = new UserDO(state as never, env as never);
+  installEmptyB02Snapshot(sql, A);
+  return d;
 }
 
 function routed(path: string, init: RequestInit = {}): Request {

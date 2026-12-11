@@ -52,7 +52,7 @@ fleet-proxy-proto = { path = "crates/fleet-proxy-proto" }
 fleet-queue = { path = "crates/fleet-queue" }
 fleet-dispatch = { path = "crates/fleet-dispatch" }
 fleet-dispatch-test = { path = "crates/fleet-dispatch-test" }
-fleet-proxy = { path = "crates/fleet-proxy" }
+fleet-proxy = { path = "crates/fleet-proxy", default-features = false }
 fleet-laptop-agent = { path = "crates/fleet-laptop-agent" }
 fleet-search = { path = "crates/fleet-search", default-features = false }
 fleet-bridge = { path = "crates/fleet-bridge" }

@@ -1,0 +1,26 @@
+[
+  {
+    "sha": "0d6fabb1bdb6009ef477a80d7452c0511de2a304",
+    "filename": "packages/ai/src/quota/providers/mistral.ts",
+    "status": "modified",
+    "additions": 3,
+    "deletions": 2,
+    "changes": 5,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/8b601e1bc3f627542ae58a62173d0273311ab220/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fmistral.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/8b601e1bc3f627542ae58a62173d0273311ab220/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fmistral.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fmistral.ts?ref=8b601e1bc3f627542ae58a62173d0273311ab220",
+    "patch": "@@ -72,9 +72,10 @@ const parseBudget = (raw: JsonValue | undefined): MistralBudgetWindow | null =>\n   const usedPercent = toNumber(budget.usage_percentage)\n   const budgetAmount = toNumber(budget.initial_budget)\n   if (usedPercent === null || budgetAmount === null || budgetAmount <= 0) return null\n+  const clampedUsedPercent = Math.min(100, Math.max(0, usedPercent))\n   return {\n-    usedPercent: Math.min(100, Math.max(0, usedPercent)),\n-    usedAmount: (usedPercent / 100) * budgetAmount,\n+    usedPercent: clampedUsedPercent,\n+    usedAmount: (clampedUsedPercent / 100) * budgetAmount,\n     budgetAmount,\n     currency: asNonEmptyString(budget.currency) ?? \"USD\",\n     resetAt: toTimestamp(budget.reset_at),"
+  },
+  {
+    "sha": "80f58f3a35227dc35c357c9161a74233394da1c0",
+    "filename": "packages/ai/test/quota.test.ts",
+    "status": "modified",
+    "additions": 12,
+    "deletions": 0,
+    "changes": 12,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/8b601e1bc3f627542ae58a62173d0273311ab220/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/8b601e1bc3f627542ae58a62173d0273311ab220/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=8b601e1bc3f627542ae58a62173d0273311ab220",
+    "patch": "@@ -66,6 +66,18 @@ describe(\"mistral console budget mapping\", () => {\n     expect(api).toBeNull()\n     expect(vibe).toBeNull()\n   })\n+\n+  test(\"clamps over-100 usage consistently for percent and amount\", () => {\n+    const { api } = parseMistralBudget({ usage_percentage: 150, initial_budget: 100 })\n+    expect(api?.usedPercent).toBe(100)\n+    expect(api?.usedAmount).toBe(100)\n+  })\n+\n+  test(\"clamps negative usage consistently for percent and amount\", () => {\n+    const { api } = parseMistralBudget({ usage_percentage: -20, initial_budget: 50 })\n+    expect(api?.usedPercent).toBe(0)\n+    expect(api?.usedAmount).toBe(0)\n+  })\n })\n \n describe(\"meta portal subscription-quota mapping\", () => {"
+  }
+]

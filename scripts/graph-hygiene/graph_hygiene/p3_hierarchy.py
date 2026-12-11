@@ -2,6 +2,9 @@
 
 - P3.1:
   - #1184 100-cap cleanup: detaches ONLY CLOSED sub-issues (never OPEN sub-issues!) to unblock #9060.
+    Each child's OWN labels are evaluated before it is planned for detachment; a protected
+    child (hard safety-stop or `user/review`) is excluded from the plan with the exclusion
+    recorded as an audit record.
   - Closed-parent audit/reparenting (Appendix F): detects open children of CLOSED parents and
     plans `addSubIssue(..., replaceParent=True)` when an active open target parent is configured,
     or emits structured triage audit records otherwise.
@@ -28,6 +31,7 @@ from .safety import (
     LEGACY_STATUS_NORMALIZATION_MAP,
     combine_safety_decisions,
     evaluate_issue_safety,
+    evaluate_ref_safety,
 )
 
 # Lifecycle precedence for reconciling multi-status collisions when native blockers are clear.
@@ -53,11 +57,19 @@ STATUS_PRECEDENCE: tuple[str, ...] = (
     "status/needs-triage",
     "status/idea-tracked",
 )
-_PRECEDENCE_RANK: dict[str, int] = {lbl: idx for idx, lbl in enumerate(STATUS_PRECEDENCE)}
+_PRECEDENCE_RANK: dict[str, int] = {
+    lbl: idx for idx, lbl in enumerate(STATUS_PRECEDENCE)
+}
 
 # Queue labels that conflict with specific status/* labels
 _QUEUE_BLOCKED_CONFLICTS = frozenset(
-    {"status/ready", "status/queued", "status/triaged", "status/in-progress", "status/claimed"}
+    {
+        "status/ready",
+        "status/queued",
+        "status/triaged",
+        "status/in-progress",
+        "status/claimed",
+    }
 )
 _QUEUE_ACTIVE_LABELS = frozenset({"queue/queued", "queue/claimed", "queue/in-progress"})
 _QUEUE_ACTIVE_CONFLICTS = frozenset(
@@ -75,7 +87,9 @@ def _select_canonical_winner(issue: IssueNode, canonical_statuses: list[str]) ->
             return "status/blocked"
         if "status/waiting-dependency" in canonical_statuses:
             return "status/waiting-dependency"
-    return min(canonical_statuses, key=lambda lbl: (_PRECEDENCE_RANK.get(lbl, 999), lbl))
+    return min(
+        canonical_statuses, key=lambda lbl: (_PRECEDENCE_RANK.get(lbl, 999), lbl)
+    )
 
 
 def plan_p3_1_1184_cap(
@@ -84,7 +98,15 @@ def plan_p3_1_1184_cap(
     now_utc: datetime,
     cooldown_minutes: int = 15,
 ) -> list[PlannedAction]:
-    """Detach CLOSED sub-issues from #1184 (NEVER detaching OPEN sub-issues) to unblock #9060."""
+    """Detach CLOSED sub-issues from #1184 (NEVER detaching OPEN sub-issues) to unblock #9060.
+
+    Safety is evaluated PER CHILD on the child's own labels (carried on its
+    `IssueRef`, plus its full `IssueNode` when the snapshot has one): a CLOSED
+    child carrying a hard safety-stop label (`held`, `user/owned`, `do-not-merge`,
+    `do-not-auto-edit`, `user/escalated`) or the `user/review` guard is NEVER
+    detached — it is excluded from the plan and the exclusion is recorded as an
+    `audit_only` plan record naming the protecting labels.
+    """
     p3_1 = manifest.get("p3_1") or {}
     cap_num = int(p3_1.get("sub_issue_cap_issue", 1184))
     unblocks_num = int(p3_1.get("sub_issue_cap_unblocks", 9060))
@@ -113,7 +135,7 @@ def plan_p3_1_1184_cap(
             )
         ]
 
-    safety = evaluate_issue_safety(
+    parent_safety = evaluate_issue_safety(
         parent,
         "remove_sub_issue",
         now_utc=now_utc,
@@ -121,6 +143,47 @@ def plan_p3_1_1184_cap(
     )
     actions: list[PlannedAction] = []
     for child in closed_children:
+        child_safety = evaluate_ref_safety(child, "remove_sub_issue")
+        child_node = snapshot.get_issue(child.number)
+        if child_node is not None:
+            child_safety = combine_safety_decisions(
+                child_safety,
+                evaluate_issue_safety(
+                    child_node,
+                    "remove_sub_issue",
+                    now_utc=now_utc,
+                    cooldown_minutes=cooldown_minutes,
+                ),
+            )
+        if not child_safety.allowed:
+            actions.append(
+                PlannedAction(
+                    playbook_id="P3.1",
+                    action_type="audit_only",
+                    issue_number=cap_num,
+                    issue_id=parent.id,
+                    summary=(
+                        f"P3.1: EXCLUDED CLOSED sub-issue #{child.number} from #{cap_num} "
+                        f"detachment — protected by {child_safety.stop_labels} "
+                        f"({child_safety.reason}); protected endpoints are never detached"
+                    ),
+                    params={
+                        "parent_issue": cap_num,
+                        "parent_issue_id": parent.id,
+                        "sub_issue": child.number,
+                        "sub_issue_id": child.id,
+                        "sub_issue_state": child.state,
+                        "excluded_from_plan": True,
+                        "exclusion_reason": child_safety.reason,
+                        "exclusion_violated_rules": child_safety.violated_rules,
+                        "exclusion_stop_labels": child_safety.stop_labels,
+                        "unblocks": unblocks_num,
+                    },
+                    mutates=False,
+                    phase=50,
+                )
+            )
+            continue
         actions.append(
             PlannedAction(
                 playbook_id="P3.1",
@@ -140,7 +203,7 @@ def plan_p3_1_1184_cap(
                     "unblocks": unblocks_num,
                 },
                 mutates=True,
-                safety=safety,
+                safety=combine_safety_decisions(parent_safety, child_safety),
                 phase=40,
             )
         )
@@ -166,11 +229,15 @@ def plan_p3_1_closed_parents(
         closed_parent_num = issue.parent.number
         target_parent_num = reparent_targets.get(closed_parent_num)
         target_parent = (
-            snapshot.get_issue(target_parent_num) if target_parent_num is not None else None
+            snapshot.get_issue(target_parent_num)
+            if target_parent_num is not None
+            else None
         )
 
         if target_parent is not None and target_parent.is_open:
-            safety = combine_safety_decisions(
+            # replaceParent=True also detaches the child from its CLOSED parent, so
+            # the closed parent's own labels (on its IssueRef) are evaluated too.
+            safety_decisions = [
                 evaluate_issue_safety(
                     issue,
                     "add_sub_issue",
@@ -183,7 +250,12 @@ def plan_p3_1_closed_parents(
                     now_utc=now_utc,
                     cooldown_minutes=cooldown_minutes,
                 ),
-            )
+            ]
+            if issue.parent is not None:
+                safety_decisions.append(
+                    evaluate_ref_safety(issue.parent, "add_sub_issue")
+                )
+            safety = combine_safety_decisions(*safety_decisions)
             actions.append(
                 PlannedAction(
                     playbook_id="P3.1",
@@ -243,7 +315,9 @@ def plan_p3_1_design_mill(
         return []
 
     actions: list[PlannedAction] = []
-    for child_num in (int(n) for n in (dm.get("children_to_reparent") or [10390, 10392, 10393])):
+    for child_num in (
+        int(n) for n in (dm.get("children_to_reparent") or [10390, 10392, 10393])
+    ):
         child = snapshot.get_issue(child_num)
         if child is None or not child.is_open:
             continue
@@ -264,7 +338,9 @@ def plan_p3_1_design_mill(
                 cooldown_minutes=cooldown_minutes,
             ),
         ]
-        old_parent = snapshot.get_issue(prev_parent) if prev_parent is not None else None
+        old_parent = (
+            snapshot.get_issue(prev_parent) if prev_parent is not None else None
+        )
         if old_parent is not None and old_parent.is_open:
             safety_decisions.append(
                 evaluate_issue_safety(
@@ -274,6 +350,11 @@ def plan_p3_1_design_mill(
                     cooldown_minutes=cooldown_minutes,
                 )
             )
+        elif child.parent is not None:
+            # Old parent is CLOSED or absent as a full node: evaluate the labels
+            # carried on the child's parent IssueRef so a protected old parent
+            # still blocks the detachment half of the reparent.
+            safety_decisions.append(evaluate_ref_safety(child.parent, "add_sub_issue"))
         safety = combine_safety_decisions(*safety_decisions)
         actions.append(
             PlannedAction(
@@ -377,7 +458,9 @@ def plan_p3_2_multi_status_collisions(
     actions: list[PlannedAction] = []
 
     for issue in snapshot.open_issues():
-        canonical = sorted(lbl for lbl in issue.status_labels if lbl != "status/in_progress")
+        canonical = sorted(
+            lbl for lbl in issue.status_labels if lbl != "status/in_progress"
+        )
         if len(canonical) < 2:
             continue
         winner = _select_canonical_winner(issue, canonical)
@@ -430,14 +513,18 @@ def plan_p3_2_queue_contradictions(
 
         contradiction: str | None = None
         if "queue/blocked" in q_labels and (s_labels & _QUEUE_BLOCKED_CONFLICTS):
-            contradiction = f"queue/blocked vs {sorted(s_labels & _QUEUE_BLOCKED_CONFLICTS)}"
+            contradiction = (
+                f"queue/blocked vs {sorted(s_labels & _QUEUE_BLOCKED_CONFLICTS)}"
+            )
         elif (q_labels & _QUEUE_ACTIVE_LABELS) and (s_labels & _QUEUE_ACTIVE_CONFLICTS):
             contradiction = (
                 f"{sorted(q_labels & _QUEUE_ACTIVE_LABELS)} vs "
                 f"{sorted(s_labels & _QUEUE_ACTIVE_CONFLICTS)}"
             )
         elif "queue/parked" in q_labels and (s_labels & _QUEUE_PARKED_CONFLICTS):
-            contradiction = f"queue/parked vs {sorted(s_labels & _QUEUE_PARKED_CONFLICTS)}"
+            contradiction = (
+                f"queue/parked vs {sorted(s_labels & _QUEUE_PARKED_CONFLICTS)}"
+            )
 
         if contradiction is None:
             continue
@@ -521,7 +608,11 @@ def plan_p3_2_stale_draft_prs(
     for entry in p3_2.get("stale_draft_prs") or []:
         pr_num = int(entry["pr"])
         pr_obj = snapshot.pull_requests.get(pr_num)
-        state = pr_obj.get("state", "NOT_IN_OPEN_SNAPSHOT") if pr_obj else "NOT_IN_OPEN_SNAPSHOT"
+        state = (
+            pr_obj.get("state", "NOT_IN_OPEN_SNAPSHOT")
+            if pr_obj
+            else "NOT_IN_OPEN_SNAPSHOT"
+        )
         actions.append(
             PlannedAction(
                 playbook_id="P3.2",
@@ -562,17 +653,27 @@ def plan_p3_hierarchy(
     """Run all selected P3.1 hierarchy and P3.2 label taxonomy planners."""
     actions: list[PlannedAction] = []
     if include_1184:
-        actions.extend(plan_p3_1_1184_cap(snapshot, manifest, now_utc, cooldown_minutes))
+        actions.extend(
+            plan_p3_1_1184_cap(snapshot, manifest, now_utc, cooldown_minutes)
+        )
     if include_closed_parents:
-        actions.extend(plan_p3_1_closed_parents(snapshot, manifest, now_utc, cooldown_minutes))
+        actions.extend(
+            plan_p3_1_closed_parents(snapshot, manifest, now_utc, cooldown_minutes)
+        )
     if include_design_mill:
-        actions.extend(plan_p3_1_design_mill(snapshot, manifest, now_utc, cooldown_minutes))
+        actions.extend(
+            plan_p3_1_design_mill(snapshot, manifest, now_utc, cooldown_minutes)
+        )
     if include_legacy_labels:
         actions.extend(plan_p3_2_legacy_labels(snapshot, now_utc, cooldown_minutes))
     if include_multi_status:
-        actions.extend(plan_p3_2_multi_status_collisions(snapshot, now_utc, cooldown_minutes))
+        actions.extend(
+            plan_p3_2_multi_status_collisions(snapshot, now_utc, cooldown_minutes)
+        )
     if include_queue_contradictions:
-        actions.extend(plan_p3_2_queue_contradictions(snapshot, now_utc, cooldown_minutes))
+        actions.extend(
+            plan_p3_2_queue_contradictions(snapshot, now_utc, cooldown_minutes)
+        )
     if include_draft_prs:
         actions.extend(plan_p3_2_stale_draft_prs(snapshot, manifest))
     return actions

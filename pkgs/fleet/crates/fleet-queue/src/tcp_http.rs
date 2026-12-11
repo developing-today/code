@@ -27,6 +27,7 @@ impl RequestTransportStream for TcpStream {
         RequestTransport {
             kind: RequestTransportKind::TcpPlain,
             peer_ip: self.peer_addr().ok().map(|address| address.ip()),
+            client_cert_fingerprint: None,
         }
     }
     fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {

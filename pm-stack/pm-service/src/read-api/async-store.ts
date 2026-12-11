@@ -1,6 +1,6 @@
 /**
  * The async twin of the read API's store layer (CF-5c, #14969):
- * the same four loads as store.ts, over an AsyncSqlDb (the
+ * the same loads as store.ts, over an AsyncSqlDb (the
  * libSQL/Turso HTTP adapter) instead of the synchronous SqlDb.
  *
  * Every query string and every row→shape mapping is imported from
@@ -17,7 +17,9 @@ import type { RoadmapRow } from "./genealogy.ts";
 import type { ReleaseSnapshot } from "./releases.ts";
 import {
   boardSummaryFromRow,
+  LATEST_QUOTA_PROJECTION_SQL,
   poolFromRows,
+  quotaProjectionFromRows,
   releaseSnapshotsFromRows,
   roadmapRowsFromRows,
   LATEST_SNAPSHOT_SQL,
@@ -25,6 +27,8 @@ import {
   RELEASE_SNAPSHOTS_SQL,
   ROADMAP_SQL,
   type BoardSummary,
+  type QuotaProjectionRow,
+  type QuotaProjectionSnapshot,
   type RoadmapRowRow,
   type SnapshotRow,
   type StoredSnapshotRow,
@@ -57,4 +61,8 @@ export async function loadReleaseSnapshotsAsync(
   pool: readonly ProjectPoolItem[],
 ): Promise<ReleaseSnapshot[]> {
   return releaseSnapshotsFromRows(await db.all<StoredSnapshotRow>(RELEASE_SNAPSHOTS_SQL), pool);
+}
+
+export async function loadQuotaProjectionAsync(db: AsyncSqlDb): Promise<QuotaProjectionSnapshot | null> {
+  return quotaProjectionFromRows(await db.all<QuotaProjectionRow>(LATEST_QUOTA_PROJECTION_SQL));
 }

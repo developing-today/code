@@ -219,7 +219,9 @@ class IssueMapGenTests(unittest.TestCase):
                 2,
                 msg=f"Expected exit 2 for --repo {bad_repo!r}, got {proc.returncode}: {proc.stderr}",
             )
-            with self.assertRaises(ValueError, msg=f"fetch_live_issues accepted {bad_repo!r}"):
+            with self.assertRaises(
+                ValueError, msg=f"fetch_live_issues accepted {bad_repo!r}"
+            ):
                 fetch_live_issues(bad_repo)
 
         for good_repo in ("developing-today/code", "owner_1/repo.name-2"):
@@ -232,7 +234,9 @@ class IssueMapGenTests(unittest.TestCase):
                     "--dry-run",
                 ]
             )
-            self.assertEqual(rc, 0, msg=f"Expected exit 0 for --repo {good_repo!r}: {err}")
+            self.assertEqual(
+                rc, 0, msg=f"Expected exit 0 for --repo {good_repo!r}: {err}"
+            )
             self.assertIn(f"Repository: `{good_repo}`", out)
 
     def test_cli_strict_3352_unknown_flag_and_positional_exit_2(self) -> None:

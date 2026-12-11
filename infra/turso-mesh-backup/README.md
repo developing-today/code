@@ -1,6 +1,6 @@
 # turso-mesh-backup — mesh class-A restic leg (#13455 slice 2, #14247)
 
-Repo-shipped, not yet installed. The runner is
+The runner is
 `pkgs/cold-store-reaper/scripts/turso-mesh-restic-runner.py`: per
 class-A database (`fleet-queue`, `fleet-platform`, `atlas`) it runs
 the export seam (the `export-turso.sh` proven path with its repair
@@ -16,8 +16,97 @@ and one timer per database implementing the slice-1 stagger plan
 (`turso-mesh-class-a.py plan`): atlas Saturday, fleet-platform
 Sunday, fleet-queue Monday, all 05:10 + `RandomizedDelaySec=30m`.
 
+The class-B daily composition is
+`systemd/turso-mesh-restic-class-b.service` plus
+`turso-mesh-restic-class-b.timer` (repo-shipped, not installed or
+activated by this slice). Its strict entrypoint is
+`pkgs/cold-store-reaper/scripts/turso-mesh-restic-class-b-daily.sh`:
+the timer calls it with `--today`; a supervised/manual replay may pass
+`--date YYYY-MM-DD`. It captures the complete one-name-per-line output of
+`turso db list`, then passes that inventory and date through the class-B
+cohort planner, class-B `turso-mesh-export-one.sh` adapter, and Restic
+runner. The runner validates the due plan before export. Its JSON run
+record includes date, cohort, excluded class-A names, and per-database
+outcomes. A failed or empty Turso inventory stops before the runner can
+export or snapshot anything.
+
+The service's export seam is
+`pkgs/cold-store-reaper/scripts/turso-mesh-export-one.sh --db NAME
+--dump PATH --sqlite PATH`. It strictly accepts one class-A database,
+then invokes `export-turso.sh` with the named Turso platform token. The
+existing repair, dedupe, vector-index and truncation checks run before
+the repaired SQL dump and verified SQLite file are handed back to the
+Restic runner; this mode does not call `cold-store put-backup`. The
+runner locks and reuses one stable stage path per database so Restic
+retention groups snapshots by the database's source path. It removes
+the stage after each Restic run, including on failure, so later cycles
+neither upload stale artifacts nor accumulate prior dump files.
+
+The service `EnvironmentFile` is local-only and must be mode 0600. It
+contains the R2 URL, `RESTIC_PASSWORD`, R2 access-key variables and
+`TURSO_PLATFORM_API_TOKEN`, each materialized through `fleet secrets`
+by name; it is never committed or copied into the Nix store.
+
 Secrets are by name only: the repository URL and the NAME of the
 restic password variable arrive through the unit's EnvironmentFile,
-materialized from Bitwarden at install time. No live export, R2
-write, or credential access happens in this slice — live first light
-is the follow-on slice under #13455.
+materialized from Bitwarden at install time; the same local-only file
+contains `TURSO_PLATFORM_API_TOKEN` for the exporter. Automated class-B
+coverage uses fake Turso, exporter, compressor, and Restic executables.
+This slice does not perform a live export, R2 write, or timer activation.
+
+Restic re-encrypts snapshot metadata when copying between repositories, so a
+copied snapshot receives a new storage ID. Its `original` field retains the
+source snapshot ID. Mesh verification compares these lineage IDs and rejects
+missing, extra, or duplicate lineages without removing destination snapshots.
+
+## Class-A restore verification (code#13463, first R2 slice)
+
+`pkgs/cold-store-reaper/scripts/turso-mesh-restore-verify.py run`
+restores the newest tagged snapshot for each class-A database from one
+selected store (`r2`, `laptop`, or `drive`) into temporary scratch,
+rebuilds SQLite from the compressed dump, and compares the restored dump
+SHA-256 plus every table's row count and content hash with the adjacent
+export manifest. It writes the watchdog receipt
+`<record-dir>/class-a.<store>.json` only after all three databases pass;
+a failed restore or mismatch writes a failed receipt naming the database
+and the mismatch.
+
+Example, with the repository URL and password supplied by the existing
+environment file:
+
+```sh
+python3 pkgs/cold-store-reaper/scripts/turso-mesh-restore-verify.py run \
+  --store r2 \
+  --repo "$TURSO_MESH_R2_REPOSITORY" \
+  --record-dir "$HOME/backups/mesh/restore-verification"
+```
+
+The command reads the selected repository and writes only temporary
+restore data plus the receipt.
+
+The repo-shipped `systemd/turso-mesh-restore-verify-class-a-r2.service`
+and `.timer` schedule this class-A/R2 verification for Tuesday at 08:10
+with a 30-minute randomized delay, after the class-A snapshot stagger and
+the daily class-B job. The service reads the R2 repository URL and the
+Restic password-variable name from the local-only environment file. It
+writes `class-a.r2.json` under `~/backups/mesh/restore-verification` and
+uses the user's runtime directory for temporary restore data. The timer
+is not installed or enabled; the other leg/store pairs remain unscheduled,
+and the mesh watchdog stays disabled.
+
+The repo-shipped `systemd/turso-mesh-restore-verify-class-a-laptop.service`
+and `.timer` add the Wednesday 08:10 class-A/laptop slice, following the
+Tuesday R2 slot one pair per week. The unit reads
+`TURSO_MESH_LAPTOP_REPOSITORY` and the Restic password-variable name from
+the same local-only environment file, and writes `class-a.laptop.json` to
+the existing watchdog receipt directory. Its timer is not installed or
+enabled; the other leg/store pairs remain unscheduled, and the mesh
+watchdog stays disabled.
+
+The repo-shipped `systemd/turso-mesh-restore-verify-class-a-drive.service`
+and `.timer` add the Thursday 08:10 class-A/Drive slice, following the
+laptop slot one pair per week. The unit reads `TURSO_MESH_DRIVE_REPOSITORY`
+and the Restic password-variable name from the same local-only environment
+file, and writes `class-a.drive.json` to the shared watchdog receipt
+directory. Its timer is not installed or enabled; the remaining leg/store
+pairs are unscheduled, and the mesh watchdog stays disabled.

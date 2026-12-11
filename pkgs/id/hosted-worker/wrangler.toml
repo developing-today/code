@@ -29,6 +29,13 @@ class_name = "TenantOpsDO"
 name = "PUBLIC_PLANE"
 class_name = "PublicPlaneDO"
 
+# #15538: the authenticated front door dispatches D1 tenants into
+# per-tenant User Worker scripts. Each script is uploaded with only its
+# own TENANT_DB D1 binding; its name is derived from tenant_db.database_id.
+[[dispatch_namespaces]]
+binding = "TENANT_WORKERS"
+namespace = "id-tenant-workers"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UserDO"]

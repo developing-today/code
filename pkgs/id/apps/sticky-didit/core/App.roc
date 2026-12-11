@@ -239,21 +239,48 @@ add_expectation = |model, id, title, cadence, target| {
     { ..model, expectations: List.append(model.expectations, entry), outcome: "expectation-created" }
 }
 
+next_completion_id : List(CompletionRec), U64 -> Str
+next_completion_id = |completions, candidate| {
+    cid = "rec-${U64.to_str(candidate)}"
+    if List.any(completions, |c| c.id == cid) {
+        # The collision path builds one index rather than rescanning the
+        # completions list for every reserved numeric suffix.
+        used = Dict.from_list(List.map_with_index(completions, |c, idx| (c.id, idx)))
+        first_unused_completion_id(used, candidate + 1)
+    } else {
+        cid
+    }
+}
+
+first_unused_completion_id : Dict(Str, U64), U64 -> Str
+first_unused_completion_id = |used, candidate| {
+    cid = "rec-${U64.to_str(candidate)}"
+    if Dict.contains(used, cid) {
+        first_unused_completion_id(used, candidate + 1)
+    } else {
+        cid
+    }
+}
+
 add_completion : Model, Str, Str, Str -> Model
 add_completion = |model, raw_id, exp_id, author| {
-    cid = if raw_id == "" { "rec-${U64.to_str(List.len(model.completions) + 1)}" } else { raw_id }
-    rec = { id: cid, expectation_id: exp_id, author: if author == "" { "A" } else { author } }
-    next_comps = List.append(model.completions, rec)
-    m_mid = { ..model, completions: next_comps }
-    ev = evaluate_expectation(m_mid, exp_id)
-    next_exps = List.map(model.expectations, |e| {
-        if e.id == exp_id and ev.verdict == "satisfied" {
-            { ..e, streak: e.streak + 1 }
-        } else {
-            e
-        }
-    })
-    { ..m_mid, expectations: next_exps, outcome: "completed" }
+    if raw_id != "" and List.any(model.completions, |c| c.id == raw_id) {
+        { ..model, outcome: "completion-already-recorded" }
+    } else {
+        cid = if raw_id == "" { next_completion_id(model.completions, List.len(model.completions) + 1) } else { raw_id }
+        rec = { id: cid, expectation_id: exp_id, author: if author == "" { "A" } else { author } }
+        next_comps = List.append(model.completions, rec)
+        m_mid = { ..model, completions: next_comps }
+        ev = evaluate_expectation(m_mid, exp_id)
+        next_exps = List.map(model.expectations, |e| {
+            if e.id == exp_id and ev.verdict == "satisfied" {
+                { ..e, streak: e.streak + 1 }
+            } else {
+                e
+            }
+        })
+        { ..m_mid, expectations: next_exps, outcome: "completed" }
+    }
 }
 
 add_trusted : Model, Str -> Model
@@ -494,4 +521,34 @@ expect {
     m1 = stdio_update(stdio_init(0), "note n1 Buy milk")
     restored = restore(snapshot(m1))
     List.len(restored.revs) == 1 and restore("bad").events == 0
+}
+
+expect {
+    started = update(init(0), 1, "{\"kind\":\"expectation\",\"id\":\"reading\",\"target_count\":2}")
+    command = "{\"kind\":\"record\",\"id\":\"rec-2\",\"expectation_id\":\"reading\",\"author\":\"A\"}"
+    once = update(started, 1, command)
+    restored = restore(snapshot(once))
+    repeated = update(restored, 1, command)
+    generated = stdio_update(repeated, "didit reading A")
+    conflicting = update(generated, 1, "{\"kind\":\"record\",\"id\":\"rec-3\",\"expectation_id\":\"elsewhere\",\"author\":\"B\"}")
+    evaluate_expectation(once, "reading") == { listed: 1, trusted: 1, verdict: "due" }
+    and repeated.outcome == "completion-already-recorded"
+    and repeated.completions == once.completions and repeated.expectations == once.expectations
+    and stdio_view(generated) == "DIDIT exp=reading listed=2 trusted=2 verdict=satisfied"
+    and List.map(generated.completions, |c| c.id) == ["rec-2", "rec-3"]
+    and List.map(generated.expectations, |e| e.streak) == [1]
+    and conflicting.outcome == "completion-already-recorded"
+    and conflicting.completions == generated.completions and conflicting.expectations == generated.expectations
+}
+
+expect {
+    started = update(init(0), 1, "{\"kind\":\"expectation\",\"id\":\"reading\",\"target_count\":5}")
+    a = update(started, 1, "{\"kind\":\"record\",\"id\":\"rec-4\",\"expectation_id\":\"reading\",\"author\":\"A\"}")
+    b = update(a, 1, "{\"kind\":\"record\",\"id\":\"rec-5\",\"expectation_id\":\"reading\",\"author\":\"A\"}")
+    c = update(b, 1, "{\"kind\":\"record\",\"id\":\"rec-6\",\"expectation_id\":\"reading\",\"author\":\"A\"}")
+    d = stdio_update(c, "didit reading A")
+    e = stdio_update(d, "didit reading A")
+    List.map(e.completions, |r| r.id) == ["rec-4", "rec-5", "rec-6", "rec-7", "rec-8"]
+    and evaluate_expectation(d, "reading") == { listed: 4, trusted: 4, verdict: "due" }
+    and evaluate_expectation(e, "reading") == { listed: 5, trusted: 5, verdict: "satisfied" }
 }

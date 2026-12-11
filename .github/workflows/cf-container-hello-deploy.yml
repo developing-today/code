@@ -1,0 +1,24 @@
+name: cf-container-hello automatic deploy
+
+# U6 automatic release for the clean-room container Worker. The shared
+# workflow stages the exact merge SHA, verifies /version at 0% traffic,
+# promotes only after the gate, and records the deployed SHA. Its
+# workflow_dispatch remains the rollback surface.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/cf-container-hello/**"
+      - ".github/workflows/cf-container-hello-deploy.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/cf-worker-versions-release.yml
+    with:
+      worker: cf-container-hello
+      operation: deploy
+      record_workflow: cf-container-hello-deploy.yml
+    secrets: inherit

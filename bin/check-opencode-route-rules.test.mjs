@@ -343,6 +343,7 @@ test('fallback escalation walk fires when the chain loops without reaching speci
 function configWithDesignations() {
   const config = configWith();
   config.model_designations = {
+    model: { purposes: ['chat'] },
     'decision-bot': { purposes: ['decision'] },
     'embed-bot': { purposes: ['embed'] },
     'stt-bot': { purposes: ['transcribe'], capabilities: ['stt', 'audio-in'] },

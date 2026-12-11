@@ -50,6 +50,13 @@ fn parse_meta_pairs(values: &[String]) -> Result<Value, String> {
 }
 
 pub(super) fn cmd_meta(rest: &[String]) -> i32 {
+    // #18250: no subcommand (or an explicit help flag) prints usage
+    // instead of panicking on the &rest[1..] slice below — the same
+    // guard cmd_note and cmd_link already carry in this file.
+    if rest.is_empty() || is_help_arg(&rest[0]) {
+        println!("{}", usage("meta"));
+        return if rest.is_empty() { 2 } else { 0 };
+    }
     let verb = rest.first().map(String::as_str).unwrap_or("");
     let rest = &rest[1..];
     let args = parse_verb_args("meta", rest, &["json"], &[]);
@@ -135,7 +142,8 @@ pub(super) fn cmd_meta(rest: &[String]) -> i32 {
 /// `/lane-share-rows` terminal-task rows for an inclusive date
 /// range, tally them with the pure lane-share core, and print the
 /// `lane-share.json` document (per-day tallies, rolling 7-day
-/// executed share, below-floor alert fire dates). `--from` and
+/// executed share, below-floor alert dates with their miss breakdowns).
+/// `--from` and
 /// `--through` name the range; without them, `--days <n>` (default
 /// 8 — a full 7-day window plus the day it closes on) ending today
 /// (UTC) is used. `--out <path>` also writes the document to a
@@ -225,9 +233,43 @@ pub(super) fn cmd_staleness(rest: &[String]) -> i32 {
     if let Some(v) = args.get_i64("limit") {
         req["limit"] = json!(v);
     }
-    let resp = unwrap_ok(call("/staleness", &req));
-    print_json(&resp);
-    0
+    // Report the route this read actually used, including when the transport
+    // cannot return an envelope. Staleness has no replica or marker fallback;
+    // legs_store_down() would incorrectly name the latter as a served route.
+    let failure = match call_result("/staleness", &req) {
+        Ok(mut resp) if resp.get("ok").and_then(Value::as_bool) == Some(true) => {
+            attach_mode_line(&mut resp, "staleness", legs_served(true, true));
+            print_json(&resp);
+            return 0;
+        }
+        Ok(resp) => {
+            let code = resp
+                .get("exit")
+                .and_then(Value::as_i64)
+                .filter(|code| (1..=255).contains(code))
+                .unwrap_or(4) as i32;
+            let msg = resp
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("queue-broker /staleness returned no successful envelope")
+                .to_string();
+            (code, msg)
+        }
+        Err(failure) => failure,
+    };
+    let (code, msg) = failure;
+    let line = crate::work::degraded::ModeLine {
+        verb: "staleness",
+        mode: crate::work::degraded::Mode::DbDegraded,
+        route: "unavailable",
+    };
+    print_json(&json!({
+        "ok": false,
+        "exit": code,
+        "error": msg,
+        "mode_line": line.json_value(),
+    }));
+    code
 }
 
 /// Stewardship needs-user read (#14170 Q8): blocked/parked tasks with an

@@ -1,0 +1,106 @@
+name: fleet-hosted KV non-production validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fleet-hosted-kv-nonprod
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: validate isolated Worker binding readiness
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Install hosted Worker dependencies
+        working-directory: pkgs/fleet/hosted-worker
+        run: bun install --frozen-lockfile
+
+      - name: Verify missing then configured bindings on an isolated Worker
+        working-directory: pkgs/fleet/hosted-worker
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo "::error::Cloudflare deployment credentials are not configured."
+            exit 1
+          fi
+
+          preview_name="fleet-hosted-kv-validation-${GITHUB_RUN_ID}"
+          preview_url="https://${preview_name}.developing-today.workers.dev"
+          preview_created=0
+          finish() {
+            local status=$?
+            trap - EXIT
+            if (( preview_created )); then
+              if bunx wrangler delete "$preview_name" --config wrangler.kv-preview-empty.toml --force; then
+                echo "preview_worker_deleted=true"
+              else
+                echo "::error::The temporary preview Worker could not be deleted."
+                status=1
+              fi
+            fi
+            exit "$status"
+          }
+          trap finish EXIT
+
+          if bun kv-preflight.ts > "$RUNNER_TEMP/kv-preflight-empty.json" 2>&1; then
+            echo "::error::The empty environment unexpectedly passed KV preflight."
+            exit 1
+          fi
+          jq -e '.ready == false and (.problems | index("kv_primary_not_configured") != null)' \
+            "$RUNNER_TEMP/kv-preflight-empty.json" >/dev/null
+
+          bunx wrangler deploy --config wrangler.kv-preview-empty.toml --name "$preview_name"
+          preview_created=1
+
+          read_health() {
+            local filter=$1
+            local response
+            for attempt in $(seq 1 30); do
+              response="$(curl --silent --show-error --fail "$preview_url/health" 2>/dev/null || true)"
+              if [[ -n "$response" ]] && jq -e "$filter" <<<"$response" >/dev/null 2>&1; then
+                return 0
+              fi
+              sleep 2
+            done
+            echo "::error::Preview Worker /health did not satisfy the readiness check."
+            return 1
+          }
+
+          read_health '.kv.primary_configured == false and .kv.groups_configured == 0'
+          echo "missing_bindings_health=fail_closed"
+
+          export KV_LIBSQL_URL="libsql://primary-validation.invalid"
+          export KV_LIBSQL_AUTH_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export KV_GROUP_LIBSQL_URLS='{"validation-group":"libsql://group-validation.invalid"}'
+          group_token="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export KV_GROUP_LIBSQL_AUTH_TOKENS="$(GROUP_TOKEN="$group_token" python3 -c 'import json, os; print(json.dumps({"validation-group": os.environ["GROUP_TOKEN"]}, separators=(",", ":")))')"
+          echo "::add-mask::$KV_LIBSQL_AUTH_TOKEN"
+          echo "::add-mask::$group_token"
+          echo "::add-mask::$KV_GROUP_LIBSQL_AUTH_TOKENS"
+
+          bun kv-preflight.ts > "$RUNNER_TEMP/kv-preflight-configured.json"
+          jq -e '.ready == true and .primary.auth_token_present == true and .groups.configured == 1 and .groups.with_auth_token == 1' \
+            "$RUNNER_TEMP/kv-preflight-configured.json" >/dev/null
+
+          printf '%s' "$KV_LIBSQL_AUTH_TOKEN" \
+            | bunx wrangler secret put KV_LIBSQL_AUTH_TOKEN --config wrangler.kv-preview-configured.toml --name "$preview_name"
+          printf '%s' "$KV_GROUP_LIBSQL_AUTH_TOKENS" \
+            | bunx wrangler secret put KV_GROUP_LIBSQL_AUTH_TOKENS --config wrangler.kv-preview-configured.toml --name "$preview_name"
+          bunx wrangler deploy --config wrangler.kv-preview-configured.toml --name "$preview_name"
+
+          read_health '.kv.primary_configured == true and .kv.groups_configured == 1'
+          echo "configured_bindings_health=primary:true,groups:1"

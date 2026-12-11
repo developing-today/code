@@ -97,6 +97,17 @@ pub enum Capability {
     /// (code#15430, §4.1); proxy (§4.2) and serve-ws (§4.5) landed
     /// as later slices of the same design. Full only.
     Id,
+    /// The pass-1 tool adapters (design #10390 slice S1): the
+    /// `opencode`, `openchamber` and `mcpx` domains and the
+    /// `endpoint`/`raw` verbs of `id`. Full only.
+    Tools,
+    /// `fleet mcp serve --standalone` — fleet itself as a stdio MCP
+    /// server whose tools are this build's effective domain set
+    /// (design #10405 D1, slice S1). Full only.
+    McpServe,
+    /// `fleet remote …` — named connections to other fleet instances
+    /// (design #10393 D3, slice S2). Full only.
+    Remote,
 }
 
 impl Capability {
@@ -128,6 +139,9 @@ impl Capability {
             Capability::Orgs => "orgs",
             Capability::Kv => "kv",
             Capability::Id => "id",
+            Capability::Tools => "tools",
+            Capability::McpServe => "mcp-serve",
+            Capability::Remote => "remote",
         }
     }
 
@@ -158,6 +172,9 @@ impl Capability {
         Capability::Orgs,
         Capability::Kv,
         Capability::Id,
+        Capability::Tools,
+        Capability::McpServe,
+        Capability::Remote,
     ];
 }
 
@@ -299,7 +316,7 @@ impl Domain {
 pub const DOMAINS: &[Domain] = &[
     Domain {
         name: "queue",
-        summary: "Repo work queue: enqueue, claim, and complete tasks through the queue broker.",
+        summary: "Repo work queue: enqueue, claim, and complete tasks through the queue broker; session inspect reads stored placement and coordinator claim diagnostics without dispatch.",
         capabilities: &[Capability::Queue],
         primary: Capability::Queue,
         aliases: &["repo-queue"],
@@ -491,7 +508,54 @@ pub const DOMAINS: &[Domain] = &[
         capabilities: &[Capability::Id],
         primary: Capability::Id,
         aliases: &[],
-        subcommands: &["session-key", "proxy-mode", "proxy", "serve-ws"],
+        subcommands: &[
+            "session-key",
+            "proxy-mode",
+            "proxy",
+            "serve-ws",
+            "endpoint",
+            "raw",
+        ],
+    },
+    Domain {
+        name: "opencode",
+        summary: "OpenCode through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (flag, [opencode] setting, FLEET_OPENCODE_ENDPOINT, standard http://127.0.0.1:13420); raw sends an exact path and body to it; session, model, generate and media are typed OpenCode API commands (slice S4).",
+        capabilities: &[Capability::Tools],
+        primary: Capability::Tools,
+        aliases: &[],
+        subcommands: &["endpoint", "raw", "session", "model", "generate", "media"],
+    },
+    Domain {
+        name: "openchamber",
+        summary: "OpenChamber through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (no fleet-owned standard, so it delegates to the openchamber CLI unless one is set); raw sends an exact path and body to it.",
+        capabilities: &[Capability::Tools],
+        primary: Capability::Tools,
+        aliases: &[],
+        subcommands: &["endpoint", "raw"],
+    },
+    Domain {
+        name: "mcpx",
+        summary: "mcpx through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (no fleet-owned standard; mcpx owns its socket resolution unless one is set); raw sends an exact path and body to it.",
+        capabilities: &[Capability::Tools],
+        primary: Capability::Tools,
+        aliases: &[],
+        subcommands: &["endpoint", "raw"],
+    },
+    Domain {
+        name: "mcp",
+        summary: "Fleet as an MCP server (design #10405): serve --standalone speaks MCP over stdio, one tool per command of this build's effective domain set, named fleet_<domain>_<verb>; --attach-id / --attach-mcpx <endpoint> add another stdio MCP server's tools as id_<tool> / mcpx_<tool>, re-read on its list_changed, fleet_mcp_refresh or SIGHUP. Without --standalone (design #10393) it registers fleet into mcpx as fleet or fleet_<hostname> and becomes mcpx serve, exiting 69 naming --standalone when mcpx cannot be reached.",
+        capabilities: &[Capability::McpServe],
+        primary: Capability::McpServe,
+        aliases: &[],
+        subcommands: &["serve"],
+    },
+    Domain {
+        name: "remote",
+        summary: "Named connections to other fleet instances (design #10393 D3): add, remove, list, show and stats. Each remote holds an endpoint (ssh://, an http(s) URL or an iroh node ID), the fleet secret route that authenticates it (the name, never the value), a pinned peer identity that fails closed, and a promotable flag. ssh remotes dial today; running any subcommand on them with --on is a later slice.",
+        capabilities: &[Capability::Remote],
+        primary: Capability::Remote,
+        aliases: &[],
+        subcommands: &["add", "remove", "list", "show", "stats"],
     },
     Domain {
         name: "agent",

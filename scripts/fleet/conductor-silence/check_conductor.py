@@ -12,10 +12,14 @@ OpenCode session series with no schedule definition on any surface,
 so no job-based watchdog could see it stop.
 
 This probe asserts on the one surface that cannot lie that way: the
-conductor's own cycle log. It reads the newest cycle timestamp in
-`conductor-log.md` and measures its age. Past the threshold (default
-2h — the conductor ran ~hourly, 23 cycles in the 24h before it
-stopped, so 2h is two missed cycles) the conductor is _silent_ and
+conductor's own cycle record. Since the hosted cutover (code#16851)
+that record is the hosted conductor door's cycle list — every driver,
+hosted or fallback, records its completed cycles in the same D1
+`conductor_cycles` rows behind `GET /cycles`, so the door is the one
+series every conductor writes to. The probe reads the newest cycle
+timestamp there and measures its age. Past the threshold (default
+2h — the bound set by code#15123; at the hosted driver's 15-minute
+cadence that is eight missed ticks) the conductor is _silent_ and
 gets exactly one tracking issue, filed in developing-today/code and
 updated — never duplicated — on subsequent silent passes.
 
@@ -23,7 +27,8 @@ The probe never consults scheduler state (cron lists, OpenChamber
 scheduledTasks, systemd timers) as evidence of health: the verified
 cause of the 2026-11-24 silence is that no schedule existed at all,
 so scheduler state is exactly the surface that read "nothing wrong".
-Its only reads are the conductor log and the tracking-issue search;
+Its only reads are the conductor's cycle record (the door, or the
+legacy laptop log with --log-file) and the tracking-issue search;
 its only writes are the tracking issue (create once, comment
 thereafter).
 
@@ -32,21 +37,33 @@ would take and writes nothing. Pass `--apply` to file/update.
 
 Usage:
     check_conductor.py [--apply] [--threshold-hours H]
+                       [--door-url URL] [--token-file PATH]
                        [--log-file PATH] [--now ISO8601]
                        [--fixture JSON]
 
-`--fixture` replaces the log read with a JSON file shaped
-{"cycles": [<ISO8601>, ...], "tracking": <issue number or null>}, so
-the whole decision path runs offline in tests.
+Source precedence: `--fixture` (offline tests) replaces every read;
+`--log-file` reads the legacy laptop conductor log; otherwise the
+hosted door is read — `--door-url` or $CONDUCTOR_URL or the default
+door URL, with the caller token from $FLEET_CONDUCTOR_TOKEN or the
+0600 token file (default ~/.config/fleet/conductor-door-token; the
+token's plaintext lives in Bitwarden Secrets by the name
+fleet.conductor-hosted-token). The fixture is shaped
+{"cycles": [<ISO8601>, ...], "tracking": <issue number or null>},
+or {"door_cycles": [<GET /cycles row>, ...], "tracking": ...} to
+exercise the door-row parsing offline.
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
+import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -54,10 +71,28 @@ TRACKING_REPO = "developing-today/code"
 
 DEFAULT_THRESHOLD_HOURS = 2.0
 
-# Every gh call is bounded (code#11468): a hung gh would otherwise hang
-# the watchdog itself, which is the one outcome a silence probe cannot
-# afford. A timeout is a probe error, never a verdict.
+# The hosted conductor door (code#16851): the same base URL and token
+# resolution as the seat client, pkgs/fleet/conductor-hosted/client.
+DEFAULT_DOOR_URL = "https://fleet-conductor-hosted.developing-today.workers.dev"
+DEFAULT_TOKEN_FILE = "~/.config/fleet/conductor-door-token"
+# The verdict needs the newest completed cycle only (stood-down
+# ticks write no rows, so the newest row is the newest cycle). The
+# page stays small on purpose: a few rows of history cover a
+# malformed newest row, and a small body is the robust read through
+# a flaky proxy (a 50-row page truncated mid-body live, 2026-12-01).
+DOOR_CYCLES_LIMIT = 5
+# The door sits behind Cloudflare's bot layer, which 403s the default
+# Python-urllib user agent before the Worker's own auth runs (verified
+# live 2026-12-01: urllib UA 403, this UA 200, same token). An API
+# client identifies itself; that is what this header is.
+DOOR_USER_AGENT = "conductor-silence/1.0"
+
+# Every external call is bounded (code#11468): a hung gh or door would
+# otherwise hang the watchdog itself, which is the one outcome a
+# silence probe cannot afford. A timeout is a probe error, never a
+# verdict.
 GH_TIMEOUT_S = 60.0
+DOOR_TIMEOUT_S = 60.0
 
 TRACKING_TITLE_PREFIX = "Conductor silence: "
 TRACKING_LABELS = ["kind/bug", "source/ci-watch", "priority/high"]
@@ -80,6 +115,30 @@ def cycle_timestamps(log_text: str) -> list[datetime]:
     return [parse_ts(m.group(0)) for m in CYCLE_TS_RE.finditer(log_text)]
 
 
+def cycles_from_door_rows(rows: object) -> list[datetime]:
+    """Cycle timestamps from GET /cycles rows, newest first as served.
+
+    A row's completion time is `finished_at`; a row recorded without
+    one counts at its `started_at`. Rows with neither (or with
+    unparseable values) are skipped: one malformed row must not mask
+    the series, and must not fabricate a cycle either.
+    """
+    if not isinstance(rows, list):
+        raise ValueError("door response 'cycles' is not a list")
+    cycles: list[datetime] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw = row.get("finished_at") or row.get("started_at")
+        if not isinstance(raw, str):
+            continue
+        try:
+            cycles.append(parse_ts(raw))
+        except ValueError:
+            continue
+    return cycles
+
+
 def last_cycle(cycles: list[datetime], now: datetime) -> datetime | None:
     """The newest cycle at or before `now`.
 
@@ -91,7 +150,7 @@ def last_cycle(cycles: list[datetime], now: datetime) -> datetime | None:
 
 
 def evaluate(cycles: list[datetime], now: datetime, threshold_hours: float) -> dict:
-    """The conductor's silence verdict from its cycle log only."""
+    """The conductor's silence verdict from its cycle record only."""
     last = last_cycle(cycles, now)
     if last is None:
         return {
@@ -99,7 +158,7 @@ def evaluate(cycles: list[datetime], now: datetime, threshold_hours: float) -> d
             "age_hours": None,
             "threshold_hours": threshold_hours,
             "last_cycle": None,
-            "reason": "no cycle timestamp at or before now in the conductor log",
+            "reason": "no cycle timestamp at or before now in the conductor cycle record",
         }
     age_hours = (now - last).total_seconds() / 3600.0
     return {
@@ -128,7 +187,7 @@ def plan_actions(evaluation: dict, tracking: int | None) -> list[dict]:
 
 def tracking_body(ev: dict) -> str:
     if ev["last_cycle"] is None:
-        last_line = "Last completed cycle seen: none in the conductor log."
+        last_line = "Last completed cycle seen: none in the conductor cycle record."
     else:
         last_line = (
             f"Last completed cycle seen: {ev['last_cycle']} "
@@ -142,10 +201,13 @@ def tracking_body(ev: dict) -> str:
         "created no failures to file on — the cycle series simply stopped "
         "being launched — and stayed invisible for ~33h until a "
         "meta-review noticed. This probe asserts on the conductor's own "
-        "cycle log only; scheduler state is never consulted, because the "
-        "absence of any schedule was the cause. The conductor owns stall "
-        "detection / nudges / session recovery for non-lane sessions, so "
-        "while it is silent a real stall in such a session has no owner.\n\n"
+        "cycle record only — the hosted conductor door's cycle list "
+        "(GET /cycles, code#16851), where every driver records its "
+        "completed cycles; scheduler state is never consulted, because "
+        "the absence of any schedule was the cause. The conductor owns "
+        "stall detection / nudges / session recovery for non-lane "
+        "sessions, so while it is silent a real stall in such a session "
+        "has no owner.\n\n"
         "Filed by conductor-silence heartbeat (fleet). One tracking issue "
         "per silence; subsequent silent passes update this issue instead "
         "of filing duplicates. Close it when cycles resume; a later "
@@ -198,6 +260,56 @@ def describe_error(err: BaseException) -> str:
     return f"{type(err).__name__}: {err}"
 
 
+# --- Hosted door access (the conductor's cycle record, code#16851) ---
+
+
+def door_token(token_file: str) -> str:
+    """The door caller token: $FLEET_CONDUCTOR_TOKEN, else the token
+    file. Raises OSError when neither is available — an unauthenticated
+    probe read is a probe error, never a verdict."""
+    env = os.environ.get("FLEET_CONDUCTOR_TOKEN")
+    if env and env.strip():
+        return env.strip()
+    return Path(token_file).expanduser().read_text().strip()
+
+
+def fetch_door_cycles(door_url: str, token: str) -> list:
+    """GET /cycles from the hosted door, bounded by DOOR_TIMEOUT_S.
+
+    Returns the response's `cycles` rows. Raises OSError (transport,
+    HTTP status) or ValueError (unparseable or misshaped body); the
+    caller turns those into an error record, never a verdict."""
+    url = f"{door_url.rstrip('/')}/cycles?limit={DOOR_CYCLES_LIMIT}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "User-Agent": DOOR_USER_AGENT,
+        },
+    )
+    with urllib.request.urlopen(req, timeout=DOOR_TIMEOUT_S) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(body, dict) or not isinstance(body.get("cycles"), list):
+        raise ValueError("door response has no 'cycles' list")
+    return body["cycles"]
+
+
+# What the door read can raise: transport/HTTP errors are OSError
+# (URLError and HTTPError both subclass it, as does TimeoutError);
+# a misshaped body is ValueError (JSONDecodeError subclasses it);
+# a truncated or garbled HTTP response is http.client.HTTPException
+# (IncompleteRead — seen live through a flaky proxy, 2026-12-01).
+DOOR_ERRORS = (OSError, ValueError, http.client.HTTPException)
+
+
+def describe_door_error(err: BaseException) -> str:
+    if isinstance(err, urllib.error.HTTPError):
+        return f"conductor door answered HTTP {err.code}"
+    if isinstance(err, urllib.error.URLError):
+        return f"conductor door unreachable: {err.reason}"
+    return f"{type(err).__name__}: {err}"
+
+
 def error_evaluation(threshold_hours: float, err: BaseException) -> dict:
     """Input that could not be read: no verdict, an error."""
     return {
@@ -206,6 +318,17 @@ def error_evaluation(threshold_hours: float, err: BaseException) -> dict:
         "threshold_hours": threshold_hours,
         "last_cycle": None,
         "reason": describe_error(err),
+    }
+
+
+def door_error_evaluation(threshold_hours: float, err: BaseException) -> dict:
+    """The door could not be read: no verdict, an error."""
+    return {
+        "status": "error",
+        "age_hours": None,
+        "threshold_hours": threshold_hours,
+        "last_cycle": None,
+        "reason": describe_door_error(err),
     }
 
 
@@ -273,8 +396,19 @@ def main(argv: list[str] | None = None) -> int:
         help="silence threshold in hours (default: %(default)s)",
     )
     parser.add_argument(
+        "--door-url",
+        default=os.environ.get("CONDUCTOR_URL", DEFAULT_DOOR_URL),
+        help="hosted conductor door base URL (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--token-file",
+        default=DEFAULT_TOKEN_FILE,
+        help="door caller token file (default: %(default)s)",
+    )
+    parser.add_argument(
         "--log-file",
-        help="path to conductor-log.md (required unless --fixture is given)",
+        help="path to the legacy laptop conductor-log.md "
+        "(overrides the door read; the pre-#16851 source)",
     )
     parser.add_argument("--now", help="ISO8601 'now' (tests/dry-runs)")
     parser.add_argument("--fixture", help="offline fixture JSON (see module docstring)")
@@ -290,12 +424,15 @@ def main(argv: list[str] | None = None) -> int:
     evaluation = None
     tracking = None
     if fixture is not None:
-        cycles = [parse_ts(c) for c in fixture.get("cycles", [])]
+        source = {"kind": "fixture"}
+        if "door_cycles" in fixture:
+            cycles = cycles_from_door_rows(fixture["door_cycles"])
+        else:
+            cycles = [parse_ts(c) for c in fixture.get("cycles", [])]
         tracking = fixture.get("tracking")
         evaluation = evaluate(cycles, now, args.threshold_hours)
-    else:
-        if not args.log_file:
-            parser.error("--log-file is required unless --fixture is given")
+    elif args.log_file:
+        source = {"kind": "log", "path": args.log_file}
         try:
             log_text = Path(args.log_file).read_text()
         except OSError as err:
@@ -311,6 +448,22 @@ def main(argv: list[str] | None = None) -> int:
                 evaluation = evaluate(
                     cycle_timestamps(log_text), now, args.threshold_hours
                 )
+    else:
+        source = {"kind": "door", "url": args.door_url}
+        try:
+            rows = fetch_door_cycles(args.door_url, door_token(args.token_file))
+            cycles = cycles_from_door_rows(rows)
+        except DOOR_ERRORS as err:
+            # An unreadable door is a probe error, never a silence
+            # verdict: the door being down must not file issues.
+            evaluation = door_error_evaluation(args.threshold_hours, err)
+        else:
+            try:
+                tracking = find_tracking_issue()
+            except PROBE_ERRORS as err:
+                evaluation = error_evaluation(args.threshold_hours, err)
+            else:
+                evaluation = evaluate(cycles, now, args.threshold_hours)
 
     actions = plan_actions(evaluation, tracking)
     apply_errors = []
@@ -329,6 +482,7 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(
             {
                 "now": now.isoformat(),
+                "source": source,
                 "applied": bool(args.apply and fixture is None),
                 "evaluation": evaluation,
                 "actions": actions,

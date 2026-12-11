@@ -20,9 +20,12 @@
 //
 // --predictions names the C4 prediction log (quota-predictions.jsonl,
 // written by the gatherer): its reset_duration records are scored
-// into the ledger's C4.2 section (#13258). Without it the section
-// stays unmeasured — the scorer is never fed implicitly, so a
-// published ledger's coverage is always the run's own doing.
+// into the ledger's C4.2 section (#13258) and its downtime_window
+// records into the C4.6 downtime section (#13262), against realized
+// complete-downtime windows assembled from the same snapshot store.
+// Without it the sections stay unmeasured — the scorer is never fed
+// implicitly, so a published ledger's coverage is always the run's
+// own doing.
 //
 // Argument contract (#3352): the whole command line is declared
 // here — the six value options above, in `--opt value` or
@@ -35,6 +38,7 @@ import { SnapshotStore } from "../src/snapshots.ts";
 import {
   buildForecastAccuracyLedger,
   renderBacktestReport,
+  type DowntimePredictionInput,
   type ResetDurationPredictionInput,
 } from "../src/quota-forecast-accuracy.ts";
 
@@ -83,6 +87,47 @@ function parseArgs(argv: string[]): Record<ValueOption, string | undefined> {
       usageError(`option '${name}' requires a non-empty value; refusing to run, no files read or written`);
     }
     out[name] = value;
+  }
+  return out;
+}
+
+// Load the C4 prediction log's downtime_window records (#13262).
+// Records of other kinds are not this scorer's input and are
+// skipped silently; a downtime_window record missing a field the
+// scorer needs is counted and named on stderr, never dropped
+// quietly; a line that is not JSON at all is a corrupt log and
+// fails the run loudly (the shared parse below throws).
+async function loadDowntimePredictions(path: string): Promise<DowntimePredictionInput[]> {
+  const text = await readFile(path, "utf8");
+  const out: DowntimePredictionInput[] = [];
+  let malformed = 0;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const record = JSON.parse(line) as {
+      kind?: unknown;
+      id?: unknown;
+      state?: unknown;
+      prediction?: { earliest?: unknown; latest?: unknown } | null;
+    };
+    if (record.kind !== "downtime_window") continue;
+    const prediction =
+      record.prediction &&
+      typeof record.prediction.earliest === "string" &&
+      typeof record.prediction.latest === "string"
+        ? { earliest: record.prediction.earliest, latest: record.prediction.latest }
+        : null;
+    if (
+      typeof record.id !== "string" ||
+      typeof record.state !== "string" ||
+      (record.state === "predicted" && prediction === null)
+    ) {
+      malformed++;
+      continue;
+    }
+    out.push({ id: record.id, state: record.state, prediction });
+  }
+  if (malformed) {
+    console.error(`quota-forecast-backtest: skipped ${malformed} malformed downtime_window record(s) in ${path}`);
   }
   return out;
 }
@@ -162,7 +207,12 @@ async function main(): Promise<void> {
   const resetDurationPredictions = args["--predictions"]
     ? await loadResetDurationPredictions(args["--predictions"])
     : undefined;
-  const { ledger, facts } = buildForecastAccuracyLedger(records, { asOfMs, resetDurationPredictions });
+  const downtimePredictions = args["--predictions"] ? await loadDowntimePredictions(args["--predictions"]) : undefined;
+  const { ledger, facts } = buildForecastAccuracyLedger(records, {
+    asOfMs,
+    resetDurationPredictions,
+    downtimePredictions,
+  });
   const report = renderBacktestReport(ledger);
 
   if (args["--report-out"]) {
@@ -179,7 +229,8 @@ async function main(): Promise<void> {
   console.error(
     `quota-forecast-backtest: ${ledger.store.records} records, ${facts.length} scored forecasts, ` +
       `${ledger.pools.filter((p) => p.rollup.scoreable).length}/${ledger.pools.length} pools scoreable, ` +
-      `${ledger.resetDuration?.facts.length ?? 0} scored reset-duration predictions`,
+      `${ledger.resetDuration?.facts.length ?? 0} scored reset-duration predictions, ` +
+      `${ledger.downtime?.facts.length ?? 0} scored downtime windows`,
   );
 }
 

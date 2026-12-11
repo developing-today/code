@@ -27,6 +27,10 @@ leg's raw value.
 
 Exit codes: 0 = ran (findings or no-drift printed); 2 = missing plan
 store (failure finding); 3 = unreadable input.
+
+Daily wiring: daily_reconcile.py (same directory) runs this diff once
+per day under pm-plan-reconcile.timer and appends the dated findings
+list — or an explicit no-drift entry — to the reconciliation log.
 """
 
 import argparse, json, re, sys

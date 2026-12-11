@@ -53,6 +53,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{mpsc, watch};
 
+use crate::routes::MAX_JSON_WS_MESSAGE_BYTES;
 use crate::runs::{
     AppGrant, ConnectInfoPeer, EVENT_BUFFER, RunEvent, RunEventData, RunRequest, RunsConfig,
     StdinFeed, StdinMode, error_response, peer_allowed, sse_event, start_run,
@@ -877,7 +878,10 @@ async fn socket_handler(
     let Some(session) = config.sessions.get(&id) else {
         return unknown_session(&id);
     };
-    upgrade.on_upgrade(move |socket| serve_socket(socket, session, query, follow))
+    upgrade
+        .max_message_size(MAX_JSON_WS_MESSAGE_BYTES)
+        .max_frame_size(MAX_JSON_WS_MESSAGE_BYTES)
+        .on_upgrade(move |socket| serve_socket(socket, session, query, follow))
 }
 
 /// An event as the socket carries it: the SSE event's id, name and data.
@@ -1328,6 +1332,89 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(again.status(), StatusCode::CONFLICT);
+        }
+
+        #[tokio::test]
+        async fn session_socket_closes_on_a_message_over_the_cap() {
+            use futures::SinkExt as _;
+            use tokio_tungstenite::tungstenite::Message as ClientMsg;
+
+            type Client = tokio_tungstenite::WebSocketStream<
+                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+            >;
+            async fn next(
+                ws: &mut Client,
+            ) -> Result<
+                Option<Result<ClientMsg, tokio_tungstenite::tungstenite::Error>>,
+                tokio::time::error::Elapsed,
+            > {
+                tokio::time::timeout(Duration::from_secs(10), ws.next()).await
+            }
+
+            let router = app(RunsConfig::new(PathBuf::from("sh")));
+            let (status, created) = json_of(
+                router
+                    .clone()
+                    .oneshot(post_json(SESSIONS_PATH, &serde_json::json!({}), false))
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED);
+            let session = created["id"].as_str().unwrap().to_owned();
+
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                axum::serve(
+                    listener,
+                    router.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .await
+                .unwrap();
+            });
+            let url = format!("ws://{addr}/v1/sessions/{session}/socket");
+            let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str())
+                .await
+                .unwrap();
+
+            // An ordinary frame is answered.
+            ws.send(ClientMsg::Text(frame(1, "hi", false).to_string().into()))
+                .await
+                .unwrap();
+            loop {
+                match next(&mut ws).await.unwrap().unwrap().unwrap() {
+                    ClientMsg::Text(text) => {
+                        let answer: serde_json::Value =
+                            serde_json::from_str(text.as_str()).unwrap();
+                        if answer.get("status").is_some() {
+                            assert_eq!(answer["seq"], 1);
+                            break;
+                        }
+                    }
+                    other => panic!("expected an input answer, got {other:?}"),
+                }
+            }
+
+            // One byte past the cap closes the socket before it is parsed.
+            let oversized = "x".repeat(MAX_JSON_WS_MESSAGE_BYTES + 1);
+            // The server may close mid-send, so a failed send is fine too.
+            let _ = ws.send(ClientMsg::Text(oversized.into())).await;
+            loop {
+                match next(&mut ws)
+                    .await
+                    .expect("oversized message did not close the session socket")
+                {
+                    None | Some(Err(_) | Ok(ClientMsg::Close(_))) => break,
+                    Some(Ok(ClientMsg::Text(text))) => {
+                        assert!(
+                            !text.as_str().contains("not an input frame"),
+                            "oversized message was parsed: {text}"
+                        );
+                    }
+                    Some(Ok(_)) => {}
+                }
+            }
         }
 
         #[tokio::test]

@@ -4,6 +4,7 @@
 [global]
 excludes = [
   "pkgs/id/**",                                                             # has its own treefmt/formatter
+  "home/openclaw/plugins/**",                                               # vendored OpenClaw plugins; each is pinned to a builtins.fetchTree narHash in home/openclaw/default.nix, so reformatting them changes the NAR hash and breaks evaluation
   "infra/cluster/basement/templates/**",                                    # Helm templates are Go templates, not standalone YAML; Prettier cannot parse them
   "pkgs/dht/**",                                                            # WIP package with syntax errors
   ".opencode/**",                                                           # managed by opencode, may have permission issues

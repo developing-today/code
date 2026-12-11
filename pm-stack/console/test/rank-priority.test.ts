@@ -1,5 +1,4 @@
-// Rank → queue priority: the console files owner work at the
-// `fleet.queue` v1 profile value of the rank's band (#16858).
+// Rank → queue priority: the console projects labels onto named anchors.
 //
 // Oracle: the ratified profile itself — `doc/agents/priority-model.md`
 // and `pkgs/fleet/crates/fleet-queue/src/work/priority.rs`, restated
@@ -29,7 +28,7 @@ describe("rank priority mapping (#16858)", () => {
     expect(RANK_PRIORITY.expedite).toBeLessThan(RANK_PRIORITY["priority/high"]);
   });
 
-  test("the console scale is the full profile step set, bands included", () => {
+  test("the console exposes named anchors while all integers remain valid", () => {
     expect([...PRIORITY_SCALE]).toEqual([10, 15, 20, 25, 30, 40, 50, 70, 90]);
   });
 

@@ -39,8 +39,8 @@ use array_address::ArrayAddress;
 use canonical_cbor::{Value, encode_canonical};
 use id_shape::{ContentId, HashProfile, IdShape};
 use namespace_definition::{
-    CoreAddress, CoreKind, LocalRegistry, NamespaceDefinition, NamespaceId, RegistryId, Resolver,
-    Token,
+    CoreAddress, CoreKind, Listing, LocalRegistry, NamespaceDefinition, NamespaceId, RecordRead,
+    RegistryId, Resolver, Token, UnresolvedReason,
 };
 use proptest::prelude::*;
 
@@ -54,13 +54,14 @@ fn definition(name: &str, core: CoreKind, handler: &str) -> NamespaceDefinition 
         write_policy: Token::new("write", "owner").unwrap(),
         shorthand_policy: Token::new("shorthand", "none").unwrap(),
         schema_version: 1,
+        store_profile: Token::new("store_profile", "redb").unwrap(),
     }
 }
 
 /// A record map with `core` written as given and the other fields valid.
 fn record_with_core(core: &str) -> Vec<u8> {
     let mut entries = vec![
-        ("v", Value::UInt(1)),
+        ("v", Value::UInt(2)),
         ("namespace", Value::Text("files".into())),
         ("core", Value::Text(core.into())),
         ("handler", Value::Text("blob".into())),
@@ -69,12 +70,125 @@ fn record_with_core(core: &str) -> Vec<u8> {
         ("write", Value::Text("owner".into())),
         ("shorthand", Value::Text("none".into())),
         ("schema", Value::UInt(1)),
+        ("store_profile", Value::Text("redb".into())),
     ]
     .into_iter()
     .map(|(key, value)| (Value::Text(key.into()), value))
     .collect::<Vec<_>>();
     entries.sort_by_cached_key(|(key, _)| encode_canonical(key).unwrap());
     encode_canonical(&Value::Map(entries)).unwrap()
+}
+
+/// A valid record with the given record version and handler schema.
+fn record_with(version: u64, schema: u64) -> Vec<u8> {
+    let mut entries = vec![
+        ("v", Value::UInt(version)),
+        ("namespace", Value::Text("files".into())),
+        ("core", Value::Text("content".into())),
+        ("handler", Value::Text("blob".into())),
+        ("encoding", Value::Text("text".into())),
+        ("read", Value::Text("anyone".into())),
+        ("write", Value::Text("owner".into())),
+        ("shorthand", Value::Text("none".into())),
+        ("schema", Value::UInt(schema)),
+        ("store_profile", Value::Text("redb".into())),
+    ]
+    .into_iter()
+    .map(|(key, value)| (Value::Text(key.into()), value))
+    .collect::<Vec<_>>();
+    entries.sort_by_cached_key(|(key, _)| encode_canonical(key).unwrap());
+    encode_canonical(&Value::Map(entries)).unwrap()
+}
+
+#[test]
+fn future_schema_record_is_unresolved_preserved_and_resolves_after_upgrade() {
+    // The IDEA-0507 fixture: an object at a future schema version,
+    // read by an older reader (this reader's ceiling is 1).
+    let bytes = record_with(2, 2);
+    let read = NamespaceDefinition::read(&bytes).unwrap();
+    let RecordRead::Unresolved(record) = read else {
+        panic!("a future-schema record must be unresolved, not {read:?}");
+    };
+    assert_eq!(
+        record.reason(),
+        UnresolvedReason::SchemaVersion { version: 2 }
+    );
+    assert_eq!(record.namespace().unwrap().as_str(), "files");
+    // Preserved untouched: byte-identical round-trip.
+    assert_eq!(record.raw_bytes(), bytes.as_slice());
+
+    // In a registry it is present in listings, absent from
+    // resolution, and never an error.
+    let mut registry = LocalRegistry::new(RegistryId::handle("reader").unwrap());
+    let admitted = registry.admit_record(&bytes).unwrap();
+    assert!(matches!(admitted, RecordRead::Unresolved(_)));
+    assert_eq!(registry.unresolved_records().len(), 1);
+    assert!(
+        registry
+            .resolve(&NamespaceId::new("files").unwrap())
+            .is_err()
+    );
+    let listings = registry.listings();
+    assert_eq!(listings.len(), 1);
+    assert!(matches!(listings[0], Listing::Unresolved(_)));
+
+    // After the upgrade (a reader whose ceiling covers schema 2)
+    // the same bytes resolve, and the held copy is discharged.
+    let resolved = registry.retry_unresolved(2);
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0].as_str(), "files");
+    assert!(registry.unresolved_records().is_empty());
+    let definition = registry
+        .resolve(&NamespaceId::new("files").unwrap())
+        .unwrap();
+    assert_eq!(definition.schema_version, 2);
+    assert!(matches!(registry.listings()[0], Listing::Resolved(_)));
+}
+
+#[test]
+fn future_record_version_is_unresolved_and_no_ceiling_cures_it() {
+    let bytes = record_with(3, 1);
+    let RecordRead::Unresolved(record) = NamespaceDefinition::read(&bytes).unwrap() else {
+        panic!("a future record version must be unresolved");
+    };
+    assert_eq!(
+        record.reason(),
+        UnresolvedReason::RecordVersion { version: 3 }
+    );
+    assert_eq!(record.raw_bytes(), bytes.as_slice());
+
+    let mut registry = LocalRegistry::new(RegistryId::handle("reader").unwrap());
+    registry.admit_record(&bytes).unwrap();
+    // No schema ceiling resolves a record-version hold: it waits
+    // for a reader built for that record version.
+    assert!(registry.retry_unresolved(u64::MAX).is_empty());
+    assert_eq!(registry.unresolved_records().len(), 1);
+}
+
+#[test]
+fn corruption_is_an_error_never_unresolved() {
+    // Non-canonical bytes stay a hard error.
+    assert!(NamespaceDefinition::read(&[0xff, 0x00]).is_err());
+    // An unknown field stays a hard error, at any version posture.
+    let mut entries = vec![
+        (Value::Text("v".into()), Value::UInt(2)),
+        (Value::Text("namespace".into()), Value::Text("files".into())),
+        (Value::Text("core".into()), Value::Text("content".into())),
+        (Value::Text("handler".into()), Value::Text("blob".into())),
+        (Value::Text("encoding".into()), Value::Text("text".into())),
+        (Value::Text("read".into()), Value::Text("anyone".into())),
+        (Value::Text("write".into()), Value::Text("owner".into())),
+        (Value::Text("shorthand".into()), Value::Text("none".into())),
+        (Value::Text("schema".into()), Value::UInt(1)),
+        (
+            Value::Text("store_profile".into()),
+            Value::Text("redb".into()),
+        ),
+        (Value::Text("surprise".into()), Value::UInt(0)),
+    ];
+    entries.sort_by_cached_key(|(key, _)| encode_canonical(key).unwrap());
+    let bytes = encode_canonical(&Value::Map(entries)).unwrap();
+    assert!(NamespaceDefinition::read(&bytes).is_err());
 }
 
 fn content_address() -> CoreAddress {
@@ -118,6 +232,55 @@ fn a_record_cannot_name_a_third_core() {
 }
 
 #[test]
+fn a_record_cannot_name_an_unknown_store_profile() {
+    // #18871: the engine is declared per namespace and there is no
+    // silent default — an unknown profile id rejects at decode, and a
+    // definition naming one cannot be filed in a registry either.
+    let mut entries = vec![
+        (Value::Text("v".into()), Value::UInt(2)),
+        (Value::Text("namespace".into()), Value::Text("files".into())),
+        (Value::Text("core".into()), Value::Text("content".into())),
+        (Value::Text("handler".into()), Value::Text("blob".into())),
+        (Value::Text("encoding".into()), Value::Text("text".into())),
+        (Value::Text("read".into()), Value::Text("anyone".into())),
+        (Value::Text("write".into()), Value::Text("owner".into())),
+        (Value::Text("shorthand".into()), Value::Text("none".into())),
+        (Value::Text("schema".into()), Value::UInt(1)),
+        (
+            Value::Text("store_profile".into()),
+            Value::Text("carrier-pigeon".into()),
+        ),
+    ];
+    entries.sort_by_cached_key(|(key, _)| encode_canonical(key).unwrap());
+    let bytes = encode_canonical(&Value::Map(entries)).unwrap();
+    let error = NamespaceDefinition::decode(&bytes).unwrap_err();
+    assert_eq!(error.class(), "unknown_store_profile");
+
+    let mut bad = definition("files", CoreKind::Content, "blob");
+    bad.store_profile = Token::new("store_profile", "carrier-pigeon").unwrap();
+    let mut registry = LocalRegistry::new(RegistryId::handle("r").unwrap());
+    assert_eq!(
+        registry.define(bad).unwrap_err().class(),
+        "unknown_store_profile"
+    );
+}
+
+#[test]
+fn a_version_1_record_is_unresolved_not_upgraded() {
+    // #18871: v1 records predate the store_profile field. They are
+    // not silently upgraded or defaulted — the reader contract holds
+    // them as unresolved for this (v2) reader.
+    let bytes = record_with(1, 1);
+    let RecordRead::Unresolved(record) = NamespaceDefinition::read(&bytes).unwrap() else {
+        panic!("a version-1 record must be unresolved for a v2 reader");
+    };
+    assert_eq!(
+        record.reason(),
+        UnresolvedReason::RecordVersion { version: 1 }
+    );
+}
+
+#[test]
 fn record_bytes_are_pinned() {
     let record = definition("files", CoreKind::Content, "blob");
     let bytes = record.encode().unwrap();
@@ -154,7 +317,7 @@ fn every_field_is_critical_and_required() {
     // Another version rejects.
     for (key, value) in &mut entries {
         if *key == Value::Text("v".into()) {
-            *value = Value::UInt(2);
+            *value = Value::UInt(3);
         }
     }
     assert_eq!(
@@ -301,17 +464,21 @@ fn any_definition() -> impl Strategy<Value = NamespaceDefinition> {
         token(),
         token(),
         any::<u64>(),
+        prop_oneof![Just("redb"), Just("turso-libsql-http"), Just("indexeddb")],
     )
         .prop_map(
-            |(name, core, handler, encoding, read, write, shorthand, schema)| NamespaceDefinition {
-                namespace: NamespaceId::new(name).unwrap(),
-                core,
-                handler: Token::new("handler", handler).unwrap(),
-                encoding_profile: Token::new("encoding", encoding).unwrap(),
-                read_policy: Token::new("read", read).unwrap(),
-                write_policy: Token::new("write", write).unwrap(),
-                shorthand_policy: Token::new("shorthand", shorthand).unwrap(),
-                schema_version: schema,
+            |(name, core, handler, encoding, read, write, shorthand, schema, profile)| {
+                NamespaceDefinition {
+                    namespace: NamespaceId::new(name).unwrap(),
+                    core,
+                    handler: Token::new("handler", handler).unwrap(),
+                    encoding_profile: Token::new("encoding", encoding).unwrap(),
+                    read_policy: Token::new("read", read).unwrap(),
+                    write_policy: Token::new("write", write).unwrap(),
+                    shorthand_policy: Token::new("shorthand", shorthand).unwrap(),
+                    schema_version: schema,
+                    store_profile: Token::new("store_profile", profile).unwrap(),
+                }
             },
         )
 }

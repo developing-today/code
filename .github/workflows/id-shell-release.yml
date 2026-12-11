@@ -7,6 +7,10 @@ name: id shell release
 # Q3 ruling on #6297 is per-platform releases with granular tags per app
 # and platform, so one dispatch covers one shell on one platform:
 #   tag scheme <app>/<platform>/v<version>, e.g. id-native-shell/linux-x86_64/v0.1.0
+# Pairs: id-native-shell/linux-x86_64, id-tui-shell/linux-x86_64,
+# id-android-shell/android and id-web-shell/web (the browser shell, shipped
+# in the id-web package that `id serve --web` runs); the script refuses any
+# other pair.
 #
 # .github/scripts/id-shell-release.sh does the work: the shell's gate (its
 # test check and the shell conformance suite), the flake package build, and
@@ -25,6 +29,9 @@ on:
         type: choice
         options:
           - id-native-shell
+          - id-tui-shell
+          - id-android-shell
+          - id-web-shell
       platform:
         description: "Target platform"
         required: true
@@ -32,6 +39,8 @@ on:
         type: choice
         options:
           - linux-x86_64
+          - android
+          - web
 
 permissions:
   contents: read
@@ -41,12 +50,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan-tests:
+    name: "release: shell plan contract"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Test release plan oracle
+        run: bash .github/scripts/id-shell-release.test.sh
+
   snapshot:
     name: "release: id shell snapshot"
+    needs: plan-tests
+    if: inputs.platform != 'android'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -60,7 +80,39 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
         run: bash .github/scripts/id-shell-release.sh "$APP" "$PLATFORM" dist
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.app }}-${{ inputs.platform }}
+          path: dist/
+          if-no-files-found: error
+
+  # The Android leg builds with the runner's own Android SDK, NDK and JDK
+  # (the GitHub-hosted image carries all three) and a rustup toolchain
+  # read from pkgs/id/rust-toolchain.toml, as pkgs/id/android/README.md
+  # describes, rather than inside Nix.
+  android:
+    name: "release: id android shell snapshot"
+    needs: plan-tests
+    if: inputs.platform == 'android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust toolchain, Android targets and cargo-ndk
+        working-directory: pkgs/id
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install --locked cargo-ndk --version 4.1.2
+
+      - name: Gate, build and package
+        env:
+          APP: ${{ inputs.app }}
+          PLATFORM: ${{ inputs.platform }}
+        run: bash .github/scripts/id-shell-release.sh "$APP" "$PLATFORM" dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.app }}-${{ inputs.platform }}
           path: dist/

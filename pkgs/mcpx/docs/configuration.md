@@ -357,17 +357,25 @@ per-provider `baseURL` and explicitly named `apiKeyEnv` entries;
 `model.profiles` is a JSON object of named, ordered `provider/model` fallback
 chains, optionally bounded by a token budget and per-attempt timeout. Either
 `model.default` or a per-operation model override may name a profile or a
-provider/model id. mcpx never scans the environment for key names. An
+provider/model id. `prompt.model` is that override for intent generation and
+prompt hooks: a request or hook that names no model asks for it ahead of
+`model.default`. `repair.model` is the override for post-generation script
+repair; it wins over the model that wrote the script, and blank reuses that
+model before falling back to `prompt.model` / `model.default`. It is used only
+when repair goes through the model layer and does not opt a request into
+generation. mcpx never scans the environment for key names. An
 OpenAI-compatible local endpoint can serve Qwen when explicitly configured.
 The singular `model.baseURL` and `model.apiKeyEnv` remain the fallback for
 `model.provider` and keep single-provider configurations working.
 `model.provider: none` alone is not a universal veto:
 the legacy scripting provider can resolve an explicit request, environment or
-installed CLI when generation is allowed. The legacy `repair.provider` and
-`repair.model` keys in the fleet file are not registered settings in this
-version, so do not assume that block selects the effective provider. Per-request
-`mcpx prompt --provider` / `--model` can also select a provider. None of these
-controls constrain independent callers of external services.
+installed CLI when generation is allowed. The historical `repair.provider`
+key in the fleet file is not a registered setting; it remains a legacy
+provider path. `repair.model` is now registered: it selects a model/profile for
+model-layer repair, and remains the provider-native model id on the legacy
+provider path. Per-request `mcpx prompt --provider` / `--model` can also select
+a provider. None of these controls constrain independent callers of external
+services.
 
 Use `mcpx settings get embeddings.backend --daemon`, `mcpx settings get
 prompt.sample --daemon`, and `mcpx settings get model.provider --daemon` to
@@ -807,6 +815,12 @@ No registry install or project link is performed unless prepare is requested.
 | `elicit.pendingLimit` | int | `100` | daemon | yes | `--elicit-pending-limit` | `MCPX_ELICIT_PENDING_LIMIT` | *(plumbing)* how many unanswered questions one listing returns | `TestElicitPendingLimitBoundsTheListingFromTheEnvironment` |
 | `elicit.ttl` | duration | `120s` | daemon | no | `--elicit-ttl` | `MCPX_ELICIT_TTL` | how long a question waits for an answer, renewed by use | `TestElicitTTLSetsAnUpstreamQuestionsDeadlineFromTheEnvironment` |
 
+### elicitation
+
+| setting | kind | default | scope | hot | flag | variable | governs | effect probe or exemption |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `elicitation.answerLocally` | bool | `false` | daemon | no | `--elicitation-answer-locally` | `MCPX_ELICITATION_ANSWER_LOCALLY` | answer upstream non-consent form elicitations with mcpx's configured model provider | `TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment` |
+
 ### embeddings
 
 | setting | kind | default | scope | hot | flag | variable | governs | effect probe or exemption |
@@ -932,14 +946,13 @@ No registry install or project link is performed unless prepare is requested.
 | `plugin.backend` | enum | `auto` | plugin | no | `--plugin-backend` | `MCPX_PLUGIN_BACKEND` | whether the plugin talks to the daemon or spawns the binary | `TestPluginBackendChoosesDaemonOrBinaryFromTheEnvironment` |
 | `plugin.bin` | string | `mcpx` | plugin | no | `--plugin-bin` | `MCPX_PLUGIN_BIN` | the executable the plugin invokes | `TestPluginBinInvokesTheConfiguredExecutableFromTheEnvironment` |
 | `plugin.binArgs` | list | *(empty)* | plugin | no | `--plugin-bin-args` | `MCPX_PLUGIN_BIN_ARGS` | arguments put in front of every plugin invocation of mcpx | `TestPluginBinArgsPrependsTheConfiguredArgumentsFromTheEnvironment` |
-| `plugin.daemonTools` | enum | `auto` | plugin | no | `--plugin-daemon-tools` | `MCPX_PLUGIN_DAEMON_TOOLS` | offer the tools that list and choose between daemons | `TestPluginDaemonToolsAreOfferedFromTheEnvironment` |
+| `plugin.daemonTools` | enum | `auto` | plugin | no | `--plugin-daemon-tools` | `MCPX_PLUGIN_DAEMON_TOOLS` | offer the tools that list and choose between daemons | Exempt — The Go e2e harness no longer embeds the retired V1 OpenCode adapter; V2 plugin behavior is tested in the Bun suite |
 | `plugin.disabledTools` | list | *(empty)* | plugin | no | `--plugin-disabled-tools` | `MCPX_PLUGIN_DISABLED_TOOLS` | model-facing mcpx tools hidden from every session | `TestPluginDisabledToolsHidesToolsFromTheEnvironment` |
 | `plugin.discoveryRetry` | duration | `1m0s` | plugin | no | `--plugin-discovery-retry` | `MCPX_PLUGIN_DISCOVERY_RETRY` | how long the plugin waits before looking for mcpx again | `TestPluginDiscoveryRetryDelaysRediscoveryFromTheEnvironment` |
-| `plugin.env` | enum | `full` | plugin | no | `--plugin-env` | `MCPX_PLUGIN_ENV` | how much session context is put into each command's environment | `TestPluginEnvLevelChangesShellEnvFromTheEnvironment` |
-| `plugin.headless` | enum | `auto` | plugin | no | `--plugin-headless` | `MCPX_PLUGIN_HEADLESS` | suppress toasts, because nobody is looking at a screen | `TestPluginHeadlessSuppressesToastsFromTheEnvironment` |
 | `plugin.instructions` | bool | `false` | plugin | no | `--plugin-instructions` | `MCPX_PLUGIN_INSTRUCTIONS` | add mcpx usage guidance to the system prompt | `TestPluginInstructionsAppendsTheContextParagraphFromTheEnvironment` |
+| `plugin.pinnedEndpoint` | bool | `false` | plugin | no | `--plugin-pinned-endpoint` | `MCPX_PLUGIN_PINNED_ENDPOINT` | refuse daemon selection for a surface-bound session | Exempt — The Go e2e harness does not host the V2 OpenCode plugin; endpoint selection is covered by its Bun suite |
 | `plugin.remember` | enum | `session` | plugin | no | `--plugin-remember` | `MCPX_PLUGIN_REMEMBER` | how long a chosen daemon stays chosen | `TestPluginRememberScopePersistsTheDaemonChoiceFromTheEnvironment` |
-| `plugin.toolTiming` | bool | `false` | plugin | no | `--plugin-tool-timing` | `MCPX_PLUGIN_TOOL_TIMING` | write every tool outcome into mcpx's log | `TestPluginToolTimingRecordsToolCallsFromTheEnvironment` |
+| `plugin.toolTiming` | bool | `false` | plugin | no | `--plugin-tool-timing` | `MCPX_PLUGIN_TOOL_TIMING` | write every tool outcome into mcpx's log | Exempt — The Go e2e harness no longer embeds the retired V1 OpenCode adapter; V2 plugin behavior is tested in the Bun suite |
 | `plugin.tools` | bool | `false` | plugin | no | `--plugin-tools` | `MCPX_PLUGIN_TOOLS` | expose mcpx itself as tools the model can call | `TestPluginToolsRegistersTheToolSetFromTheEnvironment` |
 
 ### plumbing
@@ -992,6 +1005,7 @@ No registry install or project link is performed unless prepare is requested.
 | `prompt.autonomy` | enum | `propose` | call | yes | `--prompt-autonomy` | `MCPX_PROMPT_AUTONOMY` | whether a request returns the script (propose) or runs it (run) | `TestPromptAutonomyRunsTheMatchedRecipeFromTheEnvironment` |
 | `prompt.catalogBudget` | int | `1200` | call | yes | `--prompt-catalog-budget` | `MCPX_PROMPT_CATALOG_BUDGET` | approximate token ceiling for the slice of catalog sent with a sampling request | `TestPromptCatalogBudgetBoundsTheCatalogSentToTheModel` |
 | `prompt.maxTokens` | int | `1500` | call | yes | `--prompt-max-tokens` | `MCPX_PROMPT_MAX_TOKENS` | *(plumbing)* maxTokens on the sampling request | `TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment` |
+| `prompt.model` | string | *(empty)* | daemon | no | `--prompt-model` | `MCPX_PROMPT_MODEL` | the model or profile intent generation and prompt hooks use when the request names none | `TestPromptModelNamesAHooksModelFromTheEnvironment` |
 | `prompt.runTimeout` | duration | `5m0s` | call | yes | `--prompt-run-timeout` | `MCPX_PROMPT_RUN_TIMEOUT` | how long a recipe or generated script may run | `TestPromptRunTimeoutBoundsARecipeRun` |
 | `prompt.sample` | enum | `never` | daemon | no | `--prompt-sample` | `MCPX_PROMPT_SAMPLE` | whether a request with no matching recipe may ask the caller's model to write one | `TestPromptSampleAskLetsAnUnmatchedPromptSeekAModel` |
 | `prompt.sampleTimeout` | duration | `1m30s` | daemon | no | `--prompt-sample-timeout` | `MCPX_PROMPT_SAMPLE_TIMEOUT` | how long a generation request waits for a model | `TestPromptSampleTimeoutBoundsASamplingQuestion` |
@@ -1060,6 +1074,7 @@ No registry install or project link is performed unless prepare is requested.
 | setting | kind | default | scope | hot | flag | variable | governs | effect probe or exemption |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `repair.autonomy` | enum | `advise` | call | yes | `--repair-autonomy` | `MCPX_REPAIR_AUTONOMY` | how far mcpx goes about a failed call: off attaches nothing, advise attaches diagnostics | `TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment` |
+| `repair.model` | string | *(empty)* | daemon | no | `--repair-model` | `MCPX_REPAIR_MODEL` | the model or profile used when a generated script needs repair | `TestRepairModelOverridesGeneratedModel` |
 
 ### retention
 
@@ -1080,10 +1095,11 @@ No registry install or project link is performed unless prepare is requested.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `script.before` | source | *(empty)* | client | no | `--script-before` | `MCPX_SCRIPT_BEFORE` | runs first, ahead of the globals being installed | `TestScriptPhasesRunFromTheEnvironment` |
 | `script.captureConsole` | bool | `true` | client | no | `--script-capture-console` | `MCPX_SCRIPT_CAPTURE_CONSOLE` | route console calls into the log | `TestScriptCaptureConsoleOffDropsConsoleOutput` |
-| `script.check` | enum | `off` | client | no | `--script-check`, `--script-typecheck`, `--typecheck` | `MCPX_SCRIPT_CHECK`, `MCPX_SCRIPT_TYPECHECK` | check the generated program before running it; path alias: script.typecheck; one of off, types (also on), strict | `TestScriptTypecheckOnRefusesATypeError` |
+| `script.check` | enum | `off` | client | no | `--script-check`, `--script-typecheck`, `--typecheck` | `MCPX_SCRIPT_CHECK`, `MCPX_SCRIPT_TYPECHECK` | check the generated program before running it; path alias: script.typecheck; one of off, syntax, types (also on), strict | `TestScriptTypecheckOnRefusesATypeError` |
 | `script.checkJs` | bool | `true` | client | no | `--script-check-js` | `MCPX_SCRIPT_CHECK_JS` | validate JavaScript scripts with // @ts-check and their .d.ts declarations | `TestScriptCheckJsDecidesWhetherJavaScriptIsChecked` |
 | `script.checkOnError` | enum | `fail` | client | no | `--script-check-on-error` | `MCPX_SCRIPT_CHECK_ON_ERROR` | what to do when script checking finds an error | `TestScriptCheckOnErrorDecidesOnACheckError` |
 | `script.checkOnUnsupported` | enum | `warn` | client | no | `--script-check-on-unsupported` | `MCPX_SCRIPT_CHECK_ON_UNSUPPORTED` | what to do when the selected runtime cannot check the script | `TestScriptCheckOnUnsupportedDecidesWhatANonDenoCheckDoes` |
+| `script.compile` | enum | `off` | client | no | `--script-compile` | `MCPX_SCRIPT_COMPILE` | compile a TypeScript script to JavaScript before execution: off, auto or always | `TestScriptCompileAlwaysBundlesUnderWorkRoot` |
 | `script.cwd` | enum | `caller` | client | no | `--script-cwd` | `MCPX_SCRIPT_CWD` | where a script runs: caller, script, config or workdir | `TestScriptCwdIsReachableFromTheEnvironment` |
 | `script.devshell` | string | `host` | client | no | `--script-devshell` | `MCPX_SCRIPT_DEVSHELL` | environment the script runs inside: host, or `flake:<ref>` for a Nix flake devshell | `TestScriptDevshellIsReachableFromTheEnvironment` |
 | `script.env` | list | *(empty)* | client | no | `--script-env`, `--env` | `MCPX_SCRIPT_ENV` | KEY=VALUE pairs added to the script's environment | `TestScriptEnvIsReachableFromTheEnvironment` |
@@ -1100,6 +1116,7 @@ No registry install or project link is performed unless prepare is requested.
 | `script.permissions` | string | `all` | client | no | `--script-permissions`, `--permissions` | `MCPX_SCRIPT_PERMISSIONS`, `MCPX_PERMISSIONS` | permission profiles, composed in order, or raw: flags | `TestScriptPermissionsSandboxesNode` |
 | `script.prefix` | source | *(empty)* | client | no | `--script-prefix` | `MCPX_SCRIPT_PREFIX` | runs after globals are installed, before the script | `TestScriptPrefixIsReachableFromTheEnvironment` |
 | `script.profiles` | string | *(empty)* | client | no | `--script-profiles` | `MCPX_SCRIPT_PROFILES` | user profiles: {name: {deno: [flags], node: [flags]}} or {name: "raw flags"} | `TestScriptProfilesDefinesAProfile` |
+| `script.resultBudget` | bytes | `0` | call | yes | `--script-result-budget` | `MCPX_SCRIPT_RESULT_BUDGET` | spill an emitted or final value over this size to an artifact | `TestScriptResultBudgetSpillsALargeEmitFromTheEnvironment` |
 | `script.runtime` | string | `auto` | client | no | `--script-runtime`, `--runtime` | `MCPX_SCRIPT_RUNTIME` | which JavaScript runtime executes the script | `TestScriptRuntimeSelectsTheRuntime` |
 | `script.runtimeOrder` | list | `deno,bun,node` | client | no | `--script-runtime-order` | `MCPX_SCRIPT_RUNTIME_ORDER` | the runtimes auto tries, in order | `TestScriptRuntimeOrderRanksTheAutoPick` |
 | `script.runtimes` | string | *(empty)* | client | no | `--script-runtimes` | `MCPX_SCRIPT_RUNTIMES` | named runtime binaries: {name: {kind, bin, args}} | `TestScriptRuntimesDeclaresARuntime` |

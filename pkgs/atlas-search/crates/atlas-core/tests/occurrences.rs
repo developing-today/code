@@ -187,7 +187,7 @@ fn lookup_finds_every_occurrence_across_shards_and_skips_legacy_shards() {
     let found = lookup_by_hash(
         &set,
         TierCeiling(Tier::Internal),
-        Sensitivity::LocalOnly,
+        Sensitivity::Private,
         HASH,
         None,
     )
@@ -223,7 +223,7 @@ fn lookup_finds_every_occurrence_across_shards_and_skips_legacy_shards() {
     let secret = lookup_by_hash(
         &set,
         TierCeiling(Tier::Secret),
-        Sensitivity::SecretBearing,
+        Sensitivity::Sensitive,
         HASH,
         None,
     )
@@ -235,7 +235,7 @@ fn lookup_finds_every_occurrence_across_shards_and_skips_legacy_shards() {
         lookup_by_hash(
             &set,
             TierCeiling(Tier::Internal),
-            Sensitivity::LocalOnly,
+            Sensitivity::Private,
             "00",
             None,
         )
@@ -385,11 +385,11 @@ fn sharded_backend_occurrences_respect_the_caller_ceiling() {
     let sharded = ShardedBackend::new(Monolith { chunk_id: 1 }, set);
 
     let internal = sharded
-        .occurrences(HASH, TierCeiling(Tier::Internal), Sensitivity::LocalOnly)
+        .occurrences(HASH, TierCeiling(Tier::Internal), Sensitivity::Private)
         .unwrap();
     assert_eq!(internal.len(), 1, "secret-tier occurrence withheld");
     let secret = sharded
-        .occurrences(HASH, TierCeiling(Tier::Secret), Sensitivity::SecretBearing)
+        .occurrences(HASH, TierCeiling(Tier::Secret), Sensitivity::Sensitive)
         .unwrap();
     assert_eq!(secret.len(), 2, "secret ceiling adds the secret row");
 }
@@ -421,7 +421,7 @@ fn occurrence_rows_are_filtered_by_their_own_chunk_sensitivity_not_just_shard_ti
     let personal = lookup_by_hash(
         &set,
         TierCeiling(Tier::Internal),
-        Sensitivity::Personal,
+        Sensitivity::Internal,
         HASH,
         None,
     )
@@ -438,7 +438,7 @@ fn occurrence_rows_are_filtered_by_their_own_chunk_sensitivity_not_just_shard_ti
     let local = lookup_by_hash(
         &set,
         TierCeiling(Tier::Internal),
-        Sensitivity::LocalOnly,
+        Sensitivity::Private,
         HASH,
         None,
     )
@@ -494,7 +494,7 @@ fn lookup_attributes_occurrences_to_registered_roots_only() {
     let found = lookup_by_hash(
         &set,
         TierCeiling(Tier::Internal),
-        Sensitivity::LocalOnly,
+        Sensitivity::Private,
         HASH,
         Some(&registry),
     )
@@ -517,7 +517,7 @@ fn lookup_attributes_occurrences_to_registered_roots_only() {
     let plain = lookup_by_hash(
         &set,
         TierCeiling(Tier::Internal),
-        Sensitivity::LocalOnly,
+        Sensitivity::Private,
         HASH,
         None,
     )

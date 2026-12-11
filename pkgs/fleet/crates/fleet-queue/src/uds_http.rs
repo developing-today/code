@@ -58,6 +58,10 @@ pub enum RequestTransportKind {
 pub struct RequestTransport {
     pub kind: RequestTransportKind,
     pub peer_ip: Option<std::net::IpAddr>,
+    /// SHA-256 identity of the TLS peer's verified leaf certificate.
+    /// The TCP/TLS adapter sets this from the handshake; HTTP headers
+    /// and UDS requests can never supply it.
+    pub client_cert_fingerprint: Option<[u8; 32]>,
 }
 
 /// One slot of the in-flight connection cap. Acquired on the accept
@@ -350,6 +354,7 @@ fn read_head_inner(stream: &mut impl Read, tcp: bool) -> Option<(HttpRequest, us
                     RequestTransportKind::Uds
                 },
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         },
         content_length,

@@ -1,0 +1,26 @@
+name: lab-ops-hub automatic Worker release
+
+# U6 automatic Worker-code release. Container image inputs remain outside
+# this trigger: image publication and the Container rollout have their own
+# explicitly documented path and must not race the Worker version gate.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/lab-ops-hub/**"
+      - "!pkgs/lab-ops-hub/container/**"
+      - "!pkgs/lab-ops-hub/container-image.nix"
+      - "!pkgs/lab-ops-hub/wrangler.jsonc"
+      - ".github/workflows/lab-ops-hub-deploy.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/cf-worker-versions-release.yml
+    with:
+      worker: lab-ops-hub
+      operation: deploy
+      record_workflow: lab-ops-hub-deploy.yml
+    secrets: inherit

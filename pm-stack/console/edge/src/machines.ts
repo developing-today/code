@@ -4,7 +4,7 @@
 // it has, and forgets a removed machine's report through the host.
 import type { Action } from "../../src/actions.ts";
 import type { EdgeConfig, PublicKey } from "../../src/edge-proto.ts";
-import { keyId, publicKey } from "../../src/edge-proto.ts";
+import { keyId, MAX_MACHINES, publicKey } from "../../src/edge-proto.ts";
 import { json } from "../../src/http.ts";
 import type { DirectClasses } from "./direct.ts";
 import {
@@ -45,7 +45,7 @@ export interface MachineHost {
   ready(): Promise<void>;
   schedule(cfg: EdgeConfig | null): Promise<void>;
   onFirstMachineRemoved(): void;
-  onMachineRemoved(kid: string): void;
+  onMachineRemoved(kid: string): void | Promise<void>;
 }
 
 export class MachineStore {
@@ -101,6 +101,13 @@ export class MachineStore {
       return json({ error: "that code is not one the owner minted, or it ran out" }, 410);
     }
     const kid = await keyId(key);
+    // Beside the first machine, so many and no more (edge-proto.ts): a
+    // key already listed, or the first machine's own, is taken again.
+    // The code is kept, so it can be used once one is removed.
+    const listed = ((await this.host.kv.get("machines:index")) as string[] | undefined) ?? [];
+    if (listed.length >= MAX_MACHINES && !listed.includes(kid) && !(await this.isFirstKey(kid))) {
+      return json({ error: `the platform takes ${MAX_MACHINES} machines beside the first: remove one first` }, 409);
+    }
     await this.host.kv.delete(`enroll:${code}`);
     // A fresh code is fresh approval, even for a key removed before.
     await this.host.kv.delete(`revoked:${kid}`);
@@ -156,7 +163,7 @@ export class MachineStore {
       const index = new Set(((await this.host.kv.get("machines:index")) as string[] | undefined) ?? []);
       index.delete(kid);
       await this.host.kv.put("machines:index", [...index].sort());
-      this.host.onMachineRemoved(kid);
+      await this.host.onMachineRemoved(kid);
     }
     await this.host.kv.put(`revoked:${kid}`, { at: this.host.now(), by });
     await this.host.audit({

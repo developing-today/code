@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "1422247a33c0b6ba068a6f4b2305fa2b0ca61512",
+    "filename": "packages/core/test/facade-parity.test.ts",
+    "status": "modified",
+    "additions": 10,
+    "deletions": 3,
+    "changes": 13,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/f824b3463231524a03677a814c980f79d673fa30/packages%2Fcore%2Ftest%2Ffacade-parity.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/f824b3463231524a03677a814c980f79d673fa30/packages%2Fcore%2Ftest%2Ffacade-parity.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fcore%2Ftest%2Ffacade-parity.test.ts?ref=f824b3463231524a03677a814c980f79d673fa30",
+    "patch": "@@ -1296,9 +1296,16 @@ describe(\"door: claude-code (bin/claude-code-proxy.mjs :18749)\", () => {\n     // backend, keyed by the first user message — stable across a\n     // conversation's full-history requests — so the resident-\n     // process delta optimization still applies behind the façade;\n-    // (c) two-turn context continuity was live-verified against\n-    // the running door on the laptop 2026-11-02 (turn 2 recalled\n-    // the turn-1 codeword; recorded on #1412). A caller that wants\n+    // (c) the door's own stub suite proves the delta mechanics\n+    // end-to-end (its stub log shows turn 2 arriving delta-only;\n+    // run on the laptop 2026-11-02, 7/7 pass). A LIVE two-turn\n+    // attempt against the running door the same day did NOT\n+    // complete: door-spawned CLI children inherit the door's\n+    // default sandbox egress proxy (hatch-egress-proxy), which\n+    // does not resolve on the laptop, and a direct CLI probe\n+    // answered that the organization has disabled Claude\n+    // subscription access for Claude Code — so no live recall is\n+    // claimed; the correction is recorded on #1412. A caller that wants\n     // façade-side state instead uses /v1/responses +\n     // previous_response_id (§4).\n   })"
+  }
+]

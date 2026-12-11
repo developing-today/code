@@ -36,7 +36,7 @@
  * in `transport.ts` (Bun's `fetch` with its `unix` option, or `node:http`
  * where there is no Bun) -- deliberately, because the same core is wanted
  * for codex, claude, pi and manus, each of which will bring its own thin
- * adapter. `mcpx-session.ts` is opencode's adapter; this file is the part
+ * adapter. The OpenCode V2 adapter imports this shared client; this file is the part
  * that ports.
  */
 
@@ -1408,7 +1408,7 @@ export type Remembered = {
  *
  * v1 server plugins have no storage API at all -- `ctx.storage` arrives in
  * v2 -- so a file under mcpx's own state directory is the only durable place
- * a v1 plugin has. Keying by directory rather than by project id keeps it
+ * the legacy V1 adapter had. Keying by directory rather than by project id keeps it
  * usable from a harness that has no notion of a project.
  */
 export const rememberPath = (env: Record<string, string | undefined>): string =>

@@ -202,6 +202,24 @@ fn cached_derivative_serves_only_the_visible_cut() {
     assert_eq!(served, "alpha notes");
     assert_ne!(served, broad, "broad cache entry is never served whole");
 
+    // The production reader returns the same observables when both
+    // stores have the same public cut. Text is joined only after row
+    // filtering; count and digest are derived from those same bytes.
+    let served_summary = |items: &[StagedItem]| {
+        let visible: Vec<_> = items
+            .iter()
+            .filter(|item| item.sensitivity == "shareable")
+            .collect();
+        let text = visible
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let digest = atlas_core::classify::sha256_hex(text.as_bytes());
+        (visible.len(), text, digest)
+    };
+    assert_eq!(served_summary(&staged_a), served_summary(&staged_b));
+
     // The authorized full-trust view of store B still works.
     let mut full: Vec<String> = staged_b
         .iter()
@@ -222,24 +240,24 @@ fn cached_derivative_serves_only_the_visible_cut() {
 fn vector_branch_shares_the_internal_tier_but_filters_rows() {
     // The recorded observation, confirmed: both rungs map onto one tier.
     assert_eq!(
-        TierCeiling::from_sensitivity(Sensitivity::Personal),
+        TierCeiling::from_sensitivity(Sensitivity::Internal),
         TierCeiling(Tier::Internal)
     );
     assert_eq!(
-        TierCeiling::from_sensitivity(Sensitivity::LocalOnly),
+        TierCeiling::from_sensitivity(Sensitivity::Private),
         TierCeiling(Tier::Internal)
     );
     assert_eq!(
-        TierCeiling::from_sensitivity(Sensitivity::Shareable),
+        TierCeiling::from_sensitivity(Sensitivity::Public),
         TierCeiling(Tier::Public)
     );
     assert_eq!(
-        TierCeiling::from_sensitivity(Sensitivity::SecretBearing),
+        TierCeiling::from_sensitivity(Sensitivity::Sensitive),
         TierCeiling(Tier::Secret)
     );
     // Tier admission itself: a personal ceiling scans internal shards but
     // never secret ones.
-    let personal = TierCeiling::from_sensitivity(Sensitivity::Personal);
+    let personal = TierCeiling::from_sensitivity(Sensitivity::Internal);
     assert!(personal.admits(Tier::Public));
     assert!(personal.admits(Tier::Internal));
     assert!(!personal.admits(Tier::Secret));
@@ -249,7 +267,7 @@ fn vector_branch_shares_the_internal_tier_but_filters_rows() {
     // personal ceiling's IN set holds shareable + personal spellings and
     // neither local-only nor secret-bearing one.
     let filters = Filters {
-        max_sensitivity: Sensitivity::Personal,
+        max_sensitivity: Sensitivity::Internal,
         ..Filters::default()
     };
     let stmt = turso_vector_scan_stmt(DEFAULT_VEC_TABLE, &filters, "[0.0]", 50);

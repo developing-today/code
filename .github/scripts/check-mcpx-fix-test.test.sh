@@ -69,8 +69,8 @@ expect_pass "fix title with a *_test.go change"
 
 # 5. Fix title + a TypeScript test in the same PR -> pass.
 run_case tstest "fix: plugin drops the session on exec" false "" \
-  "pkgs/mcpx/plugin/opencode/mcpx/ops.ts" \
-  "pkgs/mcpx/plugin/opencode/mcpx/ops.test.ts"
+  "pkgs/mcpx/plugin/opencode/v2/tools.ts" \
+  "pkgs/mcpx/plugin/opencode/v2/tools.test.ts"
 expect_pass "fix title with a *.test.ts change"
 
 # 6. Non-fix PR touching mcpx, no test -> pass.

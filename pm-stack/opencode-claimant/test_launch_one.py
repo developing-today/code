@@ -428,6 +428,24 @@ class TestLaunch(unittest.TestCase):
         self.assertEqual(claim[claim.index("--queue") + 1], "code")
         self.assertEqual(claim[claim.index("--model-id") + 1], "summit")
 
+    def test_launch_record_carries_routing_ledger_entry(self):
+        # #1187 criterion 4: the launch record itself is the routing
+        # ledger — a frontier launch with no recorded reason is
+        # flagged in the record the babysitter report reads.
+        row = sink_row(queue="code")
+        row["payload"]["route"] = "opencode-route/summit"
+        fq = FakeQueue(
+            claim_row={"task": {"id": 777, "worker_id": "opencode-claimant"}}
+        )
+        rec, _ = self.run_launch(rows_kw={"sink": [row]}, fq=fq, queue_name="code")
+        self.assertTrue(rec["ok"], rec)
+        self.assertEqual(rec["routing"]["tier"], "frontier")
+        self.assertFalse(rec["routing"]["escalation_reason_recorded"])
+        rec2, _d2 = self.run_launch(
+            rows_kw={"claimed": [claimed_row()]}, fq=FakeQueue()
+        )
+        self.assertEqual(rec2["routing"]["tier"], "workhorse")
+
     def test_sink_claim_failure_launches_nothing(self):
         fq = FakeQueue(claim_row=None, claim_rc=1)
         rec, deleted = self.run_launch(rows_kw={"sink": [sink_row()]}, fq=fq)
@@ -662,6 +680,61 @@ class TestLaunchResume(unittest.TestCase):
         self.assertFalse(rec["ok"])
         self.assertFalse(rec["prompt_send_ok"])
         self.assertTrue(rec["reason"].startswith("prompt_failed"))
+
+
+class TestRoutingDecision(unittest.TestCase):
+    """Oracle: #1187 criterion 4 + routing-policy.md §§1-2 — Workhorse
+    is the default route, and every frontier-tier (Specialist/Summit)
+    launch carries a recorded escalation reason in its record."""
+
+    def test_default_route_is_workhorse_tier(self):
+        decision = launch_one.routing_decision(claimed_row())
+        self.assertEqual(decision["route"], "opencode-route/workhorse")
+        self.assertEqual(decision["tier"], "workhorse")
+        self.assertIsNone(decision["escalation_reason"])
+        self.assertIsNone(decision["escalation_reason_recorded"])
+
+    def test_frontier_route_with_recorded_reason(self):
+        row = sink_row()
+        row["payload"]["route"] = "opencode-route/summit"
+        row["payload"]["escalation_reason"] = "design-mill: owns #4242 end-to-end"
+        decision = launch_one.routing_decision(row)
+        self.assertEqual(decision["tier"], "frontier")
+        self.assertEqual(
+            decision["escalation_reason"], "design-mill: owns #4242 end-to-end"
+        )
+        self.assertTrue(decision["escalation_reason_recorded"])
+
+    def test_frontier_route_without_reason_is_flagged(self):
+        row = sink_row()
+        row["payload"]["route"] = "opencode-route/specialist"
+        decision = launch_one.routing_decision(row)
+        self.assertEqual(decision["tier"], "frontier")
+        self.assertIsNone(decision["escalation_reason"])
+        self.assertFalse(decision["escalation_reason_recorded"])
+
+    def test_reason_on_dict_route_and_progress_precedence(self):
+        row = claimed_row(
+            progress={
+                "lane": "opencode",
+                "stage": "handed_off",
+                "route": {"providerID": "opencode-route", "id": "summit"},
+                "escalation_reason": "failed workhorse attempt on run 12",
+            }
+        )
+        decision = launch_one.routing_decision(row)
+        self.assertEqual(decision["tier"], "frontier")
+        self.assertEqual(
+            decision["escalation_reason"], "failed workhorse attempt on run 12"
+        )
+        self.assertTrue(decision["escalation_reason_recorded"])
+
+    def test_unknown_leaf_is_unclassified_not_default(self):
+        row = sink_row()
+        row["payload"]["route"] = "opencode-route/experimental-x"
+        decision = launch_one.routing_decision(row)
+        self.assertEqual(decision["tier"], "unclassified")
+        self.assertIsNone(decision["escalation_reason_recorded"])
 
 
 if __name__ == "__main__":

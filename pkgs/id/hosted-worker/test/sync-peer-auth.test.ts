@@ -16,6 +16,7 @@ import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const BINDING = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BEARER = "Bearer <redacted>";
@@ -73,7 +74,9 @@ function makeDO() {
     storage: { sql },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
-  return { doA: new UserDO(state as never, { BLOBS_US: bucket } as never), bucket, sql };
+  const doA = new UserDO(state as never, { BLOBS_US: bucket } as never);
+  installEmptyB02Snapshot(sql, BINDING);
+  return { doA, bucket, sql };
 }
 
 function routed(path: string, irohHex: string | null, init: RequestInit = {}): Request {
@@ -157,7 +160,8 @@ test("sync session: key-based peer auth works with no bearer credential sent", a
   // The signed push response surfaces the conflict report immediately.
 
   // The hosted ingress gate refuses a tampered signed event before it
-  // reaches the store; malformed outcomes are explicit and not applied.
+  // reaches the store: Bridge admission refuses the whole batch, by
+  // name, before any mutation.
   const tampered = new Uint8Array(event.bytes);
   tampered[tampered.length - 1] ^= 1;
   const invalidBatch = encodeBatch([tampered]);
@@ -170,9 +174,8 @@ test("sync session: key-based peer auth works with no bearer credential sent", a
       body: invalidBatch as BodyInit,
     }),
   );
-  const invalidResult = (await invalidPush.json()) as { outcomes: { kind: string; reason?: string }[] };
-  assert.equal(invalidResult.outcomes[0].kind, "refused");
-  assert.equal(invalidResult.outcomes[0].reason, "malformed");
+  assert.equal(invalidPush.status, 400);
+  assert.equal(((await invalidPush.json()) as { error: string }).error, "bridge_batch_invalid");
 
   // Heads: same key-auth, still no Authorization header.
   const headsNonce = await challenge(doA, key.publicHex);

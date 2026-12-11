@@ -42,10 +42,13 @@ function unknownFlag(flag: string): FailClosed {
  *   --add-issue <owner/repo#number> [--add-status <Status>]
  *   --set-status <owner/repo#number>=<Status>
  *   --set-item-status <item-id>=<Status>
+ *   --set-field <owner/repo#number>=<field>=<value>
+ *   --set-item-field <item-id>=<field>=<value>
  * Adds carry the script's add_and_set shape: every added item is
  * set to --add-status (default "Todo", the script's initial
- * status) in the same request. A status value is everything
- * after the first `=` (status names carry spaces: "In Review"). */
+ * status) in the same request. Values are everything after the
+ * final field separator, so fields and values may contain spaces
+ * and values may contain `=`. */
 export function parseProjectSyncCliArgs(argv: string[]): ProjectSyncRequest {
   let owner: string | undefined;
   let project: string | undefined;
@@ -100,6 +103,28 @@ export function parseProjectSyncCliArgs(argv: string[]): ProjectSyncRequest {
         ops.push({ op: "set-status", item_id: value.slice(0, eq), to: value.slice(eq + 1) });
         break;
       }
+      case "--set-field":
+      case "--set-item-field": {
+        const value = flagValue(argv, i, flag);
+        i++;
+        const targetEnd = value.indexOf("=");
+        const fieldEnd = targetEnd < 0 ? -1 : value.indexOf("=", targetEnd + 1);
+        if (targetEnd <= 0 || fieldEnd <= targetEnd + 1 || fieldEnd === value.length - 1) {
+          const target = flag === "--set-field" ? "<owner/repo#number>" : "<item-id>";
+          throw new FailClosed(400, "invalid_sync", `${flag} takes ${target}=<field>=<value>`);
+        }
+        const op = {
+          op: "set-status",
+          field: value.slice(targetEnd + 1, fieldEnd),
+          to: value.slice(fieldEnd + 1),
+        };
+        if (flag === "--set-field") {
+          ops.push({ ...op, issue: value.slice(0, targetEnd) });
+        } else {
+          ops.push({ ...op, item_id: value.slice(0, targetEnd) });
+        }
+        break;
+      }
       default:
         throw unknownFlag(flag);
     }
@@ -114,7 +139,7 @@ export function parseProjectSyncCliArgs(argv: string[]): ProjectSyncRequest {
     throw new FailClosed(
       400,
       "invalid_sync",
-      "sync project requires at least one --add-issue / --set-status / --set-item-status",
+      "sync project requires at least one --add-issue / --set-status / --set-item-status / --set-field / --set-item-field",
     );
   }
   // One validation path: the built document goes through the

@@ -4,8 +4,9 @@ Issue: [#10394](https://github.com/developing-today/code/issues/10394), pass 5 o
 fleet-surface design mill [#10389](https://github.com/developing-today/code/issues/10389).
 Status: **research and recommendation, not a build.** First slice: the
 measurement method with first results (Q1), the current-state inventory that
-every verdict rests on, and first verdicts for Q2 to Q4. What is still open
-is listed in §6.
+every verdict rests on, and first verdicts for Q2 to Q4. Final synthesis
+(§7, added 2026-12-07, Felix lane 2312-GB) incorporates the real-binary
+measurements that discharged the measurement gate and closes §6.
 
 Read against `developing-today/code` main `cab55d98`.
 
@@ -152,13 +153,91 @@ What it costs:
 
 ## 6. Still open on #10394
 
-- Q1 against the real binaries: the startup time of `id` and `mcpx` (exec
-  per call) and the mcpx daemon's real per-call latency over its unix
-  socket. This needs the Nix builds, which means a remote run on a builder
-  with the Nix store, not this bare-rustc harness.
-- Q2's dylib-loader shape, measured: an `id` that `dlopen`s `libid` at
-  boot, compared with the static binary. This needs a cdylib build of the
-  `id` crate.
-- The size and build-time numbers for (a): a `full` fleet build with
-  `id-client` embedded, compared with today's, measured on a remote
-  builder.
+Originally listed here: (i) Q1 against the real binaries, (ii) a measured
+`libid` dylib loader, and (iii) size/build-time for a `full` fleet build
+with `id-client` embedded. Item (i) is now measured (§7). Items (ii) and
+(iii) are closed as **not acceptance-blocking** in §7, with the reasons
+recorded there; either can be reopened as a follow-up if a real fleet
+caller for ID or mcpx appears.
+
+## 7. Final synthesis (2026-12-07)
+
+**Real-binary measurements (Q1, completing §2).** Lane 3 ran the checked-in
+`supplements/real_binaries.sh` against current main (`92d19a191d`) on a
+GitHub-hosted runner (x86_64-linux, 4 CPUs), org-run `47676737238`,
+reported on #10394 in comment `7461816702`:
+
+| Boundary                                             | p50      | p95      |
+| ---------------------------------------------------- | -------- | -------- |
+| exec `id --version`                                  | 6188 µs  | 6629 µs  |
+| exec `mcpx --version`                                | 10653 µs | 11320 µs |
+| mcpx daemon `GET /v1/health`, kept-alive unix socket | 197 µs   | 683 µs   |
+| mcpx daemon `GET /v1/status`, kept-alive unix socket | 190 µs   | 666 µs   |
+
+| Binary | As built | Stripped |
+| ------ | -------- | -------- |
+| id     | 97 MiB   | 97 MiB   |
+| mcpx   | 16 KiB   | 15 KiB   |
+
+Two caveats, both recorded by the measuring lane: the 16 KiB `mcpx` figure
+is most likely the Nix wrapper at `bin/mcpx`, not the real Go executable it
+execs (inferred, not checked — the size step should follow the wrapper);
+and the run patched hyperfine's JSON parse in place (hyperfine 2.0 moved
+per-run times from `results[0].times` to
+`results[0].measurements[].time_wall_clock.value`) — that parse fix is now
+applied to the checked-in script in the same change as this synthesis.
+
+**What the real numbers change — and what they do not.** The synthetic
+harness in §2 put a bare unix-socket round trip at ~11–12 µs; the real
+mcpx daemon answers in ~190–197 µs p50, because it does real HTTP and
+handler work. The ordering is unchanged and the gap is decisive: a
+kept-alive socket call is roughly **32× cheaper than exec'ing `id`** and
+roughly **54× cheaper than exec'ing `mcpx`** per call. Spawn-per-call is
+therefore confirmed, with the real binaries, as the wrong shape for any
+repeated fleet↔ID or fleet↔mcpx traffic, and the socket topology costs
+well under a millisecond per call — there is no latency case for
+embedding either binary to save IPC time at any plausible call rate.
+
+**Consolidated verdicts (unchanged in direction, now evidence-backed).**
+
+- **cgo-mcpx: not recommended.** It reverses mcpx's recorded pure-Go
+  decision (`CGO_ENABLED=0`), imports a Go runtime/GC into the host
+  process, and buys at most the ~190 µs socket cost per call. (§4)
+- **Rust port of mcpx: feasible only as a long programme, not justified.**
+  The Go test suite (3,490 tests) is the spec; port package-by-package
+  against black-box tests over the daemon's HTTP API and CLI, keeping both
+  suites green until the Go version retires. IPC savings do not pay for
+  it; only a future one-binary distribution requirement could. (§4)
+- **ID dylib loader: not recommended as a default.** §2 already measured
+  the deciding performance facts — a dylib call costs the same as a static
+  call (0.02 µs) and the only extra cost is one-time load — so the verdict
+  rests on coupling, not speed: Rust has no stable ABI, a Rust-to-Rust
+  dylib demands same-compiler/same-flags builds or a C ABI, and the
+  search path is an injection surface. A measured `libid` loader (§6 item
+  ii) therefore cannot change the verdict and is not required; it remains
+  an optional follow-up if the loader shape is ever pursued for ID's own
+  sake.
+- **The smush (one static binary): not now.** It buys one artifact, no
+  daemon, and in-process call costs; it costs the 2 MiB `connect` gate,
+  a merged dependency graph (ID alone is a 97 MiB binary and ~1,045 lock
+  packages against fleet's ~300), slower builds, lost failure isolation
+  and update granularity — and no fleet path calls ID or mcpx today. The
+  exact `full`-build size/build-time (§6 item iii) is not measured
+  because the decision does not turn on it while there is no caller; if a
+  caller appears, measure it then as that feature's first slice.
+
+**Recommended default topology (final).**
+
+1. fleet → mcpx: **the existing unix-socket API locally** (filesystem
+   permissions as access control), tsnet/HTTP remotely. No embedding.
+2. fleet → ID: **exec `id` for occasional human-rate commands; a
+   kept-alive child or ID's local socket for anything repeated** — never
+   spawn-per-call in a loop.
+3. The first embedding worth building, **if and when a real caller
+   exists**, is a `full`-only fleet feature embedding the `id-client`
+   facade (Atlas precedent, per-package `opt-level = 3`), never in
+   `connect`.
+4. Alternatives kept open: static embed of `id-client`, remote web/iroh
+   transports for cross-device, and the Rust-port programme — each
+   reopenable by a named caller with a rate or distribution requirement
+   the socket topology cannot meet.

@@ -83,6 +83,11 @@ pub enum CborError {
     },
     /// Nesting exceeded `MAX_NESTING_DEPTH`.
     TooDeeplyNested,
+    /// A record map (see [`validate_record`]) carried a key that is
+    /// not text. Record fields are named by text; a reader cannot
+    /// tell whether an integer-keyed field is critical, so it
+    /// rejects rather than proceed on a partial understanding.
+    NonTextRecordKey,
 }
 
 impl fmt::Display for CborError {
@@ -104,6 +109,7 @@ impl fmt::Display for CborError {
                 write!(f, "unknown critical field: {field}")
             }
             Self::TooDeeplyNested => write!(f, "nesting exceeds the profile's depth limit"),
+            Self::NonTextRecordKey => write!(f, "record keys must be text"),
         }
     }
 }
@@ -382,16 +388,23 @@ pub struct RecordSpec {
     pub critical_fields: &'static [&'static str],
 }
 
-/// Validate a decoded record map against `spec`: every critical
-/// field present in the record must be known to the reader.
-/// Unknown non-critical fields are tolerated.
+/// Validate a decoded record map against `spec`: every key must be
+/// text, and every critical field present in the record must be
+/// known to the reader. Unknown non-critical fields are tolerated.
+///
+/// A non-text key rejects with [`CborError::NonTextRecordKey`]
+/// whatever the spec says: record fields are named by text, so a
+/// reader cannot tell whether an integer-keyed entry is critical.
+/// This is the same rule the signed-envelope readers apply ("keys
+/// must be text"), so a record that passes here is never refused
+/// there for its keys (#21556).
 pub fn validate_record(record: &Value, spec: &RecordSpec) -> Result<(), CborError> {
     let Value::Map(entries) = record else {
         return Err(CborError::InvalidMapKey);
     };
     for (key, _) in entries {
         let Value::Text(field) = key else {
-            continue;
+            return Err(CborError::NonTextRecordKey);
         };
         if spec.critical_fields.contains(&field.as_str())
             && !spec.known_fields.contains(&field.as_str())

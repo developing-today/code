@@ -150,14 +150,22 @@ median-of-≥5 with minimum, per scale, per interface where the
 workload touches the network (#5896 runs the matrix; this record
 defines what a cell measures).
 
-| Workload               | Operation mix (per measured rep)                                                                                                                                                                                                          | What it represents                                                 |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| W1 identity operations | Create identity; resolve/lookup by petname and by key; sign and verify a message; rotate a key                                                                                                                                            | Joining and being found                                            |
-| W2 capability checks   | Grant a capability; check an allowed action; check a denied action; check through one delegation hop                                                                                                                                      | The authorisation hot path every request pays                      |
-| W3 journal append/read | Append events (the F11.8 sizes: 2,000-entry journals); read a full journal; read a tail slice; checkpoint/compaction                                                                                                                      | The event-store core, continuous with the F11.8 journal baselines  |
-| W4 world sync          | A peer joins a world; catch-up replay of world history up to the replay cap (S0: 2,000 committed events matching S0 history; S1 and S2: 10,000 committed events matching the F11.8 replay size); live fan-out to the scale's client count | Multi-client world behaviour, continuous with F11.8 replay/fan-out |
-| W5 blob transfer       | Store and fetch blobs at 4 KiB, 1 MiB, and 64 MiB; fetch a blob the peer must retrieve from another peer                                                                                                                                  | Attachments and content movement                                   |
+| Workload               | Operation mix (exact counts per 1,000 measured operations)                                                                                                                 | What it represents                                                 |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| W1 identity operations | Create 50; resolve by petname 250; resolve by key 250; sign/verify 400; rotate key 50                                                                                      | Joining and being found                                            |
+| W2 capability checks   | Grant 100; allowed check 500; denied check 300; delegated check 100                                                                                                        | The authorisation hot path every request pays                      |
+| W3 journal append/read | Append 600; full read 100; tail read 250; checkpoint/compaction 50 (2,000-entry journal, preserving the F11.8 fixture size)                                                | The event-store core, continuous with the F11.8 journal baselines  |
+| W4 world sync          | Join 100; catch-up replay 100 (S0: 2,000 committed events; S1/S2: 10,000); live fan-out 800 to the scale's client count                                                    | Multi-client world behaviour, continuous with F11.8 replay/fan-out |
+| W5 blob transfer       | Put 400 and local get 400 at 4 KiB; put 80 and local get 80 at 1 MiB; put 10 and local get 10 at 64 MiB; peer fetch 20 (seeded blobs at the same three sizes, round-robin) | Attachments and content movement                                   |
 
+These are fixed synthetic mixes for the first `id-server-baseline v1.0`
+definition, not claims about production traffic. Their weights favour
+common read/check/small-transfer paths while keeping creation, mutation,
+large transfers, delegation and peer retrieval observable. The W5 fixture
+is bounded: 10 large puts and 10 large local gets per 1,000 operations,
+avoiding an accidental multi-gigabyte smoke run. Every action selector
+is deterministic from the run seed and operation index. Revisit weights
+only as a reviewed MAJOR baseline version event, retaining the old series.
 Dataset shapes are fixed per scale (§4) and generated from the
 recorded seed. Changing a mix, a size, or a shape is a workload
 version change (§5).

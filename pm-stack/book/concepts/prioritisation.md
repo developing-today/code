@@ -11,34 +11,31 @@ The canonical statement of the model — the axes, the band↔profile mapping, w
 The model keeps three questions separate:
 
 1. **Importance** — how much the work matters. Set by Drew, or by an agent recording evidence on the issue. Never derived from urgency. In the queue contract it is a nullable, non-numeric assessment; null means _unassessed_, never zero.
-2. **Urgency** — how soon it must move. This is the one axis the queue stores: a task's integer `priority` is its intrinsic urgency under the `fleet.queue` v1 profile (§1).
+2. **Urgency** — how soon it must move. This is the one axis the queue stores: a task's integer `priority` is its intrinsic urgency under `fleet.queue` v1, stored in the inclusive range 1..=999 (§1).
 3. **Effective pressure** — what the situation does to an item right now: intrinsic urgency adjusted by hard-dependency position, verified deadlines, and temporary opportunity boosts. Pressure is derived, never stored as truth and never written back over intrinsic urgency. Only hard dependency edges transmit it, and inheritance alone never produces critical (10) or expedite (15).
 
 ## 1. Fleet queue priority: execution order
 
 Queue tasks carry a numeric `priority` — the stored urgency. The claimant and the console board take tasks in priority-then-age order: `ORDER BY (priority IS NULL), priority ASC, created_at ASC` (`console/src/work.ts` `board()`). A NULL priority means _untriaged_ and sorts last; nothing in the read path may invent a value for it. (The aggregator's queue projection currently fabricates `0` for NULL rows — a filed defect, #16860, not the contract.)
 
-The stored scale is the **`fleet.queue` v1 profile** (`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`): nine exact steps, lower = sooner, mapped to GitHub bands **by name, never by arithmetic**, and never snapped to a neighbour:
+The stored domain is every integer from **1 through 999**. Lower is sooner; values are never snapped to a named band or neighboring number. The names and labels below are orientation/projection anchors, not an exhaustive set of valid queue values:
 
-| Value | Name                            | GitHub projection   |
-| ----- | ------------------------------- | ------------------- |
-| 10    | critical                        | `priority/critical` |
-| 15    | expedite (ratified band, #7030) | `expedite`          |
-| 20    | high                            | `priority/high`     |
-| 25    | next-up (ratified band, #7030)  | `next-up`           |
-| 30    | (unnamed step)                  | —                   |
-| 40    | normal — the profile default    | `priority/normal`   |
-| 50    | (unnamed step)                  | —                   |
-| 70    | low                             | `priority/low`      |
-| 90    | (unnamed step)                  | —                   |
+| Anchor | Name                            | GitHub projection   |
+| ------ | ------------------------------- | ------------------- |
+| 10     | critical                        | `priority/critical` |
+| 15     | expedite (ratified band, #7030) | `expedite`          |
+| 20     | high                            | `priority/high`     |
+| 25     | next-up (ratified band, #7030)  | `next-up`           |
+| 40     | normal — the profile default    | `priority/normal`   |
+| 70     | low                             | `priority/low`      |
 
-Label → value happens at enqueue: a payload labelled `expedite` stores 15 and `next-up` stores 25, overriding the packet's stated value. Removing the last priority label does not change a stored value; it raises a triage need on the item.
+At enqueue, a named band label supplies its customary anchor when the packet has no explicit priority. An explicit in-range integer is otherwise preserved, whether or not it has a matching GitHub label. Removing the last priority label does not change a stored value; it raises a triage need on the item.
 
-**Reprioritize and the label write-back.** The queue's `reprioritize` verb changes a task's stored value and projects it back to GitHub: the verb writes the derived category into `reprioritize_sync_outbox`, and the broker (`queue_broker.rs`) applies it by removing the other `priority/*` labels and adding the mapped one. This write-back is the path that keeps the issue record and the queue record in agreement — and it is currently defective in exactly the place the ratified bands live: `resolve_priority` accepts only the 7-point scale `[10, 20, 30, 40, 50, 70, 90]`, so 15 and 25 can never be set through the verb, and reprioritizing a task stored at 15 rewrites its GitHub projection to `priority/high`, erasing the expedite band (filed as #16857; fix in flight). Until that lands, the write-back statements above describe the mechanism, with the 15/25 round-trip known-broken.
+**Reprioritize and the label write-back.** The queue's `reprioritize` verb changes a task's stored integer and projects it back to GitHub: the verb writes the derived category into `reprioritize_sync_outbox`, and the broker (`queue_broker.rs`) applies it by removing the other `priority/*` labels and adding the mapped label for a named anchor. An unanchored in-range integer is retained without a priority mirror label. The free-integer validation and anchor-only projection are implemented by #19177; 15 and 25 retain their `expedite` and `next-up` projections.
 
 **Historical: the 2026-11-12 programme→band mapping.** The 2026-11-12 reprioritisation scheme (`pm-stack/design-reprioritization-2026-11-12.md`) mapped programmes to bands — P1–P3 at band 20, P4–P6 at band 30, P7–P9 at band 40 — and recorded the re-banding as applied on 2026-11-12 by the queue lane. Traced against current code for this chapter (2026-11-29): **no code implements a programme→band mapping**. Packets state their priority values directly, and no queue or console path derives a value from a programme number. The mapping is a historical one-off re-banding, not a running system, and is recorded here only so nobody re-derives it as live behaviour.
 
-The console writes stored values directly: `PRIORITY_SCALE = [10, 15, 20, 25, 30, 40, 50, 70, 90]` in `console/src/ops.ts` — the full profile step set since the #16858 fix landed — and `Ops.setTaskPriority` validates against that scale. An owner prompt submitted from the console takes the top band, 10 (`promptPacket` in `console/src/work.ts`).
+The console writes stored values directly; `Ops.setTaskPriority` validates the same 1..=999 range and preserves the integer. A named priority label files at its customary anchor. An owner prompt submitted from the console takes the critical anchor, 10 (`promptPacket` in `console/src/work.ts`).
 
 ## 2. Issue rank labels: the ranked-issues view and console filing
 
@@ -95,9 +92,11 @@ Decisions are recorded in a ledger, separate from all the records above. `pm-sta
 
 The `/quota` surface carries an adjacent mechanism: pool and route guidance, forecasts, and reweight proposals in `aggregator/src/quota-guidance*.ts`, `quota-forecast*.ts`, and `quota-reweight*.ts`, with `scripts/quota-reweight-proposals.ts` and `scripts/quota-weekly-review.ts`. These are proposals recorded as records and pull requests. They do not reprioritise silently. Detail beyond this pointer is UNVERIFIED in the survey this chapter rests on; the surfaces themselves are described in [Health, quota and usage surfaces](health-surfaces.md), and quota figures live in the LLM-plans chapters, not here.
 
-## Implementation status (snapshot 2026-11-29)
+## Historical implementation status (snapshot 2026-11-29)
 
-Honest state, mirroring the canonical model's status section:
+This is an as-of snapshot, not current implementation status. PR #19186 and slice 5 of #19177 supersede the priority-domain, mobile-adapter and help-text findings below.
+
+At the time, the implementation status mirrored the canonical model's section:
 
 - **Live today:** one stored integer per queue task on the `fleet.queue` v1 profile; claim order `(priority IS NULL), priority ASC, created_at ASC`; the label-band override at enqueue (15/25); the intake ladder and shortlist order (§3); needs-user 1–5 (§4).
 - **Landed as a pure contract, not yet wired into the broker:** the v1 profile's typed contract, the protected-write gate for Drew's expedite set, aging / boost / hysteresis evaluation, and priority explanations (`work/priority.rs`).

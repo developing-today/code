@@ -2,7 +2,7 @@
 
 The aggregator dashboard is a Bun application: routing in `pm-stack/aggregator/src/server.ts`, the page manifest in `pm-stack/aggregator/src/pages.ts`, renderers in `pm-stack/aggregator/src/render.ts`. It binds `127.0.0.1:4870` and the tailnet address. In public it sits behind the console gate at `pm.security.cab`: the console proxies non-`/console` GET and HEAD paths to the dashboard for a signed-in owner.
 
-This chapter covers all 33 aggregator routes: the 26 manifest pages in `PAGES` (`pages.ts`) and the 7 detail and sub-routes under them. (The original survey census of 2026-11-23 counted 23 pages and 29 routes; the census was re-verified against `pages.ts` on 2026-11-30, #17260.) Manifest entries carry a navigation group from `PAGE_GROUPS` in the same file — Overview, Work, Ops, System — and a curation flag, `nav: primary` or `nav: dropdown` (the #1497 curation). Every entry below follows the same shape: what the page is, its inputs, its defaults where the survey gives them, its behaviour, and its failure shapes where the survey records them. The HTTP and API surface behind these pages is in [Aggregator HTTP routes and API](aggregator-routes.md); the phone surface is in [The console, view by view](console-views.md).
+This chapter covers all 34 aggregator routes: the 27 manifest pages in `PAGES` (`pages.ts`) and the 7 detail and sub-routes under them. (The original survey census of 2026-11-23 counted 23 pages and 29 routes; the census was re-verified against `pages.ts` on 2026-11-30, #17260, and again on 2026-12-03 after the `/ask` page landed, #18557.) Manifest entries carry a navigation group from `PAGE_GROUPS` in the same file — Overview, Work, Ops, System — and a curation flag, `nav: primary` or `nav: dropdown` (the #1497 curation). Every entry below follows the same shape: what the page is, its inputs, its defaults where the survey gives them, its behaviour, and its failure shapes where the survey records them. The HTTP and API surface behind these pages is in [Aggregator HTTP routes and API](aggregator-routes.md); the phone surface is in [The console, view by view](console-views.md).
 
 ## `/` — Overview
 
@@ -144,6 +144,13 @@ This chapter covers all 33 aggregator routes: the 26 manifest pages in `PAGES` (
 - **Inputs:** The manifest names the twin `/api/prompt/threads`. The full prompt route family is in [Aggregator HTTP routes and API](aggregator-routes.md).
 - **Behaviour:** A prompt submitted with notifications on receives a `prompt`-class push when it is answered or fails.
 - **Failure shapes:** A failed prompt is one of the two events that trigger the `prompt`-class push.
+
+## `/ask` — Ask
+
+- **What it is:** The grounded conversational surface (#1255 v1 slice 1, #18557): read-only answers from registered aggregator sources only, every factual item carrying its canonical citation plus observedAt/freshness; no action can be submitted from here. Manifest group Work, `nav: dropdown`.
+- **Inputs:** Machine twin: `/api/ask.json`. The answer service (`src/ask.ts`) may read only registered aggregator sources (the registered readers are projects and board); it imports no store, no fetch, and no actions surface.
+- **Behaviour:** Every factual answer item carries a canonical citation (ref, title, url) plus the source's `observedAt` and freshness state, taken from the source read itself, never inferred. A turn is a pure function of the registered readers' current reads: the server persists nothing in the ask path, so a read-only turn structurally cannot submit an action.
+- **Failure shapes:** Fixture-backed, stale, missing, and unavailable sources are named explicitly in the answer. Unknown sources and unmatched questions are refused with an explanation (or a clarification request) instead of an answer filled from model memory.
 
 ## `/program` — Program status
 

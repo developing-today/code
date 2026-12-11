@@ -58,7 +58,16 @@
 //! - [`MatchKind::Prefix`]: Name/hash starts with query (good)
 //! - [`MatchKind::Contains`]: Name/hash contains query anywhere (okay)
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{fmt, net::SocketAddr, path::Path, sync::Arc, time::Duration};
+
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
+use id_core::signed_envelope::{Envelope as SignedEnvelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 
 use anyhow::{Context, Result};
 use futures_lite::StreamExt;
@@ -84,6 +93,167 @@ fn is_reserved_archive_reference_key(key: &[u8]) -> bool {
         key,
         b"archive.rename" | b"archive.replace" | b"archive.owner"
     )
+}
+
+/// Signing domain of the meta-protocol admission carrier (P-ING-03,
+/// issue #10192): the payload is the postcard encoding of a
+/// [`MetaRequest`].
+pub const META_PROTOCOL_DOMAIN: &str = "id/sync/meta";
+
+/// Meta-protocol request ingress routed through the fixed admission
+/// pipeline (P-ING-03, issue #10192).
+///
+/// The carrier gate enforces domain separation, postcard decoding of
+/// [`MetaRequest`], and refusal of reserved archive-reference tag
+/// mutations (`archive.rename`, `archive.replace`, `archive.owner`)
+/// before any prepare hook runs or any ledger entry is written.
+pub struct MetaProtocolAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl fmt::Debug for MetaProtocolAdmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MetaProtocolAdmission")
+            .finish_non_exhaustive()
+    }
+}
+
+impl MetaProtocolAdmission {
+    /// Builds an admission adapter over a ready pipeline whose gate
+    /// policy admits [`META_PROTOCOL_DOMAIN`].
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable adapter persisting its operation ledger at
+    /// `dir/admission-ledger` and outbox journal at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits one signed [`MetaRequest`] carrier through the fixed
+    /// pipeline and runs `commit` only after all admission stages pass.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused.
+    pub fn admit_request<T>(
+        &self,
+        operation_id: OperationId,
+        carrier: &SignedEnvelope,
+        context: &AdmissionContext,
+        commit: impl FnOnce(&MetaRequest) -> Result<T, String>,
+    ) -> Result<MetaProtocolAdmissionOutcome<T>, LifecycleRejection> {
+        let request = check_meta_carrier(carrier)?;
+        let mut slot: Option<T> = None;
+        let outcome = self
+            .pipeline
+            .run(operation_id, carrier, context, |_commit| {
+                let committed = commit(&request)?;
+                slot = Some(committed);
+                Ok(())
+            })?;
+        match outcome {
+            PipelineOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+            } => match slot {
+                Some(result) => Ok(MetaProtocolAdmissionOutcome::Committed {
+                    receipt,
+                    annotations,
+                    pending_outbox,
+                    follow_ups,
+                    policy_epoch,
+                    request,
+                    result,
+                }),
+                None => Err(LifecycleRejection::CommitFailed {
+                    problem: "the commit step did not record its meta-protocol outcome".to_owned(),
+                }),
+            },
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                Ok(MetaProtocolAdmissionOutcome::AlreadyCommitted { receipt })
+            }
+        }
+    }
+}
+
+/// Outcome of one pipeline-backed meta-protocol request admission.
+#[derive(Debug)]
+pub enum MetaProtocolAdmissionOutcome<T> {
+    /// The request committed in this run.
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The decoded meta request.
+        request: MetaRequest,
+        /// The caller's commit-step result.
+        result: T,
+    },
+    /// The operation was already committed earlier; no hook or commit ran.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn check_meta_carrier(carrier: &SignedEnvelope) -> Result<MetaRequest, LifecycleRejection> {
+    if carrier.body.domain != META_PROTOCOL_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the meta-protocol carrier domain",
+            },
+        )));
+    }
+    let request: MetaRequest = postcard::from_bytes(&carrier.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a decodable postcard MetaRequest payload",
+        }))
+    })?;
+    match &request {
+        MetaRequest::SetTag { key, .. } | MetaRequest::DelTag { key, .. }
+            if is_reserved_archive_reference_key(key) =>
+        {
+            return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+                problem: "reserved archive reference tag key cannot be mutated via meta protocol"
+                    .to_owned(),
+            }));
+        }
+        _ => {}
+    }
+    Ok(request)
 }
 
 #[cfg(test)]
@@ -694,6 +864,15 @@ pub enum MetaRequest {
     /// (#2147), with live addresses. OPERATOR-ONLY, like
     /// [`MetaRequest::Publish`]: the live set is operator state.
     ListPublications,
+    /// Register complete content by hash, archiving a different destination.
+    /// No mutable staging filename is consulted or cleaned up (#20214).
+    /// Appended to preserve all existing postcard request discriminants.
+    PutReplacing {
+        /// Destination name.
+        filename: String,
+        /// Exact uploaded content to install.
+        hash: Hash,
+    },
 }
 
 impl MetaRequest {
@@ -702,6 +881,7 @@ impl MetaRequest {
         matches!(
             self,
             Self::Put { .. }
+                | Self::PutReplacing { .. }
                 | Self::Delete { .. }
                 | Self::Rename { .. }
                 | Self::Copy { .. }
@@ -1293,6 +1473,14 @@ impl MetaProtocol {
                     message: e.to_string(),
                 },
             },
+            MetaRequest::PutReplacing { filename, hash } => {
+                match ops.put_replacing(&filename, hash).await {
+                    Ok(()) => MetaResponse::Put { success: true },
+                    Err(e) => MetaResponse::Error {
+                        message: e.to_string(),
+                    },
+                }
+            }
             MetaRequest::Get { filename } => {
                 get_file_lookup(self.store.tags().get(&filename).await)
             }
@@ -2490,6 +2678,13 @@ mod tests {
                     replace: false,
                 },
                 15,
+            ),
+            (
+                MetaRequest::PutReplacing {
+                    filename: s.clone(),
+                    hash: h,
+                },
+                19,
             ),
         ];
         for (req, idx) in &requests {

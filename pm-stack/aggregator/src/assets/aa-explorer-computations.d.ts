@@ -30,8 +30,28 @@ export function applyInequalityFilters<T extends { key: string }>(
   conditions: Array<{ metric: string; op: string; value: string }>,
 ): T[];
 export function logEdges(values: Array<number | null | undefined>, count: number): number[];
-export function scoreEdges<T extends { score?: number | null }>(rows: T[], count: number): number[];
+export function normalizeBandFractions(value: unknown): number[] | null;
+export function uniformBandFractions(count: number): number[];
+export function scoreEdges<T extends { score?: number | null }>(
+  rows: T[],
+  count: number,
+  bandFractions?: number[] | null,
+): number[];
 export function bandIndex(value: number, edges: number[]): number;
+export function splitScoreBand<T extends { score?: number | null }>(
+  rows: T[],
+  bandFractions: number[],
+  index: number,
+):
+  | { ok: true; fractions: number[]; cut: number; leftCount: number; rightCount: number }
+  | { ok: false; reason: string };
+export function mergeScoreBands(bandFractions: number[], boundaryIndex: number): number[] | null;
+export const BAND_OVERRIDE_KEYS: string[];
+export function bandSettings(
+  settings: Record<string, string | number>,
+  overrides: Record<string, Record<string, string | number | null>> | null | undefined,
+  tier: number | string,
+): { settings: Record<string, string | number>; overridden: string[] };
 export function computeRecommendations<
   T extends { key: string; score?: number | null; cost?: number | null; time?: number | null; creator: string },
 >(
@@ -39,11 +59,16 @@ export function computeRecommendations<
   settings: Record<string, string | number>,
   bandCount: number | string,
   scoreName: string,
+  overrides?: Record<string, Record<string, string | number | null>> | null,
+  bandFractions?: number[] | null,
 ): {
   bands: Array<{
     members: T[];
     picks: Array<{ p: T; factor: number }>;
     decision: Record<string, string>;
+    tier: number;
+    settings: Record<string, string | number>;
+    overridden: string[];
     [key: string]: unknown;
   }>;
   empty: string | null;
@@ -90,9 +115,23 @@ export function costScoreTail<T extends { cost?: number | null; score?: number |
   points: T[],
   binCount?: number,
 ): Array<{ cost: number; score: number }>;
+export interface ProjectTaskSettings extends Record<string, number | string> {
+  turns?: number;
+  inputTokens?: number;
+  answerTokens?: number;
+  thinkingTokens?: number;
+  cacheReadPct?: number;
+  writesPct?: number;
+  overheadSec?: number;
+  window?: string;
+  /** Multiplies measured tokens per second; 1 preserves the measured rate. */
+  throughputFactor?: number;
+  /** Multiplies measured time to first token; 1 preserves measured latency. */
+  latencyFactor?: number;
+}
 export function projectTask(
   model: any,
-  settings: Record<string, number | string>,
+  settings: ProjectTaskSettings,
   aaPoints: any[],
   caiPoints: any[],
 ): { cost: number | null; time: number | null; band: any };
@@ -121,6 +160,7 @@ export function applyChartLimit<T>(
   spec: { mode?: unknown; value?: unknown } | null | undefined,
 ): T[];
 export function capPointsPerBand<T>(rows: T[], maxPer: unknown, bandOf: (row: T) => string | number): T[];
+export function toggleCompareSelection(selected: string[], modelId: string, limit?: number): string[];
 export type ChartMagnify = "fit" | "150" | "200";
 export function resolveMagnify(mag: unknown): ChartMagnify;
 export function magnifyWidth(mag: unknown): string;

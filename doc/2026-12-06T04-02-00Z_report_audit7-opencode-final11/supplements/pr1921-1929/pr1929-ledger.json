@@ -1,0 +1,24 @@
+{
+  "pr": 1929,
+  "url": "https://github.com/developing-today-forks/opencode/pull/1929",
+  "verdict": "audit:complete",
+  "spawning_issues": [1891],
+  "issue_url": "https://github.com/developing-today-forks/opencode/issues/1891",
+  "reason": "Adds a session-filtered newest-first route_attempt query, pure per-attempt serving readout and newest-assistant-message failover derivation, and wires both structured and human-readable serving data into the existing sanctioned route_usage surface when a session is named. Provider/model/variant and attempted-versus-served leaf come from recorded attempts, not the declared session model, so an external API model switch does not stale the readout. Tests cover failover, one-leaf/no-history behavior, older-turn isolation and another-session exclusion. All changes are readout/derivation/tests; routing behavior is untouched. The final issue criteria explicitly permit an on-request route_attempt-backed surface rather than requiring session-info specifically.",
+  "acceptance_coverage": [
+    "On-request sanctioned per-step/provider/model readout",
+    "Serving leaf distinct from declared model ref",
+    "Attempted-to-served failover reported",
+    "Named session SQL filtering plus isolation test",
+    "No routing-behavior changes"
+  ],
+  "test_evidence": "PR reports88 targeted tests and typecheck passing. Later issue1891 comments describe production consumption by code8176/8178 and correct an initially conflated deployment-pin claim; treated as attributed downstream corroboration only, not independent external-PR audit.",
+  "evidence": [
+    "https://github.com/developing-today-forks/opencode/pull/1929/files",
+    "https://github.com/developing-today-forks/opencode/issues/1891#issuecomment-6704685420",
+    "https://github.com/developing-today-forks/opencode/issues/1891#issuecomment-6774199207"
+  ],
+  "remainder": [],
+  "uncertainty": "No fresh live model-switch scenario or runtime test was run. Named-session filtering establishes no accidental row mixing; it is not a new authorization boundary preventing an operator from naming another session.",
+  "merge_commit_sha": "03c8dc4478c45694e64a93b4908fc9f4379e0c40"
+}

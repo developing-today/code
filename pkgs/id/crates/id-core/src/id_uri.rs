@@ -397,9 +397,36 @@ fn parse_reg_name(host: &str) -> Result<String, IdUriError> {
     let decoded = String::from_utf8(percent_decode(host)).map_err(|_err| IdUriError::BadHost {
         host: host.to_owned(),
     })?;
+    // The encoded spelling was validated above, but decoding can
+    // produce characters the raw spelling could not contain: URI
+    // delimiters (`/ ? # @ : [ ]` and friends), controls, or a bare
+    // `%`. Written verbatim into the canonical form they would be
+    // re-read structurally on the next parse, changing the host and
+    // namespace, so a decoded ASCII character must satisfy the same
+    // reg-name policy as a raw one (unreserved or sub-delim).
+    for ch in decoded.chars() {
+        if ch.is_ascii() && !is_unreserved(ch) && !is_sub_delim(ch) {
+            return Err(IdUriError::InvalidCharacter {
+                component: Component::Host,
+                ch,
+            });
+        }
+    }
     let ascii = idna::domain_to_ascii(&decoded).map_err(|_err| IdUriError::BadHost {
         host: host.to_owned(),
     })?;
+    // IDNA mapping can likewise produce a delimiter from a non-ASCII
+    // spelling (a fullwidth solidus maps to `/`, for example), and
+    // `domain_to_ascii` does not filter its output for URI use. Apply
+    // the same policy to the mapped form before it is stored.
+    if ascii
+        .chars()
+        .any(|ch| ch.is_ascii() && !is_unreserved(ch) && !is_sub_delim(ch))
+    {
+        return Err(IdUriError::BadHost {
+            host: host.to_owned(),
+        });
+    }
     if ascii.is_empty() {
         return Err(IdUriError::EmptyHost);
     }
@@ -602,6 +629,39 @@ mod tests {
         ));
     }
 
+    // Oracle: every accepted URI reparses from `to_string()` to an
+    // equal `IdUri`. A host delimiter produced by percent-decoding or
+    // IDNA mapping would be re-read structurally, so every such
+    // spelling is rejected at parse time.
+    #[test]
+    fn encoded_host_delimiters_are_rejected() {
+        // The issue's recipe: this must not parse at all (it previously
+        // produced host "good/evil" and reparsed as host "good",
+        // namespace "evil").
+        for enc in [
+            "%2F", "%3F", "%23", "%40", "%3A", "%5B", "%5D", "%5C", "%25", "%7C", "%5E", "%3C",
+            "%3E", "%22", "%7B", "%7D", "%20", "%00", "%7F",
+        ] {
+            let input = format!("id://good{enc}evil/ns");
+            assert!(IdUri::parse(&input).is_err(), "{input}");
+        }
+        // Raw Unicode that IDNA maps onto a delimiter is rejected too
+        // (fullwidth solidus and fullwidth colon).
+        assert!(IdUri::parse("id://good\u{FF0F}evil/ns").is_err());
+        assert!(IdUri::parse("id://good\u{FF1A}evil/ns").is_err());
+        // Valid spellings keep working: percent-encoded unreserved
+        // letters decode, Unicode becomes punycode, IPv6 is untouched.
+        assert_eq!(canonical("id://%67ood.example/ns"), "id://good.example/ns");
+        assert_eq!(
+            canonical("id://b%C3%BCcher.example/docs/x"),
+            "id://xn--bcher-kva.example/docs/x"
+        );
+        assert_eq!(
+            canonical("id://[2001:DB8::1]:7/ns"),
+            "id://[2001:db8::1]:7/ns"
+        );
+    }
+
     #[test]
     fn fragment_is_client_side_only() {
         let uri = IdUri::parse("id://h/ns/a#here").unwrap();
@@ -778,6 +838,22 @@ mod tests {
                 prop_assert_eq!(again.to_string(), text);
                 let want: Vec<Vec<u8>> = segments.iter().map(|s| percent_decode(s)).collect();
                 prop_assert_eq!(parsed.segment_bytes(), want);
+            }
+
+            // Oracle: an accepted URI reparses from its canonical form
+            // to an equal value, so a percent-encoded host delimiter at
+            // any position must be rejected, never stored.
+            #[test]
+            fn encoded_host_delimiters_never_parse(
+                prefix in "[a-z]{1,4}",
+                suffix in "[a-z]{1,4}",
+                enc in proptest::sample::select(vec![
+                    "%2F", "%3F", "%23", "%40", "%3A", "%5B", "%5D", "%5C", "%25", "%7C",
+                    "%20", "%00",
+                ]),
+            ) {
+                let input = format!("id://{prefix}{enc}{suffix}/ns");
+                prop_assert!(IdUri::parse(&input).is_err(), "{}", input);
             }
         }
     }

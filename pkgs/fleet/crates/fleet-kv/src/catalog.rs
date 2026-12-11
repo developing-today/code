@@ -73,6 +73,28 @@ const PARTITION: Roles = Roles {
     writer: None,
 };
 
+/// An archived blob reference: the partition's owner, and the scope the
+/// value was uploaded under, checked against its namespace like any address.
+const ARCHIVE_BLOB: Roles = Roles {
+    scope: Some(10),
+    registry: Some(11),
+    namespace: Some(4),
+    owner: Some(1),
+    writer: None,
+};
+
+/// The read door's archive reference lookup (#18773): the row is found
+/// by the scope it was archived under, checked against its namespace
+/// like any address; no owner argument travels, because the scope is
+/// the owner's (a private scope names one (owner, context) pair).
+const ARCHIVE_REFERENCE: Roles = Roles {
+    scope: Some(1),
+    registry: Some(2),
+    namespace: Some(3),
+    owner: None,
+    writer: None,
+};
+
 const NONE: Roles = Roles {
     scope: None,
     registry: None,
@@ -157,6 +179,12 @@ pub fn entries() -> Vec<Entry> {
         entry("archive.clear", Write, archive::ARCHIVE_CLEAR, PARTITION),
         entry("archive.insert", Write, archive::ARCHIVE_INSERT, PARTITION),
         entry(
+            "archive.blob_insert",
+            Write,
+            archive::ARCHIVE_BLOB_INSERT,
+            ARCHIVE_BLOB,
+        ),
+        entry(
             "archive.checkpoint_upsert",
             Write,
             archive::CHECKPOINT_UPSERT,
@@ -169,6 +197,12 @@ pub fn entries() -> Vec<Entry> {
             PARTITION,
         ),
         entry("archive.read", Read, archive::ARCHIVE_READ, PARTITION),
+        entry(
+            "archive.blob_reference",
+            Read,
+            archive::ARCHIVE_BLOB_REFERENCE,
+            ARCHIVE_REFERENCE,
+        ),
         entry(
             "blob.cas_receipt_insert",
             Write,

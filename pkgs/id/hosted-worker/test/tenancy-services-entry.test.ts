@@ -213,10 +213,7 @@ test("credential revocation revokes the caller's own credential through the entr
   seedActiveTenant(dbFor(A));
   const mint = await worker.fetch(post("/v1/tenant/credentials", { scope: "readwrite" }), env as never);
   const { credential_id } = (await mint.json()) as { credential_id: string };
-  const r = await worker.fetch(
-    post("/v1/tenant/credentials/revoke", { credentialId: credential_id }),
-    env as never,
-  );
+  const r = await worker.fetch(post("/v1/tenant/credentials/revoke", { credentialId: credential_id }), env as never);
   assert.equal(r.status, 200);
   assert.deepEqual(await r.json(), { credential_id, revoked: true });
   assert.equal(revoked.length, 1, "the issuer's deny-list hook was called with the jti");
@@ -260,10 +257,7 @@ test("identity links are served through the entry point under the H2 ceremony", 
 
   // The last-door guard: the account's single active door cannot
   // be dropped without a replacement.
-  const guarded = await worker.fetch(
-    post("/v1/tenant/identity-links/unlink", { door: "github" }),
-    env as never,
-  );
+  const guarded = await worker.fetch(post("/v1/tenant/identity-links/unlink", { door: "github" }), env as never);
   assert.equal(guarded.status, 409);
   assert.equal(((await guarded.json()) as { error: string }).error, "last_door_guard");
 
@@ -272,10 +266,7 @@ test("identity links are served through the entry point under the H2 ceremony", 
     env as never,
   );
   assert.equal(second.status, 200);
-  const unlinked = await worker.fetch(
-    post("/v1/tenant/identity-links/unlink", { door: "github" }),
-    env as never,
-  );
+  const unlinked = await worker.fetch(post("/v1/tenant/identity-links/unlink", { door: "github" }), env as never);
   assert.equal(unlinked.status, 200);
   const after = await worker.fetch(front("/v1/tenant/identity-links"), env as never);
   const links = ((await after.json()) as { links: { door: string; unlinkedAt: string | null }[] }).links;

@@ -95,6 +95,12 @@ async fn live_world() -> (Router, EndpointAddr, String, String) {
     )
 }
 
+/// The program identity a verified TUI join presents for the live
+/// world's module: a raw wasm install has no signed release.
+fn tic_tac_toe() -> frames::ModuleIdentity {
+    frames::ModuleIdentity::module(&module_hash(TIC_TAC_TOE))
+}
+
 /// Receive the next host frame, failing on timeout or a closed
 /// session.
 async fn next_frame(client: &mut WorldClient) -> Value {
@@ -140,12 +146,15 @@ async fn fold_until_event(session: &mut Session, client: &mut WorldClient, seque
 /// Join fresh, folding the snapshot and the first view.
 async fn join_fresh(client: &mut WorldClient, capability: &str) -> Session {
     client
-        .send_json(&frames::join(capability, None, None).unwrap())
+        .send_json(&frames::join_verified(capability, None, None, &tic_tac_toe()).unwrap())
         .await
         .unwrap();
     let mut session = Session::new();
     let snapshot = next_frame(client).await;
-    assert_eq!(snapshot["type"], "snapshot");
+    assert_eq!(
+        snapshot["type"], "snapshot",
+        "join answered with a non-snapshot frame: {snapshot}"
+    );
     assert_eq!(session.apply(&snapshot), Ok(Update::Snapshot));
     let view = next_frame(client).await;
     assert_eq!(view["type"], "view");
@@ -285,7 +294,7 @@ async fn live_reconnect_resumes_contiguous_and_resnapshots_on_gap() {
     let mut bo = WorldClient::connect(&client_ep, addr.clone())
         .await
         .unwrap();
-    bo.send_json(&frames::join(&bo_cap, None, None).unwrap())
+    bo.send_json(&frames::join_verified(&bo_cap, None, None, &tic_tac_toe()).unwrap())
         .await
         .unwrap();
     // Drain bo's join frames until its stream is live (snapshot then
@@ -327,7 +336,9 @@ async fn live_reconnect_resumes_contiguous_and_resnapshots_on_gap() {
         .await
         .unwrap();
     client
-        .send_json(&frames::join(&tui_cap, Some(3), resume.as_deref()).unwrap())
+        .send_json(
+            &frames::join_verified(&tui_cap, Some(3), resume.as_deref(), &tic_tac_toe()).unwrap(),
+        )
         .await
         .unwrap();
     fold_until_event(&mut session, &mut client, 4).await;
@@ -357,7 +368,7 @@ async fn live_reconnect_resumes_contiguous_and_resnapshots_on_gap() {
     drop(client);
     let mut client = WorldClient::connect(&client_ep, addr).await.unwrap();
     client
-        .send_json(&frames::join(&tui_cap, None, None).unwrap())
+        .send_json(&frames::join_verified(&tui_cap, None, None, &tic_tac_toe()).unwrap())
         .await
         .unwrap();
     let snapshot = next_frame(&mut client).await;
@@ -368,6 +379,25 @@ async fn live_reconnect_resumes_contiguous_and_resnapshots_on_gap() {
         "a fresh live snapshot re-establishes state"
     );
     assert!(session.events().is_empty());
+
+    let _ = router;
+}
+
+#[tokio::test]
+async fn live_join_without_the_module_identity_is_denied() {
+    let (router, addr, tui_cap, _bo_cap) = live_world().await;
+    let client_ep = endpoint().await;
+
+    // #19253: with a module active, a join that names no program is
+    // refused before any snapshot, so the shell binds every join to
+    // the identity it verified.
+    let mut client = WorldClient::connect(&client_ep, addr).await.unwrap();
+    client
+        .send_json(&frames::join(&tui_cap, None, None).unwrap())
+        .await
+        .unwrap();
+    let refusal = next_frame(&mut client).await;
+    assert_eq!(refusal["type"], "error");
 
     let _ = router;
 }

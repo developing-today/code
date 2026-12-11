@@ -53,7 +53,7 @@ figures.
 ## Where its detail lives
 
 - Book: the [Project Management book](https://developing-today.github.io/code/pm/) —
-  **live** at `/code/pm/` (59 chapters, sources at `pm-stack/book/`).
+  **live** at `/code/pm/` (61 chapters, sources at `pm-stack/book/`).
 - This programme's slice: the PM book's [high-level
   roadmap](https://developing-today.github.io/code/pm/development/high-level-roadmap.html)
   carries items 26, 27, 29 and 30 in full; live issue tracking and the

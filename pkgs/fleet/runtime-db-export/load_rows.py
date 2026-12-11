@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Generic loader: read a JSON spec from stdin, build upsert SQL, and run
-it against the Turso DB `fleet-mirror` (repointed 2026-11-06 from
+it against Turso `fleet-mirror` by default or the D1 Gateway selected by
+RDE_D1GW_URL. The Turso landing side was repointed 2026-11-06 from
 muse-dev2 Supabase; the PG loader was removed 2026-11-23 under code#13245
-once the muse-dev2 project itself was gone, and schema.sql remains as the
-record of the old landing side). Used by the runtime-db-export job for
-every unit.
+once that project was gone, and schema.sql remains as the record of the old
+landing side. Used by the runtime-db-export job for every unit.
+
+Command line: no flags or positionals; parse strictly before reading stdin
+or reaching a database.
 
 Spec (JSON on stdin) — unchanged from the PG loader:
 {
@@ -25,7 +28,9 @@ Spec (JSON on stdin) — unchanged from the PG loader:
 With history_table set (mutable mirrors only): before the upsert, the OLD
 mirror version of every row whose payload_hash differs is appended to the
 history table with valid_from = the old row's exported_at, valid_to = now.
-Unchanged rows are not touched (the upsert carries a hash-difference WHERE).
+The old rows join against one CTE of incoming keys and hashes, so the D1
+path needs no TEMP table or cross-request baton. Unchanged rows are not
+touched (the upsert carries a hash-difference WHERE).
 
 Shapes match the rows the 2026-11-06 Turso migration copy already holds:
 dates as YYYY-MM-DD text, timestamps as ISO-8601 UTC text, JSON columns as
@@ -37,9 +42,10 @@ for rows whose texts differ — hashes are self-consistent from then on).
 
 Exit 0 on success (prints "loaded N rows into <table>"), 1 on failure.
 A failed call changes nothing else. Transport details (token by name,
-pipeline, staging mode): see turso_client.py.
+Turso pipeline, D1 Gateway batch mode, and staging mode): see turso_client.py.
 """
 
+import argparse
 import hashlib
 import json
 import sys
@@ -62,7 +68,8 @@ def epoch_text(v, mult):
     return (base + timedelta(hours=int(v))).isoformat()
 
 
-def main():
+def main(argv=None):
+    argparse.ArgumentParser(description=__doc__, allow_abbrev=False).parse_args(argv)
     spec = json.load(sys.stdin)
     rows = [
         {k: v for k, v in r.items() if not k.startswith("_")}
@@ -128,34 +135,30 @@ def main():
     )
     collist = ", ".join(all_cols)
     ph = ", ".join("?" for _ in all_cols)
-    if hist_phys:
-        # stage the page in a temp table for the history archive step
-        # (SQLite upserts cannot source from SELECT, so the upsert
-        # itself below is VALUES-based; the archive is a plain
-        # INSERT..SELECT and can read the staged page)
-        stmts.append((f"CREATE TEMP TABLE rde_incoming ({collist})", []))
-        stmts.append(("DELETE FROM rde_incoming", []))
-        for vals in prepared:
-            stmts.append(
-                (
-                    f"INSERT INTO rde_incoming ({collist}) VALUES ({ph})",
-                    [vals.get(c) for c in all_cols],
-                )
-            )
-        on = " AND ".join(f"m.{k} = i.{k}" for k in conflict)
-        stmts.append(
-            (
-                f"INSERT INTO {hist_phys} ({', '.join(conflict)}, payload, payload_hash, valid_from, valid_to) "
-                f"SELECT {', '.join('m.' + k for k in conflict)}, m.payload, m.payload_hash, m.exported_at, ? "
-                f"FROM {table} m JOIN rde_incoming i ON {on} "
-                f"WHERE m.payload_hash <> i.payload_hash",
-                [now],
-            )
-        )
     values_sql = ", ".join(f"({ph})" for _ in prepared)
     values_args = []
     for vals in prepared:
         values_args += [vals.get(c) for c in all_cols]
+    if hist_phys:
+        # D1 Gateway has no session batons and rejects TEMP tables. Keep
+        # the incoming keys and hashes in one CTE statement so the history
+        # archive works inside one D1 batch as well as a Turso pipeline.
+        incoming_cols = conflict + ["payload_hash"]
+        incoming_ph = ", ".join("?" for _ in incoming_cols)
+        incoming_values_sql = ", ".join(f"({incoming_ph})" for _ in prepared)
+        incoming_values_args = [vals.get(c) for vals in prepared for c in incoming_cols]
+        on = " AND ".join(f"m.{k} = i.{k}" for k in conflict)
+        stmts.append(
+            (
+                f"WITH rde_incoming ({', '.join(incoming_cols)}) AS "
+                f"(VALUES {incoming_values_sql}) "
+                f"INSERT INTO {hist_phys} ({', '.join(conflict)}, payload, payload_hash, valid_from, valid_to) "
+                f"SELECT {', '.join('m.' + k for k in conflict)}, m.payload, m.payload_hash, m.exported_at, ? "
+                f"FROM {table} m JOIN rde_incoming i ON {on} "
+                f"WHERE m.payload_hash <> i.payload_hash",
+                incoming_values_args + [now],
+            )
+        )
     insert = f"INSERT INTO {table} ({collist}) VALUES {values_sql}"
     if hist_phys:
         set_cols = [c for c in all_cols if c not in conflict]
@@ -174,9 +177,6 @@ def main():
         else:
             insert += " ON CONFLICT DO NOTHING"
     stmts.append((insert, values_args))
-    if hist_phys:
-        stmts.append(("DROP TABLE IF EXISTS rde_incoming", []))
-
     turso_client.client().execute(stmts)
     print(f"loaded {len(prepared)} rows into {table_spec}")
 

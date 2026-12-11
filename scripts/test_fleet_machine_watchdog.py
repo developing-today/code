@@ -11,7 +11,11 @@ Run: python3 -m unittest scripts.test_fleet_machine_watchdog
 """
 
 import importlib.util
+import os
 import pathlib
+import shutil
+import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -138,6 +142,64 @@ class BuildHealthTests(unittest.TestCase):
         health = build(facts(), queue=(None, "queue store settings unavailable"))
         self.assertEqual(health["checks"]["last_queue_job"]["state"], "unknown")
         self.assertEqual(health["status"], "healthy")
+
+
+@unittest.skipUnless(shutil.which("bash"), "needs bash for the remote shell leg")
+class RemoteProbeQuotingTests(unittest.TestCase):
+    """Oracle: code#20506. A registry value reaches the remote probe as
+    exactly the bytes declared, and shell syntax in it never runs.
+
+    The fleet shell transport is stood in for by a local relay that runs
+    the same `bash -lc <remote>` the target host would, and the probe is
+    replaced by one that echoes the environment it was given.
+    """
+
+    ECHO_PROBE = (
+        "import json, os\n"
+        "print(json.dumps({k: os.environ.get(k) for k in "
+        "('WD_SERVER_URL', 'WD_SESSIONS_URL', 'WD_NOW_MS', 'WD_WINDOW_MS')}))\n"
+    )
+
+    def run_remote(self, server_url):
+        relay = [
+            sys.executable,
+            "-c",
+            "import subprocess, sys; sys.exit(subprocess.call(sys.argv[3:]))",
+        ]
+        rec = record()
+        rec["access"] = {"ssh": "user@amd-6", "opencode_server": server_url}
+        original = watchdog.PROBE_PY
+        watchdog.PROBE_PY = self.ECHO_PROBE
+        try:
+            return watchdog.run_probe(rec, "fleet-shell", relay, NOW)
+        finally:
+            watchdog.PROBE_PY = original
+
+    def test_shell_syntax_in_the_server_url_is_data_not_commands(self):
+        with tempfile.TemporaryDirectory() as d:
+            marks = [os.path.join(d, f"pwned{i}") for i in range(4)]
+            hostile = (
+                f"http://127.0.0.1:13420;touch {marks[0]};"
+                f"$(touch {marks[1]})`touch {marks[2]}`'\"; touch {marks[3]} #"
+            )
+            facts, err = self.run_remote(hostile)
+            self.assertIsNone(err)
+            self.assertEqual(facts["WD_SERVER_URL"], hostile)
+            for mark in marks:
+                self.assertFalse(os.path.exists(mark), f"{mark} was created")
+
+    def test_plain_url_and_the_fixed_values_arrive_unchanged(self):
+        facts, err = self.run_remote("http://127.0.0.1:13420")
+        self.assertIsNone(err)
+        self.assertEqual(
+            facts,
+            {
+                "WD_SERVER_URL": "http://127.0.0.1:13420",
+                "WD_SESSIONS_URL": "http://127.0.0.1:3000/api/session",
+                "WD_NOW_MS": str(int(NOW.timestamp() * 1000)),
+                "WD_WINDOW_MS": str(watchdog.CADENCE_SECONDS * 1000),
+            },
+        )
 
 
 class PlacementViewTests(unittest.TestCase):

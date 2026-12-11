@@ -19,57 +19,57 @@ mcpx itself unless mcpx is configured `codemode: false`.
 
 Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
-| ID     | Difference                                                                | Labels                                                       | Where it exists                                                    | mcpx @ 05c78b2                                                                                                      | Value     | Effort | Risk |
-| ------ | ------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- | --------- | ------ | ---- |
-| PLG-01 | Plugin package `@opencode-ai/plugin` renamed `@opencode/plugin`           | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 @opencode-ai/plugin · v2 @opencode/plugin`            | ✗ — both files import the v1 name (#47)                                                                             | + high    | S      | high |
-| PLG-02 | Module shape: hooks-returning function vs `{id, setup\|effect}`           | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 function or {id?, server} · v2 {id, setup\|effect}`   | ✗ — v1 shape; v2 rejects the file (#47)                                                                             | + high    | M      | high |
-| PLG-03 | v1 legacy loader calls every export of a plugin file                      | `opencode v1 has` `has better replacement`                   | `opencode v1 ✓ · v2 default export only`                           | ✓ — helpers kept in a subdirectory                                                                                  | + low     | S      | med  |
-| PLG-04 | Plugin discovery: flat file glob vs files or directories                  | `opencode v1 has` `opencode v2 has`                          | `opencode v1 {plugin,plugins}/*.{ts,js} · v2 + directories`        | partial — `mcpx/` subdirectory becomes a package in v2                                                              | + low     | S      | med  |
-| PLG-05 | Config key `plugin` vs `plugins`; where options arrive                    | `opencode v1 has` `opencode v2 has`                          | `opencode v1 plugin · v2 plugins + legacy plugin`                  | partial — config carries over, module does not                                                                      | + low     | S      | low  |
-| PLG-06 | v1 also runs the v2 plugin host                                           | `opencode v1 has`                                            | `opencode v1 ✓`                                                    | n/a — mcpx ships the v1 shape                                                                                       | + low     | S      | low  |
-| PLG-07 | Plugin runtime: Bun vs build-dependent                                    | `opencode v1 has` `opencode v2 has`                          | `opencode v1 Bun · v2 Bun build, Node build exists`                | partial — assumes Bun `fetch({unix})`                                                                               | + low     | S      | low  |
-| PLG-08 | Plugin lifecycle: `dispose` vs setup cleanup and hot reload               | `opencode v1 has` `opencode v2 has`                          | `opencode v1 dispose · v2 cleanup + file-watch reload`             | n/a — no dispose used                                                                                               | + low     | S      | low  |
-| PLG-09 | Plugin instance per directory vs per Location                             | `opencode v1 has` `opencode v2 has`                          | `opencode v1 per directory · v2 per Location`                      | partial — "session" cache is per place                                                                              | + med     | S      | med  |
-| PLG-10 | `client` SDK and `serverUrl` in plugin input                              | `opencode v1 has` `opencode v2 has`                          | `opencode v1 ✓ · v2 absent (domains instead)`                      | ✗ — uses `client.session.get`, `client.tui.showToast`                                                               | + med     | M      | high |
-| PLG-11 | `directory`/`worktree`/`project` vs `ctx.location`                        | `opencode v1 has` `opencode v2 has`                          | `opencode v1 fields · v2 ctx.location`                             | partial — destructures v1 fields                                                                                    | + low     | S      | low  |
-| PLG-12 | Bun `$` shell handed to plugins                                           | `opencode v1 has` `has no replacement`                       | `opencode v1 ✓ · v2 —`                                             | ✓ — uses `execFile` and the socket                                                                                  | + low     | S      | low  |
-| PLG-13 | `shell.env` hook vs `shell.hook("create.before")` without session         | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 sessionID, callID · v2 neither`                       | ✗ — `MCPX_SESSION_ID` lost under v2 (#47)                                                                           | + high    | M      | high |
-| PLG-14 | v1 `shell.env` has no session id on PTY terminals                         | `opencode v1 has`                                            | `opencode v1 bash tool and ! shell ✓ · PTY —`                      | partial — terminal-run `mcpx` gets no session                                                                       | + low     | S      | low  |
-| PLG-15 | v2 per-session environment route replaces the whole env                   | `opencode v2 has`                                            | `opencode v2 only; TUI-owned; in-memory`                           | n/a — docs propose it; it would break shells                                                                        | − harmful | S      | high |
-| PLG-16 | `experimental.chat.system.transform` output is `{system: string[]}`       | `opencode v1 has` `mcpx has`                                 | `opencode v1 ✓ · v2 no hook of that name`                          | ✓ fixed — pushes the text onto `output.system` (#1938; regression test `plugin/opencode/mcpx/instructions.test.ts`) | + med     | S      | med  |
-| PLG-17 | v2 `session.hook("context")` edits system, messages, tools                | `opencode v2 has`                                            | `opencode v1 three hooks · v2 one; invented tools dropped`         | n/a — not used                                                                                                      | + med     | S      | med  |
-| PLG-18 | `chat.message` vs `session.hook("prompt")`                                | `opencode v1 has` `opencode v2 has`                          | `opencode v1 chat.message · v2 prompt`                             | n/a — not used                                                                                                      | + low     | S      | low  |
-| PLG-19 | `chat.params`/`chat.headers` vs `context.options`/`model.request.headers` | `opencode v1 has` `opencode v2 has`                          | `opencode v1 two hooks · v2 context, model.request (+ v2-only)`    | n/a — not used                                                                                                      | + low     | S      | low  |
-| PLG-20 | `experimental.session.compacting` vs `session.hook("compaction")`         | `opencode v1 has` `opencode v2 has`                          | `opencode v1 hook · v2 compaction`                                 | n/a — not used                                                                                                      | + low     | S      | low  |
-| PLG-21 | v1 hooks with no v2 hook of the same purpose                              | `opencode v1 has`                                            | `opencode v1 only`                                                 | n/a — mcpx uses none                                                                                                | + low     | S      | low  |
-| PLG-22 | `event` hook vs `ctx.event.subscribe()` stream                            | `opencode v1 has` `opencode v2 has`                          | `opencode v1 pushed · v2 subscribed`                               | n/a — not used                                                                                                      | + low     | S      | low  |
-| PLG-23 | `tool.execute.before`: v2 adds session and mutable input                  | `opencode v1 has` `opencode v2 has`                          | `opencode v1 {args} · v2 {sessionID, agent, messageID, id, input}` | n/a — not used                                                                                                      | + med     | M      | med  |
-| PLG-24 | `tool.execute.after`: success-only vs status union                        | `opencode v1 has` `opencode v2 has` `has better replacement` | `opencode v1 success only · v2 completed or error`                 | partial — reads `title`, undefined for MCP                                                                          | + low     | S      | low  |
-| PLG-25 | `permission.ask` declared but dead vs live `evaluate` hook                | `opencode v1 has` `opencode v2 has` `has better replacement` | `opencode v1 never triggered · v2 live`                            | n/a — not used                                                                                                      | + low     | S      | low  |
-| PLG-26 | Defining a tool: zod map vs `ctx.tool.transform` editor                   | `opencode v1 has` `opencode v2 has`                          | `opencode v1 map, un-namespaced · v2 editor, optional namespace`   | partial — v1 map only                                                                                               | + high    | M      | med  |
-| PLG-27 | v2 plugin tools hide behind code mode by default                          | `opencode v2 has` `mcpx missing`                             | `opencode v2 codemode !== false · v1 plugin tools direct`          | ✗ — no v2 port; it would need `codemode: false` (#47)                                                               | + high    | S      | high |
-| PLG-28 | A plugin tool can ask the user                                            | `opencode v1 has` `has no replacement`                       | `opencode v1 ToolContext.ask · v2 —`                               | partial — `mcpx_daemon_select` relies on it                                                                         | − lost    | M      | med  |
-| PLG-29 | Toast from a server plugin                                                | `opencode v1 has` `opencode v2 has`                          | `opencode v1 client.tui.showToast · v2 TUI plugin only`            | partial — v1 toast only                                                                                             | + med     | M      | med  |
-| PLG-30 | TUI plugin shape and dialogs                                              | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 {id?, tui} JSX · v2 {id, setup} promises`             | ✗ — v1 TUI plugin only (#47)                                                                                        | + med     | M      | low  |
-| PLG-31 | `ctx.rpc` between server and TUI plugins                                  | `opencode v2 has`                                            | `opencode v1 — · v2 ✓`                                             | n/a — v1 uses a file as the channel                                                                                 | + med     | M      | low  |
-| PLG-32 | Plugin storage                                                            | `opencode v1 has` `opencode v2 has`                          | `opencode v1 TUI kv only · v2 ctx.storage`                         | n/a — own remember file                                                                                             | + low     | S      | low  |
-| PLG-33 | Calling a model from a plugin                                             | `opencode v1 has` `opencode v2 has`                          | `opencode v1 full turn · v2 ctx.generate.text`                     | n/a — not examined                                                                                                  | + med     | M      | low  |
-| PLG-34 | Plugins add or change MCP servers (Location-scoped)                       | `opencode v2 has`                                            | `opencode v1 config hook · v2 ctx.mcp.transform/reload/list`       | n/a — not used                                                                                                      | + med     | S      | med  |
-| PLG-35 | `?codemode=false` appended to remote MCP URLs                             | `opencode v2 has` `mcpx honours, does not send`              | `opencode v2 client`                                               | ◐ — honoured on `/mcp` (raw tools, namespaced); mcpx as a client still does not send it (#1940)                     | + med     | M      | med  |
-| PLG-36 | Hooks and permission checks per child call in code mode                   | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1/v2 per child · mcpx one opaque call`                  | ✗ — script calls bypass opencode permissions (#218)                                                                 | + high    | L      | high |
-| PLG-37 | Live status of each child call during a script                            | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 metadata · v2 progress`                               | ✗ — plugin makes one blocking POST (#218)                                                                           | + med     | S      | low  |
-| PLG-38 | Cancelling in the harness stops the script                                | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 abort signal · v2 fiber interrupt`                    | ✗ — plugin ignores the abort signal (#218)                                                                          | + med     | S      | med  |
-| PLG-39 | Harness session and working directory reach the script                    | `opencode v2 has` `mcpx missing`                             | `opencode v2 _meta on child calls · mcpx bash path only`           | ✗ — plugin `mcpx_exec` sends neither (#189)                                                                         | + high    | S      | high |
-| PLG-40 | Plugin `mcpx_exec` reads a field the daemon never returns                 | `mcpx missing`                                               | mcpx plugin only                                                   | ✗ broken — whole envelope shown to model (#189)                                                                     | + med     | S      | med  |
-| PLG-41 | Code execution offered as an MCP server                                   | `mcpx has, others don't`                                     | `mcpx /mcp · Cloudflare codeMcpServer · opencode — · lootbox —`    | ✓ — `mcpx_exec` and friends over `/mcp`                                                                             | + med     | S      | low  |
+| ID     | Difference                                                                | Labels                                                       | Where it exists                                                    | mcpx @ 05c78b2                                                                                                                                                                                                                                     | Value     | Effort | Risk |
+| ------ | ------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------ | ---- |
+| PLG-01 | Plugin package `@opencode-ai/plugin` renamed `@opencode/plugin`           | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 @opencode-ai/plugin · v2 @opencode/plugin`            | ✗ — both files import the v1 name (#47)                                                                                                                                                                                                            | + high    | S      | high |
+| PLG-02 | Module shape: hooks-returning function vs `{id, setup\|effect}`           | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 function or {id?, server} · v2 {id, setup\|effect}`   | ✗ — v1 shape; v2 rejects the file (#47)                                                                                                                                                                                                            | + high    | M      | high |
+| PLG-03 | v1 legacy loader calls every export of a plugin file                      | `opencode v1 has` `has better replacement`                   | `opencode v1 ✓ · v2 default export only`                           | ✓ — helpers kept in a subdirectory                                                                                                                                                                                                                 | + low     | S      | med  |
+| PLG-04 | Plugin discovery: flat file glob vs files or directories                  | `opencode v1 has` `opencode v2 has`                          | `opencode v1 {plugin,plugins}/*.{ts,js} · v2 + directories`        | partial — `mcpx/` subdirectory becomes a package in v2                                                                                                                                                                                             | + low     | S      | med  |
+| PLG-05 | Config key `plugin` vs `plugins`; where options arrive                    | `opencode v1 has` `opencode v2 has`                          | `opencode v1 plugin · v2 plugins + legacy plugin`                  | partial — config carries over, module does not                                                                                                                                                                                                     | + low     | S      | low  |
+| PLG-06 | v1 also runs the v2 plugin host                                           | `opencode v1 has`                                            | `opencode v1 ✓`                                                    | n/a — mcpx ships the v1 shape                                                                                                                                                                                                                      | + low     | S      | low  |
+| PLG-07 | Plugin runtime: Bun vs build-dependent                                    | `opencode v1 has` `opencode v2 has`                          | `opencode v1 Bun · v2 Bun build, Node build exists`                | partial — assumes Bun `fetch({unix})`                                                                                                                                                                                                              | + low     | S      | low  |
+| PLG-08 | Plugin lifecycle: `dispose` vs setup cleanup and hot reload               | `opencode v1 has` `opencode v2 has`                          | `opencode v1 dispose · v2 cleanup + file-watch reload`             | n/a — no dispose used                                                                                                                                                                                                                              | + low     | S      | low  |
+| PLG-09 | Plugin instance per directory vs per Location                             | `opencode v1 has` `opencode v2 has`                          | `opencode v1 per directory · v2 per Location`                      | partial — "session" cache is per place                                                                                                                                                                                                             | + med     | S      | med  |
+| PLG-10 | `client` SDK and `serverUrl` in plugin input                              | `opencode v1 has` `opencode v2 has`                          | `opencode v1 ✓ · v2 absent (domains instead)`                      | ✗ — uses `client.session.get`, `client.tui.showToast`                                                                                                                                                                                              | + med     | M      | high |
+| PLG-11 | `directory`/`worktree`/`project` vs `ctx.location`                        | `opencode v1 has` `opencode v2 has`                          | `opencode v1 fields · v2 ctx.location`                             | partial — destructures v1 fields                                                                                                                                                                                                                   | + low     | S      | low  |
+| PLG-12 | Bun `$` shell handed to plugins                                           | `opencode v1 has` `has no replacement`                       | `opencode v1 ✓ · v2 —`                                             | ✓ — uses `execFile` and the socket                                                                                                                                                                                                                 | + low     | S      | low  |
+| PLG-13 | `shell.env` hook vs `shell.hook("create.before")` without session         | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 sessionID, callID · v2 neither`                       | ✗ — `MCPX_SESSION_ID` lost under v2 (#47)                                                                                                                                                                                                          | + high    | M      | high |
+| PLG-14 | v1 `shell.env` has no session id on PTY terminals                         | `opencode v1 has`                                            | `opencode v1 bash tool and ! shell ✓ · PTY —`                      | partial — terminal-run `mcpx` gets no session                                                                                                                                                                                                      | + low     | S      | low  |
+| PLG-15 | v2 per-session environment route replaces the whole env                   | `opencode v2 has`                                            | `opencode v2 only; TUI-owned; in-memory`                           | n/a — docs propose it; it would break shells                                                                                                                                                                                                       | − harmful | S      | high |
+| PLG-16 | `experimental.chat.system.transform` output is `{system: string[]}`       | `opencode v1 has` `mcpx has`                                 | `opencode v1 ✓ · v2 no hook of that name`                          | ✓ fixed — pushes the text onto `output.system` (#1938; regression test [retired V1 instructions test](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx/instructions.test.ts)) | + med     | S      | med  |
+| PLG-17 | v2 `session.hook("context")` edits system, messages, tools                | `opencode v2 has`                                            | `opencode v1 three hooks · v2 one; invented tools dropped`         | n/a — not used                                                                                                                                                                                                                                     | + med     | S      | med  |
+| PLG-18 | `chat.message` vs `session.hook("prompt")`                                | `opencode v1 has` `opencode v2 has`                          | `opencode v1 chat.message · v2 prompt`                             | n/a — not used                                                                                                                                                                                                                                     | + low     | S      | low  |
+| PLG-19 | `chat.params`/`chat.headers` vs `context.options`/`model.request.headers` | `opencode v1 has` `opencode v2 has`                          | `opencode v1 two hooks · v2 context, model.request (+ v2-only)`    | n/a — not used                                                                                                                                                                                                                                     | + low     | S      | low  |
+| PLG-20 | `experimental.session.compacting` vs `session.hook("compaction")`         | `opencode v1 has` `opencode v2 has`                          | `opencode v1 hook · v2 compaction`                                 | n/a — not used                                                                                                                                                                                                                                     | + low     | S      | low  |
+| PLG-21 | v1 hooks with no v2 hook of the same purpose                              | `opencode v1 has`                                            | `opencode v1 only`                                                 | n/a — mcpx uses none                                                                                                                                                                                                                               | + low     | S      | low  |
+| PLG-22 | `event` hook vs `ctx.event.subscribe()` stream                            | `opencode v1 has` `opencode v2 has`                          | `opencode v1 pushed · v2 subscribed`                               | n/a — not used                                                                                                                                                                                                                                     | + low     | S      | low  |
+| PLG-23 | `tool.execute.before`: v2 adds session and mutable input                  | `opencode v1 has` `opencode v2 has`                          | `opencode v1 {args} · v2 {sessionID, agent, messageID, id, input}` | n/a — not used                                                                                                                                                                                                                                     | + med     | M      | med  |
+| PLG-24 | `tool.execute.after`: success-only vs status union                        | `opencode v1 has` `opencode v2 has` `has better replacement` | `opencode v1 success only · v2 completed or error`                 | partial — reads `title`, undefined for MCP                                                                                                                                                                                                         | + low     | S      | low  |
+| PLG-25 | `permission.ask` declared but dead vs live `evaluate` hook                | `opencode v1 has` `opencode v2 has` `has better replacement` | `opencode v1 never triggered · v2 live`                            | n/a — not used                                                                                                                                                                                                                                     | + low     | S      | low  |
+| PLG-26 | Defining a tool: zod map vs `ctx.tool.transform` editor                   | `opencode v1 has` `opencode v2 has`                          | `opencode v1 map, un-namespaced · v2 editor, optional namespace`   | partial — v1 map only                                                                                                                                                                                                                              | + high    | M      | med  |
+| PLG-27 | v2 plugin tools hide behind code mode by default                          | `opencode v2 has` `mcpx missing`                             | `opencode v2 codemode !== false · v1 plugin tools direct`          | ✗ — no v2 port; it would need `codemode: false` (#47)                                                                                                                                                                                              | + high    | S      | high |
+| PLG-28 | A plugin tool can ask the user                                            | `opencode v1 has` `has no replacement`                       | `opencode v1 ToolContext.ask · v2 —`                               | partial — `mcpx_daemon_select` relies on it                                                                                                                                                                                                        | − lost    | M      | med  |
+| PLG-29 | Toast from a server plugin                                                | `opencode v1 has` `opencode v2 has`                          | `opencode v1 client.tui.showToast · v2 TUI plugin only`            | partial — v1 toast only                                                                                                                                                                                                                            | + med     | M      | med  |
+| PLG-30 | TUI plugin shape and dialogs                                              | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 {id?, tui} JSX · v2 {id, setup} promises`             | ✗ — v1 TUI plugin only (#47)                                                                                                                                                                                                                       | + med     | M      | low  |
+| PLG-31 | `ctx.rpc` between server and TUI plugins                                  | `opencode v2 has`                                            | `opencode v1 — · v2 ✓`                                             | n/a — v1 uses a file as the channel                                                                                                                                                                                                                | + med     | M      | low  |
+| PLG-32 | Plugin storage                                                            | `opencode v1 has` `opencode v2 has`                          | `opencode v1 TUI kv only · v2 ctx.storage`                         | n/a — own remember file                                                                                                                                                                                                                            | + low     | S      | low  |
+| PLG-33 | Calling a model from a plugin                                             | `opencode v1 has` `opencode v2 has`                          | `opencode v1 full turn · v2 ctx.generate.text`                     | n/a — not examined                                                                                                                                                                                                                                 | + med     | M      | low  |
+| PLG-34 | Plugins add or change MCP servers (Location-scoped)                       | `opencode v2 has`                                            | `opencode v1 config hook · v2 ctx.mcp.transform/reload/list`       | n/a — not used                                                                                                                                                                                                                                     | + med     | S      | med  |
+| PLG-35 | `?codemode=false` appended to remote MCP URLs                             | `opencode v2 has` `mcpx honours, does not send`              | `opencode v2 client`                                               | ◐ — honoured on `/mcp` (raw tools, namespaced); mcpx as a client still does not send it (#1940)                                                                                                                                                    | + med     | M      | med  |
+| PLG-36 | Hooks and permission checks per child call in code mode                   | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1/v2 per child · mcpx one opaque call`                  | ✗ — script calls bypass opencode permissions (#218)                                                                                                                                                                                                | + high    | L      | high |
+| PLG-37 | Live status of each child call during a script                            | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 metadata · v2 progress`                               | ✗ — plugin makes one blocking POST (#218)                                                                                                                                                                                                          | + med     | S      | low  |
+| PLG-38 | Cancelling in the harness stops the script                                | `opencode v1 has` `opencode v2 has` `mcpx missing`           | `opencode v1 abort signal · v2 fiber interrupt`                    | ✗ — plugin ignores the abort signal (#218)                                                                                                                                                                                                         | + med     | S      | med  |
+| PLG-39 | Harness session and working directory reach the script                    | `opencode v2 has` `mcpx missing`                             | `opencode v2 _meta on child calls · mcpx bash path only`           | ✗ — plugin `mcpx_exec` sends neither (#189)                                                                                                                                                                                                        | + high    | S      | high |
+| PLG-40 | Plugin `mcpx_exec` reads a field the daemon never returns                 | `mcpx missing`                                               | mcpx plugin only                                                   | ✗ broken — whole envelope shown to model (#189)                                                                                                                                                                                                    | + med     | S      | med  |
+| PLG-41 | Code execution offered as an MCP server                                   | `mcpx has, others don't`                                     | `mcpx /mcp · Cloudflare codeMcpServer · opencode — · lootbox —`    | ✓ — `mcpx_exec` and friends over `/mcp`                                                                                                                                                                                                            | + med     | S      | low  |
 
 ## PLG-01 Plugin package `@opencode-ai/plugin` renamed `@opencode/plugin`
 
 - **What.** The plugin SDK changed npm scope. v1 exports `.`, `./tool`, `./tui`, `./v2/effect`, `./v2/promise`; v2 exports
   `.`, `./effect`, `./host`, `./tui`. v2 has no `@opencode-ai/plugin` anywhere in core, cli, server or plugin sources.
 - **Where.** opencode v1 and v2, incompatible.
-- **mcpx @ 05c78b2.** Both plugin files import the v1 name (`plugin/opencode/mcpx-session.ts:1`,
-  `plugin/opencode/mcpx-tui.tsx:42`).
+- **mcpx @ 05c78b2.** Both plugin files import the v1 name ([retired V1 session adapter:1](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L1),
+  [retired V1 TUI adapter:42](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-tui.tsx#L42)).
 - **Value to mcpx.** + high: the v2 port is a new file, not an edit.
 - **Effort.** S for the import; the API behind it differs everywhere (PLG-02 onward).
 - **Risk.** High: under v2 the v1 plugin cannot even resolve its import.
@@ -77,7 +77,7 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
   equivalent auto-install of `@opencode/plugin` was found in v2, whose loader takes npm packages via `npm.add` and local
   files via a watching source loader. How a local v2 plugin file resolves the import in the Bun-compiled binary is
   unverified (v2's Node entry publishes the API on a global symbol).
-- **Sources.** `v1:packages/plugin/package.json:3` "\"name\": \"@opencode-ai/plugin\""; `v2:packages/plugin/package.json:3` "\"name\": \"@opencode/plugin\""; `plugin/opencode/mcpx-session.ts:1` "import { tool, type Plugin } from \"@opencode-ai/plugin\""; `v1:packages/opencode/src/config/config.ts:456`; `v2:packages/core/src/plugin/module.ts:91`; `v2:packages/cli/src/node/plugin-runtime.promise.ts:14`
+- **Sources.** `v1:packages/plugin/package.json:3` "\"name\": \"@opencode-ai/plugin\""; `v2:packages/plugin/package.json:3` "\"name\": \"@opencode/plugin\""; [retired V1 session adapter:1](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L1) "import { tool, type Plugin } from \"@opencode-ai/plugin\""; `v1:packages/opencode/src/config/config.ts:456`; `v2:packages/core/src/plugin/module.ts:91`; `v2:packages/cli/src/node/plugin-runtime.promise.ts:14`
 
 ## PLG-02 Module shape: hooks-returning function vs `{id, setup|effect}`
 
@@ -87,7 +87,7 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
 - **Where.** v1: plain function export or `PluginModule {id?, server, tui?: never}`. v2: only the `{id, setup|effect}`
   union; anything else is a `PluginModule.LoadError`.
 - **mcpx @ 05c78b2.** `export default (async ({ directory, worktree, project, client }, options) => {…}) satisfies Plugin`
-  (`plugin/opencode/mcpx-session.ts:169`), v1 only.
+  ([retired V1 session adapter:169](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L169)), v1 only.
 - **Value to mcpx.** + high: a v2 build is required before mcpx's plugin works on v2. − two artifacts to maintain.
 - **Effort.** M — every hook maps to a different v2 domain call.
 - **Risk.** High: v2 rejects the current file with "Plugin must export a default definition with an id and an effect
@@ -102,7 +102,7 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
   one non-function export throws and the whole module is skipped (logged).
 - **Where.** v1 only; v2 reads only `default`.
 - **mcpx @ 05c78b2.** Works around it by keeping helpers in a subdirectory and exporting only the default
-  (`plugin/opencode/mcpx-session.ts:2`).
+  ([retired V1 session adapter:2](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L2)).
 - **Value to mcpx.** + low: the workaround is still needed for v1.
 - **Effort.** S.
 - **Risk.** Med: a helper added beside `mcpx-session.ts` silently disables the plugin in v1.
@@ -183,7 +183,7 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
 - **What.** v1 instantiates each plugin once per directory instance; v2 once per Location (directory plus workspace id).
   Neither is per session.
 - **Where.** opencode v1 and v2.
-- **mcpx @ 05c78b2.** Caches per-session data inside one plugin instance (`plugin/opencode/mcpx-session.ts:375`).
+- **mcpx @ 05c78b2.** Caches per-session data inside one plugin instance ([retired V1 session adapter:375](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L375)).
 - **Value to mcpx.** + med: in-memory "session" state for the daemon choice is really "this directory in this process".
 - **Effort.** S.
 - **Risk.** Med: in v2 one plugin instance serves every TUI window attached to the daemon, so that memory is shared across
@@ -197,8 +197,8 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
   open) and a `serverUrl` getter. v2's `Context` has neither; it has typed domains instead (`app`, `location`,
   `session`, `mcp`, `tool`, `shell`, `permission`, `generate`, `storage`, `rpc`, `event` and more).
 - **Where.** opencode v1 and v2.
-- **mcpx @ 05c78b2.** Uses `client.session.get` to describe sessions (`plugin/opencode/mcpx-session.ts:393`) and
-  `client.tui.showToast` for its boot and ambiguity toast (`plugin/opencode/mcpx-session.ts:298`).
+- **mcpx @ 05c78b2.** Uses `client.session.get` to describe sessions ([retired V1 session adapter:393](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L393)) and
+  `client.tui.showToast` for its boot and ambiguity toast ([retired V1 session adapter:298](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L298)).
 - **Value to mcpx.** + med: v2 domains are typed and direct (`ctx.session.get`). − every `client` call must be
   re-sourced, and the toast has no server-side equivalent (PLG-29).
 - **Effort.** M.
@@ -211,12 +211,12 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
 - **What.** v1 passes `project`, `directory` and `worktree` as input fields; v2 carries directory, workspace and project
   in `ctx.location`.
 - **Where.** opencode v1 and v2.
-- **mcpx @ 05c78b2.** Destructures `directory, worktree, project, client` (`plugin/opencode/mcpx-session.ts:169`).
+- **mcpx @ 05c78b2.** Destructures `directory, worktree, project, client` ([retired V1 session adapter:169](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L169)).
 - **Value to mcpx.** + low.
 - **Effort.** S.
 - **Risk.** Low.
 - **Detail.** v1 also passes `experimental_workspace`; v2 folds workspace into the Location key.
-- **Sources.** `v1:packages/plugin/src/index.ts:58`; `v2:packages/plugin/src/promise/plugin.ts:28`; `plugin/opencode/mcpx-session.ts:169`
+- **Sources.** `v1:packages/plugin/src/index.ts:58`; `v2:packages/plugin/src/promise/plugin.ts:28`; [retired V1 session adapter:169](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L169)
 
 ## PLG-12 Bun `$` shell handed to plugins
 
@@ -240,7 +240,7 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
   is `{command, cwd, timeout, shell, env}` with a mutable env and no session or call id.
 - **Where.** v1 bash tool and `!` shell pass `sessionID`/`callID`. v2 never exposes them to this hook, although its shell
   tool carries `metadata.sessionID` internally.
-- **mcpx @ 05c78b2.** Sets `MCPX_SESSION_ID` from `input.sessionID` (`plugin/opencode/mcpx-session.ts:664`, `:670`); this
+- **mcpx @ 05c78b2.** Sets `MCPX_SESSION_ID` from `input.sessionID` ([retired V1 session adapter:664](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L664), `:670`); this
   is how `mcpx` run from an agent's shell gets a session-scoped browser.
 - **Value to mcpx.** + high: session attribution is the whole reason mcpx uses the hook.
 - **Effort.** M. The only v2 hook that sees both `sessionID` and the command is `tool.hook("execute.before")` (PLG-23);
@@ -257,7 +257,7 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
   `{cwd}`.
 - **Where.** opencode v1.
 - **mcpx @ 05c78b2.** The hook comment says it "receives exactly `{ cwd, sessionID?, callID? }`"
-  (`plugin/opencode/mcpx-session.ts:44`), which is right, but `mcpx` run inside an opencode terminal gets no
+  ([retired V1 session adapter:44](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L44)), which is right, but `mcpx` run inside an opencode terminal gets no
   `MCPX_SESSION_ID`.
 - **Value to mcpx.** + low: explains "unknown" sessions in mcpx logs from terminals.
 - **Effort.** S (document).
@@ -289,14 +289,14 @@ Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.m
   handler now pushes the text onto `output.system`, with a regression test against v1's real call shape.
 - **Where.** opencode v1 (both trigger sites pass `{system}`); v2 has no hook of this name.
 - **mcpx @ 05c78b2.** `const parts = (output as any)?.parts; if (Array.isArray(parts)) parts.push({ type: "text", text })`
-  (`plugin/opencode/mcpx-session.ts:745-746`, hook at `:737`).
+  ([retired V1 session adapter:745-746](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L745), hook at `:737`).
 - **Value to mcpx.** + med: a one-line fix, `output.system.push(text)`.
 - **Effort.** S.
 - **Risk.** Was Med: users who set `instructions: true` believed the model was told about mcpx; it was not. Resolved by #1938.
 - **Detail.** v1 request preparation re-joins extra system entries into one message when a plugin pushes more than one
   (`v1:packages/opencode/src/session/llm/request.ts:74`). The v2 analogue is `session.hook("context")`, whose `system` is
   `Array<SystemPart>` (`{type: "text", text}`): the shape mcpx pushes, on a different key (PLG-17).
-- **Sources.** `v1:packages/plugin/src/index.ts:291`; `v1:packages/opencode/src/session/llm/request.ts:69`; `v1:packages/opencode/src/agent/agent.ts:381`; `plugin/opencode/mcpx-session.ts:745` "const parts = (output as any)?.parts"; `v2:packages/plugin/src/promise/session.ts:28` "system: Array&lt;SystemPart&gt;"
+- **Sources.** `v1:packages/plugin/src/index.ts:291`; `v1:packages/opencode/src/session/llm/request.ts:69`; `v1:packages/opencode/src/agent/agent.ts:381`; [retired V1 session adapter:745](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L745) "const parts = (output as any)?.parts"; `v2:packages/plugin/src/promise/session.ts:28` "system: Array&lt;SystemPart&gt;"
 
 ## PLG-17 v2 `session.hook("context")` edits system, messages, tools
 
@@ -396,7 +396,7 @@ sessionID, agent, messageID, id, input}`, where the possibly replaced `event.inp
   for MCP tools `output` is the raw `CallToolResult`, not `{title, output, metadata}`. v2 fires `execute.after` for both
   outcomes with `status: "completed"` (result) or `"error"` (error).
 - **Where.** opencode v1 and v2.
-- **mcpx @ 05c78b2.** Records timing into mcpx's log (`plugin/opencode/mcpx-session.ts:773`) and reads
+- **mcpx @ 05c78b2.** Records timing into mcpx's log ([retired V1 session adapter:773](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L773)) and reads
   `(output as any)?.title` (`:780`), which is always undefined for MCP tools in v1; failures are never recorded.
 - **Value to mcpx.** + low: v2 lets mcpx record failures.
 - **Effort.** S.
@@ -404,7 +404,7 @@ sessionID, agent, messageID, id, input}`, where the possibly replaced `event.inp
 - **Detail.** v1 errors skip the hook entirely (it is triggered after `item.execute` returns). In v2 an MCP `isError`
   becomes a `ToolFailure` that does reach this hook with `status: "error"`. Both versions fire it per child call in code
   mode (PLG-36).
-- **Sources.** `v1:packages/plugin/src/index.ts:274`; `v1:packages/opencode/src/session/tools.ts:421`; `v2:packages/plugin/src/promise/tool.ts:46`; `v2:packages/core/src/tool.ts:131`; `plugin/opencode/mcpx-session.ts:780` "title: (output as any)?.title,"
+- **Sources.** `v1:packages/plugin/src/index.ts:274`; `v1:packages/opencode/src/session/tools.ts:421`; `v2:packages/plugin/src/promise/tool.ts:46`; `v2:packages/core/src/tool.ts:131`; [retired V1 session adapter:780](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L780) "title: (output as any)?.title,"
 
 ## PLG-25 `permission.ask` declared but dead vs live `evaluate` hook
 
@@ -425,7 +425,7 @@ sessionID, agent, messageID, id, input}`, where the possibly replaced `event.inp
 options: {namespace, codemode, permission, pinned}, description, input, output, execute}))`, where input and output are
   Effect Schema, Standard Schema (zod 4 qualifies) or JSON Schema, and `execute` returns `{output, content, metadata}`.
 - **Where.** opencode v1 map; v2 editor.
-- **mcpx @ 05c78b2.** v1 map (`plugin/opencode/mcpx-session.ts:762`) with zod args (`:499`): `mcpx_daemon_*`,
+- **mcpx @ 05c78b2.** v1 map ([retired V1 session adapter:762](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L762)) with zod args (`:499`): `mcpx_daemon_*`,
   `mcpx_discover`, `mcpx_exec`, `mcpx_observe`.
 - **Value to mcpx.** + high: v2 gives typed structured output. − a rewrite.
 - **Effort.** M.
@@ -456,7 +456,7 @@ options: {namespace, codemode, permission, pinned}, description, input, output, 
   is `{sessionID, agent, messageID, id, progress}`, with no `ask`, and the permission domain offers list, get, reply,
   rules and the hook, but no ask.
 - **Where.** opencode v1 only.
-- **mcpx @ 05c78b2.** `mcpx_daemon_select` confirms through `ctx.ask` (`plugin/opencode/mcpx-session.ts:529`).
+- **mcpx @ 05c78b2.** `mcpx_daemon_select` confirms through `ctx.ask` ([retired V1 session adapter:529](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L529)).
 - **Value to mcpx.** − the only v1 server-side interactive channel is gone.
 - **Effort.** M — a v2 TUI plugin plus `ctx.rpc` (PLG-30, PLG-31), or drop the confirmation.
 - **Risk.** Med.
@@ -470,7 +470,7 @@ options: {namespace, codemode, permission, pinned}, description, input, output, 
 - **What.** v1 plugins call `client.tui.showToast`. A v2 server plugin has no `client`, and the v2 HTTP protocol has no
   toast route; toasts exist only in the TUI plugin API (`ui.toast.show`).
 - **Where.** v1 server plugin: yes. v2 server plugin: no. v2 TUI plugin: yes.
-- **mcpx @ 05c78b2.** Boot and ambiguity toast via `client.tui.showToast` (`plugin/opencode/mcpx-session.ts:298`).
+- **mcpx @ 05c78b2.** Boot and ambiguity toast via `client.tui.showToast` ([retired V1 session adapter:298](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L298)).
 - **Value to mcpx.** + med: on v2 ambiguity must go on tool results (already done through `annotate`) or through a TUI
   plugin.
 - **Effort.** M — a v2 TUI plugin plus `ctx.rpc`.
@@ -486,7 +486,7 @@ options: {namespace, codemode, permission, pinned}, description, input, output, 
   `api.ui.dialog.replace`. v2 TUI plugins default-export `{id, setup(ctx)}` with promise dialogs
   (`ui.dialog.select<V>()`, `prompt()`, `confirm()`, `alert()`), `ui.toast.show()` and `keymap.layer(() => …)`.
 - **Where.** opencode v1 and v2, incompatible.
-- **mcpx @ 05c78b2.** v1 only (`plugin/opencode/mcpx-tui.tsx:123`, `:189`, `:206`).
+- **mcpx @ 05c78b2.** v1 only ([retired V1 TUI adapter:123](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-tui.tsx#L123), `:189`, `:206`).
 - **Value to mcpx.** + med: v2's promise dialogs are simpler than JSX dialogs, and a v2 TUI plugin is where toasts and
   confirmations must now live.
 - **Effort.** M.
@@ -501,7 +501,7 @@ options: {namespace, codemode, permission, pinned}, description, input, output, 
   entrypoint. It is the only channel a v2 server plugin has to UI.
 - **Where.** opencode v2.
 - **mcpx @ 05c78b2.** Uses the filesystem as the channel between the server and TUI plugins
-  (`plugin/opencode/mcpx-tui.tsx:17`).
+  ([retired V1 TUI adapter:17](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-tui.tsx#L17)).
 - **Value to mcpx.** + med: replaces the remember-file hand-off.
 - **Effort.** M.
 - **Risk.** Low.
@@ -513,7 +513,7 @@ options: {namespace, codemode, permission, pinned}, description, input, output, 
 - **What.** v1 server plugins have no persistence API (v1 TUI plugins have `kv`); v2 server plugins have
   `storage.get/set/remove/scan`, namespaced per plugin id, and v2 TUI plugins have `storage.store/memory`.
 - **Where.** opencode v1 (TUI only) and v2.
-- **mcpx @ 05c78b2.** Remembers the daemon choice in its own file (`plugin/opencode/mcpx-session.ts:455`).
+- **mcpx @ 05c78b2.** Remembers the daemon choice in its own file ([retired V1 session adapter:455](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L455)).
 - **Value to mcpx.** + low: the remember file can go on v2; sharing between TUI and server still needs `rpc` or a file.
 - **Effort.** S.
 - **Risk.** Low.
@@ -588,14 +588,14 @@ options: {namespace, codemode, permission, pinned}, description, input, output, 
 - **Where.** opencode v1 and v2. Calls inside `mcpx_exec` or `mcpx exec` go script → daemon → server, and opencode sees one
   `mcpx_exec` or `bash` call. Cloudflare connectors can set `requiresApproval`; lootbox has nothing.
 - **mcpx @ 05c78b2.** The plugin only forwards opencode's own tool outcomes to mcpx's log
-  (`plugin/opencode/mcpx-session.ts:773-789`); nothing flows from daemon calls to opencode's permission system.
+  ([retired V1 session adapter:773-789](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L773)); nothing flows from daemon calls to opencode's permission system.
 - **Value to mcpx.** + high: closes a policy bypass: a tool denied in opencode is still reachable through `mcpx exec`.
 - **Effort.** L — the daemon would ask the harness per call through an elicitation-style round trip to the plugin
   (`docs/elicitation.md` §5.5).
 - **Risk.** High: today mcpx is a way around opencode permissions.
 - **Detail.** v1 builds the permission key from the MCP tool key (`server_tool`), so rules written for direct MCP tools
   apply unchanged inside code mode. mcpx's timing hook would see v1 child calls (PLG-24).
-- **Sources.** `v1:packages/opencode/src/tool/code-mode.ts:141-145`; `v1:packages/opencode/src/tool/code-mode.ts:147`; `v1:packages/opencode/src/tool/code-mode.ts:227`; `v2:packages/core/src/tool/mcp.ts:51-63`; `v2:packages/core/src/tool.ts:235`; `plugin/opencode/mcpx-session.ts:773-789`
+- **Sources.** `v1:packages/opencode/src/tool/code-mode.ts:141-145`; `v1:packages/opencode/src/tool/code-mode.ts:147`; `v1:packages/opencode/src/tool/code-mode.ts:227`; `v2:packages/core/src/tool/mcp.ts:51-63`; `v2:packages/core/src/tool.ts:235`; [retired V1 session adapter:773-789](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L773)
 
 ## PLG-37 Live status of each child call during a script
 
@@ -604,12 +604,12 @@ options: {namespace, codemode, permission, pinned}, description, input, output, 
 - **Where.** opencode v1 and v2. mcpx's daemon has an event stream and `/v1/exec` can stream frames, but the plugin does
   not use them; lootbox has nothing.
 - **mcpx @ 05c78b2.** The plugin's `mcpx_exec` makes one blocking POST and publishes nothing; its `execute(args)` does
-  not even take the tool context (`plugin/opencode/mcpx-session.ts:615-625`; `plugin/core/daemon.ts:451-455`).
+  not even take the tool context ([retired V1 session adapter:615-625](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L615); `plugin/core/daemon.ts:451-455`).
 - **Value to mcpx.** + med: a user watching a two-minute browser script sees nothing until it ends.
 - **Effort.** S — read `/v1/exec` with `output: "stream"` and map log and emit frames to metadata.
 - **Risk.** Low.
 - **Detail.** None beyond the above.
-- **Sources.** `v1:packages/opencode/src/tool/code-mode.ts:216-217`; `v2:packages/core/src/codemode/tool.ts:85-88`; `plugin/opencode/mcpx-session.ts:615-625`
+- **Sources.** `v1:packages/opencode/src/tool/code-mode.ts:216-217`; `v2:packages/core/src/codemode/tool.ts:85-88`; [retired V1 session adapter:615-625](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L615)
 
 ## PLG-38 Cancelling in the harness stops the script
 
@@ -643,7 +643,7 @@ options: {namespace, codemode, permission, pinned}, description, input, output, 
 - **Risk.** High: repo-scoped servers resolve against the daemon's directory, and session-scoped browsers are recreated
   on every call and linger (process-model area).
 - **Detail.** `call()` in the same class already accepts a session (`plugin/core/daemon.ts:462-467`).
-- **Sources.** `plugin/core/daemon.ts:452-455`; `internal/execsvc/execsvc.go:382` "session := firstNonEmpty(opts.Session, ropts.Env[\"MCPX_SESSION\"], \"exec-\"+runID)"; `plugin/opencode/mcpx-session.ts:664-670`; `v2:packages/core/src/tool/mcp.ts:69` "sessionID: context.sessionID,"
+- **Sources.** `plugin/core/daemon.ts:452-455`; `internal/execsvc/execsvc.go:382` "session := firstNonEmpty(opts.Session, ropts.Env[\"MCPX_SESSION\"], \"exec-\"+runID)"; [retired V1 session adapter:664-670](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L664); `v2:packages/core/src/tool/mcp.ts:69` "sessionID: context.sessionID,"
 
 ## PLG-40 Plugin `mcpx_exec` reads a field the daemon never returns
 
@@ -651,7 +651,7 @@ options: {namespace, codemode, permission, pinned}, description, input, output, 
   fields are `result`, `stdout`, `logs`, `emits`, `artifacts` and the rest), so when stdout is not JSON the model sees
   the entire envelope instead of the script's stdout.
 - **Where.** mcpx plugin only. opencode's own `execute` returns the value, then warnings, then logs.
-- **mcpx @ 05c78b2.** `plugin/opencode/mcpx-session.ts:619-623`; `Result` fields at `internal/execsvc/execsvc.go:201-213`.
+- **mcpx @ 05c78b2.** [retired V1 session adapter:619-623](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L619); `Result` fields at `internal/execsvc/execsvc.go:201-213`.
   The client type even declares `output?: string` (`plugin/core/daemon.ts:451`).
 - **Value to mcpx.** + med: the model should see stdout, then error, then compact logs, not `runId`, `emits: []`,
   `artifacts: []` and `durationMs` on every call.
@@ -660,7 +660,7 @@ options: {namespace, codemode, permission, pinned}, description, input, output, 
 - **Detail.** A declared behaviour that is not delivered (build-brief rule 8), verified by reading only. The fallback used
   when the daemon route is absent (`viaCLI(["exec", …])`) returns what the CLI prints, so the two paths show the model
   different things for the same script.
-- **Sources.** `plugin/opencode/mcpx-session.ts:621-623` ": (out.output ?? pretty(out.result ?? out))"; `internal/execsvc/execsvc.go:201-212`; `v2:packages/core/src/codemode/tool.ts:293-305`
+- **Sources.** [retired V1 session adapter:621-623](https://github.com/developing-today/code/blob/26d7157b6307d490f488e3f10aac2a9d421643ec/pkgs/mcpx/plugin/opencode/mcpx-session.ts#L621) ": (out.output ?? pretty(out.result ?? out))"; `internal/execsvc/execsvc.go:201-212`; `v2:packages/core/src/codemode/tool.ts:293-305`
 
 ## PLG-41 Code execution offered as an MCP server
 

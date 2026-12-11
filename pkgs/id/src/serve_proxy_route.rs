@@ -57,6 +57,9 @@ impl LiveLeg {
     }
 
     /// Queue a non-DATA control frame; controls remain ahead of queued DATA.
+    /// Each leg has the scheduler's finite control byte/count bounds. Overflow
+    /// returns a `BrokerRefused` ERROR without queuing it or evicting controls;
+    /// the caller should refuse/close the offending leg.
     pub fn enqueue_control(&mut self, frame: Frame) -> Result<(), Frame> {
         if frame.ty == FrameType::Data {
             return Err(Frame::error(

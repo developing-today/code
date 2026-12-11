@@ -97,7 +97,7 @@ A world host (`id host`) can write one world to a single signed file and restore
 2. With the host running (`id host run <ROOT>`, or a node serving the root with `id serve --world-host`, whose root is `.id-worlds` under its data directory), start the world, because only a world the host holds live can be exported: `id host start <ROOT> <WORLD>`.
 3. Write the export: `id host export <ROOT> <WORLD> <FILE>`. The command refuses a `<FILE>` that already exists, writes to a hidden partial file first and renames it into place only when the whole export is on disk.
 4. Copy `<FILE>` to the machine that will host the world.
-5. Restore it: `id host import <NEW_ROOT> <FILE> --source <KEY_HEX>`, with the hex from step 1. The import refuses a file signed by another key, a file with a changed or missing byte, a cut file, and a world name already recorded in `<NEW_ROOT>`. Nothing is written into the root unless every check passes; a failed import leaves no world directory behind.
+5. Restore it: `id host import <NEW_ROOT> <FILE> --source <KEY_HEX>`, with the hex from step 1. The import refuses a file signed by another key, a file with a changed or missing byte, a cut file, a world name already recorded in `<NEW_ROOT>`, and — under the [world-archive contract](../design/world-archive-contract.md) §3.4 — an export of a world that was deleted from `<NEW_ROOT>`, when the root's deletion tombstone stands at or beyond the export's journal head: deletion is not undone by restoring the deleted world, or an earlier state of it, into the root that deleted it. Nothing is written into the root unless every check passes; a failed import leaves no world directory behind.
 6. Run a host on the new root (`id host run <NEW_ROOT>`), start the restored world with `id host start <NEW_ROOT> <WORLD>` and run `id host inspect <NEW_ROOT> <WORLD>` to confirm it opens.
 
 ```text
@@ -112,6 +112,16 @@ id host start hosts/b alpha
 
 `export` talks to the running host through its control socket. `import` uses the socket when a host is running on the target root and writes the root directly when none is. The restored world carries its journal, its directory and its module files, and its journal bytes are identical to the source's.
 
+### Moving a world for good: migrate-out
+
+`export` copies a world while it keeps serving, so the copy goes stale as soon as the source takes another write. To move a world from one host to another for good (#20627), use `id host migrate-out <ROOT> <WORLD> <FILE>` on the source host instead of steps 2 and 3. It stops the world, records it archived so nothing wakes or writes it, and exports it, so the file holds every write the source ever accepted. The source records the handoff and refuses to `restore` the world afterwards. Then copy the file and import it on the target as in steps 4 to 6.
+
+- **A transfer failed:** run `migrate-out` again with a new file name. It exports the same journal head again.
+- **The move is called off:** run `id host abort-migration <ROOT> <WORLD>` on the source, and only if the target never imported the world. The source then serves it again.
+- **The move is done:** keep the archived world on the source as a cold copy, or delete it with `id host delete-world`.
+
+People and apps that reach the world by the old host's address need the new address; nothing in the world records which host serves it.
+
 ## Scheduled snapshots of hosted worlds
 
 A running world host can take these exports on a schedule and prune old ones. Scheduled snapshots are off until you set a policy.
@@ -123,6 +133,26 @@ A running world host can take these exports on a schedule and prune old ones. Sc
 The command reaches the running host through its control socket, or edits the host file when no host is running. A host checks once a minute which live worlds are due. It needs its signing key (`id host key`), as a manual export does.
 
 Sets live in `<ROOT>/.snapshots/<WORLD>/`, or under the `snapshot_dir` the host file names, which must be an absolute path such as another disk. Each set is one export file named `<unix seconds>-<journal entries>.idexport`, so it restores with `id host import` exactly as above. Only live worlds get new sets: an asleep or archived world cannot change, so its newest set stays current. When a world's journal has not grown since its newest set, the new set replaces that one instead of adding a copy. Pruning removes whole set files and never touches a journal. `id host list` shows each world's set count and bytes (`snapshots=<sets>:<bytes>`) and adds the bytes to each lifecycle state's total.
+
+## Checking that a hosted world restores: restore drills
+
+An export or a snapshot set is only a backup once it has been restored. `id host drill <ROOT> <WORLD>` checks that for one world, on the machine that hosts it:
+
+1. It replays the world from `<ROOT>/<WORLD>` and exports it, signed with `<ROOT>/host.key`.
+2. It restores the export into a scratch world in a temporary directory outside every data root, and replays that.
+3. It compares the two. The drill passes when the restored journal is byte-identical to the source journal and both replays agree on sequence, journal entries, replayed inputs, active module and program state.
+
+The scratch world is never adopted into the host file and is removed afterwards. The source world's journal is read, not written. Drill a world that is asleep or archived: a world a running host holds live has its journal locked, so the drill cannot open it and fails at its first stage.
+
+Every attempt, pass or fail, is appended as one JSON line to `<ROOT>/.drills.jsonl`, oldest first, and that file is never rewritten. A line holds the time, the world, the outcome, the stage that decided it (`compare` for a finished round trip, otherwise `open-source`, `export`, `restore` or `reopen`), both replay fingerprints, whether the journals were identical, the fields that disagreed, the export's entry count, and the error when there was one. A failed drill exits non-zero after recording, so a script or timer can act on it. `--json` prints the record instead of the one-line summary.
+
+Drills run when the operator runs them; a built-in schedule is not built yet (#13744), so run them from your own timer. `id host drill-all <ROOT>` is the entrypoint a timer should invoke: it drills every world the host file records, records every attempt, keeps going past a failed world, and exits non-zero naming the worlds whose drills failed.
+
+`id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>]` is the alarm for when no recent drill has passed. It reads `.drills.jsonl` and prints one line per world (every world the host file records, plus every world a deletion tombstone names, or just `<WORLD>`): `fresh` or `stale`, how long ago the newest passing drill finished, and how long ago the newest attempt finished and how it ended. A world is fresh when a drill passed within `--max-age` (default `7d`); a later failed drill is shown but does not cancel a pass still inside the window. It exits non-zero and names the stale worlds when any world has no recent pass, including one that has never been drilled, so a monitor can run it on its own schedule. It only reads the record and never runs a drill. A deleted world reads `deleted`, not `stale`, and never fails the alarm.
+
+## Deleting one hosted world
+
+`id host delete-world <ROOT> <WORLD>` deletes a world everywhere the host holds it, under the [world-archive contract](../design/world-archive-contract.md) §3. It first exports the live journal, signed by the host key, and appends the deletion tombstone — the world's identity, journal head and journal digest from that export's manifest — to `.drills.jsonl`; a deletion that cannot record its tombstone does not proceed. Then it removes every snapshot set the host holds for the world, the world's live directory, and the host file's record of it. The drill record is only ever appended to, so the audit trail shows the world was drilled, then deleted, in that order. Exports the owner copied off the host are outside its reach; the tombstone is the contract's answer for those copies. Like the drills, it acts on the data root directly: stop the host first.
 
 ## The hosted edition
 

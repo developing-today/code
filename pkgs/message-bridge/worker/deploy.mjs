@@ -7,8 +7,11 @@
 //   GET .../versions?deployable=true
 //                                  pre-check the new version is deployable
 //                                  and still has its ACCESS_TOKEN
-//   cf workers deployments create  put that version at 100%
-//   then check the deployment serves it and /healthz says the token is set
+//   cf workers deployments create  keep the live version at 100% and add
+//                                  the candidate at 0%
+//   version override probes        require /version == the merge SHA and
+//                                  /healthz == this candidate and live token
+//   cf workers deployments create  promote the verified candidate to 100%
 //   PUT .../workers/domains        keep PUBLIC_URL's host (bridge.security.cab)
 //                                  attached to the Worker as a custom domain
 //
@@ -81,11 +84,14 @@ import {
   codeOnlyFingerprint,
   describeVersions,
   healthVersionProblem,
+  isStagedDeployment,
   isOwnDeployment,
   promoteOrRollBack,
   replacedOtherThan,
+  stagedDeploymentVersions,
   strayBeforeCodeOnly,
   uploadedVersionId,
+  verifyStagedCandidate,
 } from "./deploy-probe.mjs";
 import { tokenFingerprint } from "./src/auth.js";
 
@@ -125,6 +131,7 @@ const configUrl = (name) =>
 // against workers.dev, which answers as soon as a version is live.
 const publicUrl = configUrl("PUBLIC_URL");
 const healthUrl = configUrl("WORKERS_DEV_URL") || publicUrl;
+const versionUrl = `${healthUrl}/version`;
 const customDomain = publicUrl && !publicUrl.endsWith(".workers.dev") ? new URL(publicUrl).hostname : null;
 
 let vault = null;
@@ -193,7 +200,7 @@ if (args.mode === "deploy-version") {
   }
   const stage = stagePackage();
   try {
-    createDeployment(stage, id, { bypassChecks: args.allowSecretChange });
+    createDeployment(stage, [{ version_id: id, percentage: 100 }], { bypassChecks: args.allowSecretChange });
   } catch (err) {
     if (args.allowSecretChange) throw err;
     throw new Error(
@@ -210,6 +217,9 @@ if (args.mode === "deploy-version") {
 
 const stage = stagePackage();
 const sha = process.env.GITHUB_SHA || execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+// cloudflare.config.ts reads VERSION when cf builds the Worker. Stamp the
+// same commit this release gate will require, including local full deploys.
+env.GITHUB_SHA = sha;
 const tag = `git-${sha.slice(0, 12)}`;
 const via = args.mode === "code-only" ? CODE_ONLY_MARK.slice("via ".length) : "nix run .#message-bridge-deploy";
 // The run id makes this upload's message unique, so the version found
@@ -322,23 +332,56 @@ if (exists) {
   }
 }
 if (exists) {
+  if (!previousId) throw new Error("could not tell which version is live; refusing to stage a candidate");
+  let staged = null;
+  try {
+    createDeployment(stage, stagedDeploymentVersions(previousId, version.id));
+    staged = await waitForStagedDeployment(previousId, version.id);
+    await verifyStagedVersion(version.id, sha, expectFingerprint);
+    const newest = (await deploymentsNewestFirst())[0];
+    if (!isStagedDeployment(newest, version.id, previousId, staged.id ?? null)) {
+      throw new Error("the staged deployment changed before promotion; leaving the current deployment untouched");
+    }
+  } catch (err) {
+    const newest = await deploymentsNewestFirst().then((rows) => rows[0]).catch(() => null);
+    if (isStagedDeployment(newest, version.id, previousId, staged?.id ?? null)) {
+      try {
+        createDeployment(stage, [{ version_id: previousId, percentage: 100 }], { bypassChecks: true });
+        err.message += `; staged candidate removed and previous version ${previousId} restored at 100%`;
+      } catch (rollbackErr) {
+        err.message += `; restoring previous version ${previousId} failed too (${rollbackErr.message}); inspect the active deployment`;
+      }
+    } else {
+      err.message += "; candidate was not promoted; a different or unreadable deployment is now active, so it was left untouched";
+    }
+    throw err;
+  }
   // Filled in once verification sees this run's deployment, so a later
   // deployment of the same version (someone else's) isn't mistaken for it.
   const own = { deploymentId: null };
   await promoteOrRollBack({
     newId: version.id,
     previousId,
-    promote: () => createDeployment(stage, version.id),
-    verify: () => verifyLive(version.id, { expectFingerprint, requireVersion: true, replaced: previousId, own }),
+    promote: () => createDeployment(stage, [{ version_id: version.id, percentage: 100 }]),
+    verify: () => verifyLive(version.id, {
+      expectFingerprint,
+      requireVersion: true,
+      expectedCommit: sha,
+      replaced: previousId,
+      stagedId: staged.id ?? null,
+      own,
+    }),
     stillNewest: async () => isOwnDeployment((await deploymentsNewestFirst())[0], version.id, own.deploymentId),
     rollback: (id) => {
       console.error(`verification failed; putting version ${id} back live`);
-      createDeployment(stage, id, { bypassChecks: true });
+      createDeployment(stage, [{ version_id: id, percentage: 100 }], { bypassChecks: true });
     },
   });
 } else {
   // cf deploy already put the bootstrap version live; nothing to go back to.
-  await verifyLive(version.id, { expectFingerprint, requireVersion: true });
+  await verifyLive(version.id, { expectFingerprint, requireVersion: true, expectedCommit: sha });
+  const deployed = await readVersion();
+  if (deployed?.version !== sha) throw new Error(`bootstrap /version did not report merge commit ${sha}`);
 }
 await ensureCustomDomain(version.id);
 console.log(`live: ${publicUrl} at version ${version.id} (${tag})`);
@@ -560,8 +603,8 @@ function hasSecret(detail, name) {
   return (detail?.resources?.bindings ?? []).some((b) => b.name === name && b.type === "secret_text");
 }
 
-function createDeployment(cwd, id, { bypassChecks = false } = {}) {
-  console.log(`deploying version ${id} at 100%${bypassChecks ? " (allowing a secret change)" : ""}`);
+function createDeployment(cwd, versions, { bypassChecks = false } = {}) {
+  console.log(`deploying ${versions.map((v) => `${v.version_id}@${v.percentage}%`).join(", ")}${bypassChecks ? " (bypassing deployment checks)" : ""}`);
   runCf(cwd, [
     "workers",
     "deployments",
@@ -571,7 +614,7 @@ function createDeployment(cwd, id, { bypassChecks = false } = {}) {
     "--strategy",
     "percentage",
     "--versions",
-    JSON.stringify([{ version_id: id, percentage: 100 }]),
+    JSON.stringify(versions),
     ...(bypassChecks ? ["--bypass-deployment-checks"] : []),
   ]);
 }
@@ -582,7 +625,14 @@ function createDeployment(cwd, id, { bypassChecks = false } = {}) {
 // showed, this compares the token itself. On any failure after a
 // promotion, promoteOrRollBack puts the previous live version (which had
 // the right token) back at once and the deploy fails.
-async function verifyLive(id, { expectFingerprint = null, requireVersion = false, replaced = null, own = null } = {}) {
+async function verifyLive(id, {
+  expectFingerprint = null,
+  requireVersion = false,
+  expectedCommit = null,
+  replaced = null,
+  stagedId = null,
+  own = null,
+} = {}) {
   // The deployments list can lag a just-created deployment by a few seconds.
   let newest;
   for (let attempt = 1; attempt <= 10 && !isOwnDeployment(newest, id); attempt++) {
@@ -597,7 +647,7 @@ async function verifyLive(id, { expectFingerprint = null, requireVersion = false
   // promote; it only describes what this replaced if no other deployment
   // went live in between.
   if (replaced) {
-    const other = replacedOtherThan(await deploymentsNewestFirst(), id, replaced);
+    const other = replacedOtherThan(await deploymentsNewestFirst(), id, replaced, stagedId);
     if (other) {
       const err = new Error(
         `another deployment (version ${other}) went live between this deploy's checks and its promotion, ` +
@@ -629,13 +679,59 @@ async function verifyLive(id, { expectFingerprint = null, requireVersion = false
         `run a full deploy from a checkout (nix run .#message-bridge-deploy)`,
     );
   }
+  if (expectedCommit) {
+    let answer = null;
+    for (let attempt = 1; attempt <= 10; attempt++) {
+      if (attempt > 1) await new Promise((r) => setTimeout(r, 3000));
+      answer = await readVersion();
+      if (answer?.version === expectedCommit) break;
+    }
+    if (answer?.version !== expectedCommit) {
+      throw new Error(`${versionUrl} did not report merge commit ${expectedCommit}; check the dashboard`);
+    }
+  }
 }
 
-async function readHealth() {
+async function readVersion(versionOverride = null) {
   try {
-    const res = await fetch(`${healthUrl}/healthz`, { cache: "no-store" });
+    const headers = versionOverride
+      ? { "Cloudflare-Workers-Version-Overrides": `${WORKER}="${versionOverride}"` }
+      : undefined;
+    const res = await fetch(versionUrl, { cache: "no-store", headers });
     return res.ok ? await res.json() : null;
   } catch {
     return null;
   }
+}
+
+async function readHealth(versionOverride = null) {
+  try {
+    const headers = versionOverride
+      ? { "Cloudflare-Workers-Version-Overrides": `${WORKER}="${versionOverride}"` }
+      : undefined;
+    const res = await fetch(`${healthUrl}/healthz`, { cache: "no-store", headers });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function waitForStagedDeployment(previousId, candidateId) {
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    if (attempt > 1) await new Promise((r) => setTimeout(r, 3000));
+    const newest = (await deploymentsNewestFirst())[0];
+    if (isStagedDeployment(newest, candidateId, previousId)) return newest;
+  }
+  throw new Error(`newest deployment did not keep ${previousId} at 100% and stage ${candidateId} at 0%`);
+}
+
+async function verifyStagedVersion(versionId, commit, fingerprint) {
+  let problem = "candidate endpoints were unreadable";
+  for (let attempt = 1; attempt <= 20; attempt++) {
+    if (attempt > 1) await new Promise((r) => setTimeout(r, 3000));
+    const [version, health] = await Promise.all([readVersion(versionId), readHealth(versionId)]);
+    problem = verifyStagedCandidate({ commit, versionId, fingerprint, version, health }) ?? "";
+    if (!problem) return;
+  }
+  throw new Error(`candidate ${versionId} failed its staged health gate: ${problem}; previous version remains at 100%`);
 }

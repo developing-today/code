@@ -1,0 +1,166 @@
+{
+  "task": {
+    "id": 27724,
+    "queue": "repo-health-opencode-pilot",
+    "title": "Wire Claude Code provider OAuth sign-in into a reachable user flow",
+    "priority": 70,
+    "status": "parked",
+    "dedupe_key": "repo-health:v1:fix:developing-today-forks/opencode:issue:3049",
+    "created_at": "2026-12-06T03:36:21Z",
+    "not_before": "2026-12-06T04:08:44Z",
+    "worker_id": null,
+    "claimed_at": "2026-12-06T03:36:54Z",
+    "lease_until": null,
+    "lane_id": "agent-next-24-local",
+    "platform": null,
+    "attempts": 1,
+    "max_attempts": 1000,
+    "claim_provider": null,
+    "claim_model": null,
+    "claim_variant": null,
+    "claim_session_id": null,
+    "resume_session_id": null,
+    "progress": {
+      "last_checkpoint": {
+        "stage": "awaiting_remote_verification",
+        "at": "2026-12-06T03:48:42Z"
+      },
+      "resume": "Wait for this exact run to become terminal; inspect results, fix any failures, then open the PR and record #3048 follow-up instructions.",
+      "validation_state": "queued",
+      "stage": "remote_verification_dispatched",
+      "commit": "43d3e8a33e",
+      "branch": "claude-code-signin",
+      "handle": "fp_803d67c5582a6bb8253d4b941bf36092",
+      "state": "queued",
+      "queue_position": 44,
+      "validation_handle": "fp_803d67c5582a6bb8253d4b941bf36092",
+      "session_cleared": {
+        "session_id": "asg_57a64c15e3e5ef5f8f325563acb91e9a",
+        "cleared_at": "2026-12-06T03:48:44Z",
+        "via": "park_task"
+      }
+    },
+    "payload": {
+      "schema": "repo-task/v1",
+      "kind": "small_fix",
+      "repo": "developing-today-forks/opencode",
+      "issue": {
+        "number": 3049,
+        "url": "https://github.com/developing-today-forks/opencode/issues/3049",
+        "title": "[follow-up] Wire Claude Code provider OAuth sign-in into a reachable user flow"
+      },
+      "problem": "PR #1861 added beginClaudeCodeSignIn and mocked helper tests, but the merged production tree has no caller. The promised in-product sign-in cannot be reached, so #3048's provider-initiated live interoperability path cannot run.",
+      "priority_reason": "Low priority but blocks the provider-initiated acceptance path from #3048; this is a bounded wiring and test change, not a new OAuth protocol implementation.",
+      "evidence": [
+        "Merged PR #1861: https://github.com/developing-today-forks/opencode/pull/1861",
+        "Source search of HEAD: git grep -n 'beginClaudeCodeSignIn\\|SIGN_IN_INSTRUCTIONS\\|claude-code-sign-in' HEAD -- ':!packages/ai/test' returns only helper definitions in packages/ai/src/providers/claude-code-auth.ts.",
+        "Live interop follow-up: https://github.com/developing-today-forks/opencode/issues/3048"
+      ],
+      "acceptance": [
+        "A reachable Claude Code provider sign-in action calls beginClaudeCodeSignIn, exposes the authorize URL and instructions, accepts the hosted code#state value, and invokes the callback.",
+        "The callback persists through the existing shared credentials-file helper under CLAUDE_CONFIG_DIR; OAuth codes and tokens are not logged.",
+        "A production-path test covers callback success and failure without exposing secrets.",
+        "Not-signed-in and expired guidance points at the actual reachable action.",
+        "Document how issue #3048 can resume its three live interoperability checks after the action is available."
+      ],
+      "tests": [
+        "Run the narrow test for the new production sign-in action and verify both success and failure paths.",
+        "Confirm git grep finds a production caller for beginClaudeCodeSignIn outside the test tree."
+      ],
+      "scope": {
+        "include": [
+          "Wire the existing OAuth initiation helper to a user-facing provider action.",
+          "Add production-path tests and update sign-in guidance."
+        ],
+        "exclude": [
+          "Do not perform real account authentication or change persistent credentials.",
+          "Do not reopen issue #1852.",
+          "Do not change OAuth protocol constants without separate evidence."
+        ]
+      },
+      "risk": {
+        "level": "low",
+        "flags": []
+      },
+      "timebox_minutes": 45,
+      "context_refs": [
+        "https://github.com/developing-today-forks/opencode/issues/3049",
+        "https://github.com/developing-today-forks/opencode/issues/3048",
+        "https://github.com/developing-today-forks/opencode/pull/1861"
+      ],
+      "dedupe": {
+        "checked_at": "2026-12-06T03:30:00Z",
+        "basis": "Searched open fork issues for claude-code sign-in; no issue tracks wiring beginClaudeCodeSignIn into a production user-facing flow. Issue #3048 tracks live interop but not implementation wiring."
+      },
+      "labels": ["effort/s", "kind/feature", "mode/online", "priority/low"],
+      "max_attempts": 1000
+    },
+    "park_kind": "relative",
+    "wait_kind": "external",
+    "ready_condition": {
+      "kind": "fleet_run_terminal",
+      "handle": "fp_803d67c5582a6bb8253d4b941bf36092",
+      "repo": "developing-today-forks/opencode"
+    },
+    "last_error": null,
+    "blocked_deps": null,
+    "dep_next_recheck_at": null,
+    "dep_blocked_until": null,
+    "labels": ["effort/s", "kind/feature", "mode/online", "priority/low"],
+    "labels_synced_at": "2026-12-06T03:48:45Z"
+  },
+  "notes": [],
+  "note_count": 0,
+  "history": [
+    {
+      "id": 568081,
+      "kind": "session_bound",
+      "created_at": "2026-12-06T03:36:55Z",
+      "session_id": "asg_57a64c15e3e5ef5f8f325563acb91e9a",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim"
+    },
+    {
+      "id": 568083,
+      "kind": "claimed",
+      "created_at": "2026-12-06T03:36:56Z",
+      "session_id": "asg_57a64c15e3e5ef5f8f325563acb91e9a",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim_repo_task_turso"
+    },
+    {
+      "id": 568287,
+      "kind": "session_unbound",
+      "created_at": "2026-12-06T03:48:44Z",
+      "session_id": "asg_57a64c15e3e5ef5f8f325563acb91e9a",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "park_task"
+    },
+    {
+      "id": 568289,
+      "kind": "parked",
+      "created_at": "2026-12-06T03:48:44Z",
+      "session_id": "asg_57a64c15e3e5ef5f8f325563acb91e9a",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": null
+    },
+    {
+      "id": 568290,
+      "kind": "session_unbound",
+      "created_at": "2026-12-06T03:48:45Z",
+      "session_id": "asg_57a64c15e3e5ef5f8f325563acb91e9a",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "park"
+    }
+  ]
+}

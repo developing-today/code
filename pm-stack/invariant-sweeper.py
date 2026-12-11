@@ -42,10 +42,10 @@ usage errors.
 
 Known-positive verification: code#9060 (bot-closed 2026-11-12 with all
 12 sub-issues open) is evaluated by the same classifier on every run
-and reported by name. If it is closed when a run happens, it is a
-live invariant-(a) finding; if the closure-audit pass has already
-reopened it, the report says so (resolved-by-audit) with the close
-actor/timestamp evidence the acceptance asks for.
+and reported by name. It is a live invariant-(a) finding only while it
+is closed with open sub-issues. A closed issue whose children have since
+completed is not a current violation; a reopened issue is reported as
+resolved-by-audit.
 
 State: ~/.local/state/pm-invariant-sweeper/state.json (override with
 --state-file) — survives restarts, records run history, the last
@@ -563,13 +563,17 @@ def known_positive_status():
             out["last_close_actor"] = (last.get("actor") or {}).get("login")
             out["last_closed_at"] = last.get("createdAt")
         out["detected_as_wrongful_close"] = bool(
-            closes
+            issue["state"] == "CLOSED"
+            and closes
             and is_bot(out.get("last_close_actor"))
             and out["open_sub_issues"] > 0
         )
-        out["verdict"] = (
-            "live-violation" if issue["state"] == "CLOSED" else "resolved-by-audit"
-        )
+        if issue["state"] != "CLOSED":
+            out["verdict"] = "resolved-by-audit"
+        elif out["open_sub_issues"] > 0:
+            out["verdict"] = "live-violation"
+        else:
+            out["verdict"] = "not-currently-violating"
     except Exception as exc:
         out["error"] = str(exc)[:300]
     return out

@@ -50,7 +50,12 @@ cannot run all stay stale, so a lag that cannot be proven is never
 read as fresh.
 - stale:   a copy exists but is behind the source head by more than
            the leg's SLO, has diverged from it, or its proof is older
-           than the leg's SLO.
+           than the leg's SLO. A copy whose head holds commits the
+           source does not know (compare 404, or compare relation
+           ahead/diverged) is stale *because it diverged*: its entry
+           carries classification "diverged" and names the mirror-side
+           bot-commit chain as first suspect (#18167), so divergence
+           is never reported as mere staleness.
 - missing: no copy exists at all (no mirror repo, no bundle object,
            no rehost advertisement, no export meta record).
 - failed:  the check itself could not run (transport/API error, an
@@ -145,13 +150,38 @@ def judge_lag(source_head, copy_head, lag, now, slo_hours, evidence):
     if isinstance(lag, Exception):
         return result(STALE, f"{base}; lag unavailable: {lag}", **evidence)
     if lag is None:
-        return result(STALE, f"{base}; copy head is not in the source", **evidence)
+        # The source does not know the copy head at all: the copy holds
+        # commits the source never had. That is divergence, not
+        # staleness (#18167) — for a plain mirror the first suspect is
+        # a mirror-side bot-commit chain, i.e. workflows running inside
+        # the mirror repo because its Actions were enabled (#17325).
+        return result(
+            STALE,
+            f"{base}; DIVERGED: copy head is not in the source — the copy "
+            "holds source-foreign commits; first suspect is a mirror-side "
+            "bot-commit chain (workflows running in the copy repo; check "
+            "its Actions are disabled)",
+            classification="diverged",
+            **evidence,
+        )
     relation = lag.get("relation")
     if relation != "behind":
         phrase = {
             "ahead": "copy is ahead of the source",
             "diverged": "copy has diverged from the source",
         }.get(relation, f"compare reports {relation!r}")
+        if relation in ("ahead", "diverged"):
+            # Ahead/diverged means the copy holds commits the source
+            # does not: divergence (#18167), not mere staleness.
+            return result(
+                STALE,
+                f"{base}; DIVERGED: {phrase} — the copy holds "
+                "source-foreign commits; first suspect is a mirror-side "
+                "bot-commit chain (workflows running in the copy repo; "
+                "check its Actions are disabled)",
+                classification="diverged",
+                **evidence,
+            )
         return result(STALE, f"{base}; {phrase}", **evidence)
     behind_by = lag.get("behind_by")
     moved = lag.get("moved_past_at")

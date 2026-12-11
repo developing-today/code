@@ -42,7 +42,7 @@ is trusted for availability, not integrity.
 - `wrangler.jsonc` — config for local dev and the test suite.
 - `cloudflare.config.ts` — the same Worker in cf's config format; this
   is the deployment source of truth. Keep the two in step.
-- `test/` — vitest suite (`@cloudflare/vitest-pool-workers`) covering
+- `test/` — vitest suite (`@cloudflare/vitest-plugin`) covering
   the codec, publish/resolve, signature and bounds checks, newest-wins,
   and the DoH paths. Test payloads are signed with Node's Ed25519 so the
   Worker's WebCrypto verification is anchored to an independent

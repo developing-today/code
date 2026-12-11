@@ -45,6 +45,8 @@ class SeedTest(unittest.TestCase):
             OPENCODE_V2_BIN="/new/opencode-2.0/bin/opencode",
             ANTIGRAVITY_ACP_BIN="",
             MUSE_BIN="",
+            MUSE_MCPX_DAEMON_ENDPOINT="http://127.0.0.1:34009",
+            MUSE_MCPX_BINDING_ENABLED="0",
             PI_BIN="",
             GROK_AUTH="",
             GROK_API_KEY="",
@@ -67,6 +69,64 @@ class SeedTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, "")
             return path.read_text(), result.stderr
+
+    def test_muse_endpoint_is_scoped_to_existing_provider_instance(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "userdata" / "settings.json"
+            path.parent.mkdir()
+            path.write_text(
+                json.dumps(
+                    {
+                        "providerInstances": {
+                            "muse": {
+                                "driver": "muse",
+                                "environment": {"CUSTOM": "kept"},
+                            }
+                        }
+                    }
+                )
+            )
+            env = self.seed_env(home)
+            env["MUSE_MCPX_BINDING_ENABLED"] = "1"
+            result = subprocess.run(
+                ["bash", str(SEED)], env=env, capture_output=True, text=True
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            instances = json.loads(path.read_text())["providerInstances"]
+            self.assertEqual(
+                instances["muse"]["environment"],
+                {
+                    "CUSTOM": "kept",
+                    "MCPX_DAEMON_ENDPOINT": "http://127.0.0.1:34009",
+                    "MCPX_PLUGIN_PINNED_ENDPOINT": "1",
+                },
+            )
+            self.assertNotIn("environment", instances["codex"])
+
+    def test_muse_endpoint_rollback_removes_only_managed_value(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / "userdata" / "settings.json"
+            path.parent.mkdir()
+            path.write_text(
+                json.dumps(
+                    {
+                        "providerInstances": {
+                            "muse": {
+                                "driver": "muse",
+                                "environment": {
+                                    "CUSTOM": "kept",
+                                    "MCPX_DAEMON_ENDPOINT": "http://127.0.0.1:34009",
+                                    "MCPX_PLUGIN_PINNED_ENDPOINT": "1",
+                                },
+                            }
+                        }
+                    }
+                )
+            )
+            result = self.run_script(home)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            instance = json.loads(path.read_text())["providerInstances"]["muse"]
+            self.assertEqual(instance["environment"], {"CUSTOM": "kept"})
 
     def test_existing_file_mode_is_preserved(self):
         with tempfile.TemporaryDirectory() as home:

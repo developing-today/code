@@ -5,8 +5,19 @@
 // Every write is something the fleet already understands: an answer to a
 // decision set through the dashboard's own endpoint, an issue and a
 // queue task, a comment, a label.
+import {
+  claimPriority,
+  DEFAULT_OPTIONS,
+  type FilingOptions,
+  filingOptions,
+  isPlain,
+  ownerBlock,
+  ownerLines,
+  rankLabel,
+  waiting,
+} from "./filing.ts";
 import { type Census, censusOf, type NeedsItem, readCensus } from "./needs.ts";
-import { OpError, type Ops, PRIORITY_SCALE, type Row, type RunResult } from "./ops.ts";
+import { OpError, type Ops, PRIORITY_MAX, PRIORITY_MIN, type Row, type RunResult } from "./ops.ts";
 import { timed } from "./timed.ts";
 
 const P = "CASE WHEN json_valid(payload) THEN payload ELSE '{}' END";
@@ -233,12 +244,47 @@ const ASK_TASK: Record<
   },
 };
 
-/** The task that carries out an owner prompt. Top band: the owner asked.
- * It takes the issue's triage key, the one key the queue has for "someone
- * must look at this issue", so an issue never has two tasks: a reply on a
- * prompt whose task is still live joins it, and one whose task has
- * finished gets a new one. What kind of prompt it is changes what the
- * task asks for, not where it stands in the queue. */
+/** How filing a task came out: the run's result and, where the filer
+ * says, whether the task waits for what the owner named, or is held for
+ * a machine to file (and why it could not be filed here). */
+export interface Filed extends RunResult {
+  waiting?: boolean;
+  held?: string;
+}
+
+/** A filer of tasks: Cloudflare's own (edge/src/direct.ts), which can
+ * file a task already waiting, or the fleet binary on a machine, which
+ * cannot and so is given nothing to wait for. */
+export type Filer = (packet: unknown, wait?: ReturnType<typeof waiting>) => Promise<Filed>;
+
+/** File a task, waiting for what the owner named where he named
+ * anything. A filer that can file it waiting does so in the one write.
+ * After the fleet binary, which files it queued, it is made to wait by
+ * one guarded change (Ops.holdFiled): only the task just filed under
+ * this key, and only while it is still queued and nobody has it. */
+export async function fileWaiting(
+  ops: Ops,
+  filer: Filer,
+  packet: { dedupe_key: string },
+  options: FilingOptions,
+  now: Date,
+): Promise<Filed> {
+  if (options.blockers.length === 0) return filer(packet);
+  const wait = waiting(options.blockers, ops.cfg.repo, now);
+  const filed = await filer(packet, wait);
+  if (filed.code !== 0 || filed.waiting !== undefined || filed.held !== undefined) return filed;
+  const held = await ops.holdFiled(packet.dedupe_key, wait).catch(() => false);
+  return { ...filed, waiting: held };
+}
+
+/** The task that carries out an owner prompt. The top of the queue
+ * unless he chose otherwise: the owner asked. It takes the issue's
+ * triage key, the one key the queue has for "someone must look at this
+ * issue", so an issue never has two tasks: a reply on a prompt whose
+ * task is still live joins it, and one whose task has finished gets a
+ * new one. What kind of prompt it is changes what the task asks for;
+ * where it stands in the queue is his choice (src/filing.ts), and a
+ * plain send makes the packet it always made. */
 export function promptPacket(
   repo: string,
   queue: string,
@@ -246,14 +292,16 @@ export function promptPacket(
   text: string,
   at: string,
   intent: AskIntent = "task",
+  options: FilingOptions = DEFAULT_OPTIONS,
 ) {
   const url = `https://github.com/${repo}/issues/${number}`;
   const first = text.split("\n")[0].trim();
   const as = ASK_TASK[intent];
+  const priority = claimPriority(options.urgency, options.importance);
   return {
     title: `Owner ${as.named} ${repo}#${number}: ${first}`.slice(0, 180),
     body: `Instruction from the owner, sent from the PM console: ${url}`,
-    priority: 10,
+    priority,
     dedupe_key: `repo-health:v1:triage:${repo}:issue:${number}`,
     payload: {
       schema: "repo-task/v1",
@@ -270,11 +318,16 @@ export function promptPacket(
         exclude: as.exclude,
       },
       risk: { level: "low", flags: ["owner-prompt"] },
-      priority_reason: "Owner prompt from the console: top band (10).",
+      priority_reason:
+        priority === 10
+          ? "Owner prompt from the console: top band (10)."
+          : `Owner prompt from the console: urgency ${options.urgency}, importance ${options.importance} (${priority}).`,
       timebox_minutes: as.minutes,
       max_attempts: 1000,
       context_refs: [url],
       dedupe: { checked_at: at, basis: "Created with its issue, or with the owner's reply, in the same pass." },
+      // What he chose, where he chose anything, for whoever takes it.
+      ...(isPlain(options) ? {} : { owner: ownerBlock(options, priority) }),
     },
   };
 }
@@ -775,31 +828,54 @@ export class Work {
     );
   }
 
-  /** Turn the owner's words into an issue and a top-band task, in one pass.
+  /** File a task from a machine: the fleet binary files it, and it is
+   * left waiting for what the owner named, where he named anything. */
+  private file(packet: { dedupe_key: string }, options: FilingOptions): Promise<Filed> {
+    return fileWaiting(this.ops, (p) => this.ops.enqueue(p), packet, options, this.clock());
+  }
+
+  /** Turn the owner's words into an issue and a task, in one pass: at
+   * the top of the queue, unless he chose otherwise (src/filing.ts).
    * `enqueue` is a stand-in point: the edge files the issue itself and
-   * holds the enqueue for the laptop's return instead of running the
-   * fleet binary, which is not there. */
+   * files the task through the queue's own verb, with no fleet binary. */
   async ask(
     args: Record<string, unknown>,
-    enqueue: (packet: unknown, intent: AskIntent) => Promise<RunResult> = (p) => this.ops.enqueue(p),
+    enqueue: (packet: { dedupe_key: string }, intent: AskIntent, options: FilingOptions) => Promise<Filed> = (
+      p,
+      _intent,
+      o,
+    ) => this.file(p, o),
   ) {
     const text = words(args.text, "text", 8000);
     const intent = askIntent(args.intent);
+    // Refused before anything is filed, where a choice is not one.
+    const options = filingOptions(args, this.repo);
+    const priority = claimPriority(options.urgency, options.importance);
     await this.ensureLabel();
     const first = text.split("\n")[0].trim();
+    const chose = ownerLines(options, this.repo);
     const made = (await this.ops.gh(["-X", "POST", `repos/${this.repo}/issues`], {
       title: `${ASK_TITLE[intent]}${first}`.slice(0, 120),
-      body: `${text}\n\n---\n${ASK_NOTE[intent]}\n${OWNER_PROMPT_MARK}`,
-      labels: [this.ops.cfg.promptLabel, "expedite"],
+      body: `${text}\n\n---\n${chose.length ? `${chose.join("\n")}\n\n` : ""}${ASK_NOTE[intent]}\n${OWNER_PROMPT_MARK}`,
+      labels: [this.ops.cfg.promptLabel, rankLabel(priority)],
     })) as { number: number; html_url: string };
     const queued = await enqueue(
-      promptPacket(this.repo, this.ops.cfg.queue, made.number, text, this.clock().toISOString(), intent),
+      promptPacket(this.repo, this.ops.cfg.queue, made.number, text, this.clock().toISOString(), intent, options),
       intent,
+      options,
     );
     return {
       issue: made.number,
       url: made.html_url,
+      priority,
       queued: queued.code === 0,
+      // Where he named things to wait for: whether its task waits for
+      // them (one held for a machine is made to wait when it is filed).
+      ...(queued.code === 0 && options.blockers.length && queued.held === undefined
+        ? { waiting: queued.waiting === true }
+        : {}),
+      // Not in the queue yet: a machine files it, as he chose.
+      ...(queued.code === 0 && queued.held !== undefined ? { held: queued.held } : {}),
       ...(queued.code === 0
         ? {}
         : { note: `filed, not queued: ${(queued.stderr || queued.stdout).trim().split("\n").pop()?.slice(0, 200)}` }),
@@ -811,7 +887,8 @@ export class Work {
    * itself and holds the enqueue for the laptop's return. */
   async askReply(
     args: Record<string, unknown>,
-    enqueue: (packet: unknown, intent: AskIntent) => Promise<RunResult> = (p) => this.ops.enqueue(p),
+    enqueue: (packet: { dedupe_key: string }, intent: AskIntent, options: FilingOptions) => Promise<Filed> = (p) =>
+      this.ops.enqueue(p),
   ) {
     const issue = Number(args.issue);
     if (!Number.isSafeInteger(issue) || issue <= 0) throw new OpError(400, "issue: a positive whole number");
@@ -835,8 +912,13 @@ export class Work {
     const queued = await enqueue(
       promptPacket(this.repo, this.ops.cfg.queue, issue, text, this.clock().toISOString(), intent),
       intent,
+      DEFAULT_OPTIONS,
     );
-    return { issue, queued: queued.code === 0 };
+    return {
+      issue,
+      queued: queued.code === 0,
+      ...(queued.code === 0 && queued.held !== undefined ? { held: queued.held } : {}),
+    };
   }
 
   /** Nothing is left on a prompt: close it. */
@@ -858,22 +940,22 @@ export class Work {
   async moveTask(args: Record<string, unknown>) {
     const task = Number(args.task);
     if (!Number.isSafeInteger(task) || task <= 0) throw new OpError(400, "task: a positive whole number");
-    if (args.to === "first") return this.ops.setTaskPriority(task, PRIORITY_SCALE[0]);
+    if (args.to === "first") return this.ops.setTaskPriority(task, PRIORITY_MIN);
     if (args.to !== "sooner" && args.to !== "later") throw new OpError(400, "to: first, sooner or later");
     const [row] = await this.ops.sql("SELECT priority FROM tasks WHERE id = ? AND queue = ? AND status = 'queued'", [
       task,
       this.ops.cfg.queue,
     ]);
     if (!row) throw new OpError(409, `task ${task} is not queued, so its place cannot change`);
-    const scale = PRIORITY_SCALE as readonly number[];
     const current = Number(row.priority ?? 30);
-    // The nearest step on the scale in the direction asked.
-    const target =
-      args.to === "sooner" ? [...scale].reverse().find((p) => p < current) : scale.find((p) => p > current);
-    if (target === undefined) {
+    if (!Number.isSafeInteger(current) || current < PRIORITY_MIN || current > PRIORITY_MAX) {
+      throw new OpError(409, `task ${task} has an invalid queue priority`);
+    }
+    const target = current + (args.to === "sooner" ? -1 : 1);
+    if (target < PRIORITY_MIN || target > PRIORITY_MAX) {
       throw new OpError(
         409,
-        `task ${task} is already ${args.to === "sooner" ? "in the top band" : "in the last band"}`,
+        `task ${task} is already ${args.to === "sooner" ? "at the highest priority" : "at the lowest priority"}`,
       );
     }
     return this.ops.setTaskPriority(task, target);

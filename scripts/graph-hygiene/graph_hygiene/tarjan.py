@@ -44,8 +44,12 @@ class CycleViolationError(RuntimeError):
         self.cycles = cycles
         self.context = context
         prefix = f"{context}: " if context else ""
-        formatted = ", ".join("[" + " -> ".join(f"#{n}" for n in cyc) + "]" for cyc in cycles)
-        super().__init__(f"{prefix}Tarjan SCC detected {len(cycles)} cycle(s): {formatted}")
+        formatted = ", ".join(
+            "[" + " -> ".join(f"#{n}" for n in cyc) + "]" for cyc in cycles
+        )
+        super().__init__(
+            f"{prefix}Tarjan SCC detected {len(cycles)} cycle(s): {formatted}"
+        )
 
 
 class InversionGuardError(RuntimeError):
@@ -129,14 +133,12 @@ def find_sccs(adjacency: Mapping[int, Iterable[int]]) -> list[list[int]]:
                     on_stack.add(w)
                     call_stack.append((w, 0))
                 elif w in on_stack:
-                    if indices[w] < lowlink[v]:
-                        lowlink[v] = indices[w]
+                    lowlink[v] = min(lowlink[v], indices[w])
             else:
                 call_stack.pop()
                 if call_stack:
                     parent = call_stack[-1][0]
-                    if lowlink[v] < lowlink[parent]:
-                        lowlink[parent] = lowlink[v]
+                    lowlink[parent] = min(lowlink[parent], lowlink[v])
                 if lowlink[v] == indices[v]:
                     component: list[int] = []
                     while True:
@@ -173,7 +175,9 @@ def find_cycles(adjacency: Mapping[int, Iterable[int]]) -> list[list[int]]:
     return cycles
 
 
-def verify_zero_cycles(adjacency: Mapping[int, Iterable[int]], context: str = "") -> None:
+def verify_zero_cycles(
+    adjacency: Mapping[int, Iterable[int]], context: str = ""
+) -> None:
     """Assert that the directed dependency graph is a DAG (0 cycles, 0 self-loops)."""
     cycles = find_cycles(adjacency)
     if cycles:

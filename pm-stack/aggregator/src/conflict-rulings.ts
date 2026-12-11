@@ -1,15 +1,16 @@
-// Per-class trust rulings for the source-conflict inbox (#1282, slice 2).
+// Per-class trust rulings for the source-conflict inbox (#1282, slices 2-3).
 //
 // Slice 1 (conflicts.ts) projects disagreements and never resolves. This
-// module persists the class-level ruling that suppresses a class: for the
-// Project-vs-derived class only, "trust project" or "trust derived" is
-// recorded as data (this JSON file), never as code. Renders that
+// module persists the class-level ruling that suppresses a class:
+// - project-vs-derived (slice 2): "trust project" or "trust derived";
+// - kaneo-vs-github (slice 3): "trust kaneo" or "trust github".
+// Each is recorded as data (this JSON file), never as code. Renders that
 // understand the class apply the trusted value and stop emitting the
 // class's entries until the ruling is revoked.
 //
-// Scope: project-vs-derived only. Kaneo-vs-GitHub is a separately scoped
-// slice of #1282 and is rejected here, so a ruling for an unknown class
-// can never be smuggled in as data.
+// Scope: only the classes in RULING_CLASS_IDS. The quota class has no
+// ruling path, and any other class id is rejected, so a ruling for an
+// unknown class can never be smuggled in as data.
 //
 // Storage follows the views store discipline (views.ts): one JSON file
 // (PM_AGG_CONFLICT_RULINGS_FILE), atomic writes (unique temp + rename),
@@ -20,52 +21,79 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { isIsoDate } from "./validate.ts";
 
-/** The only class slice 2 rules on. */
+/** The slice-2 class: GitHub Project Status vs dashboard-derived state. */
 export const RULING_CLASS_ID = "project-vs-derived" as const;
-export type RulingClassId = typeof RULING_CLASS_ID;
+/** The slice-3 class: a Kaneo card's column vs its linked GitHub item. */
+export const KANEO_RULING_CLASS_ID = "kaneo-vs-github" as const;
+/** Every class a ruling may be recorded for. */
+export const RULING_CLASS_IDS = [RULING_CLASS_ID, KANEO_RULING_CLASS_ID] as const;
+export type RulingClassId = (typeof RULING_CLASS_IDS)[number];
 
-/** Which source the class trusts while the ruling stands. */
+/** Which source the project-vs-derived class trusts while the ruling stands. */
 export type TrustedSource = "project" | "derived";
+/** Which source the kaneo-vs-github class trusts while the ruling stands. */
+export type KaneoTrustedSource = "kaneo" | "github";
 
-export interface ConflictRuling {
-  classId: RulingClassId;
-  trusted: TrustedSource;
+/** The trusted values each class accepts. */
+export const TRUSTED_BY_CLASS: Record<RulingClassId, readonly string[]> = {
+  [RULING_CLASS_ID]: ["project", "derived"],
+  [KANEO_RULING_CLASS_ID]: ["kaneo", "github"],
+};
+
+interface RulingMeta {
   createdAt: string;
   createdBy: string;
   reason: string | null;
 }
+
+export type ConflictRuling =
+  | (RulingMeta & { classId: typeof RULING_CLASS_ID; trusted: TrustedSource })
+  | (RulingMeta & { classId: typeof KANEO_RULING_CLASS_ID; trusted: KaneoTrustedSource });
+
+export type RulingInput =
+  | { classId: typeof RULING_CLASS_ID; trusted: TrustedSource; reason: string | null }
+  | { classId: typeof KANEO_RULING_CLASS_ID; trusted: KaneoTrustedSource; reason: string | null };
 
 export interface ConflictRulingsFile {
   version: 1;
   rulings: ConflictRuling[];
 }
 
-export function validateRulingInput(
-  body: unknown,
-):
-  | { ok: true; value: { classId: RulingClassId; trusted: TrustedSource; reason: string | null } }
-  | { ok: false; error: string } {
+export function isRulingClassId(value: unknown): value is RulingClassId {
+  return typeof value === "string" && (RULING_CLASS_IDS as readonly string[]).includes(value);
+}
+
+function trustedFits(classId: RulingClassId, trusted: unknown): boolean {
+  return typeof trusted === "string" && TRUSTED_BY_CLASS[classId].includes(trusted);
+}
+
+function quoted(values: readonly string[]): string {
+  return values.map((v) => `"${v}"`).join(" or ");
+}
+
+export function validateRulingInput(body: unknown): { ok: true; value: RulingInput } | { ok: false; error: string } {
   if (typeof body !== "object" || body === null) return { ok: false, error: "body must be an object" };
   const b = body as Record<string, unknown>;
-  if (b.classId !== RULING_CLASS_ID)
-    return { ok: false, error: `classId must be "${RULING_CLASS_ID}" (slice 2 rules only this class)` };
-  if (b.trusted !== "project" && b.trusted !== "derived")
-    return { ok: false, error: 'trusted must be "project" or "derived"' };
+  if (!isRulingClassId(b.classId))
+    return { ok: false, error: `classId must be ${quoted(RULING_CLASS_IDS)} (the classes with a ruling path)` };
+  const classId = b.classId;
+  if (!trustedFits(classId, b.trusted))
+    return { ok: false, error: `trusted must be ${quoted(TRUSTED_BY_CLASS[classId])} for ${classId}` };
   let reason: string | null = null;
   if (b.reason !== undefined && b.reason !== null) {
     if (typeof b.reason !== "string" || b.reason.trim() === "" || b.reason.length > 500)
       return { ok: false, error: "reason must be a non-empty string (max 500 chars) when present" };
     reason = b.reason.trim();
   }
-  return { ok: true, value: { classId: RULING_CLASS_ID, trusted: b.trusted, reason } };
+  return { ok: true, value: { classId, trusted: b.trusted, reason } as RulingInput };
 }
 
 function isRuling(value: unknown): value is ConflictRuling {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const r = value as Record<string, unknown>;
   return (
-    r.classId === RULING_CLASS_ID &&
-    (r.trusted === "project" || r.trusted === "derived") &&
+    isRulingClassId(r.classId) &&
+    trustedFits(r.classId, r.trusted) &&
     isIsoDate(r.createdAt) &&
     typeof r.createdBy === "string" &&
     (r.createdBy as string).length > 0 &&
@@ -151,19 +179,16 @@ export class ConflictRulingsStore {
   }
 
   /** Record (or replace) the ruling for the class. One ruling per class. */
-  async set(
-    input: { classId: RulingClassId; trusted: TrustedSource; reason: string | null },
-    createdBy: string,
-  ): Promise<ConflictRuling> {
+  async set(input: RulingInput, createdBy: string): Promise<ConflictRuling> {
     await this.load();
     const now = new Date().toISOString();
-    const ruling: ConflictRuling = {
+    const ruling = {
       classId: input.classId,
       trusted: input.trusted,
       createdAt: now,
       createdBy,
       reason: input.reason,
-    };
+    } as ConflictRuling;
     this.rulings = [...this.rulings.filter((r) => r.classId !== input.classId), ruling];
     await this.persist();
     return ruling;

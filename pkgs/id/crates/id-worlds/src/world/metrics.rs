@@ -3,19 +3,19 @@
 //! A [`WorldMetrics`] is created with the world and shared between the
 //! actor (command latency, journal append latency, checkpoint duration,
 //! queue depth), the journal path, and the session layer (frame bytes).
-//! Every field is an atomic or a fixed array of atomics: recording a
-//! metric never allocates and never locks, so the hot paths stay cheap.
-//! [`WorldMetrics::snapshot`] is what `id world stats` surfaces; the
-//! Prometheus endpoint (slice 2) and tracing spans (slice 3) build on the
-//! same registry later.
+//! Per-operation counters are atomics or fixed arrays: recording a metric
+//! never allocates or locks. A bounded weak registry is touched only when a
+//! session opens or a stats snapshot is taken. [`WorldMetrics::snapshot`] is
+//! what `id world stats` surfaces; the Prometheus endpoint (slice 2) and
+//! tracing spans (slice 3) build on the same registry later.
 //!
 //! Since #2275 the registry also carries a bounded write-locality table
 //! (which regions writes concentrate in) and retains the last few
 //! snapshot samples so each snapshot can carry the sustained hotness
 //! evaluation from [`super::hotness`].
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,16 @@ use serde::{Deserialize, Serialize};
 /// final bucket is the overflow (`> 1s`).
 const BUCKET_BOUNDS_US: [u64; 7] = [100, 500, 2_000, 10_000, 50_000, 250_000, 1_000_000];
 const BUCKETS: usize = BUCKET_BOUNDS_US.len() + 1;
+const MAX_SESSION_METRIC_SNAPSHOTS: usize = 1024;
+
+fn unix_time_ms() -> u64 {
+    u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis()),
+    )
+    .unwrap_or(u64::MAX)
+}
 
 /// A fixed-bucket latency histogram: bucket counts, total count, and the
 /// sum of observed microseconds (so a mean is always derivable).
@@ -84,16 +94,32 @@ pub struct HistogramSnapshot {
 }
 
 impl HistogramSnapshot {
+    /// Approximate p50 latency in microseconds. `None` when empty.
+    #[must_use]
+    pub fn p50_us(&self) -> Option<u64> {
+        self.quantile_us(50)
+    }
+
     /// Approximate p95 latency in microseconds: the upper bound of the
     /// first bucket holding the 95th-percentile observation. The
     /// overflow bucket reports `u64::MAX` (past every bound). `None`
     /// when nothing was observed.
     #[must_use]
     pub fn p95_us(&self) -> Option<u64> {
+        self.quantile_us(95)
+    }
+
+    /// Approximate p99 latency in microseconds. `None` when empty.
+    #[must_use]
+    pub fn p99_us(&self) -> Option<u64> {
+        self.quantile_us(99)
+    }
+
+    fn quantile_us(&self, percentile: u64) -> Option<u64> {
         if self.count == 0 {
             return None;
         }
-        let target = self.count * 95 / 100 + 1;
+        let target = self.count * percentile / 100 + 1;
         let mut cumulative = 0_u64;
         for (index, bucket) in self.buckets.iter().enumerate() {
             cumulative += bucket;
@@ -180,6 +206,13 @@ fn region_hash(name: &str) -> u64 {
 pub struct MetricsSnapshot {
     /// Actor commands handled since the world opened.
     pub commands_total: u64,
+    /// Actor commands refused before any world work: chats a
+    /// participant's abuse bucket refused (#20616) and delegations
+    /// refused before minting (#20622). Not part of `commands_total` or the command
+    /// latency, so a refused flood does not read as world load. Absent
+    /// (0) in snapshots from binaries before #20616.
+    #[serde(default)]
+    pub commands_refused_total: u64,
     /// Time spent handling actor commands.
     pub command_latency: HistogramSnapshot,
     /// Journal entries appended (each append fsyncs before returning).
@@ -203,6 +236,23 @@ pub struct MetricsSnapshot {
     /// (0) in snapshots from binaries before #11775.
     #[serde(default)]
     pub participants: u64,
+    /// Outbound sends currently in flight and their terminal outcomes.
+    /// Counts are per world and contain no connection identifiers or payloads.
+    #[serde(default)]
+    pub outbound: OutboundSnapshot,
+    /// Identity-free snapshots for currently connected sessions. Bounded by
+    /// `MAX_SESSION_METRIC_SNAPSHOTS`; overflow is reported separately.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outbound_sessions: Vec<OutboundSnapshot>,
+    /// Live session metric registries omitted after the bounded snapshot cap.
+    #[serde(default)]
+    pub outbound_sessions_overflow: u64,
+    /// Host-wide aggregate, populated by the hub's metrics endpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_capacity: Option<HostCapacitySnapshot>,
+    /// Active host-wide pressure policy, populated by the session stats path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overload: Option<super::overload::OverloadReport>,
     /// Write locality (#2275): per-region journal write counts.
     pub write_locality: WriteLocalitySnapshot,
     /// Sustained hotness over the retained snapshot window (#2275),
@@ -210,9 +260,243 @@ pub struct MetricsSnapshot {
     pub hotness: super::hotness::HotnessReport,
 }
 
+/// Aggregate outbound-send accounting for one world. The live queue is the
+/// set of sends currently awaiting the transport; successful send completion
+/// is the delivery oracle for the synchronous [`crate::world_session::SessionIo`]
+/// contract.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutboundSnapshot {
+    /// Frames accepted for sending, including those still in flight.
+    pub queued_frames: u64,
+    /// Bytes accepted for sending, including those still in flight.
+    pub queued_bytes: u64,
+    /// Largest simultaneous in-flight byte count observed.
+    pub max_queued_bytes: u64,
+    /// Approximate age of the oldest currently in-flight frame, in ms.
+    #[serde(default)]
+    pub oldest_queued_age_ms: u64,
+    /// Frames whose transport send completed successfully.
+    pub delivered_frames: u64,
+    /// Bytes whose transport send completed successfully.
+    pub delivered_bytes: u64,
+    /// Frames coalesced before transport delivery.
+    pub coalesced_frames: u64,
+    /// Frames rejected before transport delivery.
+    pub refused_frames: u64,
+    /// Approximate p50/p95/p99 send completion latency in microseconds.
+    pub send_latency: HistogramSnapshot,
+}
+
+/// Per-session, identity-free in-flight send accounting. Each ticket has one
+/// terminal outcome and can be completed only once by ownership.
+#[derive(Debug, Default)]
+pub struct SessionQueueMetrics {
+    queued_frames: AtomicU64,
+    queued_bytes: AtomicU64,
+    max_queued_bytes: AtomicU64,
+    oldest_queued_since_ms: AtomicU64,
+    delivered_frames: AtomicU64,
+    delivered_bytes: AtomicU64,
+    coalesced_frames: AtomicU64,
+    refused_frames: AtomicU64,
+    latency: Histogram,
+}
+
+/// An in-flight send, containing only its byte size and enqueue instant.
+#[derive(Debug)]
+pub struct SendTicket {
+    bytes: u64,
+    started: std::time::Instant,
+}
+
+impl SessionQueueMetrics {
+    /// Begin tracking one frame before passing it to a transport.
+    pub fn enqueue(&self, bytes: u64) -> SendTicket {
+        let queued_before = self.queued_frames.fetch_add(1, Ordering::Relaxed);
+        if queued_before == 0 {
+            self.oldest_queued_since_ms
+                .store(unix_time_ms().max(1), Ordering::Relaxed);
+        }
+        let current = self.queued_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        self.max_queued_bytes.fetch_max(current, Ordering::Relaxed);
+        SendTicket {
+            bytes,
+            started: std::time::Instant::now(),
+        }
+    }
+
+    /// Record a successful transport send. A refused send must use
+    /// [`Self::refuse`] so it can never be counted as delivered.
+    pub fn deliver(&self, ticket: SendTicket) {
+        self.release_queue(ticket.bytes);
+        self.delivered_frames.fetch_add(1, Ordering::Relaxed);
+        self.delivered_bytes
+            .fetch_add(ticket.bytes, Ordering::Relaxed);
+        self.latency.observe(ticket.started.elapsed());
+    }
+
+    /// Record transport refusal or failure, releasing the in-flight bytes.
+    pub fn refuse(&self, ticket: SendTicket) {
+        self.release_queue(ticket.bytes);
+        self.refused_frames.fetch_add(1, Ordering::Relaxed);
+        self.latency.observe(ticket.started.elapsed());
+    }
+
+    /// Record a replaceable frame removed before it reaches the transport.
+    pub fn coalesce(&self, ticket: SendTicket) {
+        self.release_queue(ticket.bytes);
+        self.coalesced_frames.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn release_queue(&self, bytes: u64) {
+        self.queued_bytes.fetch_sub(bytes, Ordering::Relaxed);
+        let queued_before = self.queued_frames.fetch_sub(1, Ordering::Relaxed);
+        if queued_before == 1 {
+            self.oldest_queued_since_ms.store(0, Ordering::Relaxed);
+            // A concurrent enqueue can race with the final completion. If it
+            // starts after the clear, it installs its own timestamp; if it
+            // started before the clear, restore an approximate burst start.
+            if self.queued_frames.load(Ordering::Relaxed) > 0 {
+                let now = unix_time_ms().max(1);
+                let _ = self.oldest_queued_since_ms.compare_exchange(
+                    0,
+                    now,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                );
+            }
+        }
+    }
+
+    /// Snapshot this session's bounded counters.
+    #[must_use]
+    pub fn snapshot(&self) -> OutboundSnapshot {
+        let queued_frames = self.queued_frames.load(Ordering::Relaxed);
+        let oldest_queued_since_ms = self.oldest_queued_since_ms.load(Ordering::Relaxed);
+        OutboundSnapshot {
+            queued_frames,
+            queued_bytes: self.queued_bytes.load(Ordering::Relaxed),
+            max_queued_bytes: self.max_queued_bytes.load(Ordering::Relaxed),
+            oldest_queued_age_ms: if queued_frames == 0 || oldest_queued_since_ms == 0 {
+                0
+            } else {
+                unix_time_ms().saturating_sub(oldest_queued_since_ms)
+            },
+            delivered_frames: self.delivered_frames.load(Ordering::Relaxed),
+            delivered_bytes: self.delivered_bytes.load(Ordering::Relaxed),
+            coalesced_frames: self.coalesced_frames.load(Ordering::Relaxed),
+            refused_frames: self.refused_frames.load(Ordering::Relaxed),
+            send_latency: self.latency.snapshot(),
+        }
+    }
+}
+
+/// Host-wide totals derived from one consistent set of world snapshots.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostCapacitySnapshot {
+    /// Number of world contributors in the sampled set.
+    pub active_worlds: u64,
+    /// Durable journal appends across the sampled worlds.
+    pub durable_appends_total: u64,
+    /// Aggregate append latency distribution, retaining the source bucket bounds.
+    pub durable_append_latency: HistogramSnapshot,
+    /// Live sessions across the sampled worlds.
+    pub sessions: u64,
+    /// Delivered frame bytes across the sampled worlds.
+    pub delivered_frame_bytes: u64,
+    /// Outbound frame counts across the sampled worlds.
+    pub outbound: OutboundSnapshot,
+    /// Number of live session snapshots included in the aggregate.
+    pub outbound_sessions_count: u64,
+    /// Sessions omitted at the per-world snapshot bound.
+    pub outbound_sessions_overflow: u64,
+    /// Largest queued-byte total on one session.
+    pub max_session_queued_bytes: u64,
+    /// Oldest current queue age across sessions, in milliseconds.
+    pub oldest_session_queued_age_ms: u64,
+}
+
+impl HostCapacitySnapshot {
+    /// Sum each active world's snapshot once. Callers form the contributor
+    /// set from active world services, so reconnects do not add contributors.
+    #[must_use]
+    pub fn aggregate(worlds: &[MetricsSnapshot]) -> Self {
+        let mut host = Self {
+            active_worlds: worlds.len() as u64,
+            ..Self::default()
+        };
+        for world in worlds {
+            host.durable_appends_total += world.journal_appends_total;
+            host.durable_append_latency.count += world.journal_append_latency.count;
+            host.durable_append_latency.sum_us += world.journal_append_latency.sum_us;
+            if host.durable_append_latency.bucket_bounds_us.is_empty() {
+                host.durable_append_latency.bucket_bounds_us =
+                    world.journal_append_latency.bucket_bounds_us.clone();
+                host.durable_append_latency.buckets =
+                    vec![0; world.journal_append_latency.buckets.len()];
+            }
+            for (total, part) in host
+                .durable_append_latency
+                .buckets
+                .iter_mut()
+                .zip(&world.journal_append_latency.buckets)
+            {
+                *total += part;
+            }
+            host.sessions += world.sessions;
+            host.delivered_frame_bytes += world.frame_bytes_total;
+            host.outbound.queued_frames += world.outbound.queued_frames;
+            host.outbound.queued_bytes += world.outbound.queued_bytes;
+            host.outbound.max_queued_bytes = host
+                .outbound
+                .max_queued_bytes
+                .max(world.outbound.max_queued_bytes);
+            host.outbound.delivered_frames += world.outbound.delivered_frames;
+            host.outbound.delivered_bytes += world.outbound.delivered_bytes;
+            host.outbound.coalesced_frames += world.outbound.coalesced_frames;
+            host.outbound.refused_frames += world.outbound.refused_frames;
+            merge_histogram(
+                &mut host.outbound.send_latency,
+                &world.outbound.send_latency,
+            );
+            host.outbound.oldest_queued_age_ms = host
+                .outbound
+                .oldest_queued_age_ms
+                .max(world.outbound.oldest_queued_age_ms);
+            host.outbound_sessions_count += world.outbound_sessions.len() as u64;
+            host.outbound_sessions_overflow += world.outbound_sessions_overflow;
+            for session in &world.outbound_sessions {
+                host.max_session_queued_bytes =
+                    host.max_session_queued_bytes.max(session.max_queued_bytes);
+                host.oldest_session_queued_age_ms = host
+                    .oldest_session_queued_age_ms
+                    .max(session.oldest_queued_age_ms);
+            }
+        }
+        host
+    }
+}
+
+fn merge_histogram(total: &mut HistogramSnapshot, part: &HistogramSnapshot) {
+    if total.bucket_bounds_us.is_empty() {
+        total.bucket_bounds_us = part.bucket_bounds_us.clone();
+        total.buckets = vec![0; part.buckets.len()];
+    }
+    if total.bucket_bounds_us != part.bucket_bounds_us || total.buckets.len() != part.buckets.len()
+    {
+        return;
+    }
+    total.count += part.count;
+    total.sum_us += part.sum_us;
+    for (bucket, count) in total.buckets.iter_mut().zip(&part.buckets) {
+        *bucket += count;
+    }
+}
+
 #[derive(Debug)]
 struct Inner {
     commands_total: AtomicU64,
+    commands_refused_total: AtomicU64,
     command_latency: Histogram,
     journal_appends_total: AtomicU64,
     journal_append_latency: Histogram,
@@ -226,12 +510,16 @@ struct Inner {
     write_locality_total: AtomicU64,
     hotness_window: [RetainedSample; HOTNESS_WINDOW],
     hotness_seq: AtomicU64,
+    outbound: Arc<SessionQueueMetrics>,
+    session_outbound: Mutex<Vec<Weak<SessionQueueMetrics>>>,
+    session_outbound_overflow: AtomicU64,
 }
 
 impl Default for Inner {
     fn default() -> Self {
         Self {
             commands_total: AtomicU64::new(0),
+            commands_refused_total: AtomicU64::new(0),
             command_latency: Histogram::default(),
             journal_appends_total: AtomicU64::new(0),
             journal_append_latency: Histogram::default(),
@@ -245,6 +533,9 @@ impl Default for Inner {
             write_locality_total: AtomicU64::new(0),
             hotness_window: std::array::from_fn(|_| RetainedSample::default()),
             hotness_seq: AtomicU64::new(0),
+            outbound: Arc::new(SessionQueueMetrics::default()),
+            session_outbound: Mutex::new(Vec::new()),
+            session_outbound_overflow: AtomicU64::new(0),
         }
     }
 }
@@ -257,10 +548,62 @@ pub struct WorldMetrics {
 }
 
 impl WorldMetrics {
+    /// Shared world-level outbound aggregate. Session runners keep their own
+    /// tracker as well; these counters are the `id world stats` rollup.
+    #[must_use]
+    pub fn outbound_metrics(&self) -> Arc<SessionQueueMetrics> {
+        self.inner.outbound.clone()
+    }
+
+    /// Register a connection-local outbound tracker for identity-free stats.
+    /// Registration happens once at session open, never on the send hot path.
+    pub fn register_session_outbound(&self, metrics: &Arc<SessionQueueMetrics>) {
+        let Ok(mut sessions) = self.inner.session_outbound.lock() else {
+            self.inner
+                .session_outbound_overflow
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        sessions.retain(|session| session.strong_count() > 0);
+        if sessions.len() >= MAX_SESSION_METRIC_SNAPSHOTS {
+            self.inner
+                .session_outbound_overflow
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        sessions.push(Arc::downgrade(metrics));
+    }
+
+    fn session_outbound_snapshot(&self) -> Vec<OutboundSnapshot> {
+        let Ok(mut sessions) = self.inner.session_outbound.lock() else {
+            return Vec::new();
+        };
+        let mut snapshots = Vec::with_capacity(sessions.len());
+        sessions.retain(|session| {
+            if let Some(session) = session.upgrade() {
+                snapshots.push(session.snapshot());
+                true
+            } else {
+                false
+            }
+        });
+        snapshots
+    }
+
     /// Record one handled actor command.
     pub fn record_command(&self, latency: Duration) {
         self.inner.commands_total.fetch_add(1, Ordering::Relaxed);
         self.inner.command_latency.observe(latency);
+    }
+
+    /// Record one actor command refused before any world work (#20616,
+    /// #20622). It stays out of
+    /// `commands_total` and the latency histogram, which feed the
+    /// command-rate hotness signal and the host overload controller.
+    pub fn record_refused_command(&self) {
+        self.inner
+            .commands_refused_total
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     /// Record one journal append (the append includes its fsync).
@@ -363,6 +706,7 @@ impl WorldMetrics {
     pub fn snapshot_with_participants(&self, sessions: u64, participants: u64) -> MetricsSnapshot {
         let mut snapshot = MetricsSnapshot {
             commands_total: self.inner.commands_total.load(Ordering::Relaxed),
+            commands_refused_total: self.inner.commands_refused_total.load(Ordering::Relaxed),
             command_latency: self.inner.command_latency.snapshot(),
             journal_appends_total: self.inner.journal_appends_total.load(Ordering::Relaxed),
             journal_append_latency: self.inner.journal_append_latency.snapshot(),
@@ -373,6 +717,14 @@ impl WorldMetrics {
             actor_queue_depth_max: self.inner.actor_queue_depth_max.load(Ordering::Relaxed),
             sessions,
             participants,
+            outbound: self.inner.outbound.snapshot(),
+            outbound_sessions: self.session_outbound_snapshot(),
+            outbound_sessions_overflow: self
+                .inner
+                .session_outbound_overflow
+                .load(Ordering::Relaxed),
+            host_capacity: None,
+            overload: None,
             write_locality: self.write_locality_snapshot(),
             hotness: super::hotness::HotnessReport::default(),
         };
@@ -484,6 +836,78 @@ mod tests {
         let json = serde_json::to_value(&snapshot).unwrap();
         assert_eq!(json["commands_total"], 3);
         assert_eq!(json["frame_bytes_total"], 42);
+    }
+
+    #[test]
+    fn capacity_metrics_match_deterministic_world_and_session_totals() {
+        let first = WorldMetrics::default();
+        first.record_journal_append(Duration::from_millis(2));
+        first.record_journal_append(Duration::from_millis(4));
+        first.add_frame_bytes(9);
+        let session = Arc::new(SessionQueueMetrics::default());
+        first.register_session_outbound(&session);
+        let world_queue = first.outbound_metrics();
+
+        let world_delivered = world_queue.enqueue(11);
+        let session_delivered = session.enqueue(11);
+        assert_eq!(session.snapshot().queued_bytes, 11);
+        assert_eq!(session.snapshot().queued_frames, 1);
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(session.snapshot().oldest_queued_age_ms >= 1);
+        world_queue.deliver(world_delivered);
+        session.deliver(session_delivered);
+
+        let world_refused = world_queue.enqueue(13);
+        let session_refused = session.enqueue(13);
+        world_queue.refuse(world_refused);
+        session.refuse(session_refused);
+
+        let world_coalesced = world_queue.enqueue(17);
+        let session_coalesced = session.enqueue(17);
+        world_queue.coalesce(world_coalesced);
+        session.coalesce(session_coalesced);
+
+        let first_world = first.snapshot(2);
+
+        let second = WorldMetrics::default();
+        second.record_journal_append(Duration::from_millis(1));
+        second.add_frame_bytes(7);
+        let second_world = second.snapshot(1);
+
+        let host = HostCapacitySnapshot::aggregate(&[first_world.clone(), second_world]);
+        assert_eq!(host.active_worlds, 2);
+        assert_eq!(host.durable_appends_total, 3);
+        assert_eq!(host.sessions, 3);
+        assert_eq!(host.delivered_frame_bytes, 16);
+        let outbound = session.snapshot();
+        assert_eq!(outbound.queued_frames, 0);
+        assert_eq!(outbound.queued_bytes, 0);
+        assert_eq!(outbound.max_queued_bytes, 17);
+        assert_eq!(outbound.oldest_queued_age_ms, 0);
+        assert_eq!(outbound.delivered_frames, 1);
+        assert_eq!(outbound.delivered_bytes, 11);
+        assert_eq!(outbound.refused_frames, 1);
+        assert_eq!(outbound.coalesced_frames, 1);
+        assert_eq!(outbound.send_latency.count, 2);
+        assert_eq!(outbound.send_latency.p50_us().is_some(), true);
+        assert_eq!(outbound.send_latency.p95_us().is_some(), true);
+        assert_eq!(outbound.send_latency.p99_us().is_some(), true);
+        assert_eq!(
+            outbound.delivered_frames, 1,
+            "refused frames are never delivered"
+        );
+        assert_eq!(host.outbound.delivered_frames, 1);
+        assert_eq!(host.outbound.refused_frames, 1);
+        assert_eq!(host.outbound.coalesced_frames, 1);
+        assert_eq!(host.outbound.send_latency.count, 2);
+        assert_eq!(host.outbound_sessions_count, 1);
+        assert_eq!(host.outbound_sessions_overflow, 0);
+        assert_eq!(host.max_session_queued_bytes, 17);
+        let first_json = serde_json::to_value(first_world).unwrap();
+        let session_json = first_json["outbound_sessions"][0].as_object().unwrap();
+        assert!(session_json.contains_key("oldest_queued_age_ms"));
+        assert!(!session_json.contains_key("session_id"));
+        assert!(!session_json.contains_key("participant_id"));
     }
 
     #[test]

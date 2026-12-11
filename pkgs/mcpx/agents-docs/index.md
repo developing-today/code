@@ -36,19 +36,10 @@ order; stop and report if a step fails.
 
 3. **Wire mcpx into your harness.**
 
-   - **opencode** (full wiring): copy the plugin from the repository
-     checkout of developing-today/code:
-
-     ```sh
-     mkdir -p ~/.config/opencode/plugin
-     cp -R pkgs/mcpx/plugin/opencode/mcpx-session.ts pkgs/mcpx/plugin/opencode/mcpx ~/.config/opencode/plugin/
-     ```
-
-     `mcpx/` must stay a subdirectory of `plugin/`. The plugin finds
-     the daemon over its unix socket and needs no mcpx binary on its
-     own machine, but a daemon must be running somewhere; enable its
-     tools with `MCPX_PLUGIN_TOOLS=1` (or `tools: true` in the plugin
-     config) and its guidance with `instructions: true`.
+   - **OpenCode V2**: use the V2 profile adapter in
+     `.opencode/v2-profile/plugins/mcpx-session-v2/`. The V1 plugin and
+     deployed copy were retired; see
+     `pkgs/mcpx/docs/opencode-plugin-v2.md` for the supported integration.
 
    - **Any other harness:** run mcpx as an MCP server. Point the
      harness's MCP configuration at mcpx (the daemon autostarts on

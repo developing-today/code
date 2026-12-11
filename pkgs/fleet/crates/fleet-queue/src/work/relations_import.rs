@@ -21,9 +21,9 @@
 use std::collections::HashMap;
 
 use super::relations::{
-    check_blocks_insert, increment_decimal, native_link_edge_spec, transition, CanonicalEdge,
-    Edge, EdgeEnd, EdgeStatus, NativeEdgeSpec, NativeImportMode, NativeLink, Provenance,
-    RelationError, Resolution, BLOCKS_REACH_DEFAULT_BOUND,
+    BLOCKS_REACH_DEFAULT_BOUND, CanonicalEdge, Edge, EdgeEnd, EdgeStatus, NativeEdgeSpec,
+    NativeImportMode, NativeLink, Provenance, RelationError, Resolution, check_blocks_insert,
+    increment_decimal, native_link_edge_spec, transition,
 };
 
 /// A source of native relationship facts about one issue at a time.
@@ -62,7 +62,11 @@ impl FixtureNativeSource {
 
 impl NativeRelationSource for FixtureNativeSource {
     fn native_links(&self, task: &EdgeEnd) -> Result<Vec<NativeLink>, RelationError> {
-        Ok(self.by_task_key.get(&task.key()).cloned().unwrap_or_default())
+        Ok(self
+            .by_task_key
+            .get(&task.key())
+            .cloned()
+            .unwrap_or_default())
     }
 }
 
@@ -248,8 +252,8 @@ pub fn import_native_links(
 mod tests {
     use super::super::contracts::WorkRef;
     use super::super::relations::{
-        active_hard_blocker_count, Certainty, EdgeOrigin, ExternalRef, Hardness, Provider,
-        Relation, ResourceKind, LOCAL_AUTHORITY_ID,
+        Certainty, EdgeOrigin, ExternalRef, Hardness, LOCAL_AUTHORITY_ID, Provider, Relation,
+        ResourceKind, active_hard_blocker_count,
     };
     use super::*;
 
@@ -257,13 +261,16 @@ mod tests {
         EdgeEnd::FleetWork(WorkRef::new(LOCAL_AUTHORITY_ID, id).unwrap())
     }
 
+    /// A native GitHub issue end as the importer receives it: native
+    /// links always carry the provider's node id, and `Edge::validate`
+    /// refuses a verified edge whose external end lacks one.
     fn issue(repository: &str, number: &str) -> EdgeEnd {
         EdgeEnd::External(ExternalRef {
             provider: Provider::Github,
             repository: repository.to_string(),
             resource_kind: ResourceKind::Issue,
             number: number.to_string(),
-            node_id: None,
+            node_id: Some(format!("I_{number}")),
         })
     }
 
@@ -329,7 +336,10 @@ mod tests {
         assert_eq!(rejection.error.code(), "dependency_cycle");
         let detail = format!("{}", rejection.error);
         for key in [work("1").key(), work("2").key(), work("3").key()] {
-            assert!(detail.contains(&key), "cycle evidence names {key}: {detail}");
+            assert!(
+                detail.contains(&key),
+                "cycle evidence names {key}: {detail}"
+            );
         }
         assert_eq!(rejection.spec.canonical.source, work("3"));
         assert_eq!(rejection.spec.canonical.target, work("1"));
@@ -428,10 +438,7 @@ mod tests {
         .unwrap();
         assert_eq!(report.admitted.len(), 3);
         assert_eq!(report.unmapped, 1);
-        assert!(report
-            .admitted
-            .iter()
-            .all(|edge| !edge.gates_readiness()));
+        assert!(report.admitted.iter().all(|edge| !edge.gates_readiness()));
         assert_eq!(active_hard_blocker_count(&report.admitted), 0);
     }
 

@@ -40,25 +40,48 @@ pub use id_store::issuer_rotation::{IssuerId, author_id, issuer_id};
 /// Graph-native currency definitions and value-event contracts.
 pub mod graph;
 
+/// Graph token rate offers and conversion receipts: wire bodies and the
+/// exact output arithmetic (#2803, format spec §1.5, §1.6).
+pub mod offer;
+
+/// Graph-native conversion execution: the §5 pre-execution checks, swap
+/// agreements, cited legs and recovery state (#2803, format spec §5).
+pub mod swap;
+
 /// Deterministic graph-native currency fold over the graph contracts.
 pub mod fold;
 
 /// Issuer snapshots over the fold: balance roots, frontier, recomputation.
 pub mod snapshot;
 
+/// The anchored half of snapshot reconciliation: identity-normalized
+/// `ledger_accounts_root`, the mint-offset equation and the root check
+/// (#10070 item 2, format spec §3).
+#[cfg(feature = "world-state")]
+pub mod anchored_root;
+
+/// Graph-native app-facing currency client. The ledger-anchored client is
+/// separate, in the `anchored_client` module.
+pub mod client;
+
 /// The currency gateway's signed request envelope (#2319).
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod gateway;
+
+/// The ledger-anchored app-facing currency client over the gateway
+/// (#2803, spec §4 anchored binding).
+#[cfg(feature = "world-state")]
+pub mod anchored_client;
 
 /// The F5 proof of concept composing registry, factory, and gateway
 /// over a single currency (#2321).
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod gateway_poc;
 
 /// F4 reconciliation and supply audit over the composed gateway:
 /// graph ↔ registry ↔ ledger drift, reported, never repaired
 /// (#2320, design section 7.3).
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod reconcile;
 
 /// The production currency gateway service (#5522, remainder of
@@ -66,7 +89,7 @@ pub mod reconcile;
 /// running the §4.3 pipeline over the F1 registry, F2 factory,
 /// and F3 envelope, with durable write-ahead intents and the
 /// invariant-7 intent↔ledger join.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod gateway_service;
 
 /// The gateway verification flow for conversion submissions
@@ -75,7 +98,7 @@ pub mod gateway_service;
 /// over the Phase 1 fold, consulted at submission time. Every
 /// failure is a typed pre-flight refusal (FAILED_PRE_SUBMIT)
 /// with zero TigerBeetle writes; settlement is #3802.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 pub mod conversion;
 
 /// The event kind carrying a rate authorisation body.

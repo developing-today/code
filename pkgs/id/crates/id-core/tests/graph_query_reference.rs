@@ -44,9 +44,11 @@ mod hash_profile;
 mod term;
 
 #[path = "../src/graph/cursor.rs"]
+#[allow(dead_code)]
 mod cursor;
 
 #[path = "../src/graph/query.rs"]
+#[allow(dead_code)]
 mod query;
 
 use std::collections::BTreeSet;
@@ -214,9 +216,127 @@ fn ref_tuples(
     out
 }
 
+/// The readable assertions pattern `p` reads for one partial tuple, as
+/// indexes into `readable` (sorted by key): for each position whose term
+/// `env` or the pattern fixes, in subject, object, predicate order, the
+/// readable assertions with that term there (and in the pattern's graph,
+/// if it names one); the first of the shortest of those lists, or every
+/// readable assertion in the pattern's graph when no term is known.
+fn ref_candidates(
+    p: &TriplePattern,
+    env: &[(String, Term)],
+    readable: &[StoredAssertion],
+) -> Vec<usize> {
+    let in_graph = |a: &StoredAssertion| p.graph.is_none_or(|g| g == a.graph);
+    let known = |pos: Option<&TermPattern>| match pos {
+        None => None,
+        Some(TermPattern::Exact(term)) => Some(term.clone()),
+        Some(TermPattern::Var(name)) => env
+            .iter()
+            .find(|(n, _)| n == name.name())
+            .map(|(_, term)| term.clone()),
+    };
+    let positions: [(Option<Term>, fn(&StoredAssertion) -> &Term); 3] = [
+        (known(p.subject.as_ref()), |a| &a.triple.subject),
+        (known(p.object.as_ref()), |a| &a.triple.object),
+        (known(p.predicate.as_ref()), |a| &a.triple.predicate),
+    ];
+    let mut best: Option<Vec<usize>> = None;
+    for (term, at) in positions {
+        let Some(term) = term else { continue };
+        let list: Vec<usize> = (0..readable.len())
+            .filter(|i| in_graph(&readable[*i]) && *at(&readable[*i]) == term)
+            .collect();
+        if best.as_ref().is_none_or(|b| list.len() < b.len()) {
+            best = Some(list);
+        }
+    }
+    best.unwrap_or_else(|| {
+        (0..readable.len())
+            .filter(|i| in_graph(&readable[*i]))
+            .collect()
+    })
+}
+
+fn ref_key_order(tuples: &mut [(Vec<usize>, Vec<(String, Term)>)], readable: &[StoredAssertion]) {
+    tuples.sort_by(|a, b| {
+        let ka: Vec<RefKey> = a.0.iter().map(|i| ref_key(&readable[*i])).collect();
+        let kb: Vec<RefKey> = b.0.iter().map(|i| ref_key(&readable[*i])).collect();
+        ka.cmp(&kb)
+    });
+}
+
+/// Steps the page after row `after` takes (the first page when `None`;
+/// a row is its tuple of indexes into `readable`, which is sorted by
+/// key, so index order is key order). Every pattern but the last reads
+/// every candidate of every consistent prefix at or after `after`'s
+/// prefix, except that a prefix equal to `after`'s skips, for free, the
+/// candidates below `after`'s assertion for that pattern. The last
+/// pattern does the same, skipping `after`'s own assertion too, in row
+/// order, until it holds `limit + 1` rows or runs out.
+fn ref_page_steps(
+    patterns: &[TriplePattern],
+    readable: &[StoredAssertion],
+    after: Option<&[usize]>,
+    limit: u32,
+) -> u64 {
+    let keep = |chosen: &[usize]| after.is_none_or(|row| chosen >= &row[..chosen.len()]);
+    let tight = |chosen: &[usize]| after.is_some_and(|row| chosen == &row[..chosen.len()]);
+    let last = patterns.len() - 1;
+    let mut steps: u64 = (0..last)
+        .map(|i| {
+            ref_tuples(patterns, i, readable)
+                .iter()
+                .filter(|(chosen, _)| keep(chosen))
+                .map(|(chosen, env)| {
+                    let candidates = ref_candidates(&patterns[i], env, readable);
+                    let skipped = match after {
+                        Some(row) if tight(chosen) => {
+                            candidates.iter().filter(|c| **c < row[i]).count()
+                        }
+                        _ => 0,
+                    };
+                    (candidates.len() - skipped) as u64
+                })
+                .sum::<u64>()
+        })
+        .sum();
+    let wanted = u64::from(limit) + 1;
+    let mut prefixes = ref_tuples(patterns, last, readable);
+    prefixes.retain(|(chosen, _)| keep(chosen));
+    ref_key_order(&mut prefixes, readable);
+    let mut produced = 0_u64;
+    for (chosen, env) in prefixes {
+        let floor = match after {
+            Some(row) if tight(&chosen) => Some(row[last]),
+            _ => None,
+        };
+        for i in ref_candidates(&patterns[last], &env, readable) {
+            if floor.is_some_and(|floor| i <= floor) {
+                continue;
+            }
+            steps += 1;
+            let a = &readable[i];
+            let mut env = env.clone();
+            let p = &patterns[last];
+            if ref_bind(p.subject.as_ref(), &a.triple.subject, &mut env)
+                && ref_bind(p.predicate.as_ref(), &a.triple.predicate, &mut env)
+                && ref_bind(p.object.as_ref(), &a.triple.object, &mut env)
+            {
+                produced += 1;
+                if produced == wanted {
+                    return steps;
+                }
+            }
+        }
+    }
+    steps
+}
+
 struct Expected {
     rows: Vec<(Vec<Term>, Vec<(EnvelopeId, u32, Option<EnvelopeId>)>)>,
-    steps: u64,
+    /// Steps each page takes, first page first.
+    page_steps: Vec<u64>,
 }
 
 fn reference(q: &Query, assertions: &[StoredAssertion], policy: &Readable) -> Expected {
@@ -226,16 +346,17 @@ fn reference(q: &Query, assertions: &[StoredAssertion], policy: &Readable) -> Ex
         .cloned()
         .collect();
     readable.sort_by_key(ref_key);
-    let n = readable.len() as u64;
-    let steps = (0..q.patterns.len())
-        .map(|i| ref_tuples(&q.patterns, i, &readable).len() as u64 * n)
-        .sum();
     let mut tuples = ref_tuples(&q.patterns, q.patterns.len(), &readable);
-    tuples.sort_by(|a, b| {
-        let ka: Vec<RefKey> = a.0.iter().map(|i| ref_key(&readable[*i])).collect();
-        let kb: Vec<RefKey> = b.0.iter().map(|i| ref_key(&readable[*i])).collect();
-        ka.cmp(&kb)
-    });
+    ref_key_order(&mut tuples, &readable);
+    let limit = q.limit.unwrap();
+    let total = tuples.len() as u64;
+    let mut page_steps = vec![ref_page_steps(&q.patterns, &readable, None, limit)];
+    let mut offset = u64::from(limit);
+    while offset < total {
+        let after = &tuples[usize::try_from(offset).unwrap() - 1].0;
+        page_steps.push(ref_page_steps(&q.patterns, &readable, Some(after), limit));
+        offset += u64::from(limit);
+    }
     let rows = tuples
         .into_iter()
         .map(|(chosen, env)| {
@@ -254,7 +375,7 @@ fn reference(q: &Query, assertions: &[StoredAssertion], policy: &Readable) -> Ex
             (values, matched)
         })
         .collect();
-    Expected { rows, steps }
+    Expected { rows, page_steps }
 }
 
 fn flatten(pages: &[QueryPage]) -> Vec<(Vec<Term>, Vec<(EnvelopeId, u32, Option<EnvelopeId>)>)> {
@@ -325,7 +446,10 @@ fn two_hop_join_returns_bindings_and_provenance_in_stable_order() {
     assert!(page.complete);
     assert!(page.next_cursor.is_none());
     assert_eq!(page.cost.returned, 3);
-    assert_eq!(page.cost.scanned, 4 + 3 * 4);
+    // The first pattern reads the three "knows" assertions; the second
+    // reads, per row, the assertions whose subject is that row's `b`:
+    // bob 1, carol 1, alice 2.
+    assert_eq!(page.cost.scanned, 3 + (1 + 1 + 2));
     assert_eq!(page.snapshot, snapshot.frontier());
 
     // Provenance: the "likes" row cites its source record.
@@ -374,6 +498,77 @@ fn unreadable_graphs_are_refused_by_name_and_invisible_otherwise() {
 }
 
 #[test]
+fn resume_after_revocation_serves_nothing_from_the_revoked_graph() {
+    // Acceptance floor for #18874 (IDEA-0501): a cursor carries no
+    // authority of its own. The policy passed at resume time is the
+    // authority of record, so a graph revoked between page 1 and the
+    // resume contributes nothing to the resumed page, and a resume that
+    // names the revoked graph is refused outright.
+    //
+    // Oracle: the fixture itself — every matched assertion lives in
+    // graph 7, so under a policy that no longer reads graph 7 the only
+    // correct resumed page is empty, and the only correct named-graph
+    // answer is UnauthorizedGraph.
+    let only_seven: Vec<StoredAssertion> = [
+        (7, 20, 0, (1, 1), (1, 9), (1, 2), None),
+        (7, 20, 1, (1, 2), (1, 9), (1, 3), None),
+        (7, 20, 2, (1, 3), (1, 9), (1, 1), None),
+    ]
+    .into_iter()
+    .map(stored)
+    .collect();
+    let snapshot = Snapshot::new(only_seven);
+    let before = Readable(BTreeSet::from([7]));
+
+    let knows = |graph: Option<LogicalGraphId>| {
+        query(
+            vec![TriplePattern {
+                graph,
+                subject: v("a"),
+                predicate: exact(t(1, 9)),
+                object: v("b"),
+                ..TriplePattern::default()
+            }],
+            &["a", "b"],
+            1,
+        )
+    };
+
+    // Page 1 under the pre-revocation policy, unnamed and named.
+    let first = run(&knows(None), &snapshot, &before, &Profile::INITIAL).unwrap();
+    assert_eq!(first.rows.len(), 1);
+    assert!(!first.complete);
+    let first_named = run(
+        &knows(Some(graph(7))),
+        &snapshot,
+        &before,
+        &Profile::INITIAL,
+    )
+    .unwrap();
+    assert_eq!(first_named.rows.len(), 1);
+    assert!(!first_named.complete);
+
+    // Revocation: the resume-time policy no longer reads graph 7.
+    let after = Readable(BTreeSet::new());
+
+    let mut resumed = knows(None);
+    resumed.cursor = first.next_cursor.clone();
+    // Revoking graph 7 changes the caller's visible frontier, so the
+    // pre-revocation cursor now fails closed as expired.
+    assert_eq!(
+        run(&resumed, &snapshot, &after, &Profile::INITIAL),
+        Err(QueryError::CursorExpired)
+    );
+
+    let mut resumed_named = knows(Some(graph(7)));
+    resumed_named.cursor = first_named.next_cursor.clone();
+    assert_eq!(
+        run(&resumed_named, &snapshot, &after, &Profile::INITIAL),
+        Err(QueryError::UnauthorizedGraph)
+    );
+}
+
+#[test]
 fn budget_and_limits_are_enforced_without_claiming_completeness() {
     let snapshot = Snapshot::new(social());
     let q = query(
@@ -381,16 +576,19 @@ fn budget_and_limits_are_enforced_without_claiming_completeness() {
         &[],
         10,
     );
+    // 4 steps bind the first pattern; the second stops at its eleventh
+    // row (page of 10 plus one), the third candidate of the third
+    // prefix: 4 + 4 + 3 more steps.
     let tight = Profile {
-        max_steps: 19,
+        max_steps: 14,
         ..Profile::INITIAL
     };
     assert_eq!(
         run(&q, &snapshot, &all_graphs(), &tight),
-        Err(QueryError::BudgetExceeded { scanned: 20 })
+        Err(QueryError::BudgetExceeded { scanned: 15 })
     );
     let exact_fit = Profile {
-        max_steps: 20,
+        max_steps: 15,
         ..Profile::INITIAL
     };
     assert!(run(&q, &snapshot, &all_graphs(), &exact_fit).is_ok());
@@ -437,6 +635,81 @@ fn malformed_queries_reject() {
     for bad in ["", "has space", "dash-ed", &"x".repeat(65)] {
         assert!(Variable::new(bad).is_err(), "{bad:?}");
     }
+}
+
+/// A policy whose authority carries a generation (#18874, format v2).
+struct Generational {
+    readable: Readable,
+    generation: u64,
+}
+
+impl GraphReadPolicy for Generational {
+    fn may_read(&self, g: &LogicalGraphId) -> bool {
+        self.readable.may_read(g)
+    }
+
+    fn authority_generation(&self) -> u64 {
+        self.generation
+    }
+}
+
+#[test]
+fn resume_after_authority_generation_advances_is_refused() {
+    // Cursor format v2 (#18874): a cursor binds the authority generation
+    // it was issued under. Same graphs, same query, same frontier — but
+    // the resume-time policy speaks for a newer generation, so the
+    // resume is refused as expired instead of serving the next page
+    // under stale authority.
+    let snapshot = Snapshot::new(social());
+    let q = query(vec![TriplePattern::default()], &[], 1);
+    let issued = Generational {
+        readable: all_graphs(),
+        generation: 7,
+    };
+    let first = run(&q, &snapshot, &issued, &Profile::INITIAL).unwrap();
+    assert!(!first.complete);
+    let cursor = first.next_cursor.unwrap();
+
+    // Stable generation: the resume serves the next page.
+    let mut resumed = q.clone();
+    resumed.cursor = Some(cursor.clone());
+    let page = run(&resumed, &snapshot, &issued, &Profile::INITIAL).unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert!(!page.complete);
+
+    // Advanced generation: the same cursor is refused.
+    let advanced = Generational {
+        readable: all_graphs(),
+        generation: 8,
+    };
+    let mut stale = q;
+    stale.cursor = Some(cursor);
+    assert_eq!(
+        run(&stale, &snapshot, &advanced, &Profile::INITIAL),
+        Err(QueryError::CursorExpired)
+    );
+}
+
+#[test]
+fn version_1_cursor_bytes_are_refused() {
+    // Format v1 carried no generation; a v1 byte string is refused as a
+    // mismatch, never upgraded (cursors are single-frontier page tokens,
+    // so refuse-loudly costs nothing).
+    let snapshot = Snapshot::new(social());
+    let q = query(vec![TriplePattern::default()], &[], 1);
+    let v1 = canonical_cbor::encode_canonical(&canonical_cbor::Value::Array(vec![
+        canonical_cbor::Value::UInt(1),
+        canonical_cbor::Value::Bytes(snapshot.frontier().0.to_vec()),
+        canonical_cbor::Value::Bytes(q.digest().to_vec()),
+        canonical_cbor::Value::UInt(0),
+    ]))
+    .unwrap();
+    let mut forged = q;
+    forged.cursor = Some(Cursor::from_bytes(v1));
+    assert_eq!(
+        run(&forged, &snapshot, &all_graphs(), &Profile::INITIAL),
+        Err(QueryError::CursorMismatch)
+    );
 }
 
 #[test]
@@ -622,7 +895,7 @@ proptest! {
             return Ok(());
         }
         let want = reference(&q, &assertions, &policy);
-        if want.steps > max_steps {
+        if want.page_steps.iter().any(|steps| *steps > max_steps) {
             prop_assert_eq!(
                 got.unwrap_err(),
                 QueryError::BudgetExceeded { scanned: max_steps + 1 }
@@ -637,8 +910,8 @@ proptest! {
             prop_assert_eq!(page.next_cursor.is_none(), last);
             prop_assert!(page.rows.len() <= limit as usize);
             prop_assert_eq!(page.cost.returned as usize, page.rows.len());
-            prop_assert_eq!(page.cost.scanned, want.steps);
-            prop_assert_eq!(page.snapshot, snapshot.frontier());
+            prop_assert_eq!(page.cost.scanned, want.page_steps[i]);
+            prop_assert_eq!(page.snapshot, snapshot.visible_frontier(&policy));
             if !last {
                 prop_assert_eq!(page.rows.len(), limit as usize);
             }

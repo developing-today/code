@@ -6,6 +6,12 @@ class NativeBridge {
         init {
             System.loadLibrary("id_android_remote")
         }
+
+        /** [nativeTouch] action codes, mirrored in android_jni.rs. */
+        const val TOUCH_DOWN = 0
+        const val TOUCH_MOVE = 1
+        const val TOUCH_UP = 2
+        const val TOUCH_CANCEL = 3
     }
 
     external fun nativeStart(address: String, world: String, capability: String): Long
@@ -15,11 +21,17 @@ class NativeBridge {
     external fun nativeStop(sessionId: Long)
 
     /**
-     * Queue one tap for relay through the live session. [x] and [y]
-     * are surface cells (the shell maps device pixels to cells at
-     * its edge); [heldDurationMs] is the measured hold time the
-     * release frame's click classification derives from. Returns
-     * true when the tap was queued for a live session.
+     * Queue one raw touch sample for the live session's gesture
+     * translator (#1831 slice S3d). [action] is one of the TOUCH_*
+     * codes; [pointerId] is the platform's pointer id; [x] and [y]
+     * are surface cells (the shell maps device pixels to cells at its
+     * edge). The native side stamps the sample with its own clock.
+     * Returns true when the sample was queued for a live session.
      */
-    external fun nativeTap(sessionId: Long, x: Int, y: Int, heldDurationMs: Long): Boolean
+    external fun nativeTouch(sessionId: Long, action: Int, pointerId: Int, x: Int, y: Int): Boolean
+
+    /** Release-only fling: signed surface cells/second, not device pixels.
+     * Native conversion clamps velocity and emits a finite FIFO pan batch.
+     */
+    external fun nativeFling(sessionId: Long, x: Int, y: Int, vx: Double, vy: Double): Boolean
 }

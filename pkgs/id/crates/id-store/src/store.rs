@@ -173,7 +173,7 @@ pub async fn write_private_file(path: &str, data: &[u8]) -> Result<()> {
 
 /// Write a complete private temporary file, then publish it without replacing
 /// a key another first-run process may have created in the meantime.
-fn write_private_file_sync(
+pub(crate) fn write_private_file_sync(
     path: &std::path::Path,
     data: &[u8],
     write: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,

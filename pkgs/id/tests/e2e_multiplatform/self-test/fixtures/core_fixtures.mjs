@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   buildCompliantGitAndDriveFixture,
 } from './base_fixtures.mjs';
@@ -19,6 +20,9 @@ import {
 } from '../../lib/probes/telnet.mjs';
 import { buildSyntheticWasm } from '../../lib/probes/wasm.mjs';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SOURCE_REPO_ROOT = path.resolve(__dirname, '../../../../../..');
+
 function writeTextFile(filePath, content) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, content, 'utf8');
@@ -28,6 +32,241 @@ function writeBinaryFile(filePath, bytes) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, bytes);
 }
+
+/**
+ * Copy a single file as a regular file (never creating a symlink) into the fixture repo.
+ */
+function copyRegularFile(srcPath, dstPath) {
+  fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+  fs.writeFileSync(dstPath, fs.readFileSync(srcPath));
+}
+
+/**
+ * Recursively copy regular files from `srcDir` into `dstDir` (never creating symlinks).
+ */
+function copyDirRegular(srcDir, dstDir) {
+  fs.mkdirSync(dstDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirRegular(srcPath, dstPath);
+    } else if (entry.isFile()) {
+      copyRegularFile(srcPath, dstPath);
+    }
+  }
+}
+
+const ID_CORE_FIXTURE_CARGO_TOML = `[package]
+name = "id-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+
+[features]
+default = []
+
+[dependencies]
+anyhow = "1"
+base64 = "0.23"
+blake3 = "1"
+ed25519-dalek = { version = "3", features = ["rand_core"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
+tracing = "0.1"
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
+`;
+
+const ID_CORE_FIXTURE_LIB_RS = `//! Lightweight real id-core subset for offline E2E self-test fixtures.
+pub mod abuse;
+pub mod block_list;
+pub mod canonical_cbor;
+pub mod freshness;
+pub mod graph;
+pub mod hash_profile;
+pub mod id_shape;
+pub mod json_unique;
+pub mod layout;
+pub mod presentation_asset;
+pub mod presentation_fallback;
+pub mod presentation_policy;
+pub mod signed_envelope;
+pub mod world_presentation;
+`;
+
+const ID_CORE_FIXTURE_GRAPH_MOD_RS = `//! Lightweight real id-core::graph subset for offline E2E self-test fixtures.
+pub mod cursor;
+pub mod navigation;
+pub mod navigation_wire;
+pub mod query;
+pub mod term;
+`;
+
+const ID_CAPS_PHASE1_COMPAT_SHIM = `
+// --- Phase-1 self-test root compatibility exports (fixture copy only) ---
+pub use crate::cap_class::CAP_CLASS_TABLE_VERSION;
+pub use crate::composition_purity::CompositionMode;
+pub use crate::world_caps::{ImpurityKind, PurityClass};
+
+/// Phase-1 compatibility composition summary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompositionResult {
+    /// Whether the parent remains pure after composition.
+    pub parent_pure: bool,
+    /// Whether direct cross-boundary IPC is permitted.
+    pub allow_direct_ipc: bool,
+}
+
+/// Phase-1 compatibility purity classifier backed by the real provider registry.
+#[must_use]
+pub fn classify_capability(name: &str) -> PurityClass {
+    crate::world_caps::PROVIDER_REGISTRY.purity_for_name(name)
+}
+
+/// Phase-1 compatibility composition evaluator.
+#[must_use]
+pub fn evaluate_composition(
+    mode: CompositionMode,
+    parent_pure: bool,
+    child_pure: bool,
+) -> CompositionResult {
+    match mode {
+        CompositionMode::Embed => CompositionResult {
+            parent_pure,
+            allow_direct_ipc: false,
+        },
+        CompositionMode::Integrate => CompositionResult {
+            parent_pure: parent_pure && child_pure,
+            allow_direct_ipc: true,
+        },
+    }
+}
+`;
+
+const FLEET_TRANSPORT_FIXTURE_CARGO_TOML = `[package]
+name = "fleet-transport"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+`;
+
+const ID_WORLDS_FIXTURE_CARGO_TOML = `[package]
+name = "id-worlds"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+
+[dependencies]
+id-core = { path = "../id-core", default-features = false }
+`;
+
+const ID_WORLDS_FIXTURE_LIB_RS = `//! Lightweight id-worlds subset for offline E2E self-test fixtures.
+pub mod world_native;
+pub mod world_terminal;
+`;
+
+const ID_WORLDS_FIXTURE_WORLD_NATIVE_RS = `//! Native worker protocol opcodes subset for E2E self-test fixtures.
+pub const OP_LAYOUT: u8 = 8;
+`;
+
+const ID_WORLDS_FIXTURE_WORLD_TERMINAL_RS = `//! DisplayMode and TierPresenter subset for offline E2E self-test fixtures.
+use id_core::world_presentation::{ScreenSurface, WorldSurface};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TerminalProfile {
+    pub cursor_position_report: bool,
+    pub indexed_color: bool,
+    pub kitty_graphics: bool,
+    pub sixel_graphics: bool,
+    pub synchronized_output: bool,
+}
+
+impl TerminalProfile {
+    #[must_use]
+    pub fn tier(self) -> PresentationTier {
+        if (self.kitty_graphics || self.sixel_graphics) && self.synchronized_output {
+            PresentationTier::Tier1
+        } else if self.cursor_position_report && self.indexed_color {
+            PresentationTier::Tier2
+        } else {
+            PresentationTier::Tier3
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PresentationTier {
+    Tier1,
+    Tier2,
+    Tier3,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DisplayMode {
+    #[default]
+    Auto,
+    Alternate,
+    Primary,
+    Text,
+}
+
+impl DisplayMode {
+    pub const ENV_NAME: &str = "ID_DISPLAY";
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(Self::Auto),
+            "alternate" => Some(Self::Alternate),
+            "primary" => Some(Self::Primary),
+            "text" => Some(Self::Text),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn uses_alt_screen(self) -> bool {
+        matches!(self, Self::Auto | Self::Alternate)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TierPresenter {
+    tier: PresentationTier,
+}
+
+impl TierPresenter {
+    #[must_use]
+    pub fn for_mode(profile: TerminalProfile, mode: DisplayMode) -> Self {
+        let tier = match mode {
+            DisplayMode::Text => PresentationTier::Tier3,
+            DisplayMode::Auto => profile.tier(),
+            DisplayMode::Alternate | DisplayMode::Primary => match profile.tier() {
+                PresentationTier::Tier1 => PresentationTier::Tier1,
+                PresentationTier::Tier2 | PresentationTier::Tier3 => PresentationTier::Tier2,
+            },
+        };
+        Self { tier }
+    }
+
+    #[must_use]
+    pub fn tier(&self) -> PresentationTier {
+        self.tier
+    }
+
+    #[must_use]
+    pub fn render_screen(&mut self, screen: &ScreenSurface) -> String {
+        WorldSurface::Screen(screen.clone()).text_projection()
+    }
+}
+`;
 
 /**
  * Exact 56 host + 2 client + 1 test-provider catalog matching #66/#70/#10.
@@ -2493,15 +2732,62 @@ function buildCoreHttpHandler() {
       return;
     }
 
+    if (urlPath.startsWith('/static/roc-web-wasm/')) {
+      const asset = urlPath.slice('/static/roc-web-wasm/'.length);
+      if (['embed.mjs', 'runtime.mjs', 'renderer.mjs', 'styles.css'].includes(asset)) {
+        const assetPath = path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'examples', 'roc-web-wasm', 'web', asset);
+        const ct = asset.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
+        res.writeHead(200, { 'content-type': ct, 'x-content-type-options': 'nosniff' });
+        res.end(fs.readFileSync(assetPath));
+        return;
+      }
+    }
+
+    if ((urlPath.startsWith('/apps/') || urlPath.startsWith('/static/')) && urlPath.endsWith('-web.wasm')) {
+      const prefix = urlPath.startsWith('/apps/') ? '/apps/' : '/static/';
+      const appId = urlPath.slice(prefix.length, -'-web.wasm'.length);
+      const wasmBytes = buildSyntheticWasm({
+        prefix: 'web',
+        wantsJson: { v: 1, subscribe: appId === 'asteroids' ? ['time.tick:100'] : [], requests: [] },
+        screenJson: {
+          kind: 'screen',
+          version: 1,
+          width: 24,
+          height: 2,
+          rows: [`${appId} live`, 'ready'],
+          styles: [[], []],
+        },
+      });
+      res.writeHead(200, { 'content-type': 'application/wasm', 'x-content-type-options': 'nosniff' });
+      res.end(Buffer.from(wasmBytes));
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/layout/solve') {
+      req.resume();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, rects: [] }));
+      return;
+    }
+
+    if (urlPath === '/api/sessions') {
+      req.resume();
+      res.writeHead(req.method === 'POST' ? 201 : 200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, sessions: [] }));
+      return;
+    }
+
     if (urlPath === '/layout/workspace') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(`<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Core Layout Workspace Session Pool</title>
   <style>
     .hidden { display: none; }
+    roc-wasm-app { display: block; max-width: 100%; overflow: auto; }
   </style>
 </head>
 <body>
@@ -2515,44 +2801,150 @@ function buildCoreHttpHandler() {
       <h2>Pane A</h2>
       <span id="pane-a-count">0</span>
       <button id="pane-a-inc" type="button">Increment A</button>
+      <roc-wasm-app id="pane-a-wasm" app="asteroids" slot="pane-a" page-id="workspace" session-id="sess-pane-a-001" mode="embed" caps="layout.self time.tick" src="/apps/asteroids-web.wasm"><noscript>Semantic fallback for Pane A (asteroids).</noscript></roc-wasm-app>
     </section>
     <section id="pane-b">
       <h2>Pane B</h2>
       <span id="pane-b-status">foreground</span>
+      <roc-wasm-app id="pane-b-wasm" app="default-view" slot="pane-b" page-id="workspace" session-id="sess-pane-b-001" mode="embed" caps="layout.self" src="/apps/default-view-web.wasm"><noscript>Semantic fallback for Pane B (default-view).</noscript></roc-wasm-app>
     </section>
   </main>
-  <script>
-    window.__layoutPool = {
-      preset: 'id_default_home',
-      paneA: { sessionId: 'sess-pane-a-001', restartCount: 0, counter: 0, background: false },
-    };
-    const countEl = document.getElementById('pane-a-count');
+  <script type="module">
+    import { defaultSessionPool, WasmSessionPool } from '/static/roc-web-wasm/embed.mjs';
+
+    const paneASid = 'sess-pane-a-001';
+    const paneBSid = 'sess-pane-b-001';
     const paneAEl = document.getElementById('pane-a');
-    function render() {
-      countEl.textContent = String(window.__layoutPool.paneA.counter);
-      paneAEl.classList.toggle('hidden', window.__layoutPool.paneA.background);
+    const paneAWasm = document.getElementById('pane-a-wasm');
+    const paneBWasm = document.getElementById('pane-b-wasm');
+    const countEl = document.getElementById('pane-a-count');
+    const paneBStatusEl = document.getElementById('pane-b-status');
+
+    let currentPreset = 'id_default_home';
+    let lastSolvedRects = [];
+    let paneAInputs = 0;
+    const freshMountCounts = new Map();
+    const pendingOps = new Set();
+
+    function trackOp(promise) {
+      pendingOps.add(promise);
+      promise.finally(() => pendingOps.delete(promise));
+      return promise;
     }
-    document.getElementById('pane-a-inc').addEventListener('click', () => {
-      window.__layoutPool.paneA.counter += 1;
-      render();
+
+    function persistSession(sessionId, appId, slotId, status) {
+      return trackOp(
+        fetch('/api/sessions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ session_id: sessionId, app_id: appId, slot_id: slotId, page_id: 'workspace', mode: 'embed', status }),
+        }).catch(() => {}),
+      );
+    }
+
+    function solvePreset(preset) {
+      return trackOp(
+        fetch('/api/layout/solve', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ preset, width: window.innerWidth || 1280, height: window.innerHeight || 800 }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => { if (d && Array.isArray(d.rects)) lastSolvedRects = d.rects; })
+          .catch(() => {}),
+      );
+    }
+
+    function trackElement(el, sid) {
+      const alreadyReady = el.sessionState === 'ready' && defaultSessionPool.has(sid);
+      if (alreadyReady) freshMountCounts.set(sid, Math.max(freshMountCounts.get(sid) ?? 0, 1));
+      let resolveReady = null;
+      let rejectReady = null;
+      const promise = alreadyReady
+        ? Promise.resolve(el)
+        : new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
+      el.addEventListener('roc-wasm-ready', (ev) => {
+        const reused = Boolean(ev.detail && ev.detail.reused);
+        if (!reused) freshMountCounts.set(sid, (freshMountCounts.get(sid) ?? 0) + 1);
+        else if (!freshMountCounts.has(sid)) freshMountCounts.set(sid, 1);
+        if (resolveReady) { const fn = resolveReady; resolveReady = null; fn(el); }
+      });
+      el.addEventListener('roc-wasm-error', (ev) => {
+        if (rejectReady) { const fn = rejectReady; rejectReady = null; fn(new Error(ev.detail?.error || 'mount error')); }
+      });
+      return promise;
+    }
+
+    function getDescriptor(sid) {
+      return defaultSessionPool.listSessions().find((s) => s.sessionId === sid) ?? null;
+    }
+
+    function renderCounters() {
+      const desc = getDescriptor(paneASid);
+      const ticks = desc?.tickCount ?? 0;
+      if (countEl) countEl.textContent = String(paneAInputs + ticks);
+      const isBg = desc?.status === 'background';
+      if (paneAEl) paneAEl.classList.toggle('hidden', isBg);
+      if (paneBStatusEl) paneBStatusEl.textContent = isBg ? 'foreground (pane-a background)' : 'foreground';
+    }
+
+    const readyPromise = Promise.all([
+      trackElement(paneAWasm, paneASid),
+      trackElement(paneBWasm, paneBSid),
+    ]).then(() => {
+      renderCounters();
+      persistSession(paneASid, 'asteroids', 'pane-a', 'foreground');
+      persistSession(paneBSid, 'default-view', 'pane-b', 'foreground');
+      solvePreset(currentPreset);
+      return true;
     });
-    document.getElementById('preset-single').addEventListener('click', () => {
-      window.__layoutPool.preset = 'single';
-      window.__layoutPool.paneA.background = true;
-      render();
+
+    document.getElementById('pane-a-inc')?.addEventListener('click', () => {
+      paneAWasm.sendInput(' ', 1);
+      paneAInputs += 1;
+      renderCounters();
     });
-    document.getElementById('preset-home').addEventListener('click', () => {
-      window.__layoutPool.preset = 'id_default_home';
-      window.__layoutPool.paneA.background = false;
-      render();
+    document.getElementById('preset-single')?.addEventListener('click', () => {
+      currentPreset = 'single';
+      paneAWasm.background();
+      renderCounters();
+      solvePreset('single');
+      persistSession(paneASid, 'asteroids', 'pane-a', 'background');
     });
-    document.getElementById('tick-bg').addEventListener('click', () => {
-      if (window.__layoutPool.paneA.background) {
-        window.__layoutPool.paneA.counter += 1;
-        render();
-      }
+    document.getElementById('tick-bg')?.addEventListener('click', () => {
+      defaultSessionPool.tickBackground(Date.now(), { onlyBackground: true, respectInterval: false });
+      renderCounters();
     });
-    render();
+    document.getElementById('preset-home')?.addEventListener('click', () => {
+      currentPreset = 'id_default_home';
+      paneAWasm.foreground();
+      renderCounters();
+      solvePreset('id_default_home');
+      persistSession(paneASid, 'asteroids', 'pane-a', 'foreground');
+    });
+
+    window.__idWorkspace = Object.freeze({
+      ready: readyPromise,
+      whenIdle: async () => { await readyPromise; await Promise.all([...pendingOps]); },
+      isRealSessionPool: () => WasmSessionPool.isSessionPool(defaultSessionPool),
+      getPreset: () => currentPreset,
+      getSolvedSlots: () => lastSolvedRects,
+      getPaneState: (sid = paneASid) => {
+        const desc = getDescriptor(sid);
+        return {
+          inPool: defaultSessionPool.has(sid),
+          sessionId: desc?.sessionId ?? null,
+          appId: desc?.appId ?? null,
+          status: desc?.status ?? null,
+          background: desc?.status === 'background',
+          tickCount: desc?.tickCount ?? 0,
+          inputCount: sid === paneASid ? paneAInputs : 0,
+          restartCount: Math.max(0, (freshMountCounts.get(sid) ?? 0) - 1),
+          snapshot: defaultSessionPool.has(sid) ? defaultSessionPool.getSnapshot(sid) : null,
+          viewLen: defaultSessionPool.has(sid) ? defaultSessionPool.getView(sid).length : 0,
+        };
+      },
+    });
   </script>
 </body>
 </html>`);
@@ -2642,10 +3034,10 @@ export async function setupFixtures(fixtureRoot, sharedCtx) {
     path.join(layoutAppDir, 'program', 'layout.wasm'),
     buildSyntheticWasm({
       prefix: 'plaza',
+      omitExport: 'plaza_wants',
       screenJson: layoutScreen,
       layoutJson: layoutScreen,
       recordsJson: { app: 'layout', preset: 'id_default_home' },
-      wantsJson: { version: 1, wants: [] },
       snapshotJson: { version: 1, preset: 'id_default_home' },
     }),
   );
@@ -2657,35 +3049,122 @@ export async function setupFixtures(fixtureRoot, sharedCtx) {
   writeTextFile(path.join(idLayoutDir, 'package.roc'), ID_LAYOUT_PACKAGE_ROC);
   writeTextFile(path.join(idLayoutDir, 'Layout.roc'), ID_LAYOUT_ROC);
 
-  // 4. Additive files under pkgs/id/crates/id-caps/ (NEVER overwrite Cargo.toml or src/lib.rs!)
+  // 4. Copy real JS/JSON/Cargo lock & toolchain assets as regular files (never symlinks)
+  // NOTE: Do NOT overwrite `pkgs/id/examples/roc-web-wasm/web/renderer.mjs` (committed by base_fixtures.mjs);
+  // instead copy real renderer.mjs to sibling `renderer_embed_impl.mjs` and wire copied `embed.mjs` to it.
+  for (const relPath of [
+    'pkgs/id/examples/roc-web-wasm/web/runtime.mjs',
+    'pkgs/id/contract/shell-contract.v1.json',
+    'config/transport-adapters/schema.json',
+    'config/transport-adapters/registry.json',
+    'pkgs/id/Cargo.lock',
+    'pkgs/id/rust-toolchain.toml',
+  ]) {
+    copyRegularFile(path.join(SOURCE_REPO_ROOT, relPath), path.join(repoRoot, relPath));
+  }
+  copyRegularFile(
+    path.join(SOURCE_REPO_ROOT, 'pkgs/id/examples/roc-web-wasm/web/renderer.mjs'),
+    path.join(repoRoot, 'pkgs/id/examples/roc-web-wasm/web/renderer_embed_impl.mjs'),
+  );
+  const embedSrc = fs.readFileSync(
+    path.join(SOURCE_REPO_ROOT, 'pkgs/id/examples/roc-web-wasm/web/embed.mjs'),
+    'utf8',
+  );
+  writeTextFile(
+    path.join(repoRoot, 'pkgs/id/examples/roc-web-wasm/web/embed.mjs'),
+    embedSrc.replace('from "./renderer.mjs";', 'from "./renderer_embed_impl.mjs";'),
+  );
+
+  // 5. Lightweight real id-core (closed transitive subset) + real id-caps (+ Phase-1 compat shim)
+  const idCoreDir = path.join(repoRoot, 'pkgs', 'id', 'crates', 'id-core');
+  writeTextFile(path.join(idCoreDir, 'Cargo.toml'), ID_CORE_FIXTURE_CARGO_TOML);
+  writeTextFile(path.join(idCoreDir, 'src', 'lib.rs'), ID_CORE_FIXTURE_LIB_RS);
+  for (const rsFile of [
+    'abuse.rs',
+    'block_list.rs',
+    'canonical_cbor.rs',
+    'freshness.rs',
+    'hash_profile.rs',
+    'id_shape.rs',
+    'json_unique.rs',
+    'layout.rs',
+    'presentation_asset.rs',
+    'presentation_fallback.rs',
+    'presentation_policy.rs',
+    'signed_envelope.rs',
+    'world_presentation.rs',
+  ]) {
+    copyRegularFile(
+      path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-core', 'src', rsFile),
+      path.join(idCoreDir, 'src', rsFile),
+    );
+  }
+  writeTextFile(path.join(idCoreDir, 'src', 'graph', 'mod.rs'), ID_CORE_FIXTURE_GRAPH_MOD_RS);
+  for (const graphFile of [
+    'cursor.rs',
+    'navigation.rs',
+    'navigation_wire.rs',
+    'query.rs',
+    'term.rs',
+  ]) {
+    copyRegularFile(
+      path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-core', 'src', 'graph', graphFile),
+      path.join(idCoreDir, 'src', 'graph', graphFile),
+    );
+  }
+  copyDirRegular(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-core', 'src', 'world_presentation'),
+    path.join(idCoreDir, 'src', 'world_presentation'),
+  );
+
   const idCapsDir = path.join(repoRoot, 'pkgs', 'id', 'crates', 'id-caps');
+  copyRegularFile(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-caps', 'Cargo.toml'),
+    path.join(idCapsDir, 'Cargo.toml'),
+  );
+  copyDirRegular(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-caps', 'src'),
+    path.join(idCapsDir, 'src'),
+  );
+  const idCapsLibRsPath = path.join(idCapsDir, 'src', 'lib.rs');
+  fs.writeFileSync(
+    idCapsLibRsPath,
+    `${fs.readFileSync(idCapsLibRsPath, 'utf8')}\n${ID_CAPS_PHASE1_COMPAT_SHIM}`,
+    'utf8',
+  );
   const providerRegistryPath = path.join(idCapsDir, 'provider_registry.json');
   const permissionsRuntimePath = path.join(idCapsDir, 'permissions_runtime.mjs');
   writeTextFile(providerRegistryPath, JSON.stringify(buildProviderRegistryData(), null, 2));
   writeTextFile(permissionsRuntimePath, PERMISSIONS_RUNTIME_MJS);
 
-  // 5. Offline zero-dependency Rust crates: id-core, id-render, id-worlds, id-platform-{html,gopher,gemini}
-  const idCoreDir = path.join(repoRoot, 'pkgs', 'id', 'crates', 'id-core');
-  writeTextFile(path.join(idCoreDir, 'Cargo.toml'), ID_CORE_CARGO_TOML);
-  writeTextFile(path.join(idCoreDir, 'src', 'lib.rs'), ID_CORE_LIB_RS);
-  writeTextFile(path.join(idCoreDir, 'src', 'world_presentation.rs'), ID_CORE_WORLD_PRESENTATION_RS);
-  writeTextFile(path.join(idCoreDir, 'src', 'layout.rs'), ID_CORE_LAYOUT_RS);
-
+  // 6. Real zero-dep id-render + real fleet-transport + lightweight id-worlds + minimal protocol platform crates
   const idRenderDir = path.join(repoRoot, 'pkgs', 'id', 'crates', 'id-render');
-  writeTextFile(path.join(idRenderDir, 'Cargo.toml'), ID_RENDER_CARGO_TOML);
-  writeTextFile(path.join(idRenderDir, 'src', 'lib.rs'), ID_RENDER_LIB_RS);
+  copyRegularFile(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-render', 'Cargo.toml'),
+    path.join(idRenderDir, 'Cargo.toml'),
+  );
+  copyDirRegular(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-render', 'src'),
+    path.join(idRenderDir, 'src'),
+  );
+
+  const fleetTransportDir = path.join(repoRoot, 'pkgs', 'fleet', 'crates', 'fleet-transport');
+  writeTextFile(path.join(fleetTransportDir, 'Cargo.toml'), FLEET_TRANSPORT_FIXTURE_CARGO_TOML);
+  copyDirRegular(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'fleet', 'crates', 'fleet-transport', 'src'),
+    path.join(fleetTransportDir, 'src'),
+  );
 
   const idWorldsDir = path.join(repoRoot, 'pkgs', 'id', 'crates', 'id-worlds');
-  writeTextFile(path.join(idWorldsDir, 'Cargo.toml'), ID_WORLDS_CARGO_TOML);
-  writeTextFile(path.join(idWorldsDir, 'src', 'lib.rs'), ID_WORLDS_LIB_RS);
-  const shellContractPath = path.join(idWorldsDir, 'shell-contract.v1.json');
-  writeTextFile(shellContractPath, SHELL_CONTRACT_V1_JSON);
-  const transportDir = path.join(idWorldsDir, 'multi_transport');
-  const transportSchemaPath = path.join(transportDir, 'schema.json');
-  const transportRegistryPath = path.join(transportDir, 'registry.json');
-  const transportRouterPath = path.join(transportDir, 'router.mjs');
-  writeTextFile(transportSchemaPath, MULTI_TRANSPORT_SCHEMA_JSON);
-  writeTextFile(transportRegistryPath, MULTI_TRANSPORT_REGISTRY_JSON);
+  writeTextFile(path.join(idWorldsDir, 'Cargo.toml'), ID_WORLDS_FIXTURE_CARGO_TOML);
+  writeTextFile(path.join(idWorldsDir, 'src', 'lib.rs'), ID_WORLDS_FIXTURE_LIB_RS);
+  writeTextFile(path.join(idWorldsDir, 'src', 'world_native.rs'), ID_WORLDS_FIXTURE_WORLD_NATIVE_RS);
+  writeTextFile(path.join(idWorldsDir, 'src', 'world_terminal.rs'), ID_WORLDS_FIXTURE_WORLD_TERMINAL_RS);
+
+  const shellContractPath = path.join(repoRoot, 'pkgs', 'id', 'contract', 'shell-contract.v1.json');
+  const transportSchemaPath = path.join(repoRoot, 'config', 'transport-adapters', 'schema.json');
+  const transportRegistryPath = path.join(repoRoot, 'config', 'transport-adapters', 'registry.json');
+  const transportRouterPath = path.join(idWorldsDir, 'multi_transport', 'router.mjs');
   writeTextFile(transportRouterPath, MULTI_TRANSPORT_ROUTER_MJS);
 
   for (const platCrate of ['id-platform-html', 'id-platform-gopher', 'id-platform-gemini']) {

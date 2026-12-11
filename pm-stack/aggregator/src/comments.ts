@@ -155,6 +155,29 @@ function commentRecordProblem(value: unknown): string | null {
 }
 
 /**
+ * Parse the existing comments.json envelope for the explicit shared-store
+ * backfill. Unlike the runtime loader, this migration path fails closed on
+ * any invalid or duplicate row and never quarantines or rewrites its input.
+ */
+export function parseCommentsForBackfill(value: unknown): DashComment[] {
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.comments)) {
+    throw new Error("comments file must have {version:1,comments:[...]}");
+  }
+  const seen = new Set<string>();
+  return value.comments.map((comment, index) => {
+    const problem = commentRecordProblem(comment);
+    if (problem) throw new Error(`comment row ${index}: ${problem}`);
+    const row = comment as DashComment;
+    if (seen.has(row.id)) throw new Error(`duplicate comment id ${JSON.stringify(row.id)} at row ${index}`);
+    seen.add(row.id);
+    return {
+      ...row,
+      provenance: commentProvenance(row),
+    };
+  });
+}
+
+/**
  * A comment's author provenance (#1253 §5). Records written before the
  * marker existed carry an author that was only ever the caller's claim,
  * so a missing marker reads as asserted-legacy, never as verified.

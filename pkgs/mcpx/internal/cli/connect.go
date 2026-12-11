@@ -192,6 +192,21 @@ func probeTimeout() time.Duration {
 	return clientSettings().Duration("daemon.probeTimeout")
 }
 
+// isDaemonSocketName reports whether name matches one of the daemon socket
+// naming conventions produced by internal/daemon/paths.go (daemon.sock,
+// daemon-<hash>.sock, d-<hash>.sock, mcpx-<hash>.sock). Stdio supervisor
+// sockets (sup-<hash>.sock) and unrelated .sock files live in the same state
+// directory and must not be dialed or counted as sibling daemons.
+func isDaemonSocketName(name string) bool {
+	if !strings.HasSuffix(name, ".sock") {
+		return false
+	}
+	return name == "daemon.sock" ||
+		strings.HasPrefix(name, "daemon-") ||
+		strings.HasPrefix(name, "d-") ||
+		strings.HasPrefix(name, "mcpx-")
+}
+
 // siblingSockets lists other daemons in the same state directory.
 func siblingSockets(paths daemon.Paths) []string {
 	dir := filepath.Dir(paths.Socket)
@@ -202,7 +217,7 @@ func siblingSockets(paths daemon.Paths) []string {
 	var out []string
 	for _, e := range entries {
 		name := e.Name()
-		if !strings.HasSuffix(name, ".sock") || filepath.Join(dir, name) == paths.Socket {
+		if !isDaemonSocketName(name) || filepath.Join(dir, name) == paths.Socket {
 			continue
 		}
 		// Only count one that is actually listening; a stale socket file

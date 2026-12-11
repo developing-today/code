@@ -1,0 +1,180 @@
+// #15538: rehome a Durable Object tenant's event log into its D1
+// database by replay, with verification.
+//
+// The copy is a replay, never a table copy: every held event's
+// exact signed bytes are decoded and signature-checked again, then
+// ingested into the empty D1 store through the same decision
+// procedure that built the source. Stored chain events go first in
+// (author, seq) order, then fork proof headers, then waiting
+// events, so the target rebuilds the same chains, the same fork
+// proofs and the same waiting set. A delta pass then replays
+// anything the source took while the snapshot ran. The rehome is
+// verified, not assumed: the target's canonical shape and sync set
+// must equal the source's, or it is refused and nothing flips.
+//
+// This module only moves and verifies the event log. The registry
+// flip and draining the Durable Object's event tables after the
+// retention interval are separate steps; neither happens here, and
+// nothing here writes to the source (no dual-write).
+//
+// Oracle: the #15538 acceptance criterion — a DO-resident tenant is
+// rehomed by export/replay with verification (snapshot + delta,
+// signature check) and serves identically after the flip (heads,
+// fork state).
+
+import type { BridgeStore } from "./bridge-store.ts";
+import type { D1BridgeStore } from "./d1-bridge-store.ts";
+import { decodeEvent, Malformed, type SignedEvent } from "./event.ts";
+
+export type RehomeRefusal = "rehome_target_not_empty" | "rehome_bad_signature" | "rehome_mismatch";
+
+export class RehomeError extends Error {
+  constructor(
+    readonly code: RehomeRefusal,
+    message: string,
+  ) {
+    super(message);
+    this.name = "RehomeError";
+  }
+}
+
+export interface RehomeReport {
+  /** Events replayed from the snapshot. */
+  snapshot: number;
+  /** Events replayed by the delta pass. */
+  delta: number;
+  /** Authors whose chains, heads and fork state now match. */
+  authors: number;
+}
+
+export interface RehomeOptions {
+  /** Events per ingest batch on the target. */
+  batchSize?: number;
+  /** Runs between the snapshot and the delta pass: the window in
+   * which the source may still take writes until its fence lands. */
+  beforeDelta?: () => Promise<void> | void;
+}
+
+interface Held {
+  author: string;
+  seq: number;
+  id: string;
+  bytes: Uint8Array;
+}
+
+const byPosition = (a: Held, b: Held) =>
+  a.author < b.author ? -1 : a.author > b.author ? 1 : a.seq - b.seq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** The source's held events not in `seen`, in replay order: stored
+ * chain events by position, then waiting events in their original
+ * arrival order (so a held rival is held before the event it forked
+ * with arrives, as it was), then the remaining fork proof headers. */
+function replayOrder(source: BridgeStore, seen: ReadonlySet<string>): Held[] {
+  const applied = new Map(source.appliedEvents().map((e) => [e.id, e]));
+  const waitingOrder = source.waitingByArrival();
+  const waiting = new Set(waitingOrder);
+  const stored: Held[] = [];
+  const headers: Held[] = [];
+  for (const entry of source.syncEntries()) {
+    if (seen.has(entry.id) || waiting.has(entry.id)) continue;
+    const event = applied.get(entry.id) ?? source.heldEvent(entry.id);
+    if (!event) continue;
+    if (applied.has(entry.id)) stored.push(event);
+    else headers.push(event);
+  }
+  const held: Held[] = [];
+  for (const id of waitingOrder) {
+    if (seen.has(id)) continue;
+    const event = source.heldEvent(id);
+    if (event) held.push(event);
+  }
+  return [...stored.sort(byPosition), ...held, ...headers.sort(byPosition)];
+}
+
+/** Decode and signature-check every event again; any failure
+ * refuses the whole rehome before the target is touched for it. */
+async function verified(events: Held[]): Promise<SignedEvent[]> {
+  const out: SignedEvent[] = [];
+  for (const held of events) {
+    let event: SignedEvent;
+    try {
+      event = await decodeEvent(held.bytes);
+    } catch (e) {
+      const why = e instanceof Malformed ? e.message : "event failed to decode";
+      throw new RehomeError("rehome_bad_signature", `held event ${held.id} does not verify: ${why}`);
+    }
+    if (event.id !== held.id) {
+      throw new RehomeError("rehome_bad_signature", `held event ${held.id} decodes to ${event.id}`);
+    }
+    out.push(event);
+  }
+  return out;
+}
+
+async function replay(target: D1BridgeStore, events: SignedEvent[], nowMs: number, batchSize: number): Promise<void> {
+  for (let i = 0; i < events.length; i += batchSize) {
+    await target.ingestBatch(events.slice(i, i + batchSize), nowMs);
+  }
+}
+
+/** Replay a Durable Object tenant's event log into its empty D1
+ * store and verify the result. Throws `RehomeError` on refusal. */
+export async function rehomeEventLog(
+  source: BridgeStore,
+  target: D1BridgeStore,
+  nowMs: number,
+  options: RehomeOptions = {},
+): Promise<RehomeReport> {
+  const batchSize = options.batchSize ?? 256;
+  if ((await target.syncEntries()).length > 0) {
+    throw new RehomeError("rehome_target_not_empty", "the tenant D1 database already holds events");
+  }
+  const snapshot = await verified(replayOrder(source, new Set()));
+  await replay(target, snapshot, nowMs, batchSize);
+  await options.beforeDelta?.();
+  const seen = new Set(snapshot.map((e) => e.id));
+  const delta = await verified(replayOrder(source, seen));
+  await replay(target, delta, nowMs, batchSize);
+  const authors = await verifyRehomed(source, target);
+  return { snapshot: snapshot.length, delta: delta.length, authors };
+}
+
+/** Check that the D1 store holds exactly the source's event log: the
+ * same canonical shape (chains, applied ids, waiting set, fork
+ * proofs) and the same sync set. Returns the number of authors;
+ * throws `RehomeError("rehome_mismatch")` naming what differs. A
+ * rehome run again after it succeeded uses this to confirm the
+ * earlier copy instead of refusing the non-empty target. */
+export async function verifyRehomed(source: BridgeStore, target: D1BridgeStore): Promise<number> {
+  const expected = source.canonical();
+  const actual = await target.canonical();
+  const differing = (Object.keys(expected) as (keyof typeof expected)[]).filter(
+    (part) => stableJson(actual[part]) !== stableJson(expected[part]),
+  );
+  if (differing.length > 0) {
+    throw new RehomeError(
+      "rehome_mismatch",
+      `the D1 event log does not match the source after replay (${differing.join(", ")} differ)`,
+    );
+  }
+  const sourceIds = source
+    .syncEntries()
+    .map((e) => e.id)
+    .sort();
+  const targetIds = (await target.syncEntries()).map((e) => e.id).sort();
+  if (sourceIds.join() !== targetIds.join()) {
+    throw new RehomeError("rehome_mismatch", "the D1 sync set does not match the source after replay");
+  }
+  return Object.keys(expected.chains).length;
+}
+
+/** JSON with object keys sorted at every level: the comparison is
+ * about values, never about property order. */
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}

@@ -12,6 +12,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
+use crate::metadata::{
+    ItemMetadataV1Input, canonical_sensitivity_for_tier, write_item_metadata_v1,
+};
 use crate::shards::Tier;
 use crate::stage::check_stage_schema;
 
@@ -104,7 +107,7 @@ pub fn stage_session(
         }
 
         let chunks = chunk_session_text(text);
-        let meta = serde_json::to_string(&MessageMeta {
+        let legacy_metadata = serde_json::to_value(MessageMeta {
             client: &session.client,
             session_id: &session.session_id,
             session_title: &session.title,
@@ -117,7 +120,21 @@ pub fn stage_session(
             content_hash,
             chunks: chunks.len(),
         })
-        .map_err(|e| Error::backend(format!("session staging: encoding metadata: {e}")))?;
+        .map_err(|e| Error::backend(format!("session staging: encoding legacy metadata: {e}")))?;
+        let meta = write_item_metadata_v1(
+            ItemMetadataV1Input {
+                unit_id,
+                source: &source,
+                text,
+                kind: "prose",
+                sensitivity: canonical_sensitivity_for_tier(Tier::Internal),
+                chunking_strategy: "paragraph-boundary",
+                chunk_count: chunks.len(),
+                producer: "session_stage",
+                staged_at: now,
+            },
+            &legacy_metadata,
+        )?;
         tx.execute(
             "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -256,15 +273,17 @@ mod tests {
         assert_eq!(items[1].text, "world");
         let meta: serde_json::Value =
             serde_json::from_str(items[0].meta.as_deref().unwrap()).unwrap();
-        assert_eq!(meta["client"], "muse");
-        assert_eq!(meta["session_id"], "session-1");
-        assert_eq!(meta["sequence"], 0);
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["fields"]["kind"], "prose");
+        assert_eq!(meta["extras"]["client"], "muse");
+        assert_eq!(meta["extras"]["session_id"], "session-1");
+        assert_eq!(meta["extras"]["sequence"], 0);
         assert_eq!(
-            meta["message_id"],
+            meta["extras"]["message_id"],
             "96706cad409bc86141f30578b791a37efa516ff388db913f74a725cbbead2da1"
         );
         assert_eq!(
-            meta["content_hash"],
+            meta["extras"]["content_hash"],
             "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
         );
         let chunk: (String, String) = conn

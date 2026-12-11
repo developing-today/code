@@ -7,7 +7,7 @@
 
 import type { AuthDeps, CallerContext } from "../auth.ts";
 import { FailClosed } from "../errors.ts";
-import { handleSecretsLookup, handleSecretsSync } from "../secrets-door.ts";
+import { handleActionsSecretsLookup, handleSecretsLookup, handleSecretsSync } from "../secrets-door.ts";
 import type { RouteDef } from "../router.ts";
 
 function caller(ctx: CallerContext | null): CallerContext {
@@ -18,6 +18,13 @@ function caller(ctx: CallerContext | null): CallerContext {
 }
 
 export const routes: RouteDef[] = [
+  {
+    method: "GET",
+    path: "/v1/secrets/actions/lookup",
+    door: "secrets",
+    public: true,
+    handler: (req: Request, _ctx: CallerContext | null, deps: AuthDeps) => handleActionsSecretsLookup(req, deps),
+  },
   {
     method: "GET",
     path: "/v1/secrets/lookup",

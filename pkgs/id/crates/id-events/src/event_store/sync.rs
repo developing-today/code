@@ -1754,8 +1754,17 @@ mod tests {
             let (la, lb) = lengths(seed as u32);
             let (_da, mut a) = open();
             let (_db, mut b) = open();
-            populate(&mut a, &la);
-            populate(&mut b, &lb);
+            // Both sides hold prefixes of the same chains: sign each chain
+            // once at the longer length and fill each side with its own
+            // prefix, instead of signing every chain twice (#15142). The
+            // events are byte-identical to the two separate signings —
+            // `chain_of` is deterministic — so the stores, the difference
+            // and every assertion below are unchanged.
+            for ((n, len_a), (_, len_b)) in la.iter().zip(lb.iter()) {
+                let chain = chain_of(*n, (*len_a).max(*len_b), b"body");
+                fill(&mut a, &chain[..*len_a as usize]);
+                fill(&mut b, &chain[..*len_b as usize]);
+            }
             let truth = difference(&a, &b);
             let union: HashSet<Id> = ids(&a).union(&ids(&b)).copied().collect();
             let label = format!("A K={ka} T={ta}, B K={kb} T={tb}");

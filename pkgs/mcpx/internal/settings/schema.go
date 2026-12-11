@@ -169,8 +169,18 @@ type Setting struct {
 	EnvAliases []string
 
 	// PathAliases are older dotted configuration/runtime-setting paths that
-	// resolve to this setting. Values are always stored under Path.
+	// resolve to this setting. Values are always stored under Path. A use
+	// of one in a configuration file is recorded as a legacy spelling
+	// (Set.Legacy), the way an unknown key is recorded.
 	PathAliases []string
+
+	// LegacyFlags and LegacyEnv name the FlagAliases and EnvAliases that are
+	// old spellings kept for compatibility rather than alternatives in their
+	// own right (#1911). A use of one is recorded as a legacy spelling so
+	// `mcpx doctor` can name the current one. Each must also be declared in
+	// FlagAliases or EnvAliases.
+	LegacyFlags []string
+	LegacyEnv   []string
 
 	// Enum lists the permitted values when Kind is KindEnum.
 	Enum []string
@@ -397,6 +407,11 @@ func New(list []Setting) (*Schema, error) {
 		}
 	}
 	for i := range s.settings {
+		if err := checkLegacySpellings(&s.settings[i]); err != nil {
+			return nil, err
+		}
+	}
+	for i := range s.settings {
 		if err := checkEnumAliases(&s.settings[i]); err != nil {
 			return nil, err
 		}
@@ -462,6 +477,31 @@ func (s *Schema) ForCommand(cmd string) []Setting {
 		}
 	}
 	return out
+}
+
+// checkLegacySpellings refuses a legacy spelling that is not also a declared
+// alias: marking a spelling as legacy must not be a second way to declare one.
+func checkLegacySpellings(set *Setting) error {
+	for _, name := range set.LegacyFlags {
+		if !containsString(set.FlagAliases, name) {
+			return fmt.Errorf("settings: %q marks --%s legacy but does not declare it in FlagAliases", set.Path, name)
+		}
+	}
+	for _, name := range set.LegacyEnv {
+		if !containsString(set.EnvAliases, name) {
+			return fmt.Errorf("settings: %q marks %s legacy but does not declare it in EnvAliases", set.Path, name)
+		}
+	}
+	return nil
+}
+
+func containsString(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
 }
 
 // checkEnumAliases refuses an alias table that could resolve ambiguously: an

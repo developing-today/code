@@ -90,7 +90,10 @@ pub struct RetentionPolicy {
 
 impl RetentionPolicy {
     /// A policy with the given generation distance and tombstone age.
-    pub const fn new(min_generations_past_tombstone: Generation, min_tombstone_age_ticks: u64) -> Self {
+    pub const fn new(
+        min_generations_past_tombstone: Generation,
+        min_tombstone_age_ticks: u64,
+    ) -> Self {
         Self {
             min_generations_past_tombstone,
             min_tombstone_age_ticks,

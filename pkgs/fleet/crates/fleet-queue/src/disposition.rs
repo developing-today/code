@@ -820,7 +820,9 @@ pub fn from_gh(
         let state = p.get("state").and_then(|x| x.as_str()).unwrap_or("");
         merged_at.is_null() && state != "closed"
     });
-    let verdict = if merged {
+    let verdict = if state == "open" && unfinished {
+        "open_draft_with_followup"
+    } else if merged {
         "merged_verified"
     } else if state == "closed" && !unfinished {
         "closed_verified"
@@ -1230,6 +1232,56 @@ mod tests {
                 DEFAULT_STALENESS_SECONDS
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn from_gh_open_draft_wins_over_merged_history_with_followup() {
+        let issue = json!({"number": 9399, "state": "OPEN"});
+        let prs = json!([
+            {"number": 9550, "state": "MERGED", "isDraft": false,
+             "mergedAt": "2026-11-16T05:00:00Z", "body": "Refs #9399"},
+            {"number": 19753, "state": "OPEN", "isDraft": true,
+             "mergedAt": null, "body": "Refs #9399"},
+        ]);
+        let follow_up = json!({"task_id": 27478, "reason": "D4 review follow-up"});
+        let out = from_gh(&issue, &prs, &[], Some(follow_up), "2026-12-04T19:00:00Z");
+
+        assert_eq!(out["verdict"], "open_draft_with_followup");
+        let rec = parse_record(&out).unwrap();
+        check(
+            &rec,
+            Some(9399),
+            &[9550, 19753],
+            rec.checked_at_epoch,
+            DEFAULT_STALENESS_SECONDS,
+        )
+        .expect("an open remainder with a recorded task follow-up passes the gate");
+        check_successor_task(
+            &rec,
+            27479,
+            Some(&SuccessorTask {
+                id: 27478,
+                status: "queued".into(),
+                live: true,
+                issue: Some(9399),
+            }),
+        )
+        .expect("a live same-issue follow-up task is a valid disposition");
+
+        let without_follow_up = from_gh(&issue, &prs, &[], None, "2026-12-04T19:00:00Z");
+        assert_eq!(without_follow_up["verdict"], "open_draft_with_followup");
+        let rec = parse_record(&without_follow_up).unwrap();
+        assert!(
+            check(
+                &rec,
+                Some(9399),
+                &[9550, 19753],
+                rec.checked_at_epoch,
+                DEFAULT_STALENESS_SECONDS
+            )
+            .unwrap_err()
+            .contains("needs a recorded follow_up")
         );
     }
 

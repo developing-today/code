@@ -9,8 +9,11 @@
 # missing server fail instead of skip (testsupport.RealServer reads it
 # now; #1983 step 1 formalises the same variable for runtimes).
 # No test in this subset needs the internet: time, memory and
-# filesystem are all local stdio servers. The one internet-dependent
-# leg (the real registry) is deliberately NOT here (#65, #1990).
+# filesystem are all local stdio servers, and the streamable-HTTP leg
+# (#1990 item 5) is mcp-proxy on loopback wrapping mcp-server-time.
+# The one internet-dependent
+# leg (the real registry) is deliberately NOT here (#65, #1990); it
+# runs isolated in .github/workflows/mcpx-realregistry.yml.
 
 name: mcpx realsoftware nightly
 
@@ -33,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # No accept-flake-config: it would pull in the flake nixConfig,
       # whose use-cgroups requirement the stock installer cannot
@@ -57,7 +60,7 @@ jobs:
           use-flakehub: false
           use-gha-cache: true
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/mcpx/go.mod
           cache: true

@@ -1,0 +1,123 @@
+## Offline arithmetic on synthetic caller-supplied captured rates. Codes are
+## syntactic uppercase labels only; this package verifies neither registration,
+## economic correctness nor the identity of the rate source.
+Quote := {}.{
+    Rate := {
+        source : Str, target : Str, numerator : U64, denominator : U64,
+        source_id : Str, issued : U64, expires : U64,
+    }.{}
+    Request := { source : Str, target : Str, source_minor : U64, at_second : U64 }.{}
+    Estimate := { target_whole_minor : U64, remainder : U64, divisor : U64, captured : Rate }.{}
+    Failure := [
+        BadCode, BadAmount, BadRatio, BadSourceId, BadLifetime, DifferentDirection, BeforeIssue, Expired,
+    ].{}
+
+    ## The rate is target minor units per source minor unit; its divisor
+    ## is preserved, not reduced. Output is quotient + remainder/divisor,
+    ## not a rounded payment amount. Lifetime is [issued, expires).
+    estimate : Rate, Request -> Try(Estimate, Failure)
+    estimate = |rate, request| {
+        if !code(rate.source) or !code(rate.target) or !code(request.source) or !code(request.target) {
+            Err(Failure.BadCode)
+        } else if request.source_minor == 0 or request.source_minor > 1000000000 {
+            Err(Failure.BadAmount)
+        } else if rate.numerator == 0 or rate.denominator == 0 or rate.numerator > 1000000 or rate.denominator > 1000000 {
+            Err(Failure.BadRatio)
+        } else if !source_id(rate.source_id) {
+            Err(Failure.BadSourceId)
+        } else if rate.issued >= rate.expires {
+            Err(Failure.BadLifetime)
+        } else if request.source != rate.source or request.target != rate.target {
+            Err(Failure.DifferentDirection)
+        } else if request.at_second < rate.issued {
+            Err(Failure.BeforeIssue)
+        } else if request.at_second >= rate.expires {
+            Err(Failure.Expired)
+        } else {
+            # Guards above cap the product at 10^15, below U64 max.
+            # The positive denominator was checked before both operations.
+            product = request.source_minor * rate.numerator
+            Ok({
+                target_whole_minor: product / rate.denominator,
+                remainder: product % rate.denominator,
+                divisor: rate.denominator,
+                captured: rate,
+            })
+        }
+    }
+}
+
+code : Str -> Bool
+code = |label| Str.count_utf8_bytes(label) == 3 and List.all(Str.to_utf8(label), |byte| byte >= 65 and byte <= 90)
+
+source_id : Str -> Bool
+source_id = |label| Str.count_utf8_bytes(label) <= 128 and Str.trim(label) != ""
+
+rate_fixture : Quote.Rate
+rate_fixture = { source: "AAA", target: "BBB", numerator: 6, denominator: 8, source_id: "synthetic-case-1", issued: 100, expires: 200 }
+request_fixture : Quote.Request
+request_fixture = { source: "AAA", target: "BBB", source_minor: 7, at_second: 100 }
+
+expect match Quote.estimate(rate_fixture, request_fixture) {
+    Ok(estimate) => estimate.target_whole_minor == 5 and estimate.remainder == 2 and estimate.divisor == 8 and
+        estimate.captured.source == "AAA" and estimate.captured.target == "BBB" and
+        estimate.captured.numerator == 6 and estimate.captured.denominator == 8 and
+        estimate.captured.source_id == "synthetic-case-1" and estimate.captured.issued == 100 and estimate.captured.expires == 200
+    Err(_) => Bool.False
+}
+expect match Quote.estimate({ ..rate_fixture, numerator: 1000000, denominator: 1 }, { ..request_fixture, source_minor: 1000000000, at_second: 199 }) {
+    Ok(estimate) => estimate.target_whole_minor == 1000000000000000 and estimate.remainder == 0 and estimate.divisor == 1
+    Err(_) => Bool.False
+}
+expect match Quote.estimate({ ..rate_fixture, numerator: 1, denominator: 1000000 }, { ..request_fixture, source_minor: 1 }) {
+    Ok(estimate) => estimate.target_whole_minor == 0 and estimate.remainder == 1 and estimate.divisor == 1000000
+    Err(_) => Bool.False
+}
+expect match Quote.estimate(rate_fixture, { ..request_fixture, at_second: 200 }) {
+    Err(Quote.Failure.Expired) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate(rate_fixture, { ..request_fixture, at_second: 99 }) {
+    Err(Quote.Failure.BeforeIssue) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate(rate_fixture, { ..request_fixture, source: "BBB", target: "AAA" }) {
+    Err(Quote.Failure.DifferentDirection) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate(rate_fixture, { ..request_fixture, target: "B9B" }) {
+    Err(Quote.Failure.BadCode) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate({ ..rate_fixture, source: "aaA" }, request_fixture) {
+    Err(Quote.Failure.BadCode) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate(rate_fixture, { ..request_fixture, source_minor: 0 }) {
+    Err(Quote.Failure.BadAmount) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate(rate_fixture, { ..request_fixture, source_minor: 1000000001 }) {
+    Err(Quote.Failure.BadAmount) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate({ ..rate_fixture, denominator: 0 }, request_fixture) {
+    Err(Quote.Failure.BadRatio) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate({ ..rate_fixture, numerator: 1000001 }, request_fixture) {
+    Err(Quote.Failure.BadRatio) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate({ ..rate_fixture, source_id: "  " }, request_fixture) {
+    Err(Quote.Failure.BadSourceId) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate({ ..rate_fixture, source_id: Str.join_with(List.repeat("x", 129), "") }, request_fixture) {
+    Err(Quote.Failure.BadSourceId) => Bool.True
+    _ => Bool.False
+}
+expect match Quote.estimate({ ..rate_fixture, expires: 100 }, request_fixture) {
+    Err(Quote.Failure.BadLifetime) => Bool.True
+    _ => Bool.False
+}

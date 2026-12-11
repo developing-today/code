@@ -3,8 +3,11 @@
 Multi-platform Roc workspace & structured database pages app (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 
 ## Features
+
 - Workspace pages with typed blocks (`heading`, `todo`, `bullet`, `text`).
 - Structured database rows with status filters and numeric point rollups.
 - Idempotent markdown / external-ID import.
 - Composable `id-layout` sidebar + workspace view rendered as Semantic JSON v1.
-- Escape-free `roc-stdio` line protocol (`page`, `block`, `row`, `filter`, `import`, `list`, `quit`).
+- Escape-free `roc-stdio` line protocol (`page`, `open <page_id>`, `block`, `row`, `filter`, `import`, `list`, `quit`).
+
+Use a page ID from the workspace sidebar (for example `p1`) to select that page with `open p1` or `{"kind":"OpenPage","page_id":"p1"}`. Block commands without an explicit JSON page ID write to the selected page.

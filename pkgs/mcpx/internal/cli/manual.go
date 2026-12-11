@@ -420,6 +420,53 @@ func handCommands() []Command {
 			Summary: "write a starter configuration file",
 		},
 		{
+			Name: "install", Group: "configuration",
+			Local:   "Edits the current project's host configuration for the named harness.",
+			Usage:   "opencode|claude",
+			Summary: "add mcpx as a local MCP server for OpenCode or Claude Code",
+			Detail: "Run this from the project root with exactly one harness " +
+				"argument. For `opencode` it updates the effective project config: " +
+				"an existing `.opencode/opencode.jsonc` or `.opencode/opencode.json` " +
+				"first, then a root `opencode.jsonc` or `opencode.json`; if none " +
+				"exists it creates root `opencode.jsonc`. It adds `mcp.servers.mcpx` " +
+				"so OpenCode starts `mcpx serve` over stdio. The edit preserves " +
+				"JSONC comments, is a no-op when the same entry is already present, " +
+				"and refuses to replace a different entry. The first mcpx definition " +
+				"in that precedence order governs, including inherited entries: " +
+				"identical entries leave every file unchanged, while conflicting " +
+				"entries are refused. For `claude` it updates the project `.mcp.json` " +
+				"(created if absent), adding `mcpServers.mcpx` so Claude Code starts " +
+				"`mcpx serve --transport stdio`. `.mcp.json` is strict JSON: an " +
+				"identical entry is a byte-for-byte no-op, a different entry is " +
+				"refused, and a changed file is rewritten in canonical two-space " +
+				"form with unrelated content preserved. Both paths install the MCP " +
+				"tool surface only; neither installs plugins or configures session " +
+				"identity.",
+			Examples: []string{"mcpx install opencode", "mcpx install claude"},
+		},
+		{
+			Name: "uninstall", Group: "configuration",
+			Local:   "Edits the current project's host configuration.",
+			Usage:   "opencode|claude",
+			Summary: "remove mcpx's recognized local MCP server from a project",
+			Detail: "Run this from the project root. For `opencode` it selects the first " +
+				"mcpx definition using install's project config precedence: " +
+				".opencode JSONC, .opencode JSON, root JSONC, then root JSON. " +
+				"Only the exact local server definition written by install is removed; " +
+				"customized entries are refused and absent entries are a no-op. " +
+				"JSONC comments, unrelated settings, permissions and empty parent " +
+				"objects are preserved. Only one file is edited: lower-precedence " +
+				"definitions can become effective afterward and are left untouched. " +
+				"For `claude` it removes only the exact `mcpServers.mcpx` entry " +
+				"written by `mcpx install claude` from the project `.mcp.json` " +
+				"(strict JSON, no HuJSON): a customized entry is refused, an " +
+				"absent entry or file is a no-op that creates nothing, and " +
+				"unrelated servers, other top-level keys, the emptied " +
+				"`mcpServers` object and the file itself are preserved. " +
+				"No binaries, plugins, sessions or config files are deleted.",
+			Examples: []string{"mcpx uninstall opencode", "mcpx uninstall claude"},
+		},
+		{
 			Name: "schema", Group: "discovery",
 			Local:   "Reshapes what `tools` and `types` return into JSON Schema, OpenAPI or MCP form; the data is those operations', the conversion is local.",
 			Usage:   "[--format json-schema|openapi|typescript|mcp] [--ns ...]",

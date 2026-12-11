@@ -235,6 +235,8 @@ pub enum ArgumentType {
     UnsignedInteger,
     /// JSON object payload.
     Object,
+    /// JSON array payload.
+    Array,
 }
 
 /// A recognized field in a provider's request arguments.
@@ -356,7 +358,10 @@ pub use client::{
     CLIENT_NOTIFY_MANIFEST, CLIENT_NOTIFY_NAME, MAX_CLIENT_FILE_READ_BYTES,
     MAX_CLIENT_NOTIFY_RESPONSE_BYTES,
 };
-pub use purity::{ImpurityKind, PurityClass};
+pub use purity::{
+    ImpurityKind, PurityClass, PurityLevel, derive_purity_level,
+    min_purity_level_for_known_provider,
+};
 
 impl ProviderManifest {
     /// The F13.7 side contract, enforced by the registry conformance
@@ -686,7 +691,8 @@ pub fn validate_blob_hash(hash: &str) -> Result<()> {
 }
 
 pub use crate::http_fetch_url::{
-    http_fetch_entry_admits, normalize_http_fetch_host, validate_http_fetch_url,
+    HttpFetchSource, MAX_HTTP_FETCH_SOURCES, http_fetch_entry_admits, http_fetch_source_admits,
+    normalize_http_fetch_host, validate_http_fetch_entry, validate_http_fetch_url,
 };
 
 /// Whether `name` is a capability the server can provide.
@@ -2130,6 +2136,58 @@ mod tests {
     }
 
     #[test]
+    fn http_fetch_declared_sources_validate_and_admit_like_allowlist_entries() {
+        // Oracle (#18746): a declared entry canonicalizes to the
+        // normalized host (plus its port when named), refuses
+        // URL-shaped or wildcard spellings, and admits exactly the
+        // URLs the same spelling would admit as an allowlist entry.
+        assert_eq!(
+            validate_http_fetch_entry("EXAMPLE.com.").unwrap(),
+            "example.com"
+        );
+        assert_eq!(
+            validate_http_fetch_entry("api.example.com:8443").unwrap(),
+            "api.example.com:8443"
+        );
+        assert_eq!(
+            validate_http_fetch_entry("[2001:db8::1]:8443").unwrap(),
+            "[2001:db8::1]:8443"
+        );
+        for host in ["[2001:db8::1]", "2001:db8::1"] {
+            assert_eq!(validate_http_fetch_entry(host).unwrap(), host);
+        }
+        for bad in [
+            "",
+            "https://example.com/",
+            "example.com/path",
+            "user@example.com",
+            "*.example.com",
+            "example.com:99999",
+            "example.com:",
+            "example.com:abc",
+            "example.com:80x",
+            "[2001:db8::1]:",
+            "[2001:db8::1]:abc",
+            "exa mple.com",
+        ] {
+            assert!(validate_http_fetch_entry(bad).is_err(), "{bad:?}");
+        }
+        let source = HttpFetchSource {
+            entry: "example.com".to_owned(),
+            capture_lifetime_ms: Some(60_000),
+        };
+        assert!(http_fetch_source_admits(&source, "https://example.com/"));
+        assert!(!http_fetch_source_admits(
+            &source,
+            "https://example.com:8443/"
+        ));
+        assert!(!http_fetch_source_admits(
+            &source,
+            "https://api.example.com/"
+        ));
+    }
+
+    #[test]
     fn http_fetch_allowlist_entries_constrain_ports() {
         // (entry, url, admitted)
         let cases = [
@@ -2177,7 +2235,7 @@ mod tests {
         //! port admits exactly that port, a bare host admits exactly
         //! the scheme's default port, and an entry whose port suffix
         //! is not a valid port admits nothing.
-        use super::super::http_fetch_entry_admits;
+        use super::super::{http_fetch_entry_admits, validate_http_fetch_entry};
         use proptest::prelude::*;
 
         fn host() -> impl Strategy<Value = String> {
@@ -2226,11 +2284,16 @@ mod tests {
                 (scheme, _default) in scheme(),
                 suffix in prop_oneof![
                     Just(String::new()),
+                    "[a-z][a-z0-9]{0,8}",
+                    "[0-9]{1,5}[a-z]",
                     (65_536u32..10_000_000).prop_map(|port| port.to_string()),
                 ],
                 requested in 1u16..,
             ) {
                 let entry = format!("{host}:{suffix}");
+                // Oracle (#18746, #20238): a malformed declared port
+                // is rejected at admission, not stored as a dead source.
+                prop_assert!(validate_http_fetch_entry(&entry).is_err());
                 let ported = format!("{scheme}://{host}:{requested}/x");
                 let unported = format!("{scheme}://{host}/x");
                 prop_assert!(!http_fetch_entry_admits(&entry, &ported));
@@ -2534,6 +2597,8 @@ mod tests {
                 "layout.inspect.pages",
                 "layout.inspect.background",
                 "net.connect",
+                "http.request",
+                "ws.connect",
                 "exec.python",
                 "ipc.call",
                 "ipc.subscribe",
@@ -2616,6 +2681,8 @@ mod tests {
             "layout.inspect.pages",
             "layout.inspect.background",
             "net.connect",
+            "http.request",
+            "ws.connect",
             "exec.python",
             "ipc.call",
             "ipc.subscribe",
