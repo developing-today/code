@@ -334,6 +334,7 @@ jobs:
         if: steps.secrets.outputs.ready == 'true' && (github.event_name == 'push' || inputs.worker != 'pm-dispatch-hosted')
         run: |
           python3 scripts/tests/test_cf_worker_version_release.py
+          python3 scripts/tests/test_cf_worker_candidate_bindings.py
           python3 scripts/tests/test_record_worker_deploy.py
           python3 scripts/tests/test_fleet_hosted_auto_release.py
           python3 scripts/tests/test_cold_store_auto_release.py

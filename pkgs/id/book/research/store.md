@@ -1,10 +1,18 @@
 # Adopt the IndexedDB request-batch profile
 
-_Research snapshot of November 23, 2026. Code and issue observations refer to the cited revisions and collection times._
+_Adoption reconciled December 11, 2026 (#22066). The evaluation details below preserve the November 23 research snapshot and its cited revisions._
 
-The [What the scale measurements establish and which experiment comes next](research-measurement.md) specifies what a browser or deployed adapter must prove for the reserved profile. Adoption is the proposal in this book. A repository owner still needs to record the disposition.
+## Current disposition: adopted, bounded and opt-in
 
-**Proposed #9082 verdict: adopt the bounded, opt-in browser record-store adapter demonstrated in Chromium.** The decision concerns the profile in the shared conformance fixture. Product activation, other browser engines and using browser storage as the sole durable copy each require independent evidence. The initial product use is an ID-owned, origin-local offline projection or explicitly local draft. Its provenance and sync state must be visible. Native redb and hosted Turso/libSQL retain their committed roles. [Drew's scope amendment](https://github.com/developing-today/code/issues/9082#issuecomment-6838420066) · [Architectural extension amendment](https://github.com/developing-today/code/issues/9082#issuecomment-6840253648) · [Latest recorded handoff](https://github.com/developing-today/code/issues/9082#issuecomment-7099653272)
+[#9082](https://github.com/developing-today/code/issues/9082) is completed. The record-store fixture declares `indexeddb` active at contract version 2, with whole-database atomic commit **per request batch**. The [adapter](../../browser/src/indexeddb_store.ts), [shared fixture](../../tests/fixtures/port-v1.json), [Rust verifier mapping](../../tests/conformance.rs) and [Chromium suite](../../browser/test/indexeddb_conformance.test.ts) implement the disposition described below. The browser suite checks the live descriptor, all shared vectors twice, abort/rollback with same-ID retry, and concurrent identical batches from independent connections. A replay after a later write must not overwrite that write. This is connection concurrency, not a separate-tab or process-restart proof.
+
+The opt-in [web draft store](../../web/src/draft-store.ts) is a real consumer; the Chromium suite also drives its save/read/close/reopen/conflict/clear path. Adoption does not establish cross-engine support, browser-process or power-loss durability, quota-error recovery, eviction protection, or a general-purpose cross-await transaction. Native redb and hosted Turso/libSQL retain their roles. The remaining experiments in the verification table below are not prerequisites to this bounded disposition.
+
+## Historical evaluation and adoption rationale
+
+The [measurement chapter](research-measurement.md) records what the original evaluation established. Its reserved-profile/owner-disposition wording describes that older snapshot, not a current approval gate.
+
+**Adopt the bounded, opt-in browser record-store adapter demonstrated in Chromium.** The decision concerns the profile in the shared conformance fixture. Product activation, other browser engines and using browser storage as the sole durable copy each require independent evidence. The initial product use is an ID-owned, origin-local offline projection or explicitly local draft. Its provenance and sync state must be visible. Native redb and hosted Turso/libSQL retain their committed roles. [Drew's scope amendment](https://github.com/developing-today/code/issues/9082#issuecomment-6838420066) · [Architectural extension amendment](https://github.com/developing-today/code/issues/9082#issuecomment-6840253648) · [Latest recorded handoff](https://github.com/developing-today/code/issues/9082#issuecomment-7099653272)
 
 ## What the evaluation proved
 

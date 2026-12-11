@@ -13,16 +13,24 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 HERE = pathlib.Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("drift_census", HERE / "drift-census.py")
 census = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(census)
+
+_snapshot_spec = importlib.util.spec_from_file_location(
+    "drift_census_snapshot", HERE / "fleet" / "drift-census-snapshot.py"
+)
+snapshot = importlib.util.module_from_spec(_snapshot_spec)
+_snapshot_spec.loader.exec_module(snapshot)
 
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
 WINDOW = 24 * 60 * 60
@@ -107,6 +115,236 @@ class SummaryTests(unittest.TestCase):
         report = census.summary(rows)
         self.assertFalse(report["silent"])
         self.assertEqual(report["needs_you"], ["restic"])
+
+
+class CloudflareLagTests(unittest.TestCase):
+    """Oracle: §4 lag is running-revision age, independently per Worker.
+
+    A fresh main commit must never hide an old or unobservable deployment.
+    """
+
+    def test_each_worker_uses_its_running_commit_age_not_fresh_main(self):
+        ages = {"main": 60, "old": WINDOW * 8, "recent": 120}
+
+        def git_timestamp(argv, **kwargs):
+            age = ages.get(argv[-1])
+            return str(int(NOW.timestamp()) - age) if age is not None else None
+
+        snapshot = {
+            "main_rev": "main",
+            "workers": {
+                "old-worker": "old",
+                "recent-worker": "recent",
+                "unknown-worker": "missing",
+                "equal-worker": "main",
+            },
+        }
+        with patch.object(census, "_run", side_effect=git_timestamp) as probe:
+            rows = census.collect_cloudflare(HERE.parent, NOW, snapshot, WINDOW)
+        by_name = {row.service: row for row in rows}
+        self.assertEqual(by_name["old-worker"].lag_s, WINDOW * 8)
+        self.assertEqual(by_name["old-worker"].state, "drifted")
+        self.assertEqual(by_name["recent-worker"].lag_s, 120)
+        self.assertEqual(by_name["recent-worker"].state, "pending")
+        self.assertIsNone(by_name["unknown-worker"].lag_s)
+        self.assertEqual(by_name["unknown-worker"].state, "drifted")
+        self.assertEqual(by_name["equal-worker"].state, "converged")
+        self.assertIsNone(by_name["equal-worker"].lag_s)
+        self.assertEqual(
+            {call.args[0][-1] for call in probe.call_args_list},
+            {"old", "recent", "missing"},
+        )
+        report = census.summary(rows)
+        self.assertFalse(report["silent"])
+        self.assertEqual(set(report["needs_you"]), {"old-worker", "unknown-worker"})
+
+
+class CloudflareLiveSnapshotTests(unittest.TestCase):
+    """The scheduled census reads live Cloudflare deployment metadata."""
+
+    def test_cli_rejects_duplicate_options_before_file_or_network_io(self):
+        """The oracle is the CLI contract: each declared option occurs once."""
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = pathlib.Path(directory) / "workers.json"
+            inventory.write_text('{"workers":[{"name":"one","state":"in service"}]}')
+            output = pathlib.Path(directory) / "snapshot.json"
+            base = ["--workers-json", str(inventory), "--main-rev", "a" * 40, "--output", str(output)]
+
+            for duplicate in ("--workers-json", "--main-rev", "--output"):
+                args = base + [duplicate, str(inventory) if duplicate != "--main-rev" else "b" * 40]
+                with self.subTest(option=duplicate):
+                    with patch.dict(snapshot.os.environ, {"CLOUDFLARE_ACCOUNT_ID": "0" * 32, "CLOUDFLARE_API_TOKEN": "test-token"}):
+                        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                            with patch.object(snapshot.Path, "read_text") as read_inventory, patch.object(snapshot, "urlopen") as request:
+                                with self.assertRaises(SystemExit) as raised:
+                                    snapshot.main(args)
+                    self.assertEqual(raised.exception.code, 2)
+                    self.assertIn(duplicate, stderr.getvalue())
+                    read_inventory.assert_not_called()
+                    request.assert_not_called()
+                    self.assertFalse(output.exists())
+
+    def test_snapshot_uses_active_revision_and_keeps_unreadable_workers_visible(self):
+        version_id = "12345678-1234-1234-1234-123456789abc"
+        requests = []
+
+        def open_api(request, timeout):
+            self.assertEqual(timeout, 10)
+            self.assertEqual(
+                request.get_header("Authorization"), "Bearer test-token"
+            )
+            requests.append(request.full_url)
+            if "/workers/scripts/one/deployments?" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "deployments": [
+                                    {
+                                        "versions": [
+                                            {"version_id": version_id, "percentage": 100}
+                                        ]
+                                    }
+                                ]
+                            },
+                        }
+                    ).encode()
+                )
+            if "/workers/workers/one/versions/" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "annotations": {
+                                    "workers/message": f"GHA deploy {'a' * 40}"
+                                }
+                            },
+                        }
+                    ).encode()
+                )
+            if "/workers/scripts/two/deployments?" in request.full_url:
+                raise TimeoutError("offline")
+            raise AssertionError(f"unexpected Cloudflare API request: {request.full_url}")
+
+        workers = [
+            {
+                "name": "one",
+                "state": "in service",
+                "address": "https://one.example",
+                "lastDeployedCommit": "b" * 40,
+            },
+            {
+                "name": "two",
+                "state": "in service",
+                "address": "https://two.example",
+                "lastDeployedCommit": "c" * 40,
+            },
+            {
+                "name": "not-deployed",
+                "state": "not deployed",
+                "address": None,
+            },
+        ]
+        with patch.object(snapshot, "urlopen", side_effect=open_api):
+            observed = snapshot.observe_workers(workers, "0" * 32, "test-token")
+        self.assertEqual(observed, {"one": "a" * 40, "two": "unreadable"})
+        self.assertEqual(len(requests), 3)
+
+    def test_snapshot_resolves_gha_tag_from_metadata_when_message_has_no_full_sha(self):
+        version_id = "12345678-1234-1234-1234-123456789abc"
+        sha = "a" * 40
+
+        def open_api(request, timeout):
+            if "/workers/scripts/tagged/deployments?" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "deployments": [
+                                    {
+                                        "versions": [
+                                            {
+                                                "version_id": version_id,
+                                                "percentage": 100,
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                        }
+                    ).encode()
+                )
+            if "/workers/workers/tagged/versions/" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "metadata": {
+                                    "annotations": {"workers/tag": f"gha-{sha[:12]}"}
+                                }
+                            },
+                        }
+                    ).encode()
+                )
+            raise AssertionError(f"unexpected Cloudflare API request: {request.full_url}")
+
+        resolved = type("Completed", (), {"returncode": 0, "stdout": sha + "\n"})()
+        with (
+            patch.object(snapshot, "urlopen", side_effect=open_api),
+            patch("subprocess.run", return_value=resolved) as run,
+        ):
+            observed = snapshot.observe_workers(
+                [{"name": "tagged", "state": "in service"}],
+                "0" * 32,
+                "test-token",
+            )
+        run.assert_called_once()
+        self.assertTrue(run.call_args.args[0][-1].startswith(sha[:12]))
+        self.assertEqual(observed, {"tagged": sha})
+
+    def test_snapshot_keeps_unresolvable_git_tag_unreadable(self):
+        failed = type("Failed", (), {"returncode": 1, "stdout": ""})()
+        with patch("subprocess.run", return_value=failed):
+            self.assertIsNone(snapshot._git_tag_revision("git-aaaaaaaaaaaa"))
+        self.assertIsNone(snapshot._git_tag_revision("release-aaaaaaaaaaaa"))
+
+    def test_snapshot_does_not_guess_from_split_deployment(self):
+        workers = [
+            {
+                "name": "split",
+                "state": "in service",
+                "address": "https://split.example",
+            }
+        ]
+
+        def open_api(request, timeout):
+            self.assertIn("/workers/scripts/split/deployments?", request.full_url)
+            return io.BytesIO(
+                json.dumps(
+                    {
+                        "success": True,
+                        "result": {
+                            "deployments": [
+                                {
+                                    "versions": [
+                                        {"version_id": "v1", "percentage": 50},
+                                        {"version_id": "v2", "percentage": 50},
+                                    ]
+                                }
+                            ]
+                        },
+                    }
+                ).encode()
+            )
+
+        with patch.object(snapshot, "urlopen", side_effect=open_api) as request:
+            observed = snapshot.observe_workers(workers, "0" * 32, "test-token")
+        request.assert_called_once()
+        self.assertEqual(observed, {"split": "unreadable"})
 
 
 class BuildTests(unittest.TestCase):
@@ -254,6 +492,63 @@ class VendorExceptionTests(unittest.TestCase):
         self.assertIn("converged — nothing needs you", text)
 
 
+class LaptopLagTests(unittest.TestCase):
+    """§4 lag age is the running generation's age, not the pin commit's age.
+
+    A laptop that has not rebuilt for days used to report `pending` for a
+    fresh 24h window every time main received a commit, so it never filed
+    drift. The oracle is the design's own 2026-11-24 census table, which
+    reported the generation age (~23.5h) as the lag.
+    """
+
+    def _collect(self, activation_age_s, pinned, running):
+        root = HERE.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            active = pathlib.Path(tmp) / "current-system"
+            active.symlink_to(pathlib.Path(tmp) / "generation")
+            activated = NOW.timestamp() - activation_age_s
+            os.utime(active, ns=(int(activated * 1e9),) * 2, follow_symlinks=False)
+
+            original_run = census._run
+            original_lag = census._lag_since
+            original_vendor = census.collect_vendor_exceptions
+            original_system = census.RUNNING_SYSTEM
+
+            def fake_run(argv, timeout_s=30):
+                if argv[:3] == ["git", "-C", str(root)] and "rev-parse" in argv:
+                    return pinned
+                if argv[:2] == ["nixos-version", "--json"]:
+                    return json.dumps({"configurationRevision": running})
+                return None
+
+            census._run = fake_run
+            # The old pin-commit-age path must not decide the laptop row.
+            census._lag_since = lambda *args, **kwargs: 225
+            census.collect_vendor_exceptions = lambda *args, **kwargs: []
+            census.RUNNING_SYSTEM = active
+            try:
+                return census.collect_laptop(root, NOW, WINDOW)[0]
+            finally:
+                census._run = original_run
+                census._lag_since = original_lag
+                census.collect_vendor_exceptions = original_vendor
+                census.RUNNING_SYSTEM = original_system
+
+    def test_stale_generation_reports_its_own_age_and_drifts(self):
+        row = self._collect(
+            8 * 24 * 60 * 60, pinned="pincommitabc123", running="runcommitdef456"
+        )
+        self.assertEqual(row.service, "system-generation")
+        self.assertEqual(row.lag_s, 8 * 24 * 60 * 60)
+        self.assertEqual(row.state, "drifted")
+        self.assertIn("beyond", row.reason)
+
+    def test_fresh_rebuild_inside_the_window_stays_pending(self):
+        row = self._collect(5 * 60, pinned="pincommitabc123", running="runcommitdef456")
+        self.assertEqual(row.lag_s, 5 * 60)
+        self.assertEqual(row.state, "pending")
+
+
 class ReadOnlyTests(unittest.TestCase):
     """§4: the census never fixes. The module has no write path."""
 
@@ -302,7 +597,7 @@ class SandboxVersionArgvTests(unittest.TestCase):
     """#21329: probe argv is per-binary; restic rejects --version."""
 
     EXPECTED = {
-        "fleet": ["--version"],
+        "fleet": ["version"],
         "tailscale": ["--version"],
         "bws": ["--version"],
         "op": ["--version"],
@@ -316,6 +611,14 @@ class SandboxVersionArgvTests(unittest.TestCase):
             argv = census.sandbox_version_argv(name)
             self.assertTrue(argv[0].endswith(name), argv)
             self.assertEqual(argv[1:], self.EXPECTED[name], name)
+
+    def test_probe_uses_the_installed_binary_resolved_from_path(self):
+        with patch.object(
+            census.shutil, "which", return_value="/home/hatch/tools/bin/fleet"
+        ) as which:
+            argv = census.sandbox_version_argv("fleet")
+        which.assert_called_once_with("fleet")
+        self.assertEqual(argv, ["/home/hatch/tools/bin/fleet", "version"])
 
     def test_collect_sandbox_probes_restic_with_version_subcommand(self):
         seen = []
@@ -343,6 +646,33 @@ class SandboxVersionArgvTests(unittest.TestCase):
         restic = [r for r in rows if r.service == "restic"][0]
         self.assertEqual(restic.running, "0.19.1")
         self.assertNotEqual(restic.reason, "running version unreadable")
+
+    def test_fleet_pin_and_running_probe_both_use_source_revision(self):
+        full_revision = "0123456789abcdef0123456789abcdef01234567"
+        self.assertEqual(
+            census.sandbox_running_version(
+                "fleet",
+                f"fleet 0.1.0\nDerived version: 0.1.0+{full_revision[:7]}\nSource rev: {full_revision}\n",
+            ),
+            "0123456",
+        )
+        self.assertEqual(
+            census.sandbox_running_version("fleet", "fleet 0.1.0"), "unreadable"
+        )
+        row = census.evaluate(
+            "sandbox", "fleet", "0123456", "0123456", None, WINDOW, [], []
+        )
+        self.assertEqual(row.state, "converged")
+
+    def test_fleet_pin_extracts_release_revision_from_bootstrap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bootstrap = pathlib.Path(tmp) / "scripts" / "muse" / "bootstrap.sh"
+            bootstrap.parent.mkdir(parents=True)
+            bootstrap.write_text(
+                'FLEET_URL="${FLEET_URL:-https://github.com/developing-today/code/releases/download/fleet-static-abc1234/fleet-x86_64-linux-musl}"\n'
+                'BWS_URL="https://example.test/bws-v2.1.0.zip"\n'
+            )
+            self.assertEqual(census.sandbox_pins(pathlib.Path(tmp))["fleet"], "abc1234")
 
 
 if __name__ == "__main__":

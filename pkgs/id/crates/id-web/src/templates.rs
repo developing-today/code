@@ -946,6 +946,27 @@ pub fn render_world_page(assets: &AssetUrls, world_socket: Option<&str>) -> Stri
         <button data-world-records-refresh class="btn btn-ghost btn-xs" type="button">Refresh</button>
       </div>
       <pre data-world-records class="h-40 overflow-auto rounded bg-base-200 p-3 font-mono text-xs" aria-live="polite">{}</pre>
+      <section data-world-working-set class="rounded border border-base-300 p-3 space-y-3" aria-label="Offline working set">
+        <h3 class="font-bold">Offline working-set readiness</h3>
+        <p class="text-xs opacity-70">While connected, select records to check which authorized records are already saved locally and fit your limits. Offline snapshots remain read-only.</p>
+        <label class="form-control">
+          <span class="label-text">Record IDs, comma or space separated</span>
+          <input data-world-working-set-ids class="input input-bordered input-sm font-mono" type="text" autocomplete="off" aria-label="Offline working-set record IDs" placeholder="note-1 board-2">
+        </label>
+        <div class="flex flex-wrap gap-2">
+          <label class="form-control w-36">
+            <span class="label-text">Maximum objects</span>
+            <input data-world-working-set-max-objects class="input input-bordered input-sm" type="number" min="0" step="1" value="20" aria-label="Maximum offline working-set objects">
+          </label>
+          <label class="form-control w-40">
+            <span class="label-text">Maximum bytes</span>
+            <input data-world-working-set-max-bytes class="input input-bordered input-sm" type="number" min="0" step="1" value="1048576" aria-label="Maximum offline working-set bytes">
+          </label>
+          <button data-world-working-set-plan class="btn btn-secondary btn-sm self-end" type="button" disabled>Check readiness</button>
+        </div>
+        <output data-world-working-set-status role="status" aria-live="polite" class="text-sm opacity-70">Join to check current authorization and local availability.</output>
+        <ol data-world-working-set-results class="space-y-1 text-sm" aria-live="polite"></ol>
+      </section>
       <div class="flex items-center justify-between">
         <h2 class="font-bold">Documents</h2>
         <button data-world-documents-refresh class="btn btn-ghost btn-xs" type="button">Refresh</button>

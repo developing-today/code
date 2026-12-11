@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Interactive terminal host for the local Atlas Notes app (Python 3.11+)."""
+
+import argparse
+import http.client
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import tomllib
+import unicodedata
+
+
+def display(text):
+    """Keep note and provider text from introducing terminal control sequences."""
+    if not isinstance(text, str):
+        raise ValueError("expected text")
+    return "".join(
+        char if unicodedata.category(char) not in ("Cc", "Cf") else ascii(char)[1:-1]
+        for char in text
+    )
+
+
+def source_label(source):
+    return f"{display(source['source_id'])} @ {display(source['revision_id'])}"
+
+
+def request(port, app_id, operation, payload):
+    # Direct loopback, without environment proxies, credentials or redirects.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request(
+            "POST", f"/api/{app_id}/{operation}", json.dumps(payload),
+            {"Content-Type": "application/json", "Accept": "application/json"},
+        )
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError(f"{operation} refused (HTTP {response.status}); search again")
+        body = response.read()
+        return body if operation == "export" else json.loads(body)
+    finally:
+        conn.close()
+
+
+def save_export(filename, data):
+    """Publish a complete private file without replacing another export."""
+    path = Path(filename)
+    temporary = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with temporary:
+            temporary.write(data)
+        os.link(temporary.name, path)
+    finally:
+        os.unlink(temporary.name)
+
+
+def explain(hit):
+    print(f"Source: {source_label(hit['source'])}")
+    print(f"Publication: {display(hit['provenance_id'])}")
+    print("Matched terms: " + ", ".join(display(term) for term in hit["matched_terms"]))
+    print("Permitted one-hop links:")
+    for edge in hit["permitted_links"]:
+        print(f"  {source_label(edge['target'])} via {display(edge['edge_id'])}"
+              f" ({display(edge['provenance_id'])})")
+    if not hit["permitted_links"]:
+        print("  (none)")
+
+
+def terminal(port, app):
+    app_id = app["id"]
+    if app_id != "atlas-notes":
+        raise ValueError("expected atlas-notes manifest")
+    print(display(app["name"]))
+    account = "reader-a"
+    session = request(port, app_id, "session", {"account": account})["session"]
+    print("ID session: Reader A")
+    print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | export N FILE | quit")
+    hits = []
+    token = None
+    while True:
+        try:
+            line = input("> ").strip()
+        except EOFError:
+            print()
+            return
+        command, _, argument = line.partition(" ")
+        argument = argument.strip()
+        if command == "quit":
+            return
+        try:
+            if command == "reader" and argument in ("a", "b"):
+                account = "reader-" + argument
+                session = request(port, app_id, "session", {"account": account})["session"]
+                hits, token = [], None
+                print(f"ID session: Reader {argument.upper()}")
+            elif command in ("grant", "revoke") and not argument:
+                if account != "reader-a":
+                    print("Only the current Reader A ID session can change grants.")
+                    continue
+                result = request(port, app_id, command, {"session": session})
+                if command == "grant":
+                    print(
+                        "Reader B already has the note-a@r2 grant."
+                        if result.get("already_active")
+                        else "Granted Reader B access to note-a@r2."
+                    )
+                else:
+                    print(
+                        "Revoked Reader B's note-a@r2 grant."
+                        if result["revoked"]
+                        else "Reader B has no active note-a@r2 grant."
+                    )
+            elif command == "publish":
+                result = request(port, app_id, "publish", {"session": session})
+                print("Created " + " and ".join(display(item) for item in result["published"]))
+            elif command == "search" and argument:
+                hits, token = [], None
+                result = request(port, app_id, "search", {"query": argument, "session": session})
+                response = result["response"]
+                status = response["status"]
+                if status["kind"] == "unavailable":
+                    print(f"Unavailable: {display(status['provider'])} ({display(status['reason'])})")
+                    continue
+                if status["kind"] != "ready":
+                    raise ValueError("unrecognized search status")
+                print(f"Reader: {display(response['reader_id'])} | Policy: {response['policy_epoch']}"
+                      f" | Generation: {display(response['generation'])}")
+                for index, hit in enumerate(response["hits"], start=1):
+                    print(f"{index}. {source_label(hit['source'])} (score {int(hit['score'])})")
+                if not response["hits"]:
+                    print("No matches.")
+                hits, token = response["hits"], result["token"]
+            elif command in ("inspect", "open", "export"):
+                if command == "export":
+                    argument, _, filename = argument.partition(" ")
+                    if not filename.strip():
+                        print("Choose a result number and a new filename.")
+                        continue
+                if not argument.isascii() or not argument.isdecimal():
+                    print("Choose a numbered result from the latest search.")
+                    continue
+                index = int(argument) - 1
+                if not 0 <= index < len(hits):
+                    print("Choose a numbered result from the latest search.")
+                    continue
+                hit = hits[index]
+                if command == "inspect":
+                    explain(hit)
+                    continue
+                if command == "export":
+                    data = request(port, app_id, "export", {"token": token, "index": index, "session": session})
+                    record = json.loads(data)
+                    if record["source"] != hit["source"] or record["provenance_id"] != hit["provenance_id"]:
+                        raise ValueError("export differs from selected revision")
+                    try:
+                        save_export(filename, data)
+                    except OSError as exc:
+                        print(f"Could not save export: {display(str(exc))}")
+                        continue
+                    print(f"Exported: {source_label(record['source'])} to {display(filename)}")
+                    continue
+                opened = request(port, app_id, "open", {"token": token, "index": index, "session": session})
+                if opened["source"] != hit["source"] or opened["provenance_id"] != hit["provenance_id"]:
+                    raise ValueError("opened revision differs from the selected result")
+                print(f"Opened: {source_label(opened['source'])}")
+                for paragraph in opened["text"].split("\n"):
+                    print(display(paragraph))
+            else:
+                print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | export N FILE | quit")
+        except (OSError, http.client.HTTPException):
+            hits, token = [], None
+            print("Unavailable: local Atlas Notes service. Start the service and search again.")
+        except (KeyError, IndexError, ValueError, TypeError) as exc:
+            hits, token = [], None
+            print(f"Unable to use result: {display(str(exc))}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, required=True, help="local ID app service port")
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+    manifest = Path(__file__).resolve().parents[1] / "app.toml"
+    with manifest.open("rb") as stream:
+        app = tomllib.load(stream)["app"]
+    try:
+        terminal(args.port, app)
+    except KeyboardInterrupt:
+        print()
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

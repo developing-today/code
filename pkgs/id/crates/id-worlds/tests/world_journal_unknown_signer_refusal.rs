@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -96,9 +96,24 @@ fn world_journal_unknown_signer_refused_before_append() {
     let jpath = tmp.path().join("journal.jsonl");
     let (mut journal, initial) = FileJournal::open(&jpath, "world-unk").unwrap();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
-    let bad = carrier(WORLD_JOURNAL_DOMAIN, "mallory", &key(88), TENANT_A, serde_json::to_vec(&sample_entry(7)).unwrap());
+    let bad = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "mallory",
+        &key(88),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(7)).unwrap(),
+    );
 
-    assert!(admission.admit_append(&mut journal, op("wj-unk-1"), &bad, &ctx("mallory", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(
+                &mut journal,
+                op("wj-unk-1"),
+                &bad,
+                &ctx("mallory", TENANT_A)
+            )
+            .is_err()
+    );
     drop(journal);
     let (_, after) = FileJournal::open(&jpath, "world-unk").unwrap();
     assert_eq!(after.len(), initial.len());

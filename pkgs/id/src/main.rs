@@ -342,6 +342,7 @@ async fn main() -> Result<()> {
                 world_storage_max_per_account,
                 world_idle_secs,
                 world_host,
+                world_member_read_replica_config,
                 world_partition,
                 world_boot_window_secs,
                 world_caps,
@@ -411,6 +412,7 @@ async fn main() -> Result<()> {
                 world_storage_max_per_account,
                 world_idle_secs,
                 world_host,
+                world_member_read_replica_config,
                 world_partition,
                 world_boot_window_secs,
                 world_caps,
@@ -610,6 +612,18 @@ async fn main() -> Result<()> {
         Some(Command::World(world_cmd)) => id::commands::cmd_world(*world_cmd).await,
         #[cfg(not(feature = "world-state"))]
         Some(Command::World(_)) => anyhow::bail!("this build has no world-state support"),
+        #[cfg(feature = "world-state")]
+        Some(Command::Join(args)) => {
+            id::commands::cmd_world(id::cli::WorldCommand::Join(args.into_world_join())).await
+        }
+        #[cfg(not(feature = "world-state"))]
+        Some(Command::Join(_)) => anyhow::bail!("this build has no world-state support"),
+        #[cfg(feature = "world-state")]
+        Some(Command::Share(args)) => {
+            id::commands::cmd_world(id::cli::WorldCommand::Invite(args.into_world_invite())).await
+        }
+        #[cfg(not(feature = "world-state"))]
+        Some(Command::Share(_)) => anyhow::bail!("this build has no world-state support"),
         Some(Command::MigrateTags) => cmd_migrate_tags().await,
         Some(Command::GetHash { hash, output }) => cmd_gethash(&hash, &output).await,
         Some(Command::Put {

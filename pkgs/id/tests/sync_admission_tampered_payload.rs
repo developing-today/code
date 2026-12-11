@@ -122,7 +122,13 @@ fn sync_admission_refuses_post_sign_payload_swap() {
     let mut env = carrier(SYNC_DOMAIN, "alice", &key(61), TENANT_A, ev1.bytes.clone());
     env.payload = ev2.bytes.clone();
 
-    let res = admission.admit(&mut store, op("sync-tamp-1"), &env, &ctx("alice", TENANT_A), 0);
+    let res = admission.admit(
+        &mut store,
+        op("sync-tamp-1"),
+        &env,
+        &ctx("alice", TENANT_A),
+        0,
+    );
     assert!(res.is_err());
     assert!(ledger.entry(&op("sync-tamp-1")).is_none());
 }

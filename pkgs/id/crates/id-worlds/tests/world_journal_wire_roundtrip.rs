@@ -11,9 +11,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -132,7 +132,12 @@ fn cbor_wire_roundtripped_envelope_admits_and_replays_identically() {
     let decoded = Envelope::decode(&wire).unwrap();
 
     let out1 = admission
-        .admit_append(&mut journal, op("op-wire"), &decoded, &ctx("alice", TENANT_A))
+        .admit_append(
+            &mut journal,
+            op("op-wire"),
+            &decoded,
+            &ctx("alice", TENANT_A),
+        )
         .unwrap();
     let id1 = match out1 {
         WorldJournalAdmissionOutcome::Committed { receipt, .. } => *receipt.envelope_id(),
@@ -140,7 +145,12 @@ fn cbor_wire_roundtripped_envelope_admits_and_replays_identically() {
     };
 
     let out2 = admission
-        .admit_append(&mut journal, op("op-wire"), &original, &ctx("alice", TENANT_A))
+        .admit_append(
+            &mut journal,
+            op("op-wire"),
+            &original,
+            &ctx("alice", TENANT_A),
+        )
         .unwrap();
     match out2 {
         WorldJournalAdmissionOutcome::AlreadyCommitted { receipt } => {

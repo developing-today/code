@@ -89,6 +89,8 @@ mod session_core;
 
 /// Read-only carrier join wrapper (split from this module, #19013).
 mod read_only;
+mod session_sends;
+use session_sends::*;
 mod signing;
 /// Transient sensor input contracts shared by browser and native adapters.
 mod tilt;
@@ -121,7 +123,8 @@ pub(crate) use types::{
     CAPS_CEILING_NOTICE, ClientFrame, HoverEvent, InputEnvironment, InputRefusalReason,
     MAX_CAPABILITY_BYTES, MAX_CONCURRENT_MODULE_UPLOADS, MAX_RESUME_TOKEN_BYTES,
     PRESENTATION_POLICY_CURRENT, PRESENTATION_POLICY_SAVED, PointerButton, PointerEvent,
-    SEMANTIC_EVENT_CLASSES, ScreenRegion, ServerFrame, frame_admin_token, invite_bounds,
+    SEMANTIC_EVENT_CLASSES, ScreenRegion, SelectedRecordOutcome, SelectedRecordStatus, ServerFrame,
+    frame_admin_token, invite_bounds,
 };
 pub use types::{
     INVITE_DEFAULT_SECS, INVITE_MAX_SECS, Inbound, InstallError, InviteError, InviteResponse,
@@ -706,6 +709,114 @@ async fn records_ticket_session<I: SessionIo>(
 
 /// Compatibility alias for the provider manifest's shared records-page bound.
 pub const MAX_RECORDS_PAGE_BYTES: usize = crate::world_caps::MAX_RECORDS_PAGE_BYTES;
+
+/// Serve one bounded explicit selection (`selected_records`): a status for
+/// every requested ID in request order, and values only for IDs the joined
+/// capability authorized within the caller's declared object/byte limits.
+///
+/// An unauthorized request answers `denied` for every requested ID and
+/// carries no values. The frame never contains an ID the request did not
+/// name, and never carries a denial reason or any other metadata.
+async fn selected_records_session<I: SessionIo>(
+    meter: &WorldMetrics,
+    world: &WorldHandle,
+    io: &mut I,
+    token: JoinCapability,
+    ids: &[String],
+    max_objects: usize,
+    max_bytes: usize,
+    request_id: u64,
+) -> Result<(), &'static str> {
+    if ids.is_empty() {
+        return Err("selected records need at least one ID");
+    }
+    if ids.len() > crate::world_caps::MAX_SELECTED_RECORDS {
+        return Err("selected record ID set is too large");
+    }
+    let unique: std::collections::HashSet<&String> = ids.iter().collect();
+    if unique.len() != ids.len()
+        || ids
+            .iter()
+            .any(|id| id.is_empty() || id.len() > crate::world_caps::MAX_SELECTED_RECORD_ID_BYTES)
+    {
+        return Err("selected record IDs must be unique and 1..256 UTF-8 bytes");
+    }
+    if max_objects > crate::world_caps::MAX_SELECTED_RECORDS
+        || max_bytes > MAX_RECORDS_PAGE_BYTES
+        || request_id > 9_007_199_254_740_991
+    {
+        return Err("selected records limits are too large");
+    }
+
+    // Never read the world state or disclose its sequence on denial.
+    let authorized = world.participant_id(token).await.is_ok();
+    let (sequence, records) = if authorized {
+        let (sequence, records) = world.records();
+        (Some(sequence), records)
+    } else {
+        (None, std::sync::Arc::new(crate::world::Records::new()))
+    };
+    let mut selection: Vec<_> = ids
+        .iter()
+        .map(|id| SelectedRecordOutcome {
+            id: id.clone(),
+            status: if authorized {
+                SelectedRecordStatus::OverBudget
+            } else {
+                SelectedRecordStatus::Denied
+            },
+        })
+        .collect();
+    let mut granted = crate::world::Records::new();
+    let mut ready_bytes = 0usize;
+    if authorized {
+        for (index, id) in ids.iter().enumerate() {
+            let Some(value) = records.get(id.as_str()) else {
+                selection[index].status = SelectedRecordStatus::Missing;
+                continue;
+            };
+            // Client budgets count encoded VALUES, identically to both planners.
+            // Independently cap the entire serialized frame, including escaped
+            // IDs, status entries, keys and the response envelope.
+            let size = serde_json::to_vec(value)
+                .map_err(|_| "record encoding failed")?
+                .len();
+            if granted.len() >= max_objects || size > max_bytes.saturating_sub(ready_bytes) {
+                continue;
+            }
+            granted.insert(id.clone(), value.clone());
+            selection[index].status = SelectedRecordStatus::Granted;
+            let encoded = serde_json::to_vec(&ServerFrame::SelectedRecords {
+                request_id,
+                sequence,
+                selection: selection.clone(),
+                records: granted.clone(),
+            })
+            .map_err(|_| "record encoding failed")?;
+            if encoded.len() > MAX_RECORDS_PAGE_BYTES {
+                granted.remove(id.as_str());
+                selection[index].status = SelectedRecordStatus::OverBudget;
+            } else {
+                ready_bytes += size;
+            }
+        }
+    }
+    if !send_json(
+        meter,
+        io,
+        &ServerFrame::SelectedRecords {
+            request_id,
+            sequence,
+            selection,
+            records: granted,
+        },
+    )
+    .await
+    {
+        return Err("connection closed");
+    }
+    Ok(())
+}
 
 async fn records_session<I: SessionIo>(
     meter: &WorldMetrics,
@@ -1815,6 +1926,29 @@ async fn handle_client_frame<I: SessionIo>(
             }
             return true;
         }
+        ClientFrame::SelectedRecords {
+            ids,
+            max_objects,
+            max_bytes,
+            request_id,
+            ..
+        } => {
+            if let Err(message) = selected_records_session(
+                service.frame_meter(),
+                world,
+                io,
+                token.clone(),
+                &ids,
+                max_objects,
+                max_bytes,
+                request_id,
+            )
+            .await
+            {
+                return send_error(service.frame_meter(), io, message).await;
+            }
+            return true;
+        }
         ClientFrame::Documents { prefix, after, .. } => {
             // Authorized by the session's own capability, like `records`.
             let store = documents_store.or(service.blobs.as_ref());
@@ -2304,145 +2438,4 @@ async fn handle_client_frame<I: SessionIo>(
         .await;
     }
     send_error(service.frame_meter(), io, "world event rejected").await
-}
-
-/// Serialize and send one server frame, metering its bytes into the
-/// world's host metrics (F11.7 frame bytes).
-async fn send_json<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: &impl Serialize) -> bool {
-    match serde_json::to_string(frame) {
-        Ok(encoded) if encoded.len() <= MAX_FRAME_BYTES => {
-            let bytes = encoded.len() as u64;
-            let session_queue = io.outbound_metrics();
-            let session_ticket = session_queue.as_ref().map(|metrics| metrics.enqueue(bytes));
-            let world_queue = meter.outbound_metrics();
-            let world_ticket = world_queue.enqueue(bytes);
-            let sent = io.send(encoded).await;
-            if sent {
-                meter.add_frame_bytes(bytes);
-                world_queue.deliver(world_ticket);
-                if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-                    metrics.deliver(ticket);
-                }
-            } else {
-                world_queue.refuse(world_ticket);
-                if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-                    metrics.refuse(ticket);
-                }
-            }
-            sent
-        }
-        _ => false,
-    }
-}
-
-/// Send one already-encoded binary frame, metered like [`send_json`].
-async fn send_binary<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: Vec<u8>) -> bool {
-    if frame.len() > MAX_FRAME_BYTES {
-        return false;
-    }
-    let bytes = frame.len() as u64;
-    let session_queue = io.outbound_metrics();
-    let session_ticket = session_queue.as_ref().map(|metrics| metrics.enqueue(bytes));
-    let world_queue = meter.outbound_metrics();
-    let world_ticket = world_queue.enqueue(bytes);
-    let sent = io.send_bytes(frame).await;
-    if sent {
-        meter.add_frame_bytes(bytes);
-        world_queue.deliver(world_ticket);
-        if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-            metrics.deliver(ticket);
-        }
-    } else {
-        world_queue.refuse(world_ticket);
-        if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-            metrics.refuse(ticket);
-        }
-    }
-    sent
-}
-
-/// Answer a chat the participant's abuse bucket refused (#20616) with
-/// code `rate_limited`, the refusal's reason and retry delay in the
-/// message, and `retryable` set when the refusal offers a retry.
-async fn send_chat_refusal<I: SessionIo>(
-    meter: &WorldMetrics,
-    io: &mut I,
-    error: &anyhow::Error,
-) -> bool {
-    let retryable = error
-        .downcast_ref::<crate::abuse::RefusalError>()
-        .map(|refusal| refusal.0.retry_after_ms.is_some());
-    let message = format!("chat {error}");
-    send_json(
-        meter,
-        io,
-        &ServerFrame::Error {
-            message: &message,
-            code: Some("rate_limited"),
-            retryable,
-        },
-    )
-    .await
-}
-
-async fn send_error<I: SessionIo>(meter: &WorldMetrics, io: &mut I, message: &str) -> bool {
-    send_error_with_code(meter, io, None, message).await
-}
-
-/// An error frame carrying a stable denial `code` (design #835 §5).
-/// Existing errors pass `None`, so their serialized shape is unchanged.
-async fn send_error_with_code<I: SessionIo>(
-    meter: &WorldMetrics,
-    io: &mut I,
-    code: Option<&str>,
-    message: &str,
-) -> bool {
-    send_json(
-        meter,
-        io,
-        &ServerFrame::Error {
-            message,
-            code,
-            retryable: None,
-        },
-    )
-    .await
-}
-
-async fn send_delegation<I: SessionIo>(
-    meter: &WorldMetrics,
-    io: &mut I,
-    result: anyhow::Result<(Participant, JoinCapability)>,
-) -> bool {
-    match result {
-        Ok((participant, capability)) => {
-            let delegated = InviteResponse {
-                capability: capability.expose().to_owned(),
-                participant_id: participant.id,
-                display_name: participant.display_name,
-            };
-            send_json(meter, io, &ServerFrame::Invite(&delegated)).await
-        }
-        Err(_) => send_error(meter, io, "delegation denied").await,
-    }
-}
-
-pub(crate) fn enqueue_all(
-    queue: &mut crate::envelope_outbox::Outbox,
-    outbound: Vec<crate::directory_view::Outbound>,
-) -> anyhow::Result<Vec<String>> {
-    queue.enqueue_many(
-        outbound
-            .into_iter()
-            .map(|crate::directory_view::Outbound { target, payload }| (target, payload))
-            .collect(),
-    )
-}
-
-pub(crate) fn withdraw_all(queue: &mut crate::envelope_outbox::Outbox, keys: &[String]) {
-    for key in keys {
-        if let Err(withdrawn) = queue.withdraw(key) {
-            tracing::error!("{key} stays queued though its change was refused: {withdrawn:#}");
-        }
-    }
 }

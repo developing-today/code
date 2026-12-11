@@ -1,6 +1,6 @@
 /**
  * The hosted read API over the async store (CF-5c, #14969): the
- * same #9060 §6 routes and shapes, and the same honest
+ * same #9060 §6 routes and shapes, plus the CF-5d read waves, and the same honest
  * rendering as api.ts — the only difference is that every load is
  * awaited from an AsyncSqlDb (the libSQL/Turso HTTP adapter), so
  * the handler can run where the synchronous bun:sqlite surface
@@ -15,10 +15,12 @@
  */
 import type { AsyncSqlDb } from "../tenant-store/libsql-http.ts";
 import { deriveGenealogy } from "./genealogy.ts";
+import { eventsProjectionJson } from "./events-projection.ts";
 import { searchItemsAsync } from "./search.ts";
 import {
   loadBoardSummariesAsync,
   loadPoolAsync,
+  loadQuotaProjectionAsync,
   loadReleaseSnapshotsAsync,
   loadRoadmapRowsAsync,
 } from "./async-store.ts";
@@ -40,6 +42,13 @@ export async function projectsJsonAsync(deps: AsyncReadApiDeps) {
 }
 
 export async function itemJsonAsync(deps: AsyncReadApiDeps, ref: string): Promise<{ status: number; body: unknown }> {
+  // CF-7 (#14947): negative lookups use pm_items_ref_idx (migration 0001)
+  // without materialising the pool. Existing refs retain the whole-pool
+  // genealogy oracle until a behavior-preserving indexed traversal lands.
+  const exists = await deps.db.all<{ present: number }>("SELECT 1 AS present FROM pm_items WHERE ref = ? LIMIT 1", [
+    ref,
+  ]);
+  if (exists.length === 0) return { status: 404, body: { error: `no pool item with ref ${ref}` } };
   const pool = await loadPoolAsync(deps.db);
   const item = pool.find((entry) => entry.ref === ref);
   if (!item) return { status: 404, body: { error: `no pool item with ref ${ref}` } };
@@ -114,11 +123,32 @@ export async function releasesJsonAsync(deps: AsyncReadApiDeps) {
   };
 }
 
+/** CF-5d quota projection reader, async twin of api.ts. */
+export async function quotaJsonAsync(deps: AsyncReadApiDeps): Promise<{ status: number; body: unknown }> {
+  const snapshot = await loadQuotaProjectionAsync(deps.db);
+  if (!snapshot) {
+    return {
+      status: 503,
+      body: { error: "quota projection is not loaded", freshness: { latestSnapshotAt: null } },
+    };
+  }
+  const now = deps.now ?? (() => new Date().toISOString());
+  return {
+    status: 200,
+    body: {
+      generatedAt: now(),
+      source: snapshot.source,
+      freshness: { latestSnapshotAt: snapshot.generatedAt, snapshotId: snapshot.snapshotId },
+      quota: snapshot.quota,
+    },
+  };
+}
+
 const ITEM_PATH = /^\/api\/item\/(.+)\.json$/;
 
 /** The fetch handler the Worker entry mounts. Only the read API's
- * GET routes exist (the §6 routes plus the CF-5d overview, queue and
- * program wave routes); anything else is a JSON 404. */
+ * GET routes exist (the §6 routes plus the CF-5d overview, queue,
+ * program and quota wave routes); anything else is a JSON 404. */
 export function createAsyncReadApiHandler(deps: AsyncReadApiDeps): (req: Request) => Promise<Response> {
   return async (req) => {
     const path = new URL(req.url).pathname;
@@ -140,6 +170,18 @@ export function createAsyncReadApiHandler(deps: AsyncReadApiDeps): (req: Request
     }
     if (req.method === "GET" && path === "/api/roadmap.json") return json(await roadmapJsonAsync(deps));
     if (req.method === "GET" && path === "/api/releases.json") return json(await releasesJsonAsync(deps));
+    if (req.method === "GET" && path === "/api/events.json") {
+      const { status, body } = await eventsProjectionJson(
+        deps.db,
+        new URL(req.url).searchParams,
+        deps.now ?? (() => new Date().toISOString()),
+      );
+      return json(body, status);
+    }
+    if (req.method === "GET" && path === "/api/quota.json") {
+      const { status, body } = await quotaJsonAsync(deps);
+      return json(body, status);
+    }
     if (req.method === "GET" && path === "/api/program.json") return json(await programJsonAsync(deps));
     if (req.method === "GET" && path === "/api/overview.json") return json(await overviewJsonAsync(deps));
     if (req.method === "GET" && path === "/api/queue.json") return json(await queueJsonAsync(deps));

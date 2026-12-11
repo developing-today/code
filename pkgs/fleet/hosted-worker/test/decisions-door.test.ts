@@ -25,6 +25,8 @@ import { sha256Hex, type AuthDeps } from "../src/auth.ts";
 import { configFromEnv } from "../src/config.ts";
 import { openD1DecisionsStore } from "../src/d1-decisions-store.ts";
 import {
+  canonicalJson,
+  contentHashHex,
   DECISIONS_ROUTE_NAME,
   FixtureDecisionsStore,
   type DecisionResolutionRecord,
@@ -344,6 +346,602 @@ test("retire closes the set: the page records nothing more, the record stays", a
   );
   assert.equal(again.status, 200);
   assert.ok((await store.getSet("probe-set-1"))?.retiredAt);
+});
+
+// ---------------------------------------------------------------------
+// The decisions-store Cloudflare migration (2026-12-10): import,
+// drafts and the set index. Oracles are DESIGN decision 2 as
+// refined against the live stores: a fresh setId imports verbatim
+// (token, createdAt, source, resolutions); a dual-held setId is a
+// resolution merge into the door's live record, never a
+// replacement; drafts round-trip verbatim; the index never
+// carries a token.
+
+const IMPORT_TOKEN = "fixture-page-token-for-imported-set-0001";
+const DOOR_COPY_TOKEN = "fixture-page-token-for-door-copy-0002";
+
+function importRecord(setId = "imported-set-1") {
+  return {
+    setId,
+    title: "Imported set",
+    token: IMPORT_TOKEN,
+    createdAt: "2026-11-13T09:00:00.000Z",
+    source: "pm-aggregator",
+    items: [
+      {
+        ledgerId: "imported-item",
+        title: "Imported item",
+        group: "Decisions",
+        links: ["https://github.com/developing-today/code/issues/18231"],
+        questions: [
+          {
+            qid: "imported-item#1",
+            question: "Was this decided on the laptop?",
+            options: [
+              { id: "yes", label: "Yes" },
+              { id: "no", label: "No" },
+            ],
+            resolution: {
+              kind: "answered",
+              optionId: "yes",
+              optionLabel: "Yes",
+              optionIds: ["yes"],
+              optionLabels: ["Yes"],
+              at: "2026-11-13T10:00:00.000Z",
+              via: "decisions-page",
+            },
+          },
+          {
+            qid: "imported-item#2",
+            question: "Still open?",
+            options: [{ id: "ok", label: "OK" }],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+type ImportRecord = ReturnType<typeof importRecord>;
+
+function importReq(body: unknown): Request {
+  return bearerReq("/v1/decisions/import", DECISIONS_TOKEN, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+interface ImportAnswer {
+  setId: string;
+  result: string;
+  resolutionsCopied?: number;
+  conflicts?: { ledgerId: string; qid: string }[];
+  items: number;
+  questions: number;
+  resolved: number;
+}
+
+/** Deps with a recording decision-events publisher, so a test can
+ * prove the import attempted the same publish a raise performs. */
+async function makeImportDeps(store: FixtureDecisionsStore): Promise<{ deps: AuthDeps; published: string[] }> {
+  const deps = await makeDeps(store);
+  const published: string[] = [];
+  deps.decisionEvents = {
+    publishDefinitions: async (set) => {
+      published.push(set.setId);
+      return { setId: set.setId, unchanged: false, questions: 2 };
+    },
+  };
+  return { deps, published };
+}
+
+test("import stores a full record verbatim: token, createdAt, source and resolutions", async () => {
+  const store = new FixtureDecisionsStore();
+  const { deps, published } = await makeImportDeps(store);
+  const record = importRecord();
+  const res = await dispatch(importReq(record), deps);
+  assert.equal(res.status, 201);
+  const answer = (await res.json()) as ImportAnswer;
+  assert.equal(answer.result, "imported");
+  assert.deepEqual(
+    { items: answer.items, questions: answer.questions, resolved: answer.resolved },
+    { items: 1, questions: 2, resolved: 1 },
+  );
+
+  // Verbatim: the stored record is the record that was sent.
+  const stored = await store.getSet("imported-set-1");
+  assert.deepEqual(JSON.parse(JSON.stringify(stored)), record);
+  assert.equal(stored?.token, IMPORT_TOKEN);
+
+  // The imported token is the page authority: existing links work.
+  const page = await dispatch(
+    new Request(`https://fleet-hosted.test/decisions/imported-set-1?t=${IMPORT_TOKEN}`),
+    deps,
+  );
+  assert.equal(page.status, 200);
+  assert.ok((await page.text()).includes("Was this decided on the laptop?"));
+
+  // The imported resolution joins the feed read-back.
+  const feed = await dispatch(bearerReq("/v1/decisions/feed", DECISIONS_TOKEN), deps);
+  const records = ((await feed.json()) as { decisionResolutions: DecisionResolutionRecord[] }).decisionResolutions;
+  assert.equal(records.length, 1);
+  assert.equal(records[0]?.setId, "imported-set-1");
+  assert.equal(records[0]?.optionId, "yes");
+
+  // One set.imported event: content hash + counts, never the token.
+  const events = (await store.listEvents("imported-set-1")).filter((e) => e.kind === "set.imported");
+  assert.equal(events.length, 1);
+  assert.match(events[0]!.record.contentHash as string, /^[0-9a-f]{64}$/);
+  assert.equal(events[0]!.record.resolved, 1);
+  assert.ok(!JSON.stringify(events[0]).includes(IMPORT_TOKEN));
+
+  // Definitions publishing was attempted through the raise seam.
+  assert.deepEqual(published, ["imported-set-1"]);
+});
+
+test("import is idempotent: identical content answers exists, with no second event or publish", async () => {
+  const store = new FixtureDecisionsStore();
+  const { deps, published } = await makeImportDeps(store);
+  const first = await dispatch(importReq(importRecord()), deps);
+  assert.equal(first.status, 201);
+  const second = await dispatch(importReq({ decisionSet: importRecord() }), deps);
+  assert.equal(second.status, 200);
+  assert.equal(((await second.json()) as ImportAnswer).result, "exists");
+  assert.equal((await store.listSets()).length, 1);
+  assert.equal((await store.listEvents("imported-set-1")).filter((e) => e.kind === "set.imported").length, 1);
+  assert.deepEqual(published, ["imported-set-1"]);
+});
+
+test("canonical content comparison ignores key order", async () => {
+  const a = { b: 1, a: { d: [1, 2], c: "x" } };
+  const b = { a: { c: "x", d: [1, 2] }, b: 1 };
+  assert.equal(canonicalJson(a), canonicalJson(b));
+  assert.equal(await contentHashHex(a), await contentHashHex(b));
+});
+
+test("a malformed import record is refused 400 before anything is stored", async () => {
+  const store = new FixtureDecisionsStore();
+  const deps = await makeDeps(store);
+
+  const noToken = importRecord("bad-no-token") as unknown as Record<string, unknown>;
+  delete noToken.token;
+  const res1 = await dispatch(importReq(noToken), deps);
+  assert.equal(res1.status, 400);
+  assert.equal(((await res1.json()) as { error: string }).error, "decision_set_import_invalid");
+
+  const badResolution = importRecord("bad-resolution");
+  (badResolution.items[0]!.questions[0]!.resolution as { kind: string }).kind = "shrugged";
+  const res2 = await dispatch(importReq(badResolution), deps);
+  assert.equal(res2.status, 400);
+
+  const noQid = importRecord("bad-no-qid");
+  delete (noQid.items[0]!.questions[0] as Record<string, unknown>).qid;
+  const res3 = await dispatch(importReq(noQid), deps);
+  assert.equal(res3.status, 400);
+
+  assert.equal((await store.listSets()).length, 0);
+});
+
+/** A dual-held pair: the door's live copy (its own token and
+ * createdAt, no resolutions) and the laptop's copy of the same
+ * setId (older token/createdAt, one resolution). */
+function dualHeld(): { door: StoredDecisionSet; laptop: StoredDecisionSet } {
+  const laptop = importRecord("dual-held-set") as unknown as StoredDecisionSet;
+  const door = JSON.parse(JSON.stringify(laptop)) as StoredDecisionSet;
+  door.token = DOOR_COPY_TOKEN;
+  door.createdAt = "2026-12-02T09:00:00.000Z";
+  delete door.items[0]!.questions[0]!.resolution;
+  return { door, laptop };
+}
+
+test("dual-held merge: a laptop-only resolution is copied; the door token and createdAt stand", async () => {
+  const store = new FixtureDecisionsStore();
+  const { deps, published } = await makeImportDeps(store);
+  const { door, laptop } = dualHeld();
+  await store.putSet(door);
+
+  const res = await dispatch(importReq(laptop), deps);
+  assert.equal(res.status, 200);
+  const answer = (await res.json()) as ImportAnswer;
+  assert.equal(answer.result, "merged");
+  assert.equal(answer.resolutionsCopied, 1);
+  assert.deepEqual(answer.conflicts, []);
+
+  const stored = await store.getSet("dual-held-set");
+  assert.equal(stored?.token, DOOR_COPY_TOKEN);
+  assert.equal(stored?.createdAt, "2026-12-02T09:00:00.000Z");
+  assert.equal(stored?.title, "Imported set");
+  assert.deepEqual(stored?.items[0]?.questions[0]?.resolution, laptop.items[0]!.questions[0]!.resolution);
+  assert.equal(stored?.items[0]?.questions[1]?.resolution, undefined);
+
+  const events = (await store.listEvents("dual-held-set")).filter((e) => e.kind === "set.imported");
+  assert.equal(events.length, 1);
+  assert.equal(events[0]!.record.merged, true);
+  assert.equal(events[0]!.record.resolutionsCopied, 1);
+  assert.equal(events[0]!.record.conflicts, 0);
+  assert.ok(!JSON.stringify(events[0]).includes(DOOR_COPY_TOKEN));
+  assert.deepEqual(published, ["dual-held-set"]);
+});
+
+test("dual-held merge: a differing door resolution is kept and reported; the rest still copy", async () => {
+  const store = new FixtureDecisionsStore();
+  const deps = await makeDeps(store);
+  const { door, laptop } = dualHeld();
+  const doorResolution = {
+    kind: "answered" as const,
+    optionId: "no",
+    optionLabel: "No",
+    optionIds: ["no"],
+    optionLabels: ["No"],
+    at: "2026-12-03T10:00:00.000Z",
+    via: "decisions-page",
+  };
+  door.items[0]!.questions[0]!.resolution = doorResolution;
+  await store.putSet(door);
+  // The laptop also resolved the second question, which the door
+  // has not: that copy is not in conflict and must land.
+  const laptopQ2 = {
+    kind: "answered" as const,
+    optionId: "ok",
+    optionLabel: "OK",
+    at: "2026-11-13T11:00:00.000Z",
+    via: "decisions-page",
+  };
+  laptop.items[0]!.questions[1]!.resolution = laptopQ2;
+
+  const res = await dispatch(importReq(laptop), deps);
+  assert.equal(res.status, 200);
+  const answer = (await res.json()) as ImportAnswer;
+  assert.equal(answer.result, "merged");
+  assert.equal(answer.resolutionsCopied, 1);
+  assert.deepEqual(answer.conflicts, [{ ledgerId: "imported-item", qid: "imported-item#1" }]);
+
+  const stored = await store.getSet("dual-held-set");
+  assert.deepEqual(stored?.items[0]?.questions[0]?.resolution, doorResolution);
+  assert.deepEqual(stored?.items[0]?.questions[1]?.resolution, laptopQ2);
+  assert.equal(stored?.token, DOOR_COPY_TOKEN);
+});
+
+test("dual-held with only non-resolution differences answers exists and changes nothing", async () => {
+  const store = new FixtureDecisionsStore();
+  const deps = await makeDeps(store);
+  const { door, laptop } = dualHeld();
+  delete laptop.items[0]!.questions[0]!.resolution;
+  await store.putSet(door);
+
+  const res = await dispatch(importReq(laptop), deps);
+  assert.equal(res.status, 200);
+  assert.equal(((await res.json()) as ImportAnswer).result, "exists");
+  const stored = await store.getSet("dual-held-set");
+  assert.deepEqual(JSON.parse(JSON.stringify(stored)), JSON.parse(JSON.stringify(door)));
+  assert.equal((await store.listEvents("dual-held-set")).filter((e) => e.kind === "set.imported").length, 0);
+});
+
+const CHUNK_TOKEN = "fixture-page-token-for-chunked-set-0003";
+
+function chunkedRecord(setId = "chunked-set-1") {
+  const item = (n: number, resolved: boolean) => ({
+    ledgerId: `chunk-item-${n}`,
+    title: `Chunk item ${n}`,
+    group: "Decisions",
+    links: [] as string[],
+    questions: [
+      {
+        qid: `chunk-item-${n}#1`,
+        question: `Chunk question ${n}?`,
+        options: [{ id: "yes", label: "Yes" }],
+        ...(resolved
+          ? {
+              resolution: {
+                kind: "answered",
+                optionId: "yes",
+                optionLabel: "Yes",
+                at: "2026-11-13T10:00:00.000Z",
+                via: "decisions-page",
+              },
+            }
+          : {}),
+      },
+    ],
+  });
+  return {
+    setId,
+    title: "Chunked set",
+    token: CHUNK_TOKEN,
+    createdAt: "2026-11-13T09:00:00.000Z",
+    source: "pm-aggregator",
+    items: [item(1, true), item(2, true), item(3, false)],
+  };
+}
+
+type ChunkedRecord = ReturnType<typeof chunkedRecord>;
+
+function partReq(record: ChunkedRecord, itemIndexes: number[], index: number, of: number, final: boolean): Request {
+  const slice = { ...record, items: itemIndexes.map((i) => record.items[i]!) };
+  return importReq({ record: slice, part: { index, of, final } });
+}
+
+test("a set split across 3 parts lands complete and deep-equal, with the event and publish only on final", async () => {
+  const store = new FixtureDecisionsStore();
+  const { deps, published } = await makeImportDeps(store);
+  const record = chunkedRecord();
+
+  const p0 = await dispatch(partReq(record, [0], 0, 3, false), deps);
+  assert.equal(p0.status, 200);
+  const a0 = (await p0.json()) as ImportAnswer & { created?: boolean };
+  assert.equal(a0.result, "part");
+  assert.equal(a0.created, true);
+  // No event, no publish before the final part.
+  assert.equal((await store.listEvents("chunked-set-1")).filter((e) => e.kind === "set.imported").length, 0);
+  assert.deepEqual(published, []);
+  assert.deepEqual(
+    (await store.getSet("chunked-set-1"))?.items.map((i) => i.ledgerId),
+    ["chunk-item-1"],
+  );
+
+  const p1 = await dispatch(partReq(record, [1], 1, 3, false), deps);
+  assert.equal(p1.status, 200);
+  assert.equal(((await p1.json()) as ImportAnswer).result, "part");
+  assert.equal((await store.listEvents("chunked-set-1")).filter((e) => e.kind === "set.imported").length, 0);
+  assert.deepEqual(published, []);
+
+  const p2 = await dispatch(partReq(record, [2], 2, 3, true), deps);
+  assert.equal(p2.status, 200);
+  const a2 = (await p2.json()) as ImportAnswer;
+  assert.equal(a2.result, "merged");
+  // The final part reports whole-set totals as stored.
+  assert.deepEqual(
+    { items: a2.items, questions: a2.questions, resolved: a2.resolved },
+    { items: 3, questions: 3, resolved: 2 },
+  );
+
+  // Complete and verbatim: the stored record is the source record.
+  const stored = await store.getSet("chunked-set-1");
+  assert.deepEqual(JSON.parse(JSON.stringify(stored)), record);
+
+  // Exactly one set.imported event, and one publish attempt.
+  const events = (await store.listEvents("chunked-set-1")).filter((e) => e.kind === "set.imported");
+  assert.equal(events.length, 1);
+  assert.equal(events[0]!.record.parted, true);
+  assert.ok(!JSON.stringify(events[0]).includes(CHUNK_TOKEN));
+  assert.deepEqual(published, ["chunked-set-1"]);
+});
+
+test("parts are order-independent: part 2 before part 1 lands the same end state", async () => {
+  const store = new FixtureDecisionsStore();
+  const { deps } = await makeImportDeps(store);
+  const record = chunkedRecord("chunked-set-reordered");
+  assert.equal((await dispatch(partReq(record, [0], 0, 3, false), deps)).status, 200);
+  assert.equal((await dispatch(partReq(record, [2], 2, 3, true), deps)).status, 200);
+  assert.equal((await dispatch(partReq(record, [1], 1, 3, false), deps)).status, 200);
+  const stored = await store.getSet("chunked-set-reordered");
+  // Same items, questions and resolutions as the source (item
+  // order follows arrival, so compare as a ledgerId-keyed set).
+  assert.equal(stored?.items.length, 3);
+  const byLedger = new Map((stored?.items ?? []).map((i) => [i.ledgerId, i]));
+  for (const item of record.items) assert.deepEqual(byLedger.get(item.ledgerId), item);
+  assert.equal(stored?.token, CHUNK_TOKEN);
+  assert.equal(stored?.title, "Chunked set");
+  // The final part still fired the only set.imported event.
+  assert.equal((await store.listEvents("chunked-set-reordered")).filter((e) => e.kind === "set.imported").length, 1);
+});
+
+test("a part for an existing door set appends only missing items and never rewrites the header", async () => {
+  const store = new FixtureDecisionsStore();
+  const { deps } = await makeImportDeps(store);
+  const record = chunkedRecord("chunked-set-existing");
+  // The door already holds item 1 (unresolved) and item 3, under
+  // its own token/createdAt.
+  const doorSet = JSON.parse(JSON.stringify(record)) as unknown as StoredDecisionSet;
+  doorSet.token = DOOR_COPY_TOKEN;
+  doorSet.createdAt = "2026-12-02T09:00:00.000Z";
+  delete doorSet.items[0]!.questions[0]!.resolution;
+  doorSet.items = [doorSet.items[0]!, doorSet.items[2]!];
+  await store.putSet(doorSet);
+
+  const res = await dispatch(partReq(record, [0, 1, 2], 0, 1, true), deps);
+  assert.equal(res.status, 200);
+  const answer = (await res.json()) as ImportAnswer & { itemsAppended?: number };
+  assert.equal(answer.result, "merged");
+  assert.equal(answer.itemsAppended, 1);
+  assert.equal(answer.resolutionsCopied, 1);
+  assert.deepEqual(answer.conflicts, []);
+  assert.deepEqual(
+    { items: answer.items, questions: answer.questions, resolved: answer.resolved },
+    { items: 3, questions: 3, resolved: 2 },
+  );
+
+  const stored = await store.getSet("chunked-set-existing");
+  assert.equal(stored?.token, DOOR_COPY_TOKEN);
+  assert.equal(stored?.createdAt, "2026-12-02T09:00:00.000Z");
+  // Item 2 appended after the held items; item 1 kept its place
+  // and gained the part's resolution; item 3 untouched.
+  assert.deepEqual(
+    stored?.items.map((i) => i.ledgerId),
+    ["chunk-item-1", "chunk-item-3", "chunk-item-2"],
+  );
+  assert.deepEqual(stored?.items[0]?.questions[0]?.resolution, record.items[0]!.questions[0]!.resolution);
+});
+
+test("a malformed part descriptor or part slice is refused 400 before anything is stored", async () => {
+  const store = new FixtureDecisionsStore();
+  const deps = await makeDeps(store);
+  const record = chunkedRecord("chunked-set-bad");
+
+  const badIndex = await dispatch(
+    importReq({ record: { ...record, items: [record.items[0]] }, part: { index: 2, of: 2, final: false } }),
+    deps,
+  );
+  assert.equal(badIndex.status, 400);
+  assert.equal(((await badIndex.json()) as { error: string }).error, "decision_set_import_invalid");
+
+  const noFinal = await dispatch(
+    importReq({ record: { ...record, items: [record.items[0]] }, part: { index: 0, of: 2 } }),
+    deps,
+  );
+  assert.equal(noFinal.status, 400);
+
+  const badSlice = JSON.parse(JSON.stringify(record)) as Record<string, unknown>;
+  badSlice.items = [{ ...(record.items[0] as unknown as Record<string, unknown>), title: "" }];
+  const badRecord = await dispatch(importReq({ record: badSlice, part: { index: 0, of: 2, final: false } }), deps);
+  assert.equal(badRecord.status, 400);
+
+  assert.equal((await store.listSets()).length, 0);
+});
+
+test("drafts round-trip verbatim through the routes, and the index reports content", async () => {
+  const deps = await makeDeps(new FixtureDecisionsStore());
+  const draft = {
+    questions: { "imported-item#1": { optionId: "yes", freeText: "ship it" } },
+    bulk: [{ qid: "imported-item#2", kind: "deferred", lean: "approve" }],
+    updatedAt: "2026-12-10T20:00:00.000Z",
+  };
+  const put = await dispatch(
+    bearerReq("/v1/decisions/sets/draft-set-1/draft", DECISIONS_TOKEN, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(draft),
+    }),
+    deps,
+  );
+  assert.equal(put.status, 200);
+  assert.equal(((await put.json()) as { hasContent: boolean }).hasContent, true);
+
+  const got = await dispatch(bearerReq("/v1/decisions/sets/draft-set-1/draft", DECISIONS_TOKEN), deps);
+  assert.equal(got.status, 200);
+  assert.deepEqual(((await got.json()) as { draft: unknown }).draft, draft);
+
+  const empty = { questions: {}, bulk: [], updatedAt: "2026-12-10T21:00:00.000Z" };
+  const putEmpty = await dispatch(
+    bearerReq("/v1/decisions/sets/draft-set-2/draft", DECISIONS_TOKEN, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(empty),
+    }),
+    deps,
+  );
+  assert.equal(((await putEmpty.json()) as { hasContent: boolean }).hasContent, false);
+
+  const index = await dispatch(bearerReq("/v1/decisions/drafts", DECISIONS_TOKEN), deps);
+  assert.equal(index.status, 200);
+  const entries = ((await index.json()) as { drafts: { setId: string; updatedAt: string; hasContent: boolean }[] })
+    .drafts;
+  assert.deepEqual(entries, [
+    { setId: "draft-set-1", updatedAt: "2026-12-10T20:00:00.000Z", hasContent: true },
+    { setId: "draft-set-2", updatedAt: "2026-12-10T21:00:00.000Z", hasContent: false },
+  ]);
+
+  const missing = await dispatch(bearerReq("/v1/decisions/sets/no-such-set/draft", DECISIONS_TOKEN), deps);
+  assert.equal(missing.status, 404);
+  assert.equal(((await missing.json()) as { error: string }).error, "decision_draft_not_found");
+});
+
+test("a malformed draft is refused 400 and nothing is stored", async () => {
+  const store = new FixtureDecisionsStore();
+  const deps = await makeDeps(store);
+  const putDraft = (body: unknown) =>
+    dispatch(
+      bearerReq("/v1/decisions/sets/draft-set-1/draft", DECISIONS_TOKEN, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      deps,
+    );
+  assert.equal((await putDraft({ questions: [], bulk: [], updatedAt: "2026-12-10T20:00:00.000Z" })).status, 400);
+  assert.equal((await putDraft({ questions: {}, bulk: "all", updatedAt: "2026-12-10T20:00:00.000Z" })).status, 400);
+  assert.equal((await putDraft({ questions: {}, bulk: [] })).status, 400);
+  assert.equal(await store.getDraft("draft-set-1"), null);
+  assert.deepEqual(await store.listDrafts(), []);
+});
+
+test("the set index reports identity and counts, and never a token", async () => {
+  const store = new FixtureDecisionsStore();
+  const deps = await makeDeps(store);
+  await submitOk(deps, { decisionSet: probeSet() });
+  await dispatch(importReq(importRecord()), deps);
+  const doorToken = (await store.getSet("probe-set-1"))!.token;
+
+  const res = await dispatch(bearerReq("/v1/decisions/sets", DECISIONS_TOKEN), deps);
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as {
+    sets: {
+      setId: string;
+      title: string;
+      createdAt: string;
+      source: string;
+      items: number;
+      questions: number;
+      resolved: number;
+    }[];
+  };
+  assert.equal(body.sets.length, 2);
+  const imported = body.sets.find((s) => s.setId === "imported-set-1")!;
+  assert.deepEqual(
+    {
+      title: imported.title,
+      createdAt: imported.createdAt,
+      source: imported.source,
+      items: imported.items,
+      questions: imported.questions,
+      resolved: imported.resolved,
+    },
+    {
+      title: "Imported set",
+      createdAt: "2026-11-13T09:00:00.000Z",
+      source: "pm-aggregator",
+      items: 1,
+      questions: 2,
+      resolved: 1,
+    },
+  );
+  const probe = body.sets.find((s) => s.setId === "probe-set-1")!;
+  assert.deepEqual(
+    { items: probe.items, questions: probe.questions, resolved: probe.resolved },
+    { items: 1, questions: 1, resolved: 0 },
+  );
+  const text = JSON.stringify(body);
+  assert.ok(!text.includes(IMPORT_TOKEN), "index must not carry the imported set's token");
+  assert.ok(!text.includes(doorToken), "index must not carry the door set's token");
+  assert.ok(!text.includes('"token"'), "index entries carry no token field");
+});
+
+test("the D1 store carries drafts and imports across a fresh instance", async () => {
+  await withDb(async (d1) => {
+    const deps = await makeDeps();
+    deps.decisionsStore = openD1DecisionsStore(d1);
+    const draft = {
+      questions: { "imported-item#1": { optionId: "no" } },
+      bulk: [],
+      updatedAt: "2026-12-10T22:00:00.000Z",
+    };
+    const put = await dispatch(
+      bearerReq("/v1/decisions/sets/imported-set-1/draft", DECISIONS_TOKEN, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(draft),
+      }),
+      deps,
+    );
+    assert.equal(put.status, 200);
+    const imported = await dispatch(importReq(importRecord()), deps);
+    assert.equal(imported.status, 201);
+
+    const reopened = openD1DecisionsStore(d1);
+    assert.deepEqual(await reopened.getDraft("imported-set-1"), draft);
+    assert.deepEqual(
+      (await reopened.listDrafts()).map((d) => d.setId),
+      ["imported-set-1"],
+    );
+    assert.equal((await reopened.getSet("imported-set-1"))?.token, IMPORT_TOKEN);
+    assert.equal((await reopened.listEvents("imported-set-1")).filter((e) => e.kind === "set.imported").length, 1);
+    // A second put replaces the draft row in place.
+    const newer = { ...draft, updatedAt: "2026-12-10T23:00:00.000Z" };
+    await reopened.putDraft("imported-set-1", newer);
+    assert.deepEqual(await reopened.getDraft("imported-set-1"), newer);
+    assert.equal((await reopened.listDrafts()).length, 1);
+  })();
 });
 
 test("the D1 store carries the whole flow and survives a fresh instance", async () => {

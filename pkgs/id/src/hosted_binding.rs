@@ -145,7 +145,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::hosted_registry::{CentralRegistryClient, InitialAccount, InitialBinding};
+use crate::hosted_registry::{
+    CentralAccount, CentralBinding, CentralRegistryClient, InitialAccount, InitialBinding,
+};
 
 /// Domain prefix for the signed ceremony transcript (§3.2).
 pub const TRANSCRIPT_DOMAIN: &str = "id-binding/v1";
@@ -897,6 +899,29 @@ impl HostedBindingService {
         self
     }
 
+    /// Read account state directly from TENANCY_DB. A configured registry
+    /// error or missing row is preserved so callers cannot authorize from cache.
+    pub fn authoritative_account(
+        &self,
+        sub: &str,
+    ) -> Result<Option<CentralAccount>, crate::hosted_registry::CentralRegistryError> {
+        self.central_registry
+            .as_ref()
+            .ok_or(crate::hosted_registry::CentralRegistryError::InvalidConfiguration)?
+            .account(sub)
+    }
+
+    /// Read binding and owner state directly from TENANCY_DB.
+    pub fn authoritative_binding(
+        &self,
+        binding_id: &str,
+    ) -> Result<Option<CentralBinding>, crate::hosted_registry::CentralRegistryError> {
+        self.central_registry
+            .as_ref()
+            .ok_or(crate::hosted_registry::CentralRegistryError::InvalidConfiguration)?
+            .binding(binding_id)
+    }
+
     /// The service attestation public key (32 bytes).
     #[must_use]
     /// Sign bytes with the service key for artefacts the service
@@ -952,7 +977,17 @@ impl HostedBindingService {
     /// email: email is contact metadata, never a key (§1.1).
     #[must_use]
     pub fn account(&self, sub: &str) -> Option<&Account> {
-        self.accounts.get(sub)
+        let account = self.accounts.get(sub)?;
+        if let Some(registry) = &self.central_registry {
+            let central = registry.account(sub).ok()??;
+            if central.state != "active"
+                || central.account_id != account.account_id
+                || central.tier != account.tier
+            {
+                return None;
+            }
+        }
+        Some(account)
     }
 
     // -- ceremony (§3.2) ----------------------------------------------------
@@ -1902,15 +1937,38 @@ impl HostedBindingService {
     /// The binding record by ID.
     #[must_use]
     pub fn binding(&self, binding_id: &str) -> Option<&BindingRecord> {
-        self.bindings.get(binding_id)
+        let binding = self.bindings.get(binding_id)?;
+        if let Some(registry) = &self.central_registry {
+            let central = registry.binding(binding_id).ok()??;
+            if central.binding_status != "active"
+                || central.account_state != "active"
+                || central.account_id != binding.account_id
+                || central.iroh_id != binding.iroh_id
+            {
+                return None;
+            }
+        }
+        Some(binding)
     }
 
     /// The account's current binding, if the account has completed one.
     #[must_use]
     pub fn binding_for_sub(&self, sub: &str) -> Option<&BindingRecord> {
-        self.binding_by_sub
+        let binding = self
+            .binding_by_sub
             .get(sub)
-            .and_then(|id| self.bindings.get(id))
+            .and_then(|id| self.bindings.get(id))?;
+        if let Some(registry) = &self.central_registry {
+            let central = registry.binding(&binding.binding_id).ok()??;
+            if central.binding_status != "active"
+                || central.account_state != "active"
+                || central.account_id != binding.account_id
+                || central.iroh_id != binding.iroh_id
+            {
+                return None;
+            }
+        }
+        Some(binding)
     }
 
     /// Verify the key signature from the record's own stored transcript
