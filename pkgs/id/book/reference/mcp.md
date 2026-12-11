@@ -62,7 +62,7 @@ world.export
 host.exec
 ```
 
-Any other unrecognised name returns `BridgeError::UnknownTool`. The forbidden list and the unknown-tool error are different answers: a forbidden name is a name the surface has considered and excluded; an unknown name was never part of the surface.
+Any other unrecognised name returns `BridgeError::UnknownTool`. The forbidden list and the unknown-tool error are different answers: a forbidden name is a name the surface has considered and excluded; an unknown name is not on the current surface (including a removed name).
 
 ### `presence.set` was removed (WEB-13, resolved)
 

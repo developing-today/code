@@ -4203,8 +4203,9 @@ area = "platform-and-language"
 kind = "open-question"
 size = "S"
 tier = 3
-status = "resolved"
-sources = ["pkgs/id/book/concepts/mcp-and-agents.md"]
+status = "landed"
+issues = [22376]
+sources = ["pkgs/id/book/concepts/mcp-and-agents.md", "pkgs/id/crates/id-caps/tests/mcp_bridge_surface.rs", "https://github.com/developing-today/code/pull/22454"]
 depends_on = "shell contract frame vocabulary"
 unblocks = "a coherent v1 agent surface"
 
