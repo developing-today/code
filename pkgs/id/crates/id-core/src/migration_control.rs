@@ -1091,6 +1091,24 @@ mod tests {
         assert_eq!(rec.lease().unwrap().expires_at_ms, 1_000 + 2 * TTL);
     }
 
+    proptest::proptest! {
+        #[test]
+        fn migration_wire_ttl_is_relative_for_any_local_clock(
+            expires_at_ms in proptest::prelude::any::<u64>(),
+            now_ms in proptest::prelude::any::<u64>(),
+        ) {
+            // Oracle: the adapter's remaining duration is exactly the
+            // saturating difference; no absolute clock crosses the boundary.
+            let lease = Lease {
+                holder: "op".to_string(),
+                fencing_token: 7,
+                expires_at_ms,
+            };
+            let wire = lease.wire_form(&MigrationId("migration".to_string()), now_ms);
+            prop_assert_eq!(wire.granted_ttl_ms, expires_at_ms.saturating_sub(now_ms));
+        }
+    }
+
     #[test]
     fn resume_from_serialized_record_continues_safely() {
         // Oracle: a record restored from its serialized form mid-migration
