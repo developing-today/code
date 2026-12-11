@@ -39,6 +39,9 @@ jq -e '
 ' <<<"$timer" >/dev/null
 grep -Fq '`laptop-drift-census.timer`' "$repo_root/doc/fleet-schedule-registry.md"
 grep -Fq '`OnCalendar=*-*-* 07:30:00`' "$repo_root/doc/fleet-schedule-registry.md"
-grep -Fq 'scripts/drift-census.py --plane laptop' "$repo_root/nixos/home/laptop-drift-census.nix"
+grep -Fq '# Command line: no arguments.' "$repo_root/nixos/home/laptop-drift-census.nix"
+grep -Fq 'censusScript = ../../scripts/drift-census.py' "$repo_root/nixos/home/laptop-drift-census.nix"
+grep -Fq -- '--plane laptop --root' "$repo_root/nixos/home/laptop-drift-census.nix"
+grep -Fq 'fleet gh issue comment 14134' "$repo_root/nixos/home/laptop-drift-census.nix"
 
 echo "Laptop drift census timer NixOS evaluation passed."
