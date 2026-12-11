@@ -7,6 +7,9 @@
 //! so a symlinked folder cannot smuggle an external folder in as a
 //! local app. A symlink whose resolved target stays inside the apps
 //! root registers normally, under the symlink's own folder name.
+//! The manifest file itself must resolve inside that app's canonical
+//! folder; in-folder symlinks are supported, sibling/external targets
+//! are rejected before discovery reads the manifest.
 //! Symlinks *inside* a real app folder are dispositioned in the
 //! Phase 4 table below (issue #4203).
 //!
@@ -945,11 +948,33 @@ pub fn discover_apps(root: impl AsRef<Path>) -> AppDiscovery {
             ));
             continue;
         }
+        // Unlike program.source (existence-only here), discovery reads
+        // app.toml itself. Resolve it against this app's boundary before
+        // opening it; an in-root sibling is still outside this app.
+        let resolved_manifest = match fs::canonicalize(&manifest_path) {
+            Ok(path) => path,
+            Err(error) => {
+                discovery.errors.push(format!(
+                    "{}: cannot resolve app manifest: {error}",
+                    manifest_path.display()
+                ));
+                continue;
+            }
+        };
+        if !resolved_manifest.starts_with(&resolved) {
+            discovery.errors.push(format!(
+                "{}: app manifest resolves to {} outside the app folder {}",
+                manifest_path.display(),
+                resolved_manifest.display(),
+                resolved.display()
+            ));
+            continue;
+        }
         let folder_name = folder
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or_default();
-        let parsed = fs::read_to_string(&manifest_path)
+        let parsed = fs::read_to_string(&resolved_manifest)
             .with_context(|| format!("read {}", manifest_path.display()))
             .and_then(|source| parse_app_manifest(&source, folder_name));
         match parsed {
@@ -2119,6 +2144,52 @@ commands = ["play"]
             "error names the containment rule: {}",
             discovery.errors[0]
         );
+    }
+
+    #[cfg(unix)]
+    proptest::proptest! {
+        #[test]
+        fn discovery_manifest_containment_isolates_apps(
+            target_location in 0u8..3,
+            suffix in "[a-z]{1,12}",
+        ) {
+            use std::os::unix::fs::symlink;
+            // Oracle: design_id2028 §5.3–4. A manifest must resolve
+            // inside its own app folder (not merely inside apps/), and
+            // rejecting it must not affect another valid app.
+            let root = tempfile::tempdir().unwrap();
+            let outside = tempfile::tempdir().unwrap();
+            let candidate = root.path().join("a-candidate");
+            let sibling = root.path().join("storage");
+            fs::create_dir_all(&candidate).unwrap();
+            fs::create_dir_all(&sibling).unwrap();
+            let target_dir: &Path = match target_location {
+                0 => &candidate,
+                1 => &sibling,
+                _ => outside.path(),
+            };
+            let target = target_dir.join(format!("manifest-{suffix}.toml"));
+            fs::write(&target, CLI_MANIFEST.replace("tic-tac-toe", "a-candidate")).unwrap();
+            symlink(&target, candidate.join("app.toml")).unwrap();
+            write_discoverable_app(
+                root.path(),
+                "z-valid",
+                &CLI_MANIFEST.replace("tic-tac-toe", "z-valid"),
+            );
+
+            let discovery = discover_apps(root.path());
+            let ids: Vec<_> = discovery.apps.iter()
+                .map(|app| app.manifest.app.id.as_str()).collect();
+            if target_location == 0 {
+                proptest::prop_assert_eq!(ids, vec!["a-candidate", "z-valid"]);
+                proptest::prop_assert!(discovery.errors.is_empty());
+            } else {
+                proptest::prop_assert_eq!(ids, vec!["z-valid"]);
+                proptest::prop_assert_eq!(discovery.errors.len(), 1);
+                proptest::prop_assert!(discovery.errors[0].contains("a-candidate/app.toml"));
+                proptest::prop_assert!(discovery.errors[0].contains("outside the app folder"));
+            }
+        }
     }
 
     #[cfg(unix)]

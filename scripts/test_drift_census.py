@@ -26,6 +26,12 @@ _spec = importlib.util.spec_from_file_location("drift_census", HERE / "drift-cen
 census = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(census)
 
+_snapshot_spec = importlib.util.spec_from_file_location(
+    "drift_census_snapshot", HERE / "fleet" / "drift-census-snapshot.py"
+)
+snapshot = importlib.util.module_from_spec(_snapshot_spec)
+_snapshot_spec.loader.exec_module(snapshot)
+
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
 WINDOW = 24 * 60 * 60
 
@@ -151,6 +157,134 @@ class CloudflareLagTests(unittest.TestCase):
         report = census.summary(rows)
         self.assertFalse(report["silent"])
         self.assertEqual(set(report["needs_you"]), {"old-worker", "unknown-worker"})
+
+
+class CloudflareLiveSnapshotTests(unittest.TestCase):
+    """The scheduled census reads live Cloudflare deployment metadata."""
+
+    def test_cli_rejects_duplicate_options_before_file_or_network_io(self):
+        """The oracle is the CLI contract: each declared option occurs once."""
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = pathlib.Path(directory) / "workers.json"
+            inventory.write_text('{"workers":[{"name":"one","state":"in service"}]}')
+            output = pathlib.Path(directory) / "snapshot.json"
+            base = ["--workers-json", str(inventory), "--main-rev", "a" * 40, "--output", str(output)]
+
+            for duplicate in ("--workers-json", "--main-rev", "--output"):
+                args = base + [duplicate, str(inventory) if duplicate != "--main-rev" else "b" * 40]
+                with self.subTest(option=duplicate):
+                    with patch.dict(snapshot.os.environ, {"CLOUDFLARE_ACCOUNT_ID": "0" * 32, "CLOUDFLARE_API_TOKEN": "test-token"}):
+                        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                            with patch.object(snapshot.Path, "read_text") as read_inventory, patch.object(snapshot, "urlopen") as request:
+                                with self.assertRaises(SystemExit) as raised:
+                                    snapshot.main(args)
+                    self.assertEqual(raised.exception.code, 2)
+                    self.assertIn(duplicate, stderr.getvalue())
+                    read_inventory.assert_not_called()
+                    request.assert_not_called()
+                    self.assertFalse(output.exists())
+
+    def test_snapshot_uses_active_revision_and_keeps_unreadable_workers_visible(self):
+        version_id = "12345678-1234-1234-1234-123456789abc"
+        requests = []
+
+        def open_api(request, timeout):
+            self.assertEqual(timeout, 10)
+            self.assertEqual(
+                request.get_header("Authorization"), "Bearer test-token"
+            )
+            requests.append(request.full_url)
+            if "/workers/scripts/one/deployments?" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "deployments": [
+                                    {
+                                        "versions": [
+                                            {"version_id": version_id, "percentage": 100}
+                                        ]
+                                    }
+                                ]
+                            },
+                        }
+                    ).encode()
+                )
+            if "/workers/workers/one/versions/" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "annotations": {
+                                    "workers/message": f"GHA deploy {'a' * 40}"
+                                }
+                            },
+                        }
+                    ).encode()
+                )
+            if "/workers/scripts/two/deployments?" in request.full_url:
+                raise TimeoutError("offline")
+            raise AssertionError(f"unexpected Cloudflare API request: {request.full_url}")
+
+        workers = [
+            {
+                "name": "one",
+                "state": "in service",
+                "address": "https://one.example",
+                "lastDeployedCommit": "b" * 40,
+            },
+            {
+                "name": "two",
+                "state": "in service",
+                "address": "https://two.example",
+                "lastDeployedCommit": "c" * 40,
+            },
+            {
+                "name": "not-deployed",
+                "state": "not deployed",
+                "address": None,
+            },
+        ]
+        with patch.object(snapshot, "urlopen", side_effect=open_api):
+            observed = snapshot.observe_workers(workers, "0" * 32, "test-token")
+        self.assertEqual(observed, {"one": "a" * 40, "two": "unreadable"})
+        self.assertEqual(len(requests), 3)
+
+    def test_snapshot_does_not_guess_from_split_deployment(self):
+        workers = [
+            {
+                "name": "split",
+                "state": "in service",
+                "address": "https://split.example",
+            }
+        ]
+
+        def open_api(request, timeout):
+            self.assertIn("/workers/scripts/split/deployments?", request.full_url)
+            return io.BytesIO(
+                json.dumps(
+                    {
+                        "success": True,
+                        "result": {
+                            "deployments": [
+                                {
+                                    "versions": [
+                                        {"version_id": "v1", "percentage": 50},
+                                        {"version_id": "v2", "percentage": 50},
+                                    ]
+                                }
+                            ]
+                        },
+                    }
+                ).encode()
+            )
+
+        with patch.object(snapshot, "urlopen", side_effect=open_api) as request:
+            observed = snapshot.observe_workers(workers, "0" * 32, "test-token")
+        request.assert_called_once()
+        self.assertEqual(observed, {"split": "unreadable"})
 
 
 class BuildTests(unittest.TestCase):

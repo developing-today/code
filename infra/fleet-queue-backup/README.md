@@ -56,7 +56,10 @@ decisions.
   fetch the credentials from Bitwarden by name at runtime. The CF-3
   successor pair (`fleet-queue-backup-export-d1.service/.timer`,
   wrapper `run-export-d1.sh`, same 02:15 slot) is installed by
-  `install-units.sh` but not enabled until CF-3 activation. Both
+  `install-units.sh`; the installer does not enable it. Check the live
+  laptop unit state against CF-2 before treating the CF-3 source as the
+  authoritative queue: on 2026-12-11 the D1 timer was enabled while
+  the Turso timer was disabled, but CF-2 #14942 remained open. Both
   services first run `systemd/update-checkout.sh` as ExecStartPre,
   which brings the service-owned checkout they were installed from
   to origin/main (refusing a dirty tree; warning and continuing on a

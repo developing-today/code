@@ -43,7 +43,12 @@
 //! `tests/id_env_v1.rs`. [`CanonicalIngress::receive`] is the shared
 //! carrier boundary: network adapters hand it one carrier unit and it
 //! unwraps, verifies, buffers journal gaps and performs receipt-time
-//! admission before returning an outcome.
+//! admission before returning an outcome. [`TransportIngress`] is the
+//! per-transport wiring of that boundary: a live transport builds one
+//! for its carrier, hands every received unit to
+//! [`TransportIngress::receive_callback`], and the admitted envelopes
+//! are routed, in admission order, to the transport's
+//! [`IngressConsumer`].
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
@@ -1217,6 +1222,25 @@ impl CanonicalIngress {
         now_ms: u64,
         revoked: impl Fn(&[u8; 32]) -> bool,
     ) -> Result<IngressOutcome, IngressError> {
+        let (outcome, _) =
+            self.receive_admitted(carrier_name, min_security_tier, unit, now_ms, revoked)?;
+        Ok(outcome)
+    }
+
+    /// Like [`CanonicalIngress::receive`], but also returns every envelope
+    /// that reached admission, paired with its verdict and in admission
+    /// order, so a transport can route the admitted envelopes to its
+    /// consumer. A buffered journal gap returns no pairs: nothing is
+    /// routed until the gap's predecessor arrives and the chain is
+    /// released in journal order.
+    fn receive_admitted(
+        &mut self,
+        carrier_name: &str,
+        min_security_tier: u8,
+        unit: &[u8],
+        now_ms: u64,
+        revoked: impl Fn(&[u8; 32]) -> bool,
+    ) -> Result<(IngressOutcome, Vec<(CanonicalEnvelopeV1, Admitted)>), IngressError> {
         let class = carrier::class_of(carrier_name)
             .ok_or_else(|| IngressError::UnknownCarrier(carrier_name.to_owned()))?;
         let frame_bytes = carrier::unwrap(class, unit)?;
@@ -1229,7 +1253,8 @@ impl CanonicalIngress {
 
         if envelope.fields.journal_link.is_none() {
             let admitted = self.admission.admit(&envelope, now_ms, revoked)?;
-            return Ok(IngressOutcome::Admitted(vec![admitted]));
+            let outcome = IngressOutcome::Admitted(vec![admitted]);
+            return Ok((outcome, vec![(envelope, admitted)]));
         }
 
         // Work on candidate state so an admission refusal cannot consume
@@ -1242,12 +1267,13 @@ impl CanonicalIngress {
                 Ok(admitted) => {
                     self.journal_buffer = journal_buffer;
                     self.admission = admission;
-                    return Ok(IngressOutcome::Admitted(vec![admitted]));
+                    let outcome = IngressOutcome::Admitted(vec![admitted]);
+                    return Ok((outcome, vec![(envelope, admitted)]));
                 }
                 Err(AdmissionError::JournalGap { .. }) => {
                     let waiting = journal_buffer.buffered_len();
                     self.journal_buffer = journal_buffer;
-                    return Ok(IngressOutcome::Buffered { waiting });
+                    return Ok((IngressOutcome::Buffered { waiting }, Vec::new()));
                 }
                 Err(error) => return Err(error.into()),
             }
@@ -1259,6 +1285,108 @@ impl CanonicalIngress {
             .collect::<Result<Vec<_>, _>>()?;
         self.journal_buffer = journal_buffer;
         self.admission = admission;
-        Ok(IngressOutcome::Admitted(admitted))
+        let pairs = released.into_iter().zip(admitted.iter().copied()).collect();
+        Ok((IngressOutcome::Admitted(admitted), pairs))
+    }
+}
+
+/// A live transport's consumer of admitted ID-ENV envelopes.
+///
+/// The transport decides what admission means downstream — applying a
+/// world action, appending to a journal, answering a request — and
+/// distinguishes [`Admitted::Fresh`] (apply) from
+/// [`Admitted::Duplicate`] (acknowledge without applying) itself.
+/// Envelopes are delivered in admission order; a journal chain held by
+/// a gap is delivered only once its predecessor arrives, in journal
+/// order. A refused delivery reaches no consumer.
+pub trait IngressConsumer {
+    /// Routes one admitted envelope to the transport's consumer.
+    fn consume(&mut self, envelope: &CanonicalEnvelopeV1, admitted: Admitted);
+}
+
+impl<F> IngressConsumer for F
+where
+    F: FnMut(&CanonicalEnvelopeV1, Admitted),
+{
+    fn consume(&mut self, envelope: &CanonicalEnvelopeV1, admitted: Admitted) {
+        self(envelope, admitted);
+    }
+}
+
+/// One live transport's ID-ENV receive callback.
+///
+/// A transport (QUIC, WSS, REST, Email, MQTT, Tor, IDBUNDLE) builds one
+/// `TransportIngress` for its registered carrier name, the receiver's
+/// declared `min_security_tier` and its consumer, then hands every unit
+/// its receive loop accepts to [`TransportIngress::receive_callback`].
+/// The callback runs the shared [`CanonicalIngress`] path — unwrap,
+/// carrier floor, signed-envelope and reply-route verification, bounded
+/// journal buffering, receipt-time admission — and routes each admitted
+/// envelope to the consumer in admission order. The returned
+/// [`IngressOutcome`] is the transport's acknowledgement source: admit,
+/// buffered, or the [`IngressError`] to refuse with.
+#[derive(Debug)]
+pub struct TransportIngress<C> {
+    ingress: CanonicalIngress,
+    carrier_name: String,
+    min_security_tier: u8,
+    consumer: C,
+}
+
+impl<C: IngressConsumer> TransportIngress<C> {
+    /// Creates the receive callback for one live transport.
+    #[must_use]
+    pub fn new(
+        carrier_name: impl Into<String>,
+        min_security_tier: u8,
+        max_waiting_journal_entries: usize,
+        consumer: C,
+    ) -> Self {
+        Self {
+            ingress: CanonicalIngress::new(max_waiting_journal_entries),
+            carrier_name: carrier_name.into(),
+            min_security_tier,
+            consumer,
+        }
+    }
+
+    /// The registered carrier name this callback unwraps and floors.
+    #[must_use]
+    pub fn carrier_name(&self) -> &str {
+        &self.carrier_name
+    }
+
+    /// The transport's consumer, for inspecting what was routed to it.
+    #[must_use]
+    pub fn consumer(&self) -> &C {
+        &self.consumer
+    }
+
+    /// Processes one unit received by the live transport: admitted
+    /// envelopes are routed to the consumer before this returns, so a
+    /// transport that answers only after its callback returns never
+    /// acknowledges an envelope its consumer has not seen.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`IngressError`] the shared ingress refused the unit
+    /// with; nothing is routed to the consumer for a refused unit.
+    pub fn receive_callback(
+        &mut self,
+        unit: &[u8],
+        now_ms: u64,
+        revoked: impl Fn(&[u8; 32]) -> bool,
+    ) -> Result<IngressOutcome, IngressError> {
+        let (outcome, admitted) = self.ingress.receive_admitted(
+            &self.carrier_name,
+            self.min_security_tier,
+            unit,
+            now_ms,
+            revoked,
+        )?;
+        for (envelope, verdict) in &admitted {
+            self.consumer.consume(envelope, *verdict);
+        }
+        Ok(outcome)
     }
 }

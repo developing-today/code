@@ -992,15 +992,15 @@ impl DeclarationRegistry {
         Ok(())
     }
 
-    /// Advance time (D6): live or admitted declarations past their
-    /// absolute expiry become stale; stale declarations are then
+    /// Advance time (D6): live, admitted, or suspended declarations at
+    /// their absolute expiry become stale; stale declarations are then
     /// tombstoned by [`DeclarationRegistry::sweep_tombstones`].
     /// Expiry is absolute — use never renews it (#5904 §5).
     pub fn tick(&mut self, now: u64) {
         for record in self.records.values_mut() {
             if matches!(
                 record.state,
-                LifecycleState::Live | LifecycleState::Admitted
+                LifecycleState::Live | LifecycleState::Admitted | LifecycleState::Suspended
             ) && record.declaration.expires_at.is_some_and(|e| e <= now)
             {
                 record.state = LifecycleState::Stale;
@@ -1529,6 +1529,43 @@ mod tests {
             registry.file_signed(&late, 10_001),
             Err(DeclarationRefusal::ExpiredManifest)
         );
+    }
+
+    proptest::proptest! {
+        /// Oracle: D2/D6 absolute expiry and I9 immutable availability state.
+        /// Suspension must not extend a signed offer's lifetime, for any
+        /// valid expiry timestamp or later tick (including u64::MAX).
+        #[test]
+        fn test_suspended_declaration_expires_without_changing_manifest(
+            expires_at in 201_u64..=u64::MAX,
+            delay in proptest::num::u64::ANY,
+        ) {
+            let provider = key(20);
+            let mut offer = declaration(&provider, "suspended.provider", 1);
+            offer.expires_at = Some(expires_at);
+            let signed = SignedManifest::sign(offer.clone(), &provider);
+            let mut registry = DeclarationRegistry::new();
+            let digest = registry.file_signed(&signed, 200).expect("files");
+            registry.admit(&digest, "registry-1", 200).expect("admitted");
+            registry.mark_live(&digest).expect("live");
+            registry.suspend(&digest).expect("suspends");
+
+            registry.tick(expires_at - 1);
+            proptest::prop_assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Suspended);
+            proptest::prop_assert!(registry.declaration_view().is_empty());
+            registry.tick(expires_at);
+            proptest::prop_assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Stale);
+            proptest::prop_assert_eq!(registry.resume(&digest), Err(DeclarationRefusal::WrongLifecycleState));
+            registry.tick(expires_at.saturating_add(delay));
+            proptest::prop_assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Stale);
+            registry.sweep_tombstones();
+            let record = registry.fetch_by_digest(&digest).expect("audit record kept");
+            proptest::prop_assert_eq!(record.state, LifecycleState::Tombstoned);
+            proptest::prop_assert_eq!(&record.declaration, &offer);
+            proptest::prop_assert_eq!(&record.digest, &digest);
+            proptest::prop_assert!(registry.declaration_view().is_empty());
+            proptest::prop_assert_eq!(registry.resume(&digest), Err(DeclarationRefusal::WrongLifecycleState));
+        }
     }
 
     /// Oracle: scope item 1 — the canonical encoding is deterministic,
