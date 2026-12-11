@@ -1187,7 +1187,7 @@ mod tests {
         assert_eq!(
             mirror.apply(&HostFrame::Delta {
                 sub_id,
-                batch: lying,
+                batch: std::sync::Arc::new(lying),
                 credits_remaining: 0
             }),
             Err(MirrorError::Diverged)
