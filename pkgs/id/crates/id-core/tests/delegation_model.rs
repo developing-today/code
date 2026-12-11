@@ -453,11 +453,7 @@ fn offline_exposure_is_reported_per_permission_and_scope() {
     // existing stale-frontier rule additionally bounds non-read actions.
     let grant = exposure_grant(
         30,
-        Permissions::of(&[
-            Permission::Read,
-            Permission::Append,
-            Permission::Delegate,
-        ]),
+        Permissions::of(&[Permission::Read, Permission::Append, Permission::Delegate]),
     );
     let profile = Profile {
         max_revocation_staleness_secs: 20,
