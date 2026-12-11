@@ -1049,6 +1049,7 @@ async fn run_ws_session_with_format(
         pending: std::collections::VecDeque::new(),
         inbound_format,
         postcard_sender,
+        postcard_recipient: None,
         next_postcard_sequence: 0,
         ping: tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval),
         awaiting_pong: false,
@@ -1070,17 +1071,19 @@ fn carrier_payload_to_inbound(payload: Vec<u8>) -> Inbound {
 /// Decode one #5808 postcard frame for the world endpoint. The envelope is
 /// the binary carrier contract; its direct-message payload remains the
 /// existing JSON `ClientFrame` until world-session payload schemas are
-/// versioned independently. Authentication still occurs in `run_session`.
-fn postcard_payload_to_inbound(payload: &[u8]) -> Inbound {
+/// versioned independently. The sender ID is returned only as the response
+/// address; application authentication still occurs in `run_session`.
+fn postcard_payload_to_inbound(payload: &[u8]) -> (Inbound, Option<[u8; 32]>) {
     let frame = match FrameV1::decode(payload) {
         Ok(frame) => frame,
-        Err(FrameError::Oversized(_)) => return Inbound::Oversized,
-        Err(_) => return Inbound::Unsupported,
+        Err(FrameError::Oversized(_)) => return (Inbound::Oversized, None),
+        Err(_) => return (Inbound::Unsupported, None),
     };
     if frame.endpoint_kind() != Ok(FrameKind::Direct) || frame.flags != 0 {
-        return Inbound::Unsupported;
+        return (Inbound::Unsupported, None);
     }
-    carrier_payload_to_inbound(frame.payload)
+    let sender = frame.sender;
+    (carrier_payload_to_inbound(frame.payload), Some(sender))
 }
 
 /// Server frames retained per held session for SSE replay. A stream
@@ -1524,6 +1527,8 @@ struct WsIo {
     /// Ephemeral Ed25519 endpoint ID used only by the versioned postcard
     /// response envelope; `None` preserves the existing JSON carrier.
     postcard_sender: Option<[u8; 32]>,
+    /// Most recent direct-message sender, used as the reply recipient.
+    postcard_recipient: Option<[u8; 32]>,
     /// Sequence within this WebSocket's sole postcard response stream.
     next_postcard_sequence: u64,
     /// Server keepalive cadence (#18620): while `recv` waits, a Ping
@@ -1558,7 +1563,7 @@ impl WsIo {
             kind: FrameKind::Direct.wire(),
             flags: 0,
             sender,
-            recipient: None,
+            recipient: self.postcard_recipient,
             stream_id: POSTCARD_STREAM_ID,
             sequence,
             timestamp_ms: 0,
@@ -1592,7 +1597,11 @@ impl SessionIo for WsIo {
                     Some(Ok(Message::Text(_))) => return Inbound::Unsupported,
                     Some(Ok(Message::Binary(bytes))) => {
                         if self.inbound_format == WsInboundFormat::PostcardV1 {
-                            return postcard_payload_to_inbound(&bytes);
+                            let (inbound, sender) = postcard_payload_to_inbound(&bytes);
+                            if let Some(sender) = sender {
+                                self.postcard_recipient = Some(sender);
+                            }
+                            return inbound;
                         }
                         // WSS carrier mode (record §3.3): one binary message
                         // carries whole length-prefixed frames. Decode with
@@ -3552,7 +3561,7 @@ mod tests {
         assert_eq!(response.flags, 0);
         assert_ne!(response.sender, [0; 32], "server endpoint ID is present");
         assert_ne!(response.sender, [7; 32], "response identifies the server");
-        assert_eq!(response.recipient, None);
+        assert_eq!(response.recipient, Some([7; 32]));
         assert_eq!(response.stream_id, POSTCARD_STREAM_ID);
         assert_eq!(response.sequence, 0);
         assert_eq!(response.timestamp_ms, 0);
@@ -3584,6 +3593,7 @@ mod tests {
             panic!("postcard event must be a binary frame");
         };
         let event = FrameV1::decode(&bytes).expect("event response is canonical FrameV1");
+        assert_eq!(event.recipient, response.recipient);
         assert_eq!(
             event.sender, response.sender,
             "server identity stays stable"
@@ -3618,10 +3628,14 @@ mod tests {
                 payload: b"{}".to_vec(),
             };
             let bytes = frame.encode().expect("small test frame encodes");
-            let inbound = postcard_payload_to_inbound(&bytes);
+            let (inbound, sender) = postcard_payload_to_inbound(&bytes);
             proptest::prop_assert_eq!(
                 matches!(inbound, Inbound::Text(_)),
                 kind == FrameKind::Direct.wire() && flags == 0,
+            );
+            proptest::prop_assert_eq!(
+                sender,
+                (kind == FrameKind::Direct.wire() && flags == 0).then_some([3; 32]),
             );
         }
     }
