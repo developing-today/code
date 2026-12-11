@@ -4,7 +4,11 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "The one secrets-by-name path for fleet: secrets-broker protocol first, bws CLI fallback. Values are never stored, never logged, and redacted in Debug."
+description = "The one secrets-by-name path for fleet: broker first, opt-in Bitwarden SDK read, then CLI fallbacks. Values are never stored, never logged, and redacted in Debug."
+
+[features]
+default = []
+bws-sdk = ["dep:bitwarden", "dep:tokio", "dep:uuid", "dep:log", "dep:webpki-compat"]
 
 [dependencies]
 fleet-config = { workspace = true }
@@ -12,6 +16,21 @@ fleet-proxy-proto = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 libc = "0.2"
+# Official Bitwarden Secrets Manager Rust SDK. 1.0.0 supports Rust 1.75,
+# preserving the workspace's declared MSRV; keep it opt-in at build time.
+# Cargo.lock keeps its serde_with range on 3.14 (MSRV 1.74); 3.25 needs 1.88.
+bitwarden = { version = "=1.0.0", default-features = false, features = ["secrets"], optional = true }
+# The SDK's API is async; this source owns a small bounded runtime because
+# SecretSource is synchronous. Enable only the runtime pieces it uses.
+tokio = { version = "1", features = ["rt", "time", "net"], optional = true }
+uuid = { version = "1", optional = true }
+# SDK 1.0 contains credential-bearing Debug logging: refuse its use
+# whenever the process enables Debug/Trace logging, before token lookup.
+log = { version = "0.4", optional = true }
+# Bitwarden 1.0 pins rustls-platform-verifier 0.3, whose Linux fallback
+# downcasts rustls-webpki::Error but forgets to enable webpki's `std`
+# feature. Feature-unify the compatible 0.102 line so the SDK compiles.
+webpki-compat = { package = "rustls-webpki", version = "0.102", default-features = false, features = ["std"], optional = true }
 # The Cloudflare secrets door leg (#17181) speaks HTTPS to the
 # fleet-hosted Worker; same ureq shape as fleet-queue's legs.
 ureq = { version = "3", features = ["rustls", "json", "platform-verifier"] }

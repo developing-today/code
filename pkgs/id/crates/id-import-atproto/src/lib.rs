@@ -44,7 +44,11 @@
 //!    per-account filtered, CID-checked, `rev`/`seq`-monotonic, with
 //!    deletions honoured. Live ops are not commit-signature verified;
 //!    the full CAR ingest remains the verification anchor (see the
-//!    [`live`] module docs for the trust posture).
+//!    [`live`] module docs for the trust posture). The follow's
+//!    progress — last applied `rev` and resume cursor — is persisted
+//!    per DID in the file store, separately from the verified
+//!    snapshot manifest, so a restarted follow resumes its ordering
+//!    boundary instead of re-accepting older deliveries.
 //!
 //! Transport is injected throughout, so the crate does no network I/O
 //! itself; the binary reads its CAR, PLC-log and DID-document inputs
@@ -72,7 +76,7 @@ pub use blobs::{BlobFetchReport, BlobReference, BlobStore};
 pub use cid::Cid;
 pub use did::AtprotoKey;
 pub use error::{Error, Result};
-pub use live::{LiveEvent, LiveFollow, LiveReport};
+pub use live::{LiveEvent, LiveFollow, LiveFollowProgress, LiveReport};
 pub use manifest::ProvenanceManifest;
 pub use repo::VerifiedRepo;
 pub use resolve::ResolvedIdentity;
