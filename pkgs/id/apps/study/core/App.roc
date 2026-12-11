@@ -525,7 +525,7 @@ stdio_view = |model| {
     }
     Line.format_lines(List.concat(
         ["STUDY day=${U64.to_str(model.day)} cards=${U64.to_str(List.len(model.cards))} due=${U64.to_str(due_count(model.cards, model.reviews, model.day))}"],
-        List.append(content, [model.last_msg]),
+        List.append(content, model.last_msg),
     ))
 }
 
