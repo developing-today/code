@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -107,10 +107,18 @@ fn wrong_domains_never_append_to_file_journal() {
     let payload = serde_json::to_vec(&sample_entry(5)).unwrap();
     let alice = key(11);
 
-    for (idx, dom) in ["id/other", "ID/WORLDS/JOURNAL", "id/web/route", "id/sync"].into_iter().enumerate() {
+    for (idx, dom) in ["id/other", "ID/WORLDS/JOURNAL", "id/web/route", "id/sync"]
+        .into_iter()
+        .enumerate()
+    {
         let env = carrier(dom, "alice", &alice, TENANT_A, payload.clone());
         let err = admission
-            .admit_append(&mut journal, op(&format!("op-d-{idx}")), &env, &ctx("alice", TENANT_A))
+            .admit_append(
+                &mut journal,
+                op(&format!("op-d-{idx}")),
+                &env,
+                &ctx("alice", TENANT_A),
+            )
             .unwrap_err();
         assert_eq!(err.stage(), "gate");
         assert_eq!(err.class(), "malformed");

@@ -141,12 +141,24 @@ fn rebinding_sync_operation_id_to_different_event_is_refused() {
     let env2 = carrier("alice", 11, TENANT_A, ev2.bytes.clone());
 
     let out1 = admission
-        .admit(&mut store, op("op-sync-fixed"), &env1, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-sync-fixed"),
+            &env1,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap();
     assert!(matches!(out1, SyncAdmissionOutcome::Committed { .. }));
 
     let err = admission
-        .admit(&mut store, op("op-sync-fixed"), &env2, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-sync-fixed"),
+            &env2,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "replay");
 }

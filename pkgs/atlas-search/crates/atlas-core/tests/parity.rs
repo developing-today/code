@@ -604,3 +604,35 @@ fn turso_allowed_ids_and_index_branches_match_python() {
     assert_eq!(got_json, turso["index_fixed"]["result"]);
     assert_eq!(be.transport().recorded(), turso["index_fixed"]["calls"]);
 }
+
+#[test]
+fn explicit_publish_file_keeps_labels_and_vectors_in_the_selected_database() {
+    use atlas_core::SearchBackend;
+
+    let db = build_fixture_db("isolated-service");
+    let sibling = db.with_file_name("atlas-publish-private.db");
+    std::fs::copy(&db, &sibling).expect("plant a differently classified sibling corpus");
+    let writable = rusqlite::Connection::open(&db).unwrap();
+    writable
+        .execute_batch(
+            "DROP TABLE session_labels;
+             ALTER TABLE chunks DROP COLUMN sensitivity;
+             DROP TABLE vec_snowflake_m_v2_768_f32;",
+        )
+        .unwrap();
+    drop(writable);
+
+    let backend =
+        LocalBackend::open_publish_file(db.to_str().unwrap(), DEFAULT_VEC_TABLE).unwrap();
+    assert_eq!(backend.has_vector_store(), Some(false));
+    let (opts, filters) = case_request("fts_default");
+    let embedder = FixedEmbedder { raw: Vec::new() };
+    let envelope = run_search(&backend, &embedder, &filters, &opts).unwrap();
+    assert_eq!(envelope["results"].as_array().unwrap().len(), 0);
+    // The standalone CLI still discovers the sibling classification data.
+    let cli = LocalBackend::new(db.to_str().unwrap(), None, DEFAULT_VEC_TABLE, 0).unwrap();
+    assert!(cli.sens_source.contains("attached publish copy"));
+    drop(backend);
+    drop(cli);
+    std::fs::remove_dir_all(db.parent().unwrap()).unwrap();
+}

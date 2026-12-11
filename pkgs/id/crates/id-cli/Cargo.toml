@@ -9,6 +9,7 @@ license = "MIT OR Apache-2.0"
 default = ["world-state", "sandbox-exec"]
 world-state = [
   "id-core/world-state",
+  "id-core/qr",
   "id-worlds/world-state",
   "dep:id-platform-gemini",
   "dep:id-platform-gopher",
@@ -28,6 +29,7 @@ web = ["world-state", "id-core/web", "dep:id-web", "dep:axum", "dep:redb"]
 dht = ["id-sync/dht"]
 
 [dependencies]
+base64 = "0.23"
 anyhow = "1"
 id-caps = { path = "../id-caps", default-features = false }
 id-core = { path = "../id-core", default-features = false }
@@ -82,7 +84,6 @@ proptest = "1.12"
 redb = "=5.0.1"
 # The OIDC enrol tests sign ES256 ID Tokens with an in-process provider,
 # as id-store's do; both crates are already in the tree.
-base64 = "0.23"
 ring = "0.17"
 
 [lints.rust]

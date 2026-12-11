@@ -13,11 +13,13 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 HERE = pathlib.Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("drift_census", HERE / "drift-census.py")
@@ -254,6 +256,63 @@ class VendorExceptionTests(unittest.TestCase):
         self.assertIn("converged — nothing needs you", text)
 
 
+class LaptopLagTests(unittest.TestCase):
+    """§4 lag age is the running generation's age, not the pin commit's age.
+
+    A laptop that has not rebuilt for days used to report `pending` for a
+    fresh 24h window every time main received a commit, so it never filed
+    drift. The oracle is the design's own 2026-11-24 census table, which
+    reported the generation age (~23.5h) as the lag.
+    """
+
+    def _collect(self, activation_age_s, pinned, running):
+        root = HERE.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            active = pathlib.Path(tmp) / "current-system"
+            active.symlink_to(pathlib.Path(tmp) / "generation")
+            activated = NOW.timestamp() - activation_age_s
+            os.utime(active, ns=(int(activated * 1e9),) * 2, follow_symlinks=False)
+
+            original_run = census._run
+            original_lag = census._lag_since
+            original_vendor = census.collect_vendor_exceptions
+            original_system = census.RUNNING_SYSTEM
+
+            def fake_run(argv, timeout_s=30):
+                if argv[:3] == ["git", "-C", str(root)] and "rev-parse" in argv:
+                    return pinned
+                if argv[:2] == ["nixos-version", "--json"]:
+                    return json.dumps({"configurationRevision": running})
+                return None
+
+            census._run = fake_run
+            # The old pin-commit-age path must not decide the laptop row.
+            census._lag_since = lambda *args, **kwargs: 225
+            census.collect_vendor_exceptions = lambda *args, **kwargs: []
+            census.RUNNING_SYSTEM = active
+            try:
+                return census.collect_laptop(root, NOW, WINDOW)[0]
+            finally:
+                census._run = original_run
+                census._lag_since = original_lag
+                census.collect_vendor_exceptions = original_vendor
+                census.RUNNING_SYSTEM = original_system
+
+    def test_stale_generation_reports_its_own_age_and_drifts(self):
+        row = self._collect(
+            8 * 24 * 60 * 60, pinned="pincommitabc123", running="runcommitdef456"
+        )
+        self.assertEqual(row.service, "system-generation")
+        self.assertEqual(row.lag_s, 8 * 24 * 60 * 60)
+        self.assertEqual(row.state, "drifted")
+        self.assertIn("beyond", row.reason)
+
+    def test_fresh_rebuild_inside_the_window_stays_pending(self):
+        row = self._collect(5 * 60, pinned="pincommitabc123", running="runcommitdef456")
+        self.assertEqual(row.lag_s, 5 * 60)
+        self.assertEqual(row.state, "pending")
+
+
 class ReadOnlyTests(unittest.TestCase):
     """§4: the census never fixes. The module has no write path."""
 
@@ -302,7 +361,7 @@ class SandboxVersionArgvTests(unittest.TestCase):
     """#21329: probe argv is per-binary; restic rejects --version."""
 
     EXPECTED = {
-        "fleet": ["--version"],
+        "fleet": ["version"],
         "tailscale": ["--version"],
         "bws": ["--version"],
         "op": ["--version"],
@@ -316,6 +375,14 @@ class SandboxVersionArgvTests(unittest.TestCase):
             argv = census.sandbox_version_argv(name)
             self.assertTrue(argv[0].endswith(name), argv)
             self.assertEqual(argv[1:], self.EXPECTED[name], name)
+
+    def test_probe_uses_the_installed_binary_resolved_from_path(self):
+        with patch.object(
+            census.shutil, "which", return_value="/home/hatch/tools/bin/fleet"
+        ) as which:
+            argv = census.sandbox_version_argv("fleet")
+        which.assert_called_once_with("fleet")
+        self.assertEqual(argv, ["/home/hatch/tools/bin/fleet", "version"])
 
     def test_collect_sandbox_probes_restic_with_version_subcommand(self):
         seen = []
@@ -343,6 +410,31 @@ class SandboxVersionArgvTests(unittest.TestCase):
         restic = [r for r in rows if r.service == "restic"][0]
         self.assertEqual(restic.running, "0.19.1")
         self.assertNotEqual(restic.reason, "running version unreadable")
+
+    def test_fleet_pin_and_running_probe_both_use_source_revision(self):
+        full_revision = "0123456789abcdef0123456789abcdef01234567"
+        self.assertEqual(
+            census.sandbox_running_version(
+                "fleet",
+                f"fleet 0.1.0\nDerived version: 0.1.0+{full_revision[:7]}\nSource rev: {full_revision}\n",
+            ),
+            "0123456",
+        )
+        self.assertEqual(census.sandbox_running_version("fleet", "fleet 0.1.0"), "unreadable")
+        row = census.evaluate(
+            "sandbox", "fleet", "0123456", "0123456", None, WINDOW, [], []
+        )
+        self.assertEqual(row.state, "converged")
+
+    def test_fleet_pin_extracts_release_revision_from_bootstrap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bootstrap = pathlib.Path(tmp) / "scripts" / "muse" / "bootstrap.sh"
+            bootstrap.parent.mkdir(parents=True)
+            bootstrap.write_text(
+                'FLEET_URL="${FLEET_URL:-https://github.com/developing-today/code/releases/download/fleet-static-abc1234/fleet-x86_64-linux-musl}"\n'
+                'BWS_URL="https://example.test/bws-v2.1.0.zip"\n'
+            )
+            self.assertEqual(census.sandbox_pins(pathlib.Path(tmp))["fleet"], "abc1234")
 
 
 if __name__ == "__main__":

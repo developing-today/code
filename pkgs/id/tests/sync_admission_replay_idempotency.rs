@@ -54,7 +54,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -120,7 +126,13 @@ fn five_sync_replays_return_identical_receipt() {
     let env = carrier_domain(SYNC_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
 
     let first = admission
-        .admit(&mut store, op("op-sync-idem"), &env, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-sync-idem"),
+            &env,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap();
     let id1 = match first {
         SyncAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id().clone(),
@@ -129,10 +141,18 @@ fn five_sync_replays_return_identical_receipt() {
 
     for _ in 0..5 {
         let replay = admission
-            .admit(&mut store, op("op-sync-idem"), &env, &ctx("alice", TENANT_A), 0)
+            .admit(
+                &mut store,
+                op("op-sync-idem"),
+                &env,
+                &ctx("alice", TENANT_A),
+                0,
+            )
             .unwrap();
         match replay {
-            SyncAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id(), &id1),
+            SyncAdmissionOutcome::AlreadyCommitted { receipt } => {
+                assert_eq!(receipt.envelope_id(), &id1)
+            }
             SyncAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
         }
     }

@@ -7,12 +7,16 @@
 use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
     Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
-    CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError, EnvelopeFieldsV1,
+    CanonicalIngress, CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError,
+    EnvelopeFieldsV1, IngressError, IngressOutcome, JournalBuffer, JournalBufferError,
     JournalLinkV1, PayloadV1, ReplyRouteV1, check_carrier_floor, check_reply_route_floor,
     open_frame,
 };
 use id_sync::wire_frame::carrier::{self, CarrierClass};
-use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES};
+use id_sync::wire_frame::{
+    ErrorCode, FLAG_ENCRYPTED, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES,
+};
+use proptest::{prop_assert, prop_assert_eq};
 
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
@@ -622,6 +626,163 @@ proptest::proptest! {
             admission.admit(&next_fields.sign(&key(3)).unwrap(), now, never),
             Ok(Admitted::Fresh)
         );
+    }
+}
+
+#[test]
+fn bounded_journal_buffer_releases_a_contiguous_chain_after_its_gap_arrives() {
+    // Oracle: the signed envelopes' journal sequence and predecessor hashes
+    // define the only valid release order, independently of arrival order.
+    let make_entry = |seq: u64, previous: [u8; 32], id: u8| {
+        let mut entry = fields(0, id, &[id]);
+        entry.body_kind = BodyKindV1::JournalAppend;
+        entry.journal_link = Some(JournalLinkV1 {
+            start_id: [0xA1; 32],
+            prev_hash: previous,
+            seq,
+        });
+        entry.sign(&key(3)).unwrap()
+    };
+
+    let first = make_entry(0, [0; 32], 0xA2);
+    let second = make_entry(1, first.content_hash().unwrap(), 0xA3);
+    let third = make_entry(2, second.content_hash().unwrap(), 0xA4);
+    let mut buffer = JournalBuffer::new(4);
+
+    assert!(buffer.push(third.clone()).unwrap().is_empty());
+    assert!(buffer.push(second.clone()).unwrap().is_empty());
+    assert_eq!(buffer.buffered_len(), 2);
+    let released = buffer.push(first.clone()).unwrap();
+    assert_eq!(
+        released
+            .iter()
+            .map(|entry| entry.fields.journal_link.as_ref().unwrap().seq)
+            .collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    assert_eq!(
+        released
+            .iter()
+            .map(CanonicalEnvelopeV1::content_hash)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap(),
+        vec![
+            first.content_hash().unwrap(),
+            second.content_hash().unwrap(),
+            third.content_hash().unwrap()
+        ]
+    );
+    assert_eq!(buffer.buffered_len(), 0);
+}
+
+#[test]
+fn canonical_ingress_buffers_carrier_arrival_and_admits_the_released_journal_in_order() {
+    // Oracle: the signed journal links define order regardless of carrier arrival;
+    // admission must receive only the contiguous prefix and mark exact replay duplicate.
+    let make_entry = |seq: u64, previous: [u8; 32], id: u8| {
+        let mut entry = fields(0, id, &[id]);
+        entry.body_kind = BodyKindV1::JournalAppend;
+        entry.journal_link = Some(JournalLinkV1 {
+            start_id: [0xD1; 32],
+            prev_hash: previous,
+            seq,
+        });
+        entry.sign(&key(3)).unwrap()
+    };
+    let first = make_entry(0, [0; 32], 0xD2);
+    let second = make_entry(1, first.content_hash().unwrap(), 0xD3);
+    let unit = |entry: &CanonicalEnvelopeV1| {
+        let frame_bytes = entry.to_frame(carrier_frame(), Some(&route())).unwrap();
+        carrier::wrap(CarrierClass::Text, &frame_bytes).unwrap()
+    };
+    let first_unit = unit(&first);
+    let second_unit = unit(&second);
+    let mut ingress = CanonicalIngress::new(4);
+
+    assert_eq!(
+        ingress.receive("email", 1, &second_unit, 1_200_000, |_| false),
+        Ok(IngressOutcome::Buffered { waiting: 1 })
+    );
+    assert_eq!(
+        ingress.receive("email", 1, &first_unit, 1_200_000, |_| false),
+        Ok(IngressOutcome::Admitted(vec![
+            Admitted::Fresh,
+            Admitted::Fresh
+        ]))
+    );
+    assert_eq!(
+        ingress.receive("email", 1, &first_unit, 1_200_000, |_| false),
+        Ok(IngressOutcome::Admitted(vec![Admitted::Duplicate]))
+    );
+}
+
+#[test]
+fn canonical_ingress_does_not_trust_an_unsigned_encrypted_frame_flag_for_its_floor() {
+    // Oracle: carrier floors use the registered carrier tier unless encryption
+    // has separate proof; a mutable frame flag alone cannot raise that tier.
+    let mut carrier_frame = carrier_frame();
+    carrier_frame.flags |= FLAG_ENCRYPTED;
+    let frame_bytes = envelope().to_frame(carrier_frame, Some(&route())).unwrap();
+    let unit = carrier::wrap(CarrierClass::Text, &frame_bytes).unwrap();
+    let mut ingress = CanonicalIngress::new(4);
+
+    assert_eq!(
+        ingress.receive("email", 2, &unit, 1_200_000, |_| false),
+        Err(IngressError::Envelope(EnvelopeError::CarrierDowngrade {
+            carrier: "email".to_owned(),
+            tier: 1,
+            required: 2,
+        }))
+    );
+}
+
+#[test]
+fn bounded_journal_buffer_refuses_to_exceed_its_waiting_capacity() {
+    // Oracle: buffered_len never exceeds the configured bound, even when
+    // several successors arrive before their predecessor.
+    let make_gap = |seq: u64, id: u8| {
+        let mut entry = fields(0, id, &[id]);
+        entry.body_kind = BodyKindV1::JournalAppend;
+        entry.journal_link = Some(JournalLinkV1 {
+            start_id: [0xB1; 32],
+            prev_hash: [id; 32],
+            seq,
+        });
+        entry.sign(&key(3)).unwrap()
+    };
+    let mut buffer = JournalBuffer::new(1);
+    assert!(buffer.push(make_gap(3, 0xB2)).unwrap().is_empty());
+    assert_eq!(buffer.buffered_len(), 1);
+    assert_eq!(
+        buffer.push(make_gap(4, 0xB3)),
+        Err(JournalBufferError::Full { limit: 1 })
+    );
+    assert_eq!(buffer.buffered_len(), 1);
+}
+
+proptest::proptest! {
+    #[test]
+    fn journal_buffer_never_exceeds_its_bound_for_any_waiting_sequence(seq in 1_u64..u64::MAX - 1) {
+        // Oracle: the configured capacity is an invariant over every
+        // forward gap, regardless of the sequence number that arrives.
+        let make_gap = |sequence: u64, id: u8| {
+            let mut entry = fields(0, id, &[id]);
+            entry.body_kind = BodyKindV1::JournalAppend;
+            entry.journal_link = Some(JournalLinkV1 {
+                start_id: [0xC1; 32],
+                prev_hash: [id; 32],
+                seq: sequence,
+            });
+            entry.sign(&key(3)).unwrap()
+        };
+        let mut buffer = JournalBuffer::new(1);
+        prop_assert!(buffer.push(make_gap(seq, 0xC2)).unwrap().is_empty());
+        prop_assert_eq!(buffer.buffered_len(), 1);
+        prop_assert_eq!(
+            buffer.push(make_gap(seq + 1, 0xC3)),
+            Err(JournalBufferError::Full { limit: 1 })
+        );
+        prop_assert_eq!(buffer.buffered_len(), 1);
     }
 }
 

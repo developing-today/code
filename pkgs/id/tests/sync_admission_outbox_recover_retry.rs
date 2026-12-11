@@ -54,7 +54,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -104,12 +110,14 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use id::admission::{HookId, OutboxEvent, OutboxHook};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 struct FlakyOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -132,12 +140,18 @@ fn sync_admission_outbox_failure_recovers_on_retry() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+    pipeline.register_outbox(Arc::new(FlakyOut(
+        HookId::new("o1").unwrap(),
+        fail.clone(),
+        cnt.clone(),
+    )));
     let admission = SyncAdmission::new(pipeline, Arc::new(Mutex::new(RevocationRegistry::new())));
 
     let ev = signed_event(41, 0, None);
     let env = carrier_domain(SYNC_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
-    let _ = admission.admit(&mut store, op("sy-ob-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
+    let _ = admission
+        .admit(&mut store, op("sy-ob-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap();
     assert_eq!(cnt.load(Ordering::SeqCst), 0);
 
     fail.store(false, Ordering::SeqCst);

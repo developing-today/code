@@ -1,7 +1,13 @@
 //! Non-Ed25519 suite carrier gate refusal oracle for SyncAdmission
 //! (P-ING-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -137,8 +143,12 @@ struct FailIfCalledPrepare {
 }
 
 impl PrepareHook for FailIfCalledPrepare {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { "ns/never" }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        "ns/never"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.calls.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -174,7 +184,8 @@ fn unsupported_signature_suite_is_refused_before_hooks() {
             &env,
             &context("alice", TENANT_A),
             1000,
-        ).unwrap_err();
+        )
+        .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(prep_calls.load(Ordering::SeqCst), 0);
     assert!(!store.event_applied(&event.id).unwrap());

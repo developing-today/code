@@ -46,7 +46,10 @@ impl TimeRange {
     /// The range covering all time.
     #[must_use]
     pub const fn all() -> Self {
-        Self { start: None, end: None }
+        Self {
+            start: None,
+            end: None,
+        }
     }
 
     /// Whether `time` falls in the range.
@@ -118,7 +121,11 @@ impl Area {
     /// The whole of one namespace, for all time.
     #[must_use]
     pub fn whole_namespace(namespace: impl Into<String>) -> Self {
-        Self { namespace: namespace.into(), path_prefix: Vec::new(), time: TimeRange::all() }
+        Self {
+            namespace: namespace.into(),
+            path_prefix: Vec::new(),
+            time: TimeRange::all(),
+        }
     }
 
     /// Whether `point` lies inside the area on all three axes.
@@ -162,7 +169,11 @@ impl Area {
             return None;
         };
         let time = self.time.intersect(&other.time)?;
-        Some(Self { namespace: self.namespace.clone(), path_prefix, time })
+        Some(Self {
+            namespace: self.namespace.clone(),
+            path_prefix,
+            time,
+        })
     }
 }
 
@@ -213,7 +224,10 @@ mod tests {
         let a = area("home", &["docs"], Some(0), Some(300));
         let b = area("home", &["docs", "shared"], Some(100), Some(500));
         let both = a.intersect(&b);
-        assert_eq!(both, Some(area("home", &["docs", "shared"], Some(100), Some(300))));
+        assert_eq!(
+            both,
+            Some(area("home", &["docs", "shared"], Some(100), Some(300)))
+        );
         // Intersection is symmetric.
         assert_eq!(b.intersect(&a), both);
     }
@@ -221,10 +235,19 @@ mod tests {
     #[test]
     fn disjoint_areas_have_no_intersection() {
         let a = area("home", &["docs"], Some(0), Some(100));
-        assert_eq!(a.intersect(&area("work", &["docs"], Some(0), Some(100))), None);
-        assert_eq!(a.intersect(&area("home", &["pics"], Some(0), Some(100))), None);
+        assert_eq!(
+            a.intersect(&area("work", &["docs"], Some(0), Some(100))),
+            None
+        );
+        assert_eq!(
+            a.intersect(&area("home", &["pics"], Some(0), Some(100))),
+            None
+        );
         // Touching ranges share no instant (end-exclusive).
-        assert_eq!(a.intersect(&area("home", &["docs"], Some(100), Some(200))), None);
+        assert_eq!(
+            a.intersect(&area("home", &["docs"], Some(100), Some(200))),
+            None
+        );
     }
 
     #[test]

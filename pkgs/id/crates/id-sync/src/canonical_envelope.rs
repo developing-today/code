@@ -40,11 +40,12 @@
 //!   conflict.
 //!
 //! Golden vectors and cross-carrier parity are pinned in
-//! `tests/id_env_v1.rs`. Later slices of #21548 wire this into the
-//! live carriers themselves and add the journal buffering of
-//! Theorem 5.
+//! `tests/id_env_v1.rs`. [`CanonicalIngress::receive`] is the shared
+//! carrier boundary: network adapters hand it one carrier unit and it
+//! unwraps, verifies, buffers journal gaps and performs receipt-time
+//! admission before returning an outcome.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
@@ -850,7 +851,7 @@ pub enum AdmissionError {
     Envelope(#[from] EnvelopeError),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Track {
     last_nonce: u64,
     recent: VecDeque<([u8; 16], [u8; 32])>,
@@ -865,10 +866,183 @@ struct JournalTrack {
 /// Receipt-time admission state: replay nonces and recent envelope IDs
 /// per `(issuer, audience)`, plus journal heads per `(issuer, audience,
 /// start_id)`.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Admission {
     tracks: HashMap<([u8; 32], Vec<u8>), Track>,
     journals: HashMap<([u8; 32], Vec<u8>, [u8; 32]), JournalTrack>,
+}
+
+/// Maximum number of journal streams retained by one waiting buffer.
+pub const MAX_JOURNAL_BUFFER_STREAMS: usize = 128;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct JournalBufferKey {
+    issuer: [u8; 32],
+    audience: Vec<u8>,
+    start_id: [u8; 32],
+}
+
+#[derive(Debug, Default, Clone)]
+struct JournalBufferTrack {
+    next_seq: u64,
+    last_hash: [u8; 32],
+    waiting: BTreeMap<u64, CanonicalEnvelopeV1>,
+}
+
+/// Errors reported while buffering out-of-order journal entries.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum JournalBufferError {
+    /// The envelope is not a journal append.
+    #[error("journal buffer requires a journal-linked append")]
+    MissingJournalLink,
+    /// A successor cannot be released because its predecessor hash differs.
+    #[error("journal predecessor hash does not match at sequence {0}")]
+    JournalFork(u64),
+    /// A different envelope reused a sequence that is still waiting.
+    #[error("journal sequence {0} was buffered with different content")]
+    JournalConflict(u64),
+    /// The bounded waiting queue has no free slot.
+    #[error("journal waiting buffer is full (limit {limit})")]
+    Full {
+        /// Maximum number of waiting envelopes.
+        limit: usize,
+    },
+    /// The stream reached `u64::MAX` and cannot advance.
+    #[error("journal sequence is exhausted")]
+    JournalExhausted,
+    /// The audience could not be encoded for the journal key.
+    #[error(transparent)]
+    Envelope(#[from] EnvelopeError),
+}
+
+/// Bounded, per-receiver waiting state for unordered journal carriers.
+///
+/// Callers verify and authorize envelopes before buffering them. `push`
+/// releases only a contiguous, hash-linked prefix beginning at sequence
+/// zero; unresolved successors remain queued until their predecessor
+/// arrives. Each instance bounds waiting envelopes and retains at most
+/// [`MAX_JOURNAL_BUFFER_STREAMS`] stream heads.
+#[derive(Debug, Clone)]
+pub struct JournalBuffer {
+    limit: usize,
+    waiting: usize,
+    streams: HashMap<JournalBufferKey, JournalBufferTrack>,
+}
+
+impl JournalBuffer {
+    /// A buffer that can hold at most `limit` unresolved envelopes.
+    #[must_use]
+    pub fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            waiting: 0,
+            streams: HashMap::new(),
+        }
+    }
+
+    /// Buffers an envelope and returns every newly contiguous entry in
+    /// journal order.
+    ///
+    /// Identical redelivery of an entry still waiting is ignored. A
+    /// different envelope reusing its sequence is refused. Entries are
+    /// returned only when their sequence and predecessor hash extend the
+    /// released prefix.
+    pub fn push(
+        &mut self,
+        envelope: CanonicalEnvelopeV1,
+    ) -> Result<Vec<CanonicalEnvelopeV1>, JournalBufferError> {
+        let fields = &envelope.fields;
+        let link = fields
+            .journal_link
+            .as_ref()
+            .filter(|_| fields.body_kind == BodyKindV1::JournalAppend)
+            .ok_or(JournalBufferError::MissingJournalLink)?;
+        let content = envelope.content_hash()?;
+        let audience = postcard::to_allocvec(&fields.audience)
+            .map_err(|error| EnvelopeError::Malformed(error.to_string()))?;
+        let key = JournalBufferKey {
+            issuer: fields.issuer,
+            audience,
+            start_id: link.start_id,
+        };
+
+        if !self.streams.contains_key(&key) && self.streams.len() >= MAX_JOURNAL_BUFFER_STREAMS {
+            return Err(JournalBufferError::Full {
+                limit: MAX_JOURNAL_BUFFER_STREAMS,
+            });
+        }
+        let track = self.streams.entry(key).or_default();
+        if link.seq < track.next_seq {
+            return Ok(Vec::new());
+        }
+        if let Some(existing) = track.waiting.get(&link.seq) {
+            return if existing.content_hash()? == content {
+                Ok(Vec::new())
+            } else {
+                Err(JournalBufferError::JournalConflict(link.seq))
+            };
+        }
+
+        if link.seq > track.next_seq {
+            if self.waiting >= self.limit {
+                return Err(JournalBufferError::Full { limit: self.limit });
+            }
+            track.waiting.insert(link.seq, envelope);
+            self.waiting += 1;
+            return Ok(Vec::new());
+        }
+
+        // Validate the whole newly contiguous prefix before mutating state.
+        // This keeps a bad queued successor from making earlier ready
+        // entries disappear behind an error result.
+        let mut candidates = vec![envelope];
+        let mut expected_seq = track.next_seq;
+        let mut expected_hash = track.last_hash;
+        let mut candidate_hashes = Vec::new();
+        loop {
+            let candidate = candidates
+                .last()
+                .ok_or(JournalBufferError::MissingJournalLink)?;
+            let candidate_link = candidate
+                .fields
+                .journal_link
+                .as_ref()
+                .ok_or(JournalBufferError::MissingJournalLink)?;
+            if candidate_link.seq != expected_seq || candidate_link.prev_hash != expected_hash {
+                return Err(JournalBufferError::JournalFork(candidate_link.seq));
+            }
+            let hash = candidate.content_hash()?;
+            candidate_hashes.push(hash);
+            expected_hash = hash;
+            expected_seq = expected_seq
+                .checked_add(1)
+                .ok_or(JournalBufferError::JournalExhausted)?;
+            if let Some(next) = track.waiting.get(&expected_seq) {
+                candidates.push(next.clone());
+            } else {
+                break;
+            }
+        }
+
+        for candidate in candidates.iter().skip(1) {
+            if let Some(link) = candidate.fields.journal_link.as_ref() {
+                track.waiting.remove(&link.seq);
+                self.waiting -= 1;
+            }
+        }
+        track.next_seq = expected_seq;
+        track.last_hash = candidate_hashes
+            .last()
+            .copied()
+            .ok_or(JournalBufferError::MissingJournalLink)?;
+        Ok(candidates)
+    }
+
+    /// Number of unresolved envelopes waiting for predecessors.
+    #[must_use]
+    pub fn buffered_len(&self) -> usize {
+        self.waiting
+    }
 }
 
 impl Admission {
@@ -976,5 +1150,115 @@ impl Admission {
             );
         }
         Ok(Admitted::Fresh)
+    }
+}
+
+/// A verified carrier unit that reached receipt-time admission.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum IngressError {
+    /// The carrier name has no registered wire encoding.
+    #[error("unknown ID-ENV carrier {0}")]
+    UnknownCarrier(String),
+    /// The carrier framing or frame bytes are malformed.
+    #[error(transparent)]
+    Frame(#[from] FrameError),
+    /// The carrier does not meet the receiver's declared security floor.
+    #[error(transparent)]
+    Envelope(#[from] EnvelopeError),
+    /// The bounded journal waiting buffer rejected this entry.
+    #[error(transparent)]
+    JournalBuffer(#[from] JournalBufferError),
+    /// Receipt-time validation or admission refused this envelope.
+    #[error(transparent)]
+    Admission(#[from] AdmissionError),
+}
+
+/// Result of one carrier delivery through the shared ID-ENV ingress.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IngressOutcome {
+    /// A forward journal gap is retained until its predecessor arrives.
+    Buffered {
+        /// Total unresolved envelopes after this delivery.
+        waiting: usize,
+    },
+    /// One or more envelopes were admitted in journal order.
+    Admitted(Vec<Admitted>),
+}
+
+/// Shared carrier ingress: unwrap, verify, buffer journal gaps and admit
+/// newly contiguous envelopes at receipt time.
+#[derive(Debug)]
+pub struct CanonicalIngress {
+    admission: Admission,
+    journal_buffer: JournalBuffer,
+}
+
+impl CanonicalIngress {
+    /// Creates ingress state with a bound on unresolved journal entries.
+    #[must_use]
+    pub fn new(max_waiting_journal_entries: usize) -> Self {
+        Self {
+            admission: Admission::new(),
+            journal_buffer: JournalBuffer::new(max_waiting_journal_entries),
+        }
+    }
+
+    /// Processes a stream, message, text or IDBUNDLE carrier unit.
+    ///
+    /// The carrier name selects its registered framing and security tier.
+    /// The receiver's `min_security_tier` is checked before the signed
+    /// envelope is admitted. State changes are committed only if every
+    /// newly released journal entry passes receipt-time admission.
+    pub fn receive(
+        &mut self,
+        carrier_name: &str,
+        min_security_tier: u8,
+        unit: &[u8],
+        now_ms: u64,
+        revoked: impl Fn(&[u8; 32]) -> bool,
+    ) -> Result<IngressOutcome, IngressError> {
+        let class = carrier::class_of(carrier_name)
+            .ok_or_else(|| IngressError::UnknownCarrier(carrier_name.to_owned()))?;
+        let frame_bytes = carrier::unwrap(class, unit)?;
+        let frame = FrameV1::decode(&frame_bytes)?;
+        // The frame flag is outside the signed envelope. Only a caller
+        // with separate cryptographic proof may claim the encrypted-payload
+        // exception in `check_carrier_floor`; this shared ingress cannot.
+        check_carrier_floor(carrier_name, min_security_tier, false)?;
+        let (envelope, _) = open_frame(&frame_bytes)?;
+
+        if envelope.fields.journal_link.is_none() {
+            let admitted = self.admission.admit(&envelope, now_ms, revoked)?;
+            return Ok(IngressOutcome::Admitted(vec![admitted]));
+        }
+
+        // Work on candidate state so an admission refusal cannot consume
+        // buffered entries or advance the journal head.
+        let mut journal_buffer = self.journal_buffer.clone();
+        let mut admission = self.admission.clone();
+        let released = journal_buffer.push(envelope.clone())?;
+        if released.is_empty() {
+            match admission.admit(&envelope, now_ms, &revoked) {
+                Ok(admitted) => {
+                    self.journal_buffer = journal_buffer;
+                    self.admission = admission;
+                    return Ok(IngressOutcome::Admitted(vec![admitted]));
+                }
+                Err(AdmissionError::JournalGap { .. }) => {
+                    let waiting = journal_buffer.buffered_len();
+                    self.journal_buffer = journal_buffer;
+                    return Ok(IngressOutcome::Buffered { waiting });
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+
+        let admitted = released
+            .iter()
+            .map(|entry| admission.admit(entry, now_ms, &revoked))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.journal_buffer = journal_buffer;
+        self.admission = admission;
+        Ok(IngressOutcome::Admitted(admitted))
     }
 }

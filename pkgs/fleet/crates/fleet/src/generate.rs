@@ -255,6 +255,17 @@ pub enum IdEncoding {
     Base16Lower,
     /// Lowercase base 36, preserving leading zero bytes.
     Base36Lower,
+    /// Bitcoin Base58 using the alphabet that excludes lookalike glyphs.
+    Base58Btc,
+    /// RFC 4648 §5 base64url (`A–Z`, `a–z`, `0–9`, `-`, `_`) without `=`
+    /// padding. A positional encoding, so every byte round-trips and
+    /// leading zero bytes are preserved.
+    Base64UrlNoPad,
+    /// RFC 4648 §6 lowercase base32 without `=` padding.
+    Base32Lower,
+    /// RFC 4648 §4 standard base64 (`A–Z`, `a–z`, `0–9`, `+`, `/`)
+    /// without `=` padding.
+    Base64NoPad,
 }
 
 impl IdEncoding {
@@ -263,6 +274,10 @@ impl IdEncoding {
         match self {
             IdEncoding::Base16Lower => "base16-lower",
             IdEncoding::Base36Lower => "base36-lower",
+            IdEncoding::Base58Btc => "base58-btc",
+            IdEncoding::Base64UrlNoPad => "base64url-nopad",
+            IdEncoding::Base32Lower => "base32-lower",
+            IdEncoding::Base64NoPad => "base64-nopad",
         }
     }
 
@@ -279,6 +294,10 @@ impl IdEncoding {
                 out
             }
             IdEncoding::Base36Lower => encode_base36_lower(bytes),
+            IdEncoding::Base58Btc => encode_base58_btc(bytes),
+            IdEncoding::Base64UrlNoPad => encode_base64url_nopad(bytes),
+            IdEncoding::Base32Lower => encode_base32_lower(bytes),
+            IdEncoding::Base64NoPad => encode_base64_nopad(bytes, BASE64_ALPHABET),
         }
     }
 
@@ -298,13 +317,189 @@ impl IdEncoding {
                 Ok(out)
             }
             IdEncoding::Base36Lower => decode_base36_lower(text),
+            IdEncoding::Base58Btc => decode_base58_btc(text),
+            IdEncoding::Base64UrlNoPad => decode_base64url_nopad(text),
+            IdEncoding::Base32Lower => decode_base32_lower(text),
+            IdEncoding::Base64NoPad => decode_base64_nopad_std(text),
         }
     }
 }
 
+const BASE58_BTC_ALPHABET: &[u8; 58] =
+    b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+fn encode_base58_btc(bytes: &[u8]) -> String {
+    let zero_prefix_len = bytes.iter().take_while(|&&byte| byte == 0).count();
+    let mut digits = Vec::<u8>::new();
+
+    for &byte in &bytes[zero_prefix_len..] {
+        let mut carry = usize::from(byte);
+        for digit in &mut digits {
+            carry += usize::from(*digit) << 8;
+            *digit = (carry % BASE58_BTC_ALPHABET.len()) as u8;
+            carry /= BASE58_BTC_ALPHABET.len();
+        }
+        while carry > 0 {
+            digits.push((carry % BASE58_BTC_ALPHABET.len()) as u8);
+            carry /= BASE58_BTC_ALPHABET.len();
+        }
+    }
+
+    let mut encoded = String::with_capacity(zero_prefix_len + digits.len());
+    encoded.extend(std::iter::repeat_n('1', zero_prefix_len));
+    for digit in digits.iter().rev() {
+        encoded.push(char::from(BASE58_BTC_ALPHABET[usize::from(*digit)]));
+    }
+    encoded
+}
+
+fn decode_base58_btc(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    let zero_prefix_len = text.bytes().take_while(|&byte| byte == b'1').count();
+    let mut little_endian = vec![0u8];
+
+    for byte in text.bytes().skip(zero_prefix_len) {
+        let digit = BASE58_BTC_ALPHABET
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or(IdEncodingError::InvalidDigit)?;
+        let mut carry = digit;
+        for value_byte in &mut little_endian {
+            let value = usize::from(*value_byte) * BASE58_BTC_ALPHABET.len() + carry;
+            *value_byte = value as u8;
+            carry = value >> 8;
+        }
+        while carry > 0 {
+            little_endian.push(carry as u8);
+            carry >>= 8;
+        }
+    }
+
+    while little_endian.last() == Some(&0) {
+        little_endian.pop();
+    }
+    little_endian.reverse();
+    let mut decoded = vec![0; zero_prefix_len];
+    decoded.extend(little_endian);
+    if encode_base58_btc(&decoded) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
+}
+
+/// Decode a canonical unpadded base64 string in the given alphabet,
+/// rejecting padding, characters outside the alphabet, and non-zero
+/// padding bits in the final chunk (which would let several strings
+/// decode to the same bytes).
+fn decode_base64_nopad(text: &str, alphabet: &[u8; 64]) -> Result<Vec<u8>, IdEncodingError> {
+    if text.bytes().any(|byte| byte == b'=') {
+        // `=` terminates a padded form; this profile is unpadded.
+        return Err(IdEncodingError::NonCanonical);
+    }
+
+    let mut decoded = Vec::with_capacity(text.len() / 4 * 3 + 3);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let value = alphabet
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or(IdEncodingError::InvalidDigit)?;
+        buffer = (buffer << 6) | value as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            decoded.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    if bits >= 6 {
+        // No byte count encodes to a string of length 1 (mod 4).
+        return Err(IdEncodingError::NonCanonical);
+    }
+    if buffer != 0 {
+        // Leftover bits must be zero for the encoding to be canonical.
+        return Err(IdEncodingError::NonCanonical);
+    }
+    if encode_base64_nopad(&decoded, alphabet) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
+}
+
+/// Decode a canonical `base64url-nopad` string (RFC 4648 §5).
+fn decode_base64url_nopad(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    decode_base64_nopad(text, BASE64URL_ALPHABET)
+}
+
+/// Decode a canonical `base64-nopad` string (RFC 4648 §4).
+fn decode_base64_nopad_std(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    decode_base64_nopad(text, BASE64_ALPHABET)
+}
+
+const BASE32_LOWER_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+fn encode_base32_lower(bytes: &[u8]) -> String {
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(5) * 8);
+    let mut buffer = 0u16;
+    let mut bits = 0u32;
+    for &byte in bytes {
+        buffer = (buffer << 8) | u16::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            encoded.push(char::from(
+                BASE32_LOWER_ALPHABET[usize::from((buffer >> bits) as u8 & 0x1f)],
+            ));
+            buffer &= (1u16 << bits) - 1;
+        }
+    }
+    if bits > 0 {
+        encoded.push(char::from(
+            BASE32_LOWER_ALPHABET[usize::from((buffer << (5 - bits)) as u8 & 0x1f)],
+        ));
+    }
+    encoded
+}
+
+fn decode_base32_lower(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    if text.len() % 8 == 1 || text.len() % 8 == 3 || text.len() % 8 == 6 {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    let mut decoded = Vec::with_capacity(text.len() * 5 / 8);
+    let mut buffer = 0u16;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let value = BASE32_LOWER_ALPHABET
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or_else(|| match byte {
+                b'A'..=b'Z' | b'=' => IdEncodingError::NonCanonical,
+                _ => IdEncodingError::InvalidDigit,
+            })?;
+        buffer = (buffer << 5) | value as u16;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            decoded.push((buffer >> bits) as u8);
+            buffer &= (1u16 << bits) - 1;
+        }
+    }
+    if buffer != 0 || encode_base32_lower(&decoded) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
+}
+
 /// Registered identifier encodings in stable iteration order.
 pub const fn id_encodings() -> &'static [IdEncoding] {
-    &[IdEncoding::Base16Lower, IdEncoding::Base36Lower]
+    &[
+        IdEncoding::Base16Lower,
+        IdEncoding::Base36Lower,
+        IdEncoding::Base58Btc,
+        IdEncoding::Base64UrlNoPad,
+        IdEncoding::Base32Lower,
+        IdEncoding::Base64NoPad,
+    ]
 }
 
 /// Why an identifier display string could not be decoded.
@@ -876,6 +1071,77 @@ pub fn materialize(
         Material::Public(p) => p,
     };
     sink.accept(&artifact.receipt(), material)
+}
+
+/// A stdout sink that writes only the selected artifact's material bytes.
+/// Receipts and diagnostics remain outside the material stream; secret bytes
+/// still require an explicit [`OutputPolicy::reveal_secret`] opt-in through
+/// [`materialize`].
+pub struct StdoutSink<W> {
+    writer: W,
+}
+
+impl<W: Write> StdoutSink<W> {
+    /// Wrap stdout or another byte writer for deterministic testing.
+    pub fn new(writer: W) -> Self {
+        Self { writer }
+    }
+
+    /// Return the wrapped writer after materialization.
+    pub fn into_inner(self) -> W {
+        self.writer
+    }
+}
+
+impl<W: Write> Sink for StdoutSink<W> {
+    fn accept(
+        &mut self,
+        _receipt: &serde_json::Value,
+        material: &[u8],
+    ) -> Result<(), GenerateError> {
+        self.writer
+            .write_all(material)
+            .map_err(|_| GenerateError::SinkFailure("unable to write stdout material"))
+    }
+}
+
+/// A JSON-lines sink with a material-free receipt and a distinct
+/// RFC 4648 Base64 field for the artifact bytes. Secrets still pass through
+/// [`materialize`] and require explicit reveal.
+pub struct JsonSink<W> {
+    writer: W,
+}
+
+impl<W: Write> JsonSink<W> {
+    pub fn new(writer: W) -> Self {
+        Self { writer }
+    }
+
+    pub fn into_inner(self) -> W {
+        self.writer
+    }
+}
+
+impl<W: Write> Sink for JsonSink<W> {
+    fn accept(
+        &mut self,
+        receipt: &serde_json::Value,
+        material: &[u8],
+    ) -> Result<(), GenerateError> {
+        // Keep the encoded secret in a zeroizing buffer and stream it
+        // directly; the receipt itself remains unchanged and material-free.
+        let encoded = encode_base64_standard_padded(material);
+        self.writer
+            .write_all(b"{\"receipt\":")
+            .map_err(|_| GenerateError::SinkFailure("unable to write JSON material"))?;
+        serde_json::to_writer(&mut self.writer, receipt)
+            .map_err(|_| GenerateError::SinkFailure("unable to serialize JSON receipt"))?;
+        self.writer
+            .write_all(b",\"material_base64\":\"")
+            .and_then(|()| self.writer.write_all(&encoded))
+            .and_then(|()| self.writer.write_all(b"\"}\n"))
+            .map_err(|_| GenerateError::SinkFailure("unable to write JSON material"))
+    }
 }
 
 /// A filesystem sink for one public artifact and its separate secret.
@@ -1904,26 +2170,36 @@ pub const TOKEN_URLSAFE_ENTROPY_BITS: u32 = 256;
 const BASE64URL_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// Encodes `bytes` in the `base64url-nopad` profile: RFC 4648 §5,
-/// no padding. The output length is `ceil(8 * bytes.len() / 6)`
-/// characters drawn only from [`BASE64URL_ALPHABET`].
-fn encode_base64url_nopad(bytes: &[u8]) -> String {
+/// The RFC 4648 §4 standard alphabet, in index order.
+const BASE64_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Encodes `bytes` without `=` padding in the given 64-character
+/// alphabet. The output length is `ceil(8 * bytes.len() / 6)`.
+fn encode_base64_nopad(bytes: &[u8], alphabet: &[u8; 64]) -> String {
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b0 = u32::from(chunk[0]);
         let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
         let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
         let n = (b0 << 16) | (b1 << 8) | b2;
-        text.push(BASE64URL_ALPHABET[(n >> 18) as usize & 0x3f] as char);
-        text.push(BASE64URL_ALPHABET[(n >> 12) as usize & 0x3f] as char);
+        text.push(alphabet[(n >> 18) as usize & 0x3f] as char);
+        text.push(alphabet[(n >> 12) as usize & 0x3f] as char);
         if chunk.len() > 1 {
-            text.push(BASE64URL_ALPHABET[(n >> 6) as usize & 0x3f] as char);
+            text.push(alphabet[(n >> 6) as usize & 0x3f] as char);
         }
         if chunk.len() > 2 {
-            text.push(BASE64URL_ALPHABET[n as usize & 0x3f] as char);
+            text.push(alphabet[n as usize & 0x3f] as char);
         }
     }
     text
+}
+
+/// Encodes `bytes` in the `base64url-nopad` profile: RFC 4648 §5,
+/// no padding. The output length is `ceil(8 * bytes.len() / 6)`
+/// characters drawn only from [`BASE64URL_ALPHABET`].
+fn encode_base64url_nopad(bytes: &[u8]) -> String {
+    encode_base64_nopad(bytes, BASE64URL_ALPHABET)
 }
 
 /// Generate one URL-safe bearer token artifact.
@@ -2874,6 +3150,176 @@ mod tests {
         ));
         assert!(!public_path.exists(), "denied output created a public file");
         assert!(!secret_path.exists(), "denied output created a secret file");
+    }
+
+    /// Oracle: stdout contains exactly the selected material bytes; receipts
+    /// and diagnostics stay out of the material stream, and secrets require
+    /// an explicit reveal policy before any bytes are written.
+    #[test]
+    fn stdout_sink() {
+        let mut public_entropy = CountingEntropy::new(0x20);
+        let public = generate(
+            &GenerateRequest {
+                classification: Classification::Public,
+                ..GenerateRequest::secret_random_bytes(16)
+            },
+            &mut public_entropy,
+            None,
+        )
+        .unwrap();
+        let receipt = public.receipt().to_string();
+        let mut stdout = Vec::new();
+        materialize(
+            &public,
+            &mut StdoutSink::new(&mut stdout),
+            OutputPolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(stdout, public.public().unwrap());
+        assert!(!String::from_utf8_lossy(&stdout).contains(&receipt));
+
+        let mut secret_entropy = CountingEntropy::new(0x80);
+        let secret = generate(
+            &GenerateRequest::secret_random_bytes(16),
+            &mut secret_entropy,
+            None,
+        )
+        .unwrap();
+        let mut denied_stdout = Vec::new();
+        assert!(matches!(
+            materialize(
+                &secret,
+                &mut StdoutSink::new(&mut denied_stdout),
+                OutputPolicy::default(),
+            ),
+            Err(GenerateError::SinkDenied(_))
+        ));
+        assert!(denied_stdout.is_empty());
+
+        let secret_material = secret.secret().unwrap().expose();
+        let secret_receipt = secret.receipt().to_string();
+        let mut revealed_stdout = Vec::new();
+        materialize(
+            &secret,
+            &mut StdoutSink::new(&mut revealed_stdout),
+            OutputPolicy {
+                reveal_secret: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(revealed_stdout, secret_material);
+        assert!(!String::from_utf8_lossy(&revealed_stdout).contains(&secret_receipt));
+        assert_no_material(&secret_receipt, secret_material);
+    }
+
+    /// Oracle: JSON contains one material-free receipt plus a distinct
+    /// base64 material field; secret output is empty until reveal is explicit.
+    #[test]
+    fn json_sink_keeps_receipt_separate_from_material() {
+        let mut public_entropy = CountingEntropy::new(0x20);
+        let public = generate(
+            &GenerateRequest {
+                classification: Classification::Public,
+                ..GenerateRequest::secret_random_bytes(16)
+            },
+            &mut public_entropy,
+            None,
+        )
+        .unwrap();
+        let mut public_json = Vec::new();
+        materialize(
+            &public,
+            &mut JsonSink::new(&mut public_json),
+            OutputPolicy::default(),
+        )
+        .unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&public_json).unwrap();
+        assert_eq!(envelope["receipt"], public.receipt());
+        assert_eq!(envelope.as_object().unwrap().len(), 2);
+        assert_eq!(
+            envelope["material_base64"],
+            String::from_utf8(encode_base64_standard_padded(public.public().unwrap()).to_vec())
+                .unwrap()
+        );
+        assert!(envelope["receipt"].get("material").is_none());
+
+        let mut secret_entropy = CountingEntropy::new(0x80);
+        let secret = generate(
+            &GenerateRequest::secret_random_bytes(16),
+            &mut secret_entropy,
+            None,
+        )
+        .unwrap();
+        let mut denied_json = Vec::new();
+        assert!(matches!(
+            materialize(
+                &secret,
+                &mut JsonSink::new(&mut denied_json),
+                OutputPolicy::default(),
+            ),
+            Err(GenerateError::SinkDenied(_))
+        ));
+        assert!(denied_json.is_empty());
+
+        let secret_receipt = secret.receipt();
+        let secret_material = secret.secret().unwrap().expose();
+        assert_no_material(&secret_receipt.to_string(), secret_material);
+        let mut revealed_json = Vec::new();
+        materialize(
+            &secret,
+            &mut JsonSink::new(&mut revealed_json),
+            OutputPolicy {
+                reveal_secret: true,
+            },
+        )
+        .unwrap();
+        let revealed: serde_json::Value = serde_json::from_slice(&revealed_json).unwrap();
+        assert_eq!(revealed["receipt"], secret_receipt);
+        assert_eq!(revealed.as_object().unwrap().len(), 2);
+        assert_eq!(
+            revealed["material_base64"],
+            String::from_utf8(encode_base64_standard_padded(secret_material).to_vec()).unwrap()
+        );
+        assert!(!revealed["receipt"].to_string().contains(
+            &String::from_utf8(encode_base64_standard_padded(secret_material).to_vec()).unwrap()
+        ));
+    }
+
+    /// Oracle: writer-provided errors (which may contain material) never
+    /// escape as diagnostics; the sink exposes only a static failure.
+    #[test]
+    fn json_sink_redacts_writer_errors() {
+        struct FailingWriter;
+        impl Write for FailingWriter {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("sensitive-writer-message"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let error = JsonSink::new(FailingWriter)
+            .accept(&serde_json::json!({}), b"secret")
+            .unwrap_err();
+        assert!(!error.to_string().contains("sensitive-writer-message"));
+        assert!(!format!("{error:?}").contains("sensitive-writer-message"));
+    }
+
+    proptest! {
+        // Oracle: parsing the envelope preserves the original receipt and
+        // independently decoding its Base64 field recovers arbitrary bytes.
+        #[test]
+        fn json_sink_binary_round_trip(material in proptest::collection::vec(any::<u8>(), 0..1024)) {
+            let receipt = serde_json::json!({"classification": "public", "locator": "quote\"\\\n"});
+            let mut sink = JsonSink::new(Vec::new());
+            sink.accept(&receipt, &material).unwrap();
+            let envelope: serde_json::Value = serde_json::from_slice(&sink.into_inner()).unwrap();
+            prop_assert_eq!(&envelope["receipt"], &receipt);
+            // Decode through the ID registry's canonical decoder.
+            let encoded = envelope["material_base64"].as_str().unwrap();
+            let decoded = decode_base64_nopad_std(encoded.trim_end_matches('=')).unwrap();
+            prop_assert_eq!(decoded, material);
+        }
     }
 
     #[test]
@@ -3994,7 +4440,14 @@ mod tests {
         assert_eq!(ID_ENCODING_REGISTRY_VERSION, 1);
         assert_eq!(
             id_encodings(),
-            &[IdEncoding::Base16Lower, IdEncoding::Base36Lower]
+            &[
+                IdEncoding::Base16Lower,
+                IdEncoding::Base36Lower,
+                IdEncoding::Base58Btc,
+                IdEncoding::Base64UrlNoPad,
+                IdEncoding::Base32Lower,
+                IdEncoding::Base64NoPad,
+            ]
         );
         let encoding = id_encodings()[0];
         assert_eq!(encoding.as_str(), "base16-lower");
@@ -4021,6 +4474,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn id_encoding_base58_has_stable_vector_and_preserves_zeroes() {
+        let encoding = id_encodings()
+            .iter()
+            .copied()
+            .find(|encoding| encoding.as_str() == "base58-btc")
+            .expect("Base58 must be in the ID encoding registry");
+        assert_eq!(encoding.encode(&[0x00, 0x00, 0x01, 0x02]), "115T");
+        assert_eq!(encoding.decode("115T").unwrap(), [0x00, 0x00, 0x01, 0x02]);
+        assert_eq!(encoding.decode("0"), Err(IdEncodingError::InvalidDigit));
+    }
+
     proptest! {
         #[test]
         fn id_encoding_base16_round_trips(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
@@ -4035,6 +4500,248 @@ mod tests {
             let encoded = IdEncoding::Base36Lower.encode(&bytes);
             let decoded = IdEncoding::Base36Lower.decode(&encoded);
             prop_assert_eq!(decoded, Ok(bytes));
+        }
+
+        #[test]
+        fn id_encoding_base58_round_trips(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
+            let encoding = id_encodings()
+                .iter()
+                .copied()
+                .find(|encoding| encoding.as_str() == "base58-btc")
+                .expect("Base58 must be in the ID encoding registry");
+            let encoded = encoding.encode(&bytes);
+            let decoded = encoding.decode(&encoded);
+            prop_assert_eq!(decoded, Ok(bytes));
+        }
+
+        // Oracle: decoding the canonical encoding must preserve every source
+        // byte, including leading zero bytes.
+        #[test]
+        fn id_encoding_base64url_round_trips(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
+            let encoding = IdEncoding::Base64UrlNoPad;
+            let encoded = encoding.encode(&bytes);
+            let decoded = encoding.decode(&encoded);
+            prop_assert_eq!(decoded, Ok(bytes));
+        }
+    }
+
+    /// Oracle: the RFC 4648 §5 vectors in unpadded form, plus leading-zero
+    /// prefixes, must match the base64url alphabet.
+    #[test]
+    fn id_encoding_base64url_preserves_leading_zero_bytes() {
+        assert_eq!(IdEncoding::Base64UrlNoPad.as_str(), "base64url-nopad");
+        // RFC 4648 §10 vectors, unpadded.
+        for (plain, encoded) in [
+            ("", ""),
+            ("f", "Zg"),
+            ("fo", "Zm8"),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg"),
+            ("fooba", "Zm9vYmE"),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(
+                IdEncoding::Base64UrlNoPad.encode(plain.as_bytes()),
+                encoded,
+                "encoding {plain:?}"
+            );
+            assert_eq!(
+                IdEncoding::Base64UrlNoPad.decode(encoded),
+                Ok(plain.as_bytes().to_vec()),
+                "decoding {encoded:?}"
+            );
+        }
+        assert_eq!(IdEncoding::Base64UrlNoPad.encode(&[0x00]), "AA");
+        assert_eq!(IdEncoding::Base64UrlNoPad.decode("AA"), Ok(vec![0x00]));
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.encode(&[0x00, 0x00, 0x01]),
+            "AAAB"
+        );
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.decode("AAAB"),
+            Ok(vec![0x00, 0x00, 0x01])
+        );
+    }
+
+    /// Oracle: only the unique unpadded canonical form decodes; padding,
+    /// an out-of-alphabet byte, an impossible length, and non-zero trailing
+    /// bits are each rejected.
+    #[test]
+    fn id_encoding_base64url_rejects_noncanonical_and_invalid() {
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.decode("Zg=="),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.decode("Zh"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.decode("A"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.decode("Zg!"),
+            Err(IdEncodingError::InvalidDigit)
+        );
+    }
+
+    /// Oracle: RFC 4648 §6 vectors in lowercase unpadded form, plus
+    /// leading-zero prefixes, must match the base32 alphabet.
+    #[test]
+    fn id_encoding_base32_preserves_leading_zero_bytes() {
+        assert_eq!(IdEncoding::Base32Lower.as_str(), "base32-lower");
+        for (plain, encoded) in [
+            ("", ""),
+            ("f", "my"),
+            ("fo", "mzxq"),
+            ("foo", "mzxw6"),
+            ("foob", "mzxw6yq"),
+            ("fooba", "mzxw6ytb"),
+            ("foobar", "mzxw6ytboi"),
+        ] {
+            assert_eq!(
+                IdEncoding::Base32Lower.encode(plain.as_bytes()),
+                encoded,
+                "encoding {plain:?}"
+            );
+            assert_eq!(
+                IdEncoding::Base32Lower.decode(encoded),
+                Ok(plain.as_bytes().to_vec()),
+                "decoding {encoded:?}"
+            );
+        }
+        assert_eq!(IdEncoding::Base32Lower.encode(&[0x00]), "aa");
+        assert_eq!(IdEncoding::Base32Lower.decode("aa"), Ok(vec![0x00]));
+        assert_eq!(IdEncoding::Base32Lower.encode(&[0x00, 0x00, 0x01]), "aaaac");
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("aaaac"),
+            Ok(vec![0x00, 0x00, 0x01])
+        );
+    }
+
+    /// Oracle: base32 accepts only its lowercase alphabet; padding,
+    /// uppercase, an out-of-alphabet byte, impossible lengths, and
+    /// non-zero trailing bits are each rejected.
+    #[test]
+    fn id_encoding_base32_rejects_noncanonical_and_invalid() {
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("MY======"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("MY"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("m"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("mz"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("mza"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("MZ"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32Lower.decode("mzxw6yt!"),
+            Err(IdEncodingError::InvalidDigit)
+        );
+    }
+
+    /// Oracle: RFC 4648 §4 vectors in unpadded form, plus leading-zero
+    /// prefixes, must match the standard base64 alphabet.
+    #[test]
+    fn id_encoding_base64_preserves_leading_zero_bytes() {
+        assert_eq!(IdEncoding::Base64NoPad.as_str(), "base64-nopad");
+        for (plain, encoded) in [
+            ("", ""),
+            ("f", "Zg"),
+            ("fo", "Zm8"),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg"),
+            ("fooba", "Zm9vYmE"),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(
+                IdEncoding::Base64NoPad.encode(plain.as_bytes()),
+                encoded,
+                "encoding {plain:?}"
+            );
+            assert_eq!(
+                IdEncoding::Base64NoPad.decode(encoded),
+                Ok(plain.as_bytes().to_vec()),
+                "decoding {encoded:?}"
+            );
+        }
+        assert_eq!(IdEncoding::Base64NoPad.encode(&[0x00]), "AA");
+        assert_eq!(IdEncoding::Base64NoPad.decode("AA"), Ok(vec![0x00]));
+        assert_eq!(IdEncoding::Base64NoPad.encode(&[0x00, 0x00, 0x01]), "AAAB");
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("AAAB"),
+            Ok(vec![0x00, 0x00, 0x01])
+        );
+        // The URL-safe `_` and `-` characters are outside this alphabet,
+        // while `/` and `+` are in it.
+        assert_eq!(IdEncoding::Base64NoPad.encode(&[0xfb, 0xff, 0xfe]), "+//+");
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("+//+"),
+            Ok(vec![0xfb, 0xff, 0xfe])
+        );
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("-_"),
+            Err(IdEncodingError::InvalidDigit)
+        );
+    }
+
+    /// Oracle: only the unique unpadded canonical form decodes; padding,
+    /// an out-of-alphabet byte, an impossible length, and non-zero
+    /// trailing bits are each rejected.
+    #[test]
+    fn id_encoding_base64_rejects_noncanonical_and_invalid() {
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("Zg=="),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("Zh"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("A"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("Zg!"),
+            Err(IdEncodingError::InvalidDigit)
+        );
+    }
+
+    /// Oracle: every registered encoding encodes and decodes the same
+    /// byte sample exactly once, and rejects a byte outside its alphabet.
+    #[test]
+    fn every_registered_id_encoding_round_trips_and_rejects_invalid() {
+        let sample = [0x00, 0x00, 0x01, 0x02, 0xfe, 0xff];
+        for &encoding in id_encodings() {
+            let text = encoding.encode(&sample);
+            assert_eq!(
+                encoding.decode(&text),
+                Ok(sample.to_vec()),
+                "{} round trip",
+                encoding.as_str()
+            );
+            assert_eq!(
+                encoding.decode("!!"),
+                Err(IdEncodingError::InvalidDigit),
+                "{} must reject a byte outside its alphabet",
+                encoding.as_str()
+            );
         }
     }
 

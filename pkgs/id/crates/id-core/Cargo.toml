@@ -13,7 +13,8 @@ sandbox-exec = ["world-state"]
 # Compatibility aliases for existing downstream feature selections.
 world = ["world-state"]
 sandbox = ["sandbox-exec"]
-web = ["dep:qrcode"]
+qr = ["dep:qrcode"]
+web = ["qr"]
 test-utils = []
 # Registry exit proof for #1061: registers one test-only provider through the
 # provider registry alone (pkgs/id/tests/provider_registry_exit_proof.rs).
