@@ -124,6 +124,43 @@ describe("OpenCodeClient response body boundary (#7085)", () => {
   });
 });
 
+describe("OpenCodeClient response stream failures (#19567; oracle = attributed upstream-error contract)", () => {
+  for (const failure of [
+    new DOMException("response body timed out", "TimeoutError"),
+    new DOMException("response body aborted", "AbortError"),
+    new Error("response stream disconnected"),
+  ]) {
+    test(`sendPrompt attributes a body ${failure.name} to its method/path and preserves the failure message`, async () => {
+      const originalFetch = globalThis.fetch;
+      let requests = 0;
+      globalThis.fetch = (async () => {
+        requests++;
+        // Headers have arrived successfully; only consuming the body fails.
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              controller.error(failure);
+            },
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch;
+      try {
+        const client = new OpenCodeClient("http://opencode.test", authFile("stream.json", JSON.stringify({ password: "pw" })));
+        const err = await client.sendPrompt("ses/body", "hello").catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(OpenCodeError);
+        expect((err as OpenCodeError).status).toBe(502);
+        expect((err as OpenCodeError).httpStatus).toBeUndefined();
+        expect((err as Error).message).toContain("opencode POST /api/session/ses%2Fbody/prompt");
+        expect((err as Error).message).toContain(failure.message);
+        expect(requests).toBe(1);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+  }
+});
+
 describe("OpenCodeClient.getSession (#5555)", () => {
   let stub: ReturnType<typeof Bun.serve>;
   let stubUrl = "";
