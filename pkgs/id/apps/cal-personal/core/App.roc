@@ -1687,7 +1687,9 @@ occurrences = |e, from, to| {
 }
 
 ## Instance starts in `[from, to)` of the event's own clock. COUNT counts
-## every instance from `DTSTART`, including ones an `EXDATE` later removes.
+## valid instances from `DTSTART`, including ones an `EXDATE` later removes.
+## Generated nonexistent wall times are ignored before counting (RFC 5545
+## section 3.3.10); explicit `DTSTART` retains section 3.3.5 interpretation.
 wall_occurrences : Event, U64, U64 -> List(U64)
 wall_occurrences = |e, from, to| {
     k0 = first_period(e, from)
@@ -1733,12 +1735,19 @@ consume = |candidates, e, from, to, emitted, acc| {
             state
         } else if c >= to or (e.count > 0 and state.emitted >= e.count) or (e.until > 0 and c > e.until) {
             { ..state, stop: Bool.True }
+        } else if c != e.start and !wall_time_exists(e.tzid, c) {
+            state
         } else {
             keep = c >= from and !List.any(e.exdates, |x| x == c)
             { stop: Bool.False, emitted: state.emitted + 1, acc: if keep { List.append(state.acc, c) } else { state.acc } }
         }
     })
 }
+
+## A skipped local minute converts back after the spring gap instead of to
+## itself. Overlaps round-trip through their first instance and remain valid.
+wall_time_exists : Str, U64 -> Bool
+wall_time_exists = |zone, local| zone == "" or to_local(zone, to_utc(zone, local)) == local
 
 period_candidates : Event, U64 -> List(U64)
 period_candidates = |e, k| {
@@ -2731,6 +2740,30 @@ expect {
     and wall_occurrences(monthly, from, to) == [monthly.start, local_at(2026, 4, 8, 2, 30), local_at(2026, 5, 8, 2, 30)]
     and wall_occurrences(yearly, from, to) == [yearly.start, local_at(2027, 3, 8, 2, 30), local_at(2028, 3, 8, 2, 30)]
     and wall_occurrences(south, from, to) == [south.start, local_at(2026, 10, 5, 2, 30), local_at(2026, 10, 6, 2, 30)]
+}
+
+# Pinned-zone model oracle: the first minute of each spring gap is absent
+# from DAILY generation, across every supported DST rule (including starts
+# encoded past midnight). The valid days on either side still fill COUNT.
+expect {
+    List.all(List.keep_if(zones, |z| z.save > 0), |z| {
+        gap = dst_bounds(z, 2026).start
+        e = { ..init_event, tzid: z.name, start: gap - minutes_per_day, freq: "DAILY", count: 3 }
+        wall_occurrences(e, e.start, gap + 3 * minutes_per_day) == [e.start, gap + minutes_per_day, gap + 2 * minutes_per_day]
+    })
+}
+
+# Unlimited/UNTIL windows may fast-forward periods. A skipped BYDAY candidate
+# must not stop consumption of the next valid weekday in that same period.
+expect {
+    e = { ..init_event, tzid: "America/New_York", start: local_at(2026, 1, 1, 2, 30), freq: "DAILY" }
+    from = local_at(2026, 3, 8, 0, 0)
+    to = local_at(2026, 3, 11, 0, 0)
+    wanted = [local_at(2026, 3, 9, 2, 30), local_at(2026, 3, 10, 2, 30)]
+    weekly = { ..e, tzid: "Asia/Jerusalem", start: local_at(2026, 3, 20, 2, 30), freq: "WEEKLY", byday: [4, 6], count: 4 }
+    wall_occurrences(e, from, to) == wanted
+    and wall_occurrences({ ..e, until: local_at(2026, 3, 9, 2, 30) }, from, to) == [local_at(2026, 3, 9, 2, 30)]
+    and wall_occurrences(weekly, weekly.start, local_at(2026, 4, 10, 0, 0)) == [weekly.start, local_at(2026, 3, 22, 2, 30), local_at(2026, 3, 29, 2, 30), local_at(2026, 4, 3, 2, 30)]
 }
 
 # EXDATE removes already-counted valid starts; it does not extend COUNT. An
