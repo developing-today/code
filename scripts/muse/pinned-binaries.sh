@@ -3,7 +3,7 @@
 # pinned-source table (scripts/muse/pinned-binaries.tsv, #18344 U5).
 #
 #   scripts/muse/pinned-binaries.sh [--table <path>] [--bin-dir <dir>]
-#                                    (--validate | --report)
+#                                    (--validate | --report | --stage)
 #
 # --validate checks the table's shape only: one exact first header row, unique
 # binary names, and for every pinned row a semver version, an https
@@ -21,14 +21,20 @@
 # reads for the binaries the fleet keeper does not cover. Binaries
 # are looked up in --bin-dir when given, else on PATH.
 #
+# --stage --stage-dir <dir> downloads each pinned artifact, verifies its
+# SHA-256, and extracts binaries into a new directory. It never touches
+# installed binaries; the destination is published only after every
+# artifact succeeds and must not already exist.
+#
 # Command line: the options above, each at most once, in either
-# --opt value or --opt=value form; exactly one of --validate/--report;
-# no positionals. Checked before any subprocess
+# --opt value or --opt=value form; exactly one of --validate/--report/--stage;
+# --stage requires --stage-dir, which is forbidden otherwise; no positionals.
+# Checked before any subprocess
 # (doc/agents/operator-script-argument-contract.md, #3352).
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: pinned-binaries.sh [--table <path>] [--bin-dir <dir>] (--validate | --report)'
+  printf '%s\n' 'Usage: pinned-binaries.sh [--table <path>] [--bin-dir <dir>] (--validate | --report | --stage --stage-dir <new-dir>)'
 }
 die_usage() {
   echo "pinned-binaries: $1" >&2
@@ -37,6 +43,8 @@ die_usage() {
 
 TABLE=""
 BIN_DIR=""
+STAGE_DIR=""
+STAGING_DIR=""
 MODE=""
 while [ $# -gt 0 ]; do
   arg=$1
@@ -47,7 +55,7 @@ while [ $# -gt 0 ]; do
     usage
     exit 0
     ;;
-  --table | --bin-dir)
+  --table | --bin-dir | --stage-dir)
     [ $# -ge 1 ] || die_usage "$arg requires a non-empty value"
     val=$1
     shift
@@ -64,9 +72,13 @@ while [ $# -gt 0 ]; do
       [ -z "$BIN_DIR" ] || die_usage "duplicate --bin-dir"
       BIN_DIR="$val"
       ;;
+    --stage-dir)
+      [ -z "$STAGE_DIR" ] || die_usage "duplicate --stage-dir"
+      STAGE_DIR="$val"
+      ;;
     esac
     ;;
-  --table=* | --bin-dir=*)
+  --table=* | --bin-dir=* | --stage-dir=*)
     opt="${arg%%=*}"
     val="${arg#*=}"
     [ -n "$val" ] || die_usage "$opt requires a non-empty value"
@@ -79,10 +91,14 @@ while [ $# -gt 0 ]; do
       [ -z "$BIN_DIR" ] || die_usage "duplicate --bin-dir"
       BIN_DIR="$val"
       ;;
+    --stage-dir)
+      [ -z "$STAGE_DIR" ] || die_usage "duplicate --stage-dir"
+      STAGE_DIR="$val"
+      ;;
     esac
     ;;
-  --validate | --report)
-    [ -z "$MODE" ] || die_usage "exactly one of --validate/--report"
+  --validate | --report | --stage)
+    [ -z "$MODE" ] || die_usage "exactly one of --validate/--report/--stage"
     MODE="${arg#--}"
     ;;
   -*)
@@ -93,7 +109,9 @@ while [ $# -gt 0 ]; do
     ;;
   esac
 done
-[ -n "$MODE" ] || die_usage "exactly one of --validate/--report is required"
+[ -n "$MODE" ] || die_usage "exactly one of --validate/--report/--stage is required"
+[ "$MODE" = stage ] && [ -z "$STAGE_DIR" ] && die_usage "--stage requires --stage-dir"
+[ "$MODE" != stage ] && [ -n "$STAGE_DIR" ] && die_usage "--stage-dir requires --stage"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TABLE="${TABLE:-$SCRIPT_DIR/pinned-binaries.tsv}"
@@ -146,9 +164,31 @@ validate_header() {
   fi
 }
 
+validate_row_shape() {
+  # Bash treats tabs as IFS whitespace and collapses adjacent delimiters.
+  # Check raw TSV structure before `read` so empty columns cannot shift a
+  # later value into a valid-looking field.
+  awk -F '\t' '
+    /^$/ || /^#/ { next }
+    $1 == "binary" { next }
+    {
+      invalid = (NF != 6)
+      for (i = 1; i <= NF; i++) {
+        if ($i == "") invalid = 1
+      }
+      if (invalid) {
+        printf "pinned-binaries: line %d: row must have exactly six non-empty tab-separated fields\n", NR > "/dev/stderr"
+        errors++
+      }
+    }
+    END { if (errors) exit 1 }
+  ' "$TABLE"
+}
+
 validate() {
   local errors=0 seen="" binary version url sha256 format vargs extra
   validate_header || return 1
+  validate_row_shape || return 1
   while IFS=$'\t' read -r binary version url sha256 format vargs extra; do
     if [ -n "${extra:-}" ]; then
       echo "pinned-binaries: $binary: too many fields" >&2
@@ -246,6 +286,80 @@ report() {
   done < <(rows)
 }
 
+stage() {
+  local parent binary version url sha256 format vargs extra archive
+  validate || return 1
+  [ ! -e "$STAGE_DIR" ] || {
+    echo "pinned-binaries: stage destination already exists: $STAGE_DIR" >&2
+    return 1
+  }
+  parent=$(dirname "$STAGE_DIR")
+  mkdir -p "$parent"
+  STAGING_DIR=$(mktemp -d "$parent/.pinned-binaries-stage.XXXXXX")
+  trap 'rm -rf "${STAGING_DIR:-}"' EXIT
+  while IFS=$'\t' read -r binary version url sha256 format vargs extra; do
+    [ "$version" != "-" ] || continue
+    archive=$(mktemp "$STAGING_DIR/.pinned-binaries-download.XXXXXX")
+    if ! curl --fail --silent --show-error --location --retry 4 --retry-delay 2 \
+      -o "$archive" "$url"; then
+      rm -f "$archive"
+      echo "pinned-binaries: $binary: download failed" >&2
+      return 1
+    fi
+    if ! printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --status -; then
+      rm -f "$archive"
+      echo "pinned-binaries: $binary: sha256 mismatch" >&2
+      return 1
+    fi
+    case "$format" in
+    tgz | zip)
+      python3 - "$archive" "$STAGING_DIR/$binary" "$binary" "$format" <<'PY'
+import os
+import sys
+import tarfile
+import zipfile
+
+archive, destination, binary, fmt = sys.argv[1:]
+if fmt == "zip":
+    with zipfile.ZipFile(archive) as source:
+        matches = [name for name in source.namelist()
+                   if os.path.basename(name) == binary and not name.endswith("/")]
+        if len(matches) != 1:
+            raise SystemExit(f"expected one {binary} member in zip")
+        data = source.read(matches[0])
+else:
+    with tarfile.open(archive, "r:gz") as source:
+        matches = [member for member in source.getmembers()
+                   if os.path.basename(member.name) == binary and member.isfile()]
+        if len(matches) != 1:
+            raise SystemExit(f"expected one {binary} member in tarball")
+        stream = source.extractfile(matches[0])
+        if stream is None:
+            raise SystemExit(f"could not read {binary} from tarball")
+        data = stream.read()
+with open(destination, "wb") as output:
+    output.write(data)
+PY
+      ;;
+    bz2)
+      bzip2 --decompress --stdout "$archive" >"$STAGING_DIR/$binary"
+      ;;
+    esac
+    chmod 755 "$STAGING_DIR/$binary"
+    rm -f "$archive"
+  done < <(rows)
+  # A destination can appear while artifacts are downloading. GNU mv -n
+  # leaves it untouched but returns success on that no-op, so confirm the
+  # staging source was actually moved before disabling cleanup.
+  if ! mv -nT "$STAGING_DIR" "$STAGE_DIR" || [ -e "$STAGING_DIR" ]; then
+    echo "pinned-binaries: stage destination appeared before publication: $STAGE_DIR" >&2
+    return 1
+  fi
+  STAGING_DIR=""
+  trap - EXIT
+  echo "pinned-binaries: staged verified binaries in $STAGE_DIR"
+}
+
 case "$MODE" in
 validate)
   if validate; then
@@ -257,5 +371,8 @@ validate)
 report)
   validate || exit 1
   report
+  ;;
+stage)
+  stage
   ;;
 esac
