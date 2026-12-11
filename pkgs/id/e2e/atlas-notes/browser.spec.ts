@@ -215,7 +215,7 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     await expect(owner.getByRole("status")).toContainText("Reader A ID session active");
     await expect(reader.getByRole("status")).toContainText("Reader A ID session active");
     await reader.getByLabel("ID session").selectOption("reader-b");
-    await expect(reader.getByRole("status")).toContainText("Reader B ID session active");
+    await expect(reader.getByRole("status")).toContainText("Reader B session active");
 
     await owner.getByRole("button", { name: "Create Reader A sample notes" }).click();
     await expect(owner.getByRole("status")).toContainText("note-a@r2 and note-b@r1");
@@ -252,7 +252,7 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     await reader.reload();
     await expect(reader.getByRole("status")).toContainText("Reader A ID session active");
     await reader.getByLabel("ID session").selectOption("reader-b");
-    await expect(reader.getByRole("status")).toContainText("Reader B ID session active");
+    await expect(reader.getByRole("status")).toContainText("Reader B session active");
     await search(reader, "orchard");
     await expect(reader.getByRole("status")).toHaveText("No matching notes.");
 
