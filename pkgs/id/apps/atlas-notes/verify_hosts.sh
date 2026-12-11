@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Build both production binaries, then exercise the same running app with both hosts.
+# Use a Fleet runner with the ID/Atlas pinned toolchain, Bun, Node and Chromium.
+set -euo pipefail
+repo=$(git rev-parse --show-toplevel)
+app_dir="$repo/pkgs/id/apps/atlas-notes"
+id_workspace="$repo/pkgs/id"
+atlas_workspace="$repo/pkgs/atlas-search"
+id_target=${ID_NOTES_ID_TARGET:-${CARGO_TARGET_DIR:-$id_workspace/target}}
+atlas_target=${ID_NOTES_ATLAS_TARGET:-${CARGO_TARGET_DIR:-$atlas_workspace/target}}
+# Resolve relative cache paths before changing working directory.
+id_target=$(realpath -m "$id_target")
+atlas_target=$(realpath -m "$atlas_target")
+(cd "$id_workspace" && cargo build --locked --target-dir "$id_target" -p id-core --bin id-atlas-notes)
+(cd "$atlas_workspace" && cargo build --locked --target-dir "$atlas_target" -p atlas-search --bin atlas-search)
+id_binary="$id_target/debug/id-atlas-notes"
+atlas_binary="$atlas_target/debug/atlas-search"
+export ID_APPS_DIR="$id_workspace/apps"
+python3 "$app_dir/verify_policy.py" --binary "$id_binary" --atlas-binary "$atlas_binary"
+python3 "$app_dir/verify_policy.py" --binary "$id_binary"
+log=$(mktemp)
+"$id_binary" --port 0 --atlas-binary "$atlas_binary" >"$log" &
+server_pid=$!
+cleanup() {
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+    rm -f "$log"
+}
+trap cleanup EXIT
+for ((i=0; i<200; i++)); do
+    if ! kill -0 "$server_pid" 2>/dev/null; then cat "$log"; exit 1; fi
+    if rg -q 'http://127\.0\.0\.1:' "$log"; then break; fi
+    sleep 0.1
+done
+cat "$log"
+base_url=$(sed -nE 's|.*(http://127\.0\.0\.1:[0-9]+)/atlas-notes.*|\1|p' "$log" | head -n 1)
+test -n "$base_url"
+python3 "$app_dir/stdio/verify_session.py" --binary "$id_binary" --port "${base_url##*:}"
+cd "$id_workspace/e2e"
+bun install --frozen-lockfile
+export ATLAS_NOTES_BASE_URL="$base_url"
+./node_modules/.bin/playwright test -c atlas-notes.config.ts
