@@ -1,6 +1,7 @@
 //! `id world` subcommand definitions: invites, joins, programs,
 //! records, profiles, and the remaining world-management arguments.
 
+use std::fmt::{self, Formatter};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -129,6 +130,11 @@ pub struct WorldInviteArgs {
     /// Unlimited when omitted.
     #[arg(long, value_name = "N")]
     pub uses: Option<u32>,
+    /// Print one pasteable invitation and its identical QR payload instead
+    /// of the raw capability. Requires an explicit named world and a
+    /// verifiable signed app release; defaults to one use unless --uses is set.
+    #[arg(long)]
+    pub share: bool,
 }
 
 /// The arguments of `id world install`, extracted into
@@ -252,13 +258,22 @@ pub struct WorldDownloadArgs {
 /// (#4751): keeping clap's derive-generated construction in its
 /// own function bounds the stack frame of the parent enum's
 /// `augment_subcommands`.
-#[derive(Args, Debug)]
+#[derive(Args)]
 pub struct WorldJoinArgs {
-    /// The host's node ID (64 hex characters).
-    pub node: String,
+    /// The host's node ID (64 hex characters); paired with --capability.
+    #[arg(required_unless_present = "invitation")]
+    pub node: Option<String>,
     /// Guest capability from `id world invite`.
-    #[arg(long, env = "ID_WORLD_CAPABILITY", hide_env_values = true)]
-    pub capability: String,
+    #[arg(
+        long,
+        env = "ID_WORLD_CAPABILITY",
+        hide_env_values = true,
+        required_unless_present = "invitation"
+    )]
+    pub capability: Option<String>,
+    /// One complete text invitation from `id world invite --share`.
+    #[arg(long, value_name = "TEXT")]
+    pub invitation: Option<String>,
     /// Replay events after this sequence instead of a full snapshot.
     #[arg(long)]
     pub after: Option<u64>,
@@ -297,6 +312,32 @@ pub struct WorldJoinArgs {
     /// signed manifest) to bind the join to as well.
     #[arg(long, value_name = "HASH", requires = "module_hash")]
     pub release_identity: Option<String>,
+}
+
+impl fmt::Debug for WorldJoinArgs {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorldJoinArgs")
+            .field("node", &self.node)
+            .field(
+                "capability",
+                &self.capability.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "invitation",
+                &self.invitation.as_ref().map(|_| "<redacted>"),
+            )
+            .field("after", &self.after)
+            .field("command_mode", &self.command_mode)
+            .field("json", &self.json)
+            .field("via", &self.via)
+            .field("ssh_host_key", &self.ssh_host_key)
+            .field("world", &self.world)
+            .field("addrs", &self.addrs)
+            .field("no_relay", &self.no_relay)
+            .field("module_hash", &self.module_hash)
+            .field("release_identity", &self.release_identity)
+            .finish()
+    }
 }
 
 /// The arguments of `id world sshtunnel`, extracted into
