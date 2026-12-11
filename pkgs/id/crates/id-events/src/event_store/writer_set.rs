@@ -93,10 +93,62 @@ impl EventStore {
     /// Returns body/header validation, storage, or projection errors.
     pub fn stored_owner_version(
         &self,
-        _id: &Hash,
-        _resolution: &Hash,
+        id: &Hash,
+        resolution: &Hash,
     ) -> Result<Option<crate::idset::project::OwnerVersion>, WriterSetStoreError> {
-        Ok(None)
+        use crate::idset::project::OwnerVersion;
+
+        if let Some(set) = self.stored_writer_set(id)? {
+            let event = self
+                .event_by_id(id)?
+                .ok_or(WriterSetStoreError::NoSuchSet(*id))?;
+            let mut frontier = event.header.extensions.after.clone();
+            if let Some(backlink) = event.header.backlink
+                && !frontier.contains(&backlink)
+            {
+                frontier.push(backlink);
+            }
+            let mut groups = Vec::new();
+            let mut seen = Vec::new();
+            for entry in set.entries.iter().chain(set.excludes.0.iter()) {
+                if let crate::idset::Entry::Group { id: group, .. } = entry
+                    && !seen.contains(group)
+                {
+                    seen.push(*group);
+                    groups.push(self.group_members_snapshot(
+                        group,
+                        frontier.clone(),
+                        resolution,
+                    )?);
+                }
+            }
+            return Ok(Some(OwnerVersion::admission(
+                *id, &set, &frontier, resolution, &groups,
+            )?));
+        }
+        let Some(rescind) = self.stored_rescind(id)? else {
+            return Ok(None);
+        };
+        let Some(event) = self.event_by_id(id)? else {
+            return Ok(None);
+        };
+        let owner = resolve::author_of(&event);
+        let seq = u64::from(event.header.seq_num);
+        let mut frontier = event.header.extensions.after.clone();
+        if let Some(backlink) = event.header.backlink
+            && !frontier.contains(&backlink)
+        {
+            frontier.push(backlink);
+        }
+        let groups = match &rescind.target {
+            crate::idset::Entry::Group { id: group, .. } => {
+                vec![self.group_members_snapshot(group, frontier.clone(), resolution)?]
+            }
+            _ => Vec::new(),
+        };
+        Ok(Some(OwnerVersion::rescind(
+            *id, seq, owner, &rescind, &frontier, resolution, &groups,
+        )?))
     }
 
     /// The retained body of the event with this ID, when one was ingested
