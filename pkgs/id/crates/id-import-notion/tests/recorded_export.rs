@@ -11,7 +11,7 @@ use id_import_notion::export::{
     ExportApi, ExportArchive, ExportFileFetcher, ExportKind, MatchConfidence, match_export,
     record_export_matches,
 };
-use id_import_notion::{Acquisition, Inventory, Manifest, NOTION_API_VERSION, NotionApi};
+use id_import_notion::{Acquisition, Inventory, Manifest, NOTION_API_VERSION, NotionApi, Outcome};
 use serde_json::{Value, json};
 
 const ALPHA: &str = "11111111-1111-1111-1111-111111111111";
@@ -419,6 +419,51 @@ fn export_and_api_convert_the_same_corpus_to_the_same_content() {
     let older: Manifest = serde_json::from_value(older).unwrap();
     assert!(older.export_matches.is_empty());
     assert_eq!(older.acquisition, Acquisition::default());
+}
+
+/// Oracle: #22138 — an image whose bytes the export does not carry
+/// stays an image block through normalization, is named exactly once
+/// in the missing-file ledger, and degrades the page's outcome; it
+/// must not collapse into a paragraph that reports clean.
+#[test]
+fn missing_export_image_is_accounted_not_dropped() {
+    let mut manifest = manifest_for(vec![page(ALPHA, "Alpha", None)], &["export"]);
+    assert_eq!(manifest.assign_page_identities(&mut mint).unwrap(), 1);
+
+    // The export carries the page but not the image it references.
+    let alpha_md = format!("# Alpha\n\n![Pic](missing.png)\n");
+    let archive = ExportArchive::from_files(BTreeMap::from([(
+        format!("Alpha {ALPHA_HEX}.md"),
+        alpha_md.into_bytes(),
+    )]))
+    .unwrap();
+    record_export_matches(&mut manifest, &archive);
+    let mut export_api = ExportApi::new(&archive, &manifest).unwrap();
+
+    let conversion = convert_page(
+        &mut export_api,
+        &mut ExportFileFetcher::new(&archive),
+        &mut manifest,
+        ALPHA,
+    )
+    .unwrap();
+
+    let kinds: Vec<&str> = conversion
+        .content
+        .blocks
+        .iter()
+        .map(|b| b.block_type.as_str())
+        .collect();
+    assert_eq!(kinds, ["image"], "the image reference survives normalization");
+    assert_eq!(conversion.missing_files.len(), 1);
+    assert!(conversion.content.blocks[0].missing_file.is_some());
+    assert!(conversion.blobs.is_empty());
+    assert_eq!(manifest.objects[ALPHA].outcome, Outcome::Degraded);
+    assert_eq!(
+        manifest.page_missing_files[ALPHA].len(),
+        1,
+        "the fidelity ledger names the missing file"
+    );
 }
 
 /// Oracle: the original fenced payload's exact UTF-8 bytes at acquisition
