@@ -58,6 +58,17 @@ window and signs the lowest observed updates/second with the named guest/runtime
 and host profile. These observations apply to that fixture and host profile;
 they do not imply a bound for other ECS workloads.
 
+## Reproducible measured-profile evidence (slice 4)
+
+The next evidence slice uses the existing repeated-sample runner with identical
+fixture/build settings on two actual hosts: the Fleet laptop and an automatically
+placed GitHub Actions runner. Host names alone are not evidence: each output must
+include CPU/OS/resource observations, the exact signed base declaration and its
+digest, raw sample rates, and the budget-aware preflight result. Signing uses an
+explicitly nonproduction ephemeral example identity. No production trust or
+cross-workload guarantee is implied. Commands and measured results are recorded
+below after the hosts actually execute them; unavailable profiles remain gaps.
+
 ## Compatibility
 
 `PlatformDeclaration::canonical_bytes()` and all v1 signatures remain unchanged.
