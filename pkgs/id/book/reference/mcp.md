@@ -34,9 +34,9 @@ The bridge is **authority-free**:
 
 Tool definitions are pinned at session start by SHA-256 over their canonical JSON (`BridgeSession::start` / `verify_definitions`). If the definition set changes, the session terminates permanently. This is an anti-poisoning rule: a tool list that changes mid-session is treated as hostile, not as an update.
 
-## The 8 v1 tools
+## The 7 v1 tools
 
-`v1_tool_definitions()` in `mcp_bridge.rs` defines 8 tools, in this pinned order.
+`v1_tool_definitions()` in `mcp_bridge.rs` defines 7 tools, in this pinned order.
 
 | #   | Tool               | Maps to            | Ceiling key      | Parameters                                                                                                                                                                              | Behaviour                                                                                                                                                                                                     |
 | --- | ------------------ | ------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -47,7 +47,6 @@ Tool definitions are pinned at session start by SHA-256 over their canonical JSO
 | 5   | `object.inspect`   | `object.inspect`   | `screen.read`    | `entity_ref` (required, any JSON value; keyed by its JSON string)                                                                                                                       | Local answer from observed `object_changed` diffs. When nothing is known: `"object not in the observed screen state"`. Sends no frame.                                                                        |
 | 6   | `program.invoke`   | `input`            | `program.invoke` | `program`: non-empty string, `object`: non-empty string, `arguments`: string, `screen_revision`: optional `u64`                                                                         | Sends exactly one `{type:"input", data_hex: hex(arguments), screen_revision?}` frame. No chaining: one call, one frame. `program` and `object` are validated here and allowlist-enforced by the policy layer. |
 | 7   | `chat.post`        | `chat.post`        | `chat.post`      | `text: string` (required), `screen_revision`: optional `u64`                                                                                                                            | Sends `{type:"chat", text, screen_revision?}`.                                                                                                                                                                |
-| 8   | `presence.set`     | `presence.set`     | `presence`       | —                                                                                                                                                                                       | Listed but unimplemented in v1: always refused. See below.                                                                                                                                                    |
 
 Session rule: every tool except `world.join` requires a joined session. Calling one before joining returns `NotJoined`.
 
@@ -63,11 +62,18 @@ world.export
 host.exec
 ```
 
-Any other unrecognised name returns `BridgeError::UnknownTool`. The forbidden list and the unknown-tool error are different answers: a forbidden name is a name the surface has considered and excluded; an unknown name was never part of the surface.
+Any other unrecognised name returns `BridgeError::UnknownTool`. The forbidden list and the unknown-tool error are different answers: a forbidden name is a name the surface has considered and excluded; an unknown name is not on the current surface (including a removed name).
 
-### `presence.set`: a pinned tool the bridge always refuses (WEB-13)
+### `presence.set` was removed (WEB-13, resolved)
 
-`presence.set` is one of the 8 pinned `v1_tool_definitions()`, so a client discovering the surface is offered it. Calling it always fails: `tool_action` refuses it unconditionally with `BridgeError::NoFrameMapping`. The reason is structural — presence _is_ the join. There is no presence frame in the world session protocol to map the call onto. That is disagreement WEB-13: the v1 surface lists a tool that can never succeed in v1.
+The surface once pinned an eighth tool, `presence.set`. It could never succeed:
+`tool_action` refused it unconditionally with `BridgeError::NoFrameMapping`
+because presence _is_ the join and the world session protocol has no presence
+frame to map the call onto. That was disagreement WEB-13. #22376 resolved it by
+removing the tool from the definitions and dispatch rather than adding a frame.
+The name now returns `BridgeError::UnknownTool`, like any name outside the
+surface, before or after joining; a session pinned to the seven-tool set
+terminates if presented the former eight-tool set.
 
 ## The policy layer: PolicySession
 
@@ -137,7 +143,7 @@ as a `ParkEvent{kind: "agent_parked", reason: "quota_exhausted", …}`. Parking 
 | `RefusedParked`                                  | The agent is already parked.                                                                                          |
 | `RefusedStaleInput{token, current}`              | The supplied `screen_revision` (`token`) is not the latest observed revision (`current`).                             |
 | `RefusedRateLimit{tool, max_calls, window_secs}` | The tool's sliding-window limit was hit.                                                                              |
-| Bridge-error refusals                            | The underlying bridge returned an error, for example `NotJoined`, `AlreadyJoined`, `UnknownTool` or `NoFrameMapping`. |
+| Bridge-error refusals                            | The underlying bridge returned an error, for example `NotJoined`, `AlreadyJoined` or `UnknownTool`. |
 
 The agent is the audit subject, never its editor: the audit log and the spend figures are exposed to the agent read-only.
 
@@ -156,8 +162,6 @@ chat.post       {text: "hello", screen_revision: 3}
 chat.post       {text: "again", screen_revision: 3}     (revision 4 has since been observed)
                                            → no frame
                                              audit: RefusedStaleInput{token: 3, current: 4}
-presence.set    {…}                        → no frame
-                                             audit: bridge-error refusal, NoFrameMapping
 capability.mint {…}                        → no frame; forbidden name, not a tool
 world.leave     {}                         → ToolAction::Close; no charge
                                              audit: Executed

@@ -1,6 +1,6 @@
 use fleet_queue::work::context::{
-    is_bundle_relative_path, ManifestStatus, SourceStatus, CONTEXT_MANIFEST_SCHEMA_VERSION,
-    MAX_ARTIFACT_PATH_BYTES,
+    CONTEXT_MANIFEST_SCHEMA_VERSION, MAX_ARTIFACT_PATH_BYTES, ManifestStatus, SourceStatus,
+    is_bundle_relative_path,
 };
 
 #[test]

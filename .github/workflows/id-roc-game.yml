@@ -29,6 +29,7 @@ on:
     paths:
       - "pkgs/id/apps/tic-tac-toe/**"
       - "pkgs/id/apps/space-invaders/**"
+      - "pkgs/id/apps/study/**"
       - "pkgs/id/apps/checkers/**"
       - "pkgs/id/apps/chess/**"
       - "pkgs/id/apps/connect-four/**"
@@ -377,6 +378,9 @@ jobs:
 
       - name: Run roc-web-wasm renderer tests
         run: node --test pkgs/id/examples/roc-web-wasm/test/renderer.test.mjs
+
+      - name: Verify compiled Study Cards Web and stdio hosts
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh
 
       - name: Record the standalone web modules in the job summary
         run: |
