@@ -29,14 +29,12 @@ class BrokerOwnershipTests(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         self.client = load_client()
         self.client.OFFSET_DIR = self.dir
-        self.client.BROKER_PID = self.dir / "broker.pid"
         self.client.BROKER_SOCK = self.dir / "broker.sock"
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_deadline_restart_never_kills_or_unlinks_shared_broker(self):
-        self.client.BROKER_PID.write_text("12345")
+    def test_deadline_restart_never_kills_or_unlinks_the_shared_broker(self):
         self.client.BROKER_SOCK.write_text("shared fleet broker socket")
         with patch.object(self.client.os, "kill") as kill:
             self.client._restart_broker()
@@ -44,9 +42,8 @@ class BrokerOwnershipTests(unittest.TestCase):
         self.assertEqual(
             self.client.BROKER_SOCK.read_text(), "shared fleet broker socket"
         )
-        self.assertEqual(self.client.BROKER_PID.read_text(), "12345")
 
-    def test_deadline_restart_is_safe_without_any_pid_or_socket(self):
+    def test_deadline_restart_is_safe_without_any_socket(self):
         with patch.object(self.client.os, "kill") as kill:
             self.client._restart_broker()
         kill.assert_not_called()
@@ -64,8 +61,7 @@ class BrokerOwnershipTests(unittest.TestCase):
         spawn.assert_not_called()
         self.assertEqual(sock.connect.call_count, 1)
 
-    def test_connect_failure_leaves_existing_socket_and_pidfile_untouched(self):
-        self.client.BROKER_PID.write_text("23456")
+    def test_connect_failure_leaves_the_shared_socket_untouched(self):
         self.client.BROKER_SOCK.write_text("socket path owned elsewhere")
         sock = Mock()
         sock.connect.side_effect = OSError("connection refused")
@@ -76,7 +72,6 @@ class BrokerOwnershipTests(unittest.TestCase):
                 self.client._broker_roundtrip("GET", "/health", None)
             )
         spawn.assert_not_called()
-        self.assertEqual(self.client.BROKER_PID.read_text(), "23456")
         self.assertEqual(
             self.client.BROKER_SOCK.read_text(), "socket path owned elsewhere"
         )

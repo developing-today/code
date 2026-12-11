@@ -564,10 +564,8 @@ def _cf_suitable(path, body):
 
 
 BROKER_SOCK = OFFSET_DIR / "broker.sock"
-# Shared by BOTH broker implementations (`fleet proxy serve` and the
-# python laptop-agent-broker.py); this client deliberately does not own
-# their pidfile or lifecycle (code#21932).
-BROKER_PID = OFFSET_DIR / "broker.pid"
+
+
 def _restart_broker():
     """Compatibility no-op: broker lifecycle belongs to the ensure paths.
 
