@@ -4197,14 +4197,15 @@ unblocks = "quotation and annotation features"
 
 [[idea]]
 id = "IDEA-0318"
-title = "presence.set: a pinned tool that can never succeed"
-statement = "The v1 MCP tool list pins `presence.set`, but the bridge refuses it unconditionally with NoFrameMapping because presence is the join itself and no presence frame exists (WEB-13) — the surface needs a design decision: a presence frame or removal from the pinned set."
+title = "presence.set: removed from the pinned v1 tool surface"
+statement = "Resolved 2026-12-11 by #22376: remove unsupported `presence.set` from the pinned v1 MCP definitions and dispatch rather than adding a protocol frame. Presence remains connection-scoped through world.join/world.leave; direct calls to the removed name return UnknownTool. Original question: The v1 MCP tool list pins `presence.set`, but the bridge refuses it unconditionally with NoFrameMapping because presence is the join itself and no presence frame exists (WEB-13) — the surface needs a design decision: a presence frame or removal from the pinned set."
 area = "platform-and-language"
 kind = "open-question"
 size = "S"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/concepts/mcp-and-agents.md"]
+status = "landed"
+issues = [22376]
+sources = ["pkgs/id/book/concepts/mcp-and-agents.md", "pkgs/id/crates/id-caps/tests/mcp_bridge_surface.rs", "https://github.com/developing-today/code/pull/22454"]
 depends_on = "shell contract frame vocabulary"
 unblocks = "a coherent v1 agent surface"
 
