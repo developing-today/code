@@ -1,10 +1,10 @@
 //! Separately signed, measured performance evidence bound to a platform
 //! declaration without changing that declaration's canonical v1 bytes.
 
-use ed25519_dalek::{Signer as _, SigningKey};
+use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _};
+use sha2::{Digest as _, Sha256};
 
-use crate::declaration::ProviderIdentity;
-use crate::platform_declaration::PlatformDeclaration;
+use crate::platform_declaration::SignedPlatformDeclaration;
 
 /// Version of the signed performance evidence sidecar.
 pub const PERFORMANCE_EVIDENCE_FORMAT_VERSION: u32 = 1;
@@ -37,9 +37,9 @@ pub struct PlatformPerformanceEvidence {
     pub entity_count: u64,
     /// Number of update operations in the workload.
     pub update_count: u64,
-    /// Ordered query profile exercised by the fixture.
+    /// Sorted, unique query profile exercised by the fixture.
     pub query_profile: Vec<String>,
-    /// Ordered component access profile observed by the fixture.
+    /// Sorted, unique component access profile observed by the fixture.
     pub component_access: Vec<String>,
     /// Stable name for the measured host profile.
     pub host_profile: String,
@@ -104,7 +104,10 @@ impl SignedPlatformPerformanceEvidence {
     #[must_use]
     pub fn sign(evidence: PlatformPerformanceEvidence, key: &SigningKey) -> Self {
         let signature = key.sign(&evidence.canonical_bytes()).to_bytes();
-        Self { evidence, signature }
+        Self {
+            evidence,
+            signature,
+        }
     }
 }
 
@@ -124,18 +127,144 @@ pub enum PerformanceEvidenceRefusal {
     UnsupportedFormat(u32),
     /// The evidence names a different declaration digest.
     BaseDeclarationMismatch,
+    /// The signed base declaration failed its v1 signature or format checks.
+    InvalidBaseDeclaration,
     /// The signature does not verify against the platform identity.
     BadSignature,
+    /// A required field is empty or malformed.
+    InvalidField(&'static str),
+    /// A measurement needed to establish a throughput bound is zero.
+    ZeroMeasurement(&'static str),
+    /// A signed profile list is empty, unsorted, or contains a duplicate.
+    InvalidProfile(&'static str),
 }
 
-/// Classify evidence. This failing-first stub reports absent and present evidence
-/// as unknown until signature, version, and declaration binding checks are added.
+/// Classify optional evidence. Absence is unknown; supplied evidence is trusted
+/// only after its shape, declaration digest, and signature are validated.
 pub fn classify_performance_evidence<'a>(
-    _declaration: &PlatformDeclaration,
+    declaration: &SignedPlatformDeclaration,
     evidence: Option<&'a SignedPlatformPerformanceEvidence>,
 ) -> Result<PerformanceEvidenceStatus<'a>, PerformanceEvidenceRefusal> {
-    let _ = evidence;
-    Ok(PerformanceEvidenceStatus::Unknown)
+    declaration
+        .verify_and_validate(None)
+        .map_err(|_| PerformanceEvidenceRefusal::InvalidBaseDeclaration)?;
+    let Some(signed) = evidence else {
+        return Ok(PerformanceEvidenceStatus::Unknown);
+    };
+    signed.verify_for(declaration)?;
+    Ok(PerformanceEvidenceStatus::Verified(&signed.evidence))
+}
+
+impl SignedPlatformPerformanceEvidence {
+    /// Verify the evidence shape, its declaration digest, and its signature.
+    pub fn verify_for(
+        &self,
+        declaration: &SignedPlatformDeclaration,
+    ) -> Result<(), PerformanceEvidenceRefusal> {
+        declaration
+            .verify_and_validate(None)
+            .map_err(|_| PerformanceEvidenceRefusal::InvalidBaseDeclaration)?;
+        let base = &declaration.declaration;
+        let evidence = &self.evidence;
+        if evidence.format_version != PERFORMANCE_EVIDENCE_FORMAT_VERSION {
+            return Err(PerformanceEvidenceRefusal::UnsupportedFormat(
+                evidence.format_version,
+            ));
+        }
+        if !is_sha256_hex(&evidence.base_declaration_digest)
+            || evidence.base_declaration_digest != base.digest()
+        {
+            return Err(PerformanceEvidenceRefusal::BaseDeclarationMismatch);
+        }
+        validate_evidence(evidence)?;
+        let key = base
+            .identity
+            .verifying_key()
+            .map_err(|_| PerformanceEvidenceRefusal::BadSignature)?;
+        let signature = Signature::from_bytes(&self.signature);
+        key.verify(&evidence.canonical_bytes(), &signature)
+            .map_err(|_| PerformanceEvidenceRefusal::BadSignature)
+    }
+}
+
+impl PlatformPerformanceEvidence {
+    /// SHA-256 content address of this evidence's canonical bytes.
+    #[must_use]
+    pub fn digest(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(self.canonical_bytes());
+        to_hex(&hasher.finalize())
+    }
+}
+
+fn validate_evidence(
+    evidence: &PlatformPerformanceEvidence,
+) -> Result<(), PerformanceEvidenceRefusal> {
+    if !is_sha256_hex(&evidence.fixture_digest) {
+        return Err(PerformanceEvidenceRefusal::InvalidField("fixture_digest"));
+    }
+    for (name, value) in [
+        ("guest", evidence.guest.as_str()),
+        ("guest_version", evidence.guest_version.as_str()),
+        ("runtime", evidence.runtime.as_str()),
+        ("runtime_version", evidence.runtime_version.as_str()),
+        ("fixture", evidence.fixture.as_str()),
+        ("fixture_version", evidence.fixture_version.as_str()),
+        ("host_profile", evidence.host_profile.as_str()),
+        ("cpu_model", evidence.cpu_model.as_str()),
+        ("os_release", evidence.os_release.as_str()),
+    ] {
+        if value.trim().is_empty() {
+            return Err(PerformanceEvidenceRefusal::InvalidField(name));
+        }
+    }
+    validate_profile("query_profile", &evidence.query_profile)?;
+    validate_profile("component_access", &evidence.component_access)?;
+    for (name, value) in [
+        ("entity_count", evidence.entity_count),
+        ("update_count", evidence.update_count),
+        ("cpu_cores", u64::from(evidence.cpu_cores)),
+        ("memory_bytes", evidence.memory_bytes),
+        (
+            "minimum_updates_per_second",
+            evidence.minimum_updates_per_second,
+        ),
+        ("sample_count", u64::from(evidence.sample_count)),
+        ("measurement_window_ms", evidence.measurement_window_ms),
+    ] {
+        if value == 0 {
+            return Err(PerformanceEvidenceRefusal::ZeroMeasurement(name));
+        }
+    }
+    Ok(())
+}
+
+fn validate_profile(
+    name: &'static str,
+    values: &[String],
+) -> Result<(), PerformanceEvidenceRefusal> {
+    if values.is_empty()
+        || values.iter().any(|value| value.trim().is_empty())
+        || values.windows(2).any(|pair| pair[0] >= pair[1])
+    {
+        return Err(PerformanceEvidenceRefusal::InvalidProfile(name));
+    }
+    Ok(())
+}
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
 }
 
 fn append_bytes(out: &mut Vec<u8>, value: &[u8]) {
@@ -159,25 +288,29 @@ fn append_strings(out: &mut Vec<u8>, values: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform_declaration::gemini_platform_declaration;
-    use ed25519_dalek::SigningKey;
+    use crate::declaration::ProviderIdentity;
+    use crate::platform_declaration::{SignedPlatformDeclaration, gemini_platform_declaration};
+    use ed25519_dalek::{Signer as _, SigningKey};
 
     fn key() -> SigningKey {
         SigningKey::from_bytes(&[7_u8; 32])
     }
 
-    fn declaration() -> PlatformDeclaration {
-        gemini_platform_declaration(
-            ProviderIdentity::from_verifying_key(&key().verifying_key()),
-            1,
-            1_700_000_000,
+    fn declaration() -> SignedPlatformDeclaration {
+        SignedPlatformDeclaration::sign(
+            gemini_platform_declaration(
+                ProviderIdentity::from_verifying_key(&key().verifying_key()),
+                1,
+                1_700_000_000,
+            ),
+            &key(),
         )
     }
 
-    fn evidence(declaration: &PlatformDeclaration) -> PlatformPerformanceEvidence {
+    fn evidence(declaration: &SignedPlatformDeclaration) -> PlatformPerformanceEvidence {
         PlatformPerformanceEvidence {
             format_version: PERFORMANCE_EVIDENCE_FORMAT_VERSION,
-            base_declaration_digest: declaration.digest(),
+            base_declaration_digest: declaration.declaration.digest(),
             guest: "roc-world-example".to_string(),
             guest_version: "sha256:guest-fixture-v1".to_string(),
             runtime: "roc-wasm".to_string(),
@@ -216,5 +349,102 @@ mod tests {
             classify_performance_evidence(&declaration, Some(&signed)),
             Ok(PerformanceEvidenceStatus::Verified(_))
         ));
+    }
+
+    #[test]
+    fn changed_payload_or_base_declaration_is_refused() {
+        let declaration = declaration();
+        let signed = SignedPlatformPerformanceEvidence::sign(evidence(&declaration), &key());
+        let mut changed = signed.clone();
+        changed.evidence.minimum_updates_per_second += 1;
+        assert_eq!(
+            changed.verify_for(&declaration),
+            Err(PerformanceEvidenceRefusal::BadSignature)
+        );
+
+        let mut wrong_base = signed;
+        wrong_base.evidence.base_declaration_digest = "b".repeat(64);
+        wrong_base.signature = key()
+            .sign(&wrong_base.evidence.canonical_bytes())
+            .to_bytes();
+        assert_eq!(
+            wrong_base.verify_for(&declaration),
+            Err(PerformanceEvidenceRefusal::BaseDeclarationMismatch)
+        );
+    }
+
+    #[test]
+    fn invalid_measurements_and_profiles_are_refused() {
+        let declaration = declaration();
+        let mut unsupported = evidence(&declaration);
+        unsupported.format_version += 1;
+        let signed = SignedPlatformPerformanceEvidence::sign(unsupported, &key());
+        assert_eq!(
+            signed.verify_for(&declaration),
+            Err(PerformanceEvidenceRefusal::UnsupportedFormat(
+                PERFORMANCE_EVIDENCE_FORMAT_VERSION + 1
+            ))
+        );
+
+        let mut invalid = evidence(&declaration);
+        invalid.minimum_updates_per_second = 0;
+        let signed = SignedPlatformPerformanceEvidence::sign(invalid, &key());
+        assert_eq!(
+            signed.verify_for(&declaration),
+            Err(PerformanceEvidenceRefusal::ZeroMeasurement(
+                "minimum_updates_per_second"
+            ))
+        );
+
+        let mut invalid = evidence(&declaration);
+        invalid.query_profile.swap(0, 1);
+        let signed = SignedPlatformPerformanceEvidence::sign(invalid, &key());
+        assert_eq!(
+            signed.verify_for(&declaration),
+            Err(PerformanceEvidenceRefusal::InvalidProfile("query_profile"))
+        );
+    }
+
+    #[test]
+    fn canonical_evidence_has_no_presentation_cadence_field() {
+        let declaration = declaration();
+        let evidence = evidence(&declaration);
+        let canonical = evidence.canonical_bytes();
+        assert_eq!(evidence.digest().len(), 64);
+        assert!(
+            !canonical
+                .windows(b"refresh".len())
+                .any(|window| window == b"refresh")
+        );
+        assert!(
+            !canonical
+                .windows(b"frame-rate".len())
+                .any(|window| window == b"frame-rate")
+        );
+    }
+
+    #[test]
+    fn existing_platform_declaration_v1_fixture_stays_byte_stable() {
+        let signed = declaration();
+        assert_eq!(
+            signed.declaration.digest(),
+            "4079d5164ff110997051c1d3ff7db2c8e9ebe344447877aecd5a85cebb7b343d"
+        );
+        assert_eq!(
+            to_hex(&signed.signature),
+            "d9e647842f30ab14fc50949af89c50f106f52952afd7a960c0352ed743d0a71c635805ecf4059097e071755254cf49d5b858c99958a8912bee862380dd44e90d"
+        );
+        assert!(signed.verify_signature().is_ok());
+    }
+
+    #[test]
+    fn invalid_base_declaration_is_not_trusted() {
+        let mut invalid_base = declaration();
+        invalid_base.declaration.platform.clear();
+        let evidence = SignedPlatformPerformanceEvidence::sign(evidence(&invalid_base), &key());
+        assert_eq!(
+            evidence.verify_for(&invalid_base),
+            Err(PerformanceEvidenceRefusal::InvalidBaseDeclaration)
+        );
     }
 }

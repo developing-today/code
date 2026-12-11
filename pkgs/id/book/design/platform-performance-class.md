@@ -1,0 +1,47 @@
+# Signed platform performance evidence
+
+## Decision
+
+Measured workload performance is a separately versioned, domain-separated signed
+extension bound to the SHA-256 digest of an existing `PlatformDeclaration` v1.
+The platform identity signs the extension. The extension does not add fields to
+the v1 declaration, alter its reserved extension set, or change its canonical
+bytes or signatures.
+
+The v1 extension uses the domain `id.platform-performance-evidence.v1` and an
+explicit `format_version`. Its canonical bytes bind:
+
+- the exact base declaration digest;
+- the guest identity and pinned guest and runtime versions;
+- a deterministic workload fixture name, version and digest, with entity and
+  update counts;
+- the query and component access profiles exercised by that fixture;
+- the measured host profile, CPU model, core count, memory and OS release; and
+- the minimum observed updates per second, sample count and measurement window.
+
+Presentation cadence is deliberately absent. Refresh rate describes how a
+result is displayed; it does not change the guest's canonical state or measured
+update throughput.
+
+## Verification and meaning
+
+An absent sidecar is `Unknown`. A reader must not infer a performance class or
+guarantee from functional capability compatibility alone. A present sidecar is
+usable only when the base declaration's v1 shape and signature validate, its
+typed fields validate, its base digest matches the exact declaration, and the
+sidecar signature verifies against that declaration's platform identity. The
+measured bound applies only to the named guest/runtime, fixture, access profile
+and host profile.
+
+The first implementation slice defines and verifies this wire boundary. It does
+not select a universal performance class, benchmark multiple hosts, or add the
+evidence to platform preflight. Those results remain unknown until a later slice
+publishes reproducible measurements and integrates them into diagnostics.
+
+## Compatibility
+
+`PlatformDeclaration::canonical_bytes()` and all v1 signatures remain unchanged.
+The stable Gemini declaration digest and signature are pinned by the
+`existing_platform_declaration_v1_fixture_stays_byte_stable` test. Future
+changes to the sidecar's signed fields require a new evidence format version and
+domain separator.
