@@ -522,6 +522,21 @@ impl MigrationRecord {
     /// a renewal by the same holder — so any copy of the previous token is
     /// fenced the moment the new one exists. Taking over an expired lease is
     /// the recovery path for a dead operator.
+    /// Acquire or renew the durable operator lease and return its
+    /// machine-boundary response as a relative-time wire lease.
+    ///
+    /// The record remains the CAS authority and keeps its absolute deadline;
+    /// only the response is converted to the unified wire form.
+    pub fn acquire_lease_wire(
+        &mut self,
+        expected_version: u64,
+        holder: &str,
+        now_ms: u64,
+        lease_ttl_ms: u64,
+    ) -> Result<WireLease, MigrationError> {
+        todo!("the migration lease response boundary is not implemented yet")
+    }
+
     pub fn acquire_lease(
         &mut self,
         expected_version: u64,
@@ -1101,6 +1116,31 @@ mod tests {
         assert_eq!(first.scope, second.scope);
         assert_ne!(first.scope, original.wire_form(&rec.id, "acct-2", 2_500).scope);
         assert_eq!(rec.lease().unwrap().expires_at_ms, 1_000 + 2 * TTL);
+    }
+
+    #[test]
+    fn migration_operator_acquire_returns_relative_wire_lease_and_persists_cas_state() {
+        // Oracle: the boundary returns only a relative TTL while the durable
+        // record keeps its absolute deadline and advances CAS/fencing state.
+        let mut rec = record();
+        let prior_version = rec.version();
+        let prior_epoch = rec.lease().unwrap().fencing_token;
+        let wire = rec
+            .acquire_lease_wire(prior_version, "op-a", 2_500, TTL)
+            .unwrap();
+
+        assert_eq!(wire.granted_ttl_ms, TTL);
+        assert_eq!(wire.holder, "op-a");
+        assert!(wire.epoch > prior_epoch);
+        assert_eq!(rec.version(), prior_version + 1);
+        assert_eq!(
+            rec.lease().unwrap().expires_at_ms,
+            2_500 + TTL,
+            "the durable record remains anchored to the grantor clock"
+        );
+        assert!(!serde_json::to_string(&wire)
+            .unwrap()
+            .contains("expires_at_ms"));
     }
 
     proptest::proptest! {
