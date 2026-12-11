@@ -51,7 +51,7 @@ from pathlib import Path
 import subprocess
 
 revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-out = Path("target/fleet-output")
+out = Path(os.environ.get("FLEET_OUTPUT_DIR", "target/fleet-output"))
 out.mkdir(parents=True, exist_ok=True)
 cases = [
     ("qotd", "date 2026-12-11\nclear_corpus\nquit\n", [
@@ -102,8 +102,9 @@ PY
 3. Push the revision, then dispatch the command remotely with
    `fleet queue dispatch --repo developing-today/code --ref <full-sha> --command '<command>' --dispatch --json`.
    For the examples above, use the complete fenced command. Retain the returned
-   portable run ID and URL. The workflow publishes `target/fleet-output/` as
-   `fleet-output`; save its receipt JSON and stdout with the run logs before
+   portable run ID and URL. The command writes to Fleet's `FLEET_OUTPUT_DIR`
+   (locally, `target/fleet-output/`); the workflow publishes `fleet-output`.
+   Save its receipt JSON and stdout with the run logs before
    artifact/log retention expires.
 4. Inspect the **terminal** run outcome and the app output, not just successful
    dispatch or compilation. Record each app, host, source revision, date,
