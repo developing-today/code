@@ -1658,14 +1658,15 @@ fn apply_rlimits() -> std::io::Result<()> {
 /// The exact nightly matters: a different one produces a different module
 /// layout (found the hard way). `id world doctor` and the compile path agree
 /// on the toolchain by both going through this function.
-/// The homes under which `locate_roc` probes for the pinned nightly:
-/// exactly the non-empty `HOME`, or nothing. Pure, so the contract
-/// probe matrix (unset and empty both yield no candidate; set yields
-/// exactly that home) is unit-testable without touching the process
-/// environment.
+/// The pinned-home compiler candidate for the exactly non-empty `HOME`, or
+/// nothing. Pure, so the probe matrix is unit-testable without touching the
+/// process environment.
 fn roc_home_candidates(home: Option<String>) -> Vec<String> {
     match home {
-        Some(home) if !home.is_empty() => vec![home],
+        Some(home) if !home.is_empty() => vec![format!(
+            "{home}/.local/share/plaza-tools/roc/nightly-2026-10-04-130536d/roc_nightly-linux_x86_64-{}/roc",
+            include_str!("../../../nix/roc-version").trim()
+        )],
         _ => Vec::new(),
     }
 }
@@ -1675,18 +1676,10 @@ pub fn locate_roc() -> Result<String> {
     if let Ok(path) = std::env::var("ID_ROC_BIN") {
         return Ok(path);
     }
-    let tag = "nightly-2026-10-04-130536d";
-    let version = tag.trim_start_matches("nightly-");
     // Home-resolution contract (issues #5762 / #5763): the pinned-roc
-    // probe runs only under a non-empty HOME. The old candidate list
-    // probed a root-anchored path (empty HOME via unwrap_or_default)
-    // and a hardcoded "/home/user" - both are substitute directories
-    // the contract bans. With HOME unset/empty the probe is skipped
-    // and the PATH lookup below decides, so no invented home is used.
-    for home in roc_home_candidates(std::env::var("HOME").ok()) {
-        let path = format!(
-            "{home}/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{version}/roc"
-        );
+    // probe runs only under a non-empty HOME. With HOME unset/empty the
+    // probe is skipped and the PATH lookup below decides.
+    for path in roc_home_candidates(std::env::var("HOME").ok()) {
         if Path::new(&path).is_file() {
             return Ok(path);
         }
@@ -1725,7 +1718,10 @@ mod tests {
         assert_eq!(roc_home_candidates(Some(String::new())), [] as [String; 0]);
         assert_eq!(
             roc_home_candidates(Some("/home/someone".to_owned())),
-            vec!["/home/someone".to_owned()]
+            vec![format!(
+                "/home/someone/.local/share/plaza-tools/roc/nightly-2026-10-04-130536d/roc_nightly-linux_x86_64-{}/roc",
+                include_str!("../../../nix/roc-version").trim()
+            )]
         );
     }
 
