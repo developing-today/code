@@ -14,7 +14,7 @@ export type OfflineWorkingSetRequest = {
 
 export type OfflineWorkingSetObject = {
   id: string;
-  authorization: "granted" | "denied" | "missing" | "unverified";
+  authorization: "granted" | "denied" | "missing" | "unverified" | "over_budget";
   locallyAvailable: boolean;
   /** Trusted encoded byte size; ignored unless authorization is granted. */
   bytes: number;
@@ -26,6 +26,48 @@ export type OfflineWorkingSetItem = {
 };
 
 export type OfflineWorkingSetMode = "live" | "offline";
+
+export type OfflineWorkingSetOutcome = {
+  id: string;
+  status: "granted" | "missing" | "denied" | "over_budget";
+};
+
+/** Validate a selected response before using it as authorization evidence.
+ * Local readiness requires readback of the SAME authorized value, not merely
+ * an old cached value with the same ID. Unknown or malformed outcomes fail closed.
+ */
+export function observationsFromSelectedResponse(
+  request: OfflineWorkingSetRequest,
+  selection: unknown,
+  records: unknown,
+  locallySaved: Record<string, unknown>,
+): OfflineWorkingSetObject[] {
+  if (request.ids.length === 0 || request.ids.length > 64 || new Set(request.ids).size !== request.ids.length ||
+      request.ids.some((id) => typeof id !== "string" || id.length === 0 || new TextEncoder().encode(id).byteLength > 256) ||
+      !isSafeNonNegativeInteger(request.maxObjects) || request.maxObjects > 64 ||
+      !isSafeNonNegativeInteger(request.maxBytes) || request.maxBytes > 786432 ||
+      !Array.isArray(selection) || !records || typeof records !== "object" || Array.isArray(records) ||
+      selection.length !== request.ids.length || selection.some((item: unknown, index) => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return true;
+        const outcome = item as Partial<OfflineWorkingSetOutcome>;
+        return outcome.id !== request.ids[index] ||
+          !["granted", "missing", "denied", "over_budget"].includes(outcome.status ?? "");
+      })) throw new RangeError("selected response must exactly cover requested IDs");
+  const outcomes = selection as OfflineWorkingSetOutcome[];
+  const values = records as Record<string, unknown>;
+  const granted = new Set(outcomes.filter((item) => item.status === "granted").map((item) => item.id));
+  if (Object.keys(values).some((id) => !granted.has(id)) ||
+      [...granted].some((id) => !Object.prototype.hasOwnProperty.call(values, id))) {
+    throw new RangeError("selected response values must match granted IDs");
+  }
+  return outcomes.map((item) => ({
+    id: item.id,
+    authorization: item.status,
+    locallyAvailable: item.status === "granted" && Object.prototype.hasOwnProperty.call(locallySaved, item.id) &&
+      JSON.stringify(locallySaved[item.id]) === JSON.stringify(values[item.id]),
+    bytes: item.status === "granted" ? new TextEncoder().encode(JSON.stringify(values[item.id])).byteLength : 0,
+  }));
+}
 
 export type OfflineWorkingSetPlan = {
   items: OfflineWorkingSetItem[];
@@ -175,7 +217,7 @@ export function planOfflineWorkingSet(
       object.id.length === 0 ||
       byId.has(object.id) ||
       !isSafeNonNegativeInteger(object.bytes) ||
-      !["granted", "denied", "missing", "unverified"].includes(object.authorization)
+      !["granted", "denied", "missing", "unverified", "over_budget"].includes(object.authorization)
     ) {
       throw new RangeError("working set inventory must have unique IDs and valid byte sizes");
     }
@@ -194,6 +236,7 @@ export function planOfflineWorkingSet(
     }
     if (object.authorization === "denied") return { id, status: "denied" };
     if (object.authorization === "missing") return { id, status: "missing" };
+    if (object.authorization === "over_budget") return { id, status: "over_budget" };
     if (object.authorization === "unverified") return { id, status: "offline_unverified" };
     if (readyObjects >= request.maxObjects || object.bytes > request.maxBytes - readyBytes) {
       return { id, status: "over_budget" };
