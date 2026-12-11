@@ -15,10 +15,9 @@
 //! built-in and a runtime-filed provider are indistinguishable downstream
 //! of admission.
 //!
-//! The two open questions routed to parent #5686 (key-rotation semantics;
-//! federation-scope admission) are NOT answered here: the record's
-//! conservative default holds — a rotated key is a new provider identity
-//! that must be admitted from `excluded` like any other.
+//! Key rotation remains the #5898 conservative default: a rotated key is
+//! a new provider identity with no inherited admission or grants. A
+//! federation intent must be enabled and admitted locally by each registry.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -26,8 +25,8 @@ use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, Verifying
 use sha2::{Digest as _, Sha256};
 
 use crate::world_caps::{
-    ArgumentSchema, ArgumentType, CLIENT_PROVIDER_NAMESPACE, DefaultCeiling, ProviderBound,
-    ProviderKind, ProviderManifest, ProviderRegistry, ProviderSide, RequiredScope,
+    ArgumentSchema, ArgumentType, DefaultCeiling, ProviderBound, ProviderKind, ProviderManifest,
+    ProviderRegistry, ProviderSide, RequiredScope, CLIENT_PROVIDER_NAMESPACE,
 };
 
 /// The declaration format version this implementation reads and writes.
@@ -901,6 +900,11 @@ impl DeclarationRegistry {
         if record.state != LifecycleState::Filed {
             return Err(DeclarationRefusal::WrongLifecycleState);
         }
+        if let DeclarationScope::Federation(intent) = &record.declaration.scope {
+            if !self.federation_scopes.contains(intent) {
+                return Err(DeclarationRefusal::FederationScopeNotConfigured);
+            }
+        }
         let admission = AdmissionRecord {
             manifest_digest: digest.to_owned(),
             admitted_by: admitted_by.to_owned(),
@@ -1410,6 +1414,12 @@ mod tests {
         declaration.scope = DeclarationScope::Federation("federation.example".to_owned());
         let signed = SignedManifest::sign(declaration, &provider);
 
+        let mut invalid_policy = DeclarationRegistry::new();
+        assert_eq!(
+            invalid_policy.allow_federation_scope("  "),
+            Err(DeclarationRefusal::ProhibitedContent)
+        );
+
         let mut home = DeclarationRegistry::new();
         home.allow_federation_scope("federation.example")
             .expect("home policy configures the federation intent");
@@ -1482,11 +1492,9 @@ mod tests {
             required: false,
             value: "x".to_owned(),
         }];
-        assert!(
-            registry
-                .file_signed(&SignedManifest::sign(optional, &provider), 200)
-                .is_ok()
-        );
+        assert!(registry
+            .file_signed(&SignedManifest::sign(optional, &provider), 200)
+            .is_ok());
         let mut smuggled = declaration(&provider, "ext.provider", 2);
         smuggled.extensions = vec![ManifestExtension {
             namespace: "secret.store".to_owned(),

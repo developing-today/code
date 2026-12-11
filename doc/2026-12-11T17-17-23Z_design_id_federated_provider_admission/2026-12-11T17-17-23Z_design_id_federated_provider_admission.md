@@ -19,7 +19,7 @@ This is the conservative choice: it creates no cross-domain authority from a str
 
 ## First slice
 
-Add an explicit local allow-list of federation intents to the in-memory `DeclarationRegistry`. Filing remains signature verification and storage; attempting admission of an unconfigured federation intent is refused with a stable code. A registry can configure an intent and then perform its ordinary local admission. World/server declarations keep their current behavior.
+Add `allow_federation_scope` as an explicit local allow-list of federation intents on the in-memory `DeclarationRegistry`. Filing remains signature verification and storage; `admit` refuses an unconfigured federation intent with `declaration.federation_scope_not_configured`. A registry can configure an intent and then perform its ordinary local admission. World/server declarations keep their current behavior.
 
 ### Acceptance oracle
 
