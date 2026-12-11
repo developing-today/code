@@ -18,6 +18,7 @@ export type BrowserTiltProviderOptions = {
   removeMotionListener: (listener: MotionListener) => void;
   now: () => number;
   permission: () => Promise<PermissionResult>;
+  addLifecycleListeners?: (deactivate: () => void) => () => void;
   supported?: boolean;
 };
 
@@ -58,6 +59,7 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
   const subscribers = new Set<(sample: AngularRateSample) => void>();
   let active = false;
   let activationTime = 0;
+  let removeLifecycleListeners: (() => void) | undefined;
 
   const onMotion = (event: BrowserMotionEvent) => {
     if (!active) return;
@@ -65,6 +67,14 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
     const sample = normalizeRotationRate(event.rotationRate, elapsedMs);
     if (sample === null) return;
     for (const subscriber of subscribers) subscriber(sample);
+  };
+
+  const stop = () => {
+    if (!active) return;
+    active = false;
+    options.removeMotionListener(onMotion);
+    removeLifecycleListeners?.();
+    removeLifecycleListeners = undefined;
   };
 
   return {
@@ -89,14 +99,11 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
       if (!Number.isFinite(activationTime)) return { status: "unavailable" };
       active = true;
       options.addMotionListener(onMotion);
+      removeLifecycleListeners = options.addLifecycleListeners?.(stop);
       return { status: "active" };
     },
 
-    stop() {
-      if (!active) return;
-      active = false;
-      options.removeMotionListener(onMotion);
-    },
+    stop,
   };
 }
 
@@ -110,6 +117,18 @@ export function createBrowserTiltProviderFromWindow() {
     supported,
     addMotionListener: (listener) => window.addEventListener("devicemotion", listener as EventListener),
     removeMotionListener: (listener) => window.removeEventListener("devicemotion", listener as EventListener),
+    addLifecycleListeners: (deactivate) => {
+      const onBlur = () => deactivate();
+      const onVisibilityChange = () => {
+        if (document.visibilityState !== "visible") deactivate();
+      };
+      window.addEventListener("blur", onBlur);
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      return () => {
+        window.removeEventListener("blur", onBlur);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      };
+    },
     now: () => performance.now(),
     permission: async () => {
       if (motionType?.requestPermission === undefined) return "granted";

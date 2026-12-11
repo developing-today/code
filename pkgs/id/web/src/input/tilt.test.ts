@@ -33,11 +33,17 @@ describe("browser tilt activation", () => {
   it("registers no listener before explicit activation and emits normalized samples after activation", async () => {
     const listeners = new Set<(event: BrowserMotionEvent) => void>();
     let now = 1_000;
+    let deactivate: (() => void) | undefined;
+    let lifecycleRemoved = false;
     const provider = createBrowserTiltProvider({
       addMotionListener: (listener) => listeners.add(listener),
       removeMotionListener: (listener) => listeners.delete(listener),
       now: () => now,
       permission: async () => "granted",
+      addLifecycleListeners: (onDeactivate) => {
+        deactivate = onDeactivate;
+        return () => { lifecycleRemoved = true; };
+      },
     });
     const samples: unknown[] = [];
     provider.subscribe((sample) => samples.push(sample));
@@ -54,8 +60,10 @@ describe("browser tilt activation", () => {
       listener({ rotationRate: { alpha: 180, beta: 90, gamma: null } });
     }
     expect(samples).toHaveLength(1);
-    provider.stop();
+    deactivate?.();
     expect(listeners.size).toBe(0);
+    expect(lifecycleRemoved).toBe(true);
+    provider.stop();
   });
 
   it("does not register or emit when activation is denied or support is missing", async () => {
