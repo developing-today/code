@@ -19,6 +19,7 @@ import tomllib
 
 APP = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP))
+import basic_html
 from provider import running_atlas
 
 
@@ -218,11 +219,15 @@ class Notebook:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, code, body, mime="application/json"):
-        if mime == "application/json":
+    def reply(self, code, body, mime="application/json", attachment=False):
+        if attachment:
+            body = (json.dumps(body, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        elif mime == "application/json":
             body = json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", mime)
+        if attachment:
+            self.send_header("Content-Disposition", 'attachment; filename="atlas-note.json"')
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -245,6 +250,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return self.reply(403, {})
         route = self.server.route
+        if self.path == route + "/basic":
+            return self.reply(200, basic_html.choose(self.path, self.server.form_nonce), "text/html; charset=utf-8")
         files = {
             route: ("web/index.html", "text/html; charset=utf-8"),
             route + "/ui.js": ("web/ui.js", "application/javascript; charset=utf-8"),
@@ -254,13 +261,38 @@ class Handler(BaseHTTPRequestHandler):
         path, mime = files[self.path]
         self.reply(200, (APP / path).read_bytes(), mime)
 
+    def basic_form(self):
+        mime = "text/html; charset=utf-8"
+        if self.headers.get_content_type() != "application/x-www-form-urlencoded":
+            return self.reply(415, basic_html.page("<p>Unsupported form encoding.</p>"), mime)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 4096:
+                return self.reply(413, basic_html.page("<p>Form is too large.</p>"), mime)
+            code, body = basic_html.submit(
+                self.rfile.read(length), self.path, self.server.form_nonce, self.server.notebook
+            )
+        except Refused:
+            code, body = 409, basic_html.page("<p>Revision unavailable. Search again.</p>"
+                                              + basic_html.search_again(self.path))
+        except (UnicodeError, ValueError):
+            code, body = 400, basic_html.page("<p>Invalid form or reader session.</p>"
+                                              + basic_html.search_again(self.path))
+        except (OSError, KeyError, TypeError, subprocess.SubprocessError):
+            code, body = 503, basic_html.page("<p>Search unavailable.</p>" + basic_html.search_again(self.path))
+        self.reply(code, body, mime)
+
     def do_POST(self):
-        if not self.local() or self.headers.get_content_type() != "application/json":
+        if not self.local():
+            return self.reply(403, {})
+        if self.path == self.server.route + "/basic":
+            return self.basic_form()
+        if self.headers.get_content_type() != "application/json":
             return self.reply(403, {})
         base = "/api" + self.server.route
         if self.path not in {
             base + "/session", base + "/publish", base + "/grant", base + "/revoke",
-            base + "/search", base + "/open",
+            base + "/search", base + "/open", base + "/export",
         }:
             return self.reply(404, {})
         try:
@@ -317,6 +349,10 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.server.notebook.open(
                     payload["token"], payload["index"], payload.get("session")
                 )
+                if self.path.endswith("/export"):
+                    record = {"format": "id.atlas-note.v1", "source": result["source"],
+                              "provenance_id": result["provenance_id"], "text": result["text"]}
+                    return self.reply(200, record, attachment=True)
         except Refused:
             return self.reply(
                 409, {"error": "Result is stale or unavailable. Search again."}
@@ -391,6 +427,7 @@ def main():
                 )
             )
         with HTTPServer(("127.0.0.1", args.port), Handler) as server:
+            server.form_nonce = secrets.token_urlsafe(32)
             server.notebook = notebook
             server.route = manifest["interfaces"]["web"]["route"]
             backend = (

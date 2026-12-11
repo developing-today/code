@@ -104,6 +104,7 @@ use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
 
 mod gossip;
 mod protocols;
+mod resources;
 mod startup;
 mod web_bindings;
 
@@ -335,6 +336,8 @@ use process::get_process_start_time;
 pub use process::is_process_alive;
 #[cfg(test)]
 use process::parse_proc_stat_start_time;
+#[cfg(test)]
+use process::parse_proc_stat_state;
 
 /// Creates the serve lock file with connection information as JSON.
 ///
@@ -786,6 +789,8 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         &world_cap_policy,
         world_source_only,
     )?;
+    // Advisory only: estimate headroom before startup opens stores/listeners.
+    resources::warn_if_low_nofile(world, world_max_open);
     // #5119 slice 1: load the operator server config before any
     // startup work, so a malformed file fails fast naming the parse
     // error, and run startup provisioning from it. No flag = no file
@@ -2636,6 +2641,59 @@ mod tests {
         assert_eq!(fs::read_to_string(path).unwrap(), current);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn startup_reclaims_sigkill_lock_without_changing_persistent_store() {
+        use std::process::Command;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join(".iroh-store/events.redb");
+        fs::create_dir_all(store.parent().unwrap()).unwrap();
+        let sentinel = b"persistent event store survives serve restart";
+        fs::write(&store, sentinel).unwrap();
+        let store_hash = blake3::hash(sentinel);
+
+        // Keep a real process alive while recording its PID and Linux start
+        // time, then kill and reap it as an ungraceful host crash would.
+        let mut child = Command::new("sleep").arg("60").spawn().unwrap();
+        let pid = child.id();
+        let start_time = get_process_start_time(pid);
+        assert!(is_process_alive(pid, start_time));
+
+        let lock_path = dir.path().join(".iroh-serve.lock");
+        let stale = serde_json::to_string(&ServeInfo {
+            node_id: "killed-process".to_owned(),
+            pid,
+            addrs: Vec::new(),
+            web_port: None,
+            web_bindings: Vec::new(),
+            start_time,
+            html_addr: None,
+            gopher_addr: None,
+            gemini_addr: None,
+            gemini_fingerprint: None,
+            telnet_addr: None,
+        })
+        .unwrap();
+        fs::write(&lock_path, &stale).unwrap();
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!is_process_alive(pid, start_time));
+
+        // This is the same locked reclaim path used by the next `id serve`
+        // startup. It replaces only the stale lock, leaving durable bytes
+        // untouched.
+        let current = r#"{"node_id":"restarted-process"}"#;
+        let _guard = lock_serve_lock(&lock_path).unwrap();
+        publish_serve_lock_reclaiming_stale_locked(&lock_path, current).unwrap();
+
+        assert_eq!(fs::read_to_string(&lock_path).unwrap(), current);
+        let after = fs::read(&store).unwrap();
+        assert_eq!(after, sentinel);
+        assert_eq!(blake3::hash(&after), store_hash);
+    }
+
     // The discovery view itself is unfiltered: it reports every
     // discovered peer. Group authorization is applied later, by the
     // sink's group frontier (#15912) — this test pins the provider
@@ -3277,6 +3335,69 @@ mod tests {
             assert!(is_process_alive(pid, Some(actual)));
             assert!(!is_process_alive(pid, Some(actual + 1)));
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn parse_proc_stat_state_reads_field_3_by_independent_oracle() {
+        // Hand-counted stat lines: after "(comm)" the FIRST field is
+        // the state (field 3 overall). Neighbouring fields are
+        // numbers, so extracting any other field fails the assertion.
+        assert_eq!(
+            parse_proc_stat_state("1234 (my proc) Z 4 5 6 7 8 9 10"),
+            Some('Z')
+        );
+        // comm containing parentheses: parsing resumes after the
+        // FINAL ')', so the state is still the first field after it.
+        assert_eq!(
+            parse_proc_stat_state("1234 (weird (proc) name) X 4 5 6"),
+            Some('X')
+        );
+        assert_eq!(parse_proc_stat_state("1234 (p) S 4 5"), Some('S'));
+        // Malformed inputs have no state to read.
+        assert_eq!(parse_proc_stat_state(""), None);
+        assert_eq!(parse_proc_stat_state("1234 (unclosed Z 1 2 3"), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn test_is_process_alive_zombie_child_is_dead() {
+        // #22452 regression: a child that has exited but has not been
+        // reaped is a zombie — it keeps its PID and its recorded
+        // start time, and kill(pid, 0) succeeds — yet it is dead and
+        // must not pass the serve lock liveness check.
+        use std::process::{Command, Stdio};
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleep child");
+        let pid = child.id();
+        let start_time = get_process_start_time(pid);
+        assert!(is_process_alive(pid, start_time));
+        child.kill().expect("kill child (SIGKILL, no reap)");
+        // Poll until the child shows as a zombie in /proc; the Child
+        // handle is deliberately NOT waited on, so nothing reaps it.
+        let mut is_zombie = false;
+        for _ in 0..200 {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            if parse_proc_stat_state(&stat) == Some('Z') {
+                is_zombie = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(is_zombie, "killed unreaped child must be a zombie");
+        // Dead with the matching start time, and with no start time.
+        assert!(!is_process_alive(pid, start_time));
+        assert!(!is_process_alive(pid, None));
+        // Reap (guard against leaking the zombie into other tests)
+        // and confirm the answer stays dead.
+        let _ = child.wait();
+        assert!(!is_process_alive(pid, start_time));
+        assert!(!is_process_alive(pid, None));
     }
 
     #[test]
