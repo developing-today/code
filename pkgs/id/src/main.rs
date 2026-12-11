@@ -8,9 +8,9 @@ use clap::{CommandFactory, FromArgMatches};
 
 // Import from library
 use id::{
-    Cli, Command, PeekOptions, PeersOptions, SearchOptions, ServeOptions, cmd_find, cmd_get_multi,
-    cmd_gethash, cmd_id, cmd_list, cmd_migrate_tags, cmd_peek, cmd_peers, cmd_put_hash,
-    cmd_put_multi, cmd_search, cmd_serve_with_protocol, cmd_show, cmd_tag, run_repl,
+    Cli, Command, PeekOptions, PeersOptions, SearchOptions, ServeOptions, WorldCommand, cmd_find,
+    cmd_get_multi, cmd_gethash, cmd_id, cmd_list, cmd_migrate_tags, cmd_peek, cmd_peers,
+    cmd_put_hash, cmd_put_multi, cmd_search, cmd_serve_with_protocol, cmd_show, cmd_tag, run_repl,
     serve_proxy_broker::{SERVE_PROXY_ALPN, ServeProxyProtocol},
 };
 
@@ -612,6 +612,12 @@ async fn main() -> Result<()> {
         Some(Command::World(world_cmd)) => id::commands::cmd_world(*world_cmd).await,
         #[cfg(not(feature = "world-state"))]
         Some(Command::World(_)) => anyhow::bail!("this build has no world-state support"),
+        #[cfg(feature = "world-state")]
+        Some(Command::Join(args)) => {
+            id::commands::cmd_world(WorldCommand::Join(args.into_world_join())).await
+        }
+        #[cfg(not(feature = "world-state"))]
+        Some(Command::Join(_)) => anyhow::bail!("this build has no world-state support"),
         Some(Command::MigrateTags) => cmd_migrate_tags().await,
         Some(Command::GetHash { hash, output }) => cmd_gethash(&hash, &output).await,
         Some(Command::Put {

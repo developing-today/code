@@ -33,6 +33,7 @@
 //!   peers      Discover and list known peers
 //!   tag        Manage metadata tags (set, del, list, search) (aliases: label, link)
 //!   world        Mint invites for, and join, multiplayer worlds hosted over Iroh
+//!   join         Join a world from one id://ticket invitation
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
 //!   registry     Browse, search and show worlds in registry lists
 //!   shell-listing Publish, inspect and attest signed shell listings
@@ -398,6 +399,61 @@ fn parse_world_partition(raw: &str) -> Result<String, String> {
 /// variant over an `Args` struct, the construction lives in its own
 /// functions (ServeArgs::augment_args / from_arg_matches) and the
 /// parent enum's frame stays small.
+/// The arguments of `id join`: one canonical invitation ticket and the
+/// non-identity connection options the existing invitation join supports.
+#[derive(Args, Debug)]
+pub struct JoinTicketArgs {
+    /// One complete `id://ticket/<base32>` invitation from
+    /// `id world invite --share`.
+    #[arg(value_name = "TICKET")]
+    pub ticket: String,
+    /// Direct socket address of the host (repeatable); skips discovery.
+    #[arg(long = "addr")]
+    pub addrs: Vec<SocketAddr>,
+    /// Disable relay servers (direct connection only).
+    #[arg(long)]
+    pub no_relay: bool,
+    /// Replay events after this sequence instead of a full snapshot.
+    #[arg(long)]
+    pub after: Option<u64>,
+    /// Write a private, create-only JSON receipt after the join receives
+    /// the world's first snapshot.
+    #[arg(long, value_name = "PATH")]
+    pub receipt: Option<PathBuf>,
+    /// Parse stdin as commands (`/chat`, `/records`, `/stats`, `/caps`,
+    /// `/quit`, ...) instead of sending every line as chat.
+    #[arg(long)]
+    pub command_mode: bool,
+    /// Emit local command responses as JSONL records on stdout.
+    #[arg(long, requires = "command_mode")]
+    pub json: bool,
+}
+
+impl JoinTicketArgs {
+    /// Adapt the ticket form onto the existing world invitation join. The
+    /// ticket itself supplies node, capability, world and release identity;
+    /// this adapter supplies only a ticket and the non-identity options.
+    #[must_use]
+    pub fn into_world_join(self) -> WorldJoinArgs {
+        WorldJoinArgs {
+            node: None,
+            capability: None,
+            invitation: Some(self.ticket),
+            receipt: self.receipt,
+            after: self.after,
+            command_mode: self.command_mode,
+            json: self.json,
+            via: WorldVia::Iroh,
+            ssh_host_key: None,
+            world: None,
+            addrs: self.addrs,
+            no_relay: self.no_relay,
+            module_hash: None,
+            release_identity: None,
+        }
+    }
+}
+
 #[derive(Args, Debug)]
 pub struct ServeArgs {
     /// Use in-memory storage instead of persistent disk storage.
@@ -1546,6 +1602,14 @@ pub enum Command {
     /// ```
     #[command(subcommand)]
     World(Box<WorldCommand>),
+    /// Join a world from one self-contained `id://ticket/<base32>` ticket.
+    ///
+    /// The ticket from `id world invite --share` carries the host, capability,
+    /// exact world, and signed-release identity; this command verifies all
+    /// four through the same path as `id world join --invitation`. It rejects
+    /// explicit node, capability, module/release or alternate-transport
+    /// arguments because those would override what the ticket authorizes.
+    Join(JoinTicketArgs),
     /// Administer a program gallery directory: removals, appeals, review,
     /// posture and operator tags, all on the public transparency list.
     Gallery(GalleryArgs),

@@ -4489,4 +4489,56 @@ fn test_top_level_join_ticket_invitation_is_available() {
         parsed.is_ok(),
         "id join must accept a self-contained ticket; parser returned: {parsed:?}"
     );
+    let Some(Command::Join(args)) = parsed.unwrap().command else {
+        panic!("expected the top-level join command");
+    };
+    let WorldJoinArgs {
+        node,
+        capability,
+        invitation,
+        world,
+        module_hash,
+        release_identity,
+        via,
+        ..
+    } = args.into_world_join();
+    // Oracle: the ticket alone supplies identity; no override can slip in.
+    assert!(node.is_none() && capability.is_none() && world.is_none());
+    assert!(module_hash.is_none() && release_identity.is_none());
+    assert_eq!(invitation.as_deref(), Some("id://ticket/IFBEGRCFIZDUQSKK"));
+    assert_eq!(via, WorldVia::Iroh);
+}
+
+#[test]
+fn test_top_level_join_accepts_connection_options() {
+    let cli = parse_on_big_stack([
+        "id",
+        "join",
+        "id://ticket/IFBEGRCFIZDUQSKK",
+        "--addr",
+        "127.0.0.1:17001",
+        "--no-relay",
+        "--after",
+        "7",
+        "--command-mode",
+        "--json",
+        "--receipt",
+        "receipt.json",
+    ]);
+    match cli.command {
+        Some(Command::Join(args)) => {
+            assert_eq!(args.addrs.len(), 1);
+            assert!(args.no_relay && args.command_mode && args.json);
+            assert_eq!(args.after, Some(7));
+            assert_eq!(
+                args.receipt.as_deref(),
+                Some(std::path::Path::new("receipt.json"))
+            );
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    assert!(
+        try_parse_on_big_stack(["id", "join", "id://ticket/IFBEGRCFIZDUQSKK", "--json"]).is_err(),
+        "--json without --command-mode must be a clap error"
+    );
 }

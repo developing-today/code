@@ -26,3 +26,9 @@ The test oracle is the existing CLI parser and invitation verification contract:
 ## Change log
 
 - 2026-12-11T13:52:48Z — initial scope and design recorded before implementation (lane code-g; #22017).
+
+---
+
+## 2026-12-11T14-02-16Z Clarification: safe join options
+
+Keep the one-ticket form, while accepting the existing invitation flow's non-identity options: `--addr` (repeatable), `--no-relay`, `--after`, `--command-mode`, `--json` (still requires command mode), and `--receipt`. This preserves direct-connection and interactive-use choices without changing what the ticket authorizes. Do not accept `NODE`, `--capability`, `--module-hash`, `--release-identity`, `--via ssh`, `--ssh-host-key`, or a separate `--world`: the ticket owns node, capability, signed-release identity, transport, and world. Clap must reject those overrides as unknown arguments rather than ignore them. This narrows the previous initial-plan statement that all connection/UX options would be deferred; the supported list above is the explicit contract.
