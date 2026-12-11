@@ -247,6 +247,10 @@ function initWorld(): void {
   // assert that the grant is still current while disconnected.
   let liveRecordsReady = false;
   let liveRecordsWorld: string | null = null;
+  // A transport socket is not a joined world session. Input and other
+  // guest requests stay blocked until this connection receives an
+  // authorization-bearing server frame (snapshot/event/view).
+  let sessionJoined = false;
   let documentsNames: string[] = [];
   let documentsAfter: string | null = null;
   let documentsPages = 0;
@@ -620,6 +624,7 @@ function initWorld(): void {
       if (frame && renderedSurface && renderedViewRevision === frame.base_view_revision) {
         const patched = applyScreenPatch(renderedSurface, frame.patch);
         if (patched && renderWorldSurface(view, patched)) {
+          sessionJoined = true;
           renderedSurface = patched;
           renderedViewRevision = frame.view_revision;
           resumeToken = frame.resume_token;
@@ -653,6 +658,7 @@ function initWorld(): void {
           return;
         }
         cursor = snapshot.current_sequence;
+        sessionJoined = true;
         // A live host snapshot proves journal continuity for this page
         // lifetime: later reconnects may resume from the live cursor.
         requiresFreshSnapshot = false;
@@ -685,6 +691,7 @@ function initWorld(): void {
           rejectFrame();
           return;
         }
+        sessionJoined = true;
         cursor = Math.max(cursor, event.sequence);
         // #10927: the stored resume position tracks every applied event.
         if (offlineSnapshot) {
@@ -715,6 +722,7 @@ function initWorld(): void {
           rejectFrame();
           return;
         }
+        sessionJoined = true;
         if (frame.patch) {
           if (
             renderedSurface &&
@@ -955,7 +963,7 @@ function initWorld(): void {
   };
 
   const requestDocuments = () => {
-    if (socket?.readyState !== WebSocket.OPEN) {
+    if (!sessionJoined || socket?.readyState !== WebSocket.OPEN) {
       setStatus("Join the world before reading documents", "error");
       return;
     }
@@ -975,7 +983,7 @@ function initWorld(): void {
       void refreshHostView();
       return;
     }
-    if (socket?.readyState !== WebSocket.OPEN) {
+    if (!sessionJoined || socket?.readyState !== WebSocket.OPEN) {
       invalidateWorkingSetPlan("Join the world to refresh authorization and local availability.");
       setStatus("Join the world before reading records", "error");
       return;
@@ -1010,7 +1018,7 @@ function initWorld(): void {
       setStatus("Host view is read-only", "error");
       return false;
     }
-    if (socket?.readyState !== WebSocket.OPEN) {
+    if (!sessionJoined || socket?.readyState !== WebSocket.OPEN) {
       setStatus("Join the world before sending game input", "error");
       return false;
     }
@@ -1182,6 +1190,7 @@ function initWorld(): void {
   hostViewButton?.addEventListener("click", () => void refreshHostView());
 
   const connect = async () => {
+    sessionJoined = false;
     const generation = ++connectGeneration;
     const token = capability.value.trim();
     if (!token) {
@@ -1324,6 +1333,7 @@ function initWorld(): void {
     });
     ws.addEventListener("error", () => {
       if (ws !== socket) return;
+      sessionJoined = false;
       invalidateWorkingSetPlan("Connection failed; join again to refresh working-set readiness.");
       renderSavedOfflineWorkingSet(selectedWorld());
       setStatus("World connection failed", "error");
@@ -1331,6 +1341,7 @@ function initWorld(): void {
     ws.addEventListener("close", () => {
       if (ws !== socket) return;
       socket = null;
+      sessionJoined = false;
       // This connection's records fetch, if any, can never complete.
       recordsPending = false;
       recordsRefetch = false;
@@ -1635,6 +1646,7 @@ function initWorld(): void {
   // reuses that session's one-time choice for the same capability and
   // world; connect() still holds at the notice when there is none.
   const rejoin = (freshChoice: boolean) => {
+    sessionJoined = false;
     invalidateWorkingSetPlan("Joining a world is required to refresh working-set readiness.");
     hostViewGeneration += 1;
     hostMode = false;
@@ -1693,7 +1705,7 @@ function initWorld(): void {
     }
     const text = chatInput.value.trim();
     if (!text) return;
-    if (socket?.readyState !== WebSocket.OPEN) {
+    if (!sessionJoined || socket?.readyState !== WebSocket.OPEN) {
       setStatus("Join the world before chatting", "error");
       return;
     }
