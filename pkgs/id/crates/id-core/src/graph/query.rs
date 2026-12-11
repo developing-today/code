@@ -391,6 +391,27 @@ impl Snapshot {
             .0
     }
 
+    /// Assertions present in this snapshot but not `previous`, followed by
+    /// assertions present in `previous` but not this snapshot.
+    pub(super) fn changed_assertions(
+        &self,
+        previous: &Self,
+    ) -> (Vec<StoredAssertion>, Vec<StoredAssertion>) {
+        let added = self
+            .assertions
+            .iter()
+            .filter(|(key, _)| !previous.by_id.contains_key(&assertion_ref(key)))
+            .map(|(_, assertion)| assertion.clone())
+            .collect();
+        let removed = previous
+            .assertions
+            .iter()
+            .filter(|(key, _)| !self.by_id.contains_key(&assertion_ref(key)))
+            .map(|(_, assertion)| assertion.clone())
+            .collect();
+        (added, removed)
+    }
+
     /// The graphs in this snapshot `policy` may read, ascending.
     pub(super) fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Vec<[u8; 32]> {
         self.by_graph

@@ -24,6 +24,7 @@ use id_core::graph::query::{
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
+use proptest::prelude::*;
 
 struct Reads {
     graphs: BTreeSet<u8>,
@@ -190,6 +191,21 @@ fn base() -> Vec<StoredAssertion> {
     ]
 }
 
+fn liked_facts(mask: u8) -> Vec<StoredAssertion> {
+    (0..8)
+        .filter(|index| mask & (1 << index) != 0)
+        .map(|index| {
+            fact(
+                1,
+                u32::from(index) + 1,
+                &format!("subject-{index}"),
+                "likes",
+                &format!("object-{}", index % 3),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn first_refresh_seeds_the_view_and_later_ones_commit_only_changes() {
     let policy = reads(&[1], 0);
@@ -273,12 +289,49 @@ fn one_pattern_refresh_spends_query_budget_only_on_changed_assertions() {
         max_steps: 2,
         ..Profile::INITIAL
     };
-    let outcome = feed
-        .refresh(&next, &policy, &profile, &mut host)
-        .unwrap();
+    let outcome = feed.refresh(&next, &policy, &profile, &mut host).unwrap();
 
     assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
     assert_eq!(feed.rows(), vec![(key(&["x"]), 2), (key(&["z"]), 1)]);
+}
+
+proptest! {
+    #[test]
+    fn one_pattern_incremental_rows_match_full_evaluation(before in any::<u8>(), after in any::<u8>()) {
+        let policy = reads(&[1], 0);
+        let mut incremental_host = host();
+        let mut incremental = QueryFeed::new(&[9; 32], liked(), 1_000);
+        incremental
+            .refresh(
+                &Snapshot::new(liked_facts(before)),
+                &policy,
+                &Profile::INITIAL,
+                &mut incremental_host,
+            )
+            .unwrap();
+        incremental
+            .refresh(
+                &Snapshot::new(liked_facts(after)),
+                &policy,
+                &Profile::INITIAL,
+                &mut incremental_host,
+            )
+            .unwrap();
+
+        // The oracle is a fresh feed, which computes the complete query result
+        // from the target snapshot without using incremental state.
+        let mut oracle_host = host();
+        let mut oracle = QueryFeed::new(&[9; 32], liked(), 1_000);
+        oracle
+            .refresh(
+                &Snapshot::new(liked_facts(after)),
+                &policy,
+                &Profile::INITIAL,
+                &mut oracle_host,
+            )
+            .unwrap();
+        prop_assert_eq!(incremental.rows(), oracle.rows());
+    }
 }
 
 #[test]
