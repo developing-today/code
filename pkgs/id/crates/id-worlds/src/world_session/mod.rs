@@ -70,6 +70,8 @@ mod types;
 /// World-service constructors and module lifecycle (split from this module, #4717).
 mod service;
 
+/// Admission lock and account tag frames (#21488).
+mod admission;
 /// Session-layer admin audit (split from this module, #13057).
 mod audit;
 /// Document store API (split from this module, #8594).
@@ -431,11 +433,20 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
             return;
         }
     };
+    // Hosted replica placement is opt-in on the primary WorldService. The
+    // hub resolves create/admin-first frames against the primary service;
+    // a member `join` instead runs its session on the configured read-only
+    // service so snapshots and later reads share the same verified cursor.
+    let member_read_replica = if matches!(&frame, ClientFrame::Join { .. }) {
+        lease.service().member_join_replica()
+    } else {
+        None
+    };
+    let service = member_read_replica
+        .as_ref()
+        .unwrap_or_else(|| lease.service());
     if let Some(outbound) = io.outbound_metrics() {
-        lease
-            .service()
-            .frame_meter()
-            .register_session_outbound(&outbound);
+        service.frame_meter().register_session_outbound(&outbound);
     }
     if admin.is_some_and(|token| lease.service().authorize_admin(Some(token)).is_ok()) {
         io.mark_authorized();
@@ -473,6 +484,9 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         }
         return;
     }
+    if admission::admission_session(hub, &lease, &frame, io).await {
+        return;
+    }
     if let Some(result) = policy_frame(hub, &lease, &frame).await {
         match result {
             Ok(policy) => {
@@ -500,7 +514,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         let mut io = ReadOnlyIo { inner: io };
         run_world_session(
             hub,
-            lease.service(),
+            service,
             &mut io,
             frame,
             lease.name(),
@@ -511,7 +525,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
     } else {
         run_world_session(
             hub,
-            lease.service(),
+            service,
             io,
             frame,
             lease.name(),
@@ -2248,6 +2262,12 @@ async fn handle_client_frame<I: SessionIo>(
         | ClientFrame::SetCrossWorldWrite { .. }
         | ClientFrame::ForceCrossWorldWrite { .. }
         | ClientFrame::SetFileScope { .. }
+        | ClientFrame::SetWorldLock { .. }
+        | ClientFrame::ClearWorldLock { .. }
+        | ClientFrame::GetWorldLocks { .. }
+        | ClientFrame::TestWorldLock { .. }
+        | ClientFrame::AddTag { .. }
+        | ClientFrame::RemoveTag { .. }
         | ClientFrame::Compile { .. }
         | ClientFrame::DownloadModule { .. }
         | ClientFrame::DownloadModuleAdmin { .. }

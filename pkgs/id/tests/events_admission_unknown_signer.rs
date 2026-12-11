@@ -118,9 +118,21 @@ fn events_admission_refuses_unknown_signer_before_ingest() {
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
 
     let ev = make_event(&chain_key(42), 0, None, b"ev-unk");
-    let env = carrier(EVENTS_DOMAIN, "charlie", &key(49), TENANT_A, ev.bytes.clone());
+    let env = carrier(
+        EVENTS_DOMAIN,
+        "charlie",
+        &key(49),
+        TENANT_A,
+        ev.bytes.clone(),
+    );
 
-    let res = admission.admit(&mut store, op("ev-unk-1"), &env, &ctx("charlie", TENANT_A), 0);
+    let res = admission.admit(
+        &mut store,
+        op("ev-unk-1"),
+        &env,
+        &ctx("charlie", TENANT_A),
+        0,
+    );
     assert!(res.is_err());
     assert!(ledger.entry(&op("ev-unk-1")).is_none());
 }

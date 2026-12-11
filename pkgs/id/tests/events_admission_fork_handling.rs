@@ -118,10 +118,16 @@ fn equivocating_seq_zero_events_commit_as_decided_outcomes_without_pipeline_fail
     let out = adm.admit_batch(&mut store, &items, 0);
     assert!(matches!(
         &out[0],
-        Ok(EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. })
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        })
     ));
     assert!(matches!(
         &out[1],
-        Ok(EventsAdmissionOutcome::Committed { ingest: Ingest::Fork { .. }, .. })
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Fork { .. },
+            ..
+        })
     ));
 }

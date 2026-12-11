@@ -199,8 +199,8 @@ fn the_agent_tool_walks_the_board_store_as_the_cli_does() {
     use id_caps::mcp_gateway::{McpGateway, NAV_TOOL};
     use serde_json::json;
 
-    use crate::commands::nav::EventStoreNav;
     use crate::commands::mcp::stdio::{StdioEndpointClient, StdioEndpoints};
+    use crate::commands::nav::EventStoreNav;
     use crate::local_events::LocalEvents;
 
     let key = SigningKey::from_bytes(&[29; 32]);

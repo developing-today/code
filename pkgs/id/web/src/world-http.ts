@@ -110,6 +110,8 @@ const CAPABILITY_CLASS_BY_NAME: Readonly<Record<string, string>> = {
   "layout.inspect.pages": "layout.pages",
   "layout.inspect.background": "layout.background",
   "net.connect": "net.out",
+  "http.request": "net.out",
+  "ws.connect": "net.out",
   "exec.python": "exec.python",
   "ipc.call": "app.ipc",
   "ipc.subscribe": "app.ipc",
@@ -154,6 +156,7 @@ const DEFAULT_PLATFORM_BOUND = [
   "fs.sandbox.read",
   "fs.sandbox.write",
   "http.fetch",
+  "http.request",
   "ipc.call",
   "ipc.subscribe",
   "kv.delete",
@@ -182,6 +185,7 @@ const DEFAULT_PLATFORM_BOUND = [
   "time.now",
   "time.tick",
   "world.info",
+  "ws.connect",
 ];
 const SENSOR_CAPS = new Set(["speech.transcribe", "speech.capture", "layout.inspect.background"]);
 const KNOWN_CAPABILITY_CLASSES = new Set([...Object.values(CAPABILITY_CLASS_BY_NAME), "unknown"]);

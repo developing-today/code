@@ -233,10 +233,38 @@ describe("dashboard pages", () => {
     expect(truncated.html).toContain("latest snapshot emitted 4 of 6 reported items");
   });
 
-  test("quota page names the gap instead of inventing numbers", async () => {
+  test("quota page names the unloaded projection instead of inventing numbers", async () => {
     const { res, html } = await get("/quota");
     expect(res?.status).toBe(200);
-    expect(html).toContain("Quota and usage are not in the tenant store yet.");
+    expect(html).toContain("quota projection is not loaded");
+    expect(html).toContain("latestSnapshotAt: null");
+  });
+
+  test("quota page renders the latest tenant projection and its freshness safely", async () => {
+    const db = await seededDb();
+    const oldQuota = { used: 2, limit: 10 };
+    const latestQuota = { used: 7, limit: 10, note: "<script>unsafe()</script>" };
+    db.run(
+      `INSERT INTO pm_quota_snapshots (snapshot_id, generated_at, source, quota_json, recorded_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      ["old", "2026-11-23T05:00:00.000Z", "old-source", JSON.stringify(oldQuota), "2026-11-23T05:00:01.000Z"],
+    );
+    db.run(
+      `INSERT INTO pm_quota_snapshots (snapshot_id, generated_at, source, quota_json, recorded_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      ["latest", "2026-11-23T06:30:00.000Z", "fixture-source", JSON.stringify(latestQuota), "2026-11-23T06:30:01.000Z"],
+    );
+    const handler = createDashboardHandler({ db: asyncFromSync(db), now: () => T2 });
+    const res = await handler(new Request("https://pm.test/quota"));
+    const html = await res?.text();
+
+    expect(res?.status).toBe(200);
+    expect(html).toContain("fixture-source");
+    expect(html).toContain("latest");
+    expect(html).toContain("2026-11-23T06:30:00.000Z");
+    expect(html).toContain("&lt;script&gt;unsafe()&lt;/script&gt;");
+    expect(html).not.toContain("<script>unsafe()</script>");
+    expect(html).not.toContain("old-source");
   });
 
   test("the dashboard is read-only and leaves other paths to the API", async () => {

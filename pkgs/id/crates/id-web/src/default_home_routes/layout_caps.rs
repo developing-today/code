@@ -104,7 +104,13 @@ pub(crate) fn discover_app_manifest(app_id: &str) -> Option<DiscoveredAppManifes
 
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("pkgs").join("id").join("apps").join(app_id).join("app.toml"));
+        candidates.push(
+            cwd.join("pkgs")
+                .join("id")
+                .join("apps")
+                .join(app_id)
+                .join("app.toml"),
+        );
         candidates.push(cwd.join("apps").join(app_id).join("app.toml"));
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -1079,7 +1085,12 @@ async fn api_layout_workspace(
     let mut effective_parent = parent_prof;
     for child_app in &hosted_apps {
         let (child_prof, _) = lc.cached_app_profile(child_app);
-        let outcome = evaluate(comp_mode, &effective_parent, &child_prof, &PROVIDER_REGISTRY);
+        let outcome = evaluate(
+            comp_mode,
+            &effective_parent,
+            &child_prof,
+            &PROVIDER_REGISTRY,
+        );
         effective_parent = outcome.parent_effective;
     }
 

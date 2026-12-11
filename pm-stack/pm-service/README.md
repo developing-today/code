@@ -275,6 +275,12 @@ the synchronous path's behaviour:
   row; only the matching `PM_TENANT_US_D1`, `PM_TENANT_EU_D1`, or
   `PM_TENANT_FEDRAMP_D1` binding is selected. Missing mappings and
   stores fail closed; a configured single-store fallback is never used.
+- `src/collector/store.ts` — `landSnapshotAsync` lands the header,
+  board delete, item inserts and valid Metadata copies as one D1
+  `batch`; the statements come from the same builders as the
+  synchronous landing. The D1 binding must therefore expose `batch`
+  (the `D1AtomicDatabaseLike` capability); read paths keep the
+  read-only binding.
 - Production Code+PKCE composition is built from `PM_AUTH_DB`,
   `TENANCY_DB`, and the configured OAuth provider vars/secrets. The
   D1 store holds pending PKCE state, opaque browser sessions, and an
@@ -311,8 +317,15 @@ First wave of the CF-5 programme's M5 surfaces. Per-surface record:
   HTML shows per-board snapshot stamps and absence, distinct from render
   time. This is the Project-pool view, **not** the laptop's full editorial
   program or health summaries; those inputs are not in this projection.
+- **Quota — read contract and dashboard landed.** `GET /api/quota.json`
+  and `/quota` read the latest `pm_quota_snapshots` row. The JSON carries
+  `latestSnapshotAt` and `snapshotId`; the page shows the source, snapshot
+  time, and stored quota payload. Until the quota projection writer lands
+  its first row, the JSON returns 503 and the page says the projection is
+  not loaded; neither reports invented zero usage. This slice adds no
+  writer or dashboard cutover.
 - **Stayed (later waves):** board and roadmap already serve as the
-  §6 routes above; quota, events, today, digest, reports,
+  §6 routes above; the quota writer plus events, today, digest, reports,
   /aa, and /chat remain on their current stacks. Their data is not
   in the tenant projections yet, so their waves land their
   projection first — nothing here fabricates them.
@@ -352,13 +365,14 @@ dashboard paths first and falls through to the API for the rest.
 | `/program`    | Epic groups, missing headers and unassigned pool rows, with snapshot freshness      |
 | `/releases`   | milestone close-out cards with carried-over epics                                   |
 | `/attention`  | open reconcile findings plus the coverage checks over each board's snapshot         |
-| `/quota`      | names quota/usage as not yet in the tenant store                                    |
+| `/quota`      | latest quota projection with source and snapshot freshness; honest absence           |
 
 GETs only (anything else is a 405), SELECTs only, no token on the
 path. Absence renders as absence: a board with no snapshot says so,
 an unknown board or item is a 404 page, and quota shows no numbers it
-cannot back (#14065). Pages behind the same 503 as the API until the
-tenant store secrets are set.
+cannot back (#14065). The `/quota` page remains available when no
+snapshot has landed and says that explicitly. Pages return the same 503
+as the API until the tenant store secrets are set.
 
 Not in this slice, each tracked separately: quota/usage data in the
 tenant store, the Kaneo/Pad/Grist embeds, dispatch intake, the console

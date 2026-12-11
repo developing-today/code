@@ -11,9 +11,11 @@ use super::*;
 /// instead of delivering it; view-only frames (`resize`,
 /// `screen_subscribe`, reads) pass through.
 const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
+    "add_tag",
     "attenuate",
     "cancel_schedule",
     "chat",
+    "clear_world_lock",
     "compile",
     "create_world",
     "delegate_to_friend",
@@ -26,6 +28,7 @@ const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
     "invite",
     "paste",
     "pointer",
+    "remove_tag",
     "set_caps_ceiling",
     "set_cross_world_write",
     "set_execution_profile",
@@ -33,6 +36,7 @@ const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
     "set_isolation",
     "set_presentation_policy",
     "set_schedule",
+    "set_world_lock",
     "update_caps",
 ];
 

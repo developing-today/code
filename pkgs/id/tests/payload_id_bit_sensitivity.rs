@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -47,6 +53,9 @@ fn single_bit_payload_mutation_changes_payload_id() {
         let mut flipped = base.clone();
         flipped[pos] ^= 0x01;
         let id_flipped = PayloadId::of(RAW, &flipped).unwrap();
-        assert_ne!(id_base, id_flipped, "bit flip at {pos} must alter PayloadId");
+        assert_ne!(
+            id_base, id_flipped,
+            "bit flip at {pos} must alter PayloadId"
+        );
     }
 }

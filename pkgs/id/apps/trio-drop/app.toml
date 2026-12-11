@@ -1,0 +1,20 @@
+[app]
+id = "trio-drop"
+name = "Trio Drop"
+version = "0.1.0"
+description = "A one-player Roc world falling-block puzzle of three-square pieces, with held-key auto-repeat on the host tick clock."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/trio-drop"
+
+[platforms]
+supported = ["roc-world"]
+default_surface = "text"
+line_mode = false
+purity = "impure"
+permissions = ["time.tick"]

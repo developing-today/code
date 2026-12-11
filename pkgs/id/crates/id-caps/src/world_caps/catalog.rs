@@ -15,7 +15,9 @@ use super::{
     ProviderSide, RequiredScope,
 };
 use crate::cap_class;
+use crate::http_request::MAX_HTTP_REQUEST_RESPONSE_BYTES;
 use crate::portal::MAX_PORTAL_MESSAGE_BYTES;
+use crate::ws_connect::{MAX_OUTBOUND_SOCKETS_PER_WORLD, MAX_WS_CLIENT_MESSAGE_BYTES};
 
 /// Existing catalog entries as full manifests. The macro generates the
 /// compatibility [`CATALOG`] view from this one source of truth.
@@ -329,6 +331,71 @@ const SLOT_APP_ARGUMENTS: &[ProviderArgument] = &[
         value_type: ArgumentType::String,
         required: true,
     },
+];
+/// Argument schema for `http.request` (#21545): the URL, and an
+/// optional method, safe-header object and UTF-8 body. The full
+/// contract is [`crate::http_request::validate_http_request`].
+const HTTP_REQUEST_ARGUMENTS: &[ProviderArgument] = &[
+    ProviderArgument {
+        name: "url",
+        value_type: ArgumentType::String,
+        required: true,
+    },
+    ProviderArgument {
+        name: "method",
+        value_type: ArgumentType::String,
+        required: false,
+    },
+    ProviderArgument {
+        name: "headers",
+        value_type: ArgumentType::Object,
+        required: false,
+    },
+    ProviderArgument {
+        name: "body",
+        value_type: ArgumentType::String,
+        required: false,
+    },
+];
+/// Bounds for `http.request`: argument bytes, the URL cap as the
+/// identifier bound, and the response body cap.
+const HTTP_REQUEST_BOUNDS: &[ProviderBound] = &[
+    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
+    ProviderBound::IdentifierBytes(MAX_HTTP_FETCH_URL_BYTES),
+    ProviderBound::ResponseBytes(MAX_HTTP_REQUEST_RESPONSE_BYTES),
+];
+/// Argument schema for `ws.connect` (#21547): the URL, and optional
+/// subprotocols, message cap and idle timeout. The full contract is
+/// [`crate::ws_connect::validate_ws_connect`].
+const WS_CONNECT_ARGUMENTS: &[ProviderArgument] = &[
+    ProviderArgument {
+        name: "url",
+        value_type: ArgumentType::String,
+        required: true,
+    },
+    ProviderArgument {
+        name: "protocols",
+        value_type: ArgumentType::Array,
+        required: false,
+    },
+    ProviderArgument {
+        name: "max_message_bytes",
+        value_type: ArgumentType::UnsignedInteger,
+        required: false,
+    },
+    ProviderArgument {
+        name: "idle_timeout_ms",
+        value_type: ArgumentType::UnsignedInteger,
+        required: false,
+    },
+];
+/// Bounds for `ws.connect`: argument bytes, the URL cap, the
+/// per-message cap, and the per-world socket limit.
+const WS_CONNECT_BOUNDS: &[ProviderBound] = &[
+    ProviderBound::ArgsBytes(MAX_ARGS_BYTES),
+    ProviderBound::IdentifierBytes(MAX_HTTP_FETCH_URL_BYTES),
+    ProviderBound::ResponseBytes(MAX_WS_CLIENT_MESSAGE_BYTES as usize),
+    ProviderBound::Items(MAX_OUTBOUND_SOCKETS_PER_WORLD),
 ];
 /// Argument schema for `net.connect`: host, port, and optional protocol.
 const NET_CONNECT_ARGUMENTS: &[ProviderArgument] = &[
@@ -887,6 +954,30 @@ define_provider_registry! {
         kind: ProviderKind::Request,
         argument_schema: ArgumentSchema::JsonObject(NET_CONNECT_ARGUMENTS),
         bounds: COMMON_RESPONSE_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_NET_OUT,
+    },
+    // `http.request` (v2, #21545): methods, safe headers and a body
+    // against the `http.fetch` allowlist. Off by default like
+    // `http.fetch`; staged with no executor until the async one lands.
+    "http.request" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(HTTP_REQUEST_ARGUMENTS),
+        bounds: HTTP_REQUEST_BOUNDS,
+        required_scope: RequiredScope::Join,
+        default_ceiling: DefaultCeiling::Excluded,
+        class: cap_class::CLASS_NET_OUT,
+    },
+    // `ws.connect` (#21547): an outbound WebSocket against the same
+    // allowlist. Off by default; staged with no executor until the
+    // async one lands.
+    "ws.connect" => {
+        version: 1,
+        kind: ProviderKind::Request,
+        argument_schema: ArgumentSchema::JsonObject(WS_CONNECT_ARGUMENTS),
+        bounds: WS_CONNECT_BOUNDS,
         required_scope: RequiredScope::Join,
         default_ceiling: DefaultCeiling::Excluded,
         class: cap_class::CLASS_NET_OUT,

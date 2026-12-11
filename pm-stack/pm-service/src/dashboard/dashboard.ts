@@ -15,7 +15,7 @@
  *   /releases         milestone snapshots and close-out cards
  *   /attention        needs-attention: open reconcile findings and the
  *                     collector-checked invariants over the snapshots
- *   /quota            quota/usage: named as not yet in the tenant store
+ *   /quota            quota/usage: latest tenant projection with freshness
  *
  * Read-only: GETs only, SELECTs only, no token read or written on this
  * path (E §2.3). Absence renders honestly: a board with no snapshot
@@ -29,10 +29,11 @@ import type { ReleaseSnapshot } from "../read-api/releases.ts";
 import {
   loadBoardSummariesAsync,
   loadPoolAsync,
+  loadQuotaProjectionAsync,
   loadReleaseSnapshotsAsync,
   loadRoadmapRowsAsync,
 } from "../read-api/async-store.ts";
-import type { BoardSummary } from "../read-api/store.ts";
+import type { BoardSummary, QuotaProjectionSnapshot } from "../read-api/store.ts";
 import { freshnessFromSummaries, programFromPool, type ProgramView } from "../read-api/waves.ts";
 
 export interface DashboardDeps {
@@ -396,11 +397,21 @@ export function renderAttention(
   return page("Needs attention", `<h2>Coverage and audit</h2>${audit}<h2>Open findings</h2>${open}`, renderedAt);
 }
 
-export function renderQuota(renderedAt: string): Response {
+export function renderQuota(snapshot: QuotaProjectionSnapshot | null, renderedAt: string): Response {
+  if (!snapshot) {
+    return page(
+      "Quota",
+      `<p>The quota projection is not loaded. No quota or usage values are available from the tenant store yet.</p>
+<p class="muted">Data freshness: latestSnapshotAt: null</p>`,
+      renderedAt,
+    );
+  }
   return page(
     "Quota",
-    `<p>Quota and usage are not in the tenant store yet. The laptop aggregator reads them from its own stores, and no
-hosted slice lands them in this database, so this page shows nothing rather than numbers it cannot back.</p>`,
+    `<dl><dt>Source</dt><dd>${e(snapshot.source)}</dd>
+<dt>Snapshot</dt><dd>${e(snapshot.snapshotId)}</dd>
+<dt>Data freshness</dt><dd>${e(snapshot.generatedAt)}</dd></dl>
+<h2>Quota and usage</h2><pre>${e(JSON.stringify(snapshot.quota, null, 2))}</pre>`,
     renderedAt,
   );
 }
@@ -444,7 +455,7 @@ export function createDashboardHandler(deps: DashboardDeps): (req: Request) => P
       const [findings, boards] = await Promise.all([loadOpenFindingsAsync(deps.db), loadBoardSummariesAsync(deps.db)]);
       return renderAttention(findings, auditChecks(boards), at);
     }
-    if (path === "/quota") return renderQuota(at);
+    if (path === "/quota") return renderQuota(await loadQuotaProjectionAsync(deps.db), at);
     const boardMatch = BOARD_PATH.exec(path);
     if (boardMatch) {
       let id: string;

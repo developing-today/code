@@ -2127,6 +2127,18 @@ pub(crate) fn verb_list(t: &TursoBackend, req: &Value) -> Value {
         conds += " AND dedupe_key = ?";
         args.push(Arg::Text(d.to_string()));
     }
+    // #21696: exact by-session lookup for dispatch's repo gate.
+    // Matches only the live progress.session_id binding or the
+    // durable progress.session_cleared.session_id record; never a
+    // substring. No index added: progress is JSON and this replaces
+    // up to 320 paged list calls with one broker-side scan; add a
+    // generated-column index only if broker measurement shows need.
+    if let Some(sid) = req_str(req, "session_id").filter(|s| !s.is_empty()) {
+        conds += " AND (json_extract(progress, '$.session_id') = ? \
+                   OR json_extract(progress, '$.session_cleared.session_id') = ?)";
+        args.push(Arg::Text(sid.to_string()));
+        args.push(Arg::Text(sid.to_string()));
+    }
     if let Some(filters) = req.get("meta").and_then(Value::as_object) {
         for (key, value) in filters {
             if crate::validate::validate_metadata_key(key).is_err() {

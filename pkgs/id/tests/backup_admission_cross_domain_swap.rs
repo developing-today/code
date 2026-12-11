@@ -91,13 +91,41 @@ fn backup_admission_refuses_foreign_and_swapped_domains() {
 
     let alice = key(51);
     let alice_pub = alice.verifying_key().to_bytes();
-    let blob = create_backup(PASSPHRASE.as_bytes(), &alice.to_bytes()).unwrap().envelope;
+    let blob = create_backup(PASSPHRASE.as_bytes(), &alice.to_bytes())
+        .unwrap()
+        .envelope;
     let upload_sig = sign_upload(&alice, &blob, 1).unwrap();
 
     let wrong_dom = carrier("id/foreign", "alice", &alice, TENANT_A, blob.clone());
-    assert!(admission.admit_upload(&mut store, op("bk-wd-1"), &wrong_dom, &alice_pub, 1, &upload_sig, &ctx("alice", TENANT_A), 1000).is_err());
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-wd-1"),
+                &wrong_dom,
+                &alice_pub,
+                1,
+                &upload_sig,
+                &ctx("alice", TENANT_A),
+                1000
+            )
+            .is_err()
+    );
 
     let swapped_dom = carrier(BACKUP_DELETE_DOMAIN, "alice", &alice, TENANT_A, blob);
-    assert!(admission.admit_upload(&mut store, op("bk-wd-2"), &swapped_dom, &alice_pub, 1, &upload_sig, &ctx("alice", TENANT_A), 1000).is_err());
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-wd-2"),
+                &swapped_dom,
+                &alice_pub,
+                1,
+                &upload_sig,
+                &ctx("alice", TENANT_A),
+                1000
+            )
+            .is_err()
+    );
     assert!(store.record(&alice_pub).is_none());
 }

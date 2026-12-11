@@ -1,6 +1,7 @@
 //! `id world` subcommand definitions: invites, joins, programs,
 //! records, profiles, and the remaining world-management arguments.
 
+use std::fmt::{self, Formatter};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -129,6 +130,14 @@ pub struct WorldInviteArgs {
     /// Unlimited when omitted.
     #[arg(long, value_name = "N")]
     pub uses: Option<u32>,
+    /// Print one pasteable invitation and its identical QR payload instead
+    /// of the raw capability. Requires an explicit named world and a
+    /// verifiable signed app release; defaults to one use unless --uses is set.
+    #[arg(long)]
+    pub share: bool,
+    /// Write the same invitation as a private, create-only SVG QR image.
+    #[arg(long, requires = "share", value_name = "PATH")]
+    pub qr_svg: Option<PathBuf>,
 }
 
 /// The arguments of `id world install`, extracted into
@@ -252,13 +261,26 @@ pub struct WorldDownloadArgs {
 /// (#4751): keeping clap's derive-generated construction in its
 /// own function bounds the stack frame of the parent enum's
 /// `augment_subcommands`.
-#[derive(Args, Debug)]
+#[derive(Args)]
 pub struct WorldJoinArgs {
-    /// The host's node ID (64 hex characters).
-    pub node: String,
+    /// The host's node ID (64 hex characters); paired with --capability.
+    #[arg(required_unless_present = "invitation")]
+    pub node: Option<String>,
     /// Guest capability from `id world invite`.
-    #[arg(long, env = "ID_WORLD_CAPABILITY", hide_env_values = true)]
-    pub capability: String,
+    #[arg(
+        long,
+        env = "ID_WORLD_CAPABILITY",
+        hide_env_values = true,
+        required_unless_present = "invitation"
+    )]
+    pub capability: Option<String>,
+    /// One complete text invitation from `id world invite --share`.
+    #[arg(long, value_name = "TEXT")]
+    pub invitation: Option<String>,
+    /// Write a private, create-only JSON receipt after the invitation joins
+    /// and receives the world's first snapshot.
+    #[arg(long, requires = "invitation", value_name = "PATH")]
+    pub receipt: Option<PathBuf>,
     /// Replay events after this sequence instead of a full snapshot.
     #[arg(long)]
     pub after: Option<u64>,
@@ -297,6 +319,33 @@ pub struct WorldJoinArgs {
     /// signed manifest) to bind the join to as well.
     #[arg(long, value_name = "HASH", requires = "module_hash")]
     pub release_identity: Option<String>,
+}
+
+impl fmt::Debug for WorldJoinArgs {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorldJoinArgs")
+            .field("node", &self.node)
+            .field(
+                "capability",
+                &self.capability.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "invitation",
+                &self.invitation.as_ref().map(|_| "<redacted>"),
+            )
+            .field("receipt", &self.receipt)
+            .field("after", &self.after)
+            .field("command_mode", &self.command_mode)
+            .field("json", &self.json)
+            .field("via", &self.via)
+            .field("ssh_host_key", &self.ssh_host_key)
+            .field("world", &self.world)
+            .field("addrs", &self.addrs)
+            .field("no_relay", &self.no_relay)
+            .field("module_hash", &self.module_hash)
+            .field("release_identity", &self.release_identity)
+            .finish()
+    }
 }
 
 /// The arguments of `id world sshtunnel`, extracted into
@@ -828,6 +877,91 @@ pub struct WorldIsolationArgs {
     pub no_relay: bool,
 }
 
+/// The arguments of `id world lock` (#21488), extracted into their
+/// own `Args` struct for the same reason as `ServeArgs` (#4751).
+#[derive(Args, Debug)]
+pub struct WorldLockArgs {
+    /// The host's node ID (64 hex characters).
+    pub node: String,
+    /// `set` the locks in `--file`, `show` the world's locks, `clear`
+    /// one verb's lock, or `test` one verb's lock against `--subject`
+    /// without changing anything.
+    #[arg(value_parser = ["set", "show", "clear", "test"])]
+    pub action: String,
+    /// The verb to clear or test: `enter`, `use`, `speak`, `build` or
+    /// `delegate`.
+    #[arg(
+        value_parser = ["enter", "use", "speak", "build", "delegate"],
+        required_if_eq_any([("action", "clear"), ("action", "test")])
+    )]
+    pub verb: Option<String>,
+    /// A lock document of `[lock.<verb>]` tables to set, one lock per verb.
+    #[arg(long, required_if_eq("action", "set"))]
+    pub file: Option<PathBuf>,
+    /// For `test`: the account to test the lock against, by its
+    /// directory id, or by petname with `--petnames`.
+    #[arg(long, required_if_eq("action", "test"))]
+    pub subject: Option<String>,
+    /// For `test`: a scope the account's capability would carry, for
+    /// `scope` atoms (repeatable). With none, a `scope` atom fails.
+    #[arg(long = "scope")]
+    pub scopes: Vec<String>,
+    /// A petname journal to resolve petnames with (`{ petname = "…" }`
+    /// atoms and a petname `--subject`). Read locally; petnames never reach the host.
+    #[arg(long, requires = "owner")]
+    pub petnames: Option<PathBuf>,
+    /// Whose petnames to read from `--petnames` (64 hex characters).
+    #[arg(long, requires = "petnames")]
+    pub owner: Option<String>,
+    /// Admin secret configured with `serve --world-admin-token`.
+    #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
+    pub admin_token: String,
+    /// World on the host to change (default: the host's default world).
+    #[arg(long, env = "ID_WORLD")]
+    pub world: Option<String>,
+    /// Direct socket address of the host (repeatable); skips discovery.
+    #[arg(long = "addr")]
+    pub addrs: Vec<SocketAddr>,
+    /// Disable relay servers (direct connection only).
+    #[arg(long)]
+    pub no_relay: bool,
+}
+
+/// The arguments of `id world tag` (#21488), extracted into their own
+/// `Args` struct for the same reason as `ServeArgs` (#4751).
+#[derive(Args, Debug)]
+pub struct WorldTagArgs {
+    /// The host's node ID (64 hex characters).
+    pub node: String,
+    /// `add` the tag to the account or `remove` it.
+    #[arg(value_parser = ["add", "remove"])]
+    pub action: String,
+    /// The account to tag, by its directory id, or by petname with
+    /// `--petnames`.
+    pub subject: String,
+    /// The tag, such as `muted` or `vip`.
+    pub tag: String,
+    /// A petname journal to resolve the subject with. Read locally;
+    /// petnames never reach the host.
+    #[arg(long, requires = "owner")]
+    pub petnames: Option<PathBuf>,
+    /// Whose petnames to read from `--petnames` (64 hex characters).
+    #[arg(long, requires = "petnames")]
+    pub owner: Option<String>,
+    /// Admin secret configured with `serve --world-admin-token`.
+    #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
+    pub admin_token: String,
+    /// World on the host to change (default: the host's default world).
+    #[arg(long, env = "ID_WORLD")]
+    pub world: Option<String>,
+    /// Direct socket address of the host (repeatable); skips discovery.
+    #[arg(long = "addr")]
+    pub addrs: Vec<SocketAddr>,
+    /// Disable relay servers (direct connection only).
+    #[arg(long)]
+    pub no_relay: bool,
+}
+
 /// The arguments of `id world crossworldwrite`, extracted into
 /// their own `Args` struct for the same reason as `ServeArgs`
 /// (#4751): keeping clap's derive-generated construction in its
@@ -1096,6 +1230,12 @@ pub enum WorldCommand {
     /// worlds (needs the host's admin token). Worlds are isolated by default;
     /// writes never cross worlds.
     Isolation(WorldIsolationArgs),
+    /// Set, show or clear a world's admission locks (needs the host's
+    /// admin token): who may enter, use, speak, build or delegate (#21488).
+    Lock(WorldLockArgs),
+    /// Put a world-held tag on an account, or take it off, for admission
+    /// locks to test (needs the host's admin token).
+    Tag(WorldTagArgs),
     /// Let other unisolated worlds write into a world (needs the host's admin token).
     CrossWorldWrite(WorldCrossWorldWriteArgs),
     /// Force cross-world writes on for an unisolated world, overriding its own

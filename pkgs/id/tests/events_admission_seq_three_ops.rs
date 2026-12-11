@@ -1,7 +1,13 @@
 //! Sequential multi-operation ledger independence oracle for EventsAdmission
 //! (P-ING-04, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 

@@ -2742,6 +2742,200 @@ fn test_cli_parse_world_sharing_commands() {
 }
 
 #[test]
+fn test_cli_parse_world_lock_and_tag() {
+    let node = "a".repeat(64);
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "lock",
+        &node,
+        "set",
+        "--file",
+        "locks.toml",
+        "--admin-token",
+        "t",
+    ]);
+    match cli.command {
+        Some(Command::World(cmd)) => match *cmd {
+            WorldCommand::Lock(args) => {
+                assert_eq!(args.action, "set");
+                assert_eq!(
+                    args.file.as_deref(),
+                    Some(std::path::Path::new("locks.toml"))
+                );
+                assert_eq!(args.verb, None);
+            }
+            other => panic!("unexpected: {other:?}"),
+        },
+        other => panic!("unexpected: {other:?}"),
+    }
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "lock",
+        &node,
+        "clear",
+        "speak",
+        "--admin-token",
+        "t",
+    ]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::World(cmd))
+            if matches!(&*cmd, WorldCommand::Lock(args) if args.verb.as_deref() == Some("speak"))
+    ));
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "lock",
+        &node,
+        "test",
+        "enter",
+        "--subject",
+        "ada",
+        "--scope",
+        "join",
+        "--scope",
+        "builder",
+        "--admin-token",
+        "t",
+    ]);
+    match cli.command {
+        Some(Command::World(cmd)) => match *cmd {
+            WorldCommand::Lock(args) => {
+                assert_eq!(args.action, "test");
+                assert_eq!(args.verb.as_deref(), Some("enter"));
+                assert_eq!(args.subject.as_deref(), Some("ada"));
+                assert_eq!(args.scopes, vec!["join", "builder"]);
+            }
+            other => panic!("unexpected: {other:?}"),
+        },
+        other => panic!("unexpected: {other:?}"),
+    }
+    // `set` needs a file, `clear` a verb, `test` a verb and a subject,
+    // and a verb must be a known one.
+    for bad in [
+        vec!["id", "world", "lock", &node, "set", "--admin-token", "t"],
+        vec!["id", "world", "lock", &node, "clear", "--admin-token", "t"],
+        vec![
+            "id",
+            "world",
+            "lock",
+            &node,
+            "test",
+            "speak",
+            "--admin-token",
+            "t",
+        ],
+        vec![
+            "id",
+            "world",
+            "lock",
+            &node,
+            "test",
+            "--subject",
+            "ada",
+            "--admin-token",
+            "t",
+        ],
+        vec![
+            "id",
+            "world",
+            "lock",
+            &node,
+            "clear",
+            "dance",
+            "--admin-token",
+            "t",
+        ],
+    ] {
+        assert!(try_parse_on_big_stack(bad).is_err());
+    }
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "tag",
+        &node,
+        "add",
+        "ada",
+        "muted",
+        "--admin-token",
+        "t",
+    ]);
+    match cli.command {
+        Some(Command::World(cmd)) => match *cmd {
+            WorldCommand::Tag(args) => {
+                assert_eq!(
+                    (
+                        args.action.as_str(),
+                        args.subject.as_str(),
+                        args.tag.as_str()
+                    ),
+                    ("add", "ada", "muted")
+                );
+                assert_eq!(args.petnames, None);
+            }
+            other => panic!("unexpected: {other:?}"),
+        },
+        other => panic!("unexpected: {other:?}"),
+    }
+    // Petnames come as a pair: the journal and whose names to read.
+    let owner = "b".repeat(64);
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "tag",
+        &node,
+        "add",
+        "alice",
+        "vip",
+        "--petnames",
+        "petnames.jsonl",
+        "--owner",
+        &owner,
+        "--admin-token",
+        "t",
+    ]);
+    assert!(matches!(
+        cli.command,
+        Some(Command::World(cmd))
+            if matches!(&*cmd, WorldCommand::Tag(args)
+                if args.petnames.as_deref() == Some(std::path::Path::new("petnames.jsonl"))
+                    && args.owner.as_deref() == Some(owner.as_str()))
+    ));
+    for bad in [
+        vec![
+            "id",
+            "world",
+            "lock",
+            &node,
+            "set",
+            "--file",
+            "locks.toml",
+            "--petnames",
+            "petnames.jsonl",
+            "--admin-token",
+            "t",
+        ],
+        vec![
+            "id",
+            "world",
+            "tag",
+            &node,
+            "add",
+            "alice",
+            "vip",
+            "--owner",
+            &owner,
+            "--admin-token",
+            "t",
+        ],
+    ] {
+        assert!(try_parse_on_big_stack(bad).is_err());
+    }
+}
+
+#[test]
 fn test_cli_parse_world_commands() {
     let node = "a".repeat(64);
     let cli = parse_on_big_stack([
@@ -4201,4 +4395,89 @@ fn test_cli_parse_mcp_serve_board_view() {
     assert!(parse_mcp(&["--nav", "--board", &board]).is_err());
     assert!(parse_mcp(&["--nav", "--hide", "h1"]).is_err());
     assert!(parse_mcp(&["--nav", "--mute", "k1"]).is_err());
+}
+
+#[test]
+fn test_cli_parse_setup() {
+    let Some(Command::Setup(args)) = parse_on_big_stack(["id", "setup", "--variant", "c"]).command
+    else {
+        panic!("expected setup");
+    };
+    assert_eq!(
+        args.variant,
+        Some(id_core::setup_statement::CustodyVariant::C)
+    );
+    assert_eq!(
+        args.key_file,
+        std::path::PathBuf::from(setup::NATIVE_KEY_FILE)
+    );
+    assert_eq!(args.journal, std::path::PathBuf::from(setup::GENESIS_DIR));
+    assert!(!args.resume && !args.abort);
+
+    let Some(Command::Setup(args)) = parse_on_big_stack([
+        "id",
+        "setup",
+        "--variant",
+        "d-ready",
+        "--resume",
+        "--key-file",
+        "k",
+        "--journal",
+        "j",
+    ])
+    .command
+    else {
+        panic!("expected setup --resume");
+    };
+    assert_eq!(
+        args.variant,
+        Some(id_core::setup_statement::CustodyVariant::DReady)
+    );
+    assert!(args.resume);
+    assert_eq!(args.key_file, std::path::PathBuf::from("k"));
+
+    let Some(Command::Setup(args)) = parse_on_big_stack(["id", "setup", "--abort"]).command else {
+        panic!("expected setup --abort");
+    };
+    assert!(args.abort && args.variant.is_none());
+
+    // Service custody never starts from a local setup; unknown
+    // variants and resume-with-abort are parse errors.
+    assert!(try_parse_on_big_stack(["id", "setup", "--variant", "a"]).is_err());
+    assert!(try_parse_on_big_stack(["id", "setup", "--variant", "e"]).is_err());
+    assert!(try_parse_on_big_stack(["id", "setup", "--resume", "--abort"]).is_err());
+}
+
+#[test]
+fn test_cli_parse_http_request_operator_credentials() {
+    // Oracle: the ServeArgs parser must accept the operator's shared host
+    // allowlist, binding file and host-only secret directory.
+    let parsed = try_parse_on_big_stack([
+        "id",
+        "serve",
+        "--world",
+        "--world-admin-token",
+        "synthetic-admin-token",
+        "--world-http-fetch-host",
+        "127.0.0.1:43210",
+        "--world-http-request-bindings",
+        "bindings.json",
+        "--world-http-request-secret-dir",
+        "secrets",
+    ]);
+    let Some(Command::Serve(args)) = parsed.unwrap().command else {
+        panic!("expected serve command");
+    };
+    assert_eq!(
+        args.world_http_fetch_hosts,
+        vec!["127.0.0.1:43210".to_owned()]
+    );
+    assert_eq!(
+        args.world_http_request_bindings,
+        Some(std::path::PathBuf::from("bindings.json"))
+    );
+    assert_eq!(
+        args.world_http_request_secret_dir,
+        Some(std::path::PathBuf::from("secrets"))
+    );
 }

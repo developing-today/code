@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -39,7 +45,13 @@ fn ctx(principal: &str, tenant: &str) -> AdmissionContext {
 
 #[test]
 fn envelope_id_is_deterministic_across_wire_roundtrip() {
-    let env = signed_env(DOMAIN, "alice", &key(11), "tenant-a", b"determinism".to_vec());
+    let env = signed_env(
+        DOMAIN,
+        "alice",
+        &key(11),
+        "tenant-a",
+        b"determinism".to_vec(),
+    );
     let id1 = env.id(RAW).unwrap();
     let id2 = env.id(RAW).unwrap();
     let wire = env.canonical_bytes().unwrap();

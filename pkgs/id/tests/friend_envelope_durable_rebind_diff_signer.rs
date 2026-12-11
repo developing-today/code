@@ -1,7 +1,13 @@
 //! Durable cross-signer rebind refusal oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -16,7 +22,9 @@ use id::admission_gate::{
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id_core::id_shape::HashProfile;
-use id_core::signed_envelope::{Body, Envelope as SignedEnvelope, EnvelopeId, PayloadId, SUITE_ED25519};
+use id_core::signed_envelope::{
+    Body, Envelope as SignedEnvelope, EnvelopeId, PayloadId, SUITE_ED25519,
+};
 use id_sync::envelope::{
     Envelope as FriendEnvelope, EnvelopeKind, FRIEND_ENVELOPE_DOMAIN, FriendEnvelopeAdmission,
     FriendEnvelopeAdmissionOutcome,
@@ -93,8 +101,16 @@ fn gate_multi() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct ToggleOutbox {
@@ -103,7 +119,9 @@ struct ToggleOutbox {
     delivered: Arc<AtomicUsize>,
 }
 impl OutboxHook for ToggleOutbox {
-    fn id(&self) -> &HookId { &self.id }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.fail.load(Ordering::SeqCst) {
             Err("transient-err".to_string())
@@ -122,19 +140,31 @@ fn durable_friend_refuses_rebind_from_second_valid_signer_after_restart() {
     let carol = key(33);
     let op_id = OperationId::new("fe-dur-xsig-1").unwrap();
 
-    let env_a = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &carol, 60)).unwrap());
-    let env_b = carrier("bob", &bob, serde_json::to_vec(&signed_friend(&bob, &carol, 60)).unwrap());
+    let env_a = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &carol, 60)).unwrap(),
+    );
+    let env_b = carrier(
+        "bob",
+        &bob,
+        serde_json::to_vec(&signed_friend(&bob, &carol, 60)).unwrap(),
+    );
 
     {
-        let admission = FriendEnvelopeAdmission::durable(dir.path(), gate_multi(), Arc::new(AllowReauth));
+        let admission =
+            FriendEnvelopeAdmission::durable(dir.path(), gate_multi(), Arc::new(AllowReauth));
         assert!(matches!(
-            admission.admit(op_id.clone(), &env_a, &ctx("alice"), |_| Ok(())).unwrap(),
+            admission
+                .admit(op_id.clone(), &env_a, &ctx("alice"), |_| Ok(()))
+                .unwrap(),
             FriendEnvelopeAdmissionOutcome::Committed { .. }
         ));
     }
 
     {
-        let restarted = FriendEnvelopeAdmission::durable(dir.path(), gate_multi(), Arc::new(AllowReauth));
+        let restarted =
+            FriendEnvelopeAdmission::durable(dir.path(), gate_multi(), Arc::new(AllowReauth));
         let commits = AtomicUsize::new(0);
         let err = restarted
             .admit(op_id, &env_b, &ctx("bob"), |_| {
