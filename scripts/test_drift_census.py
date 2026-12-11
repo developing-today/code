@@ -111,6 +111,48 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(report["needs_you"], ["restic"])
 
 
+class CloudflareLagTests(unittest.TestCase):
+    """Oracle: §4 lag is running-revision age, independently per Worker.
+
+    A fresh main commit must never hide an old or unobservable deployment.
+    """
+
+    def test_each_worker_uses_its_running_commit_age_not_fresh_main(self):
+        ages = {"main": 60, "old": WINDOW * 8, "recent": 120}
+
+        def git_timestamp(argv, **kwargs):
+            age = ages.get(argv[-1])
+            return str(int(NOW.timestamp()) - age) if age is not None else None
+
+        snapshot = {
+            "main_rev": "main",
+            "workers": {
+                "old-worker": "old",
+                "recent-worker": "recent",
+                "unknown-worker": "missing",
+                "equal-worker": "main",
+            },
+        }
+        with patch.object(census, "_run", side_effect=git_timestamp) as probe:
+            rows = census.collect_cloudflare(HERE.parent, NOW, snapshot, WINDOW)
+        by_name = {row.service: row for row in rows}
+        self.assertEqual(by_name["old-worker"].lag_s, WINDOW * 8)
+        self.assertEqual(by_name["old-worker"].state, "drifted")
+        self.assertEqual(by_name["recent-worker"].lag_s, 120)
+        self.assertEqual(by_name["recent-worker"].state, "pending")
+        self.assertIsNone(by_name["unknown-worker"].lag_s)
+        self.assertEqual(by_name["unknown-worker"].state, "drifted")
+        self.assertEqual(by_name["equal-worker"].state, "converged")
+        self.assertIsNone(by_name["equal-worker"].lag_s)
+        self.assertEqual(
+            {call.args[0][-1] for call in probe.call_args_list},
+            {"old", "recent", "missing"},
+        )
+        report = census.summary(rows)
+        self.assertFalse(report["silent"])
+        self.assertEqual(set(report["needs_you"]), {"old-worker", "unknown-worker"})
+
+
 class BuildTests(unittest.TestCase):
     def test_cloudflare_drift_is_reported_then_returns_to_converged(self):
         root = HERE.parent
