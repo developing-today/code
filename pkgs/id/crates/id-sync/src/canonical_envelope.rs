@@ -40,9 +40,10 @@
 //!   conflict.
 //!
 //! Golden vectors and cross-carrier parity are pinned in
-//! `tests/id_env_v1.rs`. Later slices of #21548 wire this into the
-//! live carriers themselves and add the journal buffering of
-//! Theorem 5.
+//! `tests/id_env_v1.rs`. [`CanonicalIngress::receive`] is the shared
+//! carrier boundary: network adapters hand it one carrier unit and it
+//! unwraps, verifies, buffers journal gaps and performs receipt-time
+//! admission before returning an outcome.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
