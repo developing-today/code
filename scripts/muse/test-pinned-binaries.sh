@@ -87,6 +87,15 @@ printf '%s\n' "$data" >"$WORK/missing-header.tsv"
 "$TOOL" --validate --table "$WORK/missing-header.tsv" >/dev/null 2>&1
 check_rc "missing-header-rejected" 1 $?
 
+# A blank interior field plus a seventh column can be collapsed by Bash's
+# whitespace IFS and misread as a valid six-column row.
+{
+  printf '%s\n' "$header"
+  printf '%s\n' $'tailscale\t\t1.104.7\thttps://example.invalid/tailscale.tgz\te56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c\ttgz\t--version'
+} >"$WORK/shifted-empty-column.tsv"
+"$TOOL" --validate --table "$WORK/shifted-empty-column.tsv" >/dev/null 2>&1
+check_rc "empty-column-and-extra-field-rejected" 1 $?
+
 # --- case 7: usage errors exit 2 ---------------------------------------
 "$TOOL" >/dev/null 2>&1
 check_rc "no-mode-is-usage-error" 2 $?
