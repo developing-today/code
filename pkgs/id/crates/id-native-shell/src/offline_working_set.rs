@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// One app-declared bounded request. ID order also determines budget order.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Request {
     /// Requested record IDs in deterministic priority order.
     pub ids: Vec<String>,
@@ -33,7 +33,7 @@ pub struct Observation {
 }
 
 /// Per-ID live authorization outcome.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Authorization {
     /// The request-scoped live check authorized this ID.
