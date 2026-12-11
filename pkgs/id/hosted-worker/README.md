@@ -1,5 +1,10 @@
 # id-hosted-worker — hosted data-plane scaffold (#5199)
 
+World identity bridge building block (#21827):
+[`src/world-caller-context.ts`](src/world-caller-context.ts) signs short-lived,
+audience-bound identity contexts. It is **not wired to a route** and authorizes
+no world access. See the [boundary and verification contract](../../../doc/2026-12-11T12-43-00Z_component_world_caller_context/2026-12-11T12-43-00Z_component_world_caller_context.md).
+
 First local-only vertical slice of the hosted data plane (slice 3 of
 #2852, child of #3811, grounded in #2258 §5 and the #2046 ruling):
 

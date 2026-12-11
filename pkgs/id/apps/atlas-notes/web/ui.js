@@ -99,7 +99,7 @@ async function post(action, body, signal) {
     signal,
   });
   if (!response.ok) throw new Error("request failed");
-  return response.json();
+  return action === "export" ? response.blob() : response.json();
 }
 
 function addText(parent, tag, text) {
@@ -153,6 +153,25 @@ function showHit(hit, index, token) {
   }
   const open = addText(details, "button", "Open exact revision");
   open.addEventListener("click", () => openHit(token, index));
+  const download = addText(details, "button", "Export revision as JSON");
+  download.addEventListener("click", async () => {
+    if (token !== activeToken) return;
+    const signal = startRequest();
+    const requestingSession = session;
+    try {
+      const data = await post("export", { token, index, session }, signal);
+      if (signal.aborted || token !== activeToken || session !== requestingSession) return;
+      const url = URL.createObjectURL(data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "atlas-note.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      status.textContent = "Revision exported.";
+    } catch {
+      if (!signal.aborted) status.textContent = "Export refused. Search again to check current access.";
+    }
+  });
   list.append(item);
 }
 
