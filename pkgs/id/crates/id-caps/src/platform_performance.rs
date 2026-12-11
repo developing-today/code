@@ -137,6 +137,60 @@ pub enum PerformanceEvidenceRefusal {
     ZeroMeasurement(&'static str),
     /// A signed profile list is empty, unsorted, or contains a duplicate.
     InvalidProfile(&'static str),
+    /// The evidence was measured on a different host profile than requested.
+    HostProfileMismatch { expected: String, observed: String },
+    /// The requested minimum update throughput must be positive.
+    InvalidRequiredThroughput,
+}
+
+/// A measured resource that can prevent a requested performance budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerformanceLimitDimension {
+    /// The signed minimum updates per second is below the requested budget.
+    UpdateThroughput,
+}
+
+impl PerformanceLimitDimension {
+    /// Stable machine-readable dimension name for diagnostics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UpdateThroughput => "update_throughput",
+        }
+    }
+}
+
+/// Performance result for one requested host profile and update budget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PerformanceBudgetStatus {
+    /// No signed measurement was supplied; performance remains unknown.
+    Unknown,
+    /// Verified evidence meets the requested minimum update throughput.
+    MeetsBudget {
+        /// Required update throughput, in updates per second.
+        required_updates_per_second: u64,
+        /// Signed minimum observed throughput, in updates per second.
+        observed_updates_per_second: u64,
+    },
+    /// Verified evidence is functionally valid but below the requested rate.
+    BelowBudget {
+        /// Required update throughput, in updates per second.
+        required_updates_per_second: u64,
+        /// Signed minimum observed throughput, in updates per second.
+        observed_updates_per_second: u64,
+        /// The measured dimension that prevents meeting the request.
+        limiting_dimension: PerformanceLimitDimension,
+    },
+    /// Evidence could not be trusted for this declaration or host request.
+    Refused(PerformanceEvidenceRefusal),
+}
+
+impl PerformanceBudgetStatus {
+    /// True only when verified evidence meets the requested budget.
+    #[must_use]
+    pub const fn meets_budget(&self) -> bool {
+        matches!(self, Self::MeetsBudget { .. })
+    }
 }
 
 /// Classify optional evidence. Absence is unknown; supplied evidence is trusted
@@ -153,6 +207,55 @@ pub fn classify_performance_evidence<'a>(
     };
     signed.verify_for(declaration)?;
     Ok(PerformanceEvidenceStatus::Verified(&signed.evidence))
+}
+
+/// Assess a signed evidence sidecar against one named host and required
+/// minimum throughput. This is deliberately separate from functional
+/// capability compatibility; absent evidence remains [`PerformanceBudgetStatus::Unknown`].
+pub fn assess_update_budget(
+    declaration: &SignedPlatformDeclaration,
+    evidence: Option<&SignedPlatformPerformanceEvidence>,
+    expected_host_profile: &str,
+    required_updates_per_second: u64,
+) -> PerformanceBudgetStatus {
+    if expected_host_profile.trim().is_empty() {
+        return PerformanceBudgetStatus::Refused(
+            PerformanceEvidenceRefusal::InvalidField("expected_host_profile"),
+        );
+    }
+    if required_updates_per_second == 0 {
+        return PerformanceBudgetStatus::Refused(
+            PerformanceEvidenceRefusal::InvalidRequiredThroughput,
+        );
+    }
+    let verified = match classify_performance_evidence(declaration, evidence) {
+        Ok(status) => status,
+        Err(refusal) => return PerformanceBudgetStatus::Refused(refusal),
+    };
+    let PerformanceEvidenceStatus::Verified(verified) = verified else {
+        return PerformanceBudgetStatus::Unknown;
+    };
+    if verified.host_profile != expected_host_profile {
+        return PerformanceBudgetStatus::Refused(
+            PerformanceEvidenceRefusal::HostProfileMismatch {
+                expected: expected_host_profile.to_owned(),
+                observed: verified.host_profile.clone(),
+            },
+        );
+    }
+    let observed_updates_per_second = verified.minimum_updates_per_second;
+    if observed_updates_per_second >= required_updates_per_second {
+        PerformanceBudgetStatus::MeetsBudget {
+            required_updates_per_second,
+            observed_updates_per_second,
+        }
+    } else {
+        PerformanceBudgetStatus::BelowBudget {
+            required_updates_per_second,
+            observed_updates_per_second,
+            limiting_dimension: PerformanceLimitDimension::UpdateThroughput,
+        }
+    }
 }
 
 impl SignedPlatformPerformanceEvidence {

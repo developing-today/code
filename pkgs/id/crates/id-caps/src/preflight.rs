@@ -36,7 +36,10 @@ use crate::cap_agreement::{
 use crate::cap_expr::{
     CapRequirementsDoc, EvalContext, EvalOutcome, collect_referenced_caps, evaluate_requirements,
 };
-use crate::platform_declaration::PlatformDeclaration;
+use crate::platform_declaration::{PlatformDeclaration, SignedPlatformDeclaration};
+use crate::platform_performance::{
+    PerformanceBudgetStatus, SignedPlatformPerformanceEvidence, assess_update_budget,
+};
 use crate::specialization::SpecializationPreflight;
 use crate::used_caps::UsedCaps;
 
@@ -172,6 +175,30 @@ pub struct PreflightReport {
     pub disagreements: Vec<Disagreement>,
 }
 
+/// Functional compatibility and measured performance are separate preflight
+/// dimensions. Missing evidence leaves performance unknown, not satisfied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatformPreflightAssessment {
+    /// Capability/component compatibility against the signed declaration.
+    pub functional: PreflightReport,
+    /// Measured update-throughput status for the requested host and budget.
+    pub performance: PerformanceBudgetStatus,
+}
+
+impl PlatformPreflightAssessment {
+    /// Whether the app is functionally compatible, independent of its measured budget.
+    #[must_use]
+    pub fn functional_compatible(&self) -> bool {
+        self.functional.passes()
+    }
+
+    /// Whether both functional compatibility and the requested update budget pass.
+    #[must_use]
+    pub fn passes(&self) -> bool {
+        self.functional_compatible() && self.performance.meets_budget()
+    }
+}
+
 impl PreflightReport {
     /// True iff no blocking disagreement exists: the app may run on
     /// this platform as declared and as scanned.
@@ -274,6 +301,30 @@ pub fn preflight(
     disagreements.sort();
     disagreements.dedup();
     PreflightReport { disagreements }
+}
+
+/// Run functional preflight and a separate signed update-throughput assessment.
+/// The platform declaration stays v1; performance remains unknown when no
+/// sidecar is supplied.
+#[must_use]
+pub fn preflight_with_update_budget(
+    declared: &DeclaredSide,
+    scanned: &ScannedSide,
+    declaration: &SignedPlatformDeclaration,
+    evidence: Option<&SignedPlatformPerformanceEvidence>,
+    expected_host_profile: &str,
+    required_updates_per_second: u64,
+) -> PlatformPreflightAssessment {
+    let offered = OfferedSide::from(&declaration.declaration);
+    let functional = preflight(declared, scanned, &offered);
+    // Test-first scaffold: capability compatibility is computed, while the
+    // separate performance path is wired after its preflight oracle fails.
+    let _ = (declaration, evidence, expected_host_profile, required_updates_per_second);
+    let performance = PerformanceBudgetStatus::Unknown;
+    PlatformPreflightAssessment {
+        functional,
+        performance,
+    }
 }
 
 /// Pre-flight verdict combining a [`CapRequirementsDoc`] expression evaluation
@@ -453,6 +504,20 @@ pub fn negotiate_preflight(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::declaration::ProviderIdentity;
+    use crate::platform_declaration::gemini_platform_declaration;
+    use crate::platform_performance::{
+        PERFORMANCE_EVIDENCE_FORMAT_VERSION, PerformanceEvidenceRefusal,
+        PerformanceLimitDimension, PlatformPerformanceEvidence, SignedPlatformPerformanceEvidence,
+    };
+    use ed25519_dalek::SigningKey;
+    use crate::declaration::ProviderIdentity;
+    use crate::platform_declaration::gemini_platform_declaration;
+    use crate::platform_performance::{
+        PERFORMANCE_EVIDENCE_FORMAT_VERSION, PerformanceEvidenceRefusal,
+        PerformanceLimitDimension, PlatformPerformanceEvidence, SignedPlatformPerformanceEvidence,
+    };
+    use ed25519_dalek::SigningKey;
 
     fn side(caps: &[&str], components: &[&str]) -> (BTreeSet<String>, BTreeSet<String>) {
         (
@@ -482,6 +547,384 @@ mod tests {
             capabilities,
             components,
         }
+    }
+
+    fn performance_key() -> SigningKey {
+        SigningKey::from_bytes(&[29_u8; 32])
+    }
+
+    fn signed_platform() -> SignedPlatformDeclaration {
+        SignedPlatformDeclaration::sign(
+            gemini_platform_declaration(
+                ProviderIdentity::from_verifying_key(&performance_key().verifying_key()),
+                1,
+                1_700_000_000,
+            ),
+            &performance_key(),
+        )
+    }
+
+    fn signed_performance(
+        declaration: &SignedPlatformDeclaration,
+        host_profile: &str,
+        minimum_updates_per_second: u64,
+    ) -> SignedPlatformPerformanceEvidence {
+        let evidence = PlatformPerformanceEvidence {
+            format_version: PERFORMANCE_EVIDENCE_FORMAT_VERSION,
+            base_declaration_digest: declaration.declaration.digest(),
+            guest: "ecs-fixture-guest".to_string(),
+            guest_version: "sha256:fixture-guest-v1".to_string(),
+            runtime: "ecs-reference-runtime".to_string(),
+            runtime_version: "1.0.0".to_string(),
+            fixture: "entity-iteration-query".to_string(),
+            fixture_version: "1".to_string(),
+            fixture_digest: "a".repeat(64),
+            entity_count: 10_000,
+            update_count: 100_000,
+            query_profile: vec!["position.iter".to_string(), "velocity.read".to_string()],
+            component_access: vec!["position:write".to_string(), "velocity:read".to_string()],
+            host_profile: host_profile.to_string(),
+            cpu_model: "reference CPU".to_string(),
+            cpu_cores: 8,
+            memory_bytes: 16 * 1024 * 1024 * 1024,
+            os_release: "linux-6.1".to_string(),
+            minimum_updates_per_second,
+            sample_count: 5,
+            measurement_window_ms: 1_000,
+        };
+        SignedPlatformPerformanceEvidence::sign(evidence, &performance_key())
+    }
+
+    fn matching_platform_sides(
+        declaration: &SignedPlatformDeclaration,
+    ) -> (DeclaredSide, ScannedSide) {
+        let capabilities: BTreeSet<String> = declaration
+            .declaration
+            .offered_capabilities
+            .iter()
+            .cloned()
+            .collect();
+        let components: BTreeSet<String> = declaration
+            .declaration
+            .components
+            .iter()
+            .cloned()
+            .collect();
+        (
+            DeclaredSide {
+                capabilities: capabilities.clone(),
+                components,
+            },
+            ScannedSide {
+                capabilities,
+                certified: true,
+            },
+        )
+    }
+
+    #[test]
+    fn update_budget_is_separate_from_functional_capability_compatibility() {
+        let declaration = signed_platform();
+        let (declared, scanned) = matching_platform_sides(&declaration);
+        let high = signed_performance(&declaration, "host-a", 60_000);
+        let low = signed_performance(&declaration, "host-a", 40_000);
+
+        let meets = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&high),
+            "host-a",
+            50_000,
+        );
+        let below = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&low),
+            "host-a",
+            50_000,
+        );
+
+        // Oracle: identical functional declarations remain compatible; only
+        // the separate signed throughput measurement changes the budget result.
+        assert!(meets.functional_compatible());
+        assert!(below.functional_compatible());
+        assert_eq!(
+            meets.performance,
+            PerformanceBudgetStatus::MeetsBudget {
+                required_updates_per_second: 50_000,
+                observed_updates_per_second: 60_000,
+            }
+        );
+        assert_eq!(
+            below.performance,
+            PerformanceBudgetStatus::BelowBudget {
+                required_updates_per_second: 50_000,
+                observed_updates_per_second: 40_000,
+                limiting_dimension: PerformanceLimitDimension::UpdateThroughput,
+            }
+        );
+        assert!(meets.passes());
+        assert!(!below.passes());
+    }
+
+    #[test]
+    fn missing_or_untrusted_performance_evidence_does_not_pass_the_budget() {
+        let declaration = signed_platform();
+        let (declared, scanned) = matching_platform_sides(&declaration);
+        let missing = preflight_with_update_budget(
+            &declared, &scanned, &declaration, None, "host-a", 50_000,
+        );
+        assert!(missing.functional_compatible());
+        assert_eq!(missing.performance, PerformanceBudgetStatus::Unknown);
+        assert!(!missing.passes());
+
+        let mut bad_signature = signed_performance(&declaration, "host-a", 60_000);
+        bad_signature.signature = [0; 64];
+        let invalid = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&bad_signature),
+            "host-a",
+            50_000,
+        );
+        assert_eq!(
+            invalid.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::BadSignature)
+        );
+        assert!(!invalid.passes());
+    }
+
+    #[test]
+    fn mismatched_base_and_host_profiles_do_not_pass() {
+        let declaration = signed_platform();
+        let (declared, scanned) = matching_platform_sides(&declaration);
+        let mut wrong_base = signed_performance(&declaration, "host-a", 60_000);
+        wrong_base.evidence.base_declaration_digest = "b".repeat(64);
+        wrong_base.signature = performance_key()
+            .sign(&wrong_base.evidence.canonical_bytes())
+            .to_bytes();
+        let base_mismatch = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&wrong_base),
+            "host-a",
+            50_000,
+        );
+        assert_eq!(
+            base_mismatch.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::BaseDeclarationMismatch)
+        );
+        assert!(!base_mismatch.passes());
+
+        let wrong_host = signed_performance(&declaration, "host-b", 60_000);
+        let host_mismatch = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&wrong_host),
+            "host-a",
+            50_000,
+        );
+        assert_eq!(
+            host_mismatch.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::HostProfileMismatch {
+                expected: "host-a".to_string(),
+                observed: "host-b".to_string(),
+            })
+        );
+        assert!(!host_mismatch.passes());
+    }
+
+    fn performance_key() -> SigningKey {
+        SigningKey::from_bytes(&[29_u8; 32])
+    }
+
+    fn signed_platform() -> SignedPlatformDeclaration {
+        SignedPlatformDeclaration::sign(
+            gemini_platform_declaration(
+                ProviderIdentity::from_verifying_key(&performance_key().verifying_key()),
+                1,
+                1_700_000_000,
+            ),
+            &performance_key(),
+        )
+    }
+
+    fn signed_performance(
+        declaration: &SignedPlatformDeclaration,
+        host_profile: &str,
+        minimum_updates_per_second: u64,
+    ) -> SignedPlatformPerformanceEvidence {
+        let evidence = PlatformPerformanceEvidence {
+            format_version: PERFORMANCE_EVIDENCE_FORMAT_VERSION,
+            base_declaration_digest: declaration.declaration.digest(),
+            guest: "ecs-fixture-guest".to_string(),
+            guest_version: "sha256:fixture-guest-v1".to_string(),
+            runtime: "ecs-reference-runtime".to_string(),
+            runtime_version: "1.0.0".to_string(),
+            fixture: "entity-iteration-query".to_string(),
+            fixture_version: "1".to_string(),
+            fixture_digest: "a".repeat(64),
+            entity_count: 10_000,
+            update_count: 100_000,
+            query_profile: vec!["position.iter".to_string(), "velocity.read".to_string()],
+            component_access: vec!["position:write".to_string(), "velocity:read".to_string()],
+            host_profile: host_profile.to_string(),
+            cpu_model: "reference CPU".to_string(),
+            cpu_cores: 8,
+            memory_bytes: 16 * 1024 * 1024 * 1024,
+            os_release: "linux-6.1".to_string(),
+            minimum_updates_per_second,
+            sample_count: 5,
+            measurement_window_ms: 1_000,
+        };
+        SignedPlatformPerformanceEvidence::sign(evidence, &performance_key())
+    }
+
+    fn matching_platform_sides(
+        declaration: &SignedPlatformDeclaration,
+    ) -> (DeclaredSide, ScannedSide) {
+        let capabilities: BTreeSet<String> = declaration
+            .declaration
+            .offered_capabilities
+            .iter()
+            .cloned()
+            .collect();
+        let components: BTreeSet<String> = declaration
+            .declaration
+            .components
+            .iter()
+            .cloned()
+            .collect();
+        (
+            DeclaredSide {
+                capabilities: capabilities.clone(),
+                components,
+            },
+            ScannedSide {
+                capabilities,
+                certified: true,
+            },
+        )
+    }
+
+    #[test]
+    fn update_budget_is_separate_from_functional_capability_compatibility() {
+        let declaration = signed_platform();
+        let (declared, scanned) = matching_platform_sides(&declaration);
+        let high = signed_performance(&declaration, "host-a", 60_000);
+        let low = signed_performance(&declaration, "host-a", 40_000);
+
+        let meets = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&high),
+            "host-a",
+            50_000,
+        );
+        let below = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&low),
+            "host-a",
+            50_000,
+        );
+
+        // Oracle: identical functional declarations remain compatible; only
+        // the separately signed update throughput changes the budget result.
+        assert!(meets.functional_compatible());
+        assert!(below.functional_compatible());
+        assert!(meets.passes());
+        assert_eq!(
+            below.performance,
+            PerformanceBudgetStatus::BelowBudget {
+                required_updates_per_second: 50_000,
+                observed_updates_per_second: 40_000,
+                limiting_dimension: PerformanceLimitDimension::UpdateThroughput,
+            }
+        );
+        assert!(!below.passes());
+    }
+
+    #[test]
+    fn unknown_or_untrusted_performance_evidence_does_not_pass_the_budget() {
+        let declaration = signed_platform();
+        let (declared, scanned) = matching_platform_sides(&declaration);
+        let missing = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            None,
+            "host-a",
+            50_000,
+        );
+        assert!(missing.functional_compatible());
+        assert_eq!(missing.performance, PerformanceBudgetStatus::Unknown);
+        assert!(!missing.passes());
+
+        let mut bad_signature = signed_performance(&declaration, "host-a", 60_000);
+        bad_signature.signature = [0; 64];
+        let invalid = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&bad_signature),
+            "host-a",
+            50_000,
+        );
+        assert_eq!(
+            invalid.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::BadSignature)
+        );
+        assert!(!invalid.passes());
+    }
+
+    #[test]
+    fn mismatched_base_and_host_profiles_do_not_pass() {
+        let declaration = signed_platform();
+        let (declared, scanned) = matching_platform_sides(&declaration);
+        let mut wrong_base = signed_performance(&declaration, "host-a", 60_000);
+        wrong_base.evidence.base_declaration_digest = "b".repeat(64);
+        wrong_base.signature = performance_key()
+            .sign(&wrong_base.evidence.canonical_bytes())
+            .to_bytes();
+        let base_mismatch = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&wrong_base),
+            "host-a",
+            50_000,
+        );
+        assert_eq!(
+            base_mismatch.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::BaseDeclarationMismatch)
+        );
+        assert!(!base_mismatch.passes());
+
+        let wrong_host = signed_performance(&declaration, "host-b", 60_000);
+        let host_mismatch = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&wrong_host),
+            "host-a",
+            50_000,
+        );
+        assert_eq!(
+            host_mismatch.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::HostProfileMismatch {
+                expected: "host-a".to_string(),
+                observed: "host-b".to_string(),
+            })
+        );
+        assert!(!host_mismatch.passes());
     }
 
     #[test]

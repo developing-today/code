@@ -149,7 +149,9 @@
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
         "pkgs/id/crates/id-worlds/src/world/http_request.rs",
-        "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"
+        "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs",
+        "pkgs/id/crates/id-caps/src/preflight.rs",
+        "pkgs/id/crates/id-caps/src/platform_performance.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
       "venue": {
