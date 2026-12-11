@@ -130,7 +130,10 @@ export function parseStoredOfflineWorkingSet(raw: string | null): StoredOfflineW
   const maxObjects = value.maxObjects as number;
   const maxBytes = value.maxBytes as number;
   const keys = Object.keys(savedRecords);
-  if (keys.some((id) => !ids.includes(id)) || keys.length > maxObjects) {
+  // Local storage can contain large selections, so index IDs once instead of
+  // rescanning the whole ID list for every saved-record key.
+  const knownIds = new Set(ids);
+  if (keys.some((id) => !knownIds.has(id)) || keys.length > maxObjects) {
     return null;
   }
   let totalBytes = 0;
