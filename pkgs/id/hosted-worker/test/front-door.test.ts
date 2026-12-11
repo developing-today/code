@@ -67,6 +67,7 @@ function registryDb(
     binding_id: bindingId,
     binding_status: "active",
     account_state: "active",
+    tenant_jurisdiction: "us",
   }),
 ): TenancyDatabase {
   return {
@@ -660,6 +661,35 @@ test("the front door resolves account and binding state from the central tenancy
   }
 });
 
+test("central tenant jurisdiction controls routing and rejects stale caller jurisdiction", async () => {
+  const { env, calls } = makeEnv({}, registryDb((bindingId) => ({
+    binding_id: bindingId,
+    binding_status: "active",
+    account_state: "active",
+    tenant_jurisdiction: "eu",
+  })));
+  Object.assign(env, {
+    FRONT_DOOR_CALLERS: JSON.stringify([{ token: CALLER_TOKEN, bindingId: A, jurisdiction: "eu" }]),
+  });
+  const request = new Request("https://hosted.example/v1/state", {
+    headers: { "x-binding-id": A, "x-jurisdiction": "eu", authorization: `Bearer ${CALLER_TOKEN}` },
+  });
+  const response = await worker.fetch(request, env as never);
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls.jurisdiction, ["eu"]);
+
+  const stale = makeEnv({}, registryDb((bindingId) => ({
+    binding_id: bindingId,
+    binding_status: "active",
+    account_state: "active",
+    tenant_jurisdiction: "eu",
+  })));
+  const refused = await worker.fetch(front("/v1/state"), stale.env);
+  assert.equal(refused.status, 403);
+  assert.equal(((await refused.json()) as { error: string }).error, "registry_jurisdiction_mismatch");
+  assert.equal(stale.calls.stub, 0);
+});
+
 test("the front door refuses inactive central accounts and bindings before namespace access", async () => {
   for (const scenario of [
     { binding_status: "active", account_state: "suspended", error: "registry_account_inactive" },
@@ -711,6 +741,37 @@ test("a central binding remains routable without a hosted-account projection", a
   }
 });
 
+test("migration routing reads only projection metadata and uses the binding key for legacy inventory", async () => {
+  const { db, adapter, directory } = directoryFixture();
+  try {
+    await directory.signup({ subjectKey: "projection-subject", bindingId: A, jurisdiction: "us" });
+    await directory.inventoryLegacy({ subjectKey: "central-subject", bindingId: A });
+    const { env, calls } = makeEnv();
+    const response = await worker.fetch(front("/v1/state"), { ...env, HOSTED_DIRECTORY: adapter } as never);
+    assert.equal(response.status, 503);
+    assert.equal(((await response.json()) as { error: string }).error, "invalid_directory_record");
+    assert.equal(calls.stub, 0, "overlapping projection and binding-keyed legacy inventory fail closed");
+  } finally {
+    db.close();
+  }
+});
+
+test("a stale projection subject cannot change central routing", async () => {
+  const { db, adapter, directory } = directoryFixture();
+  try {
+    await directory.signup({ subjectKey: "projection-subject", bindingId: A, jurisdiction: "us" });
+    db.exec("PRAGMA ignore_check_constraints = ON");
+    db.prepare("UPDATE hosted_accounts SET subject_key = '   '").run();
+    const { env, calls } = makeEnv();
+    const response = await worker.fetch(front("/v1/state"), { ...env, HOSTED_DIRECTORY: adapter } as never);
+    assert.equal(response.status, 200);
+    assert.equal(calls.jurisdiction[0], "us");
+    assert.equal(calls.stub, 1);
+  } finally {
+    db.close();
+  }
+});
+
 for (const scenario of [
   { name: "legacy-only binding", status: 403, error: "legacy_subject_requires_migration" },
   { name: "legacy subject conflict", status: 503, error: "invalid_directory_record" },
@@ -720,7 +781,6 @@ for (const scenario of [
     ["migration fields", "migration_id", "migration-1"],
     ["migration phase", "phase", "moving"],
     ["routing epoch", "routing_epoch", -1],
-    ["corrupt subject", "subject_key", "   "],
     ["corrupt jurisdiction", "jurisdiction", "unknown"],
   ].map(([name, column, value]) => ({ name, column, value, status: 503, error: "invalid_directory_record" })),
   { name: "database failure", status: 503, error: "directory_unavailable" },
