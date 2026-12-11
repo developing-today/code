@@ -406,8 +406,8 @@ fn evaluate_multi_pattern_delta(
 }
 
 /// Find matches containing one changed assertion at a chosen pattern
-/// position. Exact terms narrow that position's indexed candidate set; the
-/// identity check excludes other assertions with the same triple.
+/// position. The query runner seeds bindings from the assertion, restricts
+/// that position by identity, and indexes earlier patterns by the bindings.
 fn evaluate_assertion_joins(
     query: &Query,
     snapshot: &Snapshot,
