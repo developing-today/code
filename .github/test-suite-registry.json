@@ -263,7 +263,7 @@
     },
     {
       "id": "id.web.unit",
-      "paths": ["pkgs/id/web/src/*.test.ts"],
+      "paths": ["pkgs/id/web/src/**/*.test.ts"],
       "invocation": "cd pkgs/id/web && bun run test (vitest run)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
