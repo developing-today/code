@@ -3,7 +3,7 @@
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use fleet_laptop_agent::guard::{check_job, is_primary_checkout, PRIMARY_OK_ENV};
+use fleet_laptop_agent::guard::{PRIMARY_OK_ENV, check_job, is_primary_checkout};
 
 fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
     let nanos = SystemTime::now()

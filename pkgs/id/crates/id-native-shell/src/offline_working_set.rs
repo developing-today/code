@@ -44,6 +44,94 @@ pub enum Authorization {
     Missing,
     /// There is no current live authorization result.
     Unverified,
+    /// The authorized value could not fit the request's declared bounds.
+    OverBudget,
+}
+
+/// One wire status returned by `selected_records`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectedStatus {
+    Granted,
+    Missing,
+    Denied,
+    OverBudget,
+}
+
+/// The status-only portion of a `selected_records` response.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct SelectedOutcome {
+    pub id: String,
+    pub status: SelectedStatus,
+}
+
+/// Turn a live response plus local readback into planner facts. The response
+/// must exactly cover the requested IDs in order and may carry values only
+/// for granted IDs; violations fail closed instead of becoming readiness.
+pub fn observations_from_selected_response(
+    request: &Request,
+    selection: &[SelectedOutcome],
+    live_records: &std::collections::BTreeMap<String, serde_json::Value>,
+    locally_saved: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<Vec<Observation>, String> {
+    if request.ids.is_empty()
+        || request.ids.len() > 64
+        || request.ids.iter().any(|id| id.is_empty() || id.len() > 256)
+        || request
+            .ids
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != request.ids.len()
+        || request.max_objects > 64
+        || request.max_bytes > 786_432
+        || selection.len() != request.ids.len()
+        || selection
+            .iter()
+            .zip(&request.ids)
+            .any(|(item, id)| item.id != *id)
+    {
+        return Err("selected records response does not match requested IDs".to_string());
+    }
+    if live_records.keys().any(|id| !request.ids.contains(id))
+        || live_records.keys().any(|id| {
+            selection
+                .iter()
+                .find(|item| item.id == *id)
+                .map_or(true, |item| item.status != SelectedStatus::Granted)
+        })
+        || selection.iter().any(|item| {
+            (item.status == SelectedStatus::Granted) != live_records.contains_key(&item.id)
+        })
+        || locally_saved.keys().any(|id| !request.ids.contains(id))
+    {
+        return Err("selected records response values do not match granted IDs".to_string());
+    }
+    selection
+        .iter()
+        .map(|item| {
+            let authorization = match item.status {
+                SelectedStatus::Granted => Authorization::Granted,
+                SelectedStatus::Missing => Authorization::Missing,
+                SelectedStatus::Denied => Authorization::Denied,
+                SelectedStatus::OverBudget => Authorization::OverBudget,
+            };
+            let bytes = match live_records.get(&item.id) {
+                Some(value) => serde_json::to_vec(value)
+                    .map_err(|error| error.to_string())?
+                    .len(),
+                None => 0,
+            };
+            Ok(Observation {
+                id: item.id.clone(),
+                authorization,
+                locally_available: live_records
+                    .get(&item.id)
+                    .is_some_and(|value| locally_saved.get(&item.id) == Some(value)),
+                bytes,
+            })
+        })
+        .collect()
 }
 
 /// The status shown for a selected record.
@@ -138,6 +226,7 @@ pub fn plan(
                 Authorization::Denied => Status::Denied,
                 Authorization::Missing => Status::Missing,
                 Authorization::Unverified => Status::OfflineUnverified,
+                Authorization::OverBudget => Status::OverBudget,
                 Authorization::Granted if !observation.locally_available => Status::Missing,
                 Authorization::Granted
                     if ready_objects >= request.max_objects

@@ -6,7 +6,7 @@ use std::path::Path;
 #[test]
 fn backup_files_dir_errors_and_missing_snapshot() {
     let dir = files_dir(Path::new("/tmp/snap-sample"));
-    assert!(dir.starts_with(Path::new("/tmp/snap-sample")));
+    assert_eq!(dir, Path::new("/tmp/snap-sample.files").to_path_buf());
 
     let err = BackupError::UnknownSchemaVersion(999);
     assert!(!err.code().is_empty());
