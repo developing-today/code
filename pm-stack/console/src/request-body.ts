@@ -15,11 +15,12 @@
  */
 
 /** The cap the console's JSON write routes (`/console/api/*`) apply.
- * The largest legitimate action payload bounds owner text at 8000
- * characters and issue comments at well under this; 100 KB matches
- * the aggregator sibling and leaves room for a full comment or a
- * queue packet while keeping a hostile body small. */
-export const MAX_JSON_BODY_BYTES = 100_000;
+ * The largest legitimate action payload bounds an issue comment at
+ * 20,000 characters (`Ops.comment`) and owner text at 8000, so even
+ * at six bytes per escaped JSON code unit it uses at most 120 KB.
+ * 256 KiB matches the dispatch sibling and covers JSON scaffolding
+ * while keeping a hostile body small. */
+export const MAX_JSON_BODY_BYTES = 256 * 1024;
 
 export type BodyRead = { ok: true; bytes: Uint8Array } | { ok: false; tooLarge: true };
 

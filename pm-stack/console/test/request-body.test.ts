@@ -51,7 +51,11 @@ describe("streaming request body cap", () => {
     expect(cancels).toBe(1);
   });
 
-  test("honors the documented act cap", () => {
-    expect(MAX_JSON_BODY_BYTES).toBe(100_000);
+  test("the act cap accommodates the maximum issue comment even with JSON escaping", () => {
+    // Oracle: Ops.comment accepts 20,000 UTF-16 code units; a JSON
+    // control character costs six bytes, more than any UTF-8 scalar.
+    const body = JSON.stringify({ kind: "issue.comment", args: { issue: 1, text: "\u0001".repeat(20_000) } });
+    expect(new TextEncoder().encode(body).byteLength).toBeLessThan(MAX_JSON_BODY_BYTES);
+    expect(MAX_JSON_BODY_BYTES).toBe(256 * 1024);
   });
 });
