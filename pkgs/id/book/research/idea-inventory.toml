@@ -859,15 +859,16 @@ unblocks = "precise change-notice disclosure for new capabilities"
 
 [[idea]]
 id = "IDEA-0062"
-title = "Capability-declaration open questions: key rotation and federation-scope admission"
-statement = "Two open questions routed to parent #5686 — key-rotation semantics and federation-scope admission — are explicitly not answered; a rotated key is conservatively a new provider identity."
+title = "Capability-declaration defaults: key rotation and federation-scope admission"
+statement = "A rotated key is a new provider identity with no inherited admission or grants; each registry must configure and locally admit a federation-scoped declaration before it becomes live."
 area = "capabilities"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/crates/id-caps/src/declaration.rs:18"]
-depends_on = "#5686 parent ruling"
+status = "partially-landed"
+sources = ["pkgs/id/crates/id-caps/src/declaration.rs:18", "doc/2026-12-11T17-17-23Z_design_id_federated_provider_admission/2026-12-11T17-17-23Z_design_id_federated_provider_admission.md", "https://github.com/developing-today/code/issues/22114"]
+issues = [22114]
+depends_on = "federation intent configured independently at each registry; key-lineage proofs are not implemented"
 unblocks = "provider key rotation, federated cap admission"
 
 [[idea]]
