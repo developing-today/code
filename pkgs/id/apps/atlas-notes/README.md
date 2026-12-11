@@ -47,3 +47,5 @@ With the app listening, the browser smoke runs from `pkgs/id/e2e` with `ATLAS_NO
 ## Search from an HTML-only browser
 
 Open `/atlas-notes`, follow **Search using basic HTML**, choose a local reader and submit the search form. Ranked results include the exact source, revision, match terms, provenance and permitted one-hop links. **Open exact revision** rechecks the current reader grant before displaying the note. This read surface uses native HTML forms and works with JavaScript disabled. The terminal or interactive web host can publish sample notes and manage grants on the same service.
+
+The Playwright case in `e2e/atlas-notes/basic-html.spec.ts` disables JavaScript for the entire browser context. With a running loopback app, published sample notes, and Lynx installed, `ATLAS_NOTES_BASE_URL=http://127.0.0.1:18690 python3 pkgs/id/e2e/atlas-notes/lynx.py` exercises the same search and open operation with the Lynx client.
