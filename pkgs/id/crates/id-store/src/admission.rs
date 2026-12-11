@@ -2721,13 +2721,15 @@ mod tests {
         // operation starts fresh, so prepare runs again (2 total).
         let trace: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
         let reauth_calls = Arc::new(Mutex::new(0));
+        let ledger = Arc::new(MemoryOperationLedger::new());
+        let commit_calls = Arc::new(Mutex::new(0));
         let mut pipeline = AdmissionPipeline::new(
             gate(),
             Arc::new(RejectFirstReauthorizer {
                 calls: reauth_calls.clone(),
                 reject_first: Mutex::new(true),
             }),
-            Arc::new(MemoryOperationLedger::new()),
+            ledger.clone(),
             Arc::new(MemoryOutboxJournal::new()),
         );
         let prepare_trace = trace.clone();
@@ -2737,15 +2739,29 @@ mod tests {
         }));
 
         let env = envelope(vec![12; 8]);
+        let first_commits = commit_calls.clone();
         let err = pipeline
-            .run(op("op-reauth-retry"), &env, &context(), ok_commit)
+            .run(op("op-reauth-retry"), &env, &context(), move |_| {
+                *first_commits.lock().unwrap() += 1;
+                Ok(())
+            })
             .unwrap_err();
         assert_eq!(err.class(), "policy");
         assert_eq!(err.stage(), "reauthorize");
+        assert_eq!(
+            ledger.entry(&op("op-reauth-retry")).unwrap().state,
+            OpState::Rejected
+        );
+        assert_eq!(*commit_calls.lock().unwrap(), 0, "denial must not commit");
 
+        let retry_commits = commit_calls.clone();
         let outcome = pipeline
-            .run(op("op-reauth-retry"), &env, &context(), ok_commit)
+            .run(op("op-reauth-retry"), &env, &context(), move |_| {
+                *retry_commits.lock().unwrap() += 1;
+                Ok(())
+            })
             .unwrap();
+        assert_eq!(*commit_calls.lock().unwrap(), 1);
         assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
         assert_eq!(
             trace
