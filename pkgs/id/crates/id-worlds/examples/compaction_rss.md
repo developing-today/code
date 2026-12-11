@@ -87,9 +87,29 @@ still needs shared post-fdatasync group commit, crash trials, and end-to-end
 - Replacement uses documented `FLEET_PLACE_COORD=off` escape hatch (to avoid
   the stuck queued claim), portable run
   <https://github.com/dezren39/fleet/actions/runs/48819696003>, handle
-  `fp_e186142eda91282a84fbea8b79eda89e`. It records source SHA, kernel, CPU
-  and compiler in `target/fleet-output/compaction-rss-host.txt`, plus four
-  observations in `target/fleet-output/compaction-rss-baseline.jsonl`.
-  Retrieve artifacts and verify terminal status before calling it measured.
+  `fp_e186142eda91282a84fbea8b79eda89e`. The run completed successfully at 2026-12-11T16:34Z. The Actions raw
+  command log contains all four JSON observations (the reusable `fleet-output`
+  artifact upload was skipped; do not claim that artifact was retrieved).
+  Source SHA was `794147784bef25d43be328a3538f3b3af4afb1bc`, ref
+  `oc-code-03/22003-compaction`; runner label `ubuntu-24.04` (GitHub-hosted),
+  Rust 1.99.1. The command attempted to record kernel/CPU in a local output
+  file, but those fields were not published or recoverable; exact runner
+  hardware/kernel provenance is therefore unavailable. This is a probe
+  baseline on that runner class, not the reference laptop.
+
+| Old entries | Replacement entries | Old bytes | Replacement bytes | Additional peak RSS | Rewrite time |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2,000 | 64 | 710,953 | 22,707 | 24,576 B (24 KiB) | 55,193 µs |
+| 2,000 | 100,000 | 710,953 | 35,688,955 | 35,684,352 B (34.05 MiB) | 1,125,169 µs |
+| 100,000 | 64 | 35,688,955 | 22,707 | 24,576 B (24 KiB) | 7,836 µs |
+| 100,000 | 100,000 | 35,688,955 | 35,688,955 | 35,635,200 B (33.98 MiB) | 845,888 µs |
+
+These four one-process-per-cell samples show near replacement-size scaling in
+incremental RSS; they do not establish O(1) memory. The high baseline RSS for
+large old journals reflects retained recovered entries and is not subtracted
+from the reported incremental peak. All four report successful canonical-byte
+digest and reopened-entry equality oracles. Raw rows are in run
+`48819696003`'s Actions command log at the link above.
+
 - Independent static review agreed with the harness and metric boundaries;
   local `rustfmt` and `git diff --check` passed. No local build/tests ran.
