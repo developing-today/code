@@ -36,7 +36,7 @@ test("events snapshot writer: copies the source page atomically and normalizes t
     };
 
     landEventsSnapshot(sql, input);
-    await landEventsSnapshotAsync(atomicDb, input);
+    await landEventsSnapshotAsync(atomicDb, { ...input, snapshotId: `${input.snapshotId}-async` });
     const rows = sql.all<{ generated_at: string; source: string; events_json: string; recorded_at: string }>(
       "SELECT generated_at, source, events_json, recorded_at FROM pm_events_snapshots ORDER BY snapshot_id",
     );
