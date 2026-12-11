@@ -241,10 +241,11 @@ export function planOfflineWorkingSet(
     if (object.authorization === "missing") return { id, status: "missing" };
     if (object.authorization === "over_budget") return { id, status: "over_budget" };
     if (object.authorization === "unverified") return { id, status: "offline_unverified" };
+    // Match native readiness: lost local readback is not a budget refusal.
+    if (!object.locallyAvailable) return { id, status: "missing" };
     if (readyObjects >= request.maxObjects || object.bytes > request.maxBytes - readyBytes) {
       return { id, status: "over_budget" };
     }
-    if (!object.locallyAvailable) return { id, status: "missing" };
     readyObjects += 1;
     readyBytes += object.bytes;
     return { id, status: "ready" };

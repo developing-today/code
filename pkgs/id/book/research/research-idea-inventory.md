@@ -27,6 +27,7 @@ The [current issue map](current-issue-map.md) carries the operational pickup ord
 | December 10 pickup census | 39 | 128 | 484 | 9 | 446 | 179 | 17 | 9 | 9 | 0 |
 | App acceptance update | 39 | 128 | 484 | 9 | 446 | 178 | 18 | 9 | 9 | 0 |
 | December 11 MCP presence removal (#22376) | 39 | 128 | 484 | 9 | 435 | 183 | 18 | 9 | 9 | 6 |
+| December 11 app and platform reconciliation | 39 | 128 | 499 | 9 | 160 | 460 | 28 | 9 | 9 | 9 |
 
 IDEA-0318 is landed by [PR #22454](https://github.com/developing-today/code/pull/22454):
 `presence.set` is removed from the pinned v1 surface instead of adding a protocol
@@ -44,12 +45,31 @@ history, with the exact-surface regression test recorded in `sources`.
 | IDEA-0662 | [#21846 Cross-shell pinch zoom as a graph viewport action](https://github.com/developing-today/code/issues/21846) | IDEA-0263 |
 | IDEA-0663 | [#21851 Find a past note through Atlas and reopen the permitted source](https://github.com/developing-today/code/issues/21851) · [#21887 User-owned notebook and session grants](https://github.com/developing-today/code/issues/21887) | IDEA-0093, IDEA-0302, IDEA-0646 |
 | IDEA-0667 | [#21850 Manifest-derived ID app roster and per-surface evidence](https://github.com/developing-today/code/issues/21850) | IDEA-0452 |
+| IDEA-0668 | [#22574 Meeting planner across time zones](https://github.com/developing-today/code/issues/22574) | — |
+| IDEA-0669 | [#22572 Study decks with private review history](https://github.com/developing-today/code/issues/22572) | IDEA-0452 |
+| IDEA-0670 | [#22586 Exact quotation from a permitted source](https://github.com/developing-today/code/issues/22586) | IDEA-0663 |
+| IDEA-0671 | [#22588 Shared equipment loans](https://github.com/developing-today/code/issues/22588) | IDEA-0369 |
+| IDEA-0672 | [#22589 Offline field forms](https://github.com/developing-today/code/issues/22589) | IDEA-0369 |
+| IDEA-0673 | [#22590 Portable reading shelf](https://github.com/developing-today/code/issues/22590) | IDEA-0670 |
+| IDEA-0674 | [#22591 Reversible paperwork inbox](https://github.com/developing-today/code/issues/22591) | IDEA-0118, IDEA-0663 |
+| IDEA-0675 | [#22592 Offline departure cards](https://github.com/developing-today/code/issues/22592) | IDEA-0369 |
+| IDEA-0676 | [#22593 Task continuity across adaptive windows](https://github.com/developing-today/code/issues/22593) | IDEA-0267 |
+| IDEA-0677 | [#22594 Shared TV projection with private companion](https://github.com/developing-today/code/issues/22594) | IDEA-0267 |
+| IDEA-0678 | [#22595 Reversible typed app handoff](https://github.com/developing-today/code/issues/22595) | IDEA-0004 |
+| IDEA-0679 | [#22577 Switch and refreshable braille task proof](https://github.com/developing-today/code/issues/22577) | IDEA-0532 |
+| IDEA-0680 | [#22596 Checklist glance on watch surfaces](https://github.com/developing-today/code/issues/22596) | IDEA-0267 |
+| IDEA-0681 | [#22585 Significant properties of migrated originals](https://github.com/developing-today/code/issues/22585) | IDEA-0118 |
+| IDEA-0682 | [#22587 Offline app recovery kit](https://github.com/developing-today/code/issues/22587) | IDEA-0633, IDEA-0681 |
 
 The [December filing census](../../../../doc/2026-12-11_id-pickup-review/phase2-filings.json) maps 47 earlier issues to 69 distinct ideas. All 69 issue numbers are now attached to their canonical rows. Among the 42 open filings, 62 recorded ideas moved to `open-issue` and two retained their `partially-landed` classification. Five closed filings retain their recorded status until code or acceptance evidence establishes what landed. Four existing ideas also gained current pickup issues for [bounded offline working sets #21852](https://github.com/developing-today/code/issues/21852), [measured ECS performance classes #21853](https://github.com/developing-today/code/issues/21853), [invitation-based friend hosting #21855](https://github.com/developing-today/code/issues/21855), and [portable checklist localization #21857](https://github.com/developing-today/code/issues/21857). The census records historical status and issue fields at its basis commit.
 
+The [complete research order](evidence/idea-priority-2026-12-11.json) joins the 21:59 UTC census with the inventory. The reconciliation matched 283 issue titles ending in an explicit idea ID, preserved partial and completed work, and added fifteen proposals and outcomes from [ID through 2031](five-year-roadmap.md). Check [operational pickup](ordered-pickup.md) separately for ownership and dependencies.
+
+The [BagIt wrapper](https://github.com/developing-today/code/pull/22578) and [Meeting Planner](https://github.com/developing-today/code/pull/22579) have landed. The NFC decoder still needs a physical reader and preview. The host matrix now distinguishes historical receipts from unverified surfaces. Continued receipt coverage belongs to the starter library.
+
 ## The dependency graph
 
-All **660** canonical entries participate in one machine-checked directed acyclic graph (**531** symmetric directed edges encoded as canonical `IDEA-####` tokens in `depends_on` and `unblocks`, `0` cycles, `0` self-loops, `0` dangling IDs, `100%` bidirectional `depends_on <-> unblocks` symmetry, `6` fully `landed` rows after #22376, `0` `landed -> actionable` violations, and `0` new Tier 1 prerequisites pointing to Tier > 1; the `4` upstream-owned Tier 1 -> Tier > 1 edges (`IDEA-0510`->`IDEA-0509`, `IDEA-0513`->`IDEA-0506`, `IDEA-0533`->`IDEA-0471`, `IDEA-0533`->`IDEA-0473`) are kept verbatim). Upstream's own edges are kept as written; where upstream recorded only one direction of an edge, the missing reciprocal token was added.
+All **675** canonical entries participate in one machine-checked directed acyclic graph (**547** symmetric directed edges encoded as canonical `IDEA-####` tokens in `depends_on` and `unblocks`, `0` cycles, `0` self-loops, `0` dangling IDs, `100%` bidirectional `depends_on <-> unblocks` symmetry, `9` fully `landed` rows in this update, `0` `landed -> actionable` violations, and `0` new Tier 1 prerequisites pointing to Tier > 1; the `4` upstream-owned Tier 1 -> Tier > 1 edges (`IDEA-0510`->`IDEA-0509`, `IDEA-0513`->`IDEA-0506`, `IDEA-0533`->`IDEA-0471`, `IDEA-0533`->`IDEA-0473`) are kept verbatim). Upstream's own edges are kept as written; where upstream recorded only one direction of an edge, the missing reciprocal token was added.
 
 Read at cluster level (a conceptual reading of the themes; not every arrow below is an encoded `IDEA-####` edge, because upstream rows keep upstream's free-text prerequisites), the Phase 2 dependency direction unifies Phase 0's substrate with the Phase 1 contract layers:
 
@@ -84,15 +104,15 @@ The load-bearing chains, with their canonical IDs:
 
 ## The priority order
 
-**The exact algorithmic ordering rule (Tier-Partitioned Priority-Queue Kahn's Topological Sort).** Every entry in `idea-inventory.toml` is ordered deterministically by script from the live `660`-node, `531`-edge DAG:
+**The exact algorithmic ordering rule (Tier-Partitioned Priority-Queue Kahn's Topological Sort).** Every entry in `idea-inventory.toml` is ordered deterministically by script from the live `675`-node, `547`-edge DAG:
 
 1. **Partition into five ordered strata:**
-   - Actionable **Tier 1 Foundations** (`39` entries, of which `3` are `partially-landed`; `0` new dependencies on Tier > 1 — the `4` upstream-owned Tier 1 -> Tier > 1 edges are listed in the dependency-graph section)
-   - Actionable **Tier 2 Programmes** (`128` entries, of which `6` are `partially-landed`)
-   - Actionable **Tier 3 Items** (`484` entries, of which `9` are `partially-landed`)
-   - **Landed** (`0` entries at present, sorted by `(tier, id)`)
-   - **Tier 4 Set-Asides** (`9` entries, sorted by `id`)
-2. **Compute global DAG metrics once across all 660 entries:**
+   - Actionable **Tier 1 foundations** (35 entries, including 8 partially landed)
+   - Actionable **Tier 2 programmes** (128 entries, including 6 partially landed)
+   - Actionable **Tier 3 items** (494 entries, including 14 partially landed)
+   - **Landed** (9 entries sorted by tier and ID)
+   - **Set aside** (9 entries sorted by ID)
+2. **Compute global DAG metrics once across all 675 entries:**
    - `trans_unblocks(u)`: number of distinct nodes reachable from `u` along `unblocks` edges.
    - `direct_unblocks(u)`: number of direct `unblocks` neighbors of `u`.
    - `open_pen(u)`: `0` if `u` has `status = "open-issue"` or transitively unblocks any `open-issue` entry; else `1`.
@@ -103,74 +123,70 @@ The load-bearing chains, with their canonical IDs:
    `score(u) = (-trans_unblocks(u), -direct_unblocks(u), open_pen(u), topo_depth(u), kind_r(u), size_r(u), id)`.
    Because the final element is the unique canonical `IDEA-####` string, the ordering is 100% deterministic and zero-ambiguity.
 
-### Tier 1 — all 39 actionable foundations in exact algorithmic order (Ranks 1–39)
+### Tier 1 — all actionable foundations
 
-| Rank | ID | Trans. Unblocks | Direct | Open Path | Depth | Kind | Size | Status | Metric Tuple | Title |
+| Rank | ID | Transitive | Direct | Open path | Depth | Kind | Size | Status | Metric tuple | Title |
 | ---: | --- | ---: | ---: | --- | ---: | --- | --- | --- | --- | --- |
-| 1 | `IDEA-0001` | 79 | 9 | Yes | 0 | `half-design` | `L` | `recorded` | `(-79, -9, 0, 0, 1, 2, 'IDEA-0001')` | Capability model: requested vs discovered-used sets |
-| 2 | `IDEA-0014` | 45 | 8 | Yes | 0 | `proposal` | `M` | `recorded` | `(-45, -8, 0, 0, 2, 1, 'IDEA-0014')` | Store port boundaries: separate ports per store kind, no flattening |
-| 3 | `IDEA-0017` | 41 | 2 | Yes | 0 | `todo` | `L` | `recorded` | `(-41, -2, 0, 0, 0, 2, 'IDEA-0017')` | Signed-record substrate end-to-end slice (#9106) |
-| 4 | `IDEA-0003` | 39 | 6 | Yes | 0 | `proposal` | `M` | `recorded` | `(-39, -6, 0, 0, 2, 1, 'IDEA-0003')` | SQL/PGQ graph query as a capability boundary |
-| 5 | `IDEA-0007` | 35 | 2 | Yes | 0 | `todo` | `L` | `open-issue` | `(-35, -2, 0, 0, 0, 2, 'IDEA-0007')` | Store abstraction: lifecycle hooks and admission pipeline |
-| 6 | `IDEA-0009` | 34 | 6 | Yes | 0 | `half-design` | `M` | `recorded` | `(-34, -6, 0, 0, 1, 1, 'IDEA-0009')` | Namespace resolution contract |
-| 7 | `IDEA-0568` | 34 | 3 | Yes | 1 | `proposal` | `L` | `open-issue` | `(-34, -3, 0, 1, 2, 2, 'IDEA-0568')` | Secondary covering indexes and incremental retraction table for GraphIndex |
-| 8 | `IDEA-0566` | 29 | 7 | Yes | 2 | `proposal` | `L` | `open-issue` | `(-29, -7, 0, 2, 2, 2, 'IDEA-0566')` | Wire GraphQueryIR evaluator directly onto GraphIndex with keyset pagination |
-| 9 | `IDEA-0533` | 25 | 4 | Yes | 3 | `proposal` | `M` | `partially-landed` | `(-25, -4, 0, 3, 2, 1, 'IDEA-0533')` | One platform-declaration format for specializations |
-| 10 | `IDEA-0008` | 23 | 7 | Yes | 0 | `proposal` | `L` | `recorded` | `(-23, -7, 0, 0, 2, 2, 'IDEA-0008')` | Writer sets v2: view-as-object and set algebra |
-| 11 | `IDEA-0006` | 23 | 5 | Yes | 0 | `proposal` | `M` | `recorded` | `(-23, -5, 0, 0, 2, 1, 'IDEA-0006')` | Reconstruction is admission |
-| 12 | `IDEA-0010` | 23 | 2 | Yes | 0 | `proposal` | `M` | `recorded` | `(-23, -2, 0, 0, 2, 1, 'IDEA-0010')` | Pin the guest/library profile (#5955) |
-| 13 | `IDEA-0534` | 21 | 4 | Yes | 4 | `proposal` | `M` | `partially-landed` | `(-21, -4, 0, 4, 2, 1, 'IDEA-0534')` | Capability requirements as preference-ordered clause expressions |
-| 14 | `IDEA-0013` | 18 | 3 | Yes | 0 | `todo` | `M` | `recorded` | `(-18, -3, 0, 0, 0, 1, 'IDEA-0013')` | One /id-sync/1 handshake with range-store seam |
-| 15 | `IDEA-0005` | 17 | 4 | Yes | 0 | `half-design` | `L` | `recorded` | `(-17, -4, 0, 0, 1, 2, 'IDEA-0005')` | Accept-all ingest with writer-set views as the trust model |
-| 16 | `IDEA-0492` | 15 | 4 | Yes | 0 | `proposal` | `M` | `open-issue` | `(-15, -4, 0, 0, 2, 1, 'IDEA-0492')` | Declared store profile per namespace |
-| 17 | `IDEA-0500` | 11 | 3 | Yes | 1 | `proposal` | `L` | `open-issue` | `(-11, -3, 0, 1, 2, 2, 'IDEA-0500')` | Query capabilities: attenuable references that name a graph read |
-| 18 | `IDEA-0004` | 10 | 6 | Yes | 0 | `half-design` | `L` | `recorded` | `(-10, -6, 0, 0, 1, 2, 'IDEA-0004')` | The provider registry and declaration lifecycle |
-| 19 | `IDEA-0015` | 8 | 1 | Yes | 3 | `proposal` | `L` | `open-issue` | `(-8, -1, 0, 3, 2, 2, 'IDEA-0015')` | Falcor-style path-set navigation |
-| 20 | `IDEA-0571` | 7 | 3 | Yes | 3 | `proposal` | `L` | `partially-landed` | `(-7, -3, 0, 3, 2, 2, 'IDEA-0571')` | Paired-world non-interference suite closing query existence, step-budget, cursor, and hidden-hop side channels |
-| 21 | `IDEA-0012` | 7 | 2 | Yes | 0 | `half-design` | `M` | `open-issue` | `(-7, -2, 0, 0, 1, 1, 'IDEA-0012')` | Model peer, link, storage, tier and namespace planes independently |
-| 22 | `IDEA-0011` | 7 | 1 | Yes | 0 | `proposal` | `M` | `recorded` | `(-7, -1, 0, 0, 2, 1, 'IDEA-0011')` | Adopt the IndexedDB request-batch profile |
-| 23 | `IDEA-0572` | 6 | 5 | Yes | 2 | `proposal` | `XL` | `open-issue` | `(-6, -5, 0, 2, 2, 3, 'IDEA-0572')` | IdCapChain v2 and id-willow/v1 profile unifying p2panda logs, Willow 3D areas, Meadowcap, and delegation.rs |
-| 24 | `IDEA-0019` | 6 | 4 | Yes | 0 | `proposal` | `M` | `recorded` | `(-6, -4, 0, 0, 2, 1, 'IDEA-0019')` | The id:// URI scheme |
-| 25 | `IDEA-0524` | 6 | 4 | Yes | 0 | `proposal` | `L` | `open-issue` | `(-6, -4, 0, 0, 2, 2, 'IDEA-0524')` | Platform declaration artefact |
-| 26 | `IDEA-0493` | 5 | 1 | Yes | 1 | `proposal` | `M` | `open-issue` | `(-5, -1, 0, 1, 2, 1, 'IDEA-0493')` | Journal-rebuild conformance test for every store profile |
-| 27 | `IDEA-0516` | 4 | 4 | Yes | 0 | `proposal` | `L` | `open-issue` | `(-4, -4, 0, 0, 2, 2, 'IDEA-0516')` | The six-cliff load-test programme |
-| 28 | `IDEA-0016` | 4 | 2 | Yes | 0 | `half-design` | `M` | `recorded` | `(-4, -2, 0, 0, 1, 1, 'IDEA-0016')` | One receipt contract for all artifacts |
-| 29 | `IDEA-0020` | 3 | 2 | Yes | 0 | `half-design` | `L` | `recorded` | `(-3, -2, 0, 0, 1, 2, 'IDEA-0020')` | Residency framework: declarations, evidence, enforcement |
-| 30 | `IDEA-0525` | 3 | 2 | Yes | 1 | `proposal` | `M` | `open-issue` | `(-3, -2, 0, 1, 2, 1, 'IDEA-0525')` | Pre-flight: declared vs scanned vs offered, three-way |
-| 31 | `IDEA-0002` | 3 | 1 | Yes | 0 | `proposal` | `M` | `recorded` | `(-3, -1, 0, 0, 2, 1, 'IDEA-0002')` | ID core v1: app model and minimum capabilities |
-| 32 | `IDEA-0510` | 1 | 1 | Yes | 2 | `gap` | `L` | `open-issue` | `(-1, -1, 0, 2, 4, 2, 'IDEA-0510')` | Abuse controls at the grant |
-| 33 | `IDEA-0513` | 1 | 1 | Yes | 3 | `gap` | `M` | `open-issue` | `(-1, -1, 0, 3, 4, 1, 'IDEA-0513')` | World backup contract with rehearsed restore |
-| 34 | `IDEA-0021` | 1 | 1 | No | 0 | `proposal` | `L` | `recorded` | `(-1, -1, 1, 0, 2, 2, 'IDEA-0021')` | Peer/hosted equivalence fixture |
-| 35 | `IDEA-0517` | 1 | 1 | No | 1 | `proposal` | `M` | `recorded` | `(-1, -1, 1, 1, 2, 1, 'IDEA-0517')` | Measure the hot-world fan-out curve before raising the participant cap |
-| 36 | `IDEA-0018` | 0 | 0 | Yes | 0 | `half-design` | `XL` | `open-issue` | `(0, 0, 0, 0, 1, 3, 'IDEA-0018')` | Knowledge layer: stable notes, signed revisions, typed links |
-| 37 | `IDEA-0472` | 0 | 0 | Yes | 0 | `proposal` | `S` | `open-issue` | `(0, 0, 0, 0, 2, 0, 'IDEA-0472')` | Pinned Wasm determinism for replay |
-| 38 | `IDEA-0501` | 0 | 0 | Yes | 0 | `proposal` | `M` | `open-issue` | `(0, 0, 0, 0, 2, 1, 'IDEA-0501')` | Cursor-resume authority recheck, implemented |
-| 39 | `IDEA-0519` | 0 | 0 | No | 1 | `proposal` | `M` | `recorded` | `(0, 0, 1, 1, 2, 1, 'IDEA-0519')` | Blob GC safety under partition |
+| 1 | IDEA-0001 | 84 | 9 | Yes | 0 | half-design | L | open-issue | `(-84, -9, 0, 0, 1, 2, 'IDEA-0001')` | Capability model: requested vs discovered-used sets |
+| 2 | IDEA-0014 | 48 | 8 | Yes | 0 | proposal | M | open-issue | `(-48, -8, 0, 0, 2, 1, 'IDEA-0014')` | Store port boundaries: separate ports per store kind, no flattening |
+| 3 | IDEA-0017 | 45 | 2 | Yes | 0 | todo | L | recorded | `(-45, -2, 0, 0, 0, 2, 'IDEA-0017')` | Signed-record substrate end-to-end slice (#9106) |
+| 4 | IDEA-0003 | 43 | 6 | Yes | 0 | proposal | M | partially-landed | `(-43, -6, 0, 0, 2, 1, 'IDEA-0003')` | SQL/PGQ graph query as a capability boundary |
+| 5 | IDEA-0009 | 38 | 6 | Yes | 0 | half-design | M | open-issue | `(-38, -6, 0, 0, 1, 1, 'IDEA-0009')` | Namespace resolution contract |
+| 6 | IDEA-0007 | 38 | 2 | Yes | 0 | todo | L | open-issue | `(-38, -2, 0, 0, 0, 2, 'IDEA-0007')` | Store abstraction: lifecycle hooks and admission pipeline |
+| 7 | IDEA-0568 | 37 | 3 | Yes | 1 | proposal | L | open-issue | `(-37, -3, 0, 1, 2, 2, 'IDEA-0568')` | Secondary covering indexes and incremental retraction table for GraphIndex |
+| 8 | IDEA-0566 | 32 | 7 | Yes | 2 | proposal | L | open-issue | `(-32, -7, 0, 2, 2, 2, 'IDEA-0566')` | Wire GraphQueryIR evaluator directly onto GraphIndex with keyset pagination |
+| 9 | IDEA-0008 | 27 | 7 | Yes | 0 | proposal | L | open-issue | `(-27, -7, 0, 0, 2, 2, 'IDEA-0008')` | Writer sets v2: view-as-object and set algebra |
+| 10 | IDEA-0533 | 26 | 4 | Yes | 3 | proposal | M | partially-landed | `(-26, -4, 0, 3, 2, 1, 'IDEA-0533')` | One platform-declaration format for specializations |
+| 11 | IDEA-0010 | 25 | 2 | Yes | 0 | proposal | M | partially-landed | `(-25, -2, 0, 0, 2, 1, 'IDEA-0010')` | Pin the guest/library profile (#5955) |
+| 12 | IDEA-0534 | 22 | 4 | Yes | 4 | proposal | M | partially-landed | `(-22, -4, 0, 4, 2, 1, 'IDEA-0534')` | Capability requirements as preference-ordered clause expressions |
+| 13 | IDEA-0005 | 18 | 4 | Yes | 0 | half-design | L | partially-landed | `(-18, -4, 0, 0, 1, 2, 'IDEA-0005')` | Accept-all ingest with writer-set views as the trust model |
+| 14 | IDEA-0492 | 16 | 4 | Yes | 0 | proposal | M | open-issue | `(-16, -4, 0, 0, 2, 1, 'IDEA-0492')` | Declared store profile per namespace |
+| 15 | IDEA-0004 | 12 | 7 | Yes | 0 | half-design | L | open-issue | `(-12, -7, 0, 0, 1, 2, 'IDEA-0004')` | The provider registry and declaration lifecycle |
+| 16 | IDEA-0500 | 11 | 3 | Yes | 1 | proposal | L | open-issue | `(-11, -3, 0, 1, 2, 2, 'IDEA-0500')` | Query capabilities: attenuable references that name a graph read |
+| 17 | IDEA-0571 | 10 | 3 | Yes | 3 | proposal | L | partially-landed | `(-10, -3, 0, 3, 2, 2, 'IDEA-0571')` | Paired-world non-interference suite closing query existence, step-budget, cursor, and hidden-hop side channels |
+| 18 | IDEA-0015 | 8 | 1 | Yes | 3 | proposal | L | open-issue | `(-8, -1, 0, 3, 2, 2, 'IDEA-0015')` | Falcor-style path-set navigation |
+| 19 | IDEA-0012 | 7 | 2 | Yes | 0 | half-design | M | open-issue | `(-7, -2, 0, 0, 1, 1, 'IDEA-0012')` | Model peer, link, storage, tier and namespace planes independently |
+| 20 | IDEA-0572 | 6 | 5 | Yes | 2 | proposal | XL | open-issue | `(-6, -5, 0, 2, 2, 3, 'IDEA-0572')` | IdCapChain v2 and id-willow/v1 profile unifying p2panda logs, Willow 3D areas, Meadowcap, and delegation.rs |
+| 21 | IDEA-0524 | 6 | 4 | Yes | 0 | proposal | L | open-issue | `(-6, -4, 0, 0, 2, 2, 'IDEA-0524')` | Platform declaration artefact |
+| 22 | IDEA-0493 | 6 | 1 | Yes | 1 | proposal | M | open-issue | `(-6, -1, 0, 1, 2, 1, 'IDEA-0493')` | Journal-rebuild conformance test for every store profile |
+| 23 | IDEA-0516 | 4 | 4 | Yes | 0 | proposal | L | open-issue | `(-4, -4, 0, 0, 2, 2, 'IDEA-0516')` | The six-cliff load-test programme |
+| 24 | IDEA-0016 | 4 | 2 | Yes | 0 | half-design | M | recorded | `(-4, -2, 0, 0, 1, 1, 'IDEA-0016')` | One receipt contract for all artifacts |
+| 25 | IDEA-0020 | 4 | 2 | Yes | 0 | half-design | L | open-issue | `(-4, -2, 0, 0, 1, 2, 'IDEA-0020')` | Residency framework: declarations, evidence, enforcement |
+| 26 | IDEA-0525 | 3 | 2 | Yes | 1 | proposal | M | open-issue | `(-3, -2, 0, 1, 2, 1, 'IDEA-0525')` | Pre-flight: declared vs scanned vs offered, three-way |
+| 27 | IDEA-0002 | 3 | 1 | Yes | 0 | proposal | M | partially-landed | `(-3, -1, 0, 0, 2, 1, 'IDEA-0002')` | ID core v1: app model and minimum capabilities |
+| 28 | IDEA-0510 | 1 | 1 | Yes | 2 | gap | L | open-issue | `(-1, -1, 0, 2, 4, 2, 'IDEA-0510')` | Abuse controls at the grant |
+| 29 | IDEA-0513 | 1 | 1 | Yes | 3 | gap | M | open-issue | `(-1, -1, 0, 3, 4, 1, 'IDEA-0513')` | World backup contract with rehearsed restore |
+| 30 | IDEA-0021 | 1 | 1 | No | 0 | proposal | L | partially-landed | `(-1, -1, 1, 0, 2, 2, 'IDEA-0021')` | Peer/hosted equivalence fixture |
+| 31 | IDEA-0517 | 1 | 1 | No | 1 | proposal | M | recorded | `(-1, -1, 1, 1, 2, 1, 'IDEA-0517')` | Measure the hot-world fan-out curve before raising the participant cap |
+| 32 | IDEA-0018 | 0 | 0 | Yes | 0 | half-design | XL | open-issue | `(0, 0, 0, 0, 1, 3, 'IDEA-0018')` | Knowledge layer: stable notes, signed revisions, typed links |
+| 33 | IDEA-0472 | 0 | 0 | Yes | 0 | proposal | S | open-issue | `(0, 0, 0, 0, 2, 0, 'IDEA-0472')` | Pinned Wasm determinism for replay |
+| 34 | IDEA-0501 | 0 | 0 | Yes | 0 | proposal | M | open-issue | `(0, 0, 0, 0, 2, 1, 'IDEA-0501')` | Cursor-resume authority recheck, implemented |
+| 35 | IDEA-0519 | 0 | 0 | No | 1 | proposal | M | recorded | `(0, 0, 1, 1, 2, 1, 'IDEA-0519')` | Blob GC safety under partition |
 
-### Tier 2 — Top 20 programmes (Global Ranks 40–59, immediately following Tier 1)
+### Tier 2 — first 20 actionable programmes
 
-| Global Rank | ID | Trans. Unblocks | Direct | Open Path | Depth | Size | Status | Metric Tuple | Title |
-| ---: | --- | ---: | ---: | --- | ---: | --- | --- | --- | --- |
-| 40 | `IDEA-0615` | 42 | 10 | Yes | 1 | `L` | `partially-landed` | `(-42, -10, 0, 1, 2, 2, 'IDEA-0615')` | 6-level PurityLevel lattice and Dual-Vector World Purity Contract in id-caps |
-| 41 | `IDEA-0470` | 39 | 2 | Yes | 0 | `S` | `open-issue` | `(-39, -2, 0, 0, 1, 0, 'IDEA-0470')` | Source attribute on capability purity classes |
-| 42 | `IDEA-0468` | 38 | 4 | Yes | 1 | `S` | `open-issue` | `(-38, -4, 0, 1, 1, 0, 'IDEA-0468')` | Purity level as the set of input classes a re-run needs |
-| 43 | `IDEA-0473` | 30 | 3 | Yes | 0 | `M` | `open-issue` | `(-30, -3, 0, 0, 2, 1, 'IDEA-0473')` | App-declared http.fetch source set |
-| 44 | `IDEA-0542` | 29 | 14 | Yes | 1 | `L` | `open-issue` | `(-29, -14, 0, 1, 2, 2, 'IDEA-0542')` | Unified Jini-style distributed leasing contract across capabilities, grants, sessions, and namespaces |
-| 45 | `IDEA-0471` | 28 | 3 | Yes | 2 | `M` | `open-issue` | `(-28, -3, 0, 2, 2, 1, 'IDEA-0471')` | Declared and checked app purity level |
-| 46 | `IDEA-0479` | 20 | 1 | Yes | 3 | `M` | `open-issue` | `(-20, -1, 0, 3, 2, 1, 'IDEA-0479')` | Pre-join world facts |
-| 47 | `IDEA-0577` | 18 | 3 | Yes | 1 | `M` | `open-issue` | `(-18, -3, 0, 1, 2, 1, 'IDEA-0577')` | Reconcile id-render #5849 vocabulary.rs with runtime semantic/1 ALLOWED_SEMANTIC_KINDS and complete 10 fallthrough lowerers |
-| 48 | `IDEA-0536` | 18 | 1 | Yes | 5 | `M` | `recorded` | `(-18, -1, 0, 5, 2, 1, 'IDEA-0536')` | Client pre-flight with symmetric evaluation |
-| 49 | `IDEA-0583` | 17 | 4 | Yes | 6 | `M` | `partially-landed` | `(-17, -4, 0, 6, 2, 1, 'IDEA-0583')` | Explainable Pre-Flight Shortfall Tree and mutually inspectable SessionCapabilityAgreement handshake |
-| 50 | `IDEA-0616` | 14 | 6 | Yes | 1 | `M` | `recorded` | `(-14, -6, 0, 1, 2, 1, 'IDEA-0616')` | Strict Deterministic Wasmtime Engine Pool (DeterminismProfile::StrictV1, memory_init_cow=false) in sandbox.rs |
-| 51 | `IDEA-0578` | 14 | 6 | Yes | 2 | `L` | `open-issue` | `(-14, -6, 0, 2, 2, 2, 'IDEA-0578')` | semantic/2 cross-platform component expansion (12 new portable component kinds with 7-platform degradation) |
-| 52 | `IDEA-0532` | 13 | 2 | Yes | 1 | `M` | `recorded` | `(-13, -2, 0, 1, 2, 1, 'IDEA-0532')` | Component translatability catalogue with named degradations |
-| 53 | `IDEA-0022` | 11 | 5 | Yes | 0 | `L` | `recorded` | `(-11, -5, 0, 0, 0, 2, 'IDEA-0022')` | First provider family: kv, blob, http.fetch, notify |
-| 54 | `IDEA-0539` | 11 | 4 | Yes | 7 | `M` | `partially-landed` | `(-11, -4, 0, 7, 2, 1, 'IDEA-0539')` | Platform conformance kit: honesty, semantics, journal |
-| 55 | `IDEA-0558` | 10 | 3 | Yes | 1 | `L` | `partially-landed` | `(-10, -3, 0, 1, 2, 2, 'IDEA-0558')` | Verified fast journal replay: weak-key-guarded Ed25519 batch verification, signed checkpoint chains, O(log N) skip-links, and anti-spam index |
-| 56 | `IDEA-0033` | 9 | 2 | Yes | 0 | `XL` | `recorded` | `(-9, -2, 0, 0, 2, 3, 'IDEA-0033')` | Adapter certification fixture pack (#5814 §7) |
-| 57 | `IDEA-0505` | 8 | 4 | Yes | 3 | `L` | `open-issue` | `(-8, -4, 0, 3, 2, 2, 'IDEA-0505')` | Live queries: declared query + journal position, with attributed retractions |
-| 58 | `IDEA-0031` | 8 | 3 | Yes | 0 | `XL` | `recorded` | `(-8, -3, 0, 0, 1, 3, 'IDEA-0031')` | Roc-defined multiplayer worlds |
-| 59 | `IDEA-0046` | 8 | 1 | No | 0 | `XL` | `recorded` | `(-8, -1, 1, 0, 1, 3, 'IDEA-0046')` | Metered fuel budget lifecycle |
+| Rank | ID | Transitive | Direct | Open path | Depth | Kind | Size | Status | Metric tuple | Title |
+| ---: | --- | ---: | ---: | --- | ---: | --- | --- | --- | --- | --- |
+| 36 | IDEA-0615 | 44 | 10 | Yes | 1 | proposal | L | partially-landed | `(-44, -10, 0, 1, 2, 2, 'IDEA-0615')` | 6-level PurityLevel lattice and Dual-Vector World Purity Contract in id-caps |
+| 37 | IDEA-0470 | 40 | 2 | Yes | 0 | half-design | S | open-issue | `(-40, -2, 0, 0, 1, 0, 'IDEA-0470')` | Source attribute on capability purity classes |
+| 38 | IDEA-0468 | 39 | 4 | Yes | 1 | half-design | S | open-issue | `(-39, -4, 0, 1, 1, 0, 'IDEA-0468')` | Purity level as the set of input classes a re-run needs |
+| 39 | IDEA-0542 | 33 | 14 | Yes | 1 | proposal | L | open-issue | `(-33, -14, 0, 1, 2, 2, 'IDEA-0542')` | Unified Jini-style distributed leasing contract across capabilities, grants, sessions, and namespaces |
+| 40 | IDEA-0473 | 31 | 3 | Yes | 0 | proposal | M | open-issue | `(-31, -3, 0, 0, 2, 1, 'IDEA-0473')` | App-declared http.fetch source set |
+| 41 | IDEA-0471 | 29 | 3 | Yes | 2 | proposal | M | open-issue | `(-29, -3, 0, 2, 2, 1, 'IDEA-0471')` | Declared and checked app purity level |
+| 42 | IDEA-0479 | 21 | 1 | Yes | 3 | proposal | M | open-issue | `(-21, -1, 0, 3, 2, 1, 'IDEA-0479')` | Pre-join world facts |
+| 43 | IDEA-0577 | 19 | 3 | Yes | 1 | proposal | M | open-issue | `(-19, -3, 0, 1, 2, 1, 'IDEA-0577')` | Reconcile id-render #5849 vocabulary.rs with runtime semantic/1 ALLOWED_SEMANTIC_KINDS and complete 10 fallthrough lowerers |
+| 44 | IDEA-0536 | 19 | 1 | Yes | 5 | proposal | M | recorded | `(-19, -1, 0, 5, 2, 1, 'IDEA-0536')` | Client pre-flight with symmetric evaluation |
+| 45 | IDEA-0583 | 18 | 4 | Yes | 6 | proposal | M | partially-landed | `(-18, -4, 0, 6, 2, 1, 'IDEA-0583')` | Explainable Pre-Flight Shortfall Tree and mutually inspectable SessionCapabilityAgreement handshake |
+| 46 | IDEA-0616 | 15 | 6 | Yes | 1 | proposal | M | recorded | `(-15, -6, 0, 1, 2, 1, 'IDEA-0616')` | Strict Deterministic Wasmtime Engine Pool (DeterminismProfile::StrictV1, memory_init_cow=false) in sandbox.rs |
+| 47 | IDEA-0578 | 15 | 6 | Yes | 2 | proposal | L | open-issue | `(-15, -6, 0, 2, 2, 2, 'IDEA-0578')` | semantic/2 cross-platform component expansion (12 new portable component kinds with 7-platform degradation) |
+| 48 | IDEA-0532 | 15 | 3 | Yes | 1 | proposal | M | recorded | `(-15, -3, 0, 1, 2, 1, 'IDEA-0532')` | Component translatability catalogue with named degradations |
+| 49 | IDEA-0539 | 12 | 4 | Yes | 7 | proposal | M | partially-landed | `(-12, -4, 0, 7, 2, 1, 'IDEA-0539')` | Platform conformance kit: honesty, semantics, journal |
+| 50 | IDEA-0046 | 12 | 1 | Yes | 0 | half-design | XL | open-issue | `(-12, -1, 0, 0, 1, 3, 'IDEA-0046')` | Metered fuel budget lifecycle |
+| 51 | IDEA-0022 | 11 | 5 | Yes | 0 | todo | L | open-issue | `(-11, -5, 0, 0, 0, 2, 'IDEA-0022')` | First provider family: kv, blob, http.fetch, notify |
+| 52 | IDEA-0639 | 11 | 4 | Yes | 2 | proposal | L | recorded | `(-11, -4, 0, 2, 2, 2, 'IDEA-0639')` | Six-vector attenuatable and leasable QuotaCap capability tokens with DRF scheduling |
+| 53 | IDEA-0558 | 11 | 3 | Yes | 1 | proposal | L | partially-landed | `(-11, -3, 0, 1, 2, 2, 'IDEA-0558')` | Verified fast journal replay: weak-key-guarded Ed25519 batch verification, signed checkpoint chains, O(log N) skip-links, and anti-spam index |
+| 54 | IDEA-0033 | 10 | 2 | Yes | 0 | proposal | XL | open-issue | `(-10, -2, 0, 0, 2, 3, 'IDEA-0033')` | Adapter certification fixture pack (#5814 §7) |
+| 55 | IDEA-0505 | 8 | 4 | Yes | 3 | proposal | L | open-issue | `(-8, -4, 0, 3, 2, 2, 'IDEA-0505')` | Live queries: declared query + journal position, with attributed retractions |
 
 ### Tier 4 — the set-asides (`IDEA-0433..IDEA-0441`, 9 entries)
 
@@ -208,7 +224,7 @@ The nine recorded set-asides remain unchanged so rejected, superseded, or duplic
 
 ## Keeping this inventory live
 
-- **IDs are stable.** Never renumber. New ideas append at the end with the next free `IDEA-####` (next append after `IDEA-0667`; retain all historical gaps).
+- **IDs are stable.** Never renumber. New ideas append at the end with the next free `IDEA-####` (next append after `IDEA-0682`; retain all historical gaps).
 - **One entry per idea.** When work files an issue from `candidate-issues.toml`, add the real GitHub issue number to `issues`, flip `status` to `"open-issue"`, and replace the placeholder ID in any PR bodies that referenced it (the placeholder-ID protocol in [#18437](https://github.com/developing-today/code/issues/18437)).
 - **Status moves, entries don't die.** An entry whose idea lands becomes `status = "landed"` (or `"partially-landed"` while follow-up slices remain) with the landing PR/paths in `sources`; a rejected idea becomes `status = "set-aside"` with the ruling recorded.
 - **Keep graph symmetry and priority live.** Every `IDEA-####` token in `depends_on` must carry its reciprocal token in `unblocks`, with zero cycles and zero landed rows waiting on an actionable prerequisite; do not add Tier 1 prerequisites that point to Tier > 1 (the few upstream-owned exceptions are listed in the dependency-graph section). Re-run the Priority-Queue Kahn sort whenever Phase 3 or Phase 4 changes the graph materially.

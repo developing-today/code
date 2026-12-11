@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """The backup docs distinguish the live queue from its D1 backup copy.
 
-Oracle: README, runbook, and schedule registry consistently name the live
-database `fleet-queue` and the backup copy `fleet-queue-backup`. The
-runbook labels the current Turso source separately from the post-CF-2 D1
-source; post-CF-3 (#14943) the registry records D1 `fleet-queue` as the
-live source and the Turso leg as the retired former source.
+Oracle: README, runbook, and schedule registry consistently distinguish
+the queue database `fleet-queue` from the backup copy
+`fleet-queue-backup`. The registry records the retired Turso export and
+the D1-to-D1 export mapping, while noting that CF-2 (#14942) is still open
+and live-source authority is unresolved.
 
 Run: python3 -I tests/test_database_name_contract.py
 """
@@ -24,24 +24,30 @@ def _normalized(path):
 class DatabaseNameContractTests(unittest.TestCase):
     def test_readme_names_live_plane_and_backup_copy_separately(self):
         readme = _normalized(ROOT / "infra" / "fleet-queue-backup" / "README.md")
-        self.assertTrue("live queue database is `fleet-queue`" in readme)
+        self.assertTrue("live queue database is D1 `fleet-queue`" in readme)
+        self.assertTrue("former live Turso `fleet-queue`" in readme)
         self.assertTrue("separate backup D1 database is `fleet-queue-backup`" in readme)
 
-    def test_runbook_distinguishes_current_and_target_sources(self):
+    def test_runbook_names_the_live_d1_source_and_active_export(self):
         runbook = _normalized(
             ROOT / "infra" / "fleet-queue-backup" / "docs" / "RUNBOOK.md"
         )
-        self.assertTrue("Current live source: Turso `fleet-queue`" in runbook)
-        self.assertTrue("After CF-2: live source is D1 `fleet-queue`" in runbook)
-        self.assertTrue("Backup target remains D1 `fleet-queue-backup`" in runbook)
+        self.assertTrue("Live queue database:** D1 `fleet-queue`" in runbook)
+        self.assertTrue("Backup D1 database:** D1 `fleet-queue-backup`" in runbook)
+        self.assertTrue("fleet-queue-backup-export-d1.service" in runbook)
+        self.assertTrue("fleet-queue-backup-export-d1.timer" in runbook)
+        self.assertTrue("former live Turso `fleet-queue` database" in runbook)
 
-    def test_schedule_registry_labels_source_and_backup_database(self):
+    def test_schedule_registry_labels_export_source_and_backup_database(self):
         registry = _normalized(ROOT / "doc" / "fleet-schedule-registry.md")
-        # Post-CF-3 (#14943): D1 `fleet-queue` is the live source; the Turso
-        # leg is retired and recorded as the former source.
+        # The registry describes the configured export mapping. CF-2 is
+        # still open, so this must not assert that D1 is the live authority.
         self.assertTrue("former source: Turso `fleet-queue`" in registry)
-        self.assertTrue("source: live D1 `fleet-queue`" in registry)
+        self.assertTrue("D1 `fleet-queue` → backup D1 `fleet-queue-backup`" in registry)
         self.assertTrue("backup D1 `fleet-queue-backup`" in registry)
+        self.assertTrue(
+            "CF-2 #14942 remains OPEN, so live-source authority is unresolved" in registry
+        )
 
 
 if __name__ == "__main__":

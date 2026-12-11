@@ -79,6 +79,19 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.atlas-notes.shelf-persistence",
+      "paths": ["pkgs/id/apps/atlas-notes/verify_shelf.py"],
+      "invocation": "python3 pkgs/id/apps/atlas-notes/verify_shelf.py",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Run Atlas Notes shelf persistence oracle",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Proves that a citation retains memberships in multiple collections after reload, tag merging unions assignments, and removing one collection preserves the citation's other membership."
+    },
+    {
       "id": "id.roc.codenames",
       "paths": ["pkgs/id/apps/codenames/program/main.roc"],
       "invocation": "roc test pkgs/id/apps/codenames/program/main.roc",
@@ -89,6 +102,19 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "id.roc.study.host-parity",
+      "paths": ["pkgs/id/apps/study/core/App.roc", "pkgs/id/apps/study/verify.test.mjs"],
+      "invocation": "nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Verify compiled Study Cards Web and stdio hosts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Runs inline Roc model expects, builds the standalone WebAssembly and native stdio hosts, then exchanges a Unicode deck and private progress between both compiled hosts."
     },
     {
       "id": "id.rust.id-import-atproto.integration",
@@ -161,8 +187,10 @@
         "pkgs/id/crates/id-core/src/**",
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
+        "pkgs/id/crates/id-worlds/src/world_session/graph_zoom.rs",
         "pkgs/id/crates/id-worlds/src/world/http_request.rs",
         "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs",
+        "pkgs/id/crates/id-worlds/src/world_session/tilt.rs",
         "pkgs/id/crates/id-caps/src/preflight.rs",
         "pkgs/id/crates/id-caps/src/platform_performance.rs"
       ],
@@ -235,7 +263,7 @@
     },
     {
       "id": "id.web.unit",
-      "paths": ["pkgs/id/web/src/*.test.ts"],
+      "paths": ["pkgs/id/web/src/**/*.test.ts"],
       "invocation": "cd pkgs/id/web && bun run test (vitest run)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -849,6 +877,20 @@
       "notes": "Pinned local servers; real-registry internet leg is intentionally omitted (#65, #1990)."
     },
     {
+      "id": "mcpx.realsoftware.playwright-isolation",
+      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_test.go", "pkgs/mcpx/real-browser-servers.nix", "lib/default.nix", ".github/workflows/mcpx-realsoftware-nightly.yml"],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywright' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Separate browser-only closure: nixpkgs playwright-mcp pins its Playwright runtime and matching Chromium; does not expand the ordinary real-server nightly dependency set."
+    },
+    {
       "id": "mcpx.container.tier2",
       "paths": ["pkgs/mcpx/scripts/tier2-containers.sh", "pkgs/mcpx/container-image.nix"],
       "invocation": "nix build .#packages.x86_64-linux.mcpx-container plus tier2-containers.sh legs: alpine-nonexec, alpine-bunmusl-exec, scratch, distroless-static, distroless-cc-deno",
@@ -1423,6 +1465,7 @@
       "id": "desktop-commander.worker",
       "paths": [
         "pkgs/desktop-commander/worker/test/oauth.test.ts",
+        "pkgs/desktop-commander/worker/test/origin.test.ts",
         "pkgs/desktop-commander/worker/test/promote.test.ts",
         "pkgs/desktop-commander/worker/test/proxy.test.ts",
         "pkgs/desktop-commander/worker/test/version.test.ts"
@@ -3335,7 +3378,11 @@
     },
     {
       "id": "id.android-shell.structure",
-      "paths": ["pkgs/id/android/check-android-shell.sh"],
+      "paths": [
+        "pkgs/id/android/check-android-shell.sh",
+        "pkgs/id/android/app/src/main/java/org/developingtoday/id/NdefUriDecoder.java",
+        "pkgs/id/android/app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java"
+      ],
       "invocation": "bash pkgs/id/android/check-android-shell.sh",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
@@ -3582,6 +3629,19 @@
       "notes": "Native-redb row oracle for E6 shared event/body/chain/fork persistence, generated keys/bodies and aborted partial writes; tenant protocol and row-layer tests. This is not EventStoreBackend conformance."
     },
     {
+      "id": "id.rust.id-store.resolution-chain.unit",
+      "paths": ["pkgs/id/crates/id-store/src/resolution_chain.rs"],
+      "invocation": "cargo test --manifest-path pkgs/id/Cargo.toml -p id-store --lib resolution_chain",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Pure ordered-upstream priority selection, preserving all matching candidates from the winning authority."
+    },
+    {
       "id": "id.rust.id-currency-registry.integration",
       "paths": [
         "pkgs/id/crates/id-currency-registry/tests/acceptance.rs",
@@ -3674,6 +3734,7 @@
         "pkgs/id/crates/id-store/tests/location_privacy.rs",
         "pkgs/id/crates/id-store/tests/name_candidates.rs",
         "pkgs/id/crates/id-store/tests/namespace_registry_model.rs",
+        "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs",
         "pkgs/id/crates/id-store/tests/native_setup_consumer.rs",
         "pkgs/id/crates/id-store/tests/numeric_registry.rs",
         "pkgs/id/crates/id-store/tests/sidecar_migration.rs",
@@ -4483,7 +4544,7 @@
       },
       "status": "mapped",
       "related_issues": [17753, 17921],
-      "notes": "Boundary-external suites: wired by #17753 in fleet-python-tests.yml (push/PR on pkgs/fleet paths) alongside the registered fleet.python-client suites, but never entered in the registry themselves; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Stdlib unittest suites, no network or credentials; the venue step runs each file individually and fails loudly if the enumeration comes up empty. Registered by #17921 (boundary-external census, lane 0900-IA)."
+      "notes": "Boundary-external suites: wired by #17753 in fleet-python-tests.yml (main push on pkgs/fleet paths; no PR trigger per the CI policy) alongside the registered fleet.python-client suites, but never entered in the registry themselves; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Stdlib unittest suites, no network or credentials; the venue step runs each file individually and fails loudly if the enumeration comes up empty. Registered by #17921 (boundary-external census, lane 0900-IA)."
     },
     {
       "id": "bws.to-sops-check",
