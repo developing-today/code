@@ -336,7 +336,13 @@ impl KeysetCursorV2 {
         policy_epoch: u64,
         cap_scope_hash: [u8; 32],
     ) -> Self {
-        Self { query_digest, snapshot_anchor, policy_epoch, cap_scope_hash, last_key: Vec::new() }
+        Self {
+            query_digest,
+            snapshot_anchor,
+            policy_epoch,
+            cap_scope_hash,
+            last_key: Vec::new(),
+        }
     }
 
     /// Whether this cursor's authority binding matches the context a
@@ -366,7 +372,11 @@ impl KeysetCursorV2 {
         out.extend_from_slice(&self.snapshot_anchor);
         out.extend_from_slice(&self.policy_epoch.to_be_bytes());
         out.extend_from_slice(&self.cap_scope_hash);
-        out.extend_from_slice(&u32::try_from(self.last_key.len()).unwrap_or(u32::MAX).to_be_bytes());
+        out.extend_from_slice(
+            &u32::try_from(self.last_key.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
         out.extend_from_slice(&self.last_key);
         let checksum = blake3::hash(&out);
         out.extend_from_slice(checksum.as_bytes());
@@ -401,12 +411,20 @@ impl KeysetCursorV2 {
         let mut snapshot_anchor = [0u8; 32];
         snapshot_anchor.copy_from_slice(&payload[35..67]);
         let policy_epoch = u64::from_be_bytes(
-            payload[67..75].try_into().map_err(|_| KeysetCursorV2Error::BadLength)?,
+            payload[67..75]
+                .try_into()
+                .map_err(|_| KeysetCursorV2Error::BadLength)?,
         );
         let mut cap_scope_hash = [0u8; 32];
         cap_scope_hash.copy_from_slice(&payload[75..107]);
         let last_key = payload[Self::PAYLOAD_FIXED..].to_vec();
-        Ok(Self { query_digest, snapshot_anchor, policy_epoch, cap_scope_hash, last_key })
+        Ok(Self {
+            query_digest,
+            snapshot_anchor,
+            policy_epoch,
+            cap_scope_hash,
+            last_key,
+        })
     }
 }
 
@@ -450,14 +468,23 @@ mod keyset_cursor_v2_tests {
         let bytes = sample().encode();
         let mut flipped = bytes.clone();
         flipped[10] ^= 0xFF;
-        assert_eq!(KeysetCursorV2::decode(&flipped), Err(KeysetCursorV2Error::ChecksumMismatch));
+        assert_eq!(
+            KeysetCursorV2::decode(&flipped),
+            Err(KeysetCursorV2Error::ChecksumMismatch)
+        );
         let mut retagged = bytes.clone();
         retagged[0] = b'X';
         // Retagging breaks the checksum too, but the tag check fires
         // first when the tag itself is wrong *and* re-checksummed;
         // either error is a rejection.
         assert!(KeysetCursorV2::decode(&retagged).is_err());
-        assert_eq!(KeysetCursorV2::decode(&bytes[..20]), Err(KeysetCursorV2Error::BadLength));
-        assert_eq!(KeysetCursorV2::decode(&[]), Err(KeysetCursorV2Error::BadLength));
+        assert_eq!(
+            KeysetCursorV2::decode(&bytes[..20]),
+            Err(KeysetCursorV2Error::BadLength)
+        );
+        assert_eq!(
+            KeysetCursorV2::decode(&[]),
+            Err(KeysetCursorV2Error::BadLength)
+        );
     }
 }

@@ -92,7 +92,13 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
 
 #[test]
 fn web_route_truncated_cbor_wire_refused_before_handler() {
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/trunc"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/trunc"),
+    );
     let wire = env.canonical_bytes().unwrap();
     assert!(wire.len() > 12);
     let mut tampered = wire.clone();
