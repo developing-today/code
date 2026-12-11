@@ -9,7 +9,9 @@ use id_core::graph::cursor::KeysetCursorV2;
 use id_core::graph::query::{DisclosureProfile, GraphReadPolicy};
 use id_core::signed_envelope::LogicalGraphId;
 
-use crate::graph_index::{Continuation, GraphIndex, IndexError, IndexedTriple, Pattern, ScanCost};
+use crate::graph_index::{
+    Continuation, GraphIndex, IndexError, IndexedTriple, Pattern, ROW_CEILING, ScanCost,
+};
 
 const QUERY_DOMAIN: &str = "id graph query ir v1";
 const SNAPSHOT_DOMAIN: &str = "id graph index snapshot v1";
@@ -96,6 +98,9 @@ impl GraphQueryIR {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<QueryPage, QueryError> {
+        if limit == 0 || limit > ROW_CEILING {
+            return Err(IndexError::LimitOutOfRange(limit).into());
+        }
         let graph = LogicalGraphId::new(self.pattern.graph);
         let readable = policy.may_read(&graph);
         if !readable && policy.disclosure_profile() == DisclosureProfile::DiscloseUnauthorized {
@@ -113,11 +118,12 @@ impl GraphQueryIR {
         let anchor = snapshot_anchor(before.count, &before.digest);
         let scope = scope_hash(self.pattern.graph);
         let digest = query_digest(&self.pattern);
+        let policy_epoch = policy.authority_generation();
         let continuation = match after {
             Some(bytes) => {
                 let cursor =
                     KeysetCursorV2::decode(bytes).map_err(|_| QueryError::CursorMismatch)?;
-                if !cursor.binds_to(&digest, &anchor, policy.authority_generation(), &scope) {
+                if !cursor.binds_to(&digest, &anchor, policy_epoch, &scope) {
                     return Err(QueryError::CursorMismatch);
                 }
                 if cursor.last_key.is_empty() {
@@ -138,7 +144,7 @@ impl GraphQueryIR {
             KeysetCursorV2 {
                 query_digest: digest,
                 snapshot_anchor: anchor,
-                policy_epoch: policy.authority_generation(),
+                policy_epoch,
                 cap_scope_hash: scope,
                 last_key: next.as_bytes().to_vec(),
             }
@@ -189,7 +195,7 @@ mod tests {
     use id_core::graph::query::{DisclosureProfile, GraphReadPolicy};
     use id_core::signed_envelope::LogicalGraphId;
 
-    use crate::graph_index::{AssertionKey, GraphIndex, IndexedTriple, Pattern};
+    use crate::graph_index::{AssertionKey, GraphIndex, IndexError, IndexedTriple, Pattern};
 
     use super::{GraphQueryIR, QueryError};
 
@@ -296,6 +302,10 @@ mod tests {
         assert!(page.rows.is_empty());
         assert_eq!(page.cost.scanned_rows, 0);
         assert!(page.next_cursor.is_none());
+        assert!(matches!(
+            query.scan(&index, &policy, None, 0),
+            Err(QueryError::Index(IndexError::LimitOutOfRange(0)))
+        ));
         drop(index);
         std::fs::remove_file(path).unwrap();
     }
