@@ -56,6 +56,36 @@ DEFAULT_WINDOW_S = 24 * 60 * 60
 LAPTOP_SERVICES = ("system-generation",)
 SANDBOX_BINARIES = ("fleet", "tailscale", "bws", "op", "restic")
 
+# Version-probe arguments are per-binary: restic rejects --version and
+# uses the `version` subcommand (#21329). Every SANDBOX_BINARIES entry
+# must appear here explicitly, so a new binary cannot silently inherit
+# the wrong flag form.
+SANDBOX_VERSION_ARGS = {
+    # `version` includes Source rev, which matches the fleet-static pin
+    # in bootstrap.sh. `--version` prints Cargo package version instead.
+    "fleet": ("version",),
+    "tailscale": ("--version",),
+    "bws": ("--version",),
+    "op": ("--version",),
+    "restic": ("version",),
+}
+
+
+def sandbox_version_argv(name: str) -> list[str]:
+    """Read-only version-probe argv for one sandbox binary."""
+    return [shutil.which(name) or name, *SANDBOX_VERSION_ARGS[name]]
+
+
+def sandbox_running_version(name: str, output: str | None) -> str:
+    """Normalize a seat probe to the same value as its bootstrap pin."""
+    if name == "fleet":
+        match = re.search(r"^Source rev:\s*([0-9a-f]{7,40})\s*$", output or "", re.M)
+        # bootstrap.sh pins the published release's seven-character tag;
+        # Fleet embeds the full source SHA in release builds.
+        return match.group(1)[:7] if match else "unreadable"
+    return _version_of(output)
+
+
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)*)")
 
 UPDATE_EXCEPTION_PROBES = {
@@ -211,7 +241,15 @@ def sandbox_pins(root: Path) -> dict[str, str]:
             rf'{url_key}="\$\{{{url_key}:-([^}}]+)\}}"', text
         ) or re.search(rf'{url_key}="([^"]+)"', text)
         if match:
-            pinned[name] = _pin_of(match.group(1))
+            url = match.group(1)
+            if name == "fleet":
+                fleet_pin = re.search(
+                    r"/releases/download/fleet-static-([0-9a-f]{7,40})/", url
+                )
+                if fleet_pin:
+                    pinned[name] = fleet_pin.group(1)
+            else:
+                pinned[name] = _pin_of(url)
     return pinned
 
 
@@ -407,12 +445,12 @@ def collect_vendor_exceptions(root: Path, fixture: dict | None = None) -> list[R
 
 
 def collect_sandbox(root: Path, window_s: int) -> list[Row]:
-    """Seat binaries vs the bootstrap pin (read-only --version probes)."""
+    """Seat binaries vs the bootstrap pin (read-only version probes)."""
     pinned = sandbox_pins(root)
     rows = []
     for name in SANDBOX_BINARIES:
         pin = pinned.get(name, "unreadable")
-        running = _version_of(_run([shutil.which(name) or name, "--version"]))
+        running = sandbox_running_version(name, _run(sandbox_version_argv(name)))
         rows.append(evaluate("sandbox", name, pin, running, None, window_s, [], []))
     return rows
 

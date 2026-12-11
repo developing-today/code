@@ -1596,10 +1596,17 @@ async fn ws_stream_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    // #21546: a post is one JSON entry, the same body `/api/stream` takes.
+    // #21546: the first text frame authenticates an IdentityStore token;
+    // later text frames are posts, the same body `/api/stream` takes.
     ws.max_message_size(crate::routes::MAX_JSON_WS_MESSAGE_BYTES)
         .max_frame_size(crate::routes::MAX_JSON_WS_MESSAGE_BYTES)
-        .on_upgrade(move |socket| handle_stream_ws(socket, Arc::clone(&state.default_home)))
+        .on_upgrade(move |socket| {
+            handle_stream_ws(
+                socket,
+                Arc::clone(&state.default_home),
+                state.identity.clone(),
+            )
+        })
 }
 
 /// What `/ws/stream` sends for one read of the entry broadcast, or `None`
@@ -1636,7 +1643,20 @@ fn stream_broadcast_frames(
     )
 }
 
-async fn handle_stream_ws(mut socket: WebSocket, home: Arc<DefaultHomeState>) {
+/// First client frame on `/ws/stream`: identity tokens are verified by the
+/// same store used by collaborative WebSockets before any writes are read.
+#[derive(Debug, Deserialize)]
+struct StreamWsAuthFrame {
+    #[serde(rename = "type")]
+    kind: String,
+    token: Option<String>,
+}
+
+async fn handle_stream_ws(
+    mut socket: WebSocket,
+    home: Arc<DefaultHomeState>,
+    identity_store: crate::IdentityStore,
+) {
     let snapshot = home.snapshot_stream();
     if let Ok(payload) = serde_json::to_string(&json!({ "type": "snapshot", "entries": snapshot }))
         && socket.send(Message::Text(payload.into())).await.is_err()
@@ -1644,14 +1664,60 @@ async fn handle_stream_ws(mut socket: WebSocket, home: Arc<DefaultHomeState>) {
         return;
     }
     let mut rx = home.stream_tx.subscribe();
+    let mut authenticated_author: Option<String> = None;
     loop {
         tokio::select! {
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
+                        if authenticated_author.is_none() {
+                            let auth = serde_json::from_str::<StreamWsAuthFrame>(text.as_str());
+                            let Some(auth) = auth.ok().filter(|frame| frame.kind == "auth") else {
+                                let _ = socket.send(Message::Text(
+                                    json!({ "type": "error", "error": "authentication_required" })
+                                        .to_string()
+                                        .into(),
+                                )).await;
+                                let _ = socket.send(Message::Close(None)).await;
+                                break;
+                            };
+                            let identity = match auth.token.as_deref() {
+                                Some(token) => identity_store.verify_token(token).await,
+                                None => None,
+                            };
+                            let Some(identity) = identity else {
+                                let _ = socket.send(Message::Text(
+                                    json!({ "type": "error", "error": "authentication_required" })
+                                        .to_string()
+                                        .into(),
+                                )).await;
+                                let _ = socket.send(Message::Close(None)).await;
+                                break;
+                            };
+                            // The name is user-editable. Persist the stable ID
+                            // so a client cannot impersonate another author by
+                            // choosing their display name.
+                            let author = format!("client:{}", identity.client_id);
+                            authenticated_author = Some(author.clone());
+                            if socket.send(Message::Text(
+                                json!({
+                                    "type": "authenticated",
+                                    "client_id": identity.client_id,
+                                    "author": author,
+                                })
+                                .to_string()
+                                .into(),
+                            )).await.is_err() {
+                                break;
+                            }
+                            continue;
+                        }
                         if let Ok(req) = serde_json::from_str::<StreamPostPayload>(text.as_str()) {
                             let kind = req.kind.unwrap_or_else(|| "chat".to_owned());
-                            let author = req.author.unwrap_or_else(|| "ws-client".to_owned());
+                            let author = authenticated_author
+                                .as_deref()
+                                .unwrap_or("authenticated-client")
+                                .to_owned();
                             let body = req.body.unwrap_or_default();
                             let reply_to = req.reply_to;
                             let app_id = req.app_id;

@@ -11,9 +11,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -127,9 +127,17 @@ fn sequential_five_entry_appends_persist_in_exact_order() {
         let payload = serde_json::to_vec(&sample_entry(pid)).unwrap();
         let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &alice, TENANT_A, payload);
         let out = admission
-            .admit_append(&mut journal, op(&format!("op-seq-{pid}")), &env, &ctx("alice", TENANT_A))
+            .admit_append(
+                &mut journal,
+                op(&format!("op-seq-{pid}")),
+                &env,
+                &ctx("alice", TENANT_A),
+            )
             .unwrap();
-        assert!(matches!(out, WorldJournalAdmissionOutcome::Committed { .. }));
+        assert!(matches!(
+            out,
+            WorldJournalAdmissionOutcome::Committed { .. }
+        ));
     }
 
     drop(journal);

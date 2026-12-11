@@ -306,7 +306,20 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   reads a set back, `GET /v1/decisions/feed` answers resolutions
   in the fleet feed's `decisionResolutions[]` shape, and `POST
 /v1/decisions/sets/<setId>/retire` closes a set without deleting
-  it. The set page is served by the door itself: `GET
+  it. The decisions-store Cloudflare migration (2026-12-10) added
+  the store-of-record completion: `POST /v1/decisions/import`
+  imports one full stored record — verbatim when the door holds
+  no such setId (token, createdAt, source and resolutions
+  preserved), and as a resolution merge when it does (a
+  dual-held set keeps the door's token/createdAt/items; only
+  resolutions the door lacks are copied in, and a differing
+  door resolution is never overwritten — conflicts are
+  reported per question), recording a `set.imported` event
+  and publishing definitions like a raise; `GET
+/v1/decisions/sets` is the token-free set index (identity plus
+  counts); and drafts live in the `decisions_drafts` table
+  behind `GET`/`PUT /v1/decisions/sets/<setId>/draft` and the
+  `GET /v1/decisions/drafts` index. The set page is served by the door itself: `GET
 /decisions/<setId>?t=<token>` and `POST
 /decisions/<setId>/answers` are public routes whose authority is
   the set's per-set token; answers land as resolutions, first
@@ -317,8 +330,10 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   other door. Store: namespaced `decisions_*` tables in the
   `QUEUE_D1` binding's database when declared, else the fixture
   store (local/dev semantics); no store wired → 503. The
-  seat-side client is `decisions-cli.ts` (resolution order:
-  local aggregator → this door → laptop).
+  seat-side client is `decisions-cli.ts` (submit resolution
+  order: this door → local aggregator → laptop; plus the
+  door-only `list`, `import --store <path>`, `draft` and
+  `draft-put` verbs).
 
 ## What is a stub
 

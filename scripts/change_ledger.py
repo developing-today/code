@@ -65,7 +65,7 @@ REQUIRED_TEXT_FIELDS = (
 PR_RE = re.compile(r"(?:pull/|#)(\d+)")
 SHA_RE = re.compile(r"\b[0-9a-f]{40}\b")
 MARKDOWN_HEADING_RE = re.compile(
-    r"^## (?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)"
+    r"^## (?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z)"
     r" — (?P<kind>change|no-change) — (?P<summary>.*)$"
 )
 MARKDOWN_FIELD_RE = re.compile(

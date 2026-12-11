@@ -966,3 +966,21 @@ confirmation-of-a-file oracle. A shared bucket refuses `Local`, and a
 tenant pair with no secret is refused rather than downgraded. The keyed
 locator AEAD wiring into the bucket adapter and physical deletion over
 the reference index and generation authority remain open under #21506.
+
+## 2026-12-09T23-55-00Z Implementation: high-frequency capture bridge first slice (#21503)
+
+`IDEA-0559` lands as `id_worlds::capture_bridge`. A `CaptureRing` appends
+each frame to a local flat file as `[seq][len][frame][mac]`, chaining a
+keyed BLAKE3 MAC under a host-held key, so the per-frame cost is one append
+and one keyed hash with no signature. Every 256 frames or 2,000 ms (caller
+supplied time), `seal` compresses the pending frames with zlib into one
+`id.blob/v1` object (`application/vnd.id.capture-segment`) and commits it
+with one signed `id.journal.entry/v1` whose inline payload
+(`id.capture.segment/v1`) carries the frame range, the blob's envelope id
+and the public state hash before and after the segment. `ReplayCursor`
+checks the bytes against the signed blob, the entry against the blob,
+sequence continuity and the recomputed state chain, and returns the exact
+frames. Recovery keeps every verified record, truncates a torn tail, and
+fails closed on an altered record or the wrong key. Still open under
+#21503: the throughput and p99 tick benchmark in `pkgs/id/benches/`, and
+wiring the bridge into a live world host.

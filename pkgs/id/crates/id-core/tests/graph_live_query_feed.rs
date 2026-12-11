@@ -1,0 +1,465 @@
+//! Query feeds for live graph subscriptions (#21460): a real conjunctive
+//! query, evaluated under a read policy, feeding the `live_sub` host.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::many_single_char_names
+)]
+
+use std::collections::BTreeSet;
+
+use id_core::graph::live_query::{
+    FeedError, QueryFeed, decode_row_key, query_vis_key, row_key, support_of,
+};
+use id_core::graph::live_sub::{
+    DeltaOp, GapReason, HostConfig, LiveSubHost, Registration, SubEvent, SubId,
+};
+use id_core::graph::query::{
+    GraphReadPolicy, Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern,
+    Variable,
+};
+use id_core::graph::term::{Term, Triple};
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
+
+struct Reads {
+    graphs: BTreeSet<u8>,
+    generation: u64,
+}
+
+impl GraphReadPolicy for Reads {
+    fn may_read(&self, graph: &LogicalGraphId) -> bool {
+        self.graphs.contains(&graph.as_bytes()[0])
+    }
+    fn authority_generation(&self) -> u64 {
+        self.generation
+    }
+}
+
+fn reads(graphs: &[u8], generation: u64) -> Reads {
+    Reads {
+        graphs: graphs.iter().copied().collect(),
+        generation,
+    }
+}
+
+fn term(s: &str) -> Term {
+    Term::Typed {
+        type_tag: 1,
+        bytes: s.as_bytes().to_vec(),
+    }
+}
+
+fn text(t: &Term) -> String {
+    match t {
+        Term::Typed { bytes, .. } => String::from_utf8(bytes.clone()).unwrap(),
+        Term::Object(_) => "<object>".to_owned(),
+    }
+}
+
+fn fact(g: u8, i: u32, s: &str, p: &str, o: &str) -> StoredAssertion {
+    StoredAssertion {
+        record: EnvelopeId::from_content_id(
+            ContentId::of_bytes(
+                HashProfile::RawBlake3_256,
+                &[&[g][..], &i.to_be_bytes()].concat(),
+            )
+            .unwrap(),
+        ),
+        index: i,
+        graph: LogicalGraphId::new([g; 32]),
+        triple: Triple {
+            subject: term(s),
+            predicate: term(p),
+            object: term(o),
+        },
+        source_record: None,
+    }
+}
+
+fn var(name: &str) -> Variable {
+    Variable::new(name).unwrap()
+}
+
+fn pattern(s: TermPattern, p: &str, o: TermPattern) -> TriplePattern {
+    TriplePattern {
+        subject: Some(s),
+        predicate: Some(TermPattern::Exact(term(p))),
+        object: Some(o),
+        ..TriplePattern::default()
+    }
+}
+
+/// `?s likes ?o`, projecting `?o`: two subjects liking one object are two
+/// supports of one row.
+fn liked() -> Query {
+    Query {
+        patterns: vec![pattern(
+            TermPattern::Var(var("s")),
+            "likes",
+            TermPattern::Var(var("o")),
+        )],
+        projection: vec![var("o")],
+        limit: None,
+        cursor: None,
+    }
+}
+
+/// `?a knows ?b . ?b likes ?o`, projecting `?a ?o`.
+fn friend_likes() -> Query {
+    Query {
+        patterns: vec![
+            pattern(
+                TermPattern::Var(var("a")),
+                "knows",
+                TermPattern::Var(var("b")),
+            ),
+            pattern(
+                TermPattern::Var(var("b")),
+                "likes",
+                TermPattern::Var(var("o")),
+            ),
+        ],
+        projection: vec![var("a"), var("o")],
+        limit: None,
+        cursor: None,
+    }
+}
+
+fn host() -> LiveSubHost {
+    LiveSubHost::new(HostConfig {
+        store_epoch: 1,
+        retention: 16,
+        ring_cap: 16,
+    })
+}
+
+fn subscribe(host: &mut LiveSubHost, feed: &QueryFeed) -> SubId {
+    host.register(Registration {
+        vis_key: feed.vis_key(),
+        initial_credits: 16,
+        resume: None,
+        page_rows: 100,
+    })
+    .unwrap()
+}
+
+/// Polls a fresh subscription's snapshot, returning each row's projected
+/// values and support count.
+fn snapshot(host: &mut LiveSubHost, id: SubId) -> (Vec<(Vec<String>, usize)>, bool) {
+    let SubEvent::SnapshotPage {
+        rows,
+        complete,
+        reset,
+        ..
+    } = host.poll(id).unwrap()
+    else {
+        panic!("expected a snapshot page");
+    };
+    assert!(complete);
+    let rows = rows
+        .iter()
+        .map(|row| {
+            assert_eq!(row.value, Vec::<u8>::new());
+            let values = decode_row_key(&row.key).unwrap();
+            (values.iter().map(text).collect(), row.support.len())
+        })
+        .collect();
+    (rows, reset)
+}
+
+fn ops(host: &mut LiveSubHost, id: SubId) -> Vec<DeltaOp> {
+    match host.poll(id).unwrap() {
+        SubEvent::Delta { batch, .. } => batch.ops,
+        other => panic!("expected a delta, got {other:?}"),
+    }
+}
+
+fn key(values: &[&str]) -> Vec<u8> {
+    row_key(&values.iter().map(|v| term(v)).collect::<Vec<_>>()).unwrap()
+}
+
+fn base() -> Vec<StoredAssertion> {
+    vec![
+        fact(1, 1, "alice", "likes", "x"),
+        fact(1, 2, "bob", "likes", "x"),
+        fact(1, 3, "alice", "likes", "y"),
+    ]
+}
+
+#[test]
+fn first_refresh_seeds_the_view_and_later_ones_commit_only_changes() {
+    let policy = reads(&[1], 0);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    let seeded = feed
+        .refresh(
+            &Snapshot::new(base()),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+    assert_eq!((seeded.asserted, seeded.withdrawn), (3, 0));
+    assert!(!seeded.policy_reset);
+    assert_eq!(seeded.head.unwrap().log_seq, 1);
+
+    let id = subscribe(&mut host, &feed);
+    let (rows, reset) = snapshot(&mut host, id);
+    assert!(!reset);
+    assert_eq!(
+        rows,
+        vec![(vec!["x".to_owned()], 2), (vec!["y".to_owned()], 1)]
+    );
+
+    // Bob stops liking x (x keeps alice), alice stops liking y, carol
+    // likes z.
+    let next = vec![
+        fact(1, 1, "alice", "likes", "x"),
+        fact(1, 4, "carol", "likes", "z"),
+    ];
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(next.clone()),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 2));
+    let got = ops(&mut host, id);
+    assert_eq!(got.len(), 3);
+    assert!(
+        matches!(&got[0], DeltaOp::Update { key: k, support, .. } if *k == key(&["x"]) && support.len() == 1)
+    );
+    assert!(matches!(&got[1], DeltaOp::Retract { key: k, .. } if *k == key(&["y"])));
+    assert!(matches!(&got[2], DeltaOp::Insert { key: k, .. } if *k == key(&["z"])));
+
+    // The same result again commits nothing and wakes no subscriber.
+    let same = feed
+        .refresh(&Snapshot::new(next), &policy, &Profile::INITIAL, &mut host)
+        .unwrap();
+    assert_eq!(same.head, None);
+    assert_eq!((same.asserted, same.withdrawn), (0, 0));
+    assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
+    assert_eq!(feed.rows().len(), 2);
+}
+
+#[test]
+fn changes_in_unreadable_graphs_never_reach_the_view() {
+    let policy = reads(&[1], 0);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(base()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    let id = subscribe(&mut host, &feed);
+    snapshot(&mut host, id);
+
+    let mut facts = base();
+    facts.push(fact(2, 7, "mallory", "likes", "secret"));
+    let outcome = feed
+        .refresh(&Snapshot::new(facts), &policy, &Profile::INITIAL, &mut host)
+        .unwrap();
+    assert_eq!(outcome.head, None);
+    assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
+}
+
+#[test]
+fn join_matches_are_one_hashed_support_each() {
+    let policy = reads(&[1], 0);
+    let facts = vec![
+        fact(1, 1, "ann", "knows", "bea"),
+        fact(1, 2, "ann", "knows", "cal"),
+        fact(1, 3, "bea", "likes", "tea"),
+        fact(1, 4, "cal", "likes", "tea"),
+    ];
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
+    feed.refresh(
+        &Snapshot::new(facts.clone()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    let id = subscribe(&mut host, &feed);
+    let (rows, _) = snapshot(&mut host, id);
+    // Ann reaches tea through bea and through cal: one row, two supports.
+    assert_eq!(rows, vec![(vec!["ann".to_owned(), "tea".to_owned()], 2)]);
+
+    let result = id_core::graph::query::run(
+        &Query {
+            limit: Some(10),
+            ..friend_likes()
+        },
+        &Snapshot::new(facts.clone()),
+        &policy,
+        &Profile::INITIAL,
+    )
+    .unwrap();
+    let supports: BTreeSet<_> = result.rows.iter().map(|r| support_of(&r.matched)).collect();
+    assert_eq!(supports.len(), 2);
+    let records: BTreeSet<[u8; 32]> = facts
+        .iter()
+        .map(|f| *f.record.content_id().digest())
+        .collect();
+    for support in &supports {
+        assert_eq!(support.index, 0);
+        assert!(!records.contains(&support.envelope));
+    }
+
+    // Cal stops liking tea: ann still reaches tea through bea.
+    let fewer: Vec<_> = facts.into_iter().filter(|f| f.index != 4).collect();
+    feed.refresh(&Snapshot::new(fewer), &policy, &Profile::INITIAL, &mut host)
+        .unwrap();
+    let got = ops(&mut host, id);
+    assert!(matches!(got.as_slice(), [DeltaOp::Update { support, .. }] if support.len() == 1));
+}
+
+#[test]
+fn an_authority_change_gap_resets_before_the_crossing_batch_is_read() {
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(base()),
+        &reads(&[1], 0),
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    let id = subscribe(&mut host, &feed);
+    snapshot(&mut host, id);
+
+    // The reader is granted graph 2: its rows arrive only through a fresh
+    // snapshot under the new policy epoch, never as a delta.
+    let mut facts = base();
+    facts.push(fact(2, 7, "dan", "likes", "w"));
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(facts.clone()),
+            &reads(&[1, 2], 1),
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+    assert!(outcome.policy_reset);
+    assert_eq!(outcome.asserted, 1);
+    assert_eq!(
+        host.poll(id).unwrap(),
+        SubEvent::GapReset {
+            reason: GapReason::PolicyEpoch
+        }
+    );
+    host.resnapshot(id).unwrap();
+    let (rows, reset) = snapshot(&mut host, id);
+    assert!(reset);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(host.head(&feed.vis_key()).policy_epoch, 1);
+
+    // The same generation again is not a new authority change.
+    let again = feed
+        .refresh(
+            &Snapshot::new(facts),
+            &reads(&[1, 2], 1),
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+    assert!(!again.policy_reset);
+}
+
+#[test]
+fn views_are_separate_per_scope_and_per_query() {
+    let policy = reads(&[1], 0);
+    let mut host = host();
+    let mut mine = QueryFeed::new(&[1; 32], liked(), 1_000);
+    let mut theirs = QueryFeed::new(&[2; 32], liked(), 1_000);
+    assert_ne!(mine.vis_key(), theirs.vis_key());
+    assert_ne!(
+        query_vis_key(&[1; 32], &liked()),
+        query_vis_key(&[1; 32], &friend_likes())
+    );
+    assert_eq!(mine.vis_key(), query_vis_key(&[1; 32], &liked()));
+
+    mine.refresh(
+        &Snapshot::new(base()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    let id = subscribe(&mut host, &theirs);
+    let (rows, _) = snapshot(&mut host, id);
+    assert_eq!(rows.len(), 0);
+    mine.refresh(
+        &Snapshot::new(vec![]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
+    theirs
+        .refresh(
+            &Snapshot::new(base()),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+    // One op per support: x appears, gains its second support, then y.
+    let got = ops(&mut host, id);
+    assert!(matches!(
+        got.as_slice(),
+        [
+            DeltaOp::Insert { .. },
+            DeltaOp::Update { .. },
+            DeltaOp::Insert { .. }
+        ]
+    ));
+}
+
+#[test]
+fn an_oversized_result_commits_nothing() {
+    let policy = reads(&[1], 0);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 2);
+    let err = feed
+        .refresh(
+            &Snapshot::new(base()),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap_err();
+    assert_eq!(err, FeedError::TooManyRows { limit: 2 });
+    assert_eq!(err.class(), "too_many_rows");
+    assert_eq!(host.head(&feed.vis_key()).log_seq, 0);
+    assert_eq!(feed.rows().len(), 0);
+}
+
+#[test]
+fn row_keys_round_trip_and_reject_truncation() {
+    let values = vec![term("ann"), term(""), term("tea")];
+    let encoded = row_key(&values).unwrap();
+    assert_eq!(decode_row_key(&encoded).unwrap(), values);
+    assert_eq!(decode_row_key(&[]).unwrap(), Vec::<Term>::new());
+    // A cut inside the length prefix, or inside a term, is refused; only
+    // cuts on term boundaries decode (to fewer terms).
+    let first = row_key(&values[..1]).unwrap().len();
+    for cut in (1..4).chain([first + 2, encoded.len() - 1]) {
+        assert_eq!(
+            decode_row_key(&encoded[..cut]),
+            Err(FeedError::Encoding),
+            "cut at {cut}"
+        );
+    }
+    assert_eq!(decode_row_key(&encoded[..first]).unwrap(), values[..1]);
+}

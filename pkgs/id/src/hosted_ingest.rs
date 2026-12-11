@@ -1203,14 +1203,16 @@ mod tests {
     #[tokio::test]
     async fn hosted_worker_two_source_fixture_round_trips_into_a_node() {
         // The cross-language round trip (#15538): the hosted-worker
-        // suite seeds a per-user DO from the seed-7 key (four signed
+        // suite pins a per-user export from the seed-7 key (four signed
         // events, two blobs, three kv rows) and pins the whole
-        // `GET /v1/bridge/export` body to this fixture. Here that body
-        // is assembled into a signed two-source export, verified, and
-        // ingested into a fresh node: every event, blob and kv row
-        // lands, and the pending state watermark clears.
+        // `GET /v1/bridge/export` body to this fixture. The event set is
+        // residency-independent: the hosted-worker tests separately
+        // prove the D1 producer returns the same sets with a D1 event
+        // watermark. Assemble both residency variants here, then verify
+        // and ingest each into a fresh node. Every event, blob and kv row
+        // lands, and neither source remains pending.
         use crate::hosted_export::{
-            ExportBlob, ExportObject, ExportState, ExportWatermarks,
+            EventLogResidency, ExportBlob, ExportObject, ExportState, ExportWatermarks,
             build_two_source_export_with_state,
         };
         const FIXTURE_SEED: u8 = 7;
@@ -1219,63 +1221,93 @@ mod tests {
             "/hosted-worker/test/fixtures/hosted-export-two-source.json"
         );
         let text = std::fs::read_to_string(path).unwrap();
-        let wire: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let objects: Vec<ExportObject> = serde_json::from_value(wire["objects"].clone()).unwrap();
-        let blobs_in: Vec<ExportBlob> = serde_json::from_value(wire["blobs"].clone()).unwrap();
-        let watermarks: ExportWatermarks =
-            serde_json::from_value(wire["watermarks"].clone()).unwrap();
-        let state: ExportState = serde_json::from_value(wire["state"].clone()).unwrap();
-        assert_eq!(state.watermark, watermarks.state);
-        assert_eq!(state.kv.len(), 3);
+        let fixture: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut imported_events = Vec::new();
+        let mut imported_states = Vec::new();
 
-        let mut service = HostedBindingService::with_seed("hosted.example", [9u8; 32]);
-        service.signup_account(SUB, None, "free").unwrap();
-        let root = dalek_key(FIXTURE_SEED);
-        let binding = service.complete_browser_ceremony(SUB, &root, None).unwrap();
-        let export = build_two_source_export_with_state(
-            &service,
-            &binding,
-            Vec::new(),
-            objects,
-            blobs_in,
-            Some(&root),
-            "export-two-source-fixture",
-            CREATED,
-            watermarks.clone(),
-            Some(state.kv.clone()),
-        )
-        .unwrap();
-        assert_eq!(
-            export.manifest.objects_digest,
-            wire["objects_digest"].as_str().unwrap()
-        );
-        assert_eq!(export.state.as_ref(), Some(&state));
-
-        let verified = verify_import(&export, false).unwrap();
-        assert_eq!(verified.watermarks(), Some(&watermarks));
-        assert_eq!(verified.object_count(), 4);
-        assert_eq!(verified.blob_count(), 2);
-
-        let (_dir, mut target) = open_store();
-        let blobs = blob_store();
-        let mut sink = MemoryStateSink::default();
-        let report =
-            ingest_import_with_state(&mut target, &blobs, &export, &verified, &mut sink, 0)
-                .await
-                .unwrap();
-        assert_eq!(report.refused(), 0, "report: {report:?}");
-        assert_eq!(report.applied(), 6, "4 objects + 2 blobs: {report:?}");
-        assert_eq!(report.state, Some(EntryOutcome::Applied));
-        assert_eq!(report.pending_state_watermark, None);
-        assert!(report.is_complete());
-        assert_eq!(sink.get(&binding.binding_id), Some(&state));
-        let author = *p2p_key(FIXTURE_SEED).verifying_key().as_bytes();
-        for seq in 0..4 {
-            assert!(
-                target.event(&author, seq).unwrap().is_some(),
-                "event {seq} landed"
+        for residency in ["do", "d1"] {
+            let mut wire = fixture.clone();
+            wire["watermarks"]["events"]["residency"] = serde_json::json!(residency);
+            let objects: Vec<ExportObject> =
+                serde_json::from_value(wire["objects"].clone()).unwrap();
+            let blobs_in: Vec<ExportBlob> = serde_json::from_value(wire["blobs"].clone()).unwrap();
+            let watermarks: ExportWatermarks =
+                serde_json::from_value(wire["watermarks"].clone()).unwrap();
+            let state: ExportState = serde_json::from_value(wire["state"].clone()).unwrap();
+            assert_eq!(
+                watermarks.events.residency,
+                if residency == "do" {
+                    EventLogResidency::Do
+                } else {
+                    EventLogResidency::D1
+                }
             );
+            assert_eq!(state.watermark, watermarks.state);
+            assert_eq!(state.kv.len(), 3);
+
+            let mut service = HostedBindingService::with_seed("hosted.example", [9u8; 32]);
+            service.signup_account(SUB, None, "free").unwrap();
+            let root = dalek_key(FIXTURE_SEED);
+            let binding = service.complete_browser_ceremony(SUB, &root, None).unwrap();
+            let export = build_two_source_export_with_state(
+                &service,
+                &binding,
+                Vec::new(),
+                objects,
+                blobs_in,
+                Some(&root),
+                "export-two-source-fixture",
+                CREATED,
+                watermarks.clone(),
+                Some(state.kv.clone()),
+            )
+            .unwrap();
+            assert_eq!(
+                export.manifest.objects_digest,
+                wire["objects_digest"].as_str().unwrap()
+            );
+            assert_eq!(export.state.as_ref(), Some(&state));
+
+            let verified = verify_import(&export, false).unwrap();
+            assert_eq!(verified.watermarks(), Some(&watermarks));
+            assert_eq!(verified.object_count(), 4);
+            assert_eq!(verified.blob_count(), 2);
+
+            let (_dir, mut target) = open_store();
+            let blobs = blob_store();
+            let mut sink = MemoryStateSink::default();
+            let report =
+                ingest_import_with_state(&mut target, &blobs, &export, &verified, &mut sink, 0)
+                    .await
+                    .unwrap();
+            assert_eq!(report.refused(), 0, "{residency} report: {report:?}");
+            assert_eq!(report.applied(), 6, "{residency}: 4 objects + 2 blobs");
+            assert_eq!(report.state, Some(EntryOutcome::Applied));
+            assert_eq!(report.pending_state_watermark, None);
+            assert!(report.is_complete(), "{residency} export is complete");
+            assert_eq!(sink.get(&binding.binding_id), Some(&state));
+            let author = *p2p_key(FIXTURE_SEED).verifying_key().as_bytes();
+            for seq in 0..4 {
+                assert!(
+                    target.event(&author, seq).unwrap().is_some(),
+                    "{residency} event {seq} landed"
+                );
+            }
+            imported_events.push(
+                (0..4)
+                    .map(|seq| target.event(&author, seq).unwrap())
+                    .collect::<Vec<_>>(),
+            );
+            imported_states.push(sink.get(&binding.binding_id).unwrap().clone());
         }
+        assert_eq!(
+            imported_events[0], imported_events[1],
+            "DO and D1 imports land identically"
+        );
+        assert_eq!(
+            imported_states[0], imported_states[1],
+            "both imports replay the same state"
+        );
     }
 
     #[tokio::test]

@@ -749,3 +749,44 @@ the answer: `closed` says whether the closure was exhausted within it),
 `max_derived` and `max_steps` (both refuse rather than return a partial
 closure). General stratified rules, negation and compilation onto a
 GraphQueryIR remain open under #21524.
+
+## 2026-12-10T09-30-00Z Implementation: live query subscriptions first slice (#21460)
+
+The first slice of `IDEA-0505` (GraphSub v1) adds `graph::subscription`.
+A `Subscription` holds one conjunctive query open across snapshots: it
+sends the full result once as a `SubSnapshot` with a causal watermark
+(the policy-scoped visible frontier plus the policy epoch), then only
+support-counted deltas, so a row with two supporting matches losing one
+is an `Update`, never a `Retract`. Every event is sequenced and carries a
+BLAKE3 digest chained over the previous one; `LiveView` rejects forged,
+reordered or equivocating streams, and a `ResumeCursor` (seq + digest)
+replays retained batches after a reconnect. Delivery is credit-metered.
+The undelivered queue and the retained history are both bounded: a slow
+consumer, a resume from before the history, or a policy-epoch bump gets a
+`GapReset` with a fresh snapshot instead of unbounded buffering. Results
+come from `query::run` under the caller's read policy, so a subscription
+never sees more than a one-shot query. This slice re-evaluates and diffs
+on each update; shared incremental views and transport remain open.
+
+## 2026-12-10T14-30-00Z Implementation: query feeds for GraphSub (#21460)
+
+`graph::live_sub` (#21693) already held the shared GraphSub v1 core: views
+per visibility key, chained delta batches, credits, resume and gap resets.
+It took raw `Change`s and knew nothing about queries, and
+`graph::subscription` (the slice above) duplicated it with its own
+per-subscriber stream. The new `graph::live_query` connects the two halves
+instead of adding a third. A `QueryFeed` holds one conjunctive query under
+a caller scope. It evaluates the query with `query::run` under the read
+policy, diffs the result against the last one, and commits per-match
+`Assert`/`Withdraw` changes to the `LiveSubHost` view keyed by
+BLAKE3(scope ‖ query digest). Row keys are the projected terms as
+length-prefixed canonical CBOR, so the value stays empty. A single-pattern
+match is supported by its record digest and index, and a join match by one
+hashed support over every matched pair. When `authority_generation`
+changes, the feed commits first and then bumps the view's policy epoch, so
+every subscriber is gap-reset before it can read the batch that crossed
+the policy change. The same change fixes `Subscription::resume`, which
+accepted the chain base as a resume point after the oldest retained batch
+had been pruned and so skipped it. New consumers should build on
+`live_sub` + `live_query`. Retiring `graph::subscription`, incremental
+evaluation and the store commit hook remain open.

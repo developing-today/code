@@ -38,8 +38,8 @@ re-checked, and no proxy.
 
 The stable refusal reasons are `malformed_args`, `malformed_url`,
 `method_not_allowed`, `too_many_headers`, `duplicate_header`,
-`header_not_allowed`, `header_value_invalid`, `body_not_allowed` and
-`body_too_large`.
+`header_not_allowed`, `header_value_invalid`, `body_not_allowed`,
+`body_too_large`, and (for slice 4) `secret_unavailable`.
 
 ## 2026-12-09T23-40-00Z Progress: slice 2, catalog entry
 
@@ -57,3 +57,32 @@ never be reached. `MAX_HTTP_REQUEST_BODY_BYTES` is now
 `MAX_ARGS_BYTES / 2` (4 KiB), leaving room for the URL and headers.
 A larger body needs a blob reference, a later slice. The response cap
 matches `http.fetch` (32 KiB) until the executor can stream.
+
+## 2026-12-10 Progress: slice 3, async executor
+
+The actor now executes `http.request` on its async request path with a
+shared reqwest client configured with redirects disabled and proxies off.
+The executor manually follows the existing redirect limit, validates each
+target against the exact operator host-and-port allowlist before connecting,
+and reads the response in bounded chunks. It returns the final URL, status,
+filtered response headers, and bounded body. Tests use a local HTTP server as
+the wire oracle and verify request method, headers, body, response filtering,
+and denial of a redirect to a non-allowlisted port.
+
+Operator credential bindings and their secret lookup remain in slice 4.
+
+## 2026-12-10 Progress: slice 4, operator-bound credentials
+
+`id serve` now accepts a repeated exact host allowlist, a JSON file of
+`HostHeaderBinding` records (entry, header, secret name only), and a private
+secret directory. On Unix the directory must be owner-only and secret files
+must not grant group/other access. The executor opens one named file only when
+its exact host/port binding matches the current request, validates the
+single-line header bytes, and resolves again after every redirect. Secret
+values never enter the program's arguments or journal; failures use the stable
+`secret_unavailable` capability reason.
+
+The operator guide documents the flags and file format. A local two-server
+test verifies the bound credential arrives at its configured host and is not
+forwarded to a separately allowlisted redirect target. The test uses only a
+synthetic local token.
