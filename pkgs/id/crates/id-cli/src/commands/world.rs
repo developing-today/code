@@ -2728,7 +2728,7 @@ mod tests {
             .unwrap()
             .with_world(Some("arena"));
         let capability = issuer
-            .invite_with_role("admin", "friend", Some(600), None, None)
+            .invite_with_role("admin", "friend", Some(600), Some(1), None)
             .await
             .unwrap();
         issuer.close();
@@ -2761,6 +2761,33 @@ mod tests {
         verifier.close();
         verifier_endpoint.close().await;
 
+        // Keep one independent client connected as the observer while the
+        // invitation-only client disconnects and rejoins with a fresh token.
+        let observer_issuer_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut observer_issuer = WorldClient::connect(&observer_issuer_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let observer_capability = observer_issuer
+            .invite_with_role("admin", "observer", Some(600), Some(1), None)
+            .await
+            .unwrap();
+        observer_issuer.close();
+        observer_issuer_endpoint.close().await;
+        let observer_invitation = invitation::WorldInvitation::new(
+            parsed.node.clone(),
+            parsed.world.clone(),
+            observer_capability.clone(),
+            parsed.module_hash.clone(),
+            parsed.release_identity.clone(),
+            parsed.publisher.clone(),
+        )
+        .unwrap();
+
         // This endpoint has no issuer session and receives only the pasted
         // payload. It verifies the signed publisher and joins the named world.
         let second_endpoint = Endpoint::builder(presets::Minimal)
@@ -2784,16 +2811,176 @@ mod tests {
         let snapshot = second.recv_json().await.unwrap().unwrap();
         assert_eq!(snapshot["type"], "snapshot");
         assert_eq!(snapshot["snapshot"]["world_id"], "arena");
-        let receipt_dir = tempfile::tempdir().unwrap();
-        let receipt_path = receipt_dir.path().join("remote-receipt.json");
-        super::write_join_receipt(&receipt_path, &super::receipt_for_invitation(&parsed)).unwrap();
-        let receipt = std::fs::read_to_string(&receipt_path).unwrap();
-        assert!(receipt.contains("\"world\": \"arena\""));
-        assert!(receipt.contains(&parsed.publisher));
-        assert!(receipt.contains(&parsed.release_identity));
-        assert!(!receipt.contains(&parsed.capability));
+
+        let observer_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut observer = WorldClient::connect(&observer_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let observer_release = join::verified_module(&mut observer, &observer_capability)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(invitation_matches_release(
+            &observer_invitation,
+            &observer_release
+        ));
+        observer
+            .send_json(&join::join_frame(
+                &observer_capability,
+                None,
+                Some(&observer_release),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            observer.recv_json().await.unwrap().unwrap()["type"],
+            "snapshot"
+        );
+        let initial_second_view = second.recv_json().await.unwrap().unwrap();
+        let initial_observer_view = observer.recv_json().await.unwrap().unwrap();
+        assert!(
+            initial_second_view["data"]
+                .as_str()
+                .unwrap()
+                .contains("count=0")
+        );
+        assert!(
+            initial_observer_view["data"]
+                .as_str()
+                .unwrap()
+                .contains("count=0")
+        );
+
+        // The counter app treats `inc` as one visible edit. Both independent
+        // clients observe the host-committed event and the same rendered state.
+        second
+            .send_json(&serde_json::json!({ "type": "input", "data_hex": "696e63" }))
+            .await
+            .unwrap();
+        let second_event = loop {
+            let frame = second.recv_json().await.unwrap().unwrap();
+            if frame["type"] == "event" && frame["event"]["kind"] == "input" {
+                break frame;
+            }
+        };
+        let second_view = second.recv_json().await.unwrap().unwrap();
+        let observer_event = loop {
+            let frame = observer.recv_json().await.unwrap().unwrap();
+            if frame["type"] == "event" && frame["event"]["kind"] == "input" {
+                break frame;
+            }
+        };
+        let observer_view = observer.recv_json().await.unwrap().unwrap();
+        assert_eq!(
+            second_event["event"]["sequence"],
+            observer_event["event"]["sequence"]
+        );
+        assert_eq!(
+            second_event["event"]["data"],
+            serde_json::json!([105, 110, 99])
+        );
+        assert!(second_view["data"].as_str().unwrap().contains("count=1"));
+        assert!(observer_view["data"].as_str().unwrap().contains("count=1"));
+        let journal = service
+            .world()
+            .events_after(
+                id_worlds::world::JoinCapability::from_wire(observer_capability.clone()),
+                0,
+            )
+            .await
+            .unwrap();
+        assert!(journal.events.iter().any(|event| {
+            event.sequence == second_event["event"]["sequence"].as_u64().unwrap()
+                && matches!(
+                    &event.kind,
+                    id_worlds::world::WorldEventKind::Input(bytes) if bytes == b"inc"
+                )
+        }));
+
+        // A new invitation admits the disconnected client again, and the
+        // current app snapshot still renders the same committed edit.
         second.close();
         second_endpoint.close().await;
+        let reconnect_issuer_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut reconnect_issuer = WorldClient::connect(&reconnect_issuer_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some("arena"));
+        let reconnect_capability = reconnect_issuer
+            .invite_with_role("admin", "friend", Some(600), Some(1), None)
+            .await
+            .unwrap();
+        reconnect_issuer.close();
+        reconnect_issuer_endpoint.close().await;
+        let reconnect_invitation = invitation::WorldInvitation::new(
+            parsed.node.clone(),
+            parsed.world.clone(),
+            reconnect_capability.clone(),
+            parsed.module_hash.clone(),
+            parsed.release_identity.clone(),
+            parsed.publisher.clone(),
+        )
+        .unwrap();
+        let reconnect_payload = reconnect_invitation.encode().unwrap();
+        let reconnect_parsed = invitation::WorldInvitation::decode(&reconnect_payload).unwrap();
+        let reconnected_endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let mut reconnected = WorldClient::connect(&reconnected_endpoint, host.clone())
+            .await
+            .unwrap()
+            .with_world(Some(&reconnect_parsed.world));
+        let reconnected_release =
+            join::verified_module(&mut reconnected, &reconnect_parsed.capability)
+                .await
+                .unwrap()
+                .unwrap();
+        assert!(invitation_matches_release(
+            &reconnect_parsed,
+            &reconnected_release
+        ));
+        reconnected
+            .send_json(&join::join_frame(
+                &reconnect_parsed.capability,
+                None,
+                Some(&reconnected_release),
+            ))
+            .await
+            .unwrap();
+        let reconnect_snapshot = reconnected.recv_json().await.unwrap().unwrap();
+        assert_eq!(reconnect_snapshot["type"], "snapshot");
+        assert_eq!(reconnect_snapshot["snapshot"]["world_id"], "arena");
+        let reconnect_view = reconnected.recv_json().await.unwrap().unwrap();
+        assert!(reconnect_view["data"].as_str().unwrap().contains("count=1"));
+        eprintln!("witness transport: direct loopback; relay disabled");
+
+        let receipt_dir = tempfile::tempdir().unwrap();
+        let receipt_path = receipt_dir.path().join("remote-receipt.json");
+        super::write_join_receipt(
+            &receipt_path,
+            &super::receipt_for_invitation(&reconnect_parsed),
+        )
+        .unwrap();
+        let receipt = std::fs::read_to_string(&receipt_path).unwrap();
+        assert!(receipt.contains("\"world\": \"arena\""));
+        assert!(receipt.contains(&reconnect_parsed.publisher));
+        assert!(receipt.contains(&reconnect_parsed.release_identity));
+        assert!(!receipt.contains(&reconnect_parsed.capability));
+        observer.close();
+        observer_endpoint.close().await;
+        reconnected.close();
+        reconnected_endpoint.close().await;
 
         // A one-second invitation is refused after expiry without admission.
         let short_endpoint = Endpoint::builder(presets::Minimal)
