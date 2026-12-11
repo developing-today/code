@@ -5588,6 +5588,7 @@ dependencies = [
  "iroh",
  "iroh-blobs",
  "libc",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",
