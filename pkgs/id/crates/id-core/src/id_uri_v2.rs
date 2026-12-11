@@ -209,14 +209,43 @@ mod tests {
 
     #[test]
     fn accepts_canonical_v2_uri_and_byte_range() {
-        let uri = IdUriV2::parse("id://node.example/objects/abc123/bytes/0-9?view=raw").unwrap();
+        let uri = IdUriV2::parse(
+            "id://node.example/objects/abc123/bytes/0-9?via=broker:node.example",
+        )
+        .unwrap();
         assert_eq!(uri.authority, "node.example");
         assert_eq!(uri.segments, vec!["objects", "abc123"]);
         assert_eq!(uri.byte_range, Some(ByteRange { start: 0, end: 9 }));
         assert_eq!(
             uri.to_string(),
-            "id://node.example/objects/abc123/bytes/0-9?view=raw"
+            "id://node.example/objects/abc123/bytes/0-9?via=broker:node.example"
         );
+    }
+
+    #[test]
+    fn rejects_encoded_and_mixed_case_capability_query_keys() {
+        for key in ["%63ap", "to%6ben", "CAP", "AdMiN_ToKeN"] {
+            let uri = format!("id://node.example/objects/abc?{key}=secret");
+            assert!(
+                matches!(
+                    IdUriV2::parse(&uri),
+                    Err(IdUriV2Error::CapabilityInUri(_))
+                ),
+                "accepted capability key {key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_undeclared_and_malformed_query_keys() {
+        for uri in [
+            "id://node.example/objects/abc?view=raw",
+            "id://node.example/objects/abc?x=secret",
+            "id://node.example/objects/abc?via%3d=broker:node.example",
+            "id://node.example/objects/abc?via%=broker:node.example",
+        ] {
+            assert!(IdUriV2::parse(uri).is_err(), "accepted invalid query {uri:?}");
+        }
     }
 
     #[test]
