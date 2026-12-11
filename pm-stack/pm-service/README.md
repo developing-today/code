@@ -275,6 +275,12 @@ the synchronous path's behaviour:
   row; only the matching `PM_TENANT_US_D1`, `PM_TENANT_EU_D1`, or
   `PM_TENANT_FEDRAMP_D1` binding is selected. Missing mappings and
   stores fail closed; a configured single-store fallback is never used.
+- `src/collector/store.ts` — `landSnapshotAsync` lands the header,
+  board delete, item inserts and valid Metadata copies as one D1
+  `batch`; the statements come from the same builders as the
+  synchronous landing. The D1 binding must therefore expose `batch`
+  (the `D1AtomicDatabaseLike` capability); read paths keep the
+  read-only binding.
 - Production Code+PKCE composition is built from `PM_AUTH_DB`,
   `TENANCY_DB`, and the configured OAuth provider vars/secrets. The
   D1 store holds pending PKCE state, opaque browser sessions, and an
