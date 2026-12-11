@@ -484,8 +484,9 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
   }
 
   function render(): void {
-    const form = active;
-    if (!form) return;
+    const currentForm = active;
+    if (!currentForm) return;
+    const form: FormSurface = currentForm;
     const container = document.createElement("form");
     container.className = "id-world-form";
     container.setAttribute("data-world-form", form.form_id);
