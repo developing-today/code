@@ -64,8 +64,17 @@ fn die<T>(msg: impl Into<String>) -> R<T> {
 
 /// User-facing error after the failed session has been committed.
 fn exhausted_dispatch_error(handle: &str, attempts: &[Value]) -> Die {
-    let _ = handle;
-    Die(attempts.last().unwrap()["error"].as_str().unwrap().to_string())
+    let mut message = format!(
+        "dispatch failed on all {} attempted surfaces; inspect the failed session with \
+         `fleet queue session status {handle} --json`",
+        attempts.len()
+    );
+    for attempt in attempts {
+        let surface = attempt["surface"].as_str().unwrap_or("unknown surface");
+        let error = attempt["error"].as_str().unwrap_or("unknown error");
+        message.push_str(&format!("\n{surface}: {error}"));
+    }
+    Die(message)
 }
 
 // -------------------------------------------------------------------- time
@@ -2444,6 +2453,26 @@ mod tests {
             for attempt in &attempts[count..] {
                 assert!(!error.contains(attempt["surface"].as_str().unwrap()));
             }
+        }
+    }
+
+    proptest::proptest! {
+        /// Oracle: terminal diagnostic lines equal the ordered source attempts;
+        /// rendering must not drop, reorder, or rewrite an individual error.
+        #[test]
+        fn exhausted_dispatch_error_keeps_attempt_lines(
+            attempts in proptest::collection::vec(("[a-z-]{1,24}", "[^\\r\\n]{0,100}"), 1..12)
+        ) {
+            let values: Vec<Value> = attempts.iter()
+                .map(|(surface, error)| json!({"surface": surface, "error": error}))
+                .collect();
+            let message = exhausted_dispatch_error("fp_property", &values).0;
+            let expected = attempts.iter()
+                .map(|(surface, error)| format!("{surface}: {error}"))
+                .collect::<Vec<_>>().join("\n");
+            let (_, actual) = message.split_once('\n').unwrap();
+            proptest::prop_assert_eq!(actual, expected);
+            proptest::prop_assert!(message.contains("fleet queue session status fp_property --json"));
         }
     }
 
