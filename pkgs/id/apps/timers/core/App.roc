@@ -984,7 +984,7 @@ expect {
 # when a pause clock answer beats the old scheduled fire. That stale fire
 # must not ring a second time.
 expect {
-    List.all([60000, 90000], |elapsed|
+    List.all([60000, 90000], |elapsed| {
         m = run(init(0), ["start tea 1m", "now ${U64.to_str(noon)}", "pause tea", "now ${U64.to_str(noon + elapsed)}"])
         t = List.first(m.timers) ?? blank_timer
         stale = update(m, 0, fire("timer-1"))
@@ -994,7 +994,40 @@ expect {
         and m.last_msg == "RING tea 1:00 at 12:01:00"
         and List.is_empty(m.scheduled)
         and snapshot(stale) == snapshot(m)
-    )
+    })
+}
+
+# Oracle: real time.now answers obey the same exactly-once deadline rule.
+expect {
+    List.all([60000, 90000], |elapsed| {
+        waiting = update(init(0), 1, "start tea 1m")
+        started = update(waiting, 0, now_result("r0", noon))
+        pausing = update(started, 1, "pause tea")
+        m = update(pausing, 0, now_result("r2", noon + elapsed))
+        t = List.first(m.timers) ?? blank_timer
+        t.state == "done"
+        and m.fired == 1
+        and List.len(m.rings) == 1
+        and List.is_empty(m.scheduled)
+        and List.is_empty(m.awaiting)
+        and snapshot(update(m, 0, fire("timer-1"))) == snapshot(m)
+    })
+}
+
+# Oracle: commands still apply FIFO before settlement. Before expiry, a
+# queued pause/resume keeps the original deadline. A duplicate start cannot
+# replace a running, overdue countdown before it rings.
+expect {
+    started = run(init(0), ["start tea 1m", "now ${U64.to_str(noon)}"])
+    early = run(started, ["pause tea", "resume tea", "now ${U64.to_str(noon + 30000)}"])
+    late = run(started, ["pause tea", "start tea 2m", "now ${U64.to_str(noon + 90000)}"])
+    e = List.first(early.timers) ?? blank_timer
+    t = List.first(late.timers) ?? blank_timer
+    e.state == "running" and e.ends_at == noon + 60000
+    and early.fired == 0
+    and List.len(early.scheduled) == 1
+    and t.state == "done" and t.length == 60000
+    and late.fired == 1
 }
 
 # Time-dependent commands wait in order; the time applies them all, and a
