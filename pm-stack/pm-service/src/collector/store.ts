@@ -68,6 +68,36 @@ export function loadRegistry(db: SqlDb): BoardDef[] {
   return registryFromRows(db.all<BoardRow>(REGISTRY_SQL));
 }
 
+export async function loadRegistryAsync(db: AsyncSqlDb): Promise<BoardDef[]> {
+  return registryFromRows(await db.all<BoardRow>(REGISTRY_SQL));
+}
+
+/** Collector-only persistence seam. Completion of landSnapshot means the
+ * entire snapshot committed; no cursor or notification may precede it. */
+export interface CollectorStore {
+  loadRegistry(): BoardDef[] | Promise<BoardDef[]>;
+  landSnapshot(snapshot: LandedSnapshot): void | Promise<void>;
+  recordIngestFinding(input: IngestFinding): void | Promise<void>;
+}
+
+/** Compatibility for existing bun:sqlite callers. */
+export function syncCollectorStore(db: SqlDb): CollectorStore {
+  return {
+    loadRegistry: () => loadRegistry(db),
+    landSnapshot: (snapshot) => landSnapshot(db, snapshot),
+    recordIngestFinding: (input) => recordIngestFinding(db, input),
+  };
+}
+
+/** Worker callers supply a real atomic write capability (e.g. D1 batch). */
+export function asyncCollectorStore(db: AsyncAtomicSqlDb): CollectorStore {
+  return {
+    loadRegistry: () => loadRegistryAsync(db),
+    landSnapshot: (snapshot) => landSnapshotAsync(db, snapshot),
+    recordIngestFinding: (input) => recordIngestFindingAsync(db, input),
+  };
+}
+
 /** The board's current writer-of-record lease epoch (0 when no lease
  * row exists yet — the flip procedure of design §5 creates it). */
 export function writerEpoch(db: SqlDb, boardId: string): number {
@@ -272,22 +302,31 @@ function metadataCopyStatement(item: ProjectPoolItem, body: string, now: string)
  * "records a finding"). Findings are the enforcement/report surface
  * where GitHub cannot hard-block (#9060 §7); ingest failures land
  * here with the board's lease epoch as provenance. */
-export function recordIngestFinding(
-  db: SqlDb,
-  input: {
-    findingId: string;
-    boardId: string;
-    kind: "ingest-failure" | "ingest-deferred";
-    severity: "warning" | "error";
-    summary: string;
-    detail?: Record<string, unknown>;
-    now: string;
-  },
-): void {
-  db.run(
-    `INSERT INTO pm_reconcile_findings (finding_id, board_id, kind, severity, subject_ref, summary, detail_json, writer, epoch, recorded_at)
+export interface IngestFinding {
+  findingId: string;
+  boardId: string;
+  kind: "ingest-failure" | "ingest-deferred";
+  severity: "warning" | "error";
+  summary: string;
+  detail?: Record<string, unknown>;
+  now: string;
+}
+
+export function recordIngestFinding(db: SqlDb, input: IngestFinding): void {
+  const statement = ingestFindingStatement(input, writerEpoch(db, input.boardId));
+  db.run(statement.sql, statement.params);
+}
+
+export async function recordIngestFindingAsync(db: AsyncAtomicSqlDb, input: IngestFinding): Promise<void> {
+  const epoch = await writerEpochAsync(db, input.boardId);
+  await db.batch([ingestFindingStatement(input, epoch)]);
+}
+
+function ingestFindingStatement(input: IngestFinding, epoch: number): SqlStatement {
+  return {
+    sql: `INSERT INTO pm_reconcile_findings (finding_id, board_id, kind, severity, subject_ref, summary, detail_json, writer, epoch, recorded_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'hosted', ?, ?)`,
-    [
+    params: [
       input.findingId,
       input.boardId,
       input.kind,
@@ -295,8 +334,8 @@ export function recordIngestFinding(
       input.boardId,
       input.summary,
       JSON.stringify(input.detail ?? {}),
-      writerEpoch(db, input.boardId),
+      epoch,
       input.now,
     ],
-  );
+  };
 }

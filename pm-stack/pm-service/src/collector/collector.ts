@@ -25,7 +25,7 @@ import type { BoardDef } from "../tenant-store/schema.ts";
 import { fetchBoardSnapshot, type CollectorFetch, type RateBudget } from "./fetch.ts";
 import { budgetExhausted, IngestDO, type IngestState } from "./ingest-do.ts";
 import { resolveEpicRefs, resolveSpawnRollups, type ProjectAudit, type ProjectPoolItem } from "./pool.ts";
-import { landSnapshot, loadRegistry, recordIngestFinding as writeIngestFinding } from "./store.ts";
+import { syncCollectorStore, type CollectorStore, type IngestFinding } from "./store.ts";
 
 /**
  * The tenancy seam (design §3): mint a per-org GitHub App
@@ -35,8 +35,13 @@ import { landSnapshot, loadRegistry, recordIngestFinding as writeIngestFinding }
  */
 export type TokenProvider = (org: string) => Promise<string>;
 
-export interface CollectorDeps {
-  db: SqlDb;
+/** Supply exactly one storage mode; existing synchronous DB callers remain valid. */
+export type CollectorDeps = CollectorRuntimeDeps & (
+  | { db: SqlDb; store?: never }
+  | { store: CollectorStore; db?: never }
+);
+
+interface CollectorRuntimeDeps {
   tokens: TokenProvider;
   fetchFn: CollectorFetch;
   /** The board's IngestDO (real DO stub in the Worker; an IngestDO
@@ -79,9 +84,9 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function recordIngestFinding(...args: Parameters<typeof writeIngestFinding>): void {
+function recordIngestFinding(store: CollectorStore, input: IngestFinding): void {
   try {
-    writeIngestFinding(...args);
+    store.recordIngestFinding(input);
   } catch {
     // The DB may also reject diagnostic writes. The board's failure stays
     // in the run report; diagnostics must not abort unrelated boards.
@@ -94,7 +99,8 @@ function recordIngestFinding(...args: Parameters<typeof writeIngestFinding>): vo
 export async function runHostedCollector(deps: CollectorDeps): Promise<CollectorRunReport> {
   const now = deps.now ?? (() => new Date().toISOString());
   const generatedAt = now();
-  const boards = loadRegistry(deps.db);
+  const store = deps.store ?? syncCollectorStore(deps.db);
+  const boards = await store.loadRegistry();
   const outcomes = new Map<string, BoardOutcome>();
   const collected: CollectedBoard[] = [];
 
@@ -103,7 +109,7 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
       const runAt = now();
       const fail = (error: unknown, rate: RateBudget): { result: BoardOutcome; next: IngestState } => {
         const message = errorMessage(error);
-        recordIngestFinding(deps.db, {
+        recordIngestFinding(store, {
           findingId: `ingest-${board.id}-${runAt}`,
           boardId: board.id,
           kind: "ingest-failure",
@@ -119,7 +125,7 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
       };
 
       if (budgetExhausted(state.rate, runAt)) {
-        recordIngestFinding(deps.db, {
+        recordIngestFinding(store, {
           findingId: `ingest-${board.id}-${runAt}`,
           boardId: board.id,
           kind: "ingest-deferred",
@@ -221,7 +227,7 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
           }
           const runAt = now();
           try {
-            landSnapshot(deps.db, {
+            store.landSnapshot({
               snapshotId: entry.snapshotId,
               boardId: entry.board.id,
               generatedAt,
@@ -234,7 +240,7 @@ export async function runHostedCollector(deps: CollectorDeps): Promise<Collector
             committed = true;
           } catch (error) {
             const message = errorMessage(error);
-            recordIngestFinding(deps.db, {
+            recordIngestFinding(store, {
               findingId: `ingest-${entry.board.id}-${runAt}`,
               boardId: entry.board.id,
               kind: "ingest-failure",
