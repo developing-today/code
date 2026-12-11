@@ -362,7 +362,7 @@ First wave of the CF-5 programme's M5 surfaces. Per-surface record:
   now inserts one copied page atomically; it requires explicit-offset timestamps
   and normalizes source and receipt times to UTC ISO-8601 with fixed
   millisecond precision. The fixture oracle compares the JSON round-trip to the
-  source page, including health, pagination, and activity coverage/gaps. This
+  source page, including health, pagination, and activity coverage/gaps.
   `captureAuthoritativeEventsPage` is an explicit fetch-and-land adapter for
   the aggregator's `/api/events.json` page: it validates the page-level source
   snapshot timestamp, preserves the full JSON page verbatim, and sends it
