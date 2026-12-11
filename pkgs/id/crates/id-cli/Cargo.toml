@@ -48,6 +48,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 blake3 = "1"
+base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
 # Newest release compatible with iroh-gossip 0.101; see the evidence and
 # constraint note in the workspace Cargo.toml (#21640).
@@ -82,7 +83,6 @@ proptest = "1.12"
 redb = "=5.0.1"
 # The OIDC enrol tests sign ES256 ID Tokens with an in-process provider,
 # as id-store's do; both crates are already in the tree.
-base64 = "0.23"
 ring = "0.17"
 
 [lints.rust]
