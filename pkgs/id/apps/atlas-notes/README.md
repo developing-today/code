@@ -18,13 +18,15 @@ id-atlas-notes text --port 18690
 
 Search for `orchard`. In the terminal, enter `search orchard`, `inspect 1` and `open 1`. In the browser, enter the same words, inspect the first hit, then open it. Both show `note-a` at revision `r2`, published as `pub-a2`. The note reads “The orchard ledger records spring grafts.” Searching for `quasarzz` returns an empty list.
 
+The ID workspace builds the launcher with `cargo build --locked -p id-core --bin id-atlas-notes`. The Atlas workspace builds the service with `cargo build --locked -p atlas-search --bin atlas-search`. To install the launcher from a source checkout, use `cargo install --locked --path pkgs/id/crates/id-core --bin id-atlas-notes` and retain the unpacked app directory. Run the builds through Fleet when working in this repository.
+
 ## Retrieval and authority
 
 The default launches an isolated real Atlas HTTP service, using a fresh SQLite FTS index of the permitted current revisions, a temporary service config and a process-local credential. The client calls Atlas's synchronous `POST /v1/search` endpoint with FTS mode. For an explicitly chosen binary, pass `--atlas-binary /path/to/atlas-search`. The optional `--fixture` mode exercises ID's exact Rust reference with no Atlas process. The terminal and browser use the same Rust open check in both modes.
 
 `notebook.json` supplies the example source revisions and their publication IDs. Both the physically indexed rows and the individually disclosed links are checked against the reader policy. Browser and terminal may submit search text, an opaque receipt and a result index. The service owns source records, reader membership and policy. A policy file supplied with `--policy PATH` can narrow the synthetic reader's revision and edge lists. Replace it atomically and advance its epoch when permissions change. A stale receipt is rejected before returning note text. After a change, restart the real service to regenerate its physical index.
 
-The app binds to loopback and serves a single synthetic reader. Connecting a private notebook requires a real authenticated ID reader binding. The included reference does not configure a hosted service or read a personal Atlas corpus.
+The app binds to loopback and serves a single synthetic reader. Connecting a private notebook requires a real authenticated ID reader binding. Authenticated user-owned notebooks and recovery after a grant change are tracked in [#21887](https://github.com/developing-today/code/issues/21887).
 
 ## Verification
 

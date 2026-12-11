@@ -1,6 +1,7 @@
 """Run a real Atlas FTS service over a physically reader-scoped synthetic index."""
 
 import contextlib
+import hashlib
 import http.client
 import json
 import os
@@ -35,7 +36,13 @@ def index_documents(path, documents):
             )
             db.execute(
                 "INSERT INTO chunks VALUES (?,?,0,?,?,?)",
-                (cid, sid, text, sid, "shareable"),
+                (
+                    cid,
+                    sid,
+                    text,
+                    hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                    "shareable",
+                ),
             )
             db.execute(
                 "INSERT INTO session_labels VALUES (?,?,?,?,?,?,?,?)",
