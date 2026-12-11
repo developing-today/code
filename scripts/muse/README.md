@@ -59,10 +59,25 @@ and not required otherwise (userspace tailnet).
 | Piece                                 | Source                                                                                                         |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `fleet`                               | GitHub release `fleet-static-<rev>` on this repo, asset `fleet-x86_64-linux-musl` (`nix build .#fleet-static`) |
-| `bws`, `restic`, `tailscale`          | upstream releases, pinned by version and sha256 in the script                                                  |
+| `bws`, `restic`, `tailscale`, `tailscaled` | upstream releases, pinned by version, artifact URL and sha256 in `pinned-binaries.tsv` |
 | `~/.config`                           | restic repo `restic-sandbox-config` in R2                                                                      |
 | `~/tools`, dotfiles, the rest of home | restic repo `restic-sandbox-home` (one snapshot per top-level entry; latest of each)                           |
 | tailnet                               | `tailscale.auth-key`, joins as `muse`                                                                          |
+
+Non-Fleet pins have one source: [`pinned-binaries.tsv`](pinned-binaries.tsv).
+The `tools` phase uses the table beside the script when present. A standalone
+curl-downloaded script instead fetches the canonical table from
+`https://raw.githubusercontent.com/developing-today/code/main/scripts/muse/pinned-binaries.tsv`
+into a temporary file. No sibling helper script is required. Help and non-tools
+phases (including the persisted `--only tailnet,fleet` boot hook) never read or
+fetch the table. Missing, duplicate or invalid required pins fail before any
+artifact download; there are no hardcoded non-Fleet fallback pins.
+
+To change a non-Fleet pin, edit the table in a reviewed PR, keeping the
+`tailscale`/`tailscaled` artifact, version, checksum and format identical.
+The installer verifies downloaded archive checksums and preserves its existing
+skip-if-installed behavior; this is not a live-upgrade or service-restart hook.
+Fleet retains its separate release pin and environment overrides below.
 
 ## Publishing a new fleet build for Muse
 
