@@ -263,6 +263,276 @@ mod member_replica_config_tests {
         primary_world.shutdown().await.unwrap();
         replica.world().shutdown().await.unwrap();
     }
+
+    // Oracle: route the config-loaded opener through HostedOpener and an
+    // actual member join. The replica's verified cursor must be visible in
+    // the join snapshot, while the primary keeps admin and write authority.
+    #[tokio::test]
+    async fn hosted_serve_config_routes_member_join_to_replica_snapshot() {
+        use ed25519_dalek::SigningKey;
+        use id_worlds::world::{
+            DurableReceiver, EmptyWorldProgram, JoinCapability, JournalEntry, ReplicationEnvelope,
+            SignedAdmissionLease, SignedReplicationEnvelope, WorldCore, WorldHandle, WorldLimits,
+            WorldScopes, frame_digest,
+        };
+        use id_worlds::world_hub::{OpenFuture, WorldHub, WorldOpener};
+        use id_worlds::world_session::{Inbound, SessionConfig, SessionIo, WorldService};
+        use id_worlds::world_store::FileJournal;
+        use tokio::sync::mpsc;
+
+        struct Primary(WorldService);
+        impl WorldOpener for Primary {
+            fn open<'a>(&'a self, _name: &'a str, _create: bool) -> OpenFuture<'a> {
+                Box::pin(async move { Ok(Some(self.0.clone())) })
+            }
+
+            fn exists(&self, _name: &str) -> bool {
+                true
+            }
+
+            fn list(&self) -> Vec<String> {
+                vec!["arena".to_owned()]
+            }
+
+            fn durable(&self) -> bool {
+                true
+            }
+        }
+
+        struct ChannelIo {
+            inbound: mpsc::Receiver<Inbound>,
+            outbound: mpsc::Sender<String>,
+        }
+
+        impl SessionIo for ChannelIo {
+            async fn recv(&mut self) -> Inbound {
+                self.inbound.recv().await.unwrap_or(Inbound::Closed)
+            }
+
+            async fn send(&mut self, frame: String) -> bool {
+                self.outbound.send(frame).await.is_ok()
+            }
+        }
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let world = "arena";
+        let writer_dir = temp.path().join("writer");
+        std::fs::create_dir_all(&writer_dir).unwrap();
+        let writer_journal_path = writer_dir.join("journal.jsonl");
+        let (writer_journal, _) = FileJournal::open(&writer_journal_path, world).unwrap();
+        let writer = WorldHandle::spawn_durable(
+            WorldCore::new(world, WorldLimits::default()).unwrap(),
+            Box::<EmptyWorldProgram>::default(),
+            Some(Box::new(writer_journal)),
+        );
+        let primary = WorldService::new(writer.clone(), Some("primary-admin".to_owned()));
+        let invite = primary
+            .invite_scoped(
+                Some("primary-admin"),
+                "replica member".to_owned(),
+                None,
+                Some(8),
+                WorldScopes::GUEST,
+            )
+            .await
+            .unwrap();
+        let join_token = JoinCapability::from_wire(invite.capability.clone());
+        writer
+            .chat(join_token.clone(), "replica prefix")
+            .await
+            .unwrap();
+        let replica_sequence = writer
+            .snapshot(join_token.clone())
+            .await
+            .unwrap()
+            .current_sequence;
+        let verified_journal = std::fs::read(&writer_journal_path).unwrap();
+        let header_line = verified_journal
+            .split(|byte| *byte == b'\n')
+            .next()
+            .unwrap();
+        let journal_version = match serde_json::from_slice::<JournalEntry>(header_line).unwrap() {
+            JournalEntry::Created { version, .. } => version,
+            entry => panic!("writer journal must begin with Created, found {entry:?}"),
+        };
+
+        let replica_dir = temp.path().join("replica");
+        std::fs::create_dir_all(&replica_dir).unwrap();
+        let writer_key = SigningKey::from_bytes(&[61; 32]);
+        let source_key = *writer_key.verifying_key().as_bytes();
+        let nonce = [29; id_worlds::world::SESSION_NONCE_BYTES];
+        let mut receiver = DurableReceiver::open(&replica_dir, world, source_key).unwrap();
+        receiver.begin_session(nonce);
+        let snapshot = ReplicationEnvelope::snapshot(
+            world,
+            source_key,
+            journal_version,
+            nonce,
+            [0; 32],
+            verified_journal,
+        )
+        .unwrap();
+        let snapshot_cursor = snapshot.cursor_after;
+        let snapshot_frame = SignedReplicationEnvelope::sign(snapshot, &writer_key)
+            .unwrap()
+            .encode_frame()
+            .unwrap();
+        let previous = frame_digest(&snapshot_frame);
+        receiver.accept_frame(&snapshot_frame).unwrap();
+        let terminal = ReplicationEnvelope::terminal(
+            world,
+            source_key,
+            journal_version,
+            nonce,
+            snapshot_cursor,
+            previous,
+        );
+        let terminal_frame = SignedReplicationEnvelope::sign(terminal, &writer_key)
+            .unwrap()
+            .encode_frame()
+            .unwrap();
+        receiver.accept_frame(&terminal_frame).unwrap();
+        drop(receiver);
+
+        let lease = SignedAdmissionLease::issue(
+            world,
+            &writer_key,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64,
+            60_000,
+        )
+        .unwrap();
+        let config_path = temp.path().join("member-replica.json");
+        std::fs::write(
+            &config_path,
+            serde_json::json!({
+                "world": world,
+                "replica_directory": "replica",
+                "writer_source_key_hex": id_worlds::world_session::encode_hex(&source_key),
+                "admission_lease": lease,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let replica_opener = load_member_read_replica_config(
+            &config_path,
+            id_caps::world_limits::RuntimeLimits::default(),
+        )
+        .unwrap();
+
+        let host_root = temp.path().join("host");
+        std::fs::create_dir_all(&host_root).unwrap();
+        let host = std::sync::Arc::new(id_worlds::host::HostLifecycle::open(&host_root).unwrap());
+        host.admit_create(world).unwrap();
+        let primary_world = writer.clone();
+        let hosted = id_worlds::host_opener::HostedOpener::new(Primary(primary), host)
+            .with_member_read_replica_opener(std::sync::Arc::new(replica_opener));
+        let opened = hosted.open(world, false).await.unwrap().unwrap();
+        assert!(!opened.world().is_read_only());
+        opened.authorize_admin(Some("primary-admin")).unwrap();
+        let hub = WorldHub::single_named(world, opened.clone());
+
+        // The writer advances after the signed replica snapshot, making the
+        // source of the member join observable rather than equal by accident.
+        writer
+            .chat(join_token.clone(), "writer is newer")
+            .await
+            .unwrap();
+        let writer_sequence = writer
+            .snapshot(join_token.clone())
+            .await
+            .unwrap()
+            .current_sequence;
+        assert!(
+            writer_sequence > replica_sequence,
+            "writer sequence {writer_sequence} must advance beyond replica sequence {replica_sequence}"
+        );
+
+        let (to_server, inbound) = mpsc::channel(16);
+        let (outbound, mut from_server) = mpsc::channel(64);
+        let server = tokio::spawn(async move {
+            let mut io = ChannelIo { inbound, outbound };
+            id_worlds::world_session::run_session_with(&hub, &mut io, SessionConfig::default())
+                .await;
+        });
+        to_server
+            .send(Inbound::Text(
+                serde_json::json!({
+                    "type": "join",
+                    "capability": invite.capability,
+                    "after": null
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+        let snapshot = loop {
+            let text = tokio::time::timeout(std::time::Duration::from_secs(2), from_server.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let frame: serde_json::Value = serde_json::from_str(&text).unwrap();
+            if frame["type"] == "snapshot" {
+                break frame;
+            }
+        };
+        assert_eq!(snapshot["snapshot"]["current_sequence"], replica_sequence);
+        assert_eq!(
+            snapshot["snapshot"]["replica"]["verified_through_sequence"],
+            replica_sequence
+        );
+        assert_ne!(snapshot["snapshot"]["current_sequence"], writer_sequence);
+
+        // The member's mutating input is refused by the read service; a
+        // primary write with the same capability still commits.
+        to_server
+            .send(Inbound::Text(
+                serde_json::json!({"type": "input", "data_hex": "6e"}).to_string(),
+            ))
+            .await
+            .unwrap();
+        let refusal: serde_json::Value = serde_json::from_str(
+            &tokio::time::timeout(std::time::Duration::from_secs(2), from_server.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            refusal["type"] == "error",
+            "expected member mutation refusal from the replica, received {refusal}"
+        );
+        assert!(
+            refusal["message"]
+                .as_str()
+                .is_some_and(|message| !message.is_empty())
+        );
+        assert_eq!(
+            writer
+                .snapshot(join_token.clone())
+                .await
+                .unwrap()
+                .current_sequence,
+            writer_sequence,
+            "a rejected member write must leave the primary unchanged"
+        );
+        primary_world
+            .input(join_token.clone(), b"primary remains writable".to_vec())
+            .await
+            .unwrap();
+        let primary_sequence = primary_world
+            .snapshot(join_token)
+            .await
+            .unwrap()
+            .current_sequence;
+        assert!(primary_sequence > writer_sequence);
+
+        drop(to_server);
+        server.await.unwrap();
+        primary_world.shutdown().await.unwrap();
+    }
 }
 
 /// Runtime settings for the two outbound HTTP providers. Secret values stay

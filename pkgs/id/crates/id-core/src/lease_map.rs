@@ -199,6 +199,34 @@ impl LeaseMap {
         dropped
     }
 
+    /// Live (key, expected epoch) pairs for the bridge, in key order.
+    pub(crate) fn live_entries(&self, now: u64) -> Vec<(LeaseKey, u64)> {
+        self.entries
+            .iter()
+            .filter(|(key, entry)| {
+                !entry.cancelled
+                    && entry.expires_at > now
+                    && self.epoch_high_water.get(key) == Some(&entry.epoch)
+            })
+            .map(|(key, entry)| (*key, entry.epoch))
+            .collect()
+    }
+
+    /// Apply a bridge answer only to the same uncancelled generation.
+    pub(crate) fn apply_expiry(&mut self, key: LeaseKey, epoch: u64, expires_at: u64) -> bool {
+        match self.entries.get_mut(&key) {
+            Some(entry)
+                if !entry.cancelled
+                    && entry.epoch == epoch
+                    && self.epoch_high_water.get(&key) == Some(&epoch) =>
+            {
+                entry.expires_at = expires_at;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Number of leases currently tracked (cancelled included).
     #[must_use]
     pub fn len(&self) -> usize {
@@ -299,6 +327,25 @@ mod tests {
         assert_eq!(map.expires_at(7), None);
         assert!(map.register(7, 300, 4).is_ok());
         assert_eq!(map.expires_at(7), Some(300));
+    }
+
+    /// Oracle: bridge answers affect only the uncancelled tracked generation;
+    /// rejected answers preserve the exact prior deadline.
+    #[test]
+    fn bridge_answer_cannot_update_another_generation_or_cancelled_entry() {
+        let mut map = LeaseMap::new();
+        map.register(7, 100, 3).unwrap();
+        assert_eq!(map.live_entries(10), vec![(7, 3)]);
+        assert!(!map.apply_expiry(7, 2, 500));
+        assert!(!map.apply_expiry(7, 4, 500));
+        assert_eq!(map.expires_at(7), Some(100));
+        assert!(map.apply_expiry(7, 3, 200));
+        assert_eq!(map.expires_at(7), Some(200));
+        map.cancel(7);
+        assert!(map.live_entries(10).is_empty());
+        assert!(!map.apply_expiry(7, 3, 500));
+        assert_eq!(map.reap_expired(200), vec![7]);
+        assert!(!map.apply_expiry(7, 3, 500));
     }
 
     #[test]

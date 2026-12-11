@@ -1630,6 +1630,7 @@
         "pm-stack/pm-service/test/read-api-program.test.ts",
         "pm-stack/pm-service/test/read-api-search.test.ts",
         "pm-stack/pm-service/test/read-api-waves.test.ts",
+        "pm-stack/pm-service/test/read-api-quota-projection.test.ts",
         "pm-stack/pm-service/test/session.test.ts",
         "pm-stack/pm-service/test/worker-surface-c.test.ts"
       ],
@@ -3447,6 +3448,7 @@
         "pkgs/id/crates/id-core/tests/content_id_vectors.rs",
         "pkgs/id/crates/id-core/tests/cross_signing_challenge.rs",
         "pkgs/id/crates/id-core/tests/delegation_model.rs",
+        "pkgs/id/crates/id-core/tests/graph_live_query_feed.rs",
         "pkgs/id/crates/id-core/tests/graph_non_interference.rs",
         "pkgs/id/crates/id-core/tests/graph_query_reference.rs",
         "pkgs/id/crates/id-core/tests/graph_subscription_live_deltas.rs",
@@ -4678,6 +4680,19 @@
       "status": "mapped",
       "related_issues": [17718, 18012],
       "notes": "Boundary-external suites: wired by #17718 in scripts-test.yml (each file asserted to exist, then run individually) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18012 (boundary-external census, lane 0900-IA)."
+    },
+    {
+      "id": "scripts.recovery.12518-authenticated-ui-check",
+      "paths": ["scripts/recovery/test_12518_authenticated_ui_check.py"],
+      "invocation": "python3 -I scripts/recovery/test_12518_authenticated_ui_check.py",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run #12518 authenticated UI capability-gap receipt test",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [12518]
     },
     {
       "id": "identity.go",
