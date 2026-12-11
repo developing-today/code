@@ -80,8 +80,9 @@ area = "authority-and-trust"
 kind = "half-design"
 size = "L"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/identity-directory-groups.md", "doc/2026-10-30T19-11-04Z_investigation_trust_visibility_model/2026-10-30T19-11-04Z_investigation_trust_visibility_model.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/identity-directory-groups.md", "doc/2026-10-30T19-11-04Z_investigation_trust_visibility_model/2026-10-30T19-11-04Z_investigation_trust_visibility_model.md", "pkgs/id/crates/id-events/src/event_store/writer_set.rs (#22049 retained event to OwnerVersion bridge; claim discovery and frontier-historical group resolution remain open)"]
+issues = [22049]
 depends_on = "writer sets, event store ingest outcomes; Writer-set objects"
 unblocks = "federation, knowledge layer, discovery; Boards moderation; discovery of uncounted claims; recommendations; IDEA-0558, IDEA-0567, IDEA-0576, IDEA-0598"
 
