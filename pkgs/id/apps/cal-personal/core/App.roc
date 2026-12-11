@@ -2702,6 +2702,52 @@ expect utc_text("America/New_York", local_at(2026, 11, 1, 2, 0)) == "2026-11-01 
 expect utc_text("Europe/London", local_at(2026, 3, 29, 1, 30)) == "2026-03-29 01:30"
 expect utc_text("Europe/London", local_at(2026, 10, 25, 1, 30)) == "2026-10-25 00:30"
 
+# RFC 5545 section 3.3.10 oracle: generated gap instances neither appear nor
+# consume COUNT; the imported fixture must reach March 10 in both projections.
+expect {
+    ics = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nUID:dst-gap-count\nDTSTART;TZID=America/New_York:20260307T023000\nDURATION:PT30M\nRRULE:FREQ=DAILY;COUNT=3\nSUMMARY:Daily appointment\nEND:VEVENT\nEND:VCALENDAR"
+    m = update(init(0), 1, "import ${ics}")
+    from = local_at(2026, 3, 7, 0, 0)
+    to = local_at(2026, 3, 11, 0, 0)
+    wanted = [local_at(2026, 3, 7, 7, 30), local_at(2026, 3, 9, 6, 30), local_at(2026, 3, 10, 6, 30)]
+    e = List.first(m.events) ?? init_event
+    agenda = agenda_occurrences({ ..m, agenda_from: day_number(2026, 3, 7), agenda_days: 4 })
+    List.len(m.events) == 1 and occurrences(e, from, to) == wanted
+    and List.map(agenda, |o| o.start) == wanted
+}
+
+# The same RFC oracle applies at the shared counting seam for every supported
+# frequency, including weekly BYDAY and the southern hemisphere's spring.
+expect {
+    daily = { ..init_event, tzid: "America/New_York", start: local_at(2026, 3, 7, 2, 30), freq: "DAILY", count: 3 }
+    weekly = { ..daily, start: local_at(2026, 3, 1, 2, 30), freq: "WEEKLY" }
+    monthly = { ..daily, start: local_at(2026, 2, 8, 2, 30), freq: "MONTHLY" }
+    yearly = { ..daily, start: local_at(2025, 3, 8, 2, 30), freq: "YEARLY" }
+    south = { ..daily, tzid: "Australia/Sydney", start: local_at(2026, 10, 3, 2, 30) }
+    from = local_at(2025, 1, 1, 0, 0)
+    to = local_at(2030, 1, 1, 0, 0)
+    wall_occurrences(weekly, from, to) == [weekly.start, local_at(2026, 3, 15, 2, 30), local_at(2026, 3, 22, 2, 30)]
+    and wall_occurrences({ ..weekly, byday: [6] }, from, to) == wall_occurrences(weekly, from, to)
+    and wall_occurrences(monthly, from, to) == [monthly.start, local_at(2026, 4, 8, 2, 30), local_at(2026, 5, 8, 2, 30)]
+    and wall_occurrences(yearly, from, to) == [yearly.start, local_at(2027, 3, 8, 2, 30), local_at(2028, 3, 8, 2, 30)]
+    and wall_occurrences(south, from, to) == [south.start, local_at(2026, 10, 5, 2, 30), local_at(2026, 10, 6, 2, 30)]
+}
+
+# EXDATE removes already-counted valid starts; it does not extend COUNT. An
+# explicit gap DTSTART still uses section 3.3.5, even with an RRULE. Autumn
+# overlaps remain one instance, using the first (daylight) UTC interpretation.
+expect {
+    daily = { ..init_event, tzid: "America/New_York", start: local_at(2026, 3, 7, 2, 30), freq: "DAILY", count: 3, exdates: [local_at(2026, 3, 9, 2, 30)] }
+    gap = { ..daily, start: local_at(2026, 3, 8, 2, 30), count: 2, exdates: [] }
+    autumn = { ..daily, start: local_at(2026, 10, 31, 1, 30), exdates: [] }
+    from = local_at(2026, 1, 1, 0, 0)
+    to = local_at(2027, 1, 1, 0, 0)
+    occurrences(daily, from, to) == [local_at(2026, 3, 7, 7, 30), local_at(2026, 3, 10, 6, 30)]
+    and occurrences(gap, from, to) == [local_at(2026, 3, 8, 7, 30), local_at(2026, 3, 9, 6, 30)]
+    and occurrences({ ..gap, freq: "", count: 0 }, from, to) == [local_at(2026, 3, 8, 7, 30)]
+    and occurrences(autumn, from, to) == [local_at(2026, 10, 31, 5, 30), local_at(2026, 11, 1, 5, 30), local_at(2026, 11, 2, 6, 30)]
+}
+
 # UTC back to wall clock is the inverse outside the skipped hour.
 expect {
     zones_checked = ["America/New_York", "Europe/Berlin", "Australia/Sydney", "Pacific/Auckland", "America/Santiago", "Asia/Jerusalem", "Asia/Kathmandu"]
