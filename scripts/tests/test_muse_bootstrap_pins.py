@@ -119,8 +119,15 @@ class BootstrapPinsTest(unittest.TestCase):
             "http": lambda rows: rows[0].__setitem__(2, "http://fixtures.invalid/bws.zip"),
             "empty-version": lambda rows: rows[0].__setitem__(1, ""),
         }
-        for field in (1, 2, 3, 4):
-            mutations[f"tailscale-mismatch-{field}"] = lambda rows, field=field: rows[-1].__setitem__(field, "different")
+        for index in range(len(original)):
+            mutations[f"missing-{index}"] = lambda rows, index=index: rows.pop(index)
+            mutations[f"format-{index}"] = lambda rows, index=index: rows[index].__setitem__(4, "raw")
+        for checksum in ("", "-", "a" * 63, "a" * 65, "g" * 64, "A" * 64):
+            mutations[f"checksum-{checksum}"] = lambda rows, checksum=checksum: rows[0].__setitem__(3, checksum)
+        for field, value in ((1, "9.8.6"), (2, "https://fixtures.invalid/other.tgz"), (3, "a" * 64)):
+            mutations[f"tailscale-mismatch-{field}"] = lambda rows, field=field, value=value: rows[-1].__setitem__(field, value)
+        # An invalid table must be rejected before even Fleet is fetched.
+        (self.home / ".local/share/muse-bootstrap/fleet/fleet").unlink()
         for name, mutate in mutations.items():
             with self.subTest(name=name):
                 self.rows = [row[:] for row in original]
