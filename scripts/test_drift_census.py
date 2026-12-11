@@ -321,15 +321,25 @@ class SandboxVersionArgvTests(unittest.TestCase):
         seen = []
         original_run, original_pins = census._run, census.sandbox_pins
         try:
-            census.sandbox_pins = lambda root: {n: "0.19.1" for n in census.SANDBOX_BINARIES}
+            census.sandbox_pins = lambda root: {
+                n: "0.19.1" for n in census.SANDBOX_BINARIES
+            }
+
             def fake_run(argv, timeout_s=30):
                 seen.append(argv)
-                return "restic 0.19.1 compiled with go" if argv[1:] == ["version"] else "tool 0.19.1"
+                return (
+                    "restic 0.19.1 compiled with go"
+                    if argv[1:] == ["version"]
+                    else "tool 0.19.1"
+                )
+
             census._run = fake_run
             rows = census.collect_sandbox(HERE.parent, WINDOW)
         finally:
             census._run, census.sandbox_pins = original_run, original_pins
-        self.assertEqual([a[1:] for a in seen], [self.EXPECTED[n] for n in census.SANDBOX_BINARIES])
+        self.assertEqual(
+            [a[1:] for a in seen], [self.EXPECTED[n] for n in census.SANDBOX_BINARIES]
+        )
         restic = [r for r in rows if r.service == "restic"][0]
         self.assertEqual(restic.running, "0.19.1")
         self.assertNotEqual(restic.reason, "running version unreadable")

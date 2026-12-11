@@ -8,7 +8,8 @@ use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
     Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
     CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError, EnvelopeFieldsV1,
-    JournalLinkV1, PayloadV1, ReplyRouteV1, open_frame,
+    JournalLinkV1, PayloadV1, ReplyRouteV1, check_carrier_floor, check_reply_route_floor,
+    open_frame,
 };
 use id_sync::wire_frame::carrier::{self, CarrierClass};
 use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES};
@@ -498,12 +499,130 @@ fn admission_enforces_window_revocation_and_replay_at_receipt() {
     zero.body_kind = BodyKindV1::JournalAppend;
     zero.journal_link = Some(JournalLinkV1 {
         start_id: [1; 32],
-        prev_hash: [2; 32],
-        seq: 3,
+        prev_hash: [0; 32],
+        seq: 0,
     });
     let journal = zero.sign(&key(3)).unwrap();
     assert_eq!(fresh.admit(&journal, now, never), Ok(Admitted::Fresh));
     assert_eq!(fresh.admit(&journal, now, never), Ok(Admitted::Duplicate));
+
+    let first_hash = journal.content_hash().unwrap();
+    let mut second_fields = fields(0, 0xE7, b"second");
+    second_fields.body_kind = BodyKindV1::JournalAppend;
+    second_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: first_hash,
+        seq: 1,
+    });
+    let second = second_fields.sign(&key(3)).unwrap();
+    assert_eq!(fresh.admit(&second, now, never), Ok(Admitted::Fresh));
+
+    let mut gap_fields = fields(0, 0xE8, b"gap");
+    gap_fields.body_kind = BodyKindV1::JournalAppend;
+    gap_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: second.content_hash().unwrap(),
+        seq: 3,
+    });
+    assert_eq!(
+        fresh.admit(&gap_fields.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalGap {
+            expected: 2,
+            received: 3,
+        })
+    );
+
+    let mut fork_fields = fields(0, 0xE9, b"fork");
+    fork_fields.body_kind = BodyKindV1::JournalAppend;
+    fork_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: [0xFF; 32],
+        seq: 2,
+    });
+    assert_eq!(
+        fresh.admit(&fork_fields.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalFork(2))
+    );
+
+    let mut third_fields = fields(0, 0xEB, b"third");
+    third_fields.body_kind = BodyKindV1::JournalAppend;
+    third_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: second.content_hash().unwrap(),
+        seq: 2,
+    });
+    let third = third_fields.sign(&key(3)).unwrap();
+    assert_eq!(fresh.admit(&third, now, never), Ok(Admitted::Fresh));
+
+    let mut reused_seq_fields = fields(0, 0xEC, b"sequence reuse");
+    reused_seq_fields.body_kind = BodyKindV1::JournalAppend;
+    reused_seq_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [1; 32],
+        prev_hash: second.content_hash().unwrap(),
+        seq: 2,
+    });
+    assert_eq!(
+        fresh.admit(&reused_seq_fields.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalConflict(2))
+    );
+
+    let mut genesis_fork = fields(0, 0xEA, b"bad genesis");
+    genesis_fork.body_kind = BodyKindV1::JournalAppend;
+    genesis_fork.journal_link = Some(JournalLinkV1 {
+        start_id: [2; 32],
+        prev_hash: [1; 32],
+        seq: 0,
+    });
+    assert_eq!(
+        fresh.admit(&genesis_fork.sign(&key(3)).unwrap(), now, never),
+        Err(AdmissionError::JournalFork(0))
+    );
+}
+
+proptest::proptest! {
+    #[test]
+    fn rejecting_any_forward_journal_gap_preserves_the_expected_head(received in 2_u64..u64::MAX) {
+        let mut admission = Admission::new();
+        let now = 1_500_000;
+        let never = |_: &[u8; 32]| false;
+
+        let mut genesis_fields = fields(0, 0xF0, b"genesis");
+        genesis_fields.body_kind = BodyKindV1::JournalAppend;
+        genesis_fields.journal_link = Some(JournalLinkV1 {
+            start_id: [0xF1; 32],
+            prev_hash: [0; 32],
+            seq: 0,
+        });
+        let genesis = genesis_fields.sign(&key(3)).unwrap();
+        assert_eq!(admission.admit(&genesis, now, never), Ok(Admitted::Fresh));
+
+        let mut gap_fields = fields(0, 0xF2, b"gap");
+        gap_fields.body_kind = BodyKindV1::JournalAppend;
+        gap_fields.journal_link = Some(JournalLinkV1 {
+            start_id: [0xF1; 32],
+            prev_hash: genesis.content_hash().unwrap(),
+            seq: received,
+        });
+        assert_eq!(
+            admission.admit(&gap_fields.sign(&key(3)).unwrap(), now, never),
+            Err(AdmissionError::JournalGap {
+                expected: 1,
+                received,
+            })
+        );
+
+        let mut next_fields = fields(0, 0xF3, b"next");
+        next_fields.body_kind = BodyKindV1::JournalAppend;
+        next_fields.journal_link = Some(JournalLinkV1 {
+            start_id: [0xF1; 32],
+            prev_hash: genesis.content_hash().unwrap(),
+            seq: 1,
+        });
+        assert_eq!(
+            admission.admit(&next_fields.sign(&key(3)).unwrap(), now, never),
+            Ok(Admitted::Fresh)
+        );
+    }
 }
 
 const CARRIERS: [&str; 7] = ["quic", "wss", "rest", "email", "mqtt", "tor", "idbundle"];
@@ -577,4 +696,107 @@ fn carrier_unwrapping_is_strict() {
         carrier::unwrap(CarrierClass::Text, b"_w").unwrap(),
         vec![0xFF]
     );
+}
+
+#[test]
+fn carrier_registry_tiers_are_pinned() {
+    // The registry is the floor check's only source of tiers; pin
+    // every assignment so a quiet edit cannot lower a carrier.
+    for (name, tier) in [
+        ("quic", 3),
+        ("tor", 3),
+        ("wss", 2),
+        ("mqtt", 2),
+        ("rest", 2),
+        ("https-sse", 2),
+        ("email", 1),
+        ("idbundle", 1),
+    ] {
+        assert_eq!(carrier::security_tier_of(name), Some(tier), "{name}");
+    }
+    assert_eq!(carrier::security_tier_of("gopher"), None);
+    assert_eq!(carrier::security_tier_of("telnet"), None);
+}
+
+#[test]
+fn carrier_floor_refuses_downgrades_and_unknown_carriers() {
+    assert_eq!(check_carrier_floor("quic", 3, false), Ok(3));
+    assert_eq!(check_carrier_floor("wss", 2, false), Ok(2));
+    assert_eq!(
+        check_carrier_floor("idbundle", 2, false),
+        Err(EnvelopeError::CarrierDowngrade {
+            carrier: "idbundle".to_owned(),
+            tier: 1,
+            required: 2,
+        })
+    );
+    assert_eq!(
+        check_carrier_floor("gopher", 0, false),
+        Err(EnvelopeError::UnknownCarrier("gopher".to_owned()))
+    );
+    // The audit's encryption exception: an end-to-end encrypted
+    // payload raises the effective confidentiality tier to 3, while
+    // the refusal above still reports the carrier's own tier.
+    assert_eq!(check_carrier_floor("email", 3, true), Ok(3));
+    assert_eq!(
+        check_carrier_floor("email", 3, false),
+        Err(EnvelopeError::CarrierDowngrade {
+            carrier: "email".to_owned(),
+            tier: 1,
+            required: 3,
+        })
+    );
+}
+
+#[test]
+fn reply_route_floor_is_checked_on_build_and_open() {
+    // The golden route (https-sse, floor 2) still builds and opens.
+    assert!(check_reply_route_floor(&route()).is_ok());
+    let good = envelope()
+        .to_frame(carrier_frame(), Some(&route()))
+        .unwrap();
+    assert!(open_frame(&good).is_ok());
+
+    // A route signed for a tier-1 carrier under a floor of 2: the
+    // envelope must be re-signed for the downgraded route's hash, and
+    // both the build and the open then refuse it.
+    let mut weak = route();
+    weak.adapter = "idbundle".to_owned();
+    let mut weak_fields = fields(1, 0xE1, b"e2e4");
+    weak_fields.reply_route_hash = Some(weak.hash().unwrap());
+    let weak_envelope = weak_fields.sign(&key(3)).unwrap();
+    assert_eq!(
+        weak_envelope.to_frame(carrier_frame(), Some(&weak)),
+        Err(EnvelopeError::CarrierDowngrade {
+            carrier: "idbundle".to_owned(),
+            tier: 1,
+            required: 2,
+        })
+    );
+    // Built by hand (bypassing to_frame's check), the frame is still
+    // refused at open time.
+    let mut frame = carrier_frame();
+    frame.extensions = vec![(EXT_REPLY_ROUTE, weak.encode().unwrap())];
+    frame.payload = weak_envelope.encode().unwrap();
+    assert_eq!(
+        open_frame(&frame.encode().unwrap()),
+        Err(EnvelopeError::CarrierDowngrade {
+            carrier: "idbundle".to_owned(),
+            tier: 1,
+            required: 2,
+        })
+    );
+
+    // An unregistered adapter fails closed, at either end.
+    let mut unknown = route();
+    unknown.adapter = "gopher".to_owned();
+    assert_eq!(
+        check_reply_route_floor(&unknown),
+        Err(EnvelopeError::UnknownCarrier("gopher".to_owned()))
+    );
+
+    // The same tier-1 carrier is fine when the signed floor is 1.
+    let mut low = weak.clone();
+    low.min_security_tier = 1;
+    assert!(check_reply_route_floor(&low).is_ok());
 }

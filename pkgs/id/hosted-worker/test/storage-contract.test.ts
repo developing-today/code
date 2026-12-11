@@ -772,6 +772,10 @@ test("two planes: the tenant's step is the worse plane's, each plane keeps its o
   // Hysteresis is per plane: D1 left degraded at 70 % stays degraded.
   const held = planes(10, 70);
   assert.equal(twoPlaneStep({ ...held, d1: { ...held.d1, previous: "degraded" } }).planes.d1, "degraded");
+  const heldDo = planes(70, 10);
+  assert.equal(twoPlaneStep({ ...heldDo, do: { ...heldDo.do, previous: "degraded" } }).planes.do, "degraded");
+  const clearedDo = planes(64, 10);
+  assert.equal(twoPlaneStep({ ...clearedDo, do: { ...clearedDo.do, previous: "degraded" } }).planes.do, "warning");
   // An unconfigured plane never raises the tenant's step.
   assert.equal(twoPlaneStep({ ...planes(10, 0), d1: { ...planes(10, 0).d1, ceiling: null } }).step, "normal");
 });

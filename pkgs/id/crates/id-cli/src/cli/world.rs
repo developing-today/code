@@ -850,13 +850,20 @@ pub struct WorldLockArgs {
     #[arg(long, required_if_eq("action", "set"))]
     pub file: Option<PathBuf>,
     /// For `test`: the account to test the lock against, by its
-    /// directory id.
+    /// directory id, or by petname with `--petnames`.
     #[arg(long, required_if_eq("action", "test"))]
     pub subject: Option<String>,
     /// For `test`: a scope the account's capability would carry, for
     /// `scope` atoms (repeatable). With none, a `scope` atom fails.
     #[arg(long = "scope")]
     pub scopes: Vec<String>,
+    /// A petname journal to resolve petnames with (`{ petname = "…" }`
+    /// atoms and a petname `--subject`). Read locally; petnames never reach the host.
+    #[arg(long, requires = "owner")]
+    pub petnames: Option<PathBuf>,
+    /// Whose petnames to read from `--petnames` (64 hex characters).
+    #[arg(long, requires = "petnames")]
+    pub owner: Option<String>,
     /// Admin secret configured with `serve --world-admin-token`.
     #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
     pub admin_token: String,
@@ -880,10 +887,18 @@ pub struct WorldTagArgs {
     /// `add` the tag to the account or `remove` it.
     #[arg(value_parser = ["add", "remove"])]
     pub action: String,
-    /// The account to tag, by its directory id.
+    /// The account to tag, by its directory id, or by petname with
+    /// `--petnames`.
     pub subject: String,
     /// The tag, such as `muted` or `vip`.
     pub tag: String,
+    /// A petname journal to resolve the subject with. Read locally;
+    /// petnames never reach the host.
+    #[arg(long, requires = "owner")]
+    pub petnames: Option<PathBuf>,
+    /// Whose petnames to read from `--petnames` (64 hex characters).
+    #[arg(long, requires = "petnames")]
+    pub owner: Option<String>,
     /// Admin secret configured with `serve --world-admin-token`.
     #[arg(long, env = "ID_WORLD_ADMIN_TOKEN", hide_env_values = true)]
     pub admin_token: String,

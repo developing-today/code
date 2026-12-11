@@ -8,8 +8,15 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker.ts";
 import { HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
+import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
+import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
+import { encodeBatch } from "../src/bridge-session.ts";
+import { bytesToHex, importIdKey } from "../src/ed25519.ts";
+import { signEvent } from "../src/event.ts";
+import { HDR_MIGRATION } from "../src/migration-fence.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "../src/persistent-account-directory.ts";
 import type { TenancyDatabase } from "../src/tenancy-registry.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -304,6 +311,204 @@ test("activated D1 tenants dispatch only to the Worker bound to their registry d
     { script: `tenant-d1-${dbB}`, binding: bindingB, database: dbB, authorization: null },
   ]);
   assert.equal(staticCalls.stub, 0, "D1 tenants never fall back to the shared UserDO namespace");
+});
+
+test("D1 dispatch isolates tenant event logs and refuses suspension before dispatch (#15538)", async () => {
+  // Oracle: a signed bridge push routed through the platform front door,
+  // tenant Worker entry, and UserDO appears only in the registry-selected
+  // D1 database. A suspended tenant never reaches either worker. The
+  // d1-bridge-session suite compares the shared protocol with native storage.
+  const dbA = "11111111-2222-3333-4444-555555555555";
+  const dbB = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const dbSuspended = "cccccccc-dddd-eeee-ffff-000000000000";
+  const bindingB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const bindingSuspended = "cccccccccccccccccccccccccccccccc";
+  const tokenB = "front-door-test-caller-b";
+  const tokenSuspended = "front-door-test-caller-suspended";
+
+  const d1Binding = (): D1Binding => {
+    const db = new DatabaseSync(":memory:");
+    const prepare = (query: string): D1BoundStatement => {
+      let values: unknown[] = [];
+      const statement: D1BoundStatement = {
+        bind(...bound: Array<string | number | null | Uint8Array | ArrayBuffer>) {
+          values = bound;
+          return statement;
+        },
+        async run() {
+          db.prepare(query).run(...(values as never[]));
+        },
+        async all<T extends Record<string, unknown>>() {
+          return { results: db.prepare(query).all(...(values as never[])) as T[] };
+        },
+        async first<T extends Record<string, unknown>>() {
+          return (db.prepare(query).get(...(values as never[])) as T | undefined) ?? null;
+        },
+      };
+      return statement;
+    };
+    return {
+      prepare,
+      async batch<T>(statements: D1BoundStatement[]) {
+        db.exec("BEGIN");
+        try {
+          for (const statement of statements) await statement.run();
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+        return [] as T[];
+      },
+    };
+  };
+  const tenants = new Map<string, { bindingId: string; d1: D1Binding; userDo: UserDO }>();
+  for (const [bindingId, databaseId] of [[A, dbA], [bindingB, dbB]] as const) {
+    const d1 = d1Binding();
+    const sql = fakeSql();
+    const userDo = new UserDO(
+      {
+        id: { name: bindingId },
+        storage: { sql },
+        blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+      } as never,
+      { BLOBS_US: fakeBucket(), TENANT_DB: d1 } as never,
+    );
+    installEmptyB02Snapshot(sql, bindingId);
+    const migrationRequest = (path: string) => new Request(`https://tenant.example${path}`, {
+      method: "POST",
+      headers: {
+        [HDR_BINDING]: bindingId,
+        [HDR_JURISDICTION]: "us",
+        [HDR_ROUTED]: "restricted",
+        [HDR_MIGRATION]: "1",
+      },
+    });
+    assert.equal((await userDo.fetch(migrationRequest("/v1/migration/rehome-d1"))).status, 200);
+    assert.equal((await userDo.fetch(migrationRequest("/v1/migration/event-log/serve-d1"))).status, 200);
+    tenants.set(databaseId, { bindingId, d1, userDo });
+  }
+  const dispatches: Array<{ script: string; binding: string | null; database: string | null; authorization: string | null }> = [];
+  let workerLookups = 0;
+  const workers = {
+    get(script: string) {
+      workerLookups++;
+      const databaseId = script.slice("tenant-d1-".length);
+      const tenant = tenants.get(databaseId);
+      assert.ok(tenant, `the dispatched script must have its own tenant Worker: ${script}`);
+      const users = {
+        jurisdiction() { return users; },
+        idFromName(name: string) { return { name }; },
+        get(id: { name: string }) {
+          assert.equal(id.name, tenant.bindingId);
+          return { fetch: (req: Request) => tenant.userDo.fetch(req) };
+        },
+      };
+      return {
+        async fetch(req: Request) {
+          dispatches.push({
+            script,
+            binding: req.headers.get(HDR_BINDING),
+            database: req.headers.get("x-tenant-database-id"),
+            authorization: req.headers.get("authorization"),
+          });
+          return worker.fetch(req, {
+            TENANT_DB_ID: databaseId,
+            TENANT_DB: tenant.d1,
+            USERS: users,
+          } as never);
+        },
+      };
+    },
+  };
+  const activation = (databaseId: string) => JSON.stringify({
+    databaseId,
+    scriptName: `tenant-d1-${databaseId}`,
+    moduleDigest: "a".repeat(64),
+    stateDigest: "b".repeat(64),
+    migrationId: "tenant-worker-migration",
+    activatedAt: "2026-12-06T00:00:00.000Z",
+  });
+  const recordFor = (bindingId: string) => ({
+    binding_id: bindingId,
+    binding_status: "active",
+    account_state: "active",
+    tenant_state: bindingId === bindingSuspended ? "suspended" : "active",
+    tenant_backend: "d1",
+    tenant_database_id: bindingId === A ? dbA : bindingId === bindingB ? dbB : dbSuspended,
+    tenant_worker_activation: activation(bindingId === A ? dbA : bindingId === bindingB ? dbB : dbSuspended),
+  });
+  const { env, calls: staticCalls } = makeEnv({}, registryDb((bindingId) => recordFor(bindingId)));
+  const keyA = await importIdKey(new Uint8Array(32).fill(91));
+  const keyB = await importIdKey(new Uint8Array(32).fill(92));
+  Object.assign(env, {
+    FRONT_DOOR_CALLERS: JSON.stringify([
+      { token: CALLER_TOKEN, bindingId: A, jurisdiction: "us", irohId: keyA.publicHex },
+      { token: tokenB, bindingId: bindingB, jurisdiction: "us", irohId: keyB.publicHex },
+      { token: tokenSuspended, bindingId: bindingSuspended, jurisdiction: "us" },
+    ]),
+    TENANT_WORKERS: workers,
+  });
+  const requestFor = (bindingId: string, token: string, path: string, method = "GET", body?: Uint8Array, proof?: { nonce: string; signature: Uint8Array }) =>
+    new Request(`https://hosted.example${path}`, {
+      method,
+      headers: {
+        "x-binding-id": bindingId,
+        "x-jurisdiction": "us",
+        authorization: `Bearer ${token}`,
+        "x-tenant-database-id": dbB,
+        ...(proof ? { "x-id-nonce": proof.nonce, "x-id-proof": bytesToHex(proof.signature) } : {}),
+      },
+      body: body as BodyInit | undefined,
+    });
+  const bridge = async (bindingId: string, token: string, key: typeof keyA, context: "push" | "heads", body: Uint8Array) => {
+    const challenge = await worker.fetch(requestFor(bindingId, token, "/v1/bridge/challenge"), env as never);
+    assert.equal(challenge.status, 200);
+    const { nonce } = (await challenge.json()) as { nonce: string };
+    const signature = await key.sign(authTranscript(bindingId, nonce, context, bodyHashHex(body)));
+    const path = context === "heads" ? "/v1/bridge/heads" : "/v1/bridge/push";
+    return worker.fetch(
+      requestFor(bindingId, token, path, context === "heads" ? "GET" : "POST", context === "heads" ? undefined : body, {
+        nonce,
+        signature,
+      }),
+      env as never,
+    );
+  };
+  const eventA = await signEvent(keyA, { seq: 0, backlink: null, kind: "message", body: new TextEncoder().encode("tenant A") });
+  const eventB = await signEvent(keyB, { seq: 0, backlink: null, kind: "message", body: new TextEncoder().encode("tenant B") });
+  const bodyA = encodeBatch([eventA.bytes]);
+  const bodyB = encodeBatch([eventB.bytes]);
+  assert.equal((await bridge(A, CALLER_TOKEN, keyA, "push", bodyA)).status, 200);
+  assert.equal((await bridge(bindingB, tokenB, keyB, "push", bodyB)).status, 200);
+  assert.equal(workerLookups, 4, "challenge and push requests reached each authenticated tenant Worker");
+  assert.ok(dispatches.every((call) => call.authorization === null), "credentials stop at the front door");
+  assert.ok(
+    dispatches.filter((call) => call.binding === A).every((call) => call.script === `tenant-d1-${dbA}` && call.database === dbA),
+    "the authenticated registry selects tenant A's database despite the caller-supplied database header",
+  );
+  assert.ok(
+    dispatches.filter((call) => call.binding === bindingB).every((call) => call.script === `tenant-d1-${dbB}` && call.database === dbB),
+    "the authenticated registry selects tenant B's database despite the caller-supplied database header",
+  );
+  const headsA = await bridge(A, CALLER_TOKEN, keyA, "heads", new Uint8Array(0));
+  const headsB = await bridge(bindingB, tokenB, keyB, "heads", new Uint8Array(0));
+  assert.equal(workerLookups, 8, "challenge, push, and heads reads traversed each tenant Worker");
+  assert.deepEqual(((await headsA.json()) as { heads: unknown[] }).heads, [{ author: keyA.publicHex, next_seq: 1, head: eventA.id }]);
+  assert.deepEqual(((await headsB.json()) as { heads: unknown[] }).heads, [{ author: keyB.publicHex, next_seq: 1, head: eventB.id }]);
+  assert.deepEqual(await new D1BridgeStore(tenants.get(dbA)!.d1).heads(), [
+    { author: keyA.publicHex, next_seq: 1, head: eventA.id },
+  ]);
+  assert.deepEqual(await new D1BridgeStore(tenants.get(dbB)!.d1).heads(), [
+    { author: keyB.publicHex, next_seq: 1, head: eventB.id },
+  ]);
+
+  const lookupsBeforeSuspension = workerLookups;
+  const refused = await worker.fetch(requestFor(bindingSuspended, tokenSuspended, "/v1/bridge/push", "POST", new Uint8Array()), env as never);
+  assert.equal(refused.status, 403);
+  assert.equal(((await refused.json()) as { error: string }).error, "tenant_suspended");
+  assert.equal(workerLookups, lookupsBeforeSuspension, "a suspended D1 tenant is refused before the Workers for Platforms dispatch");
+  assert.equal(staticCalls.stub, 0, "activated D1 tenants never fall back to the shared UserDO namespace");
 });
 
 test("a D1 tenant stays on the existing UserDO until central activation proof exists", async () => {
