@@ -324,6 +324,40 @@ fn duplicate_cross_graph_supports_fall_back_to_full_evaluation() {
     assert_eq!(feed.rows(), vec![(key(&["x"]), 1)]);
 }
 
+#[test]
+fn reused_support_id_moves_between_result_rows_without_stale_row() {
+    let policy = reads(&[1], 0);
+    let first = fact(1, 1, "alice", "likes", "x");
+    let mut replacement = fact(1, 1, "alice", "likes", "z");
+    // Deliberately reuse the support digest and index across distinct
+    // assertion identities, matching the host's support identity contract.
+    replacement.record = EnvelopeId::from_content_id(ContentId::new(
+        HashProfile::AtlasChunkSha256Utf8,
+        *first.record.content_id().digest(),
+    ));
+
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(vec![first]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(vec![replacement]),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
+    assert_eq!(feed.rows(), vec![(key(&["z"]), 1)]);
+}
+
 proptest! {
     #[test]
     fn one_pattern_incremental_rows_match_full_evaluation(before in any::<u8>(), after in any::<u8>()) {
