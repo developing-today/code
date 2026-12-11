@@ -3,6 +3,7 @@
 Run on Linux, once per fresh process:
 
 ```sh
+set -euo pipefail
 cd pkgs/id
 cargo build -p id-worlds --example compaction_rss
 binary="${CARGO_TARGET_DIR:-target}/debug/examples/compaction_rss"
@@ -77,11 +78,18 @@ still needs shared post-fdatasync group commit, crash trials, and end-to-end
   shared `CARGO_TARGET_DIR`. **No RSS number was produced.** This is not a
   product red failure or a numerical baseline. The command above honors the
   target-directory override.
-- Corrected follow-up handle `fp_c7d586328eb4f736c3c5370b3bdde62f` is queued
-  at the time of this record. It captures source SHA, kernel, CPU and compiler
-  in `target/fleet-output/compaction-rss-host.txt`, and four observations in
-  `target/fleet-output/compaction-rss-baseline.jsonl` (repository-root paths).
-  Retrieve its run with `fleet queue session status HANDLE --json` and report
-  actual terminal status and numbers before calling this a measured baseline.
+- Corrected follow-up handle `fp_c7d586328eb4f736c3c5370b3bdde62f` remained
+  coordinator-queued despite live reported capacity; it was not polled or
+  promoted after replacement submission. `fleet queue session --help` lists
+  inspect/status/result/list, no safe cancellation command. Do not report it as
+  a run; if it is later promoted, it duplicates the replacement run and must
+  not overwrite its evidence.
+- Replacement uses documented `FLEET_PLACE_COORD=off` escape hatch (to avoid
+  the stuck queued claim), portable run
+  <https://github.com/dezren39/fleet/actions/runs/48819696003>, handle
+  `fp_e186142eda91282a84fbea8b79eda89e`. It records source SHA, kernel, CPU
+  and compiler in `target/fleet-output/compaction-rss-host.txt`, plus four
+  observations in `target/fleet-output/compaction-rss-baseline.jsonl`.
+  Retrieve artifacts and verify terminal status before calling it measured.
 - Independent static review agreed with the harness and metric boundaries;
   local `rustfmt` and `git diff --check` passed. No local build/tests ran.
