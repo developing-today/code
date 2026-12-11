@@ -1,5 +1,5 @@
 //! Writer-set objects: the schema types and canonical body encoding for the
-//! `idset.writer` and `idset.rescind` event kinds (writer-set spec §2 and §3.3,
+//! `idset.writer`, `idset.rescind`, and `idset.view` event kinds (writer-set spec §2 and §3.3,
 //! implementation routing §9 item 1; issue #3854, origin #3789).
 //!
 //! A writer set is its own signed event kind, with the entry list in the event
@@ -82,6 +82,12 @@ pub const WRITER_KIND: &str = "idset.writer";
 
 /// The kind of a rescind event, as the header's `kind` names it.
 pub const RESCIND_KIND: &str = "idset.rescind";
+
+/// The kind of a published view descriptor event.
+pub const VIEW_KIND: &str = "idset.view";
+
+/// The most hashes a published view frontier may contain.
+pub const MAX_VIEW_FRONTIER: usize = 4096;
 
 /// The version of the body format this code writes and reads.
 pub const VERSION: u64 = 1;
@@ -289,6 +295,54 @@ pub struct Rescind {
     pub through: Option<Hash>,
 }
 
+/// A pinned reference to one writer-set version (writer-set v2 §1 D1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetRef {
+    /// Stable identity of the set.
+    pub set_id: Hash,
+    /// Owner-chain sequence at which this version was published.
+    pub seq: u64,
+    /// Content hash identifying the published set event.
+    pub head_hash: Hash,
+}
+
+/// The published, signed descriptor of a view (writer-set v2 §1 D1).
+///
+/// The descriptor names its configuration and causal frontier; it does not
+/// embed a computed projection. Resolution and signature checks belong to the
+/// store layer, not this canonical body codec.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewDescriptor {
+    /// Stable identity of this view.
+    pub view_id: Hash,
+    /// The owner publishing this descriptor.
+    pub owner: AuthorKey,
+    /// The exact writer-set version selected by this view.
+    pub set_ref: SetRef,
+    /// Hash committing to the view configuration.
+    pub config_hash: Hash,
+    /// Causal frontier at which the projection was computed.
+    pub frontier: Vec<Hash>,
+}
+
+impl ViewDescriptor {
+    /// Checks bounds and uniqueness required for a canonical descriptor.
+    pub fn check(&self) -> Result<(), IdsetError> {
+        if self.frontier.len() > MAX_VIEW_FRONTIER {
+            return Err(IdsetError::Shape(format!(
+                "{} frontier hashes, the most is {MAX_VIEW_FRONTIER}",
+                self.frontier.len()
+            )));
+        }
+        if self.frontier.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(IdsetError::Shape(
+                "the view frontier must be strictly sorted by hash".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Why an idset body was refused, or why one could not be encoded.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IdsetError {
@@ -364,6 +418,76 @@ pub fn decode_writer_body(body: &[u8]) -> Result<WriterSet, IdsetError> {
     };
     set.check()?;
     Ok(set)
+}
+
+/// Whether `kind` is a published view-descriptor event.
+#[must_use]
+pub fn is_view_kind(kind: &str) -> bool {
+    kind == VIEW_KIND
+}
+
+/// Encodes a published view descriptor as an event body.
+///
+/// Wire shape: `["idset.view", 1, view_id, owner, [set_id, seq, head_hash], config_hash, frontier]`.
+pub fn encode_view_body(view: &ViewDescriptor) -> Result<Vec<u8>, IdsetError> {
+    view.check()?;
+    let body = Value::Array(vec![
+        Value::TextString(VIEW_KIND.into()),
+        Value::Unsigned(VERSION),
+        hash_value(&view.view_id),
+        Value::ByteString(view.owner.to_vec().into()),
+        Value::Array(vec![
+            hash_value(&view.set_ref.set_id),
+            Value::Unsigned(view.set_ref.seq),
+            hash_value(&view.set_ref.head_hash),
+        ]),
+        hash_value(&view.config_hash),
+        Value::Array(view.frontier.iter().map(hash_value).collect()),
+    ])
+    .encode();
+    check_size(body)
+}
+
+/// Decodes a published view descriptor using strict canonical CBOR rules.
+pub fn decode_view_body(body: &[u8]) -> Result<ViewDescriptor, IdsetError> {
+    let items = top_level(body, VIEW_KIND, 7)?;
+    let Value::Array(set_ref) = &items[4] else {
+        return Err(IdsetError::Shape(
+            "the view set_ref is not an array".to_owned(),
+        ));
+    };
+    if set_ref.len() != 3 {
+        return Err(IdsetError::Shape(
+            "the view set_ref must have 3 items".to_owned(),
+        ));
+    }
+    let Value::Array(frontier_values) = &items[6] else {
+        return Err(IdsetError::Shape(
+            "the view frontier is not an array".to_owned(),
+        ));
+    };
+    if frontier_values.len() > MAX_VIEW_FRONTIER {
+        return Err(IdsetError::Shape(format!(
+            "{} frontier hashes, the most is {MAX_VIEW_FRONTIER}",
+            frontier_values.len()
+        )));
+    }
+    let descriptor = ViewDescriptor {
+        view_id: hash_field(&items[2])?,
+        owner: key_field(&items[3])?,
+        set_ref: SetRef {
+            set_id: hash_field(&set_ref[0])?,
+            seq: unsigned(&set_ref[1])?,
+            head_hash: hash_field(&set_ref[2])?,
+        },
+        config_hash: hash_field(&items[5])?,
+        frontier: frontier_values
+            .iter()
+            .map(hash_field)
+            .collect::<Result<_, _>>()?,
+    };
+    descriptor.check()?;
+    Ok(descriptor)
 }
 
 /// Encodes a rescind as an event body.
@@ -665,6 +789,22 @@ mod tests {
         std::array::from_fn(|i| u8::try_from(i).unwrap())
     }
 
+    fn sample_view() -> ViewDescriptor {
+        let mut frontier = vec![Hash::digest(b"frontier-a"), Hash::digest(b"frontier-b")];
+        frontier.sort_unstable();
+        ViewDescriptor {
+            view_id: Hash::digest(b"view"),
+            owner: owner(),
+            set_ref: SetRef {
+                set_id: Hash::digest(b"set-id"),
+                seq: 12,
+                head_hash: Hash::digest(b"set-head"),
+            },
+            config_hash: Hash::digest(b"config"),
+            frontier,
+        }
+    }
+
     fn sample_set() -> WriterSet {
         WriterSet {
             set_id: WriterSet::derive_set_id(&owner(), "dog-care"),
@@ -690,6 +830,50 @@ mod tests {
                 include_history: false,
             }]),
         }
+    }
+
+    #[test]
+    fn view_descriptor_body_round_trips_and_is_canonical() {
+        let view = sample_view();
+        let body = encode_view_body(&view).unwrap();
+        assert!(is_view_kind(VIEW_KIND));
+        assert_eq!(decode_view_body(&body).unwrap(), view);
+        assert_eq!(
+            encode_view_body(&decode_view_body(&body).unwrap()).unwrap(),
+            body
+        );
+    }
+
+    #[test]
+    fn view_descriptor_rejects_duplicate_frontier_hashes() {
+        let duplicate = Hash::digest(b"same frontier");
+        let view = ViewDescriptor {
+            frontier: vec![duplicate, duplicate],
+            ..sample_view()
+        };
+        assert!(matches!(
+            view.check(),
+            Err(IdsetError::Shape(ref message)) if message.contains("strictly sorted")
+        ));
+        assert!(matches!(
+            encode_view_body(&view),
+            Err(IdsetError::Shape(ref message)) if message.contains("strictly sorted")
+        ));
+    }
+
+    #[test]
+    fn view_descriptor_rejects_unsorted_frontier() {
+        let mut frontier = vec![Hash::digest(b"a"), Hash::digest(b"b")];
+        frontier.sort_unstable();
+        frontier.reverse();
+        let view = ViewDescriptor {
+            frontier,
+            ..sample_view()
+        };
+        assert!(matches!(
+            view.check(),
+            Err(IdsetError::Shape(ref message)) if message.contains("strictly sorted")
+        ));
     }
 
     #[test]
