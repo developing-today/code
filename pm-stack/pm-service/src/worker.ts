@@ -75,6 +75,12 @@ import {
   type BrowserOAuthEnvironment,
 } from "./browser-oauth-composition.ts";
 import { createD1TenantJurisdictionResolver, routeTenantStore, type TenantStoreRoute } from "./tenant-routing.ts";
+import { createHostedCollectorComposition, type HostedCollectorConfiguration } from "./collector/composition.ts";
+import {
+  authoritativeEventsSourceFromEnvironment,
+  captureAuthoritativeEventsPage,
+  type AuthoritativeEventsEnvironment,
+} from "./collector/events-source.ts";
 
 export { BoardDO };
 
@@ -97,7 +103,7 @@ export interface SurfaceCComposition {
   generateSecret?: SurfaceCDeps["generateSecret"];
 }
 
-export interface PmServiceEnv extends BrowserOAuthEnvironment {
+export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment {
   VERSION?: string;
   DEPLOYED_AT?: string;
   PM_TENANT_US_D1?: D1DatabaseLike;
@@ -106,6 +112,8 @@ export interface PmServiceEnv extends BrowserOAuthEnvironment {
   BOARD_DO?: DurableObjectNamespace;
   /** Optional runtime composition for an explicitly configured scheduled collector. */
   HOSTED_COLLECTOR?: CollectorDeps;
+  /** Select an authoritative registry through central tenancy and atomic D1. */
+  HOSTED_COLLECTOR_CONFIG?: HostedCollectorConfiguration;
   /** OAuth/session adapters are supplied by the deployment composition. */
   BROWSER_OAUTH?: BrowserOAuthDeps;
   /** Surface C adapters are supplied by the deployment composition. */
@@ -290,6 +298,23 @@ export async function handlePmServiceScheduled(
   event: { cron: string; scheduledTime: number },
   env: PmServiceEnv,
 ): Promise<CollectorRunReport> {
+  if (env.HOSTED_COLLECTOR && env.HOSTED_COLLECTOR_CONFIG) {
+    throw new Error("hosted collector composition is ambiguous");
+  }
+  const eventsSource = authoritativeEventsSourceFromEnvironment(env);
+  if (env.HOSTED_COLLECTOR_CONFIG) {
+    const composition = await createHostedCollectorComposition(env, env.HOSTED_COLLECTOR_CONFIG);
+    const report = await createScheduledHandler(composition.collector)(event);
+    if (eventsSource) {
+      await captureAuthoritativeEventsPage({
+        db: composition.atomicDb,
+        fetchFn: env.HOSTED_COLLECTOR_CONFIG.fetchFn,
+        source: eventsSource,
+      });
+    }
+    return report;
+  }
+  if (eventsSource) throw new Error("hosted events capture requires the jurisdiction-selected D1 composition");
   if (!env.HOSTED_COLLECTOR) throw new Error("hosted collector is not configured");
   return createScheduledHandler(env.HOSTED_COLLECTOR)(event);
 }
