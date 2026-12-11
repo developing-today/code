@@ -10,7 +10,24 @@ Viewer := [
     ## Exact identity equality: roles include both participant and role name.
     ## Role names are case-sensitive; spectator and archive never alias.
     is_eq : Viewer, Viewer -> Bool
-    is_eq = |_a, _b| Bool.False
+    is_eq = |a, b| match a {
+        Seat(pid) => match b {
+            Seat(other) => pid == other
+            _ => Bool.False
+        }
+        Role(identity) => match b {
+            Role(other) => identity.pid == other.pid and identity.role == other.role
+            _ => Bool.False
+        }
+        Spectator => match b {
+            Spectator => Bool.True
+            _ => Bool.False
+        }
+        PublicArchive => match b {
+            PublicArchive => Bool.True
+            _ => Bool.False
+        }
+    }
 }
 
 # Oracle: the R2 tagged-identity model. Equal iff tag and all payloads match.

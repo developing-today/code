@@ -1,7 +1,7 @@
 # Viewer identity foundation (#21985)
 
 This slice adds the pure Roc `Viewer` identity vocabulary requested by
-[Proposal R2](../../../../doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md#proposal-r2--per-viewer-projection-types-viewer--secreta-in-plaza-abi-v2-for-hidden-information-worlds).
+[Proposal R2](../2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md#proposal-r2--per-viewer-projection-types-viewer--secreta-in-plaza-abi-v2-for-hidden-information-worlds).
 The nominal union distinguishes seat IDs, participant-and-role pairs,
 spectators, and public archives. Equality compares the full identity, never
 just the participant ID or role name. Role names are case-sensitive and are
