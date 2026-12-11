@@ -205,6 +205,24 @@ fn join_args(
     }
 }
 
+/// Build the same world-join arguments from the public one-ticket surface.
+fn ticket_join_args(
+    invitation: String,
+    receipt: &std::path::Path,
+    addr: SocketAddr,
+) -> WorldJoinArgs {
+    crate::cli::JoinTicketArgs {
+        ticket: invitation,
+        addrs: vec![addr],
+        no_relay: true,
+        after: None,
+        receipt: Some(receipt.to_path_buf()),
+        command_mode: true,
+        json: true,
+    }
+    .into_world_join()
+}
+
 async fn rejected_join(
     case: &str,
     addr: SocketAddr,
@@ -284,5 +302,24 @@ async fn signed_app_refuses_wrong_world_expired_and_consumed_invitations() {
     assert!(!consumed_receipt.exists());
     assert_eq!(host.cursor(&audit).await, before_consumed);
 
+    host.stop().await;
+}
+
+#[tokio::test]
+async fn top_level_join_ticket_delegates_to_the_same_refusal() {
+    let host = TestHost::start().await;
+    let (capability, invitation) = host.issue("single-use", 60, Some(1)).await;
+    host.consume(&capability).await;
+    let receipts = TempDir::new().unwrap();
+    let receipt = receipts.path().join("top-level.json");
+    let args = ticket_join_args(invitation.clone(), &receipt, host.addr);
+    let result = tokio::time::timeout(Duration::from_secs(20), cmd_world(WorldCommand::Join(args)))
+        .await
+        .expect("top-level ticket refusal did not return promptly");
+    let error = result.expect_err("a consumed ticket must be refused");
+    assert!(error.to_string().contains(REFUSAL), "{error}");
+    assert!(!error.to_string().contains(&invitation));
+    assert!(!error.to_string().contains(&capability));
+    assert!(!receipt.exists());
     host.stop().await;
 }
