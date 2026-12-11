@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve the single-reader synthetic Atlas Notes app on loopback."""
+"""Serve the local Atlas Notes app with session-bound reader access."""
 
 import argparse
 import collections
@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 
 APP = Path(__file__).resolve().parent
@@ -25,17 +26,62 @@ class Refused(Exception):
     """The selected result can no longer be opened."""
 
 
+class SessionAuthority:
+    """Keep ID sessions and grants alive in one local Rust authority process."""
+
+    def __init__(self, binary):
+        self.process = subprocess.Popen(
+            [binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            text=True, bufsize=1,
+        )
+        self.lock = threading.Lock()
+
+    def call(self, request):
+        with self.lock:
+            if self.process.poll() is not None:
+                raise ValueError("ID session authority stopped")
+            self.process.stdin.write(json.dumps(request) + "\n")
+            self.process.stdin.flush()
+            response = json.loads(self.process.stdout.readline())
+        if "error" in response:
+            raise ValueError(response["error"])
+        return response
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.stdin.close()
+            self.process.wait(timeout=5)
+
+
 class Notebook:
-    def __init__(self, binary, policy_path):
+    def __init__(self, binary, policy_path, access_binary=None):
         self.binary = binary
         self.book = json.loads((APP / "notebook.json").read_text())
         self.policy_path = policy_path
+        self.authority = SessionAuthority(access_binary) if access_binary else None
+        self.published = self.authority is None
         self.fixture_reader = self.book["reader"]
         self.initial_reader = self.reader()
         self.atlas = None
         self.receipts = collections.OrderedDict()
 
-    def reader(self):
+    def create_session(self, account):
+        if self.authority is None:
+            if account == "reader-a":
+                return "fixture-session"
+            raise ValueError("the fixture app has only its synthetic reader")
+        return self.authority.call({"op": "session", "account": account})["token"]
+
+    def publish(self, session_token):
+        if self.authority is None:
+            raise ValueError("the fixture notes are already available")
+        result = self.authority.call({"op": "publish", "token": session_token})
+        self.published = True
+        return result
+
+    def reader(self, session_token=None):
+        if self.authority is not None and session_token is not None:
+            return self.authority.call({"op": "scope", "token": session_token})["scope"]
         if self.policy_path is None:
             return self.fixture_reader
         # Only a local operator may change this file. It can narrow fixture access.
@@ -57,11 +103,18 @@ class Notebook:
         }
 
     def documents(self, reader):
+        if not self.published:
+            return []
+        allowed = reader["allowed_revisions"]
         return sorted(
             (
                 d
                 for d in self.book["documents"]
-                if d["current"] and d["source"] in reader["allowed_revisions"]
+                if d["current"]
+                and (
+                    {"source_id": d["source"]["source_id"], "revision_id": d["source"]["revision_id"]}
+                    in allowed
+                )
             ),
             key=lambda d: (d["source"]["source_id"], d["source"]["revision_id"]),
         )
@@ -78,8 +131,8 @@ class Notebook:
             raise Refused()
         return json.loads(process.stdout)
 
-    def search(self, query):
-        reader = self.reader()
+    def search(self, query, session_token=None):
+        reader = self.reader(session_token)
         generation = self.book["generation"]
         documents = self.documents(reader)
         request = {
@@ -122,19 +175,21 @@ class Notebook:
         if self.atlas is not None:
             positions = {s: i for i, s in enumerate(ranking)}
             response["hits"].sort(key=lambda hit: positions[hit["provenance_id"]])
-        if self.reader() != reader:
+        if self.reader(session_token) != reader:
             raise Refused()
         token = secrets.token_urlsafe(32)
-        self.receipts[token] = (reader, response)
+        self.receipts[token] = (session_token, reader, response)
         if len(self.receipts) > 128:
             self.receipts.popitem(last=False)
         return {"response": response, "token": token}
 
-    def open(self, token, index):
+    def open(self, token, index, session_token=None):
         if token not in self.receipts:
             raise Refused()
-        saved_reader, response = self.receipts[token]
-        reader = self.reader()
+        saved_session_token, saved_reader, response = self.receipts[token]
+        if saved_session_token != session_token:
+            raise Refused()
+        reader = self.reader(session_token)
         if saved_reader != reader:
             raise Refused()
         opened = self.core(
@@ -147,7 +202,7 @@ class Notebook:
                 "index": index,
             }
         )
-        if self.reader() != reader:
+        if self.reader(session_token) != reader:
             raise Refused()
         return opened
 
@@ -193,32 +248,53 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local() or self.headers.get_content_type() != "application/json":
             return self.reply(403, {})
         base = "/api" + self.server.route
-        if self.path not in {base + "/search", base + "/open"}:
+        if self.path not in {base + "/session", base + "/publish", base + "/search", base + "/open"}:
             return self.reply(404, {})
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 4096:
                 return self.reply(413, {})
             payload = json.loads(self.rfile.read(length))
-            if self.path.endswith("/search"):
+            if self.path.endswith("/session"):
                 if (
                     not isinstance(payload, dict)
-                    or set(payload) != {"query"}
-                    or not isinstance(payload["query"], str)
-                    or not 0 < len(payload["query"].strip()) <= 256
+                    or set(payload) != {"account"}
+                    or payload["account"] not in {"reader-a", "reader-b"}
                 ):
                     return self.reply(400, {})
-                result = self.server.notebook.search(payload["query"].strip())
+                result = {"session": self.server.notebook.create_session(payload["account"])}
+            elif self.path.endswith("/publish"):
+                if (
+                    not isinstance(payload, dict)
+                    or set(payload) != {"session"}
+                    or not isinstance(payload["session"], str)
+                ):
+                    return self.reply(400, {})
+                result = self.server.notebook.publish(payload["session"])
+            elif self.path.endswith("/search"):
+                if (
+                    not isinstance(payload, dict)
+                    or set(payload) not in ({"query"}, {"query", "session"})
+                    or not isinstance(payload["query"], str)
+                    or not 0 < len(payload["query"].strip()) <= 256
+                    or (self.server.notebook.authority and not isinstance(payload.get("session"), str))
+                ):
+                    return self.reply(400, {})
+                result = self.server.notebook.search(
+                    payload["query"].strip(), payload.get("session")
+                )
             else:
                 if (
                     not isinstance(payload, dict)
-                    or set(payload) != {"token", "index"}
+                    or set(payload) not in ({"token", "index"}, {"token", "index", "session"})
                     or not isinstance(payload["token"], str)
                     or type(payload["index"]) is not int
                     or payload["index"] < 0
                 ):
                     return self.reply(400, {})
-                result = self.server.notebook.open(payload["token"], payload["index"])
+                result = self.server.notebook.open(
+                    payload["token"], payload["index"], payload.get("session")
+                )
         except Refused:
             return self.reply(
                 409, {"error": "Result is stale or unavailable. Search again."}
@@ -233,6 +309,11 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=18690)
+    parser.add_argument(
+        "--access-binary",
+        default=os.environ.get("ID_ATLAS_NOTES_ACCESS"),
+        help="ID session/grant authority executable (default: launcher sibling)",
+    )
     parser.add_argument(
         "--policy", type=Path, help="Operator-managed fixture reader JSON"
     )
@@ -253,18 +334,25 @@ def main():
         parser.error(
             "launch with id-atlas-notes or set ID_ATLAS_NOTES_CONTRACT to its path"
         )
-    atlas = args.atlas_binary or (
-        None if args.fixture else shutil.which("atlas-search")
+    access_binary = None if args.fixture or args.atlas_binary else args.access_binary
+    atlas = (
+        args.atlas_binary
+        if args.atlas_binary
+        else None
+        if args.fixture or access_binary
+        else shutil.which("atlas-search")
     )
-    if not args.fixture and not atlas:
+    if not args.fixture and not access_binary and not atlas:
         parser.error(
             "atlas-search was not found; supply --atlas-binary PATH or select --fixture"
         )
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     manifest = tomllib.loads((APP / "app.toml").read_text())
-    notebook = Notebook(binary, args.policy)
+    notebook = Notebook(binary, args.policy, access_binary)
     with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
-        if atlas:
+        if notebook.authority:
+            stack.callback(notebook.authority.close)
+        if atlas and notebook.authority is None:
             notebook.atlas = stack.enter_context(
                 running_atlas(
                     atlas, Path(temp), notebook.documents(notebook.initial_reader)
@@ -274,7 +362,9 @@ def main():
             server.notebook = notebook
             server.route = manifest["interfaces"]["web"]["route"]
             backend = (
-                "real Atlas HTTP/FTS" if notebook.atlas else "ID local exact fixture"
+                "ID sessions and grant-derived reader scope"
+                if notebook.authority
+                else "real Atlas HTTP/FTS" if notebook.atlas else "ID local exact fixture"
             )
             print(
                 f"{manifest['app']['name']} ({backend}) http://127.0.0.1:{server.server_port}{server.route}",
