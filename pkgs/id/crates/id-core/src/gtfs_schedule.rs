@@ -5,7 +5,7 @@
 //! saving transitions without reading the host's timezone database at
 //! runtime; the IANA zone is supplied with the schedule.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
 use thiserror::Error;
 
@@ -114,6 +114,9 @@ pub enum ScheduleError {
     /// A trip referred to no calendar or date exception service.
     #[error("trip {trip_id} refers to missing service {service_id}")]
     MissingService { trip_id: String, service_id: String },
+    /// The timezone could not resolve local noon for the service date.
+    #[error("cannot resolve local noon for {date} in timezone {timezone}")]
+    InvalidServiceNoon { date: NaiveDate, timezone: String },
 }
 
 impl Schedule {
@@ -126,9 +129,111 @@ impl Schedule {
         service_date: NaiveDate,
         limit: usize,
     ) -> Result<Vec<Departure>, ScheduleError> {
-        let _ = (stop_id, service_date, limit);
-        Ok(Vec::new())
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+
+        let mut departures = Vec::new();
+        for stop_time in self.stop_times.iter().filter(|row| row.stop_id == stop_id) {
+            let trip = self
+                .trips
+                .iter()
+                .find(|trip| trip.trip_id == stop_time.trip_id)
+                .ok_or_else(|| ScheduleError::MissingTrip(stop_time.trip_id.clone()))?;
+            let calendar = self
+                .calendars
+                .iter()
+                .find(|calendar| calendar.service_id == trip.service_id);
+            let exception = self
+                .calendar_dates
+                .iter()
+                .rev()
+                .find(|row| row.service_id == trip.service_id && row.date == service_date);
+            if calendar.is_none() && exception.is_none() {
+                return Err(ScheduleError::MissingService {
+                    trip_id: trip.trip_id.clone(),
+                    service_id: trip.service_id.clone(),
+                });
+            }
+            let active = exception.map_or_else(
+                || {
+                    calendar.is_some_and(|calendar| {
+                        service_date >= calendar.start_date
+                            && service_date <= calendar.end_date
+                            && calendar.weekdays
+                                [service_date.weekday().num_days_from_monday() as usize]
+                    })
+                },
+                |row| row.exception == ExceptionType::Added,
+            );
+            if !active {
+                continue;
+            }
+
+            let seconds = parse_gtfs_time(&stop_time.departure_time)?;
+            let noon = service_date.and_hms_opt(12, 0, 0).ok_or_else(|| {
+                ScheduleError::InvalidServiceNoon {
+                    date: service_date,
+                    timezone: self.agency_timezone.to_string(),
+                }
+            })?;
+            let noon_utc = match self.agency_timezone.from_local_datetime(&noon) {
+                LocalResult::Single(value) => value.with_timezone(&Utc),
+                LocalResult::Ambiguous(_, _) | LocalResult::None => {
+                    return Err(ScheduleError::InvalidServiceNoon {
+                        date: service_date,
+                        timezone: self.agency_timezone.to_string(),
+                    });
+                }
+            };
+            // GTFS measures stop_times from local noon minus twelve hours,
+            // which is deliberately not always local midnight on DST days.
+            let departure_utc = noon_utc - Duration::hours(12) + Duration::seconds(seconds);
+            departures.push((
+                departure_utc,
+                stop_time.stop_sequence,
+                trip.trip_id.as_str(),
+                Departure {
+                    trip_id: trip.trip_id.clone(),
+                    route_id: trip.route_id.clone(),
+                    headsign: trip.headsign.clone(),
+                    stop_id: stop_time.stop_id.clone(),
+                    service_date,
+                    scheduled_time: stop_time.departure_time.clone(),
+                    departure_utc,
+                },
+            ));
+        }
+
+        departures.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then_with(|| left.1.cmp(&right.1))
+                .then_with(|| left.2.cmp(right.2))
+        });
+        Ok(departures
+            .into_iter()
+            .take(limit)
+            .map(|(_, _, _, departure)| departure)
+            .collect())
     }
+}
+
+fn parse_gtfs_time(value: &str) -> Result<i64, ScheduleError> {
+    let parts: Vec<_> = value.split(':').collect();
+    let parsed = match parts.as_slice() {
+        [hours, minutes, seconds] => hours
+            .parse::<u32>()
+            .ok()
+            .zip(minutes.parse::<u32>().ok())
+            .zip(seconds.parse::<u32>().ok())
+            .filter(|((hours, minutes), seconds)| *hours <= 999 && *minutes < 60 && *seconds < 60)
+            .map(|((hours, minutes), seconds)| {
+                i64::from(hours) * 3600 + i64::from(minutes) * 60 + i64::from(seconds)
+            }),
+        _ => None,
+    };
+    parsed.ok_or_else(|| ScheduleError::InvalidDepartureTime(value.to_owned()))
 }
 
 #[cfg(test)]
@@ -224,8 +329,8 @@ mod tests {
             .next_departures("stop-dst", date("2026-03-08"), 3)
             .expect("fixture schedule is valid");
         let oracle: Vec<(&str, &str, &str)> = vec![
-            ("dst-before", "01:50:00", "2026-03-08T09:50:00Z"),
-            ("dst-after", "02:10:00", "2026-03-08T10:10:00Z"),
+            ("dst-before", "01:50:00", "2026-03-08T08:50:00Z"),
+            ("dst-after", "02:10:00", "2026-03-08T09:10:00Z"),
         ];
         assert_eq!(result.len(), oracle.len());
         for (row, (trip, scheduled, utc)) in result.iter().zip(oracle) {
@@ -238,15 +343,30 @@ mod tests {
     #[test]
     fn query_is_bounded_and_empty_for_a_removed_regular_service() {
         let schedule = synthetic_gtfs_feed_with_holiday_and_dst();
-        assert!(schedule
-            .next_departures("stop-a", date("2024-07-04"), 0)
-            .expect("valid date")
-            .is_empty());
+        assert!(
+            schedule
+                .next_departures("stop-a", date("2024-07-04"), 0)
+                .expect("valid date")
+                .is_empty()
+        );
         let regular = schedule
             .next_departures("stop-a", date("2024-07-03"), 10)
             .expect("valid date");
         assert_eq!(regular.len(), 1);
         assert_eq!(regular[0].trip_id, "regular-1");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn limit_bounds_and_results_are_always_chronological(limit in 0usize..8) {
+            let result = synthetic_gtfs_feed_with_holiday_and_dst()
+                .next_departures("stop-a", date("2024-07-04"), limit)
+                .expect("fixture schedule is valid");
+            proptest::prop_assert!(result.len() <= limit);
+            proptest::prop_assert!(result.windows(2).all(|rows| {
+                rows[0].departure_utc <= rows[1].departure_utc
+            }));
+        }
     }
 
     fn date(value: &str) -> NaiveDate {
@@ -262,7 +382,12 @@ mod tests {
         }
     }
 
-    fn stop_time(trip_id: &str, stop_id: &str, departure_time: &str, stop_sequence: u32) -> StopTime {
+    fn stop_time(
+        trip_id: &str,
+        stop_id: &str,
+        departure_time: &str,
+        stop_sequence: u32,
+    ) -> StopTime {
         StopTime {
             trip_id: trip_id.into(),
             stop_id: stop_id.into(),
