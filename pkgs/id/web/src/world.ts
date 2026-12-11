@@ -22,7 +22,14 @@ import {
   parseDocumentsPage,
 } from "./documents";
 import { loadWorldSnapshot, saveWorldSnapshot, type StoredWorldSnapshot } from "./world-snapshot-store";
-import { planOfflineWorkingSet, type OfflineWorkingSetObject } from "./offline-working-set";
+import {
+  loadOfflineWorkingSet,
+  planOfflineWorkingSet,
+  saveOfflineWorkingSet,
+  type OfflineWorkingSetObject,
+  type OfflineWorkingSetPlan,
+  type OfflineWorkingSetRequest,
+} from "./offline-working-set";
 import { applyScreenPatch, renderWorldSurface, type ScreenPatch, type ScreenSurface } from "./world-surface";
 import { viewportCellsForPane } from "./world-viewport";
 
@@ -290,6 +297,7 @@ function initWorld(): void {
     offlineWorld = world;
     const stored = loadWorldSnapshot(localStorage, window.location.host, world);
     offlineSnapshot = stored;
+    renderSavedOfflineWorkingSet(world);
     // A world selection or a stored snapshot carries no proof that its
     // sequence belongs to the host's current journal. The next join must
     // re-snapshot rather than replay from that cursor (or the prior world).
@@ -374,6 +382,72 @@ function initWorld(): void {
     if (workingSetStatus) workingSetStatus.textContent = message;
   };
 
+  const renderWorkingSetItems = (plan: OfflineWorkingSetPlan, label?: string) => {
+    if (!workingSetResults) return;
+    workingSetResults.replaceChildren();
+    for (const item of plan.items) {
+      const row = document.createElement("li");
+      row.textContent = `${item.id}: ${label ?? item.status}`;
+      workingSetResults.append(row);
+    }
+  };
+
+  const renderSavedOfflineWorkingSet = (world: string | null) => {
+    if (!workingSetIds || !workingSetMaxObjects || !workingSetMaxBytes || !workingSetStatus || !workingSetResults) return;
+    workingSetResults.replaceChildren();
+    const saved = loadOfflineWorkingSet(localStorage, window.location.host, world);
+    if (!saved) {
+      workingSetStatus.textContent = "No saved working set for this world.";
+      return;
+    }
+    workingSetIds.value = saved.ids.join(", ");
+    workingSetMaxObjects.value = String(saved.maxObjects);
+    workingSetMaxBytes.value = String(saved.maxBytes);
+    workingSetResults.replaceChildren();
+    for (const id of saved.ids) {
+      const row = document.createElement("li");
+      row.textContent = Object.prototype.hasOwnProperty.call(saved.savedRecords, id)
+        ? `${id}: saved, authorization unverified`
+        : `${id}: missing`;
+      workingSetResults.append(row);
+    }
+    const savedCount = Object.keys(saved.savedRecords).length;
+    workingSetStatus.textContent = `Saved but unverified: ${savedCount} saved / ${saved.ids.length} requested. Join to revalidate authorization.`;
+  };
+
+  const revalidateSavedWorkingSet = () => {
+    const saved = loadOfflineWorkingSet(localStorage, window.location.host, selectedWorld());
+    if (!saved || !workingSetStatus) return;
+    const inventory: OfflineWorkingSetObject[] = saved.ids.flatMap((id) => {
+      if (!Object.prototype.hasOwnProperty.call(records, id)) return [];
+      let encoded: string | undefined;
+      try {
+        encoded = JSON.stringify(records[id]);
+      } catch {
+        return [];
+      }
+      if (encoded === undefined) return [];
+      // The protocol returns only records authorized by the current
+      // capability and has no per-ID denial list. Absent IDs stay missing;
+      // the saved-record readback distinguishes local eviction from presence.
+      return [{
+        id,
+        authorization: "granted" as const,
+        locallyAvailable: Object.prototype.hasOwnProperty.call(saved.savedRecords, id),
+        bytes: new TextEncoder().encode(encoded).byteLength,
+      }];
+    });
+    try {
+      const plan = planOfflineWorkingSet(saved, inventory);
+      renderWorkingSetItems(plan);
+      workingSetStatus.textContent =
+        `${plan.readyObjects} ready / ${plan.requestedObjects} requested; ` +
+        `${plan.readyBytes} / ${plan.maxBytes} bytes revalidated from local storage.`;
+    } catch {
+      workingSetStatus.textContent = "Saved working set could not be revalidated.";
+    }
+  };
+
   const planLiveWorkingSet = () => {
     if (
       !workingSetIds ||
@@ -426,16 +500,26 @@ function initWorld(): void {
     }
 
     try {
-      const plan = planOfflineWorkingSet({ ids, maxObjects, maxBytes }, inventory);
-      workingSetResults.replaceChildren();
-      for (const item of plan.items) {
-        const row = document.createElement("li");
-        row.textContent = `${item.id}: ${item.status}`;
-        workingSetResults.append(row);
+      const request: OfflineWorkingSetRequest = { ids, maxObjects, maxBytes };
+      const plan = planOfflineWorkingSet(request, inventory);
+      if (!saveOfflineWorkingSet(localStorage, window.location.host, selectedWorld(), request, plan, records)) {
+        invalidateWorkingSetPlan("The working set could not be saved. No objects are marked ready offline.");
+        return;
       }
+      const saved = loadOfflineWorkingSet(localStorage, window.location.host, selectedWorld());
+      if (!saved) {
+        invalidateWorkingSetPlan("The working set could not be read back. No objects are marked ready offline.");
+        return;
+      }
+      const savedInventory = inventory.map((object) => ({
+        ...object,
+        locallyAvailable: Object.prototype.hasOwnProperty.call(saved.savedRecords, object.id),
+      }));
+      const persistedPlan = planOfflineWorkingSet(request, savedInventory);
+      renderWorkingSetItems(persistedPlan);
       workingSetStatus.textContent =
-        `${plan.readyObjects} ready / ${plan.requestedObjects} requested; ` +
-        `${plan.readyBytes} / ${plan.maxBytes} bytes saved locally.`;
+        `${persistedPlan.readyObjects} ready / ${persistedPlan.requestedObjects} requested; ` +
+        `${persistedPlan.readyBytes} / ${persistedPlan.maxBytes} bytes saved locally.`;
       workingSetPlanButton.disabled = false;
     } catch {
       invalidateWorkingSetPlan("Enter unique non-empty IDs and non-negative integer limits.");
@@ -733,7 +817,9 @@ function initWorld(): void {
           if (socket?.readyState === WebSocket.OPEN && !hostMode && liveRecordsWorld === selectedWorld()) {
             liveRecordsReady = true;
             if (workingSetPlanButton) workingSetPlanButton.disabled = false;
-            if (workingSetStatus) {
+            if (loadOfflineWorkingSet(localStorage, window.location.host, selectedWorld())) {
+              revalidateSavedWorkingSet();
+            } else if (workingSetStatus) {
               workingSetStatus.textContent =
                 "Authorized records loaded. Check the local snapshot against your limits.";
             }
@@ -1239,6 +1325,7 @@ function initWorld(): void {
     ws.addEventListener("error", () => {
       if (ws !== socket) return;
       invalidateWorkingSetPlan("Connection failed; join again to refresh working-set readiness.");
+      renderSavedOfflineWorkingSet(selectedWorld());
       setStatus("World connection failed", "error");
     });
     ws.addEventListener("close", () => {
@@ -1251,6 +1338,7 @@ function initWorld(): void {
       documentsPages = 0;
       documentPending = false;
       invalidateWorkingSetPlan("Disconnected. Join again to refresh authorization and local availability.");
+      renderSavedOfflineWorkingSet(selectedWorld());
       if (intentionalClose) return;
       // The server may have restarted or rebuilt its journal while this
       // socket was down. Without a durable history identity, the next
