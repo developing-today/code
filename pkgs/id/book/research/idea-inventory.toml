@@ -2639,12 +2639,12 @@ unblocks = "bounded conflict-report storage"
 [[idea]]
 id = "IDEA-0187"
 title = "Wire the store port adapter into the crate's public modules"
-statement = "port_adapter is not yet wired into id-store's lib.rs; public module/export wiring is slice 9110-09's, and until then the conformance suite includes it by direct path."
+statement = "id-store exports port_adapter; the store profile and journal conformance harnesses import that public module rather than compiling its source directly."
 area = "store-and-data"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/crates/id-store/src/port_adapter.rs:33"]
 depends_on = "9110 summit sequencing, slice 9110-09"
 unblocks = "a public, versioned store port surface"

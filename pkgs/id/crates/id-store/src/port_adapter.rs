@@ -30,11 +30,9 @@
 //!   operation's stable ID. Callers must not claim rollback, must not
 //!   blindly replay, and must reauthorize before a retry.
 //!
-//! This module is not yet wired into this crate's `lib.rs`: public
-//! module/export wiring is slice 9110-09's, per the summit sequencing
-//! rules. Until then the conformance suite
-//! (`pkgs/id/tests/store_adapter_profiles.rs`) includes this module
-//! by direct path.
+//! The crate exports these profiles as `id_store::port_adapter`.
+//! The store and journal rebuild conformance targets use that same
+//! public surface rather than compiling a separate copy of the module.
 
 use id_core::port::{
     CapabilityId, PORT_CONTRACT_VERSION, Port, PortDescriptor, PortError, PortKind, PortLimits,
