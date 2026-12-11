@@ -5566,6 +5566,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "id-import-local"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "proptest",
+]
+
+[[package]]
 name = "id-import-notion"
 version = "0.1.0"
 dependencies = [
