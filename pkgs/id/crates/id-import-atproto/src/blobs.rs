@@ -183,8 +183,10 @@ pub fn fetch_missing_blobs(
             continue;
         }
         let bytes = client.get_blob(&identity.did, &cid)?;
-        let actual = Cid::for_bytes(&bytes);
-        if actual != cid {
+        // Blob CIDs are raw (0x55) per the AT Protocol blob spec: verify
+        // under the referencing CID's own codec, never as dag-cbor.
+        if !cid.verify_bytes(&bytes) {
+            let actual = Cid::for_bytes_as(cid.codec(), &bytes);
             return Err(Error::Blob(format!(
                 "PDS served bytes hashing to {actual} for blob {cid}; not stored"
             )));
@@ -267,8 +269,8 @@ mod tests {
     /// without a link `ref` are not references.
     #[test]
     fn finds_blob_objects_and_only_blob_objects() {
-        let image_a = Cid::for_bytes(b"image a");
-        let image_b = Cid::for_bytes(b"image b");
+        let image_a = Cid::for_blob_bytes(b"image a");
+        let image_b = Cid::for_blob_bytes(b"image b");
         let value = Value::Map(vec![
             ("text".to_string(), Value::Text("hi".to_string())),
             // A record reference: a bare link, not a blob.
@@ -318,7 +320,7 @@ mod tests {
             Value::Text("no blobs".to_string()),
         )]));
         store.put_record("did:plc:subject", &plain).unwrap();
-        let mut with_blob = record(blob(Cid::for_bytes(b"avatar"), Some("image/png"), None));
+        let mut with_blob = record(blob(Cid::for_blob_bytes(b"avatar"), Some("image/png"), None));
         with_blob.collection = "app.bsky.actor.profile".to_string();
         with_blob.rkey = "self".to_string();
         store.put_record("did:plc:subject", &with_blob).unwrap();
@@ -392,8 +394,8 @@ mod tests {
     fn fetch_missing_blobs_dedupes_skips_present_and_stores() {
         let bytes_a = b"blob a bytes".to_vec();
         let bytes_b = b"blob b bytes".to_vec();
-        let cid_a = Cid::for_bytes(&bytes_a);
-        let cid_b = Cid::for_bytes(&bytes_b);
+        let cid_a = Cid::for_blob_bytes(&bytes_a);
+        let cid_b = Cid::for_blob_bytes(&bytes_b);
 
         // One record referencing A twice and B once.
         let value = Value::Map(vec![
@@ -440,7 +442,7 @@ mod tests {
     /// rejected and never stored.
     #[test]
     fn fetch_missing_blobs_rejects_bytes_that_do_not_hash_to_the_cid() {
-        let cid_a = Cid::for_bytes(b"the real blob");
+        let cid_a = Cid::for_blob_bytes(b"the real blob");
         let value = Value::Map(vec![(
             "image".to_string(),
             blob(cid_a, Some("image/png"), None),

@@ -2745,6 +2745,199 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn selected_records_returns_only_requested_values_and_statuses() {
+        // Oracle: explicit IDs receive one request-scoped status; only granted
+        // requested IDs carry values, while missing, denied and over-budget
+        // outcomes disclose neither values nor unrequested records.
+        let svc = service_with_records(None);
+        let (_, token) = svc
+            .world()
+            .issue("ann".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let mut peer = Peer::connect(svc, SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "selected_records",
+            "requestId": 1,
+            "capability": token.expose(),
+            "ids": ["key-0000", "key-0001", "not-present"],
+            "maxObjects": 1,
+            "maxBytes": 4096
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["type"], "selected_records");
+        assert_eq!(
+            reply["selection"][0],
+            serde_json::json!({"id":"key-0000","status":"granted"})
+        );
+        assert_eq!(
+            reply["selection"][1],
+            serde_json::json!({"id":"key-0001","status":"over_budget"})
+        );
+        assert_eq!(
+            reply["selection"][2],
+            serde_json::json!({"id":"not-present","status":"missing"})
+        );
+        assert_eq!(
+            reply["records"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec!["key-0000"]
+        );
+        let serialized = reply.to_string();
+        assert!(!serialized.contains("key-0002"));
+
+        let mut denied = Peer::connect(service_with_records(None), SessionConfig::default());
+        denied
+            .say(serde_json::json!({
+                "type": "selected_records",
+                "requestId": 1,
+                "capability": "not-a-capability",
+                "ids": ["key-0000"],
+                "maxObjects": 1,
+                "maxBytes": 4096
+            }))
+            .await;
+        let reply = denied.next().await.unwrap();
+        assert_eq!(
+            reply,
+            serde_json::json!({
+                "type": "selected_records", "requestId": 1,
+                "selection": [{"id": "key-0000", "status": "denied"}], "records": {}
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn selected_records_bounds_the_whole_serialized_response() {
+        // Oracle: the largest permitted selection, record values and escaped
+        // record keys still fit the whole serialized response cap. Values
+        // retain the world's existing independent 8 KiB per-record limit.
+        fn selected_id(n: usize) -> String {
+            format!("{}{n:06}", "\"".repeat(250))
+        }
+        struct MaximumSelection;
+        impl crate::world::WorldProgram for MaximumSelection {
+            fn records(&mut self) -> anyhow::Result<Option<String>> {
+                let records: crate::world::Records = (0..64)
+                    .map(|n| {
+                        (
+                            selected_id(n),
+                            serde_json::json!("x".repeat(crate::world::MAX_RECORD_VALUE_BYTES - 2)),
+                        )
+                    })
+                    .collect();
+                Ok(Some(serde_json::to_string(&records)?))
+            }
+        }
+        let svc = WorldService::new(
+            WorldHandle::spawn_with_program(
+                WorldCore::new("lobby", WorldLimits::default()).unwrap(),
+                Box::new(MaximumSelection),
+            ),
+            None,
+        );
+        let (_, token) = svc
+            .world()
+            .issue("ann".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let ids: Vec<_> = (0..64).map(selected_id).collect();
+        let mut peer = Peer::connect(svc, SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "selected_records", "requestId": 1, "capability": token.expose(),
+            "ids": ids, "maxObjects": 64, "maxBytes": MAX_RECORDS_PAGE_BYTES
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["selection"].as_array().unwrap().len(), 64);
+        assert!(
+            reply["selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["status"] == "granted")
+        );
+        assert_eq!(reply["records"].as_object().unwrap().len(), 64);
+        assert!(serde_json::to_vec(&reply).unwrap().len() <= MAX_RECORDS_PAGE_BYTES);
+    }
+
+    #[tokio::test]
+    async fn selected_records_rejects_invalid_bounds_and_counts_encoded_value_bytes() {
+        // Oracle: request bounds are strict, byte budgets count JSON VALUES
+        // (not keys), and joining makes the session token authoritative.
+        let svc = service_with_records(None);
+        let (_, token) = svc
+            .world()
+            .issue("ann".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let request = serde_json::json!({
+            "type": "selected_records", "requestId": 8, "capability": token.expose(),
+            "ids": ["key-0000"], "maxObjects": 1, "maxBytes": 1026
+        });
+        for patch in [
+            serde_json::json!({"ids": []}),
+            serde_json::json!({"ids": ["key-0000", "key-0000"]}),
+            serde_json::json!({"ids": [""]}),
+            serde_json::json!({"ids": ["é".repeat(129)]}),
+            serde_json::json!({"ids": (0..65).map(|n| format!("id-{n}")).collect::<Vec<_>>()}),
+            serde_json::json!({"maxObjects": 65}),
+            serde_json::json!({"maxBytes": MAX_RECORDS_PAGE_BYTES + 1}),
+            serde_json::json!({"requestId": 9_007_199_254_740_992_u64}),
+        ] {
+            let mut peer = Peer::connect(svc.clone(), SessionConfig::default());
+            let mut invalid = request.clone();
+            invalid
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            peer.say(invalid).await;
+            assert_eq!(peer.next().await.unwrap()["type"], "error");
+        }
+        let mut peer = Peer::connect(svc.clone(), SessionConfig::default());
+        peer.say(request.clone()).await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["requestId"], 8);
+        let value_bytes = serde_json::to_vec(&reply["records"]["key-0000"])
+            .unwrap()
+            .len();
+        assert_eq!(value_bytes, 1026);
+        assert_eq!(reply["selection"][0]["status"], "granted");
+        for patch in [
+            serde_json::json!({"maxBytes": 1025}),
+            serde_json::json!({"maxObjects": 0}),
+        ] {
+            let mut bounded = request.clone();
+            bounded
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            peer.say(bounded).await;
+            let reply = peer.next().await.unwrap();
+            assert_eq!(reply["selection"][0]["status"], "over_budget");
+            assert_eq!(reply["records"], serde_json::json!({}));
+            assert!(serde_json::to_vec(&reply).unwrap().len() <= MAX_RECORDS_PAGE_BYTES);
+        }
+        let mut joined = Peer::connect(svc, SessionConfig::default());
+        joined
+            .say(serde_json::json!({"type": "join", "capability": token.expose()}))
+            .await;
+        assert_eq!(joined.next().await.unwrap()["type"], "snapshot");
+        let mut request = request;
+        request["capability"] = serde_json::json!("invalid-frame-capability");
+        joined.say(request).await;
+        assert_eq!(
+            joined.next().await.unwrap()["selection"][0]["status"],
+            "granted"
+        );
+    }
+
+    #[tokio::test]
     async fn records_are_paged_prefixed_and_queryable_while_joined() {
         let svc = service_with_records(None);
         let (_, token) = svc

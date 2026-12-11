@@ -29,7 +29,10 @@ const DOOR_TOKEN = "svc-token-for-decisions-cli-test-0123456789";
 const LAPTOP_TOKEN = "fixture-page-token-for-cli-laptop-set-0001";
 const DOOR_COPY_TOKEN = "fixture-page-token-for-cli-door-copy-0002";
 
-async function serveDoor(store: FixtureDecisionsStore): Promise<{ base: string; close: () => Promise<void> }> {
+async function serveDoor(
+  store: FixtureDecisionsStore,
+  opts?: { failFirst?: number },
+): Promise<{ base: string; close: () => Promise<void>; seen: () => number }> {
   const fixture = JSON.stringify({
     service_tokens: [
       {
@@ -42,7 +45,16 @@ async function serveDoor(store: FixtureDecisionsStore): Promise<{ base: string; 
     ],
   });
   const deps: AuthDeps = { config: configFromEnv({ TENANCY_FIXTURE_JSON: fixture }), decisionsStore: store };
+  let seen = 0;
   const server: Server = createServer((req, res) => {
+    seen += 1;
+    if (opts?.failFirst !== undefined && seen <= opts.failFirst) {
+      // Transport-failure oracle (worker-route fix, 2026-12-11):
+      // the connection dies without an HTTP answer, exactly like
+      // a dropped egress attempt on the seat.
+      req.socket.destroy();
+      return;
+    }
     void (async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -67,6 +79,7 @@ async function serveDoor(store: FixtureDecisionsStore): Promise<{ base: string; 
   return {
     base: `http://127.0.0.1:${address.port}`,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    seen: () => seen,
   };
 }
 
@@ -351,7 +364,11 @@ test("list, draft and draft-put read and write through the door", async () => {
     ]);
     assert.ok(!list.stdout.includes(LAPTOP_TOKEN), "list must not print a set token");
 
-    const draft = { questions: {}, bulk: [{ qid: "cli-item#1", kind: "deferred" }], updatedAt: "2026-12-10T21:00:00.000Z" };
+    const draft = {
+      questions: {},
+      bulk: [{ qid: "cli-item#1", kind: "deferred" }],
+      updatedAt: "2026-12-10T21:00:00.000Z",
+    };
     const payloadPath = writeStoreFile(dir, "draft.json", draft);
     const put = await runCli(["draft-put", "cli-fresh-set", "--payload", payloadPath], doorEnv(server.base));
     assert.equal(put.code, 0, put.stderr);
@@ -363,5 +380,45 @@ test("list, draft and draft-put read and write through the door", async () => {
   } finally {
     await server.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("door reads retry transport failures and succeed when the door answers", async () => {
+  // Oracle (worker-route fix, 2026-12-11): the seat's egress
+  // drops individual connection attempts while the door stays
+  // healthy. A door that kills the first two connections without
+  // an HTTP answer must still serve the read on the third
+  // attempt — exit 0, the real index on stdout, exactly 3
+  // requests seen server-side.
+  const store = new FixtureDecisionsStore();
+  await store.putSet(laptopRecord("cli-retry-set"));
+  const server = await serveDoor(store, { failFirst: 2 });
+  try {
+    const list = await runCli(["list"], doorEnv(server.base));
+    assert.equal(list.code, 0, list.stderr);
+    const index = JSON.parse(list.stdout) as { sets: { setId: string }[] };
+    assert.deepEqual(
+      index.sets.map((s) => s.setId),
+      ["cli-retry-set"],
+    );
+    assert.equal(server.seen(), 3);
+  } finally {
+    await server.close();
+  }
+});
+
+test("door reads still fail when every attempt dies in transport", async () => {
+  // Oracle: the retry is bounded — a door that kills every
+  // connection yields exit 1 with "door unreachable" after
+  // exactly 3 attempts, never an infinite loop or a fake answer.
+  const store = new FixtureDecisionsStore();
+  const server = await serveDoor(store, { failFirst: Number.MAX_SAFE_INTEGER });
+  try {
+    const list = await runCli(["list"], doorEnv(server.base));
+    assert.equal(list.code, 1, list.stdout);
+    assert.match(list.stderr, /door unreachable/);
+    assert.equal(server.seen(), 3);
+  } finally {
+    await server.close();
   }
 });

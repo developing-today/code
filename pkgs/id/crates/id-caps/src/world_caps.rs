@@ -586,6 +586,15 @@ pub const NOTIFY_RATE_WINDOW_MS: u64 = 60_000;
 /// bounded by [`MAX_RECORDS_RESULT_PAGE_BYTES`] instead (#4888).
 pub const MAX_RECORDS_PAGE_BYTES: usize = 768 * 1024;
 
+/// Largest number of IDs one `selected_records` request may name. The
+/// request is a bounded explicit working set, not a bulk read: ordinary
+/// callers page the unfiltered records frame instead.
+pub const MAX_SELECTED_RECORDS: usize = 64;
+
+/// Largest UTF-8 ID allowed in a selected request; also bounds escaped
+/// status-only response overhead independently of the values budget.
+pub const MAX_SELECTED_RECORD_ID_BYTES: usize = 256;
+
 /// Bytes of [`MAX_EVENT_BYTES`] reserved for the `result_event`
 /// envelope around a `records.read` value: the outer
 /// `{"cap":"result","id":...,"ok":true,"value":...}` object (request

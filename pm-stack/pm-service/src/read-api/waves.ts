@@ -9,7 +9,7 @@
  * collector's existing snapshot landing is the only writer, and
  * these routes issue the same SELECTs the four existing routes
  * already issue. Surfaces whose data is not in these projections
- * (quota, events, digest, reports, /aa, /chat, today) stay on their
+ * (digest, reports, /aa, /chat, today; quota/events have separate snapshot readers) stay on their
  * current stacks until their own wave lands their projection; this
  * module does not fabricate them.
  *
