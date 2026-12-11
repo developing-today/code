@@ -186,6 +186,54 @@ describe("world page offline read model (#10927)", () => {
     expect(section?.querySelector("[data-world-working-set-results]")).not.toBeNull();
   });
 
+  it("shows a bounded live plan from authorized, locally saved records and clears it on disconnect", async () => {
+    // Oracle: only records received in the live authorized session and
+    // read back from this host/world snapshot can be ready. The projection
+    // reports IDs/status/counts only and is invalidated when the socket closes.
+    vi.resetModules();
+    FakeSocket.all.length = 0;
+    serviceWorker = new FakeServiceWorkerContainer();
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: serviceWorker });
+    sessionStorage.clear();
+    localStorage.clear();
+    document.body.innerHTML = worldPageMarkup();
+    await import("./world");
+    root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
+    q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
+    await clickWorldJoin(root);
+
+    const socket = FakeSocket.all.at(-1) as FakeSocket;
+    socket.open();
+    socket.deliver({
+      type: "snapshot",
+      snapshot: { world_id: "lobby", current_sequence: 1, participants: [{ id: 1, display_name: "ada" }] },
+    });
+    socket.deliver({
+      type: "records",
+      records: { small: "ok", private: "private-payload" },
+      next_after: null,
+    });
+
+    q<HTMLInputElement>("[data-world-working-set-ids]").value = "small, private, missing";
+    q<HTMLInputElement>("[data-world-working-set-max-objects]").value = "1";
+    q<HTMLInputElement>("[data-world-working-set-max-bytes]").value = "6";
+    q<HTMLButtonElement>("[data-world-working-set-plan]").click();
+
+    const results = q<HTMLOListElement>("[data-world-working-set-results]");
+    expect(results.textContent).toContain("small: ready");
+    expect(results.textContent).toContain("private: over_budget");
+    expect(results.textContent).toContain("missing: missing");
+    expect(results.textContent).not.toContain("private-payload");
+    expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("1 ready");
+
+    q<HTMLInputElement>("[data-world-capability]").value = "";
+    socket.close();
+    await vi.waitFor(() => {
+      expect(results.textContent).toBe("");
+      expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("Join");
+    });
+  });
+
   it("persists the snapshot store as frames arrive", async () => {
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
     await clickWorldJoin(root);
