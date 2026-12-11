@@ -4680,6 +4680,19 @@
       "notes": "Boundary-external suites: wired by #17718 in scripts-test.yml (each file asserted to exist, then run individually) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18012 (boundary-external census, lane 0900-IA)."
     },
     {
+      "id": "scripts.recovery.12518-authenticated-ui-check",
+      "paths": ["scripts/recovery/test_12518_authenticated_ui_check.py"],
+      "invocation": "python3 -I scripts/recovery/test_12518_authenticated_ui_check.py",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run #12518 authenticated UI capability-gap receipt test",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [12518]
+    },
+    {
       "id": "identity.go",
       "paths": [
         "pkgs/identity/auth/auth_logging_test.go",
