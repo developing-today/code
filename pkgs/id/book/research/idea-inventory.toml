@@ -775,7 +775,7 @@ kind = "open-question"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["pkgs/id/book/research/research-authority.md"]
+sources = ["pkgs/id/book/research/research-authority.md", "pkgs/id/crates/id-core/src/graph/delegation.rs", "https://github.com/developing-today/code/issues/22108"]
 depends_on = "graph delegation, agent lifetimes"
 unblocks = "offline policy decisions; IDEA-0574"
 
