@@ -1,0 +1,20 @@
+[app]
+id = "atlas-notes"
+name = "Atlas Notes"
+version = "0.1.0"
+description = "Find and open an exact note revision in a reader-scoped synthetic notebook."
+
+[program]
+kind = "local-service"
+source = "serve.py"
+
+[interfaces.cli]
+commands = ["search", "inspect", "open"]
+
+[interfaces.web]
+mode = "direct"
+route = "/atlas-notes"
+assets = ["web/index.html", "web/ui.js"]
+
+[resources]
+files = ["notebook.json", "stdio/main.py"]
