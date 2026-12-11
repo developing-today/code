@@ -126,3 +126,49 @@ test("scheduled D1 composition lands the selected registry atomically before not
     expect(calls).toEqual(["token", "fetch", "committed", "notified"]);
   } finally { handle.db.close(); }
 });
+
+test("scheduled hosted composition captures configured events in the active jurisdiction D1", async () => {
+  const calls: string[] = [];
+  const statementRows: Array<{ query: string; params: readonly AsyncSqlValue[] }> = [];
+  const selected: D1AtomicDatabaseLike = {
+    prepare(query) {
+      const entry = { query, params: [] as readonly AsyncSqlValue[] };
+      const statement: D1PreparedStatementLike = {
+        bind(...params) { entry.params = params; return statement; },
+        async all<T>() { return { success: true, results: [] as T[] }; },
+      };
+      statementRows.push(entry);
+      return statement;
+    },
+    async batch(statements) {
+      calls.push("atomic-batch");
+      expect(statements).toHaveLength(1);
+      expect(statementRows.at(-1)?.query).toContain("INSERT INTO pm_events_snapshots");
+      expect(statementRows.at(-1)?.params[2]).toBe("aggregator-events");
+      return [{ success: true }];
+    },
+  };
+  const poison: D1AtomicDatabaseLike = {
+    prepare() { throw new Error("wrong jurisdiction store"); },
+    async batch() { throw new Error("wrong jurisdiction store"); },
+  };
+  const config = {
+    ...configuration(calls),
+    async fetchFn(url: string) {
+      calls.push(`events-fetch:${url}`);
+      return Response.json({ events: [{ id: "e1" }], pagination: { snapshotAt: NOW } });
+    },
+  };
+
+  const report = await run({
+    TENANCY_DB: central("eu"),
+    HOSTED_COLLECTOR_CONFIG: config,
+    PM_TENANT_US_D1: poison,
+    PM_TENANT_EU_D1: selected,
+    PM_TENANT_FEDRAMP_D1: poison,
+    PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json",
+  });
+
+  expect(report.landedBoardIds).toEqual([]);
+  expect(calls).toEqual(["events-fetch:https://aggregator.test/api/events.json", "atomic-batch"]);
+});
