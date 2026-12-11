@@ -4,6 +4,11 @@
 //! payload are the same `idworld:` string; callers must print it only as
 //! the explicit result of `id world invite --share`.
 
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::Path;
+
+use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 
@@ -99,6 +104,25 @@ fn is_hex_id(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+pub(super) fn write_qr_svg(path: &Path, invitation: &str) -> Result<()> {
+    let svg = id_core::qr::svg(invitation).context("could not encode invitation as QR SVG")?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("could not create QR SVG at {}", path.display()))?;
+    file.write_all(svg.as_bytes())
+        .with_context(|| format!("could not write QR SVG at {}", path.display()))?;
+    file.sync_all()
+        .with_context(|| format!("could not finish QR SVG at {}", path.display()))?;
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -126,6 +150,9 @@ mod tests {
         assert_eq!(paste, qr_payload);
         assert!(paste.starts_with("idworld:invite:v1:"));
 
+        let svg = id_core::qr::svg(&paste).unwrap();
+        assert_eq!(id_core::qr::decode_svg(&svg).unwrap(), paste);
+
         let decoded = WorldInvitation::decode(&paste).unwrap();
         assert_eq!(decoded.node, invitation.node);
         assert_eq!(decoded.world, "arena");
@@ -133,6 +160,26 @@ mod tests {
         assert_eq!(decoded.module_hash, invitation.module_hash);
         assert_eq!(decoded.release_identity, invitation.release_identity);
         assert_eq!(decoded.publisher, invitation.publisher);
+    }
+
+    #[test]
+    fn qr_svg_writer_creates_a_private_file_without_overwriting() {
+        let invitation = invitation().encode().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("invitation.svg");
+
+        super::write_qr_svg(&path, &invitation).unwrap();
+        let svg = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(id_core::qr::decode_svg(&svg).unwrap(), invitation);
+        assert!(super::write_qr_svg(&path, "replacement").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
     }
 
     #[test]
