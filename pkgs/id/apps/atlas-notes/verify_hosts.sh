@@ -30,6 +30,7 @@ cleanup() {
     rm -rf "$runtime"
 }
 trap cleanup EXIT
+python3 "$app_dir/verify_shelf.py"
 (cd "$id_workspace" && cargo build --locked --target-dir "$id_target" -p id-core --bin id-atlas-notes)
 (cd "$id_workspace" && cargo build --locked --target-dir "$id_target" -p id-directory --bin id-atlas-notes-access)
 (cd "$atlas_workspace" && cargo build --locked --target-dir "$atlas_target" -p atlas-search --bin atlas-search)
