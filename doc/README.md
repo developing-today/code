@@ -5,7 +5,7 @@ This page says where each kind of document lives in this repository and how it c
 ## Recent implementation records
 
 - [`id join <ticket>` (#22017)](2026-12-11T13-52-48Z_feature_id-join-ticket/2026-12-11T13-52-48Z_feature_id-join-ticket.md) — initial scope and fail-closed CLI boundary; lane code-g.
-
+- [Remove the unsupported v1 MCP presence setter (#22376)](2026-12-11T14-50-00Z_design_id_mcp_presence_removal/2026-12-11T14-50-00Z_design_id_mcp_presence_removal.md) — remove `presence.set` from the pinned agents-in-worlds MCP surface instead of adding a protocol frame; resolved WEB-13 and IDEA-0318; lane code-j.
 - [ID pickup review and patch handoff](2026-12-11_id-pickup-review/README.md) — December 10 Central. Cross-host apps, Atlas search and hosting, game engines, input and ESP32, producer patch dispositions, and the current issue order.
 
 - [ID research fan-out — Phase 1 start approval and verification of record](2026-12-09T15-35-25Z_report_id-phase1-verification/README.md) — Drew approved starting Phase 1 of #18437 on 2026-12-09; verification against main and the GitHub API shows Phase 1 (nine tracks A–I) was already executed 2026-12-02/03: nine dated records (~1.52 MB), book chapters, all nine track PRs merged, inventory accounting cross-checked (652 entries). No duplicate fan-out launched; the open remainder is Phase 2's filing backlog (512 entries without issues).

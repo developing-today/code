@@ -197,8 +197,8 @@ not embarrassments to smooth over. The surveys recorded 56 of them: the
 README gives `list` an `ls` alias the parser does not have (CLI-1);
 the README's Cargo quick start misdescribed `--no-default-features` (CLI-2, fixed with DES-10);
 the hosted Worker README's route list describes a first slice the code
-has passed (WEB-9); the MCP v1 tool list contains `presence.set`, a tool
-the bridge refuses on every call (WEB-13); `README.original.md` is not an
+has passed (WEB-9); the MCP v1 tool list once contained `presence.set`, a tool
+the bridge refused on every call (WEB-13, resolved by removing it in #22376); `README.original.md` is not an
 original README at all but the earliest ID concept sketch, with an access
 model the capability system replaced (DES-8; it now carries a status header stating that). Where a chapter meets one,
 it states the source behaviour, names the disagreement by its survey
