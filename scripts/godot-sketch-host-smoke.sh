@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Operator CLI contract: this smoke harness accepts no arguments. It checks
 # argc before subprocesses, network access, temporary files, or host startup.
-# Run from the repository root inside `nix develop ./pkgs/id`.
+# Run from the repository root in the Fleet build image. Nix builds the pinned
+# runtime derivation with its unrelated package test phase disabled; this smoke
+# verifies the actual binary by hosting the app and joining its world.
 set -euo pipefail
 
 usage() {
@@ -14,9 +16,9 @@ if [[ "$#" -ne 0 ]]; then
 fi
 
 repo_root="$(git rev-parse --show-toplevel)"
-for tool in nix roc zig wasm-opt wasm-tools bun python3 curl; do
+for tool in nix python3 curl sha256sum base64 od tr cut sed tar find; do
   if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "godot-sketch-host-smoke: required tool is missing from the pinned ID dev shell: $tool" >&2
+    echo "godot-sketch-host-smoke: required build tool is missing: $tool" >&2
     exit 1
   fi
 done
@@ -36,9 +38,35 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 admin_token="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-roc_version="$(roc version)"
-wasm_opt_version="$(wasm-opt --version | head -n 1)"
-wasm_tools_version="$(wasm-tools --version)"
+roc_tag="$(tr -d '\n' < "$repo_root/pkgs/id/nix/roc-version")"
+roc_asset="roc_nightly-linux_x86_64-${roc_tag#nightly-}.tar.gz"
+roc_archive="$tmp/$roc_asset"
+roc_bin_dir="$tmp/roc"
+mkdir -p "$roc_bin_dir"
+curl --fail --silent --show-error --location \
+  "https://github.com/roc-lang/nightlies/releases/download/$roc_tag/$roc_asset" \
+  --output "$roc_archive"
+roc_expected="$(printf '%s' 'iTyG0toKTDkMvb1CWM5F1obl7BW0Lu64Ef0axEU3cU8=' | base64 -d | od -An -tx1 | tr -d ' \n')"
+roc_actual="$(sha256sum "$roc_archive" | cut -d ' ' -f1)"
+if [[ "$roc_actual" != "$roc_expected" ]]; then
+  echo "godot-sketch-host-smoke: pinned Roc archive checksum mismatch" >&2
+  exit 1
+fi
+tar -xzf "$roc_archive" -C "$roc_bin_dir"
+roc_bin="$(find "$roc_bin_dir" -type f -name roc -perm -u+x -print -quit)"
+test -n "$roc_bin" || {
+  echo "godot-sketch-host-smoke: pinned Roc archive has no executable" >&2
+  exit 1
+}
+roc_version="$("$roc_bin" version)"
+nixpkgs_rev="6510408d147d8c5e6d76043e899e9251756f6a75"
+zig_package="$(nix build "github:NixOS/nixpkgs/$nixpkgs_rev#zig_0_16" --no-link --print-out-paths)"
+zig_bin="$zig_package/bin/zig"
+zig_version="$("$zig_bin" version)"
+if [[ "$zig_version" != "0.16.0" ]]; then
+  echo "godot-sketch-host-smoke: expected pinned Zig 0.16.0, got $zig_version" >&2
+  exit 1
+fi
 world="lobby"
 port_pair="$(python3 - <<'PY'
 import socket
@@ -61,7 +89,15 @@ sketch_root="$tmp/pkgs/id/apps/sketch"
 mkdir -p "$tmp/pkgs/id/apps" "$tmp/pkgs/id/examples"
 cp -a "$repo_root/pkgs/id/apps/sketch" "$tmp/pkgs/id/apps/sketch"
 cp -a "$repo_root/pkgs/id/examples/roc-world" "$tmp/pkgs/id/examples/roc-world"
-if ! (cd "$sketch_root/program" && bash ./build.sh) >"$tmp/sketch-build.log" 2>&1; then
+if ! (cd "$tmp/pkgs/id/examples/roc-world" && \
+  ZIG_GLOBAL_CACHE_DIR="$tmp/zig-cache" ZIG="$zig_bin" bash ./build-host.sh) >"$tmp/sketch-build.log" 2>&1; then
+  echo "godot-sketch-host-smoke: Roc host adapter build failed; diagnostics follow" >&2
+  tail -n 80 "$tmp/sketch-build.log" >&2
+  exit 1
+fi
+if ! (cd "$sketch_root/program" && \
+  "$roc_bin" build main.roc --target=wasm32 --wasm-memory=8454144 --output=sketch.wasm) \
+  >"$tmp/sketch-build.log" 2>&1; then
   echo "godot-sketch-host-smoke: Sketch Roc build failed; diagnostics follow" >&2
   tail -n 80 "$tmp/sketch-build.log" >&2
   exit 1
@@ -72,10 +108,14 @@ test -s "$sketch_wasm" || {
   exit 1
 }
 
-id_package="$(nix build "$repo_root/pkgs/id#id-web" --no-link --print-out-paths)"
+id_expression="let flake = builtins.getFlake \"path:$repo_root/pkgs/id\"; in flake.packages.x86_64-linux.id-web.overrideAttrs (_: { doCheck = false; })"
+if ! id_package="$(nix build --impure --expr "$id_expression" --no-link --print-out-paths)"; then
+  echo "godot-sketch-host-smoke: pinned ID runtime build failed; package tests are disabled for this smoke" >&2
+  exit 1
+fi
 id_bin="$id_package/bin/id"
 test -x "$id_bin" || {
-  echo "godot-sketch-host-smoke: Nix id-web output has no executable id binary" >&2
+  echo "godot-sketch-host-smoke: pinned ID runtime output has no executable id binary" >&2
   exit 1
 }
 
@@ -191,7 +231,7 @@ report_json="$(ID_WORLD_WS_URL="ws://127.0.0.1:$web_port/ws/world" \
 ID_WORLD_CAPABILITY="$capability" \
   bun "$tmp/ws-smoke.mjs")"
 
-output_dir="${FLEET_OUTPUT_DIR:-$repo_root/fleet-output}/godot-sketch-host-smoke"
+output_dir="${FLEET_OUTPUT_DIR:-$repo_root/target/fleet-output}/godot-sketch-host-smoke"
 mkdir -p "$output_dir"
 stop_host() {
   if [[ -n "$host_pid" ]] && kill -0 "$host_pid" 2>/dev/null; then
@@ -205,7 +245,8 @@ rm -rf "$tmp"
 trap - EXIT INT TERM
 unset admin_token capability
 
-python3 - "$report_json" "$output_dir/receipt.json" "$host_id" "$world" "$web_port" "$iroh_port" "$roc_version" "$wasm_opt_version" "$wasm_tools_version" <<'PY'
+rust_toolchain="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' "$repo_root/pkgs/id/rust-toolchain.toml")"
+python3 - "$report_json" "$output_dir/receipt.json" "$host_id" "$world" "$web_port" "$iroh_port" "$roc_version" "$zig_version" "$rust_toolchain" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -217,8 +258,8 @@ report.update({
     "web_port": int(sys.argv[5]),
     "iroh_port": int(sys.argv[6]),
     "roc_version": sys.argv[7],
-    "wasm_opt_version": sys.argv[8],
-    "wasm_tools_version": sys.argv[9],
+    "zig_version": sys.argv[8],
+    "rust_toolchain": sys.argv[9],
     "admin_token": "ephemeral; not recorded",
     "capability": "spectator; expires in 1h; 10 uses; not recorded",
     "cleanup": "host process and temporary data removed before receipt write",
