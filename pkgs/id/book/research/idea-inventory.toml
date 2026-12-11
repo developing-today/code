@@ -5,7 +5,7 @@
 # Every upstream row (IDEA-0001..IDEA-0541) is upstream-verbatim except for additive IDEA-#### tokens in
 # depends_on/unblocks that make each edge symmetric; IDEA-0542..IDEA-0650 are the 109 Phase 1-2 ideas this branch's aggregation adds on top
 # (renumbered from the next free upstream ID; the old->new table is in doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md §8).
-# 660 entries, 531 symmetric DAG edges; 439 recorded, 183 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 2 landed.
+# 660 entries, 531 symmetric DAG edges; 436 recorded, 183 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 5 landed.
 # IDEA-#### IDs are stable: never renumber; append new entries at the end. Fields: id, title, statement,
 # area, kind, size (S/M/L/XL), tier (1 foundation, 2 programme, 3 item, 4 set-aside),
 # status (open-issue | recorded | partially-landed | landed | set-aside | inferred), sources, issues,
@@ -20,7 +20,9 @@ kind = "half-design"
 size = "L"
 tier = 1
 status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T09-15-00Z_design_id_capability_model/2026-11-08T09-15-00Z_design_id_capability_model.md"]
+sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T09-15-00Z_design_id_capability_model/2026-11-08T09-15-00Z_design_id_capability_model.md", "pkgs/id/crates/id-caps/src/cap_disclosure.rs", "doc/2026-12-11T15-44-00Z_feature_id22045_capability_disclosure/2026-12-11T15-44-00Z_feature_id22045_capability_disclosure.md"]
+issues = ["https://github.com/developing-today/code/issues/22045"]
+# Slice 1: typed requested/derived disclosure; release persistence and admission wiring remain.
 depends_on = "capability registry schema; Capability taxonomy v0"
 unblocks = "capability diff semantics, certification, least-privilege audits; Certification; diff semantics; custom-compiled platforms; IDEA-0534, IDEA-0542, IDEA-0544, IDEA-0545, IDEA-0551, IDEA-0556, IDEA-0582, IDEA-0588, IDEA-0615"
 
@@ -32,21 +34,25 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
+status = "partially-landed"
 sources = ["doc/2026-11-01_design_id2028.md"]
+issues = ["https://github.com/developing-today/code/issues/22046"]
+# oc-code-05: discovery confines app.toml to its own canonical app folder;
+# property oracle covers contained/sibling/external targets and failure isolation.
+# Explicit reload and the full core acceptance bundle remain tracked by #22046.
 depends_on = "Capability taxonomy; app packaging"
 unblocks = "First ID apps; app discovery; IDEA-0588"
 
 [[idea]]
 id = "IDEA-0003"
 title = "SQL/PGQ graph query as a capability boundary"
-statement = "Graph query access over ID triples is a capability with a boundary (#5909), not a store login; table queries carry a sensitivity classification (#5817)."
+statement = "Graph query access over ID triples is a capability with a boundary (#5909), not a store login; table queries carry a sensitivity classification (#5817). Graph-wide classification composition now has a direct evaluator policy seam; classified bearer-cap serving, row/field filtering and table-query notices remain."
 area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "pkgs/id/crates/id-caps/src/query_policy.rs", "pkgs/id/crates/id-caps/tests/query_policy.rs", "doc/2026-12-11T15-45-00Z_feature_graph_query_classification/README.md"]
 depends_on = "capability model, triple model"
 unblocks = "query front doors, Atlas projectors; IDEA-0497, IDEA-0500, IDEA-0551, IDEA-0566, IDEA-0567, IDEA-0571"
 
@@ -58,6 +64,9 @@ area = "capabilities"
 kind = "half-design"
 size = "L"
 tier = 1
+# #22048 slice: declaration.rs property test proves suspended declarations
+# expire absolutely, retain immutable audit records, and cannot resume after
+# tick marks them stale. Heartbeat/session TTL and persistent deployment remain.
 status = "recorded"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "capability model, provider security model (#5905)"
@@ -71,8 +80,9 @@ area = "authority-and-trust"
 kind = "half-design"
 size = "L"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/identity-directory-groups.md", "doc/2026-10-30T19-11-04Z_investigation_trust_visibility_model/2026-10-30T19-11-04Z_investigation_trust_visibility_model.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/identity-directory-groups.md", "doc/2026-10-30T19-11-04Z_investigation_trust_visibility_model/2026-10-30T19-11-04Z_investigation_trust_visibility_model.md", "pkgs/id/crates/id-events/src/event_store/writer_set.rs (#22049 retained event to OwnerVersion bridge; claim discovery and frontier-historical group resolution remain open)"]
+issues = [22049]
 depends_on = "writer sets, event store ingest outcomes; Writer-set objects"
 unblocks = "federation, knowledge layer, discovery; Boards moderation; discovery of uncounted claims; recommendations; IDEA-0558, IDEA-0567, IDEA-0576, IDEA-0598"
 
@@ -116,7 +126,7 @@ unblocks = "hosted editions, IndexedDB production wiring, offline; outbox delive
 [[idea]]
 id = "IDEA-0008"
 title = "Writer sets v2: view-as-object and set algebra"
-statement = "Writer sets evolve to v2 — views as objects, set algebra, federation and discovery v2 — over the shipped v1 projection and discovery (#5545)."
+statement = "Writer sets evolve to v2 — views as objects, set algebra, federation and discovery v2 — over the shipped v1 projection and discovery (#5545). First implementation slice: canonical idset.view descriptor bodies (code#22059)."
 area = "authority-and-trust"
 kind = "proposal"
 size = "L"
@@ -135,7 +145,7 @@ kind = "half-design"
 size = "M"
 tier = 1
 status = "recorded"
-sources = ["pkgs/id/book/research/lifecycle.md"]
+sources = ["pkgs/id/book/research/lifecycle.md", "pkgs/id/crates/id-store/src/namespace_registry.rs", "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs", "pkgs/id/docs/2026-12-11T16-30-00Z_design_namespace_resolution_context/2026-12-11T16-30-00Z_design_namespace_resolution_context.md"]
 depends_on = "namespace registry, URI scheme #9117"
 unblocks = "#9107/#9116/#9122 namespace work; IDEA-0542, IDEA-0561, IDEA-0562, IDEA-0597, IDEA-0604, IDEA-0629"
 
@@ -147,8 +157,8 @@ area = "identity"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/implementation-plan.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/implementation-plan.md", "pkgs/id/examples/roc-world/ABI.md", "pkgs/id/crates/id-worlds/src/sandbox.rs", "pkgs/id/crates/id-worlds/src/program_bundle.rs", "doc/2026-12-11T15-55-00Z_design_guest_abi_refusal/2026-12-11T15-55-00Z_design_guest_abi_refusal.md", "doc/2026-12-11T18-50-00Z_design_guest_profile_pin/2026-12-11T18-50-00Z_design_guest_profile_pin.md"]
 depends_on = "Roc ABI, sandbox"
 unblocks = "all guest app proofs; IDEA-0552, IDEA-0616"
 
@@ -202,8 +212,13 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/ARCHITECTURE.md"]
+status = "open-issue"
+sources = [
+  "pkgs/id/ARCHITECTURE.md",
+  "pkgs/id/tests/store_port_boundary.rs",
+  "pkgs/id/crates/id-store/src/port_adapter.rs",
+]
+issues = [22070]
 depends_on = "Crate split"
 unblocks = "Atlas integration; alternative backends; IDEA-0543, IDEA-0555, IDEA-0557, IDEA-0563, IDEA-0564, IDEA-0567, IDEA-0568, IDEA-0626"
 
@@ -264,13 +279,13 @@ unblocks = "importers, backlinks, AI over notes, graph apps; Notion importer #65
 [[idea]]
 id = "IDEA-0019"
 title = "The id:// URI scheme"
-statement = "A portable `id://` URI scheme names objects and namespaces in text form, with per-namespace handlers and encodings (#9117). Parser/serializer and namespace selection exist in id-core; #22072 adds the canonical-length check after IDNA expansion, with an exact-boundary regression and property round-trip tests. End-to-end handler dispatch and extension-encoding adoption remain to be proven."
+statement = "A portable `id://` URI scheme names objects and namespaces in text form, with per-namespace handlers and encodings (#9117). Parser/serializer and namespace selection exist in id-core; #22072 adds the canonical-length check after IDNA expansion, with an exact-boundary regression and property round-trip tests. PR #22419 adds runtime dispatch of the selected namespace handler with an extension-decoder callback, covered by an end-to-end regression."
 area = "discovery"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "open-issue"
-sources = ["pkgs/id/book/design/foundations.md", "pkgs/id/crates/id-core/src/id_uri.rs", "pkgs/id/crates/id-core/src/id_namespace.rs"]
+status = "landed"
+sources = ["pkgs/id/book/design/foundations.md", "pkgs/id/crates/id-core/src/id_uri.rs", "pkgs/id/crates/id-core/src/id_namespace.rs", "https://github.com/developing-today/code/pull/22419"]
 issues = [22072]
 depends_on = "content addressing"
 unblocks = "graph apps item 15, federation addressing, walk skeleton; IDEA-0561, IDEA-0597, IDEA-0629; IDEA-0661"
@@ -296,9 +311,10 @@ area = "hosting"
 kind = "proposal"
 size = "L"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/charter.md"]
-depends_on = "signed inputs, policy snapshots"
+status = "partial"
+sources = ["pkgs/id/book/research/charter.md", "pkgs/id/tests/bridge_fixtures.rs", "pkgs/id/hosted-worker/test/bridge-store.test.ts"]
+depends_on = "signed inputs, bounded waiting policy, fixed clock and finite causal cut"
+evidence = "#22076 adds one byte-exact native/hosted ingest cut covering out-of-order wait/release, duplicate delivery, invalid signature refusal and canonical chain projection. This is partial: no full authorization policy snapshot, visible application projection, fork/frozen equivalence, or broad policy matrix."
 unblocks = "cross-backend conformance, operations parity scripts; IDEA-0630"
 
 [[idea]]
@@ -756,13 +772,14 @@ unblocks = "trustworthy performance claims, DoS resistance evidence; IDEA-0587, 
 [[idea]]
 id = "IDEA-0056"
 title = "Attenuated capabilities: delegation only narrows"
-statement = "A capability may be passed on only in a weaker form; delegation narrows and never widens, for world access and agent delegation alike."
+statement = "A capability may be passed on only in a weaker form; delegation narrows and never widens, for world access and agent delegation alike. The world-capability narrowing path has regression coverage; agent delegation now has a property oracle over all recognized scope bits, proving issuance succeeds iff the requested scopes fit the role's implied ceiling. Broader invite and selective-sharing paths remain to be reconciled."
 area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-10-09T09-59-07Z_design_attenuated_capabilities/2026-10-09T09-59-07Z_design_attenuated_capabilities.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-10-09T09-59-07Z_design_attenuated_capabilities/2026-10-09T09-59-07Z_design_attenuated_capabilities.md", "pkgs/id/crates/id-caps/src/agent_delegation.rs", "pkgs/id/crates/id-caps/src/world_scopes.rs", "https://github.com/developing-today/code/issues/22107"]
+issues = [22107]
 depends_on = "capability model; Signed events; group membership; IDEA-0572"
 unblocks = "agent delegations, invite delegation, selective-sharing grants; Invites; cross-world access; delegation"
 
@@ -775,7 +792,7 @@ kind = "open-question"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["pkgs/id/book/research/research-authority.md"]
+sources = ["pkgs/id/book/research/research-authority.md", "pkgs/id/crates/id-core/src/graph/delegation.rs", "https://github.com/developing-today/code/issues/22108"]
 depends_on = "graph delegation, agent lifetimes"
 unblocks = "offline policy decisions; IDEA-0574"
 
@@ -800,8 +817,9 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions.md", "https://github.com/developing-today/code/pull/22517"]
+# #22110 slice: compile-time imports reject uncertified/unknown used sets, including empty reports; signed exception records and admin runtime grants remain.
 depends_on = "capability model, audit; Capability model; package import policy"
 unblocks = "provider admission at scale; Certification tooling; observability of exceptions"
 
@@ -822,27 +840,35 @@ unblocks = "permission UX, capability-change notices on reconnect; Safe app/worl
 [[idea]]
 id = "IDEA-0061"
 title = "Capability-class assignment design pass for newly registered cap names"
-statement = "A capability name registered after the shipped class table carries CLASS_UNKNOWN (always disclosing) until a design pass assigns it a class."
+statement = "The newly registered outbound capabilities http.request and ws.connect reuse the existing net.out class because both preserve the operator host-and-port allowlist boundary."
 area = "capabilities"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/crates/id-caps/src/cap_class.rs:21"]
-depends_on = "#5999 §2.4 class table, #13004 precedent"
+status = "landed"
+sources = [
+  "doc/2026-12-11T16-11-00Z_design_id_new_network_capability_classes/2026-12-11T16-11-00Z_design_id_new_network_capability_classes.md",
+  "pkgs/id/crates/id-caps/src/cap_class.rs",
+  "pkgs/id/crates/id-caps/src/world_caps/catalog.rs",
+  "https://github.com/developing-today/code/pull/21662",
+  "https://github.com/developing-today/code/issues/22112",
+]
+issues = [22112, 21545, 21547, 13004, 5999]
+depends_on = "#5999 §2.2–2.4 class semantics; #13004 capability-class assignment precedent; #21545 and #21547 provider contracts"
 unblocks = "precise change-notice disclosure for new capabilities"
 
 [[idea]]
 id = "IDEA-0062"
-title = "Capability-declaration open questions: key rotation and federation-scope admission"
-statement = "Two open questions routed to parent #5686 — key-rotation semantics and federation-scope admission — are explicitly not answered; a rotated key is conservatively a new provider identity."
+title = "Capability-declaration defaults: key rotation and federation-scope admission"
+statement = "A rotated key is a new provider identity with no inherited admission or grants; each registry must configure and locally admit a federation-scoped declaration before it becomes live."
 area = "capabilities"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/crates/id-caps/src/declaration.rs:18"]
-depends_on = "#5686 parent ruling"
+status = "partially-landed"
+sources = ["pkgs/id/crates/id-caps/src/declaration.rs:18", "doc/2026-12-11T17-17-23Z_design_id_federated_provider_admission/2026-12-11T17-17-23Z_design_id_federated_provider_admission.md", "https://github.com/developing-today/code/issues/22114"]
+issues = [22114]
+depends_on = "federation intent configured independently at each registry; key-lineage proofs are not implemented"
 unblocks = "provider key rotation, federated cap admission"
 
 [[idea]]
@@ -1998,13 +2024,14 @@ unblocks = "hosted onboarding, account recovery"
 [[idea]]
 id = "IDEA-0151"
 title = "Stale serve-lock recovery path"
-statement = "The surveys record no code path that detects or clears a `.iroh-serve.lock` left by a dead process, and no documented manual removal procedure — the gap is recorded, not prescribed."
+statement = "On Unix, a `.iroh-serve.lock` left by a dead process is detected and cleared automatically: `get_serve_info` and `publish_serve_lock_reclaiming_stale_locked` in `pkgs/id/crates/id-cli/src/commands/serve.rs` probe the recorded PID through `is_process_alive` and remove the lock only when the owner is dead, under the stable `.iroh-serve.lock.guard` sidecar lock; Linux PID-reuse detection needs both recorded and current start times. Non-Unix platforms, malformed locks and copied locks naming an unrelated live PID are not reclaimed and need the documented manual removal (#22217)."
 area = "identity"
 kind = "open-question"
 size = "S"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/operations/troubleshooting.md"]
+status = "landed"
+sources = ["pkgs/id/book/operations/troubleshooting.md", "pkgs/id/crates/id-cli/src/commands/serve.rs", "pkgs/id/crates/id-cli/src/commands/serve/process.rs"]
+issues = [22217]
 depends_on = "—"
 unblocks = "operator recovery after crashes"
 
@@ -4196,14 +4223,15 @@ unblocks = "quotation and annotation features"
 
 [[idea]]
 id = "IDEA-0318"
-title = "presence.set: a pinned tool that can never succeed"
-statement = "The v1 MCP tool list pins `presence.set`, but the bridge refuses it unconditionally with NoFrameMapping because presence is the join itself and no presence frame exists (WEB-13) — the surface needs a design decision: a presence frame or removal from the pinned set."
+title = "presence.set: removed from the pinned v1 tool surface"
+statement = "Resolved 2026-12-11 by #22376: remove unsupported `presence.set` from the pinned v1 MCP definitions and dispatch rather than adding a protocol frame. Presence remains connection-scoped through world.join/world.leave; direct calls to the removed name return UnknownTool. Original question: The v1 MCP tool list pins `presence.set`, but the bridge refuses it unconditionally with NoFrameMapping because presence is the join itself and no presence frame exists (WEB-13) — the surface needs a design decision: a presence frame or removal from the pinned set."
 area = "platform-and-language"
 kind = "open-question"
 size = "S"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/concepts/mcp-and-agents.md"]
+status = "landed"
+issues = [22376]
+sources = ["pkgs/id/book/concepts/mcp-and-agents.md", "pkgs/id/crates/id-caps/tests/mcp_bridge_surface.rs", "https://github.com/developing-today/code/pull/22454"]
 depends_on = "shell contract frame vocabulary"
 unblocks = "a coherent v1 agent surface"
 
