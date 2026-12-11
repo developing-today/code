@@ -10,7 +10,7 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
 const response=(status,body={})=>({ok:status>=200&&status<300,status,json:async()=>body});
 async function fixture(){
  const els={},events={},storage=new Map([['bedaway-device','installation-id'],['bedaway-store','private-store'],['unrelated','keep']]);
- const element=()=>({innerHTML:'',textContent:'',open:false,returnValue:'',onsubmit:null,close(){this.open=false},showModal(){this.open=true},setAttribute(){},removeAttribute(){}});
+ const element=()=>{const el={innerHTML:'',open:false,returnValue:'',onsubmit:null,close(){this.open=false},showModal(){this.open=true},setAttribute(){},removeAttribute(){}};Object.defineProperty(el,'textContent',{get(){return this.innerHTML.replace(/<[^>]*>/g,'')},set(value){this.innerHTML=String(value)}});return el};
  let handle=async()=>response(200,{stores:[]});let requests=0;
  const ctx=vm.createContext({console,URL,Intl,Date,crypto:webcrypto,window:{scrollTo(){}},document:{querySelector:s=>els[s]??=element(),querySelectorAll:()=>[],addEventListener:(type,fn)=>(events[type]??=[]).push(fn)},localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},fetch:(...args)=>{requests++;return handle(...args)}});
  const run=s=>vm.runInContext(s,ctx);
