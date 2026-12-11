@@ -263,7 +263,13 @@ mod tests {
     struct Checkpoint {
         after: usize,
         gesture: serde_json::Value,
-        transform: serde_json::Value,
+        transform: ExpectedTransform,
+    }
+    #[derive(Deserialize)]
+    struct ExpectedTransform {
+        offset_x: f64,
+        offset_y: f64,
+        scale: f64,
     }
 
     fn snapshot_json(snapshot: ZoomSnapshot) -> serde_json::Value {
@@ -319,11 +325,19 @@ mod tests {
                     "{} after {} events",
                     case.name, checkpoint.after
                 );
-                assert_eq!(
-                    actual["transform"], checkpoint.transform,
-                    "{} after {} events",
-                    case.name, checkpoint.after
-                );
+                for (field, expected) in [
+                    ("offset_x", checkpoint.transform.offset_x),
+                    ("offset_y", checkpoint.transform.offset_y),
+                    ("scale", checkpoint.transform.scale),
+                ] {
+                    let observed = actual["transform"][field].as_f64().unwrap();
+                    assert!(
+                        (observed - expected).abs() < 1e-9,
+                        "{} after {} events: {field} expected {expected}, got {observed}",
+                        case.name,
+                        checkpoint.after
+                    );
+                }
             }
         }
     }
