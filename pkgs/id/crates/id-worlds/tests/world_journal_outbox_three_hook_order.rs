@@ -118,8 +118,8 @@ fn world_journal_partial_outbox_retries_only_failed_hook() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.add_outbox_hook(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_flag, c1.clone())));
-    pipeline.add_outbox_hook(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_flag.clone(), c2.clone())));
+    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_flag, c1.clone())));
+    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_flag.clone(), c2.clone())));
     let admission = WorldJournalAdmission::new(pipeline);
     let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(10)).unwrap());
 
@@ -129,8 +129,8 @@ fn world_journal_partial_outbox_retries_only_failed_hook() {
     assert_eq!(c2.load(Ordering::SeqCst), 0);
 
     fail_flag.store(false, Ordering::SeqCst);
-    let report = admission.pipeline().retry_outbox(&op("wj-part-1")).unwrap();
-    assert_eq!(report.delivered.len(), 1);
+    let still_pending = admission.pipeline().retry_outbox().unwrap();
+    assert!(still_pending.is_empty());
     assert_eq!(c1.load(Ordering::SeqCst), 1);
     assert_eq!(c2.load(Ordering::SeqCst), 1);
 }
