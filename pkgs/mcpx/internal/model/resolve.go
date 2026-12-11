@@ -300,21 +300,13 @@ func (r *profileRouter) provider(name string) (Provider, error) {
 	if !configured {
 		return nil, fmt.Errorf("model: provider %s is not configured: %w", name, ErrUnavailable)
 	}
-	base := settings.BaseURL
-	if base == "" {
-		base = defaultBaseURLs[name]
-	}
-	if base == "" {
+	if settings.BaseURL == "" && defaultBaseURLs[name] == "" {
 		return nil, fmt.Errorf("model: provider %s has no baseURL: %w", name, ErrUnavailable)
 	}
-	key := ""
-	if settings.APIKeyEnv != "" {
-		key = r.lookup(settings.APIKeyEnv)
-		if key == "" {
-			return nil, fmt.Errorf("model: provider %s API key variable %q is unset: %w", name, settings.APIKeyEnv, ErrUnavailable)
-		}
+	if settings.APIKeyEnv != "" && r.lookup(settings.APIKeyEnv) == "" {
+		return nil, fmt.Errorf("model: provider %s API key variable %q is unset: %w", name, settings.APIKeyEnv, ErrUnavailable)
 	}
-	return NewOpenAIProvider(name, base, key, r.cfg.Timeout), nil
+	return configuredWithSettings(r.cfg, name, settings, r.lookup), nil
 }
 
 // resolveAuto keeps the profile router's auto path aligned with Resolve's
@@ -421,22 +413,5 @@ func resolveAuto(cfg Config, lookup func(string) string) (Provider, error) {
 // configured builds the OpenAI-compatible backend for a named provider,
 // honouring model.baseURL and model.apiKeyEnv.
 func configured(cfg Config, name string, lookup func(string) string) Provider {
-	base := cfg.BaseURL
-	if base == "" {
-		base = defaultBaseURLs[name]
-	}
-	key := ""
-	if cfg.APIKeyEnv != "" {
-		key = lookup(cfg.APIKeyEnv)
-	}
-	p := NewOpenAIProvider(name, base, key, cfg.Timeout)
-	// The default is this provider's only when it is bare or names this
-	// provider: stripping another provider's prefix would send its
-	// model to this endpoint (the routing guarantee again). A
-	// mismatched default is no default -- a call naming no model then
-	// reports unavailable instead of misrouting.
-	if prefix, _ := SplitModelID(cfg.DefaultModel); prefix == "" || strings.EqualFold(prefix, name) {
-		p.defaultModel = ModelID(cfg.DefaultModel)
-	}
-	return p
+	return configuredWithSettings(cfg, name, providerSettings{BaseURL: cfg.BaseURL, APIKeyEnv: cfg.APIKeyEnv}, lookup)
 }
