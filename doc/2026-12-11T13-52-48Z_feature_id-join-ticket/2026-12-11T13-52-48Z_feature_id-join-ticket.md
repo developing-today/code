@@ -1,0 +1,28 @@
+# `id join <ticket>`
+
+## Request and intent
+
+The next bounded slice of #22017 is a short participant command that accepts the canonical `id://ticket/<base32>` invitation emitted by `id world invite --share`, without requiring users to spell `id world join --invitation`. It should use the existing release-verified invitation join path and fail closed when the caller supplies conflicting identity or capability inputs.
+
+This slice does not implement browser/WASM joining, QR scanning, relay/NAT diagnosis, offline-host queuing, or the rest of #22017's acceptance.
+
+## Initial approach
+
+Add a top-level `id join <ticket>` command whose sole argument is the invitation ticket. Reuse the existing world-join invitation flow rather than duplicating ticket decoding, publisher/release verification, or refusal behavior. Keep `id world join` unchanged for compatibility. Unknown flags, identity overrides, malformed tickets, and non-canonical ticket forms must be rejected rather than silently ignored.
+
+Connection and UX flags are intentionally not part of this first command surface; the ticket join uses the existing default connection behavior. A future slice can add an option only with a separately specified compatibility contract.
+
+## Acceptance and evidence
+
+Verified when:
+
+- `id join <canonical-ticket>` parses as the new public command and reaches the same release-verified invitation behavior as the existing `id world join --invitation` path;
+- malformed/non-canonical tickets and conflicting identity/capability arguments fail closed;
+- the existing `id world join` interface and its signed-release verification remain unchanged;
+- focused `id-cli` tests establish the parser and delegation behavior, and the relevant test command passes remotely.
+
+The test oracle is the existing CLI parser and invitation verification contract: a canonical ticket is accepted as an invitation; non-canonical or conflicting input is rejected; the legacy command remains parse-compatible. Remote runner output will be linked from the implementation PR.
+
+## Change log
+
+- 2026-12-11T13:52:48Z — initial scope and design recorded before implementation (lane code-g; #22017).

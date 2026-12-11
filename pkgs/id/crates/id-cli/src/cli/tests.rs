@@ -4481,3 +4481,12 @@ fn test_cli_parse_http_request_operator_credentials() {
         Some(std::path::PathBuf::from("secrets"))
     );
 }
+
+#[test]
+fn test_top_level_join_ticket_invitation_is_available() {
+    let parsed = try_parse_on_big_stack(["id", "join", "id://ticket/IFBEGRCFIZDUQSKK"]);
+    assert!(
+        parsed.is_ok(),
+        "id join must accept a self-contained ticket; parser returned: {parsed:?}"
+    );
+}
