@@ -29,6 +29,7 @@
  */
 import type { SqlDb } from "../tenant-store/migrate.ts";
 import { deriveGenealogy } from "./genealogy.ts";
+import { eventsProjectionJson } from "./events-projection.ts";
 import { loadBoardSummaries, loadPool, loadQuotaProjection, loadReleaseSnapshots, loadRoadmapRows } from "./store.ts";
 import { freshnessFromSummaries, overviewFromPool, programFromPool, queueFromPool } from "./waves.ts";
 
@@ -155,6 +156,10 @@ export function createReadApiHandler(deps: ReadApiDeps): (req: Request) => Promi
     }
     if (req.method === "GET" && path === "/api/roadmap.json") return json(roadmapJson(deps));
     if (req.method === "GET" && path === "/api/releases.json") return json(releasesJson(deps));
+    if (req.method === "GET" && path === "/api/events.json") {
+      const { status, body } = await eventsProjectionJson(deps.db, new URL(req.url).searchParams, deps.now ?? (() => new Date().toISOString()));
+      return json(body, status);
+    }
     if (req.method === "GET" && path === "/api/quota.json") {
       const { status, body } = quotaJson(deps);
       return json(body, status);

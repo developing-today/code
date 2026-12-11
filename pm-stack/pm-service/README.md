@@ -342,8 +342,25 @@ First wave of the CF-5 programme's M5 surfaces. Per-surface record:
   its first row, the JSON returns 503 and the page says the projection is
   not loaded; neither reports invented zero usage. This slice adds no
   writer or dashboard cutover.
+- **Events — captured-page reader implemented (not full service parity).**
+  `GET /api/events.json` reads the latest `pm_events_snapshots` row by source
+  timestamp, receipt timestamp, then snapshot ID (descending). It returns
+  `{generatedAt, source, freshness: {latestSnapshotAt, snapshotId}, page}`;
+  `page` preserves the copied source events, health, activity coverage/gaps
+  and pagination unchanged. Source cursors are evidence only, not hosted
+  continuation tokens. All query parameters return 400 rather than silently
+  ignoring filtering/pagination; POST remains 404. Missing projection returns
+  503 with null freshness; malformed JSON or a missing/non-array `events`
+  field fails loudly (individual event/health fields are opaque source data).
+  Future writers must normalize both timestamps to UTC ISO-8601 with fixed
+  millisecond precision so text ordering agrees with chronological ordering.
+  No writer,
+  complete ledger, HTML page, production binding or live cutover is included.
+  #14865: zero new runtime writes; the migration creates only an empty table
+  and latest-snapshot index. Before any writer/cutover, record its measured
+  amplification here and on #14970; deploy/rollback remains gated by #14969.
 - **Stayed (later waves):** board and roadmap already serve as the
-  §6 routes above; the quota writer plus events, today, digest, reports,
+  §6 routes above; quota/events writers, full events query parity, today, digest, reports,
   /aa, and /chat remain on their current stacks. Their data is not
   in the tenant projections yet, so their waves land their
   projection first — nothing here fabricates them.

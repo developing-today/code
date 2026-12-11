@@ -15,6 +15,7 @@
  */
 import type { AsyncSqlDb } from "../tenant-store/libsql-http.ts";
 import { deriveGenealogy } from "./genealogy.ts";
+import { eventsProjectionJson } from "./events-projection.ts";
 import { searchItemsAsync } from "./search.ts";
 import {
   loadBoardSummariesAsync,
@@ -167,6 +168,10 @@ export function createAsyncReadApiHandler(deps: AsyncReadApiDeps): (req: Request
     }
     if (req.method === "GET" && path === "/api/roadmap.json") return json(await roadmapJsonAsync(deps));
     if (req.method === "GET" && path === "/api/releases.json") return json(await releasesJsonAsync(deps));
+    if (req.method === "GET" && path === "/api/events.json") {
+      const { status, body } = await eventsProjectionJson(deps.db, new URL(req.url).searchParams, deps.now ?? (() => new Date().toISOString()));
+      return json(body, status);
+    }
     if (req.method === "GET" && path === "/api/quota.json") {
       const { status, body } = await quotaJsonAsync(deps);
       return json(body, status);
