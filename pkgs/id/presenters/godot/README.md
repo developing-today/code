@@ -33,6 +33,7 @@ templates installed:
 ```sh
 godot --headless --editor --path . --quit
 godot --path .
+mkdir -p build/web
 godot --headless --path . --export-debug Linux build/id-godot-shell.x86_64
 godot --headless --path . --export-debug Web build/web/index.html
 ```
