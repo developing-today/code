@@ -19,6 +19,7 @@ REQUIRED = {"order_id", "line_id", "order_date", "item", "quantity", "unit_price
 OPTIONAL = {"variant"}
 USES = {"cluster", "microcontrollers", "networking", "spares", "unknown"}
 PRICE = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\Z")
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 
 
 def normalize_lines(lines: list[str]) -> list[dict[str, Any]]:
@@ -46,9 +47,12 @@ def normalize_lines(lines: list[str]) -> list[dict[str, Any]]:
         for field in ("order_id", "line_id", "item", "currency", "lab_use"):
             if not isinstance(row[field], str) or not row[field].strip():
                 raise ValueError(f"line {number}: {field} must be a non-empty string")
+        order_date = row["order_date"]
+        if not isinstance(order_date, str) or not DATE.fullmatch(order_date):
+            raise ValueError(f"line {number}: order_date must be YYYY-MM-DD")
         try:
-            date.fromisoformat(row["order_date"])
-        except (TypeError, ValueError) as exc:
+            date.fromisoformat(order_date)
+        except ValueError as exc:
             raise ValueError(f"line {number}: order_date must be YYYY-MM-DD") from exc
         if not isinstance(row["quantity"], int) or isinstance(row["quantity"], bool) or row["quantity"] <= 0:
             raise ValueError(f"line {number}: quantity must be a positive integer")

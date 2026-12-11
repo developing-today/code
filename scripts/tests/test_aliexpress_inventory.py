@@ -40,6 +40,13 @@ class NormalizedInputGoldenCorpusTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate order_id/line_id"):
             module.normalize_lines([row, row])
 
+    def test_rejects_noncanonical_or_invalid_calendar_dates(self):
+        base = '{"order_id":"O-1","line_id":"1","order_date":"DATE","item":"Board","quantity":1,"unit_price":"7.00","currency":"USD","lab_use":"unknown"}'
+        for noncanonical in ("20260102", "2026-W01-1", "2026-2-03", "2026-02-30"):
+            with self.subTest(order_date=noncanonical):
+                with self.assertRaisesRegex(ValueError, "order_date must be YYYY-MM-DD"):
+                    module.normalize_lines([base.replace("DATE", noncanonical)])
+
     def test_rejects_untrusted_or_malformed_values(self):
         row = '{"order_id":"O-1","line_id":"1","order_date":"2026-01-02","item":"Board","quantity":1,"unit_price":7.0,"currency":"USD","lab_use":"unknown"}'
         with self.assertRaisesRegex(ValueError, "unit_price must be a decimal string"):
