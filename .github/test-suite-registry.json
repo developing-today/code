@@ -4932,6 +4932,21 @@
       "status": "mapped",
       "related_issues": [730],
       "notes": "Starts pinned @opencode/cli 2.1.4 in the repository root and polls /api/agent, /api/command and /api/skill until every .opencode agent file, opencode.jsonc agent, command file and skill directory is listed; 2.1.4 discovers them asynchronously after /api/info is ready."
+    },
+    {
+      "id": "id.book.app-roster",
+      "paths": [
+        "pkgs/id/scripts/test_app_roster.py"
+      ],
+      "invocation": "python3 -B -m unittest discover -s pkgs/id/scripts -p test_app_roster.py",
+      "venue": {
+        "workflow": ".github/workflows/id-docs.yml",
+        "job_step": "Test manifest-derived app roster",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Hermetic oracle covers manifest add/remove/rename, duplicate IDs, and declaration-only hosts; the id-docs workflow also runs the roster freshness check."
     }
   ],
   "waivers": []
