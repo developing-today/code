@@ -1,6 +1,6 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `a298127037b6d9af445bfec9899183f8ed67ce8b35708fbddd6aec3ceea77b94` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `9dfedd377cbe2c817d60980c0afd1178b1eef71c89500cc9b194ca804f92ec6c` (sorted paths and manifest contents).
 
 Tracked app manifests: **72**.
 
