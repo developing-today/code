@@ -1468,21 +1468,40 @@ mod tests {
     fn csv_rejects_characters_after_a_closing_quote() {
         for input in ["\"a\"x,b", "\"a\" ,b", "\"a\"b,c", "\"\"x,b", "\"a\"\t,b"] {
             let error = parse_csv(input).unwrap_err();
-            assert!(error.to_string().contains("after a closing quote"), "{input:?}: {error}");
+            assert!(
+                error.to_string().contains("after a closing quote"),
+                "{input:?}: {error}"
+            );
         }
         assert_eq!(parse_csv("\"a\"").unwrap(), vec![vec!["a"]]);
         assert_eq!(parse_csv("\"\"").unwrap(), vec![vec![""]]);
-        assert!(parse_csv("\"a\"\r").unwrap_err().to_string().contains("bare carriage return"));
+        assert!(
+            parse_csv("\"a\"\r")
+                .unwrap_err()
+                .to_string()
+                .contains("bare carriage return")
+        );
     }
 
     #[test]
     fn csv_export_archive_rejects_a_malformed_quoted_field() {
-        let archive = ExportArchive::from_files(BTreeMap::from([(
+        let malformed = b"Name,Status\r\n\"First\"x,Open\r\n".to_vec();
+        let indexed = ExportArchive::from_files(BTreeMap::from([(
             "Table.csv".to_owned(),
-            b"Name,Status\r\n\"First\"x,Open\r\n".to_vec(),
+            malformed.clone(),
+        )]));
+        assert!(
+            indexed.err().unwrap().to_string().contains("after a closing quote")
+        );
+
+        // Non-CSV attachments are not parsed during indexing. The public CSV
+        // accessor must still reject malformed bytes when called explicitly.
+        let archive = ExportArchive::from_files(BTreeMap::from([(
+            "Table.rows".to_owned(),
+            malformed,
         )]))
         .unwrap();
-        let error = archive.csv("Table.csv").unwrap_err();
+        let error = archive.csv("Table.rows").unwrap_err();
         assert!(error.to_string().contains("after a closing quote"));
     }
 
