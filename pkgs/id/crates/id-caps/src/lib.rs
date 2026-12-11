@@ -45,6 +45,7 @@ pub mod mcp_policy;
 pub mod owner_review;
 pub mod parcel;
 pub mod platform_declaration;
+pub mod platform_performance;
 pub mod portal;
 pub mod preflight;
 pub mod query_cap;
