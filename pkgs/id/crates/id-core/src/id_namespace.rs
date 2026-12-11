@@ -803,10 +803,10 @@ mod tests {
         ))
         .unwrap();
 
-        let uri = uri("id://example.test/docs/666f6f");
+        let address = uri("id://example.test/docs/666f6f");
         let received = reg
             .dispatch(
-                &uri,
+                &address,
                 |encoding, segments| {
                     if encoding != "hex-v1" {
                         return None;
