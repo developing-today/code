@@ -519,6 +519,13 @@ github.com, news.ycombinator.com, substack.com, tumblr.com, bsky.app, joinmastod
 - Findings:
   - _(add findings here)_
 
+### Package registries
+
+#### crates.io
+
+- Findings:
+  - 2026-12-10: `https://crates.io/api/v1/crates/<crate>` and `/dependencies` returned HTTP 403 to a default `curl` request. The documented Chrome 131 browser User-Agent returned HTTP 200 JSON for public crate metadata. This fallback was used only to retrieve package metadata; it does not establish ordinary-client access.
+
 ## General retrieval tips
 
 Tips for acquiring data are not strictly limited to user agents — whatever works when the normal path doesn't is worth documenting here.

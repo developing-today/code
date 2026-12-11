@@ -1,0 +1,60 @@
+# Research-Inventory Triage — Graph & Query Part 1: Query Engine, Datalog, & Authority-Bound Navigation
+
+- **Snapshot commit**: `842e72beb09933678e9dfb5527f51ae56abf1851`
+- **Generated (UTC)**: `2026-12-09T23:42:56Z`
+- **Tracking**: Refs #20788, Refs #18437, Refs #20785
+- **Scope**: 10 un-issued `graph-and-query` entries from `pkgs/id/book/research/idea-inventory.toml` (`IDEA-0225`, `IDEA-0226`, `IDEA-0227`, `IDEA-0230`, `IDEA-0233`, `IDEA-0238`, `IDEA-0239`, `IDEA-0566`, `IDEA-0567`, `IDEA-0570`).
+- **Dedupe evidence**: Checked live open GitHub issues (`#21460`, `#805`) and `pkgs/id/book/research/idea-inventory.toml`.
+- **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
+
+## 1. Entry Accounting Table (10 Entries)
+
+| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+| --- | --- | --- | --- |
+| `IDEA-0225` | 3 | **Clustered -> Packet G1-E** | Cross-server resolution for board graph edges (backlinks and jump-through across all three edge kinds). |
+| `IDEA-0226` | 3 | **Clustered -> Packet G1-E** | Delta and binary frames for graph updates (`F12.11`, `#805`) replacing whole-object transfers. |
+| `IDEA-0227` | 3 | **Clustered -> Packet G1-D** | Disclosure-identical low-visibility projection (identical observable output whether unreadable subgraph is empty or full). |
+| `IDEA-0230` | 3 | **Clustered -> Packet G1-D** | Structured end-to-end graph result explanation (source profile, CID, causal cut, acting lens/curator, derived-index version). |
+| `IDEA-0233` | 3 | **Clustered -> Packet G1-C** | Front-door query parity across scripting/API, agent, and CLI plus server-side filtered federated fan-out. |
+| `IDEA-0238` | 3 | **Clustered -> Packet G1-D** | Navigation cursor bound to operation, normalized args, visible snapshot, policy epoch, and last sort key (invalidated on authority change). |
+| `IDEA-0239` | 3 | **Clustered -> Packet G1-C** | Querying local and remote ID servers (v1) with sensitivity classification, bounded owner override, and read-only-by-default pagination. |
+| `IDEA-0566` | 1 | **Clustered -> Packet G1-A** | Wire `GraphQueryIR` evaluator directly onto `GraphIndex` with keyset pagination (eliminating `O(|visible|^k)` nested-loop scan and `O(N)` offset cursor). |
+| `IDEA-0567` | 2 | **Deduped -> open `#21460`** | Capability-cohort coalesced live graph fan-out (predicate router, DBSP shared IVM, adaptive tick batching) is verbatim `#21460`. |
+| `IDEA-0570` | 3 | **Clustered -> Packet G1-B** | Bounded stratified Datalog surface compiled into `GraphQueryIR` (`max_strata`, `max_hops`, `max_derived_tuples`, `max_steps`). |
+
+## 2. Issue-Ready Packets
+
+### Packet G1-A: Indexed `GraphQueryIR` evaluator over `GraphIndex` with keyset pagination
+- **Proposed title**: `perf(id-core): wire GraphQueryIR join evaluator directly onto GraphIndex with keyset pagination`
+- **Covers**: `IDEA-0566`
+- **Problem statement**: `id-core/src/graph/query.rs` performs `O(|visible|^k)` in-memory nested-loop scans and `cursor.rs` uses `O(N)` offset cursors, bottlenecking large graph queries.
+- **Acceptance criteria**:
+  1. Replace nested-loop scans with indexed `GraphIndex` joins and keyset pagination preserving identical authorized result sets.
+
+### Packet G1-B: Bounded stratified Datalog surface compiled into `GraphQueryIR`
+- **Proposed title**: `feat(id-core): add bounded stratified Datalog rule and recursive-reachability surface over GraphQueryIR`
+- **Covers**: `IDEA-0570`
+- **Problem statement**: Transitive reachability and derived graph rules lack a bounded declarative query surface.
+- **Acceptance criteria**:
+  1. Compile stratified Datalog rules into `GraphQueryIR` enforcing explicit `max_strata`, `max_hops`, `max_derived_tuples`, and `max_steps` caps.
+
+### Packet G1-C: Unified local/remote v1 query model, front-door parity, and federated fan-out
+- **Proposed title**: `feat(id-query): prove scripting/agent/CLI front-door query parity and add sensitivity-classified federated remote fan-out`
+- **Covers**: `IDEA-0233`, `IDEA-0239`
+- **Problem statement**: Scripting/API, agent, and CLI front doors need proven (not asserted) query parity across local and remote servers with sensitivity classification, bounded owner override, and server-side filtered fan-out.
+- **Acceptance criteria**:
+  1. Add cross-front-door parity tests and implement filtered federated query fan-out with bounded owner override.
+
+### Packet G1-D: Authority-bound cursors, disclosure-identical projections, and end-to-end result explanations
+- **Proposed title**: `security(id-query): bind navigation cursors to policy epoch, enforce disclosure-identical projections, and add result explanations`
+- **Covers**: `IDEA-0238`, `IDEA-0227`, `IDEA-0230`
+- **Problem statement**: Cursors must invalidate on policy-epoch changes, low-disclosure callers must see identical projections regardless of unreadable subgraph population, and callers need structured provenance explanations.
+- **Acceptance criteria**:
+  1. Bind cursors to `(op, args, snapshot, policy_epoch, sort_key)`, test empty-vs-full unreadable equivalence, and emit structured explain records.
+
+### Packet G1-E: Delta/binary graph update frames (`#805`) and cross-server board edge resolution
+- **Proposed title**: `feat(id-sync,id-boards): ship delta/binary graph update frames (F12.11, #805) and cross-server board edge resolution`
+- **Covers**: `IDEA-0226`, `IDEA-0225`
+- **Problem statement**: Node-to-node graph updates still transfer whole objects instead of delta/binary frames (`#805`), and board backlinks/jump-through only resolve locally.
+- **Acceptance criteria**:
+  1. Implement delta/binary graph update framing and cross-server resolution for all three board edge kinds.

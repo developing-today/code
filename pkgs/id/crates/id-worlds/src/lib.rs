@@ -68,6 +68,10 @@
 //!   folds through the bridge above (step 4 parked it in the facade
 //!   to move together with the bridge; it cannot live in `id-groups`,
 //!   which is below this crate and must not name world types).
+//! - [`capture_bridge`]: the flat-file high-frequency capture bridge —
+//!   a MAC-chained local ring whose frames seal into compressed
+//!   `id.blob/v1` segments, each committed by one signed journal entry
+//!   and replayed with exact equivalence (#21503).
 //! - The directory cluster — [`directory`], [`directory_auth`],
 //!   [`directory_view`], [`directory_mail`] — is owned by `id-directory`.
 //!   This crate re-exports those modules for compatibility; `WorldCore`
@@ -86,6 +90,7 @@ pub use id_core::port;
 pub mod account_charge;
 pub mod attachment_dispatch;
 pub mod blob_gate;
+pub mod capture_bridge;
 pub mod chat_anchor_render;
 pub mod creator_announcements;
 pub mod creator_dashboard;

@@ -1063,7 +1063,12 @@ pub(super) fn spawn_broker() {
 /// is unavailable, otherwise returns the response envelope (which may
 /// itself be {ok:false, exit, error} — the caller decides).
 pub(super) fn call_result(path: &str, body: &Value) -> Result<Value, (i32, String)> {
-    call_result_with(path, body, broker_roundtrip, crate::backoff::sleep_after_failure)
+    call_result_with(
+        path,
+        body,
+        broker_roundtrip,
+        crate::backoff::sleep_after_failure,
+    )
 }
 
 fn call_result_with(
