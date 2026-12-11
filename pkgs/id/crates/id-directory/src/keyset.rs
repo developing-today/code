@@ -19,6 +19,13 @@ use id_core::hex::hex_encode;
 /// Deterministic order for concurrent records extending one chain head.
 pub type MergeKey = (u64, String, String);
 
+/// Continuation-probe counter for the linear-history oracle (#22438):
+/// every record the fold examines as a possible continuation of a head.
+/// The adjacency index must keep this proportional to the log, not to
+/// its square.
+#[cfg(test)]
+static CONTINUATION_PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// One authorization-log event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -608,9 +615,16 @@ pub fn fold_with_recovery(
     rule: &dyn RecoveryRule,
 ) -> Result<KeysetState> {
     let (state, lamport) = genesis_state(log, trusted_genesis_hash)?;
+    let mut continuations: HashMap<&str, Vec<&KeysetRecord>> = HashMap::new();
+    for record in log.records.values() {
+        continuations
+            .entry(record.prev_hash.as_str())
+            .or_default()
+            .push(record);
+    }
     let mut branches = HashMap::new();
     let fold = Fold {
-        log,
+        continuations,
         final_heads,
         rule,
     };
@@ -782,7 +796,7 @@ const fn is_recovery(record: &KeysetRecord) -> bool {
 
 /// One fold's fixed inputs.
 struct Fold<'a> {
-    log: &'a Log,
+    continuations: HashMap<&'a str, Vec<&'a KeysetRecord>>,
     final_heads: &'a BTreeSet<String>,
     rule: &'a dyn RecoveryRule,
 }
@@ -819,12 +833,18 @@ impl Fold<'_> {
         branches: &mut HashMap<String, Branch>,
     ) -> Result<Branch> {
         let candidates: Vec<(&KeysetRecord, KeysetState)> = self
-            .log
-            .records
-            .values()
+            .continuations
+            .get(state.head_hash.as_str())
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .copied()
+            .inspect(|_record| {
+                #[cfg(test)]
+                CONTINUATION_PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            })
             .filter(|record| {
-                record.prev_hash == state.head_hash
-                    && record.lamport > head_lamport
+                record.lamport > head_lamport
                     && !matches!(
                         &record.entry,
                         KeysetEntry::Genesis { .. } | KeysetEntry::Checkpoint { .. }
@@ -1115,6 +1135,49 @@ mod tests {
             prop_assert!(!state.is_admin(&public));
             prop_assert!(state.idp_bindings.is_empty());
         }
+    }
+
+    /// Oracle: a linear history folds in work proportional to its
+    /// records. Before the adjacency index, each chain step rescanned
+    /// the whole log, so this probe count grew quadratically (#22438).
+    #[test]
+    fn linear_histories_fold_with_one_continuation_probe_per_record() {
+        use std::sync::atomic::Ordering;
+
+        let first = genesis();
+        let admin = key(1);
+        let mut log = Log::default();
+        log.insert(first.clone()).unwrap();
+        let mut prior = first.clone();
+        const N: u64 = 200;
+        for lamport in 2..=N {
+            let record = append(
+                &prior,
+                &admin,
+                lamport,
+                KeysetEntry::IdpBindingBound {
+                    binding_id: format!("binding-{lamport}"),
+                },
+                None,
+            );
+            log.insert(record.clone()).unwrap();
+            prior = record;
+        }
+
+        let before = CONTINUATION_PROBES.load(Ordering::Relaxed);
+        let state = fold(&log, &first.hash).unwrap();
+        let probes = CONTINUATION_PROBES.load(Ordering::Relaxed) - before;
+
+        assert_eq!(state.head_hash, prior.hash);
+        assert_eq!(state.records_folded, N);
+        // A linear chain examines the genesis head once and each one of
+        // the N-1 remaining heads once: N probes. The old quadratic
+        // scan examined N records per step. Allow a small constant for
+        // fork bookkeeping without admitting a per-step full scan.
+        assert!(
+            probes <= 2 * N as usize,
+            "linear fold examined {probes} continuations for {N} records"
+        );
     }
 
     fn genesis() -> KeysetRecord {
