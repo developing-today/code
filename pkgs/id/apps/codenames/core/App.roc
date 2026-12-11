@@ -388,6 +388,18 @@ expect {
     spectator = { ..init(12), viewer: "spectator" }
     !Str.contains(view(spectator), "assassin")
 }
+# Oracle: browser users can see the action available to their role without
+# exposing the hidden key to operatives or spectators.
+expect {
+    spymaster = { ..init(12), viewer: "red-spymaster" }
+    operative = { ..init(12), viewer: "red-agent", phase: "guess", clue: "PLANET", clue_count: 2 }
+    spectator = { ..init(12), viewer: "spectator" }
+    Str.contains(layout(spymaster, 800, 600), "ACTION: clue <word> <count>")
+    and Str.contains(layout(operative, 800, 600), "ACTION: guess <1..25> or end")
+    and Str.contains(layout(spectator, 800, 600), "READ ONLY")
+    and !Str.contains(layout(operative, 800, 600), "assassin")
+    and !Str.contains(layout(spectator, 800, 600), "assassin")
+}
 expect {
     spectator = { ..init(12), viewer: "spectator", phase: "guess" }
     update(spectator, 1, "guess 1").last_msg == "ERROR: operative_only"
