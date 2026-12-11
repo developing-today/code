@@ -401,6 +401,15 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "v", value: RocJson.Number("1") },
     { key: "deck", value: RocJson.String(deck_export(model.cards)) },
     { key: "progress", value: RocJson.String(progress_export(model.day, model.reviews)) },
+    { key: "selected", value: RocJson.Number(U64.to_str(model.selected)) },
+    { key: "revealed", value: RocJson.Bool(model.revealed) },
+    { key: "next_id", value: RocJson.Number(U64.to_str(model.next_id)) },
+    { key: "front_input", value: RocJson.String(model.front_input) },
+    { key: "back_input", value: RocJson.String(model.back_input) },
+    { key: "import_input", value: RocJson.String(model.import_input) },
+    { key: "progress_input", value: RocJson.String(model.progress_input) },
+    { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]))
 
 restore : Str -> Model
@@ -416,8 +425,9 @@ restore = |raw| match RocJson.decode(raw) {
             Ok(cards) => match decode_progress(progress_raw) {
                 Err(_) => init(0)
                 Ok(progress) => {
-                    selected = if due_count(cards, progress.reviews, progress.day) == 0 { 0 } else { first_due_index(cards, progress.reviews, progress.day, 0) }
-                    { ..init(0), cards: cards, reviews: progress.reviews, day: progress.day, selected: selected, last_msg: "RESTORED app snapshot" }
+                    selected_raw = json_u64_or(doc, "selected", 0)
+                    selected = if selected_raw >= List.len(cards) { 0 } else { selected_raw }
+                    { ..init(0), cards: cards, reviews: progress.reviews, day: progress.day, selected: selected, revealed: json_bool_or(doc, "revealed", Bool.False), next_id: json_u64_or(doc, "next_id", 1), front_input: json_str_or(doc, "front_input", ""), back_input: json_str_or(doc, "back_input", ""), import_input: json_str_or(doc, "import_input", ""), progress_input: json_str_or(doc, "progress_input", ""), steps: json_u64_or(doc, "steps", 0), last_msg: json_str_or(doc, "last_msg", "RESTORED app snapshot") }
                 }
             }
         }
@@ -612,6 +622,15 @@ json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |doc, key, fallback| match RocJson.get(doc, key) {
     Ok(value) => match RocJson.as_number(value) {
         Ok(s) => parse_u64_or(s, fallback)
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_bool_or : RocJson, Str, Bool -> Bool
+json_bool_or = |doc, key, fallback| match RocJson.get(doc, key) {
+    Ok(value) => match RocJson.as_bool(value) {
+        Ok(flag) => flag
         Err(_) => fallback
     }
     Err(_) => fallback
