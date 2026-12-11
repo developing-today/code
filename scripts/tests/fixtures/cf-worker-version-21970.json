@@ -1,0 +1,44 @@
+{
+  "desktop-commander": {
+    "id": "fcaab4ca-4bb7-4ff1-abf6-774a4e116954",
+    "resources": {
+      "bindings": [
+        {"name": "ACCESS_AUD", "type": "plain_text"},
+        {"name": "ACCESS_CLIENT_ID", "type": "secret_text"},
+        {"name": "ACCESS_CLIENT_SECRET", "type": "secret_text"},
+        {"name": "ACCESS_TEAM_DOMAIN", "type": "plain_text"},
+        {"name": "BRIDGE_BASE", "type": "plain_text"},
+        {"name": "MACHINE_BEARER", "type": "secret_text"},
+        {"name": "OAUTH_KV", "namespace_id": "ea675d3c7d5b4f3b9f1cecae82e57d1b", "type": "kv_namespace"},
+        {"name": "VERSION", "type": "plain_text"}
+      ]
+    }
+  },
+  "developing-today-backup": {
+    "id": "a2f387ad-d75d-4201-8572-7f833b572002",
+    "resources": {
+      "bindings": [
+        {"name": "DRAIN_BEARER", "type": "secret_text"},
+        {"name": "GHB_EVENTS", "namespace_id": "46b1fe46e6434c5fa509556ed3a53ea2", "type": "kv_namespace"},
+        {"name": "GITHUB_WEBHOOK_SECRET", "type": "secret_text"},
+        {"name": "VERSION", "type": "plain_text"}
+      ]
+    }
+  },
+  "atlas-search": {
+    "id": "202d4682-51a1-4776-9830-c8470914e852",
+    "resources": {
+      "bindings": [
+        {"name": "ACCESS_CLIENT_ID", "type": "secret_text"},
+        {"name": "ACCESS_CLIENT_SECRET", "type": "secret_text"},
+        {"name": "CF_VERSION_METADATA", "type": "version_metadata"},
+        {"database_id": "38a3e95d-163b-49f9-abf4-eeea4cf77cbb", "id": "38a3e95d-163b-49f9-abf4-eeea4cf77cbb", "name": "HOT_CACHE", "type": "d1"},
+        {"name": "HOT_CACHE_ENABLED", "type": "plain_text", "text": "false"},
+        {"name": "QUERY_CACHE", "namespace_id": "2882d90e65ac455bbecb32a67ba4073b", "type": "durable_object_namespace"},
+        {"name": "SERVICE_BASE", "type": "plain_text"},
+        {"name": "SERVICE_TOKEN", "type": "secret_text"},
+        {"name": "VERSION", "type": "plain_text"}
+      ]
+    }
+  }
+}

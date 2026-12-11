@@ -198,10 +198,32 @@ fi
 
 if [[ $seen_version_checker == true ]]; then
   version_file="$(mktemp)"
-  trap 'rm -f "$version_file"' EXIT
-  if ! "$wrangler_bin" versions view "$candidate" --json >"$version_file" 2>/dev/null ||
-    ! node "$version_checker" verify-version "$version_file" "$candidate" >/dev/null; then
-    echo "$worker: uploaded version is missing required runtime bindings; serving deployment is unchanged" >&2
+  view_error_file="$(mktemp)"
+  trap 'rm -f "$version_file" "$view_error_file"' EXIT
+  # Keep metadata/API failures distinct from binding rejections. Never print
+  # arbitrary CLI stderr or response bodies: either can contain binding values.
+  if "$wrangler_bin" versions view "$candidate" --json >"$version_file" 2>"$view_error_file"; then
+    :
+  else
+    view_status=$?
+    api_codes="$(python3 -c '
+import re, sys
+with open(sys.argv[1], encoding="utf-8", errors="replace") as response:
+    codes = re.findall(r"\[code: ([0-9]{1,10})\]", response.read())
+print(",".join(dict.fromkeys(codes)) or "unavailable")
+' "$view_error_file")"
+    echo "$worker: candidate $candidate metadata lookup failed (wrangler exit $view_status; API codes $api_codes); binding checker was not run; serving deployment is unchanged" >&2
+    exit 1
+  fi
+  if ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$version_file" >/dev/null 2>&1; then
+    echo "$worker: candidate $candidate metadata is not valid JSON; binding checker was not run; serving deployment is unchanged" >&2
+    exit 1
+  fi
+  if node "$version_checker" verify-version "$version_file" "$candidate" >/dev/null 2>&1; then
+    :
+  else
+    checker_status=$?
+    echo "$worker: candidate $candidate binding checker rejected metadata (exit $checker_status); serving deployment is unchanged" >&2
     exit 1
   fi
 fi
