@@ -1055,6 +1055,15 @@ async fn run_ws_session_with_format(
         awaiting_pong: false,
     };
     run_session(hub, &mut io).await;
+    // Flush an RFC6455 close frame after the final application response. In
+    // particular, admission errors must reach clients that are polling the
+    // peer when the session ends; dropping the split sink can otherwise turn
+    // a queued error into an abrupt TCP close. A stalled peer is bounded.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        io.sender.send(Message::Close(None)),
+    )
+    .await;
 }
 
 /// One decoded carrier payload as an inbound unit: UTF-8 JSON stays text
@@ -2136,6 +2145,26 @@ mod tests {
         // declaration did. Admission must bind both release components.
         let address = serve(router).await;
         let (participants_before, _) = world.host_view().await.unwrap();
+        let mut missing_hash = connect(
+            address,
+            serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+                "world": "lobby",
+            }),
+        )
+        .await;
+        let refused = next_frame(&mut missing_hash).await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        let close = tokio::time::timeout(std::time::Duration::from_secs(2), missing_hash.next())
+            .await
+            .expect("server must flush a close frame after its admission error");
+        assert!(
+            matches!(close, Some(Ok(ClientMessage::Close(_)))),
+            "{close:?}"
+        );
+
         let mut stale = connect(
             address,
             serde_json::json!({
