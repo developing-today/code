@@ -425,13 +425,17 @@ proptest! {
     #[test]
     fn incremental_join_rows_match_full_evaluation(before in any::<u8>(), after in any::<u8>()) {
         let policy = reads(&[1], 0);
+        let profile = Profile {
+            row_ceiling: 1,
+            ..Profile::INITIAL
+        };
         let mut incremental_host = host();
         let mut incremental = QueryFeed::new(&[9; 32], friend_likes(), 1_000);
         incremental
             .refresh(
                 &Snapshot::new(join_facts(before)),
                 &policy,
-                &Profile::INITIAL,
+                &profile,
                 &mut incremental_host,
             )
             .unwrap();
@@ -439,7 +443,7 @@ proptest! {
             .refresh(
                 &Snapshot::new(join_facts(after)),
                 &policy,
-                &Profile::INITIAL,
+                &profile,
                 &mut incremental_host,
             )
             .unwrap();
@@ -451,7 +455,7 @@ proptest! {
             .refresh(
                 &Snapshot::new(join_facts(after)),
                 &policy,
-                &Profile::INITIAL,
+                &profile,
                 &mut oracle_host,
             )
             .unwrap();
