@@ -64,6 +64,10 @@ test("invalid hosted configurations fail before external collector activity", as
     { HOSTED_COLLECTOR_CONFIG: { ...config, bindingId: " " } },
     { HOSTED_COLLECTOR_CONFIG: config },
     { TENANCY_DB: central(null), HOSTED_COLLECTOR_CONFIG: config },
+    { TENANCY_DB: central("unknown"), HOSTED_COLLECTOR_CONFIG: config },
+    ...["tokens", "fetchFn", "ingestDoFor", "boardDoFor"].map((name) => ({
+      HOSTED_COLLECTOR_CONFIG: { ...config, [name]: undefined },
+    })),
     { TENANCY_DB: central("us"), HOSTED_COLLECTOR_CONFIG: config },
     { TENANCY_DB: central("us"), HOSTED_COLLECTOR_CONFIG: config, PM_TENANT_US_D1: poison },
     { HOSTED_COLLECTOR: {}, HOSTED_COLLECTOR_CONFIG: config },
@@ -78,6 +82,11 @@ test("scheduled D1 composition lands the selected registry atomically before not
     applyMigrations(handle.sql, await tenantStoreMigrations(), () => NOW);
     handle.sql.run(`INSERT INTO pm_boards (board_id, org, number, node_id, url, role, sibling_order, title, recorded_at)
       VALUES ('fixture', 'example', 1, 'PVT_fixture', 'https://github.com/orgs/example/projects/1', 'project', 0, 'Fixture', ?)`, [NOW]);
+    const ingest = new IngestDO(new MemoryIngestStorage());
+    let entered!: () => void;
+    let release!: () => void;
+    const pendingBatch = new Promise<void>((resolve) => { entered = resolve; });
+    const commitGate = new Promise<void>((resolve) => { release = resolve; });
     const statements = new Map<D1PreparedStatementLike, { query: string; params: readonly AsyncSqlValue[] }>();
     const binding: D1AtomicDatabaseLike = {
       prepare(query) {
@@ -91,6 +100,8 @@ test("scheduled D1 composition lands the selected registry atomically before not
       },
       async batch(prepared) {
         expect(calls).toEqual(["token", "fetch"]);
+        entered();
+        await commitGate;
         const results = handle.sql.transaction(() => prepared.map((statement) => {
           const entry = statements.get(statement)!;
           handle.sql.run(entry.query, entry.params);
@@ -100,10 +111,18 @@ test("scheduled D1 composition lands the selected registry atomically before not
         return results;
       },
     };
-    const report = await run({ TENANCY_DB: central("eu"), PM_TENANT_EU_D1: binding, HOSTED_COLLECTOR_CONFIG: configuration(calls) });
+    const running = run({ TENANCY_DB: central("eu"), PM_TENANT_EU_D1: binding,
+      HOSTED_COLLECTOR_CONFIG: { ...configuration(calls), ingestDoFor: () => ingest } });
+    await pendingBatch;
+    expect((await ingest.state()).lastSnapshotId).toBeNull();
+    expect(calls).toEqual(["token", "fetch"]);
+    expect(handle.sql.all("SELECT * FROM pm_snapshots")).toEqual([]);
+    release();
+    const report = await running;
+    expect((await ingest.state()).lastSnapshotId).toBe(`snap-fixture-${NOW}`);
     expect(report.landedBoardIds).toEqual(["fixture"]);
     expect(report.failedBoardIds).toEqual([]);
     expect(handle.sql.all("SELECT board_id FROM pm_snapshots")).toEqual([{ board_id: "fixture" }]);
     expect(calls).toEqual(["token", "fetch", "committed", "notified"]);
-  } finally { handle.close(); }
+  } finally { handle.db.close(); }
 });
