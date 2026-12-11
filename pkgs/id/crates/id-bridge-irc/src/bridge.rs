@@ -528,6 +528,9 @@ pub struct Bridge {
     operator: OperatorConfig,
     known: BTreeMap<String, [u8; 32]>,
     order: VecDeque<String>,
+    /// Count of fallback ids derived so far; see `derived_id` for the
+    /// fallback identity policy this feeds.
+    derived_seq: u64,
 }
 
 impl Bridge {
@@ -540,6 +543,7 @@ impl Bridge {
             operator,
             known: BTreeMap::new(),
             order: VecDeque::new(),
+            derived_seq: 0,
         }
     }
 
@@ -615,7 +619,7 @@ impl Bridge {
             .get("msgid")
             .filter(|id| valid_message_id(id))
             .cloned()
-            .unwrap_or_else(|| self.derived_id(&channel, &nick, received_at, &text));
+            .unwrap_or_else(|| self.derived_id(&channel, &nick, received_at, &text, action, notice));
         let source = SourceEvent::Bridge {
             network: self.operator.network.clone(),
             message_id: message_id.clone(),
@@ -722,9 +726,37 @@ impl Bridge {
         Ok((channel, text, action, notice))
     }
 
-    fn derived_id(&self, channel: &Channel, nick: &str, received_at: u64, text: &str) -> String {
+    /// Fallback identity policy for messages the network did not tag
+    /// with a valid `msgid` (v2, #22314). The derived id hashes the
+    /// network, channel, folded nick, text, receive second, the
+    /// semantic kind flags (`action`, `notice`) and a per-bridge
+    /// sequence number. The kind flags keep an ordinary message, a
+    /// CTCP ACTION and a NOTICE with the same words distinct; the
+    /// sequence number keeps genuinely repeated identical messages in
+    /// the same second distinct, so no accepted event overwrites an
+    /// earlier event's id-to-citation association in `known`.
+    ///
+    /// Replay/reconnect behaviour: derived ids are a local fallback,
+    /// not a network identity. Within one bridge they are issued in
+    /// import order; a fresh bridge re-derives the same ids only if it
+    /// re-imports the same untagged lines in the same order at the
+    /// same seconds, so an exact replay reproduces its ids, while a
+    /// reordered or retimed replay gets fresh ids and cannot be
+    /// deduplicated against the originals. Only a valid server
+    /// `msgid` gives a message a stable cross-session identity.
+    fn derived_id(
+        &mut self,
+        channel: &Channel,
+        nick: &str,
+        received_at: u64,
+        text: &str,
+        action: bool,
+        notice: bool,
+    ) -> String {
+        let seq = self.derived_seq;
+        self.derived_seq = self.derived_seq.saturating_add(1);
         let mut hasher = Sha256::new();
-        hasher.update(b"id-bridge-irc/derived-message-id/v1\0");
+        hasher.update(b"id-bridge-irc/derived-message-id/v2\0");
         for part in [
             self.operator.network.as_bytes(),
             channel.as_str().as_bytes(),
@@ -735,6 +767,8 @@ impl Bridge {
             hasher.update(part);
         }
         hasher.update(received_at.to_be_bytes());
+        hasher.update([u8::from(action), u8::from(notice)]);
+        hasher.update(seq.to_be_bytes());
         let digest: [u8; 32] = hasher.finalize().into();
         let mut id = String::from("derived:");
         for byte in digest {

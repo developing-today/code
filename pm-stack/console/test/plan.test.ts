@@ -989,7 +989,12 @@ describe("over HTTP", () => {
         duplex: "half",
       } as RequestInit);
     const textStream = (text: string) =>
-      new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode(text)); c.close(); } });
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(text));
+          c.close();
+        },
+      });
     const prefix = '{"kind":"intake.send","args":{"kind":"bug","area":"pm-stack","text":"bounded"},"padding":"';
     const suffix = '"}';
     const exactBody = prefix + "x".repeat(262_144 - new TextEncoder().encode(prefix + suffix).byteLength) + suffix;
@@ -1007,7 +1012,11 @@ describe("over HTTP", () => {
     expect(oversized.status).toBe(413);
     expect(await oversized.json()).toEqual({ error: "body: too large" });
 
-    const chunked = JSON.stringify({ kind: "intake.send", args: { kind: "bug", text: "x" }, padding: "é".repeat(131_073) });
+    const chunked = JSON.stringify({
+      kind: "intake.send",
+      args: { kind: "bug", text: "x" },
+      padding: "é".repeat(131_073),
+    });
     expect(chunked.length).toBeLessThan(262_145);
     expect(new TextEncoder().encode(chunked).byteLength).toBeGreaterThan(262_144);
     expect((await handle(request(textStream(chunked)), d)).status).toBe(413);
@@ -1016,7 +1025,11 @@ describe("over HTTP", () => {
 
     for (const body of [
       textStream("not json"),
-      new ReadableStream<Uint8Array>({ start(c) { c.error(new Error("read failed")); } }),
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.error(new Error("read failed"));
+        },
+      }),
     ]) {
       const malformed = await handle(request(body), d);
       expect(malformed.status).toBe(400);

@@ -196,7 +196,7 @@ dispatch = ["dep:fleet-dispatch"]
 dispatch-test = ["dep:fleet-dispatch-test"]
 # The secrets verb (step 6, #5554): in full and serve (§2 puts the
 # secrets platform in both), never in connect ("nothing else").
-secrets = ["dep:fleet-secrets"]
+secrets = ["dep:fleet-secrets", "fleet-secrets/bws-sdk"]
 # The gh passthrough (code#8887): a working-seat client tool, so
 # full only — the serve build's daemons shell out to it externally
 # if ever needed, it is not a daemon role.

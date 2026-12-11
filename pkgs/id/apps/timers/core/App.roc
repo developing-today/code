@@ -309,6 +309,10 @@ handle_pause = |model, name| match List.find_first(model.timers, |t| t.name == n
     Ok(t) =>
         if t.state != "running" {
             { ..model, last_msg: "ERROR: not_running ${name}" }
+        } else if !t.pomo and t.ends_at <= model.now_ms {
+            # Keep elapsed countdowns running for with_time's final settle.
+            # Commands still apply FIFO; Pomodoro pause semantics stay intact.
+            model
         } else {
             left = sub_floor(t.ends_at, model.now_ms)
             paused = { ..t, state: "paused", remaining: left, ends_at: 0 }
@@ -978,6 +982,56 @@ expect {
     and Str.contains(wants(m1), "\"cap\":\"schedule.cancel\",\"args\":{\"id\":\"timer-1\"}")
     and resumed.ends_at == noon + 66 * ms_per_minute
     and List.map(m2.scheduled, |s| s.sid) == ["timer-2"]
+}
+
+# Oracle: the overdue-ring contract applies at and after the deadline, even
+# when a pause clock answer beats the old scheduled fire. That stale fire
+# must not ring a second time.
+expect {
+    List.all([60000, 90000], |elapsed| {
+        m = run(init(0), ["start tea 1m", "now ${U64.to_str(noon)}", "pause tea", "now ${U64.to_str(noon + elapsed)}"])
+        t = List.first(m.timers) ?? blank_timer
+        stale = update(m, 0, fire("timer-1"))
+        t.state == "done"
+        and m.fired == 1
+        and List.len(m.rings) == 1
+        and m.last_msg == "RING tea 1:00 at 12:01:00"
+        and List.is_empty(m.scheduled)
+        and snapshot(stale) == snapshot(m)
+    })
+}
+
+# Oracle: real time.now answers obey the same exactly-once deadline rule.
+expect {
+    List.all([60000, 90000], |elapsed| {
+        waiting = update(init(0), 1, "start tea 1m")
+        started = update(waiting, 0, now_result("r0", noon))
+        pausing = update(started, 1, "pause tea")
+        m = update(pausing, 0, now_result("r2", noon + elapsed))
+        t = List.first(m.timers) ?? blank_timer
+        t.state == "done"
+        and m.fired == 1
+        and List.len(m.rings) == 1
+        and List.is_empty(m.scheduled)
+        and List.is_empty(m.awaiting)
+        and snapshot(update(m, 0, fire("timer-1"))) == snapshot(m)
+    })
+}
+
+# Oracle: commands still apply FIFO before settlement. Before expiry, a
+# queued pause/resume keeps the original deadline. A duplicate start cannot
+# replace a running, overdue countdown before it rings.
+expect {
+    started = run(init(0), ["start tea 1m", "now ${U64.to_str(noon)}"])
+    early = run(started, ["pause tea", "resume tea", "now ${U64.to_str(noon + 30000)}"])
+    late = run(started, ["pause tea", "start tea 2m", "now ${U64.to_str(noon + 90000)}"])
+    e = List.first(early.timers) ?? blank_timer
+    t = List.first(late.timers) ?? blank_timer
+    e.state == "running" and e.ends_at == noon + 60000
+    and early.fired == 0
+    and List.len(early.scheduled) == 1
+    and t.state == "done" and t.length == 60000
+    and late.fired == 1
 }
 
 # Time-dependent commands wait in order; the time applies them all, and a

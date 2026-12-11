@@ -19,20 +19,29 @@ export interface EventsProjectionDb {
  * fail loudly instead of appearing as an empty but healthy event history. */
 export async function eventsProjectionJson(db: EventsProjectionDb, params: URLSearchParams, now: () => string) {
   if (params.size > 0) {
-    return { status: 400, body: { error: "events projection serves a captured page; query parameters are not supported" } };
+    return {
+      status: 400,
+      body: { error: "events projection serves a captured page; query parameters are not supported" },
+    };
   }
   const [row] = await db.all<EventsProjectionRow>(LATEST_EVENTS_PROJECTION_SQL);
   if (!row) {
     return { status: 503, body: { error: "events projection is not loaded", freshness: { latestSnapshotAt: null } } };
   }
   const page: unknown = JSON.parse(row.events_json);
-  if (typeof page !== "object" || page === null || Array.isArray(page) || !Array.isArray((page as Record<string, unknown>).events)) {
+  if (
+    typeof page !== "object" ||
+    page === null ||
+    Array.isArray(page) ||
+    !Array.isArray((page as Record<string, unknown>).events)
+  ) {
     throw new Error("stored events projection is not a JSON page with an events array");
   }
   return {
     status: 200,
     body: {
-      generatedAt: now(), source: row.source,
+      generatedAt: now(),
+      source: row.source,
       freshness: { latestSnapshotAt: row.generated_at, snapshotId: row.snapshot_id },
       page,
     },

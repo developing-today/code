@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use id_native_shell::offline_working_set::{
     Authorization, Observation, Plan, Request, SelectedOutcome, SelectedStatus,
     observations_from_selected_response, plan,
