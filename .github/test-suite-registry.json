@@ -142,6 +142,19 @@
       "notes": "The script runs the offline integration tests and the ignored real-PostgREST contract target separately. Configuration is not evidence of a successful CI run."
     },
     {
+      "id": "id.rust.roc-cap-req",
+      "paths": ["pkgs/id/crates/id-caps/src/roc_cap_req.rs"],
+      "invocation": "cd pkgs/id && cargo nextest run --all-features --lib (via just test-unit; id-caps is a default member)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check (Run PR check (test-unit))",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "#21984 first composer slice: golden, fail-closed, and property tests for registry-derived closed Roc request declarations. The existing test-unit recipe includes id-caps through workspace default-members."
+    },
+    {
       "id": "id.rust.unit",
       "paths": [
         "pkgs/id/src/**",
@@ -149,7 +162,9 @@
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
         "pkgs/id/crates/id-worlds/src/world/http_request.rs",
-        "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"
+        "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs",
+        "pkgs/id/crates/id-caps/src/preflight.rs",
+        "pkgs/id/crates/id-caps/src/platform_performance.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
       "venue": {
@@ -252,9 +267,10 @@
         "pkgs/id/packages/id-currency-quote/Quote.roc",
         "pkgs/id/packages/id-currency-quote/package.roc",
         "pkgs/id/packages/id-currency-quote/tests/Consumer.roc",
-        "pkgs/id/packages/id-currency-quote/tests/package.roc"
+        "pkgs/id/packages/id-currency-quote/tests/package.roc",
+        "pkgs/id/packages/id-journal/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",
@@ -262,8 +278,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5957, 19948],
-      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Consumer.roc expect assertions pin exact quotient/remainder, source provenance, expiry, and direction refusal."
+      "related_issues": [5957, 19948, 21986],
+      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986)."
     },
     {
       "id": "id.roc.examples",
@@ -831,6 +847,20 @@
       },
       "status": "mapped",
       "notes": "Pinned local servers; real-registry internet leg is intentionally omitted (#65, #1990)."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-isolation",
+      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_test.go", "pkgs/mcpx/real-browser-servers.nix", "lib/default.nix", ".github/workflows/mcpx-realsoftware-nightly.yml"],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightSessionIsolation$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run concurrent browser-session isolation test",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Separate browser-only closure: nixpkgs playwright-mcp pins its Playwright runtime and matching Chromium; does not expand the ordinary real-server nightly dependency set."
     },
     {
       "id": "mcpx.container.tier2",
@@ -3750,6 +3780,7 @@
       "id": "id.rust.crate-tests",
       "paths": [
         "pkgs/id/crates/id-caps/tests/query_cap_non_interference.rs",
+        "pkgs/id/crates/id-caps/tests/query_policy.rs",
         "pkgs/id/crates/id-client/tests/android_dependency_boundary.rs",
         "pkgs/id/crates/id-client/tests/authenticated_session.rs",
         "pkgs/id/crates/id-client/tests/enrollment_envelope.rs",

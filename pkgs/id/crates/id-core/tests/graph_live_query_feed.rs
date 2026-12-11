@@ -173,7 +173,7 @@ fn snapshot(host: &mut LiveSubHost, id: SubId) -> (Vec<(Vec<String>, usize)>, bo
 
 fn ops(host: &mut LiveSubHost, id: SubId) -> Vec<DeltaOp> {
     match host.poll(id).unwrap() {
-        SubEvent::Delta { batch, .. } => batch.ops,
+        SubEvent::Delta { batch, .. } => batch.ops.clone(),
         other => panic!("expected a delta, got {other:?}"),
     }
 }
@@ -561,14 +561,13 @@ fn live_sub_cohort_fanout_profile() {
             feed_b
                 .refresh(&snapshot, &policy_b, &profile, &mut host)
                 .unwrap();
-            let mut cohort_a_digest = None;
-            let mut cohort_b_digest = None;
+            let mut cohort_digests = [None, None];
             for (id, is_a, expected_prefix) in &subscribers {
                 host.grant_credits(*id, 1).unwrap();
                 let SubEvent::Delta { batch, .. } = host.poll(*id).unwrap() else {
                     panic!("each visible change yields one delta per subscriber");
                 };
-                for op in &batch.ops {
+                for op in batch.ops.iter() {
                     let values = match op {
                         DeltaOp::Insert { key, .. }
                         | DeltaOp::Retract { key, .. }
@@ -580,22 +579,18 @@ fn live_sub_cohort_fanout_profile() {
                     );
                 }
                 let digest = batch.digest().unwrap();
-                let cohort_digest = if *is_a {
-                    &mut cohort_a_digest
-                } else {
-                    &mut cohort_b_digest
-                };
-                match cohort_digest {
+                let digest_slot = &mut cohort_digests[if *is_a { 0 } else { 1 }];
+                match digest_slot {
                     Some(expected) => assert_eq!(
                         *expected, digest,
                         "one cohort must share one batch per commit"
                     ),
-                    None => *cohort_digest = Some(digest),
+                    None => *digest_slot = Some(digest),
                 }
                 delivered += 1;
             }
             assert_ne!(
-                cohort_a_digest, cohort_b_digest,
+                cohort_digests[0], cohort_digests[1],
                 "two visibility keys must not share a batch"
             );
             commit_times.push(commit_start.elapsed());
