@@ -157,8 +157,8 @@ area = "identity"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/implementation-plan.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/implementation-plan.md", "pkgs/id/examples/roc-world/ABI.md", "pkgs/id/crates/id-worlds/src/sandbox.rs", "doc/2026-12-11T15-55-00Z_design_guest_abi_refusal/2026-12-11T15-55-00Z_design_guest_abi_refusal.md"]
 depends_on = "Roc ABI, sandbox"
 unblocks = "all guest app proofs; IDEA-0552, IDEA-0616"
 
@@ -212,8 +212,13 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/ARCHITECTURE.md", "pkgs/id/tests/store_port_boundary.rs"]
+status = "open-issue"
+sources = [
+  "pkgs/id/ARCHITECTURE.md",
+  "pkgs/id/tests/store_port_boundary.rs",
+  "pkgs/id/crates/id-store/src/port_adapter.rs",
+]
+issues = [22070]
 depends_on = "Crate split"
 unblocks = "Atlas integration; alternative backends; IDEA-0543, IDEA-0555, IDEA-0557, IDEA-0563, IDEA-0564, IDEA-0567, IDEA-0568, IDEA-0626"
 
@@ -812,8 +817,9 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions.md", "https://github.com/developing-today/code/pull/22517"]
+# #22110 slice: compile-time imports reject uncertified/unknown used sets, including empty reports; signed exception records and admin runtime grants remain.
 depends_on = "capability model, audit; Capability model; package import policy"
 unblocks = "provider admission at scale; Certification tooling; observability of exceptions"
 
