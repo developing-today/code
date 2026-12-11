@@ -37,9 +37,9 @@ The runtime provider set named in `ABI.md` is `time.now`, `time.tick` (subscribe
 
 The Roc client library is `RocCap`: a session issuing request ids `r0`, `r1`, and so on, with `issue`, `attach`, `requests`, and `route`, and builders `chat_request`, `now_request`, `players_request`, `world_request`, `history_request`, `records_request`, `schedule_at_request`, and `schedule_cancel_request`.
 
-## The Roc guest apps: 42 packaged, plus the examples guests
+## Packaged Roc apps and example guests
 
-Checked-in `.wasm` artefacts sit beside most apps, so the host conformance suites run without a Roc toolchain. `pkgs/id/apps/` holds 42 packaged apps: the original four (tic-tac-toe, space-invaders, checkers and chess), treated in detail in the table below, plus the 38 multiplatform apps added 2026-12-01, enumerated compactly after it. Ten further guests live in `pkgs/id/examples/` and share the detailed table.
+Checked-in `.wasm` artefacts sit beside most apps, so the host conformance suites run without a Roc toolchain. The [current manifest-derived app roster](../reference/app-roster.md) lists tracked `app.toml` files, program sources, and declared hosts at its recorded source revision. Those host declarations are not execution receipts. The catalogue below preserves the 42-app snapshot formed by the original four (tic-tac-toe, space-invaders, checkers and chess) and the 38 multiplatform apps added 2026-12-01. Ten further guests live in `pkgs/id/examples/` and share the detailed table.
 
 | App              | Location                     | What it does                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
