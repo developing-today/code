@@ -214,6 +214,34 @@ describe("async read path parity with the synchronous handler", () => {
     });
   }
 
+  // Oracle: the sync handler's byte-identical 404, plus the invariant that
+  // a missing ref materialises zero rows, independent of unrelated pool size.
+  for (const size of [0, 1, POOL.length]) {
+    test(`missing item uses the ref index without loading the ${size}-row pool (CF-7)`, async () => {
+      const db = await seededDb();
+      db.run("DELETE FROM pm_items WHERE rowid NOT IN (SELECT rowid FROM pm_items LIMIT ?)", [size]);
+      const queries: { sql: string; params: readonly AsyncSqlValue[]; rows: number }[] = [];
+      const tracked: AsyncSqlDb = {
+        all: async <T>(sql: string, params: readonly AsyncSqlValue[] = []) => {
+          const rows = await asyncFromSync(db).all<T>(sql, params);
+          queries.push({ sql, params, rows: rows.length });
+          return rows;
+        },
+      };
+      const missing = `${REPO}#424242' OR 1=1 --`;
+      const request = () => new Request(`https://pm.test/api/item/${encodeURIComponent(missing)}.json`);
+      const expected = await createReadApiHandler({ db })(request());
+      const actual = await createAsyncReadApiHandler({ db: tracked })(request());
+      expect(actual.status).toBe(404);
+      expect(await actual.text()).toBe(await expected.text());
+      expect(queries.reduce((sum, query) => sum + query.rows, 0)).toBe(0);
+      expect(queries).toHaveLength(1);
+      expect(queries[0]!.params).toEqual([missing]);
+      const plan = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${queries[0]!.sql}`, [missing]);
+      expect(plan.some((row) => row.detail.includes("SEARCH") && row.detail.includes("pm_items_ref_idx"))).toBe(true);
+    });
+  }
+
   test("POST is a 404 on both handlers", async () => {
     const db = await seededDb();
     const asyncHandler = createAsyncReadApiHandler({ db: asyncFromSync(db), now: () => T2 });

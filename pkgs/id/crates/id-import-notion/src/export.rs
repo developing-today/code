@@ -1092,7 +1092,13 @@ impl Normalizer<'_> {
             json!({"type": "external", "external": {"url": target}, "caption": caption})
         } else {
             let path = self.resolve_rel(target);
-            self.archive.file(&path)?;
+            // A local target absent from the export still normalizes to
+            // an image block (#22138): whether the bytes exist is the
+            // converter's fetch step to judge, and its failure is what
+            // records the MissingFile entry that degrades the page.
+            // Dropping the block here would rewrite the line as a
+            // paragraph and let the loss bypass the missing-file
+            // ledger entirely, reporting the page clean.
             json!({"type": "file", "file": {"url": path}, "caption": caption})
         };
         Some(self.block("image", payload, Vec::new()))
