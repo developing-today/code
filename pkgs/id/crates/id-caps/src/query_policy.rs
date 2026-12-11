@@ -54,9 +54,13 @@ pub struct ClassifiedGraphPolicy<'a> {
 }
 
 impl GraphReadPolicy for ClassifiedGraphPolicy<'_> {
-    fn may_read(&self, _graph: &LogicalGraphId) -> bool {
-        // Safe deny-all scaffold for the failing-first acceptance test.
-        false
+    fn may_read(&self, graph: &LogicalGraphId) -> bool {
+        if !self.authority.may_read(graph) {
+            return false;
+        }
+        let classification = self.classifications.get(graph).copied().unwrap_or_default();
+        classification <= self.clearance
+            && !(self.origin == QueryOrigin::Remote && classification == QuerySensitivity::S3)
     }
 
     fn authority_generation(&self) -> u64 {
