@@ -4442,13 +4442,13 @@ issues = [22373]
 [[idea]]
 id = "IDEA-0316"
 title = "Phase 8 scope: causal validity only, no time and witnesses"
-statement = "Whether Phase 8 should permanently exclude time/witness features and cover causal validity only was open, later ruled causal-validity-only."
+statement = "The #802 ruling permanently limits Phase 8 to causal validity. P8.1 time validity and witnesses is not reopened; #1825 and #1827 were closed as superseded, not implemented."
 area = "platform-and-language"
 kind = "open-question"
 size = "S"
 tier = 3
-status = "open-issue"
-sources = ["doc/2026-10-13T23-44-27Z_phase_8_open_design_items/2026-10-13T23-44-27Z_phase_8_open_design_items.md"]
+status = "set-aside"
+sources = ["doc/2026-10-13T23-44-27Z_phase_8_open_design_items/2026-10-13T23-44-27Z_phase_8_open_design_items.md", "https://github.com/developing-today/code/issues/802#issuecomment-6599887845"]
 depends_on = "—"
 unblocks = "Phase 8 closure"
 issues = [22374]
