@@ -9,6 +9,7 @@
 )]
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use id_core::graph::live_query::{
     FeedError, QueryFeed, decode_row_key, query_vis_key, row_key, support_of,
@@ -462,4 +463,156 @@ fn row_keys_round_trip_and_reject_truncation() {
         );
     }
     assert_eq!(decode_row_key(&encoded[..first]).unwrap(), values[..1]);
+}
+
+fn percentile_ms(samples: &[Duration], percentile: usize) -> f64 {
+    let mut sorted = samples.to_vec();
+    sorted.sort_unstable();
+    let index = ((sorted.len() - 1) * percentile).div_ceil(100);
+    sorted[index.min(sorted.len() - 1)].as_secs_f64() * 1_000.0
+}
+
+/// Cohort-shared fan-out profile for #21460's next slice. One
+/// [`QueryFeed`] per visibility scope evaluates and commits once per
+/// commit, and every subscriber of that scope receives the same delta
+/// batch. This is the shared path the per-subscription profile in
+/// `graph_subscription_live_deltas.rs` measured at 51.4 commits/s for
+/// 1,000 subscribers.
+///
+/// Run explicitly with
+/// `cargo test -p id-core --test graph_live_query_feed live_sub_cohort_fanout_profile -- --ignored --nocapture`
+///
+/// Oracle: **invariant** — subscribers only receive rows from the graph
+/// their policy may read, and within one visibility cohort every
+/// subscriber receives the same batch digest on every commit. The
+/// elapsed time and p50/p95/p99 commit times are the measurement output.
+#[test]
+#[ignore = "manual GraphSub cohort fan-out profile; dispatch remotely or run under the laptop build lock"]
+fn live_sub_cohort_fanout_profile() {
+    const COMMITS: usize = 1_000;
+
+    for subscriber_count in [100_usize, 1_000] {
+        let policy_a = reads(&[1], 0);
+        let policy_b = reads(&[2], 0);
+        let profile = Profile::INITIAL;
+        let mut host = LiveSubHost::new(HostConfig {
+            store_epoch: 1,
+            retention: 16,
+            ring_cap: 8,
+        });
+        let mut feed_a = QueryFeed::new(&[1; 32], liked(), 1_000);
+        let mut feed_b = QueryFeed::new(&[2; 32], liked(), 1_000);
+        let initial = Snapshot::new(vec![
+            fact(1, 1, "alice", "likes", "x0"),
+            fact(2, 1, "bob", "likes", "y0"),
+        ]);
+        feed_a
+            .refresh(&initial, &policy_a, &profile, &mut host)
+            .unwrap();
+        feed_b
+            .refresh(&initial, &policy_b, &profile, &mut host)
+            .unwrap();
+
+        let mut subscribers = Vec::with_capacity(subscriber_count);
+        for index in 0..subscriber_count {
+            let feed = if index % 2 == 0 { &feed_a } else { &feed_b };
+            let expected_prefix = if index % 2 == 0 { "x" } else { "y" };
+            let id = host
+                .register(Registration {
+                    vis_key: feed.vis_key(),
+                    initial_credits: 2,
+                    resume: None,
+                    page_rows: 1,
+                })
+                .unwrap();
+            let SubEvent::SnapshotPage { rows, complete, .. } = host.poll(id).unwrap() else {
+                panic!("registration must deliver a snapshot page");
+            };
+            assert!(complete, "one page is the whole snapshot");
+            assert_eq!(rows.len(), 1, "only the authorized graph is visible");
+            let values = decode_row_key(&rows[0].key).unwrap();
+            assert!(
+                text(&values[0]).starts_with(expected_prefix),
+                "graph visibility crossed a subscriber boundary in the snapshot"
+            );
+            subscribers.push((id, index % 2 == 0, expected_prefix));
+        }
+
+        let mut commit_times = Vec::with_capacity(COMMITS);
+        let mut delivered = 0_usize;
+        let start = Instant::now();
+        for commit in 1..=COMMITS {
+            let commit_index = u32::try_from(commit + 1).unwrap();
+            let (object_a, object_b) = if commit % 2 == 0 {
+                ("x0", "y0")
+            } else {
+                ("x1", "y1")
+            };
+            let snapshot = Snapshot::new(vec![
+                fact(1, commit_index, "alice", "likes", object_a),
+                fact(2, commit_index, "bob", "likes", object_b),
+            ]);
+            let commit_start = Instant::now();
+            // Two evaluations per commit, one per visibility key, no
+            // matter how many subscribers are registered on each.
+            feed_a
+                .refresh(&snapshot, &policy_a, &profile, &mut host)
+                .unwrap();
+            feed_b
+                .refresh(&snapshot, &policy_b, &profile, &mut host)
+                .unwrap();
+            let mut cohort_a_digest = None;
+            let mut cohort_b_digest = None;
+            for (id, is_a, expected_prefix) in &subscribers {
+                host.grant_credits(*id, 1).unwrap();
+                let SubEvent::Delta { batch, .. } = host.poll(*id).unwrap() else {
+                    panic!("each visible change yields one delta per subscriber");
+                };
+                for op in &batch.ops {
+                    let values = match op {
+                        DeltaOp::Insert { key, .. }
+                        | DeltaOp::Retract { key, .. }
+                        | DeltaOp::Update { key, .. } => decode_row_key(key).unwrap(),
+                    };
+                    assert!(
+                        text(&values[0]).starts_with(expected_prefix),
+                        "graph visibility crossed a subscriber boundary in a delta"
+                    );
+                }
+                let digest = batch.digest().unwrap();
+                let cohort_digest = if *is_a {
+                    &mut cohort_a_digest
+                } else {
+                    &mut cohort_b_digest
+                };
+                match cohort_digest {
+                    Some(expected) => assert_eq!(
+                        *expected, digest,
+                        "one cohort must share one batch per commit"
+                    ),
+                    None => *cohort_digest = Some(digest),
+                }
+                delivered += 1;
+            }
+            assert_ne!(
+                cohort_a_digest, cohort_b_digest,
+                "two visibility keys must not share a batch"
+            );
+            commit_times.push(commit_start.elapsed());
+        }
+        let elapsed = start.elapsed();
+        let commits_per_second = f64::from(u32::try_from(COMMITS).unwrap()) / elapsed.as_secs_f64();
+        eprintln!(
+            "GraphSub cohort fan-out: subscribers={subscriber_count} cohorts=2 commits={COMMITS} \
+             evaluations={} delivered={delivered} elapsed_ms={:.3} \
+             commits_per_second={commits_per_second:.1} commit_ms_p50={:.3} \
+             commit_ms_p95={:.3} commit_ms_p99={:.3} cross_scope_leaks=0",
+            2 * COMMITS,
+            elapsed.as_secs_f64() * 1_000.0,
+            percentile_ms(&commit_times, 50),
+            percentile_ms(&commit_times, 95),
+            percentile_ms(&commit_times, 99),
+        );
+        assert_eq!(delivered, subscriber_count * COMMITS);
+    }
 }
