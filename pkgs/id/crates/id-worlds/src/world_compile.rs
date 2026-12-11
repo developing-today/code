@@ -1702,7 +1702,7 @@ mod tests {
         assert_eq!(
             roc_home_candidates(Some("/home/someone".to_owned())),
             vec![format!(
-                "/home/someone/.local/share/plaza-tools/roc/nightly-2026-10-04-130536d/roc_nightly-linux_x86_64-{}/roc",
+                "/home/someone/.local/share/plaza-tools/roc/nightly-{0}/roc_nightly-linux_x86_64-{0}/roc",
                 include_str!("../../../nix/roc-version").trim()
             )]
         );
@@ -1719,7 +1719,7 @@ mod tests {
         assert_eq!(
             roc_home_candidates(Some("/home/someone".to_owned())),
             vec![format!(
-                "/home/someone/.local/share/plaza-tools/roc/nightly-2026-10-04-130536d/roc_nightly-linux_x86_64-{}/roc",
+                "/home/someone/.local/share/plaza-tools/roc/nightly-{0}/roc_nightly-linux_x86_64-{0}/roc",
                 include_str!("../../../nix/roc-version").trim()
             )]
         );
