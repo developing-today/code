@@ -117,7 +117,7 @@ fn sample_grant(id: String) -> Grant {
     }
 }
 
-fn require_owner(auth: &DirectoryAuth, token: &str, at: u64) -> anyhow::Result<()> {
+fn require_owner(auth: &mut DirectoryAuth, token: &str, at: u64) -> anyhow::Result<()> {
     anyhow::ensure!(
         auth.principal(token, at) == Some(Principal::Account(OWNER.to_owned())),
         "only the current Reader A ID session can change grants"
@@ -133,7 +133,7 @@ fn persist_grants(path: &Path, grants: &GrantSet) -> anyhow::Result<()> {
     fs::create_dir_all(parent)?;
     let file_name = path
         .file_name()
-        .context("grant state path has no file name")?
+        .ok_or_else(|| anyhow::anyhow!("grant state path has no file name"))?
         .to_string_lossy();
     let temporary = parent.join(format!(".{file_name}.tmp-{}", std::process::id()));
     let mut options = OpenOptions::new();
