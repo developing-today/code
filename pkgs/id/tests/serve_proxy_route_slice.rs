@@ -158,7 +158,10 @@ fn paired_window_update_still_grants_credit_on_the_source_leg() {
     )
     .unwrap();
 
-    assert_eq!(source.stream_available(1), Some(64 * 1024));
+    assert_eq!(
+        source.stream_available(1),
+        Some(id::serve_proxy::INITIAL_STREAM_CREDIT)
+    );
     assert_eq!(destination.stream_available(2), destination_credit);
     assert_eq!(destination.queued_frames(), 0);
 }
