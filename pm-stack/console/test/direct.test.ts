@@ -144,6 +144,86 @@ describe("the edge's run: GitHub through REST", () => {
     await expect(noToken(["fleet", "gh", "api", "repos/x/pulls"])).rejects.toThrow(/no GitHub token/);
     expect(h.calls).toHaveLength(0);
   });
+
+  test("an App installation token authenticates API calls and is reused until expiry", async () => {
+    const pair = await crypto.subtle.generateKey(
+      { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const der = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+    let binary = "";
+    for (const byte of der) binary += String.fromCharCode(byte);
+    const pem = ["-----BEGIN PRIVATE KEY-----", ...(btoa(binary).match(/.{1,64}/g) ?? []), "-----END PRIVATE KEY-----"].join("\n");
+    const calls: { url: string; method: string; authorization?: string }[] = [];
+    const fetchMock = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      const headers = new Headers(init?.headers);
+      calls.push({ url, method, authorization: headers.get("authorization") ?? undefined });
+      if (url.includes("/access_tokens")) {
+        return new Response(JSON.stringify({ token: "installation-token", expires_at: new Date(Date.now() + 3600_000).toISOString() }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify([{ number: 1 }]), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const run = edgeRun(
+      directConfig(edgeConfig),
+      {
+        githubToken: "shared-token-must-not-be-used",
+        githubAppId: "9000001",
+        githubAppPrivateKey: pem,
+        githubAppInstallationId: "9000002",
+      },
+      fetchMock as unknown as Fetch,
+    );
+
+    await run(["fleet", "gh", "api", "repos/x/issues"]);
+    await run(["fleet", "gh", "api", "repos/x/pulls"]);
+
+    const mintRequests = calls.filter((call) => call.url.includes("/access_tokens"));
+    expect(mintRequests).toHaveLength(1);
+    expect(mintRequests[0].method).toBe("POST");
+    expect(mintRequests[0].url).toBe("https://api.github.com/app/installations/9000002/access_tokens");
+    const jwt = mintRequests[0].authorization?.replace(/^Bearer /, "").split(".");
+    expect(jwt).toHaveLength(3);
+    const decodeUrl = (part: string) => Uint8Array.from(atob(part.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    expect(
+      await crypto.subtle.verify(
+        "RSASSA-PKCS1-v1_5",
+        pair.publicKey,
+        decodeUrl(jwt![2]),
+        new TextEncoder().encode(`${jwt![0]}.${jwt![1]}`),
+      ),
+    ).toBe(true);
+    expect(JSON.parse(new TextDecoder().decode(decodeUrl(jwt![1]))).iss).toBe("9000001");
+    expect(calls.filter((call) => !call.url.includes("/access_tokens")).map((call) => call.authorization)).toEqual([
+      "Bearer installation-token",
+      "Bearer installation-token",
+    ]);
+    expect(calls.some((call) => call.authorization === "Bearer shared-token-must-not-be-used")).toBe(false);
+  });
+
+  test("partial App credentials fail closed instead of using the shared token", async () => {
+    const calls: string[] = [];
+    const fetchMock = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    const run = edgeRun(
+      directConfig(edgeConfig),
+      { githubToken: "shared-token", githubAppId: "9000003" },
+      fetchMock as unknown as Fetch,
+    );
+
+    const result = await run(["fleet", "gh", "api", "repos/x/issues"]);
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("github_app_credentials_incomplete");
+    expect(calls).toHaveLength(0);
+  });
 });
 
 describe("the edge's run: secrets and the laptop's verbs", () => {

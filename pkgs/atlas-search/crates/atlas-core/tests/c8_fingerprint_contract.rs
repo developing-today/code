@@ -1,7 +1,7 @@
 //! Contract tests for `atlas_core::c8_fingerprint`.
 
 use atlas_core::c8_fingerprint::{
-    normalize_error_string, ErrorFingerprint, C8_FINGERPRINT_SCHEMA_VERSION, FINGERPRINT_ALGORITHM,
+    C8_FINGERPRINT_SCHEMA_VERSION, ErrorFingerprint, FINGERPRINT_ALGORITHM, normalize_error_string,
 };
 
 #[test]

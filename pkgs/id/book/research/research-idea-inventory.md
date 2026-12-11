@@ -26,6 +26,13 @@ The [current issue map](current-issue-map.md) carries the operational pickup ord
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | December 10 pickup census | 39 | 128 | 484 | 9 | 446 | 179 | 17 | 9 | 9 | 0 |
 | App acceptance update | 39 | 128 | 484 | 9 | 446 | 178 | 18 | 9 | 9 | 0 |
+| December 11 MCP presence removal (#22376) | 39 | 128 | 484 | 9 | 435 | 183 | 18 | 9 | 9 | 6 |
+
+IDEA-0318 is landed by [PR #22454](https://github.com/developing-today/code/pull/22454):
+`presence.set` is removed from the pinned v1 surface instead of adding a protocol
+frame. Presence remains connection-scoped through join/leave; the removed name
+returns `UnknownTool`. The former question stays in the inventory statement as
+history, with the exact-surface regression test recorded in `sources`.
 
 | ID | Filed work | Canonical prerequisites |
 | --- | --- | --- |
@@ -42,7 +49,7 @@ The [December filing census](../../../../doc/2026-12-11_id-pickup-review/phase2-
 
 ## The dependency graph
 
-All **660** canonical entries participate in one machine-checked directed acyclic graph (**531** symmetric directed edges encoded as canonical `IDEA-####` tokens in `depends_on` and `unblocks`, `0` cycles, `0` self-loops, `0` dangling IDs, `100%` bidirectional `depends_on <-> unblocks` symmetry, `0` fully `landed` rows, `0` `landed -> actionable` violations, and `0` new Tier 1 prerequisites pointing to Tier > 1; the `4` upstream-owned Tier 1 -> Tier > 1 edges (`IDEA-0510`->`IDEA-0509`, `IDEA-0513`->`IDEA-0506`, `IDEA-0533`->`IDEA-0471`, `IDEA-0533`->`IDEA-0473`) are kept verbatim). Upstream's own edges are kept as written; where upstream recorded only one direction of an edge, the missing reciprocal token was added.
+All **660** canonical entries participate in one machine-checked directed acyclic graph (**531** symmetric directed edges encoded as canonical `IDEA-####` tokens in `depends_on` and `unblocks`, `0` cycles, `0` self-loops, `0` dangling IDs, `100%` bidirectional `depends_on <-> unblocks` symmetry, `6` fully `landed` rows after #22376, `0` `landed -> actionable` violations, and `0` new Tier 1 prerequisites pointing to Tier > 1; the `4` upstream-owned Tier 1 -> Tier > 1 edges (`IDEA-0510`->`IDEA-0509`, `IDEA-0513`->`IDEA-0506`, `IDEA-0533`->`IDEA-0471`, `IDEA-0533`->`IDEA-0473`) are kept verbatim). Upstream's own edges are kept as written; where upstream recorded only one direction of an edge, the missing reciprocal token was added.
 
 Read at cluster level (a conceptual reading of the themes; not every arrow below is an encoded `IDEA-####` edge, because upstream rows keep upstream's free-text prerequisites), the Phase 2 dependency direction unifies Phase 0's substrate with the Phase 1 contract layers:
 
@@ -208,6 +215,8 @@ The nine recorded set-asides remain unchanged so rejected, superseded, or duplic
 
 ## Change log
 
+- 2026-12-11 — Marked IDEA-0318 landed with #22376 / PR #22454: remove unsupported `presence.set`, retain connection-scoped presence, and guard the seven-tool surface and unknown-name behavior. Re-derived TOML status counts: 435 recorded, 183 open-issue, 18 partially-landed, 6 landed, 9 inferred, 9 set-aside (660 total).
+- 2026-12-11 — Marked IDEA-0019 landed after merged PR #22419 completed #22072's runtime handler-dispatch and extension-decoding acceptance. Added the merged PR to the inventory sources; current TOML status counts are 437 recorded, 183 open-issue, 18 partially-landed, 4 landed, 9 inferred, and 9 set-aside. Refs #18437.
 - App acceptance update — Attached the checklist export [#21871](https://github.com/developing-today/code/issues/21871) to IDEA-0602 and IDEA-0604, and the user-session follow-up [#21887](https://github.com/developing-today/code/issues/21887) to IDEA-0663. The [current pickup map](current-issue-map.md#app-pickup-after-the-december-10-census) records the demonstrated real-service and fixture scopes.
 
 - 2026-12-10 — Reconciled 69 historical issue mappings from the dated filing census and attached four new pickup issues to existing ideas. Open-issue reachability is reflected in the priority tables.
