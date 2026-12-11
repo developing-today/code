@@ -117,3 +117,17 @@ export async function captureAuthoritativeEventsPage(
   });
   return { snapshotId, source: input.source.name, generatedAt, recordedAt };
 }
+
+export interface CaptureConfiguredAuthoritativeEventsInput extends Omit<CaptureAuthoritativeEventsInput, "source"> {
+  env: AuthoritativeEventsEnvironment;
+}
+
+/** Explicit optional caller for an events capture. Unconfigured source URLs
+ * are a clean no-op; configured URLs run the same fetch-and-land adapter. */
+export async function captureConfiguredAuthoritativeEventsPage(
+  input: CaptureConfiguredAuthoritativeEventsInput,
+): Promise<CapturedEventsSnapshot | undefined> {
+  const source = authoritativeEventsSourceFromEnvironment(input.env);
+  if (!source) return undefined;
+  return captureAuthoritativeEventsPage({ ...input, source });
+}
