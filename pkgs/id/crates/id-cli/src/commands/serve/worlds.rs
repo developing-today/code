@@ -509,7 +509,15 @@ mod member_replica_config_tests {
                 .as_str()
                 .is_some_and(|message| !message.is_empty())
         );
-        assert_eq!(writer.records().0, writer_sequence);
+        assert_eq!(
+            writer
+                .snapshot(join_token.clone())
+                .await
+                .unwrap()
+                .current_sequence,
+            writer_sequence,
+            "a rejected member write must leave the primary unchanged"
+        );
         primary_world
             .input(join_token.clone(), b"primary remains writable".to_vec())
             .await
