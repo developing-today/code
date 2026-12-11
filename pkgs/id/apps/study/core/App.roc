@@ -20,14 +20,14 @@ Model : {
     last_msg : Str,
 }
 
-MAX_CARDS : U64
-MAX_CARDS = 100
-MAX_TEXT_BYTES : U64
-MAX_TEXT_BYTES = 2048
-MAX_DAY : U64
-MAX_DAY = 365000
-MAX_BOX : U64
-MAX_BOX = 5
+max_cards : U64
+max_cards = 100
+max_text_bytes : U64
+max_text_bytes = 2048
+max_day : U64
+max_day = 365000
+max_box : U64
+max_box = 5
 
 App := {}.{
     State : Model
@@ -93,7 +93,7 @@ update = |model, _pid, raw| {
         grade(base, Bool.False)
     } else if cmd == "day" {
         requested = parse_u64_or(rest, model.day)
-        clamped = if requested > MAX_DAY { MAX_DAY } else { requested }
+        clamped = if requested > max_day { max_day } else { requested }
         next_day = if clamped < model.day { model.day } else { clamped }
         { ..base, day: next_day, last_msg: "DAY ${U64.to_str(next_day)}" }
     } else if cmd == "next" {
@@ -129,9 +129,9 @@ update = |model, _pid, raw| {
 
 add_card : Model, Str, Str -> Model
 add_card = |model, front, back| {
-    if List.len(model.cards) >= MAX_CARDS {
+    if List.len(model.cards) >= max_cards {
         { ..model, last_msg: "ERR deck_limit" }
-    } else if front == "" or back == "" or text_bytes(front) > MAX_TEXT_BYTES or text_bytes(back) > MAX_TEXT_BYTES {
+    } else if front == "" or back == "" or text_bytes(front) > max_text_bytes or text_bytes(back) > max_text_bytes {
         { ..model, last_msg: "ERR card_text" }
     } else {
         chosen = fresh_id(model.cards, model.next_id)
@@ -162,7 +162,7 @@ grade = |model, remembered| {
         } else {
             old = review_for(model.reviews, card.id)
             new_box = if remembered {
-                if old.box >= MAX_BOX { MAX_BOX } else { old.box + 1 }
+                if old.box >= max_box { max_box } else { old.box + 1 }
             } else {
                 0
             }
@@ -182,7 +182,7 @@ interval_for_box = |box| {
 }
 
 add_day_bounded : U64, U64 -> U64
-add_day_bounded = |day, interval| if day >= MAX_DAY - interval { MAX_DAY } else { day + interval }
+add_day_bounded = |day, interval| if day >= max_day - interval { max_day } else { day + interval }
 
 put_review : List(Review), Review -> List(Review)
 put_review = |reviews, changed| {
@@ -241,7 +241,7 @@ import_deck = |model, raw| match decode_deck(raw) {
     }
 }
 
-decode_deck : Str -> Result(List(Card), Str)
+decode_deck : Str -> [Ok(List(Card)), Err(Str)]
 decode_deck = |raw| match RocJson.decode(raw) {
     Err(_) => Err("invalid_json")
     Ok(doc) => {
@@ -252,7 +252,7 @@ decode_deck = |raw| match RocJson.decode(raw) {
                 Err(_) => Err("cards_missing")
                 Ok(value) => match RocJson.as_array(value) {
                     Err(_) => Err("cards_type")
-                    Ok(items) => if List.len(items) > MAX_CARDS {
+                    Ok(items) => if List.len(items) > max_cards {
                         Err("deck_limit")
                     } else {
                         parse_cards(items, 0, [])
@@ -263,7 +263,7 @@ decode_deck = |raw| match RocJson.decode(raw) {
     }
 }
 
-parse_cards : List(RocJson), U64, List(Card) -> Result(List(Card), Str)
+parse_cards : List(RocJson), U64, List(Card) -> [Ok(List(Card)), Err(Str)]
 parse_cards = |items, idx, acc| {
     if idx >= List.len(items) {
         Ok(acc)
@@ -272,7 +272,7 @@ parse_cards = |items, idx, acc| {
         id = json_str_or(item, "id", "")
         front = json_str_or(item, "front", "")
         back = json_str_or(item, "back", "")
-        if id == "" or front == "" or back == "" or text_bytes(id) > 128 or text_bytes(front) > MAX_TEXT_BYTES or text_bytes(back) > MAX_TEXT_BYTES {
+        if id == "" or front == "" or back == "" or text_bytes(id) > 128 or text_bytes(front) > max_text_bytes or text_bytes(back) > max_text_bytes {
             Err("card_fields")
         } else if List.any(acc, |card| card.id == id) {
             Err("duplicate_id")
@@ -292,21 +292,21 @@ restore_progress = |model, raw| match decode_progress(raw) {
     }
 }
 
-decode_progress : Str -> Result(Progress, Str)
+decode_progress : Str -> [Ok(Progress), Err(Str)]
 decode_progress = |raw| match RocJson.decode(raw) {
     Err(_) => Err("invalid_json")
     Ok(doc) => {
-        day = json_u64_or(doc, "day", MAX_DAY + 1)
+        day = json_u64_or(doc, "day", max_day + 1)
         if json_u64_or(doc, "v", 0) != 1 {
             Err("version")
-        } else if day > MAX_DAY {
+        } else if day > max_day {
             Err("day")
         } else {
             match RocJson.get(doc, "reviews") {
                 Err(_) => Err("reviews_missing")
                 Ok(value) => match RocJson.as_array(value) {
                     Err(_) => Err("reviews_type")
-                    Ok(items) => if List.len(items) > MAX_CARDS {
+                    Ok(items) => if List.len(items) > max_cards {
                         Err("review_limit")
                     } else {
                         match parse_reviews(items, 0, []) {
@@ -320,17 +320,17 @@ decode_progress = |raw| match RocJson.decode(raw) {
     }
 }
 
-parse_reviews : List(RocJson), U64, List(Review) -> Result(List(Review), Str)
+parse_reviews : List(RocJson), U64, List(Review) -> [Ok(List(Review)), Err(Str)]
 parse_reviews = |items, idx, acc| {
     if idx >= List.len(items) {
         Ok(acc)
     } else {
         item = List.get(items, idx) ?? RocJson.Null
         card_id = json_str_or(item, "card_id", "")
-        box = json_u64_or(item, "box", MAX_BOX + 1)
-        due = json_u64_or(item, "due_day", MAX_DAY + 1)
+        box = json_u64_or(item, "box", max_box + 1)
+        due = json_u64_or(item, "due_day", max_day + 1)
         interval = json_u64_or(item, "interval", 15)
-        if card_id == "" or text_bytes(card_id) > 128 or box > MAX_BOX or due > MAX_DAY or interval > 14 {
+        if card_id == "" or text_bytes(card_id) > 128 or box > max_box or due > max_day or interval > 14 {
             Err("review_fields")
         } else if List.any(acc, |r| r.card_id == card_id) {
             Err("duplicate_review")
@@ -389,7 +389,10 @@ restore = |raw| {
                     Ok(progress) => {
                         selected = json_u64_or(doc, "selected", 0)
                         revealed = match RocJson.get(doc, "revealed") {
-                            Ok(value) => RocJson.as_bool(value) ?? Bool.False
+                            Ok(value) => match RocJson.as_bool(value) {
+                                Ok(flag) => flag
+                                Err(_) => Bool.False
+                            }
                             Err(_) => Bool.False
                         }
                         valid = List.all(progress.reviews, |r| List.any(cards, |c| c.id == r.card_id))
@@ -425,7 +428,7 @@ records = |model| {
             { key: "due_day", value: RocJson.Number(U64.to_str(review_for(model.reviews, card.id).due_day)) },
         ]
     }
-    encode_json_safe(RocJson.Object(List.concat([
+    encode_json_safe(RocJson.Object(List.concat(
         [
             { key: "app_id", value: RocJson.String("study") },
             { key: "day", value: RocJson.Number(U64.to_str(model.day)) },
@@ -437,7 +440,7 @@ records = |model| {
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ],
         card_fields,
-    ])))
+    )))
 }
 
 view : Model -> Str
@@ -484,10 +487,10 @@ stdio_view = |model| {
             "BOX: ${U64.to_str(review_for(model.reviews, card.id).box)} DUE: ${U64.to_str(review_for(model.reviews, card.id).due_day)}",
         ]
     }
-    Line.format_lines(List.concat([
+    Line.format_lines(List.concat(
         ["STUDY day=${U64.to_str(model.day)} cards=${U64.to_str(List.len(model.cards))} due=${U64.to_str(due_count(model.cards, model.reviews, model.day))}"],
-        List.append(content, [model.last_msg]),
-    ]))
+        List.append(content, model.last_msg),
+    ))
 }
 
 status_line : Model -> Str
@@ -582,7 +585,7 @@ encode_json_safe = |value| match RocJson.encode(value) {
 expect {
     days = [0, 1, 2, 13, 365000, 12, 365001, 14]
     bounded = List.fold(days, init(0), |state, requested| update(state, 1, "day ${U64.to_str(requested)}"))
-    bounded.day == MAX_DAY
+    bounded.day == max_day
         and day_sequence_is_monotone(days, 0, 0)
 }
 
@@ -592,7 +595,7 @@ day_sequence_is_monotone = |days, idx, current| {
         Bool.True
     } else {
         requested = List.get(days, idx) ?? 0
-        next = if requested > MAX_DAY { MAX_DAY } else if requested < current { current } else { requested }
+        next = if requested > max_day { max_day } else if requested < current { current } else { requested }
         next >= current and day_sequence_is_monotone(days, idx + 1, next)
     }
 }
