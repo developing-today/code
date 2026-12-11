@@ -37,6 +37,7 @@
 //! | `resources.files` | Gated (parse): the one entry rule plus folder confinement: non-empty, relative, every component a plain name, no empty/`.`/`..` segment (`is_confined_relative_path`); glob segments are ordinary names. Empty `files = []` is deliberately legal (required disposition 2): the section is optional and packages nothing, and no consumer in this crate reads the list as a defect. |
 //! | `curator` | Carried only (#18845): an optional table of `namespace`, `kinds` and `quota`, unknown fields rejected. Its values are checked against the curator's kinds by `id_platform_gemini::curator::CuratorDeclaration`, not here. |
 //! | `bridge` | Carried only (#18845): an optional table of `namespace`, `kinds`, `quota`, `channels` and `capture_ttl_seconds`, unknown fields rejected. Its values are checked against the bridge's kinds and the IRC channel-name rules by `id_bridge_irc::bridge::BridgeDeclaration`, not here. |
+//! | `assets` | Gated (parse, #21983): full BLAKE3 default-pack reference, unique named slots, closed kind/visibility, positive byte ceilings, MIME tokens, ordered positive dimensions and paired positive grid axes. Missing visibility is local-only. Declarations only: no media admission, fetching, or visibility enforcement. Unsupported constraint fields are rejected. |
 //! | Unknown fields, any level | Gated (parse): `deny_unknown_fields` on every struct; missing required fields fail the TOML parse. |
 //! | Root read (discovery) | Gated: a root that cannot be canonicalized or read, missing included, is one named error entry naming the root, and zero apps; a readable empty root is zero apps and zero errors, so the three states stay distinguishable. |
 //! | Entry filtering (discovery) | Immediate children only, no recursion. Non-directories and folders without `app.toml` are skipped silently, deliberately: not every folder is an app. An entry that errors while iterating is a named error, not a silent skip. |
@@ -138,6 +139,162 @@ pub struct AppManifest {
     /// carries it.
     #[serde(default)]
     pub bridge: Option<Bridge>,
+    /// Optional asset slot declarations; validated syntax, not admitted media.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assets: Option<Assets>,
+}
+
+/// App-declared slot contract subset (#21983). No blob is fetched or decoded here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assets {
+    pub default_pack: String,
+    pub slots: Vec<AssetSlot>,
+}
+
+/// Closed media vocabulary from the Track F declaration contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetKind {
+    SpriteSheet,
+    TilesetGrid,
+    SingleImage,
+    AudioCue,
+    Palette,
+    WordPack,
+}
+
+/// Declaration only: network resolution must enforce this in a future slice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AssetVisibility {
+    #[default]
+    LocalOnly,
+    OptInPeers,
+    WorldBroadcast,
+}
+
+/// Positive pixel dimension, either exact or inclusive `[min, max]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AssetDimension {
+    Exact(u32),
+    Range([u32; 2]),
+}
+
+impl AssetDimension {
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Exact(value) => *value > 0,
+            Self::Range([min, max]) => *min > 0 && min <= max,
+        }
+    }
+}
+
+/// Static declarations, not proof that any media satisfies these limits.
+/// Unsupported admission fields are rejected rather than silently ignored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssetSlot {
+    pub id: String,
+    pub kind: AssetKind,
+    #[serde(default)]
+    pub visibility: AssetVisibility,
+    pub mime_allow: Vec<String>,
+    pub max_encoded_bytes: u64,
+    pub max_decoded_bytes: u64,
+    pub tile_width: Option<AssetDimension>,
+    pub tile_height: Option<AssetDimension>,
+    pub frame_width: Option<AssetDimension>,
+    pub frame_height: Option<AssetDimension>,
+    pub grid_cols: Option<u32>,
+    pub grid_rows: Option<u32>,
+}
+
+impl Assets {
+    fn validate(&self) -> Result<()> {
+        let reference = self.default_pack.strip_prefix("id://blob/blake3:");
+        let valid_reference = reference.is_some_and(|reference| {
+            let (digest, label) = reference
+                .split_once('#')
+                .map_or((reference, None), |(digest, label)| (digest, Some(label)));
+            digest.len() == 64
+                && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && label.is_none_or(|label| {
+                    !label.is_empty()
+                        && !label
+                            .chars()
+                            .any(|ch| ch.is_whitespace() || ch.is_control() || ch == '#')
+                })
+        });
+        ensure!(
+            valid_reference,
+            "assets.default_pack must be a full BLAKE3 blob reference"
+        );
+        ensure!(!self.slots.is_empty(), "assets.slots must not be empty");
+        let mut ids = std::collections::HashSet::new();
+        for slot in &self.slots {
+            ensure!(
+                !slot.id.is_empty()
+                    && slot
+                        .id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+                "assets.slots.id must be a nonempty ASCII identifier"
+            );
+            ensure!(
+                ids.insert(&slot.id),
+                "duplicate assets.slots.id {:?}",
+                slot.id
+            );
+            ensure!(
+                !slot.mime_allow.is_empty(),
+                "asset slot {:?} needs mime_allow",
+                slot.id
+            );
+            ensure_distinct_entries(&slot.mime_allow, "assets.slots.mime_allow")?;
+            for mime in &slot.mime_allow {
+                let valid = mime.split_once('/').is_some_and(|(kind, subtype)| {
+                    !kind.is_empty()
+                        && !subtype.is_empty()
+                        && kind
+                            .bytes()
+                            .chain(subtype.bytes())
+                            .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
+                });
+                ensure!(valid, "invalid assets.slots.mime_allow entry {mime:?}");
+            }
+            ensure!(
+                slot.max_encoded_bytes > 0 && slot.max_decoded_bytes > 0,
+                "asset slot {:?} byte ceilings must be positive",
+                slot.id
+            );
+            for dimension in [
+                &slot.tile_width,
+                &slot.tile_height,
+                &slot.frame_width,
+                &slot.frame_height,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                ensure!(
+                    dimension.is_valid(),
+                    "asset slot {:?} dimension must be positive and ordered",
+                    slot.id
+                );
+            }
+            ensure!(
+                matches!(
+                    (slot.grid_cols, slot.grid_rows),
+                    (None, None) | (Some(1..), Some(1..))
+                ),
+                "asset slot {:?} grid_cols/grid_rows must be paired and positive",
+                slot.id
+            );
+        }
+        Ok(())
+    }
 }
 
 /// Bridge declaration (`[bridge]` in `app.toml`, #18845): the namespace
@@ -327,6 +484,9 @@ pub struct AppDiscovery {
 /// Parse and validate a manifest against its containing folder name.
 pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest> {
     let manifest: AppManifest = toml::from_str(source).context("parse app.toml")?;
+    if let Some(assets) = &manifest.assets {
+        assets.validate()?;
+    }
     ensure!(
         is_kebab_id(&manifest.app.id),
         "app.id must be a kebab-case identifier"
@@ -961,6 +1121,133 @@ route = "/tic-tac-toe"
         );
         // No [accessibility] section: the declaration stays absent.
         assert_eq!(manifest.accessibility, None);
+    }
+
+    fn asset_manifest() -> String {
+        format!(
+            "{MANIFEST}\n[assets]\ndefault_pack = \"id://blob/blake3:{}#classic\"\n\n[[assets.slots]]\nid = \"board_tileset\"\nkind = \"tileset_grid\"\nmime_allow = [\"image/png\", \"image/webp\"]\nmax_encoded_bytes = 262144\nmax_decoded_bytes = 4194304\ntile_width = [16, 64]\ntile_height = 32\ngrid_cols = 6\ngrid_rows = 2\n",
+            "a".repeat(64)
+        )
+    }
+
+    #[test]
+    fn asset_slot_declaration_is_accepted_by_actual_parser() {
+        // Oracle: the implemented declaration subset of Track F §1 is legal.
+        let result = parse_app_manifest(&asset_manifest(), "tic-tac-toe");
+        assert!(
+            result.is_ok(),
+            "valid asset declaration refused: {result:?}"
+        );
+    }
+
+    #[test]
+    fn asset_slots_are_carried_and_visibility_defaults_fail_closed() {
+        // Oracle: absent visibility must never imply remote distribution.
+        let manifest = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap();
+        let assets = manifest.assets.unwrap();
+        assert_eq!(assets.slots[0].visibility, AssetVisibility::LocalOnly);
+        assert_eq!(assets.slots[0].kind, AssetKind::TilesetGrid);
+        assert_eq!(
+            assets.slots[0].tile_width,
+            Some(AssetDimension::Range([16, 64]))
+        );
+        assert!(
+            parse_app_manifest(MANIFEST, "tic-tac-toe")
+                .unwrap()
+                .assets
+                .is_none()
+        );
+        for (value, expected) in [
+            ("local-only", AssetVisibility::LocalOnly),
+            ("opt-in-peers", AssetVisibility::OptInPeers),
+            ("world-broadcast", AssetVisibility::WorldBroadcast),
+        ] {
+            let source = format!("{}visibility = {value:?}\n", asset_manifest());
+            let parsed = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+            assert_eq!(parsed.assets.unwrap().slots[0].visibility, expected);
+        }
+        for kind in [
+            "sprite_sheet",
+            "tileset_grid",
+            "single_image",
+            "audio_cue",
+            "palette",
+            "word_pack",
+        ] {
+            let source = asset_manifest().replace("tileset_grid", kind);
+            assert!(parse_app_manifest(&source, "tic-tac-toe").is_ok());
+        }
+        let source = asset_manifest();
+        let parsed = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+        let roundtrip = toml::to_string(&parsed).unwrap();
+        assert_eq!(
+            parse_app_manifest(&roundtrip, "tic-tac-toe").unwrap(),
+            parsed
+        );
+    }
+
+    #[test]
+    fn invalid_asset_declarations_are_rejected() {
+        // Oracle: closed schema and static validity rules in the declaration contract.
+        let valid = asset_manifest();
+        for invalid in [
+            valid.replace("tileset_grid", "movie"),
+            format!("{valid}visibility = \"everyone\"\n"),
+            format!("{valid}min_alpha_coverage = 0.15\n"),
+            valid.replace("board_tileset", " board_tileset"),
+            valid.replace("board_tileset", "board/tileset"),
+            valid.replace("board_tileset", ""),
+            valid.replace("max_encoded_bytes = 262144", "max_encoded_bytes = 0"),
+            valid.replace("max_decoded_bytes = 4194304", "max_decoded_bytes = -1"),
+            valid.replace("max_decoded_bytes = 4194304", "max_decoded_bytes = 0"),
+            valid.replace("[\"image/png\", \"image/webp\"]", "[]"),
+            valid.replace("image/webp", "image/png"),
+            valid.replace("image/webp", "*/*"),
+            valid.replace("image/webp", "image/ webp"),
+            valid.replace("tile_height = 32", "tile_height = 0"),
+            valid.replace("[16, 64]", "[64, 16]"),
+            valid.replace("grid_cols = 6", "grid_cols = 0"),
+            valid.replace("grid_rows = 2", ""),
+            valid.replace("#classic", "#"),
+            valid.replace("#classic", "#two#labels"),
+            valid.replace("id://blob/blake3:", "https://example.com/"),
+            valid.replace("default_pack =", "unknown ="),
+            valid.replace("[[assets.slots]]", "unknown = true\n[[assets.slots]]"),
+        ] {
+            assert!(
+                parse_app_manifest(&invalid, "tic-tac-toe").is_err(),
+                "accepted {invalid}"
+            );
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn asset_digest_shape_matches_full_hex_oracle(digest in "[a-g0-9]{0,80}") {
+            // Oracle: exactly 64 ASCII hex digits, independent of URI parsing.
+            let source = asset_manifest().replace(&"a".repeat(64), &digest);
+            let expected = digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
+            prop_assert_eq!(parse_app_manifest(&source, "tic-tac-toe").is_ok(), expected);
+        }
+
+        #[test]
+        fn asset_dimension_bounds_match_inclusive_interval_oracle(min in 0u32..100, max in 0u32..100) {
+            // Oracle: nonempty positive inclusive interval.
+            let source = asset_manifest().replace("[16, 64]", &format!("[{min}, {max}]"));
+            prop_assert_eq!(parse_app_manifest(&source, "tic-tac-toe").is_ok(), min > 0 && min <= max);
+        }
+
+        #[test]
+        fn asset_slot_ids_are_unique_oracle(id in "[a-z][a-z0-9_-]{0,30}") {
+            // Oracle: repeating any valid named slot must fail, independent of content.
+            let source = asset_manifest().replace("board_tileset", &id);
+            prop_assert!(parse_app_manifest(&source, "tic-tac-toe").is_ok());
+            let (_, slot) = source.split_once("[[assets.slots]]").unwrap();
+            let duplicated = format!("{source}\n[[assets.slots]]{slot}");
+            prop_assert!(parse_app_manifest(&duplicated, "tic-tac-toe").is_err());
+        }
     }
 
     #[test]
