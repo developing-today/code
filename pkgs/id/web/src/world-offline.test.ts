@@ -12,6 +12,7 @@ import {
 import {
   loadOfflineWorkingSet,
   offlineWorkingSetStoreKey,
+  observationsFromSelectedResponse,
   parseStoredOfflineWorkingSet,
   planOfflineWorkingSet,
   saveOfflineWorkingSet,
@@ -111,6 +112,24 @@ class MemoryStorage {
 }
 
 describe("offline working-set storage (#21852)", () => {
+  it("derives readiness from the shared selected response and rejects malformed or leaking outcomes", () => {
+    // Oracle: native and web consume the same selected transcript and yield
+    // exactly the fixture plan; nulls, unrequested/denied values fail closed.
+    const fixture = JSON.parse(readFileSync(resolve(here, "../../fixtures/offline-working-set.json"), "utf8"));
+    const selected = fixture.selectedResponse;
+    const local = Object.fromEntries(selected.locallySaved.map((id: string) => [id, selected.records[id] ?? null]));
+    const observe = (selection: unknown, records: unknown) =>
+      observationsFromSelectedResponse(fixture.request, selection, records, local);
+    const inventory = observe(selected.selection, selected.records);
+    expect(planOfflineWorkingSet(fixture.request, inventory)).toEqual(selected.expectedPlan);
+    expect(() => observe([null, ...selected.selection.slice(1)], selected.records)).toThrow();
+    expect(() => observe(selected.selection, { ...selected.records, "private-note": "secret" })).toThrow();
+    expect(() => observe(selected.selection, { ...selected.records, unrequested: "secret" })).toThrow();
+    expect(() => observe(selected.selection, {})).toThrow();
+    const stale = observationsFromSelectedResponse(fixture.request, selected.selection, selected.records, { "public-note": "old" });
+    expect(planOfflineWorkingSet(fixture.request, stale).readyObjects).toBe(0);
+  });
+
   it("matches the shared web and native-shell readiness fixture", () => {
     // Oracle: the shared fixture is the cross-presenter status/count contract;
     // presenters expose requested IDs and statuses only, never denied values.
@@ -432,6 +451,32 @@ describe("world page offline read model (#10927)", () => {
     q<HTMLInputElement>("[data-world-working-set-max-objects]").value = "1";
     q<HTMLInputElement>("[data-world-working-set-max-bytes]").value = "6";
     q<HTMLButtonElement>("[data-world-working-set-plan]").click();
+    // Planning asks the world for the explicit IDs; the reply is the only
+    // source of granted/denied/missing/over_budget outcomes.
+    expect(socket.sent("selected_records")).toEqual([{
+      type: "selected_records",
+      capability: "guest-capability",
+      requestId: 1,
+      ids: ["small", "private", "missing"],
+      maxObjects: 1,
+      maxBytes: 6,
+    }]);
+    // Ordinary full-record refreshes must coalesce, not lose the explicit
+    // selection or its save intent while the selected request is in flight.
+    q<HTMLButtonElement>("[data-world-records-refresh]").click();
+    socket.deliver({ type: "records", records: { small: "ok" }, next_after: null });
+    expect(socket.sent("selected_records")).toHaveLength(1);
+    socket.deliver({
+      type: "selected_records",
+      requestId: 1,
+      sequence: 1,
+      selection: [
+        { id: "small", status: "granted" },
+        { id: "private", status: "over_budget" },
+        { id: "missing", status: "missing" },
+      ],
+      records: { small: "ok" },
+    });
 
     const results = q<HTMLOListElement>("[data-world-working-set-results]");
     expect(results.textContent).toContain("small: ready");
@@ -459,6 +504,27 @@ describe("world page offline read model (#10927)", () => {
       snapshot: { world_id: "lobby", current_sequence: 2, participants: [{ id: 1, display_name: "ada" }] },
     });
     reconnected.deliver({ type: "records", records: { small: "ok" }, next_after: null });
+    // Revalidation is a request-scoped selected read, not a general
+    // records inference: absent IDs stay missing even if the full map lacks them.
+    expect(reconnected.sent("selected_records")).toEqual([{
+      type: "selected_records",
+      capability: "guest-capability",
+      requestId: 2,
+      ids: ["small", "private", "missing"],
+      maxObjects: 1,
+      maxBytes: 6,
+    }]);
+    reconnected.deliver({
+      type: "selected_records",
+      requestId: 2,
+      sequence: 2,
+      selection: [
+        { id: "small", status: "granted" },
+        { id: "private", status: "missing" },
+        { id: "missing", status: "missing" },
+      ],
+      records: { small: "ok" },
+    });
     expect(results.textContent).toContain("small: ready");
     expect(results.textContent).toContain("private: missing");
     expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("1 ready");
@@ -480,8 +546,68 @@ describe("world page offline read model (#10927)", () => {
       snapshot: { world_id: "lobby", current_sequence: 3, participants: [{ id: 1, display_name: "ada" }] },
     });
     secondReconnect.deliver({ type: "records", records: { small: "ok" }, next_after: null });
+    // A stale response must not consume the current request.
+    secondReconnect.deliver({ type: "selected_records", requestId: 2, sequence: 2, selection: null, records: {} });
+    secondReconnect.deliver({
+      type: "selected_records",
+      requestId: 3,
+      sequence: 3,
+      selection: [
+        { id: "small", status: "granted" },
+        { id: "private", status: "denied" },
+        { id: "missing", status: "missing" },
+      ],
+      records: { small: "ok" },
+    });
+    expect(results.textContent).toContain("private: denied");
     expect(results.textContent).toContain("small: missing");
     expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("0 ready");
+
+    // Oracle: matching but malformed, stale, leaking or over-budget replies
+    // fail closed without throwing, and leave an explicit retry available.
+    for (const patch of [
+      { selection: [null, null, null] },
+      { sequence: 2 },
+      { records: { small: "ok", unrequested: "secret" } },
+      { records: { small: "this value exceeds the requested byte limit" } },
+    ]) {
+      q<HTMLButtonElement>("[data-world-working-set-plan]").click();
+      const requestId = secondReconnect.sent("selected_records").at(-1)?.requestId;
+      secondReconnect.deliver({
+        type: "selected_records", requestId, sequence: 3,
+        selection: [
+          { id: "small", status: "granted" },
+          { id: "private", status: "denied" },
+          { id: "missing", status: "missing" },
+        ],
+        records: { small: "ok" },
+        ...patch,
+      });
+      expect(results.textContent).toBe("");
+      expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("could not be verified");
+      expect(q<HTMLButtonElement>("[data-world-working-set-plan]").disabled).toBe(false);
+    }
+
+    q<HTMLButtonElement>("[data-world-working-set-plan]").click();
+    const pendingId = secondReconnect.sent("selected_records").at(-1)?.requestId;
+    secondReconnect.deliver({ type: "event", event: { sequence: 4, participant_id: 1, kind: { kind: "input", data: [] } } });
+    secondReconnect.deliver({ type: "records", records: { small: "ok" }, next_after: null });
+    expect(secondReconnect.sent("selected_records").at(-1)?.requestId).toBe(pendingId);
+    secondReconnect.deliver({ type: "selected_records", requestId: pendingId, sequence: 3 });
+    const retried = secondReconnect.sent("selected_records").at(-1)!;
+    expect(retried.requestId).not.toBe(pendingId);
+    expect(retried.ids).toEqual(["small", "private", "missing"]);
+    secondReconnect.deliver({
+      type: "selected_records", requestId: retried.requestId, sequence: 4,
+      selection: [
+        { id: "small", status: "granted" },
+        { id: "private", status: "denied" },
+        { id: "missing", status: "missing" },
+      ],
+      records: { small: "ok" },
+    });
+    expect(results.textContent).toContain("small: ready");
+    expect(loadOfflineWorkingSet(localStorage, window.location.host, null)?.savedRecords).toEqual({ small: "ok" });
   });
 
   it("keeps input effects gated through reconnects and allows an explicit joined action", async () => {
