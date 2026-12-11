@@ -147,7 +147,7 @@ pub struct DeltaBatch {
     pub policy_epoch: u64,
     /// The deltas, in commit order. Cohort subscribers share this
     /// immutable backing array when the batch is queued for delivery.
-    pub ops: Arc<[DeltaOp]>,
+    pub ops: Vec<DeltaOp>,
 }
 
 impl DeltaBatch {
@@ -220,8 +220,8 @@ pub enum SubEvent {
     },
     /// One delta batch, which cost one credit.
     Delta {
-        /// The batch.
-        batch: DeltaBatch,
+        /// A reference to the batch shared by this view's subscribers.
+        batch: Arc<DeltaBatch>,
         /// Credits left after this delivery.
         credits_remaining: u64,
     },
@@ -311,7 +311,7 @@ struct View {
     head_seq: u64,
     head_digest: [u8; 32],
     policy_epoch: u64,
-    history: VecDeque<(DeltaBatch, [u8; 32])>,
+    history: VecDeque<(Arc<DeltaBatch>, [u8; 32])>,
     subscribers: BTreeSet<SubId>,
 }
 
@@ -412,7 +412,7 @@ struct Subscriber {
     vis_key: VisKey,
     credits: u64,
     page_rows: usize,
-    ring: VecDeque<DeltaBatch>,
+    ring: VecDeque<Arc<DeltaBatch>>,
     phase: Phase,
     resumed: Option<u64>,
 }
@@ -526,13 +526,13 @@ impl LiveSubHost {
         if ops.is_empty() {
             return Ok(None);
         }
-        let batch = DeltaBatch {
+        let batch = Arc::new(DeltaBatch {
             seq: view.head_seq + 1,
             prev_batch_digest: view.head_digest,
             store_epoch,
             policy_epoch: view.policy_epoch,
-            ops: Arc::from(ops),
-        };
+            ops,
+        });
         let digest = batch.digest()?;
         view.head_seq = batch.seq;
         view.head_digest = digest;
@@ -692,7 +692,7 @@ impl LiveSubHost {
     }
 }
 
-fn enqueue(sub: &mut Subscriber, batch: &DeltaBatch, ring_cap: usize) {
+fn enqueue(sub: &mut Subscriber, batch: &Arc<DeltaBatch>, ring_cap: usize) {
     if matches!(sub.phase, Phase::Gap(_) | Phase::Ended(_)) {
         return;
     }
@@ -702,7 +702,7 @@ fn enqueue(sub: &mut Subscriber, batch: &DeltaBatch, ring_cap: usize) {
         sub.phase = Phase::Gap(GapReason::Overflow);
         return;
     }
-    sub.ring.push_back(batch.clone());
+    sub.ring.push_back(Arc::clone(batch));
 }
 
 /// Validates a resume cursor against a view. `Ok(Some(batches))` is the
@@ -711,7 +711,7 @@ fn resume_from(
     view: &View,
     store_epoch: u64,
     cursor: &CausalWatermark,
-) -> Result<Option<VecDeque<DeltaBatch>>, SubError> {
+) -> Result<Option<VecDeque<Arc<DeltaBatch>>>, SubError> {
     if cursor.store_epoch != store_epoch || cursor.policy_epoch != view.policy_epoch {
         return Ok(None);
     }
@@ -738,11 +738,11 @@ fn resume_from(
     if expected != cursor.prev_delta_digest {
         return Err(SubError::CursorMismatch(cursor.log_seq));
     }
-    let replay: VecDeque<DeltaBatch> = view
+    let replay: VecDeque<Arc<DeltaBatch>> = view
         .history
         .iter()
         .filter(|(batch, _)| batch.seq > cursor.log_seq)
-        .map(|(batch, _)| batch.clone())
+        .map(|(batch, _)| Arc::clone(batch))
         .collect();
     let first_needed = cursor.log_seq + 1;
     if cursor.log_seq < view.head_seq && replay.front().is_none_or(|b| b.seq != first_needed) {
@@ -869,7 +869,7 @@ mod tests {
         }
     }
 
-    fn next_delta(host: &mut LiveSubHost, id: SubId) -> DeltaBatch {
+    fn next_delta(host: &mut LiveSubHost, id: SubId) -> Arc<DeltaBatch> {
         match host.poll(id).unwrap() {
             SubEvent::Delta { batch, .. } => batch,
             other => panic!("expected a delta, got {other:?}"),
@@ -1133,7 +1133,7 @@ mod tests {
     }
 
     #[test]
-    fn subscribers_share_the_queued_delta_operations() {
+    fn subscribers_share_one_batch_allocation() {
         let mut host = LiveSubHost::new(config());
         let vis_key = [42; 32];
         let first = host.register(reg(vis_key, 1)).unwrap();
@@ -1156,8 +1156,7 @@ mod tests {
         else {
             panic!("second subscriber should receive a delta");
         };
-        assert_eq!(first_batch, second_batch);
-        assert_eq!(first_batch.ops.as_ptr(), second_batch.ops.as_ptr());
+        assert!(Arc::ptr_eq(&first_batch, &second_batch));
     }
 
     #[test]
@@ -1260,18 +1259,18 @@ mod tests {
 
         let mut tracker = CursorTracker::new(start);
         assert_eq!(tracker.accept(&two), Err(SubError::CursorMismatch(2)));
-        let mut forked = one.clone();
+        let mut forked = (*one).clone();
         forked.prev_batch_digest = [1; 32];
         assert_eq!(tracker.accept(&forked), Err(SubError::CursorMismatch(1)));
-        let mut other_policy = one.clone();
+        let mut other_policy = (*one).clone();
         other_policy.policy_epoch = 3;
         assert!(tracker.accept(&other_policy).is_err());
         tracker.accept(&one).unwrap();
         // Changing a delivered batch changes its digest, so the next
         // batch no longer chains.
         let mut honest = tracker;
-        let mut edited = one;
-        edited.ops = Arc::<[DeltaOp]>::from([]);
+        let mut edited = (*one).clone();
+        edited.ops.clear();
         let mut fresh = CursorTracker::new(start);
         fresh.accept(&edited).unwrap();
         assert!(fresh.accept(&two).is_err());
@@ -1285,11 +1284,11 @@ mod tests {
             prev_batch_digest: [0; 32],
             store_epoch: 1,
             policy_epoch: 0,
-            ops: Arc::from(vec![DeltaOp::Insert {
+            ops: vec![DeltaOp::Insert {
                 key: b"k".to_vec(),
                 value: b"v".to_vec(),
                 support: vec![sup(1)],
-            }]),
+            }],
         };
         let bytes = postcard::to_allocvec(&batch).unwrap();
         let legacy_bytes = postcard::to_allocvec(&LegacyDeltaBatch {
@@ -1297,7 +1296,7 @@ mod tests {
             prev_batch_digest: batch.prev_batch_digest,
             store_epoch: batch.store_epoch,
             policy_epoch: batch.policy_epoch,
-            ops: batch.ops.to_vec(),
+            ops: batch.ops.clone(),
         })
         .unwrap();
         assert_eq!(bytes, legacy_bytes, "shared storage preserves wire bytes");

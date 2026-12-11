@@ -173,7 +173,7 @@ fn snapshot(host: &mut LiveSubHost, id: SubId) -> (Vec<(Vec<String>, usize)>, bo
 
 fn ops(host: &mut LiveSubHost, id: SubId) -> Vec<DeltaOp> {
     match host.poll(id).unwrap() {
-        SubEvent::Delta { batch, .. } => batch.ops.to_vec(),
+        SubEvent::Delta { batch, .. } => batch.ops.clone(),
         other => panic!("expected a delta, got {other:?}"),
     }
 }

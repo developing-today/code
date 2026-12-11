@@ -139,7 +139,7 @@ pub enum HostFrame {
         /// The subscription.
         sub_id: SubId,
         /// The batch.
-        batch: DeltaBatch,
+        batch: std::sync::Arc<DeltaBatch>,
         /// Credits left after this batch.
         credits_remaining: u64,
     },
@@ -1176,12 +1176,12 @@ mod tests {
             prev_batch_digest: batch.digest().unwrap(),
             store_epoch: batch.store_epoch,
             policy_epoch: batch.policy_epoch,
-            ops: std::sync::Arc::from(vec![DeltaOp::Update {
+            ops: vec![DeltaOp::Update {
                 key: b"k".to_vec(),
                 old: b"not-1".to_vec(),
                 new: b"2".to_vec(),
                 support: vec![sup(1)],
-            }]),
+            }],
         };
         let snapshot = mirror.clone();
         assert_eq!(
