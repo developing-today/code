@@ -23,7 +23,7 @@ and is due the next day. Remembering advances through fixed intervals of
 1, 2, 4, 7, and 14 days. This is a predictable practice aid, not a claim about
 optimal retention.
 
-Build the native world, browser WebAssembly, and line-oriented stdio hosts with
+Build the world WebAssembly, browser WebAssembly, and native line-oriented stdio hosts with
 the `build.sh` scripts beside their respective `main.roc` files.
 
 Run the end-to-end model and compiled-host scenario with `bash verify.sh`.
