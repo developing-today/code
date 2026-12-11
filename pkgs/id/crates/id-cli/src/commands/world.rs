@@ -111,10 +111,19 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     role.as_deref(),
                 )
                 .await?;
+            // Admin invite issuance may end its stream. Verify the newly minted
+            // guest capability on a fresh session; do not change its one-use
+            // default just to perform the issuer's signed-release check.
+            client.close();
+            endpoint.close().await;
             let (output, qr_invitation) = if share {
-                let verified = join::verified_module(&mut client, &capability)
+                let (verify_endpoint, mut verify_client) =
+                    connect(&node, &addrs, no_relay, world.as_deref()).await?;
+                let verified = join::verified_module(&mut verify_client, &capability)
                     .await?
                     .context("--share requires an active signed release the host can verify")?;
+                verify_client.close();
+                verify_endpoint.close().await;
                 let invitation = invitation::WorldInvitation::new(
                     node,
                     share_world.context("missing named invitation world")?,
@@ -142,8 +151,6 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             } else {
                 (capability, None)
             };
-            client.close();
-            endpoint.close().await;
             if let Some((path, invitation)) = qr_invitation {
                 invitation::write_qr_svg(&path, &invitation)?;
             }
@@ -2559,6 +2566,18 @@ mod tests {
             "44".repeat(32),
         )
         .unwrap();
+        // Oracle: a real canonical envelope survives top-level parsing and the
+        // exact adapter used by main, then reaches existing release checks.
+        let ticket = invitation.encode().unwrap();
+        let cli = crate::cli::try_parse_on_big_stack(["id", "join", ticket.as_str()]).unwrap();
+        let Some(crate::cli::Command::Join(args)) = cli.command else {
+            panic!("expected top-level ticket join");
+        };
+        let args = args.into_world_join();
+        let decoded =
+            super::invitation::WorldInvitation::decode(args.invitation.as_deref().unwrap())
+                .unwrap();
+        assert!(decoded == invitation);
         assert!(check_invitation_world(&invitation, Some("arena")).is_ok());
         assert!(check_invitation_world(&invitation, Some("other-world")).is_err());
         let release = super::join::JoinModule {

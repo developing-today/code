@@ -82,7 +82,6 @@ export async function captureAuthoritativeEventsPage(
 ): Promise<CapturedEventsSnapshot> {
   if (!input.source.url.trim()) throw new Error("authoritative events source URL must not be empty");
   if (!input.source.name.trim()) throw new Error("authoritative events source name must not be empty");
-  const recordedAt = normalizedUtcTimestamp((input.now ?? (() => new Date().toISOString()))(), "now");
   const response = await input.fetchFn(input.source.url, {
     method: "GET",
     headers: {
@@ -105,7 +104,10 @@ export async function captureAuthoritativeEventsPage(
     (pagination as Record<string, unknown>).snapshotAt,
     "authoritative events page pagination.snapshotAt",
   );
-  const snapshotId = `events-${recordedAt}`;
+  // Receipt follows successful body reading/validation, not request start.
+  const recordedAt = normalizedUtcTimestamp((input.now ?? (() => new Date().toISOString()))(), "now");
+  // Distinct captures can share a millisecond; time alone is not an identity.
+  const snapshotId = `events-${recordedAt}-${crypto.randomUUID()}`;
   await landEventsSnapshotAsync(input.db, {
     snapshotId,
     generatedAt,
@@ -114,4 +116,18 @@ export async function captureAuthoritativeEventsPage(
     recordedAt,
   });
   return { snapshotId, source: input.source.name, generatedAt, recordedAt };
+}
+
+export interface CaptureConfiguredAuthoritativeEventsInput extends Omit<CaptureAuthoritativeEventsInput, "source"> {
+  env: AuthoritativeEventsEnvironment;
+}
+
+/** Explicit optional caller for an events capture. Unconfigured source URLs
+ * are a clean no-op; configured URLs run the same fetch-and-land adapter. */
+export async function captureConfiguredAuthoritativeEventsPage(
+  input: CaptureConfiguredAuthoritativeEventsInput,
+): Promise<CapturedEventsSnapshot | undefined> {
+  const source = authoritativeEventsSourceFromEnvironment(input.env);
+  if (!source) return undefined;
+  return captureAuthoritativeEventsPage({ ...input, source });
 }

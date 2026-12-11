@@ -198,12 +198,7 @@ impl Lease {
     /// Return the migration operator lease in the unified relative-time wire
     /// form. The durable migration record keeps its absolute deadline for
     /// recovery and CAS; only this boundary value crosses machines.
-    pub fn wire_form(
-        &self,
-        migration_id: &MigrationId,
-        account: &str,
-        now_ms: u64,
-    ) -> WireLease {
+    pub fn wire_form(&self, migration_id: &MigrationId, account: &str, now_ms: u64) -> WireLease {
         let mut scope_hasher = blake3::Hasher::new();
         scope_hasher.update(b"id/migration-operator-lease/scope/v1\0");
         scope_hasher.update(&(account.len() as u64).to_be_bytes());
@@ -515,6 +510,22 @@ impl MigrationRecord {
                 WriteDecision::Denied(WriteDeny::NoLongerServing)
             }
         }
+    }
+
+    /// Acquire or renew the durable operator lease and return its
+    /// machine-boundary response as a relative-time wire lease.
+    ///
+    /// The record remains the CAS authority and keeps its absolute deadline;
+    /// every grant still receives a fresh fencing token.
+    pub fn acquire_lease_wire(
+        &mut self,
+        expected_version: u64,
+        holder: &str,
+        now_ms: u64,
+        lease_ttl_ms: u64,
+    ) -> Result<WireLease, MigrationError> {
+        let lease = self.acquire_lease(expected_version, holder, now_ms, lease_ttl_ms)?;
+        Ok(lease.wire_form(&self.id, &self.account, now_ms))
     }
 
     /// Acquire or renew the operator lease, CAS-checked against
@@ -1088,9 +1099,11 @@ mod tests {
         assert_eq!(first.granted_ttl_ms, original.expires_at_ms - 2_500);
         assert_eq!(first.epoch, original.fencing_token);
         assert_eq!(first.holder, original.holder);
-        assert!(!serde_json::to_string(&first)
-            .unwrap()
-            .contains("expires_at_ms"));
+        assert!(
+            !serde_json::to_string(&first)
+                .unwrap()
+                .contains("expires_at_ms")
+        );
 
         let new_lease = rec
             .acquire_lease(rec.version(), "op-b", 1_000 + TTL, TTL)
@@ -1099,8 +1112,38 @@ mod tests {
         assert!(second.epoch > first.epoch);
         assert_eq!(second.granted_ttl_ms, TTL);
         assert_eq!(first.scope, second.scope);
-        assert_ne!(first.scope, original.wire_form(&rec.id, "acct-2", 2_500).scope);
+        assert_ne!(
+            first.scope,
+            original.wire_form(&rec.id, "acct-2", 2_500).scope
+        );
         assert_eq!(rec.lease().unwrap().expires_at_ms, 1_000 + 2 * TTL);
+    }
+
+    #[test]
+    fn migration_operator_acquire_returns_relative_wire_lease_and_persists_cas_state() {
+        // Oracle: the boundary returns only a relative TTL while the durable
+        // record keeps its absolute deadline and advances CAS/fencing state.
+        let mut rec = record();
+        let prior_version = rec.version();
+        let prior_epoch = rec.lease().unwrap().fencing_token;
+        let wire = rec
+            .acquire_lease_wire(prior_version, "op-a", 2_500, TTL)
+            .unwrap();
+
+        assert_eq!(wire.granted_ttl_ms, TTL);
+        assert_eq!(wire.holder, "op-a");
+        assert!(wire.epoch > prior_epoch);
+        assert_eq!(rec.version(), prior_version + 1);
+        assert_eq!(
+            rec.lease().unwrap().expires_at_ms,
+            2_500 + TTL,
+            "the durable record remains anchored to the grantor clock"
+        );
+        assert!(
+            !serde_json::to_string(&wire)
+                .unwrap()
+                .contains("expires_at_ms")
+        );
     }
 
     proptest::proptest! {
