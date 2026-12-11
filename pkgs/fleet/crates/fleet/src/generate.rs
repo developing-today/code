@@ -263,6 +263,9 @@ pub enum IdEncoding {
     Base64UrlNoPad,
     /// RFC 4648 §6 lowercase base32 without `=` padding.
     Base32Lower,
+    /// RFC 4648 §4 standard base64 (`A–Z`, `a–z`, `0–9`, `+`, `/`)
+    /// without `=` padding.
+    Base64NoPad,
 }
 
 impl IdEncoding {
@@ -274,6 +277,7 @@ impl IdEncoding {
             IdEncoding::Base58Btc => "base58-btc",
             IdEncoding::Base64UrlNoPad => "base64url-nopad",
             IdEncoding::Base32Lower => "base32-lower",
+            IdEncoding::Base64NoPad => "base64-nopad",
         }
     }
 
@@ -293,6 +297,7 @@ impl IdEncoding {
             IdEncoding::Base58Btc => encode_base58_btc(bytes),
             IdEncoding::Base64UrlNoPad => encode_base64url_nopad(bytes),
             IdEncoding::Base32Lower => encode_base32_lower(bytes),
+            IdEncoding::Base64NoPad => encode_base64_nopad(bytes, BASE64_ALPHABET),
         }
     }
 
@@ -315,6 +320,7 @@ impl IdEncoding {
             IdEncoding::Base58Btc => decode_base58_btc(text),
             IdEncoding::Base64UrlNoPad => decode_base64url_nopad(text),
             IdEncoding::Base32Lower => decode_base32_lower(text),
+            IdEncoding::Base64NoPad => decode_base64_nopad_std(text),
         }
     }
 }
@@ -380,11 +386,11 @@ fn decode_base58_btc(text: &str) -> Result<Vec<u8>, IdEncodingError> {
     Ok(decoded)
 }
 
-/// Decode a canonical `base64url-nopad` string, rejecting padding,
-/// characters outside the RFC 4648 §5 alphabet, and non-zero padding
-/// bits in the final chunk (which would let several strings decode to
-/// the same bytes).
-fn decode_base64url_nopad(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+/// Decode a canonical unpadded base64 string in the given alphabet,
+/// rejecting padding, characters outside the alphabet, and non-zero
+/// padding bits in the final chunk (which would let several strings
+/// decode to the same bytes).
+fn decode_base64_nopad(text: &str, alphabet: &[u8; 64]) -> Result<Vec<u8>, IdEncodingError> {
     if text.bytes().any(|byte| byte == b'=') {
         // `=` terminates a padded form; this profile is unpadded.
         return Err(IdEncodingError::NonCanonical);
@@ -394,7 +400,7 @@ fn decode_base64url_nopad(text: &str) -> Result<Vec<u8>, IdEncodingError> {
     let mut buffer = 0u32;
     let mut bits = 0u32;
     for byte in text.bytes() {
-        let value = BASE64URL_ALPHABET
+        let value = alphabet
             .iter()
             .position(|&candidate| candidate == byte)
             .ok_or(IdEncodingError::InvalidDigit)?;
@@ -414,10 +420,20 @@ fn decode_base64url_nopad(text: &str) -> Result<Vec<u8>, IdEncodingError> {
         // Leftover bits must be zero for the encoding to be canonical.
         return Err(IdEncodingError::NonCanonical);
     }
-    if encode_base64url_nopad(&decoded) != text {
+    if encode_base64_nopad(&decoded, alphabet) != text {
         return Err(IdEncodingError::NonCanonical);
     }
     Ok(decoded)
+}
+
+/// Decode a canonical `base64url-nopad` string (RFC 4648 §5).
+fn decode_base64url_nopad(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    decode_base64_nopad(text, BASE64URL_ALPHABET)
+}
+
+/// Decode a canonical `base64-nopad` string (RFC 4648 §4).
+fn decode_base64_nopad_std(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    decode_base64_nopad(text, BASE64_ALPHABET)
 }
 
 const BASE32_LOWER_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
@@ -482,6 +498,7 @@ pub const fn id_encodings() -> &'static [IdEncoding] {
         IdEncoding::Base58Btc,
         IdEncoding::Base64UrlNoPad,
         IdEncoding::Base32Lower,
+        IdEncoding::Base64NoPad,
     ]
 }
 
@@ -2114,26 +2131,36 @@ pub const TOKEN_URLSAFE_ENTROPY_BITS: u32 = 256;
 const BASE64URL_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// Encodes `bytes` in the `base64url-nopad` profile: RFC 4648 §5,
-/// no padding. The output length is `ceil(8 * bytes.len() / 6)`
-/// characters drawn only from [`BASE64URL_ALPHABET`].
-fn encode_base64url_nopad(bytes: &[u8]) -> String {
+/// The RFC 4648 §4 standard alphabet, in index order.
+const BASE64_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Encodes `bytes` without `=` padding in the given 64-character
+/// alphabet. The output length is `ceil(8 * bytes.len() / 6)`.
+fn encode_base64_nopad(bytes: &[u8], alphabet: &[u8; 64]) -> String {
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b0 = u32::from(chunk[0]);
         let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
         let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
         let n = (b0 << 16) | (b1 << 8) | b2;
-        text.push(BASE64URL_ALPHABET[(n >> 18) as usize & 0x3f] as char);
-        text.push(BASE64URL_ALPHABET[(n >> 12) as usize & 0x3f] as char);
+        text.push(alphabet[(n >> 18) as usize & 0x3f] as char);
+        text.push(alphabet[(n >> 12) as usize & 0x3f] as char);
         if chunk.len() > 1 {
-            text.push(BASE64URL_ALPHABET[(n >> 6) as usize & 0x3f] as char);
+            text.push(alphabet[(n >> 6) as usize & 0x3f] as char);
         }
         if chunk.len() > 2 {
-            text.push(BASE64URL_ALPHABET[n as usize & 0x3f] as char);
+            text.push(alphabet[n as usize & 0x3f] as char);
         }
     }
     text
+}
+
+/// Encodes `bytes` in the `base64url-nopad` profile: RFC 4648 §5,
+/// no padding. The output length is `ceil(8 * bytes.len() / 6)`
+/// characters drawn only from [`BASE64URL_ALPHABET`].
+fn encode_base64url_nopad(bytes: &[u8]) -> String {
+    encode_base64_nopad(bytes, BASE64URL_ALPHABET)
 }
 
 /// Generate one URL-safe bearer token artifact.
@@ -4270,6 +4297,7 @@ mod tests {
                 IdEncoding::Base58Btc,
                 IdEncoding::Base64UrlNoPad,
                 IdEncoding::Base32Lower,
+                IdEncoding::Base64NoPad,
             ]
         );
         let encoding = id_encodings()[0];
@@ -4474,6 +4502,74 @@ mod tests {
         );
         assert_eq!(
             IdEncoding::Base32Lower.decode("mzxw6yt!"),
+            Err(IdEncodingError::InvalidDigit)
+        );
+    }
+
+    /// Oracle: RFC 4648 §4 vectors in unpadded form, plus leading-zero
+    /// prefixes, must match the standard base64 alphabet.
+    #[test]
+    fn id_encoding_base64_preserves_leading_zero_bytes() {
+        assert_eq!(IdEncoding::Base64NoPad.as_str(), "base64-nopad");
+        for (plain, encoded) in [
+            ("", ""),
+            ("f", "Zg"),
+            ("fo", "Zm8"),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg"),
+            ("fooba", "Zm9vYmE"),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(
+                IdEncoding::Base64NoPad.encode(plain.as_bytes()),
+                encoded,
+                "encoding {plain:?}"
+            );
+            assert_eq!(
+                IdEncoding::Base64NoPad.decode(encoded),
+                Ok(plain.as_bytes().to_vec()),
+                "decoding {encoded:?}"
+            );
+        }
+        assert_eq!(IdEncoding::Base64NoPad.encode(&[0x00]), "AA");
+        assert_eq!(IdEncoding::Base64NoPad.decode("AA"), Ok(vec![0x00]));
+        assert_eq!(IdEncoding::Base64NoPad.encode(&[0x00, 0x00, 0x01]), "AAAB");
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("AAAB"),
+            Ok(vec![0x00, 0x00, 0x01])
+        );
+        // The URL-safe `_` and `-` characters are outside this alphabet,
+        // while `/` and `+` are in it.
+        assert_eq!(IdEncoding::Base64NoPad.encode(&[0xfb, 0xff, 0xfe]), "+//+");
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("+//+"),
+            Ok(vec![0xfb, 0xff, 0xfe])
+        );
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("-_"),
+            Err(IdEncodingError::InvalidDigit)
+        );
+    }
+
+    /// Oracle: only the unique unpadded canonical form decodes; padding,
+    /// an out-of-alphabet byte, an impossible length, and non-zero
+    /// trailing bits are each rejected.
+    #[test]
+    fn id_encoding_base64_rejects_noncanonical_and_invalid() {
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("Zg=="),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("Zh"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("A"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64NoPad.decode("Zg!"),
             Err(IdEncodingError::InvalidDigit)
         );
     }
