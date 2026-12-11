@@ -53,9 +53,10 @@ fn op(id: &str) -> OperationId {
 }
 
 fn sample_entry(seq: u64) -> JournalEntry {
-    JournalEntry::Put {
-        key: format!("world/entity/{seq}"),
-        value: format!("state-{seq}").into_bytes(),
+    JournalEntry::Revoked {
+        participant_id: seq,
+        by: None,
+        revoked_at: None,
     }
 }
 
@@ -117,7 +118,8 @@ impl OutboxHook for FlakyOutbox {
 #[test]
 fn world_journal_three_outbox_hooks_fail_then_recover_on_retry() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut journal = FileJournal::open(tmp.path().join("world.journal")).unwrap();
+    let jpath = tmp.path().join("world.journal");
+    let (mut journal, _) = FileJournal::open(&jpath, "world-1").unwrap();
     let fail = Arc::new(AtomicBool::new(true));
     let mut counts = Vec::new();
     let mut pipeline = AdmissionPipeline::new(
@@ -137,14 +139,14 @@ fn world_journal_three_outbox_hooks_fail_then_recover_on_retry() {
     }
     let admission = WorldJournalAdmission::new(pipeline);
     let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(5)));
-    let out = admission.admit_entry(op("wj-all-fail-1"), &env, &ctx("alice", TENANT_A), &mut journal).unwrap();
+    let out = admission.admit_append(&mut journal, op("wj-all-fail-1"), &env, &ctx("alice", TENANT_A)).unwrap();
     match out {
         WorldJournalAdmissionOutcome::Committed { pending_outbox, .. } => assert_eq!(pending_outbox.len(), 3),
         other => panic!("expected Committed, got {other:?}"),
     }
 
     fail.store(false, Ordering::SeqCst);
-    assert!(admission.pipeline().retry_outbox(&op("wj-all-fail-1")).unwrap().is_empty());
+    assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     for c in counts {
         assert_eq!(c.load(Ordering::SeqCst), 1);
     }
