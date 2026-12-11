@@ -189,8 +189,8 @@ def verify_terminal_revocation(binary, access_binary, receipt_path):
             owner = Terminal(binary, port)
             reader = Terminal(binary, port)
             terminals.extend((owner, reader))
-            assert "Reader A ID session active" in owner.startup
-            assert "Reader A ID session active" in reader.startup
+            assert "ID session: Reader A" in owner.startup
+            assert "ID session: Reader A" in reader.startup
             assert "Reader B" in reader.command("reader b")
             assert "Created note-a@r2 and note-b@r1" in owner.command("publish")
             before_grant = reader.command("search orchard")
