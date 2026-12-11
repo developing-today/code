@@ -776,36 +776,17 @@ const fn is_recovery(record: &KeysetRecord) -> bool {
     matches!(record.entry, KeysetEntry::RecoveryRotation { .. })
 }
 
-/// Counts continuation-candidate examinations during a fold, so the
-/// linear-work oracle can assert the index avoids repeated log scans.
-#[cfg(test)]
-mod fold_work {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static CONTINUATIONS_EXAMINED: AtomicUsize = AtomicUsize::new(0);
-
-    pub(super) fn reset() {
-        CONTINUATIONS_EXAMINED.store(0, Ordering::SeqCst);
-    }
-
-    pub(super) fn note(n: usize) {
-        CONTINUATIONS_EXAMINED.fetch_add(n, Ordering::SeqCst);
-    }
-
-    pub(super) fn examined() -> usize {
-        CONTINUATIONS_EXAMINED.load(Ordering::SeqCst)
-    }
-}
-
 /// One fold's fixed inputs.
 struct Fold<'a> {
     final_heads: &'a BTreeSet<String>,
     rule: &'a dyn RecoveryRule,
     /// Continuation candidates keyed by their `prev_hash`, built once
     /// per fold. A chain step looks up its successors here instead of
-    /// rescanning the whole log, so a linear history folds in time
-    /// proportional to its records rather than quadratically.
+    /// rescanning the whole log, making successor lookup work linear
+    /// across a linear history (state cloning costs are separate).
     continuation_index: HashMap<&'a str, Vec<&'a KeysetRecord>>,
+    #[cfg(test)]
+    candidates_examined: std::cell::Cell<usize>,
 }
 
 impl<'a> Fold<'a> {
@@ -824,6 +805,8 @@ impl<'a> Fold<'a> {
             final_heads,
             rule,
             continuation_index,
+            #[cfg(test)]
+            candidates_examined: std::cell::Cell::new(0),
         }
     }
 
@@ -849,8 +832,9 @@ impl<'a> Fold<'a> {
     /// authorised at the shared parent could sign a sibling that sorts
     /// first and erase its own revocation. When no branch revokes another,
     /// or branches revoke each other, the smallest merge key wins.
-    /// `branches` memoises each record's continuation, so a log folds in
-    /// time proportional to its records however its forks nest.
+    /// `branches` memoises continuations; the per-fold index avoids a
+    /// full-log scan at each head. This bounds successor lookup work,
+    /// not state cloning or fork-choice costs.
     fn extend(
         &self,
         state: KeysetState,
@@ -863,6 +847,11 @@ impl<'a> Fold<'a> {
             .into_iter()
             .flatten()
             .copied()
+            .inspect(|_| {
+                #[cfg(test)]
+                self.candidates_examined
+                    .set(self.candidates_examined.get() + 1);
+            })
             .filter(|record| {
                 record.lamport > head_lamport
                     && !matches!(
@@ -875,8 +864,6 @@ impl<'a> Fold<'a> {
                     .map(|candidate| (record, candidate))
             })
             .collect();
-        #[cfg(test)]
-        fold_work::note(candidates.len());
         if candidates.is_empty() {
             return Ok(Branch {
                 state,
@@ -2224,12 +2211,18 @@ mod tests {
             for record in &model.records {
                 assert!(log.insert(record.clone()).is_ok());
             }
-            fold_work::reset();
-            let state = fold(&log, &genesis_hash).expect("linear history folds");
+            let final_heads = BTreeSet::new();
+            let indexed_fold = Fold::new(&log, &final_heads, &NoRecovery);
+            let (initial, lamport) = genesis_state(&log, &genesis_hash).unwrap();
+            let state = indexed_fold
+                .extend(initial, lamport, &mut HashMap::new())
+                .expect("linear history folds")
+                .state;
+            assert_eq!(fold(&log, &genesis_hash).unwrap(), state);
             assert_eq!(state, model.state);
             assert_eq!(state.records_folded as usize, n + 1);
             assert_eq!(
-                fold_work::examined(),
+                indexed_fold.candidates_examined.get(),
                 n,
                 "each step examines its single successor, not the whole log"
             );
