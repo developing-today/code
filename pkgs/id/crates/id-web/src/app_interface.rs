@@ -629,8 +629,7 @@ socket = "/ws/arena"
                 ),
                 "{reserved} must be rejected as a reserved world session route"
             );
-            let source =
-                format!("[interfaces.web]\nroute = \"/arena\"\nsocket = {reserved:?}\n");
+            let source = format!("[interfaces.web]\nroute = \"/arena\"\nsocket = {reserved:?}\n");
             assert!(
                 matches!(
                     web_interface_from_app_toml(&source),
