@@ -55,7 +55,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
 use crate::wire_frame::carrier;
-use crate::wire_frame::{FLAG_ENCRYPTED, FrameError, FrameV1};
+use crate::wire_frame::{FrameError, FrameV1};
 
 /// The semantic envelope version this module reads and writes.
 pub const ENV_VERSION: u16 = 1;
@@ -1221,11 +1221,10 @@ impl CanonicalIngress {
             .ok_or_else(|| IngressError::UnknownCarrier(carrier_name.to_owned()))?;
         let frame_bytes = carrier::unwrap(class, unit)?;
         let frame = FrameV1::decode(&frame_bytes)?;
-        check_carrier_floor(
-            carrier_name,
-            min_security_tier,
-            frame.flags & FLAG_ENCRYPTED != 0,
-        )?;
+        // The frame flag is outside the signed envelope. Only a caller
+        // with separate cryptographic proof may claim the encrypted-payload
+        // exception in `check_carrier_floor`; this shared ingress cannot.
+        check_carrier_floor(carrier_name, min_security_tier, false)?;
         let (envelope, _) = open_frame(&frame_bytes)?;
 
         if envelope.fields.journal_link.is_none() {

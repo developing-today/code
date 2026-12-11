@@ -8,11 +8,14 @@ use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
     Admission, AdmissionError, Admitted, AudienceV1, BodyKindV1, CanonicalEnvelopeV1,
     CanonicalIngress, CapabilityChainV1, ENV_VERSION, EXT_REPLY_ROUTE, EnvelopeError,
-    EnvelopeFieldsV1, IngressOutcome, JournalBuffer, JournalBufferError, JournalLinkV1, PayloadV1,
-    ReplyRouteV1, check_carrier_floor, check_reply_route_floor, open_frame,
+    EnvelopeFieldsV1, IngressError, IngressOutcome, JournalBuffer, JournalBufferError,
+    JournalLinkV1, PayloadV1, ReplyRouteV1, check_carrier_floor, check_reply_route_floor,
+    open_frame,
 };
 use id_sync::wire_frame::carrier::{self, CarrierClass};
-use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES};
+use id_sync::wire_frame::{
+    ErrorCode, FLAG_ENCRYPTED, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES,
+};
 use proptest::{prop_assert, prop_assert_eq};
 
 fn hex(bytes: &[u8]) -> String {
@@ -710,6 +713,26 @@ fn canonical_ingress_buffers_carrier_arrival_and_admits_the_released_journal_in_
     assert_eq!(
         ingress.receive("email", 1, &first_unit, 1_200_000, |_| false),
         Ok(IngressOutcome::Admitted(vec![Admitted::Duplicate]))
+    );
+}
+
+#[test]
+fn canonical_ingress_does_not_trust_an_unsigned_encrypted_frame_flag_for_its_floor() {
+    // Oracle: carrier floors use the registered carrier tier unless encryption
+    // has separate proof; a mutable frame flag alone cannot raise that tier.
+    let mut carrier_frame = carrier_frame();
+    carrier_frame.flags |= FLAG_ENCRYPTED;
+    let frame_bytes = envelope().to_frame(carrier_frame, Some(&route())).unwrap();
+    let unit = carrier::wrap(CarrierClass::Text, &frame_bytes).unwrap();
+    let mut ingress = CanonicalIngress::new(4);
+
+    assert_eq!(
+        ingress.receive("email", 2, &unit, 1_200_000, |_| false),
+        Err(IngressError::Envelope(EnvelopeError::CarrierDowngrade {
+            carrier: "email".to_owned(),
+            tier: 1,
+            required: 2,
+        }))
     );
 }
 
