@@ -1,0 +1,302 @@
+//! Single-pattern graph query IR evaluated by the ordered graph index.
+//!
+//! This is the first indexed evaluator slice for #21519. It keeps query
+//! identity and page execution separate from the storage key layout while
+//! using `GraphIndex` for bounded scans. Multi-pattern joins build on this
+//! IR in a later slice.
+
+use id_core::graph::cursor::KeysetCursorV2;
+use id_core::graph::query::{DisclosureProfile, GraphReadPolicy};
+use id_core::signed_envelope::LogicalGraphId;
+
+use crate::graph_index::{Continuation, GraphIndex, IndexError, IndexedTriple, Pattern, ScanCost};
+
+const QUERY_DOMAIN: &str = "id graph query ir v1";
+const SNAPSHOT_DOMAIN: &str = "id graph index snapshot v1";
+const SCOPE_DOMAIN: &str = "id graph query scope v1";
+
+/// A typed, single-pattern query lowered to the best available index order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphQueryIR {
+    pattern: Pattern,
+}
+
+/// One bounded page produced by [`GraphQueryIR::scan`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryPage {
+    /// Matching assertions in the selected index order.
+    pub rows: Vec<IndexedTriple>,
+    /// Encoded authority-bound cursor when another page is available.
+    pub next_cursor: Option<Vec<u8>>,
+    /// Index rows read, including the look-ahead row.
+    pub cost: ScanCost,
+}
+
+/// Why an indexed query could not produce a page.
+#[derive(Debug)]
+pub enum QueryError {
+    /// The caller named a graph it cannot read.
+    UnauthorizedGraph,
+    /// A supplied cursor is malformed or bound to another query, index
+    /// snapshot, policy generation or capability scope.
+    CursorMismatch,
+    /// The index changed while this page was being read.
+    SnapshotChanged,
+    /// The backing index failed.
+    Index(IndexError),
+}
+
+impl std::fmt::Display for QueryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnauthorizedGraph => f.write_str("query names an unreadable graph"),
+            Self::CursorMismatch => f.write_str("cursor does not bind to this query authority"),
+            Self::SnapshotChanged => f.write_str("graph index changed during query page"),
+            Self::Index(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for QueryError {}
+
+impl From<IndexError> for QueryError {
+    fn from(error: IndexError) -> Self {
+        Self::Index(error)
+    }
+}
+
+impl GraphQueryIR {
+    /// Builds a query from one fixed-graph triple pattern.
+    #[must_use]
+    pub const fn new(pattern: Pattern) -> Self {
+        Self { pattern }
+    }
+
+    /// The pattern this IR evaluates.
+    #[must_use]
+    pub const fn pattern(&self) -> &Pattern {
+        &self.pattern
+    }
+
+    /// Scans one page from `index`, with a cursor bound to the query,
+    /// index metadata snapshot, read-policy generation and graph scope.
+    ///
+    /// Under [`DisclosureProfile::LowDisclosure`], an unreadable graph
+    /// behaves exactly like an empty graph and returns no rows. Under the
+    /// default disclosure profile it returns [`QueryError::UnauthorizedGraph`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid page size, malformed or mismatched
+    /// cursor, unreadable graph, changing index snapshot or index failure.
+    pub fn scan(
+        &self,
+        index: &GraphIndex,
+        policy: &dyn GraphReadPolicy,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<QueryPage, QueryError> {
+        let graph = LogicalGraphId::new(self.pattern.graph);
+        let readable = policy.may_read(&graph);
+        if !readable && policy.disclosure_profile() == DisclosureProfile::DiscloseUnauthorized {
+            return Err(QueryError::UnauthorizedGraph);
+        }
+        if !readable {
+            return Ok(QueryPage {
+                rows: Vec::new(),
+                next_cursor: None,
+                cost: ScanCost::default(),
+            });
+        }
+
+        let before = index.state()?;
+        let anchor = snapshot_anchor(before.count, &before.digest);
+        let scope = scope_hash(self.pattern.graph);
+        let digest = query_digest(&self.pattern);
+        let continuation = match after {
+            Some(bytes) => {
+                let cursor =
+                    KeysetCursorV2::decode(bytes).map_err(|_| QueryError::CursorMismatch)?;
+                if !cursor.binds_to(&digest, &anchor, policy.authority_generation(), &scope) {
+                    return Err(QueryError::CursorMismatch);
+                }
+                if cursor.last_key.is_empty() {
+                    None
+                } else {
+                    Some(Continuation::from_bytes(cursor.last_key))
+                }
+            }
+            None => None,
+        };
+
+        let page = index.scan(&self.pattern, continuation.as_ref(), limit)?;
+        let after_state = index.state()?;
+        if after_state != before {
+            return Err(QueryError::SnapshotChanged);
+        }
+        let next_cursor = page.next.map(|next| {
+            KeysetCursorV2 {
+                query_digest: digest,
+                snapshot_anchor: anchor,
+                policy_epoch: policy.authority_generation(),
+                cap_scope_hash: scope,
+                last_key: next.as_bytes().to_vec(),
+            }
+            .encode()
+        });
+        Ok(QueryPage {
+            rows: page.rows,
+            next_cursor,
+            cost: page.cost,
+        })
+    }
+}
+
+fn query_digest(pattern: &Pattern) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key(QUERY_DOMAIN);
+    hasher.update(&pattern.graph);
+    for term in [&pattern.subject, &pattern.predicate, &pattern.object] {
+        match term {
+            Some(bytes) => {
+                hasher.update(&[1]);
+                hasher.update(&(bytes.len() as u64).to_be_bytes());
+                hasher.update(bytes);
+            }
+            None => hasher.update(&[0]),
+        };
+    }
+    *hasher.finalize().as_bytes()
+}
+
+fn snapshot_anchor(count: u64, digest: &[u8; 32]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key(SNAPSHOT_DOMAIN);
+    hasher.update(&count.to_be_bytes());
+    hasher.update(digest);
+    *hasher.finalize().as_bytes()
+}
+
+fn scope_hash(graph: [u8; 32]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key(SCOPE_DOMAIN);
+    hasher.update(&graph);
+    *hasher.finalize().as_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use id_core::graph::query::{DisclosureProfile, GraphReadPolicy};
+    use id_core::signed_envelope::LogicalGraphId;
+
+    use crate::graph_index::{AssertionKey, GraphIndex, IndexedTriple, Pattern};
+
+    use super::{GraphQueryIR, QueryError};
+
+    static NEXT_PATH: AtomicU64 = AtomicU64::new(0);
+
+    struct Policy {
+        readable: bool,
+        generation: u64,
+        disclosure: DisclosureProfile,
+    }
+
+    impl GraphReadPolicy for Policy {
+        fn may_read(&self, _graph: &LogicalGraphId) -> bool {
+            self.readable
+        }
+
+        fn authority_generation(&self) -> u64 {
+            self.generation
+        }
+
+        fn disclosure_profile(&self) -> DisclosureProfile {
+            self.disclosure
+        }
+    }
+
+    fn index_path() -> PathBuf {
+        let id = NEXT_PATH.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "id-graph-query-ir-{}-{id}.redb",
+            std::process::id()
+        ))
+    }
+
+    fn row(record: u8, object: u8) -> IndexedTriple {
+        IndexedTriple {
+            key: AssertionKey {
+                record: [record; 32],
+                index: 0,
+            },
+            graph: [7; 32],
+            subject: b"subject".to_vec(),
+            predicate: b"predicate".to_vec(),
+            object: vec![object],
+        }
+    }
+
+    /// Oracle: the GraphIndex key order is the expected single-pattern
+    /// result order, and pages must concatenate to that exact result.
+    #[test]
+    fn scans_pages_with_a_cursor_bound_to_query_and_authority() {
+        let path = index_path();
+        let index = GraphIndex::open(&path).unwrap();
+        index.rebuild([row(1, 1), row(2, 2)]).unwrap();
+        let query = GraphQueryIR::new(Pattern {
+            graph: [7; 32],
+            subject: Some(b"subject".to_vec()),
+            predicate: None,
+            object: None,
+        });
+        let policy = Policy {
+            readable: true,
+            generation: 4,
+            disclosure: DisclosureProfile::DiscloseUnauthorized,
+        };
+
+        let first = query.scan(&index, &policy, None, 1).unwrap();
+        assert_eq!(first.rows, vec![row(1, 1)]);
+        let cursor = first.next_cursor.expect("second row should have a page");
+        let second = query.scan(&index, &policy, Some(&cursor), 1).unwrap();
+        assert_eq!(second.rows, vec![row(2, 2)]);
+        assert!(second.next_cursor.is_none());
+
+        let changed_authority = Policy {
+            generation: 5,
+            ..policy
+        };
+        assert!(matches!(
+            query.scan(&index, &changed_authority, Some(&cursor), 1),
+            Err(QueryError::CursorMismatch)
+        ));
+        drop(index);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    /// Oracle: low-disclosure policy makes a denied graph observationally
+    /// identical to an empty graph, including zero index reads.
+    #[test]
+    fn low_disclosure_denial_is_an_empty_zero_cost_page() {
+        let path = index_path();
+        let index = GraphIndex::open(&path).unwrap();
+        index.rebuild([row(1, 1)]).unwrap();
+        let query = GraphQueryIR::new(Pattern {
+            graph: [7; 32],
+            subject: None,
+            predicate: None,
+            object: None,
+        });
+        let policy = Policy {
+            readable: false,
+            generation: 4,
+            disclosure: DisclosureProfile::LowDisclosure,
+        };
+        let page = query.scan(&index, &policy, None, 1).unwrap();
+        assert!(page.rows.is_empty());
+        assert_eq!(page.cost.scanned_rows, 0);
+        assert!(page.next_cursor.is_none());
+        drop(index);
+        std::fs::remove_file(path).unwrap();
+    }
+}
