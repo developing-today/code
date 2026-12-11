@@ -2446,10 +2446,10 @@ mod tests {
     use super::manifest_apply::{ordered_steps, read_compile_sources, step_is_applied};
     use super::{
         INVITATION_REFUSAL, PumpLine, WorldClient, check_contract, check_invitation_world,
-        check_journal_bytes, check_suite_file, invitation_matches_release,
-        is_invitation_join_refusal, journal_backup, local_transcript_record, print_journal_check,
-        pump_command, read_execution_profile, read_presentation_policy, render_view_frame,
-        scaffold_world, world_list_plain_row, world_provenance,
+        check_journal_bytes, check_suite_file, invitation, invitation_matches_release,
+        is_invitation_join_refusal, join, journal_backup, local_transcript_record,
+        print_journal_check, pump_command, read_execution_profile, read_presentation_policy,
+        render_view_frame, scaffold_world, world_list_plain_row, world_provenance,
     };
 
     #[test]
