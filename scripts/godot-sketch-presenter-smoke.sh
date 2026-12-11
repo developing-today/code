@@ -98,5 +98,18 @@ printf '%s\n' '{"private":true,"dependencies":{"playwright":"1.58.2"}}' > "$tmp/
 bun install --cwd "$tmp" --ignore-scripts
 "$tmp/node_modules/.bin/playwright" install chromium
 cp "$repo_root/scripts/godot-sketch-presenter-runner.mjs" "$tmp/runner.mjs"
+cp "$repo_root/scripts/godot-websocket-metadata.mjs" "$tmp/godot-websocket-metadata.mjs"
+# Export only credential-free binaries before starting the disposable host, so
+# a failed scene oracle can be diagnosed without rebuilding the same source.
+if [[ "${ID_GODOT_SAVE_RUNTIME:-0}" == 1 ]]; then
+  artifact="$repo_root/fleet-output/godot-runtime"
+  mkdir -p "$artifact"
+  scene_dirs=(export)
+  if [[ "${ID_GODOT_RED_GREEN:-0}" == 1 ]]; then scene_dirs+=(export-red); fi
+  tar -czf "$artifact/scenes.tar.gz" -C "$tmp" "${scene_dirs[@]}"
+  git rev-parse HEAD > "$artifact/source-sha.txt"
+  printf '%s\n' "$version" > "$artifact/engine-version.txt"
+  sha256sum "$tmp/engine.zip" "$tmp/templates.tpz" | sed "s|$tmp/||g" > "$artifact/engine-digests.txt"
+fi
 ID_GODOT_SMOKE_TMP="$tmp" ID_GODOT_PRESENTER_SMOKE=1 \
   bash "$repo_root/scripts/godot-sketch-host-smoke.sh"

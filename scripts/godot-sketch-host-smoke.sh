@@ -123,6 +123,22 @@ test -x "$id_bin" || {
   exit 1
 }
 
+# Preserve the exact runtime closure before any credentials enter a process.
+# Fleet publishes this directory even if the later presenter oracle fails.
+if [[ "${ID_GODOT_SAVE_RUNTIME:-0}" == 1 ]]; then
+  runtime_artifact="$repo_root/fleet-output/godot-runtime"
+  mkdir -p "$runtime_artifact"
+  runtime_package="$(dirname "$(dirname "$(readlink -f "$id_bin")")")"
+  if [[ "$runtime_package" != /nix/store/* ]]; then
+    echo 'godot-sketch-host-smoke: runtime artifact requires a Nix store binary' >&2
+    exit 1
+  fi
+  mapfile -t closure < <(nix-store --query --requisites "$runtime_package")
+  nix-store --export "${closure[@]}" | gzip > "$runtime_artifact/host-closure.nar.gz"
+  printf '%s\n' "$runtime_package" > "$runtime_artifact/host-store-path.txt"
+  git rev-parse HEAD > "$runtime_artifact/host-source-sha.txt"
+fi
+
 host_data="$tmp/host"
 guest_data="$tmp/guest"
 mkdir -p "$host_data" "$guest_data"

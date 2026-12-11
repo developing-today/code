@@ -13,6 +13,7 @@ const { spawn } = await import("node:child_process");
 const { createServer, request } = await import("node:http");
 const { readFile, writeFile, mkdir } = await import("node:fs/promises");
 const { resolve, extname, sep } = await import("node:path");
+const { websocketMetadata } = await import("./godot-websocket-metadata.mjs");
 const tmp = process.env.ID_GODOT_SMOKE_TMP;
 const exportRoot = process.env.ID_GODOT_EXPORT_DIR ?? `${tmp}/export`;
 const capability = process.env.ID_WORLD_CAPABILITY;
@@ -120,6 +121,8 @@ const server = createServer(async (req, res) => {
     res.end(await readFile(file));
   } catch { res.writeHead(404); res.end(); }
 });
+const nativeWire = { outbound: websocketMetadata(), inbound: websocketMetadata(), upgraded: false, closed: false };
+let nativePhase = false;
 const sockets = new Set();
 server.on("connection", socket => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
 server.on("upgrade", (req, socket, head) => {
@@ -131,6 +134,14 @@ server.on("upgrade", (req, socket, head) => {
     socket.write(`HTTP/1.1 ${response.statusCode} Switching Protocols\r\n`);
     for (const [key, value] of Object.entries(response.headers)) socket.write(`${key}: ${value}\r\n`);
     socket.write("\r\n");
+    if (nativePhase) {
+      nativeWire.upgraded = true;
+      nativeWire.inbound.observe(peerHead);
+      nativeWire.outbound.observe(head);
+      peer.on("data", chunk => nativeWire.inbound.observe(chunk));
+      socket.on("data", chunk => nativeWire.outbound.observe(chunk));
+      peer.on("close", () => { nativeWire.closed = true; });
+    }
     if (peerHead.length) socket.write(peerHead);
     if (head.length) peer.write(head);
     peer.pipe(socket).pipe(peer);
@@ -144,10 +155,21 @@ server.on("upgrade", (req, socket, head) => {
 let browser;
 let stage = "desktop scene";
 try {
-  receipt.desktop = await nativeScene();
-  stage = "browser launch";
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   const port = server.address().port;
+  // Use the same transparent proxy as the Web scene. Native config remains
+  // environment-only, and the observer cannot alter forwarded bytes.
+  const originalUrl = process.env.ID_WORLD_WS_URL;
+  process.env.ID_WORLD_WS_URL = `ws://127.0.0.1:${port}/ws/world`;
+  nativePhase = true;
+  try { receipt.desktop = await nativeScene(); }
+  finally {
+    process.env.ID_WORLD_WS_URL = originalUrl;
+    nativePhase = false;
+    console.log("ID_GODOT_NATIVE_WIRE " + JSON.stringify({ upgraded: nativeWire.upgraded,
+      closed: nativeWire.closed, outbound: nativeWire.outbound.report, inbound: nativeWire.inbound.report }));
+  }
+  stage = "browser launch";
   browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   const protocol = { join_sent: false, missing_hash: false, refused: false, snapshot: false };
