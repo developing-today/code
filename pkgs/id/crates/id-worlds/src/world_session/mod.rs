@@ -118,7 +118,8 @@ pub(crate) use types::{
     CAPS_CEILING_NOTICE, ClientFrame, HoverEvent, InputEnvironment, InputRefusalReason,
     MAX_CAPABILITY_BYTES, MAX_CONCURRENT_MODULE_UPLOADS, MAX_RESUME_TOKEN_BYTES,
     PRESENTATION_POLICY_CURRENT, PRESENTATION_POLICY_SAVED, PointerButton, PointerEvent,
-    SEMANTIC_EVENT_CLASSES, ScreenRegion, ServerFrame, frame_admin_token, invite_bounds,
+    SEMANTIC_EVENT_CLASSES, ScreenRegion, SelectedRecordOutcome, SelectedRecordStatus, ServerFrame,
+    frame_admin_token, invite_bounds,
 };
 pub use types::{
     INVITE_DEFAULT_SECS, INVITE_MAX_SECS, Inbound, InstallError, InviteError, InviteResponse,
@@ -748,7 +749,7 @@ async fn selected_records_session<I: SessionIo>(
         let (sequence, records) = world.records();
         (Some(sequence), records)
     } else {
-        (None, crate::world::Records::new())
+        (None, std::sync::Arc::new(crate::world::Records::new()))
     };
     let mut selection: Vec<_> = ids
         .iter()
