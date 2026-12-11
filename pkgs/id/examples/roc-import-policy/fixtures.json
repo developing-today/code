@@ -3,6 +3,7 @@
     {
       "case": "pure-positive",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": { "outcome": "accepted" },
       "import": {
         "hash": "blake3:pure1",
@@ -26,6 +27,7 @@
     {
       "case": "standard-positive",
       "discovered_used": ["records.read"],
+      "discovered_used_certified": true,
       "expected": { "outcome": "accepted" },
       "import": {
         "hash": "blake3:9f2",
@@ -49,6 +51,7 @@
     {
       "case": "standard-negative-not-on-platform",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": {
         "failures": [{ "excess": ["RocCap", "records.read"], "subreason": "not_on_platform" }],
         "outcome": "refused"
@@ -75,6 +78,7 @@
     {
       "case": "standard-negative-not-requested",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": { "failures": [{ "excess": ["chat.say"], "subreason": "not_requested" }], "outcome": "refused" },
       "import": {
         "hash": "blake3:9f2",
@@ -98,6 +102,7 @@
     {
       "case": "transitive-negative-not-on-platform",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": { "failures": [{ "excess": ["chat.say"], "subreason": "not_on_platform" }], "outcome": "refused" },
       "import": {
         "hash": "blake3:9f2",
@@ -125,6 +130,7 @@
     {
       "case": "scratch-fs-negative",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": { "failures": [{ "excess": ["fs.read"], "subreason": "unknown_requirement" }], "outcome": "refused" },
       "import": {
         "hash": "blake3:fs1",
@@ -156,6 +162,7 @@
     {
       "case": "host-read-negative",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": {
         "failures": [{ "excess": ["fs.host_read"], "subreason": "unknown_requirement" }],
         "outcome": "refused"
@@ -190,6 +197,7 @@
     {
       "case": "net-negative",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": {
         "failures": [{ "excess": ["net.connect"], "subreason": "not_on_platform" }],
         "outcome": "refused"
@@ -224,6 +232,7 @@
     {
       "case": "url-declared-only-refused",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": {
         "failures": [{ "excess": ["records.read"], "subreason": "unverified_provenance" }],
         "outcome": "refused"
@@ -250,6 +259,7 @@
     {
       "case": "url-declared-only-allowed",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": { "outcome": "accepted" },
       "import": {
         "hash": "blake3:9f2",
@@ -273,6 +283,7 @@
     {
       "case": "declaration-mismatch",
       "discovered_used": ["records.read", "time.now"],
+      "discovered_used_certified": true,
       "expected": {
         "failures": [{ "excess": ["time.now"], "subreason": "declaration_mismatch" }],
         "outcome": "refused"

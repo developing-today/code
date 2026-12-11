@@ -223,6 +223,13 @@ pub fn check_import(
     let platform = record.checked_surface.as_ref().map(|s| s.platform.clone());
     let platform_label = platform.as_deref().unwrap_or("<unspecified platform>");
     let mut failures: Vec<GateFailure> = Vec::new();
+    if !inputs.discovered_used_certified {
+        failures.push(GateFailure {
+            subreason: GateSubreason::UncertifiedUsedSet,
+            excess: Vec::new(),
+            remedy: "complete a certified analysis of the full import closure; an empty or partial used set is not evidence of no capability use".to_string(),
+        });
+    }
 
     // Partition the transitive requirements: names the catalog does not
     // carry, and pins the compiling catalog disagrees with, are their

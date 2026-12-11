@@ -170,7 +170,7 @@ fn roc_import_policy_fixture_matrix() {
                 discovered_used: str_set(&case["discovered_used"]),
                 discovered_used_certified: case["discovered_used_certified"]
                     .as_bool()
-                    .unwrap_or(true),
+                    .expect("discovered_used_certified"),
                 require_checked: case["require_checked"].as_bool().expect("require_checked"),
             },
         );

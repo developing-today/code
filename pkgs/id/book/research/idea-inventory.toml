@@ -809,8 +809,9 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "partially-landed"
 sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions.md"]
+# #22110 slice: compile-time imports reject uncertified/unknown used sets, including empty reports; signed exception records and admin runtime grants remain.
 depends_on = "capability model, audit; Capability model; package import policy"
 unblocks = "provider admission at scale; Certification tooling; observability of exceptions"
 
