@@ -51,7 +51,7 @@ fn context_equality_covers_every_resolution_dimension() {
         .resolve_context(authority("EXAMPLE.test"), &name)
         .unwrap();
 
-    let mut other_authority = base.clone();
+    let other_authority = base.clone();
     assert_ne!(
         original,
         other_authority
@@ -61,6 +61,7 @@ fn context_equality_covers_every_resolution_dimension() {
 
     let mut other_registry = RegistryState::new(RegistryId::handle("registry-b").unwrap());
     add(&mut other_registry, 0, definition("docs", "files", 1));
+    add(&mut other_registry, 1, definition("wiki", "files", 1));
     assert_ne!(
         original,
         other_registry
@@ -79,6 +80,7 @@ fn context_equality_covers_every_resolution_dimension() {
 
     let mut other_handler = RegistryState::new(RegistryId::server("srv-a").unwrap());
     add(&mut other_handler, 0, definition("docs", "wiki", 1));
+    add(&mut other_handler, 1, definition("wiki", "files", 1));
     assert_ne!(
         original,
         other_handler
@@ -88,6 +90,7 @@ fn context_equality_covers_every_resolution_dimension() {
 
     let mut other_schema = RegistryState::new(RegistryId::server("srv-a").unwrap());
     add(&mut other_schema, 0, definition("docs", "files", 2));
+    add(&mut other_schema, 1, definition("wiki", "files", 1));
     assert_ne!(
         original,
         other_schema
