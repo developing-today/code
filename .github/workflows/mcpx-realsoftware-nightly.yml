@@ -116,8 +116,8 @@ jobs:
           servers="$(nix build --no-link --print-out-paths .#mcpx-playwright-servers)"
           echo "MCPX_REAL_SERVERS_DIR=$servers" >> "$GITHUB_ENV"
           ls "$servers/bin"
-      - name: Run concurrent browser-session isolation test
+      - name: Run browser isolation and process cleanup tests
         working-directory: pkgs/mcpx
         env:
           MCPX_TEST_REQUIRE: realsoftware
-        run: go test -tags realsoftware -run '^TestRealPlaywrightSessionIsolation$' ./internal/e2e -count=1 -v -timeout 10m
+        run: go test -tags realsoftware -run '^TestRealPlaywright' ./internal/e2e -count=1 -v -timeout 10m

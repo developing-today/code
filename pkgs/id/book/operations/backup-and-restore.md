@@ -157,3 +157,14 @@ Drills run when the operator runs them; a built-in schedule is not built yet (#1
 ## The hosted edition
 
 There is nothing for an operator to back up in the hosted edition today, because there is no deployed hosted service: the Worker package is a local-only scaffold (see [Running a node: serve, worlds and the hosted edition](services.md)). Inside that scaffold, a user's data would live in one `UserDO` Durable Object (SQLite tables at schema version `3`) with blob bytes in the per-jurisdiction R2 bindings (`BLOBS_US`, `BLOBS_EU`, `BLOBS_FEDRAMP` — `src/routing.ts` chooses the bucket from the authoritative jurisdiction), and the `UserDO` exposes a `GET /v1/export` route that returns the full key-value and blob index export. **Unverified as a restore path:** the surveys record the export route and no corresponding import or restore route in the Worker. Do not describe hosted export as hosted backup and restore.
+
+## Packaging one permitted snapshot for preservation
+
+For a snapshot already authorized for export, the repository's Python 3 wrapper writes a new BagIt 1.0 directory. It streams only the selected file. ID signatures, BLAKE3 identities, and the original encoding remain inside the unchanged payload. From the repository root:
+
+```sh
+python3 pkgs/id/scripts/bagit_snapshot.py permitted-snapshot.idbundle export.bag
+(cd export.bag && sha256sum -c manifest-sha256.txt && sha512sum -c manifest-sha512.txt)
+```
+
+A recipient can also validate the directory with an independent BagIt reader. Read `data/snapshot` with the original ID importer and apply its usual authorization, signing-key and deletion-tombstone checks. BagIt checks transport fixity. It adds no encryption or sender authentication. For an archive leaving the host's custody, wrap it for the recipient first as described in the [world archive contract](../design/world-archive-contract.md). [BagIt format, RFC 8493](https://www.rfc-editor.org/rfc/rfc8493)
