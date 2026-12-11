@@ -144,7 +144,7 @@
     {
       "id": "id.rust.roc-cap-req",
       "paths": ["pkgs/id/crates/id-caps/src/roc_cap_req.rs"],
-      "invocation": "cd pkgs/id && cargo nextest run -p id-caps --lib roc_cap_req (via just test-unit)",
+      "invocation": "cd pkgs/id && cargo nextest run --all-features --lib (via just test-unit; id-caps is a default member)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (Run PR check (test-unit))",
@@ -152,7 +152,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "#21984 first composer slice: golden, fail-closed, and property tests for registry-derived closed Roc request declarations. Test-unit explicitly selects id-caps because it is not a default workspace member."
+      "notes": "#21984 first composer slice: golden, fail-closed, and property tests for registry-derived closed Roc request declarations. The existing test-unit recipe includes id-caps through workspace default-members."
     },
     {
       "id": "id.rust.unit",

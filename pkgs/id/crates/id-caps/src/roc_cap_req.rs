@@ -42,6 +42,10 @@ pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result
             .iter()
             .find(|entry| entry.name == name)
             .ok_or_else(|| anyhow::anyhow!("unknown provider: {name}"))?;
+        // Track D excludes the registry's test-only probe even in all-feature builds.
+        if name == "RegistryProbe" {
+            bail!("test-only provider cannot enter a production request surface");
+        }
         if manifest.kind != ProviderKind::Request {
             bail!("not a request provider: {name}");
         }
@@ -189,6 +193,12 @@ mod tests {
             generate_cap_req(&doc(&["chat.history"]), PurityLevel::UnscopedImpure).unwrap();
         assert!(source.contains("count : [Absent, Present U64]"));
         for manifest in PROVIDER_REGISTRY.entries() {
+            if manifest.name == "RegistryProbe" {
+                assert!(
+                    generate_cap_req(&doc(&[manifest.name]), PurityLevel::UnscopedImpure).is_err()
+                );
+                continue;
+            }
             if manifest.kind != ProviderKind::Request {
                 continue;
             }

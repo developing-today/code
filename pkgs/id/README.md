@@ -307,6 +307,7 @@ it is — a valid world capability, minted by the host's admin with
 | `setup`         |                                | Create a native ID: key, recovery codes, genesis        |
 | `peers`         |                                | Discover and list known peers                           |
 | `world`         |                                | Mint invites for, and join, multiplayer worlds          |
+| `join`          |                                | Join a world from one `id://ticket` invitation          |
 | `gallery`       |                                | Administer a program gallery directory                  |
 | `registry`      |                                | Browse, search and show worlds in registry lists        |
 | `shell-listing` |                                | Publish, inspect and attest signed shell listings       |
