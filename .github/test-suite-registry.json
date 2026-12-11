@@ -372,6 +372,28 @@
       "reason": "Registered by #18102 (boundary-external census, lane 0900-JV): the Zig guest SDK suite (#12596 — version guard, zig fmt --check, zig build test over the json/grid/screen/cap helpers, a wasm32-freestanding guest-target build, and the zig-counter example world's tests) is executed by no venue: repo-wide search finds it referenced only by its own package's README, which documents running it by hand with the pinned toolchain, and neither a workflow nor a pkgs/id flake check names it, unlike its sibling example suites (id.examples.plaza-sdk / rust-counter / rust-colony, mapped to the test-rust-examples flake check). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "id.checklist.web-resize",
+      "paths": [
+        "pkgs/id/apps/checklist/core/App.roc",
+        "pkgs/id/apps/checklist/README.md",
+        "pkgs/id/apps/checklist/tests/web-resume.html",
+        "pkgs/id/e2e/checklist-resize.config.ts",
+        "pkgs/id/e2e/checklist-resize.spec.ts",
+        "pkgs/id/examples/roc-web-wasm/web/embed.mjs",
+        "pkgs/id/examples/roc-web-wasm/web/renderer.mjs"
+      ],
+      "invocation": "Build pkgs/id/apps/checklist/web/checklist-web.wasm, then node node_modules/@playwright/test/cli.js test --config=checklist-resize.config.ts --project=chromium checklist-resize.spec.ts (from pkgs/id/e2e)",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Run Checklist resize continuity in headless Chromium",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [22593],
+      "notes": "Synthetic Checklist browser scenario exercises the normal roc-wasm-app entry point. Its oracle reads the per-window Checklist operation log and selected ID before and after narrow to wide to narrow resize; two page sessions and cancel prove isolation and no duplicate write. Physical posture is outside this browser receipt."
+    },
+    {
       "id": "id.web.playwright",
       "paths": ["pkgs/id/e2e/tests/*.spec.ts"],
       "invocation": "node node_modules/@playwright/test/cli.js test <spec> (one invocation per spec)",

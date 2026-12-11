@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test } from "@playwright/test";
 
-const ID_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+const ID_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 let server: Server;
 let baseUrl: string;
 

@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
-  testDir: "./tests",
+  testDir: ".",
   testMatch: "checklist-resize.spec.ts",
   fullyParallel: false,
   workers: 1,
