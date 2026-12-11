@@ -7,8 +7,8 @@ Slice: first reusable Godot shell scaffold and export paths
 ## Scope
 
 The project in `pkgs/id/presenters/godot/` joins an ordinary ID host at
-`/ws/world` with a v1 JSON `join` frame and renders the server's text
-`view.data`. The host keeps running the unchanged Sketch app from
+`/ws/world` with v1 JSON `join` and initial `resize` frames and renders the
+server's text `view.data`. The host keeps running the unchanged Sketch app from
 `pkgs/id/apps/sketch/app.toml`. The presenter asks for full JSON views and
 limits receive work to 32 packets per frame. It does not yet send input or
 decode binary patches.

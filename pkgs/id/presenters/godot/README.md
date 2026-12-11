@@ -20,7 +20,7 @@ local network. The capability is held only in the scene's input field and is
 not saved by this project.
 
 The presenter sends the contract's JSON `join` frame with the capability and
-requests full text views. It polls the Godot `WebSocketPeer` once per frame,
+then an initial `resize` frame, requests full text views, and polls the Godot `WebSocketPeer` once per frame,
 reads at most 32 pending packets in one frame, and displays each `view.data`
 frame. This baseline ignores binary view patches and does not send app input;
 those are later parity work.

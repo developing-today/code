@@ -133,6 +133,16 @@ func _send_join() -> void:
 		_set_status("Could not send join frame (%s)" % error, true)
 		return
 	join_sent = true
+	var size := get_viewport_rect().size
+	var resize_frame := {
+		"type": "resize",
+		"width": clampi(roundi(size.x / 8.0), 1, 500),
+		"height": clampi(roundi(size.y / 16.0), 1, 200),
+	}
+	error = peer.send_text(JSON.stringify(resize_frame))
+	if error != OK:
+		_set_status("Could not send initial resize frame (%s)" % error, true)
+		return
 	_set_status("Joined; waiting for world snapshot…")
 
 
