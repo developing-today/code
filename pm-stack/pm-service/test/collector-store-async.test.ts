@@ -410,7 +410,8 @@ test("oracle: async registry waits before fetching and shares sync mapping, vali
       const rows = handle.sql.all<Record<string, unknown>>("SELECT * FROM pm_reconcile_findings WHERE board_id = ? ORDER BY finding_id", [boardId]);
       expect(rows.map(({ finding_id, ...row }) => row)[0]).toEqual(rows.map(({ finding_id, ...row }) => row)[1]);
     }
-    handle.sql.run("UPDATE pm_boards SET node_id = '' WHERE board_id = 'a'");
+    // Nonempty passes the SQL CHECK but fails the BoardDef PVT_ validator.
+    handle.sql.run("UPDATE pm_boards SET node_id = 'invalid-node' WHERE board_id = 'a'");
     expect(() => loadRegistry(handle.sql)).toThrow("invalid board registry row a");
     await expect(loadRegistryAsync(db)).rejects.toThrow("invalid board registry row a");
     h.store.loadRegistry = load;
