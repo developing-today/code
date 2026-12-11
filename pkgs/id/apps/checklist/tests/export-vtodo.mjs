@@ -16,7 +16,8 @@ const commands = [
   "list other", "add other-do-not-export Unrelated private task",
   "list errands", "add remove-me Obsolete task", "delete remove-me",
   "add open-task " + title, "add completed-task Buy milk", "check completed-task",
-  "sync alice bob", "as bob", "check open-task", "as alice", "uncheck open-task", "syncall",
+  "sync alice bob", "as bob", "check open-task", "as alice",
+  "add clock-advance Temporary", "delete clock-advance", "uncheck open-task", "syncall",
   "filter open", command, command,
 ];
 
