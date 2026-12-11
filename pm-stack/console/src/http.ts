@@ -115,9 +115,9 @@ export async function deviceLink(
 ): Promise<Response> {
   if (!phones.link.allow()) return json({ error: "too many tries: wait a minute" }, 429);
   let verifier: unknown;
-  const read = await readBodyBytes(req, DEVICE_BODY_LIMIT);
-  if (!read.ok) return json({ error: "too large" }, 413);
   try {
+    const read = await readBodyBytes(req, DEVICE_BODY_LIMIT);
+    if (!read.ok) return json({ error: "too large" }, 413);
     verifier = (JSON.parse(new TextDecoder().decode(read.bytes)) as { verifier?: unknown } | null)?.verifier;
   } catch {
     return json({ error: "body: expected a JSON object" }, 400);

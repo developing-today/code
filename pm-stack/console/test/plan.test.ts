@@ -1003,7 +1003,9 @@ describe("over HTTP", () => {
         c.close();
       },
     });
-    expect((await handle(request(tooLarge, { "content-length": "100001" }), d)).status).toBe(413);
+    const oversized = await handle(request(tooLarge, { "content-length": "100001" }), d);
+    expect(oversized.status).toBe(413);
+    expect(await oversized.json()).toEqual({ error: "body: too large" });
 
     const chunked = JSON.stringify({ kind: "intake.send", args: { kind: "bug", text: "x" }, padding: "é".repeat(50_001) });
     expect(chunked.length).toBeLessThan(100_001);
@@ -1012,7 +1014,14 @@ describe("over HTTP", () => {
     expect(w.packets).toHaveLength(1);
     expect(audited.filter((entry) => entry.action === "intake.send")).toHaveLength(2);
 
-    expect((await handle(request(textStream("not json")), d)).status).toBe(400);
+    for (const body of [
+      textStream("not json"),
+      new ReadableStream<Uint8Array>({ start(c) { c.error(new Error("read failed")); } }),
+    ]) {
+      const malformed = await handle(request(body), d);
+      expect(malformed.status).toBe(400);
+      expect(await malformed.json()).toEqual({ error: "body: expected a JSON object" });
+    }
   });
 
   test("the screens' reads answer as the plan does, behind sign-in, and refresh asks again", async () => {

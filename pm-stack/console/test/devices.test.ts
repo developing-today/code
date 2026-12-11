@@ -548,7 +548,18 @@ describe("over HTTP, without the sign-in", () => {
       const multibyte = `{"verifier":"${OTHER}","padding":"${"é".repeat(490)}"}`;
       expect(multibyte.length).toBeLessThan(1024);
       expect(new TextEncoder().encode(multibyte).byteLength).toBeGreaterThan(1024);
-      expect((await handle(req(stream(multibyte)), w.deps)).status).toBe(413);
+      const oversized = await handle(req(stream(multibyte)), w.deps);
+      expect(oversized.status).toBe(413);
+      expect(await oversized.json()).toEqual({ error: "too large" });
+      w.now.t += 60_000;
+      for (const body of [
+        stream("not json"),
+        new ReadableStream<Uint8Array>({ start(c) { c.error(new Error("read failed")); } }),
+      ]) {
+        const malformed = await handle(req(body), w.deps);
+        expect(malformed.status).toBe(400);
+        expect(await malformed.json()).toEqual({ error: "body: expected a JSON object" });
+      }
     } finally {
       w.done();
     }
