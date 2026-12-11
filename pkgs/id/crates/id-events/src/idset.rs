@@ -334,10 +334,9 @@ impl ViewDescriptor {
                 self.frontier.len()
             )));
         }
-        let mut seen = std::collections::HashSet::with_capacity(self.frontier.len());
-        if self.frontier.iter().any(|hash| !seen.insert(*hash)) {
+        if self.frontier.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(IdsetError::Shape(
-                "the view frontier contains duplicates".to_owned(),
+                "the view frontier must be strictly sorted by hash".to_owned(),
             ));
         }
         Ok(())
@@ -791,6 +790,8 @@ mod tests {
     }
 
     fn sample_view() -> ViewDescriptor {
+        let mut frontier = vec![Hash::digest(b"frontier-a"), Hash::digest(b"frontier-b")];
+        frontier.sort_unstable();
         ViewDescriptor {
             view_id: Hash::digest(b"view"),
             owner: owner(),
@@ -800,7 +801,7 @@ mod tests {
                 head_hash: Hash::digest(b"set-head"),
             },
             config_hash: Hash::digest(b"config"),
-            frontier: vec![Hash::digest(b"frontier-a"), Hash::digest(b"frontier-b")],
+            frontier,
         }
     }
 
@@ -852,11 +853,26 @@ mod tests {
         };
         assert!(matches!(
             view.check(),
-            Err(IdsetError::Shape(ref message)) if message.contains("duplicates")
+            Err(IdsetError::Shape(ref message)) if message.contains("strictly sorted")
         ));
         assert!(matches!(
             encode_view_body(&view),
-            Err(IdsetError::Shape(ref message)) if message.contains("duplicates")
+            Err(IdsetError::Shape(ref message)) if message.contains("strictly sorted")
+        ));
+    }
+
+    #[test]
+    fn view_descriptor_rejects_unsorted_frontier() {
+        let mut frontier = vec![Hash::digest(b"a"), Hash::digest(b"b")];
+        frontier.sort_unstable();
+        frontier.reverse();
+        let view = ViewDescriptor {
+            frontier,
+            ..sample_view()
+        };
+        assert!(matches!(
+            view.check(),
+            Err(IdsetError::Shape(ref message)) if message.contains("strictly sorted")
         ));
     }
 
