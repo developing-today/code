@@ -1,8 +1,8 @@
 /**
  * The collector's tenant-DB surface: read the board registry, land a
  * board snapshot (header + merged pool rows), record ingest
- * findings, and upsert Metadata copies — all against slice 1's
- * SqlDb surface and schema (pm-stack/pm-service/src/tenant-store).
+ * findings, and upsert Metadata copies — against the synchronous
+ * SqlDb or async atomic capability and the same tenant-store schema.
  *
  * The pool is "current state per board": landing a snapshot replaces
  * the board's pm_items rows with the snapshot's rows (each row names

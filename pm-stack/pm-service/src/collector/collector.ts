@@ -14,7 +14,7 @@
  * epic/spawn resolution over the MERGED pool, so cross-board
  * ancestry resolves exactly as it does on the laptop edition.
  *
- * Everything external is injected — tenant DB (SqlDb), token
+ * Everything external is injected — collector store (or legacy SqlDb), token
  * provider, fetch, IngestDO factory, clock — so the whole run is
  * exercised in tests with no network and no Workers runtime. The
  * Worker entrypoint binds these to the real tenancy Worker token
@@ -99,7 +99,7 @@ async function recordIngestFinding(store: CollectorStore, input: IngestFinding):
 export async function runHostedCollector(deps: CollectorDeps): Promise<CollectorRunReport> {
   const now = deps.now ?? (() => new Date().toISOString());
   const generatedAt = now();
-  const store = deps.store ?? syncCollectorStore(deps.db as SqlDb);
+  const store = deps.store !== undefined ? deps.store : syncCollectorStore(deps.db);
   const boards = await store.loadRegistry();
   const outcomes = new Map<string, BoardOutcome>();
   const collected: CollectedBoard[] = [];
