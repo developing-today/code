@@ -146,9 +146,31 @@ validate_header() {
   fi
 }
 
+validate_row_shape() {
+  # Bash treats tabs as IFS whitespace and collapses adjacent delimiters.
+  # Check raw TSV structure before `read` so empty columns cannot shift a
+  # later value into a valid-looking field.
+  awk -F '\t' '
+    /^$/ || /^#/ { next }
+    $1 == "binary" { next }
+    {
+      invalid = (NF != 6)
+      for (i = 1; i <= NF; i++) {
+        if ($i == "") invalid = 1
+      }
+      if (invalid) {
+        printf "pinned-binaries: line %d: row must have exactly six non-empty tab-separated fields\n", NR > "/dev/stderr"
+        errors++
+      }
+    }
+    END { if (errors) exit 1 }
+  ' "$TABLE"
+}
+
 validate() {
   local errors=0 seen="" binary version url sha256 format vargs extra
   validate_header || return 1
+  validate_row_shape || return 1
   while IFS=$'\t' read -r binary version url sha256 format vargs extra; do
     if [ -n "${extra:-}" ]; then
       echo "pinned-binaries: $binary: too many fields" >&2
