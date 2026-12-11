@@ -82,9 +82,11 @@
 //! - Refusals are not persisted. A refused version is refused
 //!   again, deterministically, when a peer re-offers it after a
 //!   restart; only the never-offer-again optimisation is lost.
-//! - Report expiry (`ConflictStore::expire`) is not reachable
-//!   through a `Replica`, so replay reproduces the reports map
-//!   exactly. Wiring expiry into the persisted node is later work.
+//! - Report expiry is an explicit operator step, never a replay
+//!   side effect: [`StoredReplica::expire_reports`] drops closed,
+//!   expired reports and tombstones their ids in the index, so
+//!   replay on the next open does not rebuild them. Until that
+//!   step runs, replay reproduces the reports map exactly.
 //! - One writer per node directory; no locking.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -590,6 +592,12 @@ struct Index {
     versions: Vec<ContentId>,
     /// The latest report record per report id.
     reports: BTreeMap<ReportId, ContentId>,
+    /// Report ids expired through [`StoredReplica::expire_reports`]:
+    /// tombstones that stop a later open from rebuilding the report
+    /// from the version log. Written after the report entries;
+    /// indexes written before tombstones existed end after the
+    /// report entries and decode with an empty set.
+    expired: BTreeSet<ReportId>,
 }
 
 impl Index {
@@ -603,6 +611,10 @@ impl Index {
         for (report_id, id) in &self.reports {
             out.extend_from_slice(report_id);
             out.extend_from_slice(id.digest());
+        }
+        out.extend_from_slice(&(self.expired.len() as u64).to_be_bytes());
+        for report_id in &self.expired {
+            out.extend_from_slice(report_id);
         }
         out
     }
@@ -624,8 +636,22 @@ impl Index {
             let id = ContentId::new(HashProfile::RawBlake3_256, cursor.take32()?);
             reports.insert(report_id, id);
         }
+        // The tombstone section is a later addition: an index
+        // written before it existed ends here.
+        let mut expired = BTreeSet::new();
+        if cursor.pos < cursor.bytes.len() {
+            let expired_count = usize::try_from(cursor.u64()?)
+                .map_err(|_| RecordStoreError::Decode("node index"))?;
+            for _ in 0..expired_count {
+                expired.insert(cursor.take32()?);
+            }
+        }
         cursor.finish()?;
-        Ok(Self { versions, reports })
+        Ok(Self {
+            versions,
+            reports,
+            expired,
+        })
     }
 }
 
@@ -743,8 +769,28 @@ impl<B: BlobBackend + Sync> NodeStore<B> {
         stored: &StoredReport,
     ) -> Result<ContentId, RecordStoreError> {
         let id = self.put(&encode_stored_report(stored)).await?;
+        // A report admitted again after an expiry is live again:
+        // its new record supersedes the tombstone.
+        self.index.expired.remove(&stored.report.report_id());
         self.index.reports.insert(stored.report.report_id(), id);
         Ok(id)
+    }
+
+    /// Remove a report's record from the staged index and
+    /// tombstone its id, so a later open does not rebuild the
+    /// report from the version log (see
+    /// [`StoredReplica::expire_reports`]). Like
+    /// [`NodeStore::put_report`], the change reaches disk only at
+    /// the caller's [`NodeStore::flush_index`]. The record's
+    /// content stays in the content store, unreferenced.
+    pub fn remove_report(&mut self, report_id: &ReportId) {
+        self.index.reports.remove(report_id);
+        self.index.expired.insert(*report_id);
+    }
+
+    /// The report ids this node's index tombstones as expired.
+    fn expired_reports(&self) -> &BTreeSet<ReportId> {
+        &self.index.expired
     }
 
     /// Every record the index names, verified and decoded: version
@@ -994,6 +1040,14 @@ impl<B: BlobBackend + Sync> StoredReplica<B> {
                 })?;
         }
         let mut stored = Self { replica, node };
+        // Reports this node already expired stay expired: replay
+        // rebuilt them from the version log, so drop them again
+        // before the record check — a tombstoned report is neither
+        // a divergence nor a heal candidate.
+        let expired = stored.node.expired_reports().clone();
+        if !expired.is_empty() {
+            stored.replica.drop_reports(&expired);
+        }
         let rebuilt: BTreeMap<ReportId, StoredReport> = stored
             .replica
             .store()
@@ -1017,6 +1071,7 @@ impl<B: BlobBackend + Sync> StoredReplica<B> {
                     stored.node.put_report(rebuilt_report).await?;
                     healed = true;
                 }
+                None if expired.contains(&report_id) => {}
                 None => return Err(RecordStoreError::ReportDiverged(report_id)),
             }
         }
@@ -1110,6 +1165,45 @@ impl<B: BlobBackend + Sync> StoredReplica<B> {
             .await?;
         rollback.commit();
         Ok(outcome)
+    }
+
+    /// Drop this node's closed reports whose evidence expired
+    /// before `now`, and persist the expiry: each dropped report's
+    /// record leaves the index and its id is tombstoned there, so
+    /// reopening the node does not rebuild the report from the
+    /// version log (see [`StoredReplica::open`]). Returns how many
+    /// reports were dropped. A persist failure restores the
+    /// replica and the staged index, so the expiry can be retried.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordStoreError`] when the updated index could not be
+    /// written.
+    pub fn expire_reports(&mut self, now: LogicalTime) -> Result<usize, RecordStoreError> {
+        let before: BTreeSet<ReportId> = self.store().reports().map(|(id, _)| *id).collect();
+        if before.is_empty() {
+            return Ok(0);
+        }
+        let saved_replica = self.replica.clone();
+        let saved_index = self.node.checkpoint();
+        self.replica.expire_reports(now);
+        let dropped: Vec<ReportId> = before
+            .iter()
+            .filter(|id| self.store().report(*id).is_none())
+            .copied()
+            .collect();
+        if dropped.is_empty() {
+            return Ok(0);
+        }
+        for report_id in &dropped {
+            self.node.remove_report(report_id);
+        }
+        if let Err(error) = self.node.flush_index() {
+            self.replica = saved_replica;
+            self.node.restore(saved_index);
+            return Err(error);
+        }
+        Ok(dropped.len())
     }
 
     /// Reconcile with another stored replica over one link, then
@@ -1916,6 +2010,80 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(stored.store().report(&report_id).unwrap(), &resolved);
+    }
+
+    #[tokio::test]
+    async fn expired_reports_stay_expired_across_a_restart() {
+        // Expiry is wired through the persisted node: the closed
+        // report drops at StoredReplica::expire_reports, its record
+        // leaves the index, and the tombstone stops the next open's
+        // replay from rebuilding it out of the version log.
+        let dir = tempfile::tempdir().unwrap();
+        let index_path = dir.path().join("index");
+        let backend = MapBackend::default();
+        let node = |backend: MapBackend| {
+            NodeStore::new(
+                ContentStore::new(backend, ContentStoreConfig::default()),
+                index_path.clone(),
+            )
+            .unwrap()
+        };
+        let base = [0x42; 32];
+        let alice = [0x43; 32];
+        let bob = [0x44; 32];
+        let merge = [0x45; 32];
+        let mut stored = StoredReplica::open(
+            node(backend.clone()),
+            Replica::new("node-a", "home", conflict_store()),
+        )
+        .await
+        .unwrap();
+        stored
+            .produce(&version_with_parents(base, b"base", &[], START), START)
+            .await
+            .unwrap();
+        stored
+            .produce(
+                &version_with_parents(alice, b"alice", &[base], START + 1),
+                START + 1,
+            )
+            .await
+            .unwrap();
+        stored
+            .produce(
+                &version_with_parents(bob, b"bob", &[base], START + 2),
+                START + 2,
+            )
+            .await
+            .unwrap();
+        let outcome = stored
+            .produce(
+                &version_with_parents(merge, b"merge", &[alice, bob], START + 3),
+                START + 3,
+            )
+            .await
+            .unwrap();
+        let IngestOutcome::Resolved(report_id) = outcome else {
+            panic!("the merge resolves the report: {outcome:?}");
+        };
+        // Closed, but its evidence has not expired yet.
+        assert_eq!(stored.expire_reports(START + 4).unwrap(), 0);
+        assert!(stored.store().report(&report_id).is_some());
+        // Past the retention window the closed report expires.
+        assert_eq!(stored.expire_reports(START + 10_000).unwrap(), 1);
+        assert!(stored.store().report(&report_id).is_none());
+        drop(stored);
+        // The restart replays the same version log; the expired
+        // report does not come back, the versions do.
+        let mut stored = StoredReplica::open(
+            node(backend),
+            Replica::new("node-a", "home", conflict_store()),
+        )
+        .await
+        .unwrap();
+        assert!(stored.store().report(&report_id).is_none());
+        assert!(stored.replica().inventory().contains(&merge));
+        assert_eq!(stored.expire_reports(START + 10_000).unwrap(), 0);
     }
 
     #[tokio::test]
