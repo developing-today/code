@@ -10,11 +10,11 @@ function harness() {
   let calls = 0;
   let failure = false;
   let body: unknown;
-  const fetchImpl: typeof fetch = async () => {
+  const fetchImpl = (async () => {
     calls++;
     await Promise.resolve();
     return new Response(JSON.stringify(body === undefined ? { token: `token-${calls}`, expires_at: new Date(time + 3600_000).toISOString() } : body), { status: failure ? 403 : 201 });
-  };
+  }) as typeof fetch;
   return {
     token: (privateKey = key, appId = "123") => githubAppInstallationToken(appId, privateKey, "456", fetchImpl, () => time),
     calls: () => calls,
