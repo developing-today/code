@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Find a note · ID</title>
+  <script src="/atlas-notes/ui.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Find a note</h1>
+    <form id="search">
+      <label for="query">Words from the note</label>
+      <input id="query" type="search" required>
+      <button>Search</button>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section aria-labelledby="ranked" id="results" hidden>
+      <h2 id="ranked">Ranked results</h2>
+      <ol></ol>
+    </section>
+    <section id="opened" aria-labelledby="opened-title" hidden>
+      <h2 id="opened-title" tabindex="-1">Opened revision</h2>
+      <p id="identity"></p>
+      <p id="provenance"></p>
+      <pre id="text"></pre>
+    </section>
+    <noscript>Enable JavaScript to search this host, or use the Atlas Notes text host.</noscript>
+  </main>
+</body>
+</html>
