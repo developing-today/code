@@ -745,6 +745,39 @@ pub fn run(
     policy: &dyn GraphReadPolicy,
     profile: &Profile,
 ) -> Result<QueryPage, QueryError> {
+    run_inner(query, snapshot, policy, profile, None)
+}
+
+/// Run the query while restricting one pattern position to `assertion`.
+/// Used by live query feeds to re-evaluate only matches touched by a change.
+///
+/// # Errors
+///
+/// Returns the same validation, authority, cursor and budget errors as [`run`].
+pub(super) fn run_with_assertion(
+    query: &Query,
+    snapshot: &Snapshot,
+    policy: &dyn GraphReadPolicy,
+    profile: &Profile,
+    position: usize,
+    assertion: &StoredAssertion,
+) -> Result<QueryPage, QueryError> {
+    run_inner(
+        query,
+        snapshot,
+        policy,
+        profile,
+        Some((position, assertion)),
+    )
+}
+
+fn run_inner(
+    query: &Query,
+    snapshot: &Snapshot,
+    policy: &dyn GraphReadPolicy,
+    profile: &Profile,
+    forced_match: Option<(usize, &StoredAssertion)>,
+) -> Result<QueryPage, QueryError> {
     if query.patterns.is_empty() {
         return Err(QueryError::InvalidPattern("a query needs a pattern"));
     }
@@ -820,10 +853,67 @@ pub fn run(
     // the skip is a binary search, and skipped candidates cost no step.
     let mut partial: Vec<(Vec<usize>, Bindings, bool)> =
         vec![(Vec::new(), Bindings::new(), after.is_some())];
+    if let Some((position, assertion)) = forced_match {
+        if position >= query.patterns.len() {
+            return Err(QueryError::InvalidPattern(
+                "assertion pattern is out of range",
+            ));
+        }
+        let mut bindings = Bindings::new();
+        if !policy.may_read(&assertion.graph)
+            || !snapshot
+                .by_id
+                .contains_key(&stored_assertion_ref(assertion))
+            || !matches(&query.patterns[position], assertion, &mut bindings)
+        {
+            partial.clear();
+        } else {
+            // Bind from the changed assertion before walking patterns in
+            // query order. Earlier patterns can then use these values to
+            // avoid scanning unrelated joins, while the result and cursor
+            // ordering stay unchanged.
+            partial = vec![(Vec::new(), bindings, after.is_some())];
+        }
+    }
     for (position, pattern) in query.patterns.iter().enumerate() {
         let mut next = Vec::new();
         let bound = after.as_ref().map(|after| after[position]);
         'rows: for (chosen, bindings, tight) in &partial {
+            if let Some((forced_position, assertion)) = forced_match {
+                if forced_position == position {
+                    if !policy.may_read(&assertion.graph) {
+                        continue;
+                    }
+                    let Some(&at) = snapshot.by_id.get(&stored_assertion_ref(assertion)) else {
+                        continue;
+                    };
+                    let before_resume = bound.is_some_and(|bound| {
+                        *tight
+                            && if position == last {
+                                at <= bound
+                            } else {
+                                at < bound
+                            }
+                    });
+                    if before_resume {
+                        continue;
+                    }
+                    scanned += 1;
+                    if scanned > profile.max_steps {
+                        return Err(QueryError::BudgetExceeded { scanned });
+                    }
+                    let mut extended = bindings.clone();
+                    if matches(pattern, &snapshot.assertions[at].1, &mut extended) {
+                        let mut path = chosen.clone();
+                        path.push(at);
+                        next.push((path, extended, *tight && Some(at) == bound));
+                        if position == last && next.len() as u64 > wanted {
+                            break 'rows;
+                        }
+                    }
+                    continue;
+                }
+            }
             for list in snapshot.candidates(pattern, bindings, &readable, policy) {
                 let from = match bound {
                     Some(bound) if *tight && position == last => {
