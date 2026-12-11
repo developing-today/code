@@ -79,6 +79,19 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.atlas-notes.shelf-persistence",
+      "paths": ["pkgs/id/apps/atlas-notes/verify_shelf.py"],
+      "invocation": "python3 pkgs/id/apps/atlas-notes/verify_shelf.py",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Run Atlas Notes shelf persistence oracle",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Proves that a citation retains memberships in multiple collections after reload, tag merging unions assignments, and removing one collection preserves the citation's other membership."
+    },
+    {
       "id": "id.roc.codenames",
       "paths": ["pkgs/id/apps/codenames/program/main.roc"],
       "invocation": "roc test pkgs/id/apps/codenames/program/main.roc",
@@ -161,8 +174,10 @@
         "pkgs/id/crates/id-core/src/**",
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
+        "pkgs/id/crates/id-worlds/src/world_session/graph_zoom.rs",
         "pkgs/id/crates/id-worlds/src/world/http_request.rs",
         "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs",
+        "pkgs/id/crates/id-worlds/src/world_session/tilt.rs",
         "pkgs/id/crates/id-caps/src/preflight.rs",
         "pkgs/id/crates/id-caps/src/platform_performance.rs"
       ],
