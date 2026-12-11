@@ -3431,6 +3431,69 @@ mod tests {
         assert_eq!(next_frame(&mut client).await.unwrap()["type"], "snapshot");
     }
 
+    /// Oracle: the postcard WebSocket carrier returns each world-session
+    /// response as one canonical direct frame with a nonzero server endpoint
+    /// ID; the enclosed payload remains the same JSON server frame as `id.v1`.
+    #[tokio::test]
+    async fn postcard_subprotocol_returns_versioned_server_frame() {
+        let world = lobby();
+        let (_, capability) = world
+            .issue(
+                "postcard-reply-guest".to_owned(),
+                id_worlds::world::WorldScopes::GUEST,
+            )
+            .await
+            .unwrap();
+        let addr = serve(app(Some(world), None)).await;
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            axum::http::HeaderValue::from_static("id.postcard.v1"),
+        );
+        let (mut client, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+
+        let payload = join(&capability, None).to_string().into_bytes();
+        let request_frame = FrameV1 {
+            major: SCHEMA_MAJOR,
+            minor: 0,
+            kind: FrameKind::Direct.wire(),
+            flags: 0,
+            sender: [7; 32],
+            recipient: None,
+            stream_id: 0,
+            sequence: 0,
+            timestamp_ms: 0,
+            extensions: Vec::new(),
+            payload,
+        }
+        .encode()
+        .unwrap();
+        client
+            .send(ClientMessage::Binary(request_frame.into()))
+            .await
+            .unwrap();
+
+        let Some(Ok(ClientMessage::Binary(bytes))) = client.next().await else {
+            panic!("postcard world response must be a binary frame");
+        };
+        let response = FrameV1::decode(&bytes).expect("server response is canonical FrameV1");
+        assert_eq!(response.endpoint_kind(), Ok(FrameKind::Direct));
+        assert_eq!(response.flags, 0);
+        assert_ne!(response.sender, [0; 32], "server endpoint ID is present");
+        assert_ne!(response.sender, [7; 32], "response identifies the server");
+        assert_eq!(response.recipient, None);
+        assert_eq!(response.stream_id, 0);
+        assert_eq!(response.sequence, 0);
+        assert_eq!(response.timestamp_ms, 0);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&response.payload)
+                .unwrap()["type"],
+            "snapshot"
+        );
+    }
+
     /// Oracle: the adapter accepts exactly the direct-message frames whose
     /// flags are zero; every other assigned or unknown kind and every flag
     /// bit is rejected before the session sees an application payload.
