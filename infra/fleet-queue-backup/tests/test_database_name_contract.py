@@ -37,11 +37,16 @@ class DatabaseNameContractTests(unittest.TestCase):
 
     def test_schedule_registry_labels_source_and_backup_database(self):
         registry = _normalized(ROOT / "doc" / "fleet-schedule-registry.md")
-        # Post-CF-3 (#14943): D1 `fleet-queue` is the live source; the Turso
-        # leg is retired and recorded as the former source.
+        # The registry names the configured D1 export, but CF-2 remains open,
+        # so it must not claim that the live-source cutover is verified.
         self.assertTrue("former source: Turso `fleet-queue`" in registry)
-        self.assertTrue("source: live D1 `fleet-queue`" in registry)
-        self.assertTrue("backup D1 `fleet-queue-backup`" in registry)
+        self.assertTrue(
+            "D1 `fleet-queue` → backup D1 `fleet-queue-backup`" in registry
+        )
+        self.assertTrue(
+            "CF-2 #14942 remains OPEN, so live-source authority is unresolved"
+            in registry
+        )
 
 
 if __name__ == "__main__":
