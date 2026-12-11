@@ -79,6 +79,19 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.atlas-notes.shelf-persistence",
+      "paths": ["pkgs/id/apps/atlas-notes/verify_shelf.py"],
+      "invocation": "python3 pkgs/id/apps/atlas-notes/verify_shelf.py",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Run Atlas Notes shelf persistence oracle",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Proves that a citation retains memberships in multiple collections after reload, tag merging unions assignments, and removing one collection preserves the citation's other membership."
+    },
+    {
       "id": "id.roc.codenames",
       "paths": ["pkgs/id/apps/codenames/program/main.roc"],
       "invocation": "roc test pkgs/id/apps/codenames/program/main.roc",
@@ -89,6 +102,19 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "id.roc.study.host-parity",
+      "paths": ["pkgs/id/apps/study/core/App.roc", "pkgs/id/apps/study/verify.test.mjs"],
+      "invocation": "nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Verify compiled Study Cards Web and stdio hosts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Runs inline Roc model expects, builds the standalone WebAssembly and native stdio hosts, then exchanges a Unicode deck and private progress between both compiled hosts."
     },
     {
       "id": "id.rust.id-import-atproto.integration",
@@ -142,14 +168,31 @@
       "notes": "The script runs the offline integration tests and the ignored real-PostgREST contract target separately. Configuration is not evidence of a successful CI run."
     },
     {
+      "id": "id.rust.roc-cap-req",
+      "paths": ["pkgs/id/crates/id-caps/src/roc_cap_req.rs"],
+      "invocation": "cd pkgs/id && cargo nextest run --all-features --lib (via just test-unit; id-caps is a default member)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check (Run PR check (test-unit))",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "#21984 first composer slice: golden, fail-closed, and property tests for registry-derived closed Roc request declarations. The existing test-unit recipe includes id-caps through workspace default-members."
+    },
+    {
       "id": "id.rust.unit",
       "paths": [
         "pkgs/id/src/**",
         "pkgs/id/crates/id-core/src/**",
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
+        "pkgs/id/crates/id-worlds/src/world_session/graph_zoom.rs",
         "pkgs/id/crates/id-worlds/src/world/http_request.rs",
-        "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"
+        "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs",
+        "pkgs/id/crates/id-worlds/src/world_session/tilt.rs",
+        "pkgs/id/crates/id-caps/src/preflight.rs",
+        "pkgs/id/crates/id-caps/src/platform_performance.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
       "venue": {
@@ -163,7 +206,7 @@
     {
       "id": "id.rust.integration",
       "paths": ["pkgs/id/tests/*.rs"],
-      "invocation": "bash scripts/test-shard-sandbox.sh <shard> 4 (four partitions)",
+      "invocation": "bash scripts/test-shard-sandbox.sh <shard> 4 (four partitions; includes invitation_refusals) or cargo test -p id --test invitation_refusals",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (test-shard-0..3)",
@@ -171,7 +214,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "PR shards skip serve_tests; the separate test-int flake check runs cargo test --all-features --test cli_integration outside the PR list."
+      "notes": "PR shards skip serve_tests; the separate test-int flake check runs cargo test --all-features --test cli_integration outside the PR list. The signed packaged-app invitation_refusals target exercises the id binary against an in-process signed-world host."
     },
     {
       "id": "id.rust.crash-gate",
@@ -252,9 +295,10 @@
         "pkgs/id/packages/id-currency-quote/Quote.roc",
         "pkgs/id/packages/id-currency-quote/package.roc",
         "pkgs/id/packages/id-currency-quote/tests/Consumer.roc",
-        "pkgs/id/packages/id-currency-quote/tests/package.roc"
+        "pkgs/id/packages/id-currency-quote/tests/package.roc",
+        "pkgs/id/packages/id-journal/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",
@@ -262,8 +306,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5957, 19948],
-      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Consumer.roc expect assertions pin exact quotient/remainder, source provenance, expiry, and direction refusal."
+      "related_issues": [5957, 19948, 21986],
+      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986)."
     },
     {
       "id": "id.roc.examples",
@@ -831,6 +875,20 @@
       },
       "status": "mapped",
       "notes": "Pinned local servers; real-registry internet leg is intentionally omitted (#65, #1990)."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-isolation",
+      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_test.go", "pkgs/mcpx/real-browser-servers.nix", "lib/default.nix", ".github/workflows/mcpx-realsoftware-nightly.yml"],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywright' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Separate browser-only closure: nixpkgs playwright-mcp pins its Playwright runtime and matching Chromium; does not expand the ordinary real-server nightly dependency set."
     },
     {
       "id": "mcpx.container.tier2",
@@ -1407,6 +1465,7 @@
       "id": "desktop-commander.worker",
       "paths": [
         "pkgs/desktop-commander/worker/test/oauth.test.ts",
+        "pkgs/desktop-commander/worker/test/origin.test.ts",
         "pkgs/desktop-commander/worker/test/promote.test.ts",
         "pkgs/desktop-commander/worker/test/proxy.test.ts",
         "pkgs/desktop-commander/worker/test/version.test.ts"
@@ -3319,7 +3378,11 @@
     },
     {
       "id": "id.android-shell.structure",
-      "paths": ["pkgs/id/android/check-android-shell.sh"],
+      "paths": [
+        "pkgs/id/android/check-android-shell.sh",
+        "pkgs/id/android/app/src/main/java/org/developingtoday/id/NdefUriDecoder.java",
+        "pkgs/id/android/app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java"
+      ],
       "invocation": "bash pkgs/id/android/check-android-shell.sh",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
@@ -3509,9 +3572,7 @@
     },
     {
       "id": "id.rust.id-directory.atlas-reader-grant",
-      "paths": [
-        "pkgs/id/crates/id-directory/tests/atlas_reader_grant.rs"
-      ],
+      "paths": ["pkgs/id/crates/id-directory/tests/atlas_reader_grant.rs"],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -3566,6 +3627,19 @@
       },
       "status": "mapped",
       "notes": "Native-redb row oracle for E6 shared event/body/chain/fork persistence, generated keys/bodies and aborted partial writes; tenant protocol and row-layer tests. This is not EventStoreBackend conformance."
+    },
+    {
+      "id": "id.rust.id-store.resolution-chain.unit",
+      "paths": ["pkgs/id/crates/id-store/src/resolution_chain.rs"],
+      "invocation": "cargo test --manifest-path pkgs/id/Cargo.toml -p id-store --lib resolution_chain",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Pure ordered-upstream priority selection, preserving all matching candidates from the winning authority."
     },
     {
       "id": "id.rust.id-currency-registry.integration",
@@ -3660,6 +3734,7 @@
         "pkgs/id/crates/id-store/tests/location_privacy.rs",
         "pkgs/id/crates/id-store/tests/name_candidates.rs",
         "pkgs/id/crates/id-store/tests/namespace_registry_model.rs",
+        "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs",
         "pkgs/id/crates/id-store/tests/native_setup_consumer.rs",
         "pkgs/id/crates/id-store/tests/numeric_registry.rs",
         "pkgs/id/crates/id-store/tests/sidecar_migration.rs",
@@ -3746,12 +3821,13 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Wired by #10329: test-crate-integration is a named pkgs/id flake check included in the id PR-check list; its just recipe runs all six member-crate targets, including the MCP bridge surface, the four named by the issue and id-caps/roc_import_policy."
+      "notes": "Wired by #10329: test-crate-integration is a named pkgs/id flake check included in the id PR-check list; its just recipe runs the listed member-crate targets, including the MCP bridge surface and id-caps/roc_import_policy."
     },
     {
       "id": "id.rust.crate-tests",
       "paths": [
         "pkgs/id/crates/id-caps/tests/query_cap_non_interference.rs",
+        "pkgs/id/crates/id-caps/tests/query_policy.rs",
         "pkgs/id/crates/id-client/tests/android_dependency_boundary.rs",
         "pkgs/id/crates/id-client/tests/authenticated_session.rs",
         "pkgs/id/crates/id-client/tests/enrollment_envelope.rs",
@@ -4087,6 +4163,34 @@
       "status": "mapped",
       "related_issues": [13048, 18031],
       "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.muse-pinned-binaries",
+      "paths": ["scripts/muse/test-pinned-binaries.sh"],
+      "invocation": "bash scripts/muse/test-pinned-binaries.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run Muse pinned-binary reader tests (#18344)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18344],
+      "notes": "Stubbed pin-table validator/drift oracle. Runs in a pristine checkout, with an explicit executable-bit assertion so packaging regressions cannot hide behind a local chmod. Registration records configuration, not a completed run."
+    },
+    {
+      "id": "scripts.muse-bootstrap-pins",
+      "paths": ["scripts/tests/test_muse_bootstrap_pins.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_pins.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run muse bootstrap pins contract tests (#18344)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18344],
+      "notes": "Fixture URL and installed-byte oracle for TSV-driven tools bootstrap, standalone table fetch and fail-closed validation. Wired into the existing nightly/manual main-tier scripts-test workflow; registration is configuration, not evidence of a completed run."
     },
     {
       "id": "scripts.dependabot-npm-targets",
@@ -4978,9 +5082,7 @@
     },
     {
       "id": "id.book.app-roster",
-      "paths": [
-        "pkgs/id/scripts/test_app_roster.py"
-      ],
+      "paths": ["pkgs/id/scripts/test_app_roster.py"],
       "invocation": "python3 -B -m unittest discover -s pkgs/id/scripts -p test_app_roster.py",
       "venue": {
         "workflow": ".github/workflows/id-docs.yml",
