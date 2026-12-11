@@ -485,6 +485,20 @@ mod tests {
     }
 
     #[test]
+    fn test_compound_fs_http_disclosure_smoke() {
+        // Oracle: Track D §4.3 requires an explicit compound disclosure,
+        // independent of whether the three capability sets agree.
+        let caps = &["fs.scoped", "http.fetch"];
+        let report = preflight(
+            &declared(caps, &[]),
+            &scanned(caps, true),
+            &offered(caps, &[]),
+        );
+        assert!(report.passes());
+        assert!(format!("{report:?}").contains("ScopedFsPlusHttp"));
+    }
+
+    #[test]
     fn matching_sides_pass_with_no_disagreements() {
         let report = preflight(
             &declared(&["chat.say"], &["tls-server"]),
