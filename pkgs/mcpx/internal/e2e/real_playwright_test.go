@@ -46,9 +46,11 @@ func TestRealPlaywrightSessionIsolation(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			marker := fmt.Sprintf("tab-marker-%d", i)
-			script := fmt.Sprintf(`const result = await browser.browser_navigate({ url: %q });
+			script := fmt.Sprintf(`await browser.browser_navigate({ url: %q });
 const snapshot = await browser.browser_snapshot({});
-console.log("RESULT " + JSON.stringify({ marker: %q, result, snapshot }));`, pages.URL+"/"+marker, marker)
+// Emit only the observed browser snapshot: echoing marker or navigate's
+// returned URL would let the assertion pass without proving page isolation.
+console.log("SNAPSHOT " + JSON.stringify(snapshot));`, pages.URL+"/"+marker)
 			outputs[i], errs[i] = e.try("exec", "--session", fmt.Sprintf("browser-session-%d", i), script)
 		}()
 	}
