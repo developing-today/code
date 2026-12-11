@@ -1,6 +1,6 @@
 # Atlas Notes
 
-Find a remembered note, inspect its match and permitted one-hop links, and open its exact revision. The browser and terminal read one unpacked app manifest and call the same local service. The bundled notebook is synthetic and the service has one synthetic reader.
+Find a remembered note, inspect its match and permitted one-hop links, and open its exact revision. The browser and terminal read one unpacked app manifest and call the same local service. The bundled notebook is synthetic and the service has one synthetic reader. The manifest declares its CLI and direct HTTP interfaces. The app uses the local-service launcher; the roster’s Roc platform column consequently has no declared Roc hosts.
 
 ## Run the app
 

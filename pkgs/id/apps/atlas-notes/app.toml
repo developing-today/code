@@ -17,4 +17,4 @@ route = "/atlas-notes"
 assets = ["web/index.html", "web/ui.js"]
 
 [resources]
-files = ["notebook.json", "stdio/main.py"]
+files = ["notebook.json", "provider.py", "stdio/main.py"]
