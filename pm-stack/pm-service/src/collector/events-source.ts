@@ -19,6 +19,36 @@ export interface AuthoritativeEventsSource {
   url: string;
   /** Stable provenance name stored with the snapshot. */
   name: string;
+  /** Optional bearer token for the source endpoint. Used only in the request
+   * header; never stored in the snapshot, returned, or logged. */
+  token?: string;
+}
+
+export interface AuthoritativeEventsEnvironment {
+  PM_AGGREGATOR_EVENTS_URL?: string;
+  PM_AGGREGATOR_EVENTS_TOKEN?: string;
+}
+
+/** Resolve the deployed caller's source from environment bindings. A missing
+ * URL means capture is not configured (undefined, so the caller skips it);
+ * a configured but unusable URL fails before any fetch or write. The token
+ * stays a secret binding — this seam never persists or returns it. */
+export function authoritativeEventsSourceFromEnvironment(
+  env: AuthoritativeEventsEnvironment,
+): AuthoritativeEventsSource | undefined {
+  const raw = env.PM_AGGREGATOR_EVENTS_URL?.trim();
+  if (!raw) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error("PM_AGGREGATOR_EVENTS_URL must be an absolute HTTP(S) URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("PM_AGGREGATOR_EVENTS_URL must be an absolute HTTP(S) URL");
+  }
+  const token = env.PM_AGGREGATOR_EVENTS_TOKEN?.trim();
+  return { url: parsed.toString(), name: "aggregator-events", ...(token ? { token } : {}) };
 }
 
 export interface CaptureAuthoritativeEventsInput {
@@ -52,10 +82,12 @@ export async function captureAuthoritativeEventsPage(
 ): Promise<CapturedEventsSnapshot> {
   if (!input.source.url.trim()) throw new Error("authoritative events source URL must not be empty");
   if (!input.source.name.trim()) throw new Error("authoritative events source name must not be empty");
-  const recordedAt = normalizedUtcTimestamp((input.now ?? (() => new Date().toISOString()))(), "now");
   const response = await input.fetchFn(input.source.url, {
     method: "GET",
-    headers: { Accept: "application/json" },
+    headers: {
+      Accept: "application/json",
+      ...(input.source.token ? { Authorization: `Bearer ${input.source.token}` } : {}),
+    },
     signal: AbortSignal.timeout(20_000),
   });
   if (!response.ok) throw new Error(`authoritative events page HTTP ${response.status}`);
@@ -72,7 +104,10 @@ export async function captureAuthoritativeEventsPage(
     (pagination as Record<string, unknown>).snapshotAt,
     "authoritative events page pagination.snapshotAt",
   );
-  const snapshotId = `events-${recordedAt}`;
+  // Receipt follows successful body reading/validation, not request start.
+  const recordedAt = normalizedUtcTimestamp((input.now ?? (() => new Date().toISOString()))(), "now");
+  // Distinct captures can share a millisecond; time alone is not an identity.
+  const snapshotId = `events-${recordedAt}-${crypto.randomUUID()}`;
   await landEventsSnapshotAsync(input.db, {
     snapshotId,
     generatedAt,
@@ -81,4 +116,18 @@ export async function captureAuthoritativeEventsPage(
     recordedAt,
   });
   return { snapshotId, source: input.source.name, generatedAt, recordedAt };
+}
+
+export interface CaptureConfiguredAuthoritativeEventsInput extends Omit<CaptureAuthoritativeEventsInput, "source"> {
+  env: AuthoritativeEventsEnvironment;
+}
+
+/** Explicit optional caller for an events capture. Unconfigured source URLs
+ * are a clean no-op; configured URLs run the same fetch-and-land adapter. */
+export async function captureConfiguredAuthoritativeEventsPage(
+  input: CaptureConfiguredAuthoritativeEventsInput,
+): Promise<CapturedEventsSnapshot | undefined> {
+  const source = authoritativeEventsSourceFromEnvironment(input.env);
+  if (!source) return undefined;
+  return captureAuthoritativeEventsPage({ ...input, source });
 }

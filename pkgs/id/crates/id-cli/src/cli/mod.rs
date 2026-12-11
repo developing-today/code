@@ -33,6 +33,8 @@
 //!   peers      Discover and list known peers
 //!   tag        Manage metadata tags (set, del, list, search) (aliases: label, link)
 //!   world        Mint invites for, and join, multiplayer worlds hosted over Iroh
+//!   share        Mint a signed-release id://ticket invitation for one world
+//!   join         Join a world from one id://ticket invitation
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
 //!   registry     Browse, search and show worlds in registry lists
 //!   shell-listing Publish, inspect and attest signed shell listings
@@ -157,14 +159,15 @@ pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
 pub use world::{
-    JournalCommand, ProgramCommand, ProgramPolicyArg, WorldAnnounceArgs, WorldApplyArgs,
-    WorldCapsArgs, WorldCommand, WorldCompileArgs, WorldCrossWorldWriteArgs, WorldDevArgs,
-    WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs, WorldFileScopeArgs,
-    WorldForceCrossWorldWriteArgs, WorldInstallArgs, WorldInviteArgs, WorldIsolationArgs,
-    WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLockArgs, WorldLogsArgs, WorldLookupArgs,
-    WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs, WorldProfileArgs, WorldProgramArgs,
-    WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs, WorldReplicaArgs, WorldRuntimeArgs,
-    WorldSshTunnelArgs, WorldStatsArgs, WorldTagArgs, WorldVerifyArgs, WorldVia,
+    JoinTicketArgs, JournalCommand, ProgramCommand, ProgramPolicyArg, ShareTicketArgs,
+    WorldAnnounceArgs, WorldApplyArgs, WorldCapsArgs, WorldCommand, WorldCompileArgs,
+    WorldCrossWorldWriteArgs, WorldDevArgs, WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs,
+    WorldFileScopeArgs, WorldForceCrossWorldWriteArgs, WorldInstallArgs, WorldInviteArgs,
+    WorldIsolationArgs, WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLockArgs,
+    WorldLogsArgs, WorldLookupArgs, WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs,
+    WorldProfileArgs, WorldProgramArgs, WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs,
+    WorldReplicaArgs, WorldRuntimeArgs, WorldSshTunnelArgs, WorldStatsArgs, WorldTagArgs,
+    WorldVerifyArgs, WorldVia,
 };
 pub use writer_sets::WriterSetCommand;
 
@@ -1546,6 +1549,19 @@ pub enum Command {
     /// ```
     #[command(subcommand)]
     World(Box<WorldCommand>),
+    /// Join a world from one self-contained `id://ticket/<base32>` ticket.
+    ///
+    /// The ticket from `id world invite --share` carries the host, capability,
+    /// exact world, and signed-release identity; this command verifies all
+    /// four through the same path as `id world join --invitation`. It rejects
+    /// explicit node, capability, module/release or alternate-transport
+    /// arguments because those would override what the ticket authorizes.
+    Join(JoinTicketArgs),
+    /// Mint one self-contained `id://ticket/<base32>` invitation for a named world.
+    ///
+    /// Uses the same admin authorization and signed-release verification as
+    /// `id world invite --share`. Defaults to one use; never prints a raw capability.
+    Share(ShareTicketArgs),
     /// Administer a program gallery directory: removals, appeals, review,
     /// posture and operator tags, all on the public transparency list.
     Gallery(GalleryArgs),

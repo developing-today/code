@@ -3170,6 +3170,55 @@ mod tests {
     }
 
     #[test]
+    fn optional_form_results_accept_explicit_skip_values() {
+        // The field validator is the oracle: null means skipped only for
+        // optional fields, while required fields remain unsatisfied.
+        let form = FormSurface {
+            version: 1,
+            form_id: "skip-form".into(),
+            presentation_token: None,
+            title: "Field notes".into(),
+            fields: vec![
+                FormField::Text {
+                    id: "comment".into(),
+                    label: "Comment".into(),
+                    required: false,
+                    max_length: 100,
+                },
+                FormField::Confirm {
+                    id: "consent".into(),
+                    label: "Consent".into(),
+                    required: true,
+                },
+            ],
+            actions: vec![FormAction {
+                id: "submit".into(),
+                label: "Submit".into(),
+                kind: FormActionKind::Submit,
+            }],
+        };
+        let result = FormResult {
+            form_id: "skip-form".into(),
+            presentation_token: "0123456789abcdef0123456789abcdef".into(),
+            action: "submit".into(),
+            values: serde_json::json!({"comment": null, "consent": true})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        assert!(form.validate_result(&result).is_ok());
+
+        let required_skip = FormResult {
+            values: serde_json::json!({"comment": null, "consent": null})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..result
+        };
+        assert!(form.validate_result(&required_skip).is_err());
+    }
+
+    #[test]
     fn scene_surface_parses_projects_and_round_trips() {
         // Oracle: #12657 slice 1a — a versioned scene document is accepted
         // by host validation, projects deterministically to text (the
