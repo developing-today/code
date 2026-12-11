@@ -175,9 +175,37 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   const protocol = { join_sent: false, join_hash_present: false, missing_hash: false,
     refused: false, snapshot: false, view: false };
-  const webDiagnostics = { preflight_status: null, page_errors: 0, request_failures: 0 };
+  const webDiagnostics = { preflight_status: null, page_errors: 0, request_failures: 0,
+    presenter_preflight_result: null, presenter_preflight_status: null, presenter_hash_valid: false,
+    connect_result: null, peer_state: null, peer_packets: null, join_marker: false,
+    frame_error: false, frame_snapshot: false, frame_view: false };
   page.on("pageerror", () => { webDiagnostics.page_errors += 1; });
   page.on("requestfailed", () => { webDiagnostics.request_failures += 1; });
+  page.on("console", message => {
+    const text = message.text();
+    if (text === "ID_GODOT_WEB_HASH_VALID") webDiagnostics.presenter_hash_valid = true;
+    else if (text === "ID_GODOT_WEB_JOIN_SENT") webDiagnostics.join_marker = true;
+    else if (text === "ID_GODOT_WEB_FRAME error") webDiagnostics.frame_error = true;
+    else if (text === "ID_GODOT_WEB_FRAME snapshot") webDiagnostics.frame_snapshot = true;
+    else if (text === "ID_GODOT_WEB_FRAME view") webDiagnostics.frame_view = true;
+    else if (text.startsWith("ID_GODOT_WEB_PREFLIGHT ")) {
+      try {
+        const marker = JSON.parse(text.slice("ID_GODOT_WEB_PREFLIGHT ".length));
+        if (Number.isInteger(marker.result)) webDiagnostics.presenter_preflight_result = marker.result;
+        if (Number.isInteger(marker.http_status)) webDiagnostics.presenter_preflight_status = marker.http_status;
+      } catch {}
+    } else if (text.startsWith("ID_GODOT_WEB_CONNECT_RESULT ")) {
+      const value = Number(text.slice("ID_GODOT_WEB_CONNECT_RESULT ".length));
+      if (Number.isInteger(value) && value >= 0 && value <= 255) webDiagnostics.connect_result = value;
+    } else if (text.startsWith("ID_GODOT_WEB_PEER_STATE ")) {
+      const values = text.slice("ID_GODOT_WEB_PEER_STATE ".length).split(" ").map(Number);
+      if (values.length === 2 && Number.isInteger(values[0]) && values[0] >= 0 && values[0] <= 3 &&
+          Number.isInteger(values[1]) && values[1] >= 0 && values[1] <= 4096) {
+        webDiagnostics.peer_state = values[0];
+        webDiagnostics.peer_packets = values[1];
+      }
+    }
+  });
   page.on("response", response => {
     try {
       if (new URL(response.url()).pathname === "/api/world/current-release") {

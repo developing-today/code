@@ -11,12 +11,19 @@ test("oracle: Web failure diagnostics retain only allowlisted state and counts",
     capability: secret, active_module_hash: hash,
   }, {
     preflight_status: 200, page_errors: 2, request_failures: 1,
+    presenter_preflight_result: 0, presenter_preflight_status: 200,
+    presenter_hash_valid: true, connect_result: 0, peer_state: 1, peer_packets: 2,
+    join_marker: true, frame_error: false, frame_snapshot: true, frame_view: true,
+    capability: secret, active_module_hash: hash,
     url: `https://example.invalid/?capability=${secret}`,
   }, true, false);
   assert.deepEqual(diagnostic, {
     join_sent: true, join_hash_present: true, missing_hash: false,
     refused: false, snapshot: true, view: false,
     preflight_status: 200, page_errors: 2, request_failures: 1,
+    presenter_preflight_result: 0, presenter_preflight_status: 200,
+    presenter_hash_valid: true, connect_result: 0, peer_state: 1, peer_packets: 2,
+    join_marker: true, frame_error: false, frame_snapshot: true, frame_view: true,
     smoke_config_consumed: true, result_seen: false,
   });
   assert.equal(JSON.stringify(diagnostic).includes(secret), false);

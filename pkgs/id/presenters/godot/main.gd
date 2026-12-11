@@ -16,6 +16,7 @@ var snapshot_id: Dictionary = {}
 var smoke_snapshot_received := false
 var smoke_mode := false
 var smoke_finished := false
+var smoke_last_peer_state := -1
 
 var endpoint: LineEdit
 var capability: LineEdit
@@ -149,6 +150,8 @@ func _on_connect_pressed() -> void:
 func _on_release_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	if smoke_mode and not OS.has_feature("web"):
 		print("ID_GODOT_PREFLIGHT " + JSON.stringify({"result": result, "http_status": response_code}))
+	elif smoke_mode:
+		print("ID_GODOT_WEB_PREFLIGHT " + JSON.stringify({"result": result, "http_status": response_code}))
 	release_request.queue_free()
 	release_request = null
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
@@ -166,8 +169,12 @@ func _on_release_completed(result: int, response_code: int, _headers: PackedStri
 	active_module_hash = hash_value
 	if smoke_mode and not OS.has_feature("web"):
 		print("ID_GODOT_HASH_VALID")
+	elif smoke_mode:
+		print("ID_GODOT_WEB_HASH_VALID")
 	peer = WebSocketPeer.new()
 	var error := peer.connect_to_url(endpoint.text.strip_edges())
+	if smoke_mode and OS.has_feature("web"):
+		print("ID_GODOT_WEB_CONNECT_RESULT " + str(error))
 	if error != OK:
 		_close_peer()
 		_set_status("WebSocket connection could not start", true)
@@ -182,7 +189,11 @@ func _process(_delta: float) -> void:
 		return
 
 	peer.poll()
-	match peer.get_ready_state():
+	var ready_state := peer.get_ready_state()
+	if smoke_mode and OS.has_feature("web") and ready_state != smoke_last_peer_state:
+		smoke_last_peer_state = ready_state
+		print("ID_GODOT_WEB_PEER_STATE %d %d" % [ready_state, peer.get_available_packet_count()])
+	match ready_state:
 		WebSocketPeer.STATE_OPEN:
 			if not join_sent:
 				_send_join()
@@ -221,6 +232,8 @@ func _send_join() -> void:
 	join_sent = true
 	if smoke_mode and not OS.has_feature("web"):
 		print("ID_GODOT_JOIN_SENT")
+	elif smoke_mode:
+		print("ID_GODOT_WEB_JOIN_SENT")
 	var size := get_viewport_rect().size
 	var resize_frame := {
 		"type": "resize",
@@ -254,6 +267,10 @@ func _handle_frame(frame: Dictionary) -> void:
 		var frame_type := str(frame.get("type", ""))
 		if frame_type in ["error", "snapshot", "view", "event", "reply"]:
 			print("ID_GODOT_FRAME " + frame_type)
+	elif smoke_mode:
+		var web_frame_type := str(frame.get("type", ""))
+		if web_frame_type in ["error", "snapshot", "view"]:
+			print("ID_GODOT_WEB_FRAME " + web_frame_type)
 	match str(frame.get("type", "")):
 		"snapshot":
 			smoke_snapshot_received = true
