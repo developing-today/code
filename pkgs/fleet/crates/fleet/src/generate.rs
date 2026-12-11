@@ -257,6 +257,10 @@ pub enum IdEncoding {
     Base36Lower,
     /// Bitcoin Base58 using the alphabet that excludes lookalike glyphs.
     Base58Btc,
+    /// RFC 4648 §5 base64url (`A–Z`, `a–z`, `0–9`, `-`, `_`) without `=`
+    /// padding. A positional encoding, so every byte round-trips and
+    /// leading zero bytes are preserved.
+    Base64UrlNoPad,
 }
 
 impl IdEncoding {
@@ -266,6 +270,7 @@ impl IdEncoding {
             IdEncoding::Base16Lower => "base16-lower",
             IdEncoding::Base36Lower => "base36-lower",
             IdEncoding::Base58Btc => "base58-btc",
+            IdEncoding::Base64UrlNoPad => "base64url-nopad",
         }
     }
 
@@ -283,6 +288,7 @@ impl IdEncoding {
             }
             IdEncoding::Base36Lower => encode_base36_lower(bytes),
             IdEncoding::Base58Btc => encode_base58_btc(bytes),
+            IdEncoding::Base64UrlNoPad => encode_base64url_nopad(bytes),
         }
     }
 
@@ -303,6 +309,7 @@ impl IdEncoding {
             }
             IdEncoding::Base36Lower => decode_base36_lower(text),
             IdEncoding::Base58Btc => decode_base58_btc(text),
+            IdEncoding::Base64UrlNoPad => decode_base64url_nopad(text),
         }
     }
 }
@@ -368,9 +375,54 @@ fn decode_base58_btc(text: &str) -> Result<Vec<u8>, IdEncodingError> {
     Ok(decoded)
 }
 
+/// Decode a canonical `base64url-nopad` string, rejecting padding,
+/// characters outside the RFC 4648 §5 alphabet, and non-zero padding
+/// bits in the final chunk (which would let several strings decode to
+/// the same bytes).
+fn decode_base64url_nopad(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    if text.bytes().any(|byte| byte == b'=') {
+        // `=` terminates a padded form; this profile is unpadded.
+        return Err(IdEncodingError::NonCanonical);
+    }
+
+    let mut decoded = Vec::with_capacity(text.len() / 4 * 3 + 3);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let value = BASE64URL_ALPHABET
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or(IdEncodingError::InvalidDigit)?;
+        buffer = (buffer << 6) | value as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            decoded.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    if bits >= 6 {
+        // No byte count encodes to a string of length 1 (mod 4).
+        return Err(IdEncodingError::NonCanonical);
+    }
+    if buffer != 0 {
+        // Leftover bits must be zero for the encoding to be canonical.
+        return Err(IdEncodingError::NonCanonical);
+    }
+    if encode_base64url_nopad(&decoded) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
+}
+
 /// Registered identifier encodings in stable iteration order.
 pub const fn id_encodings() -> &'static [IdEncoding] {
-    &[IdEncoding::Base16Lower, IdEncoding::Base36Lower, IdEncoding::Base58Btc]
+    &[
+        IdEncoding::Base16Lower,
+        IdEncoding::Base36Lower,
+        IdEncoding::Base58Btc,
+        IdEncoding::Base64UrlNoPad,
+    ]
 }
 
 /// Why an identifier display string could not be decoded.
@@ -4152,7 +4204,12 @@ mod tests {
         assert_eq!(ID_ENCODING_REGISTRY_VERSION, 1);
         assert_eq!(
             id_encodings(),
-            &[IdEncoding::Base16Lower, IdEncoding::Base36Lower, IdEncoding::Base58Btc]
+            &[
+                IdEncoding::Base16Lower,
+                IdEncoding::Base36Lower,
+                IdEncoding::Base58Btc,
+                IdEncoding::Base64UrlNoPad,
+            ]
         );
         let encoding = id_encodings()[0];
         assert_eq!(encoding.as_str(), "base16-lower");
@@ -4218,6 +4275,77 @@ mod tests {
             let decoded = encoding.decode(&encoded);
             prop_assert_eq!(decoded, Ok(bytes));
         }
+
+        // Oracle: decoding the canonical encoding must preserve every source
+        // byte, including leading zero bytes.
+        #[test]
+        fn id_encoding_base64url_round_trips(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
+            let encoding = IdEncoding::Base64UrlNoPad;
+            let encoded = encoding.encode(&bytes);
+            let decoded = encoding.decode(&encoded);
+            prop_assert_eq!(decoded, Ok(bytes));
+        }
+    }
+
+    /// Oracle: the RFC 4648 §5 vectors in unpadded form, plus leading-zero
+    /// prefixes, must match the base64url alphabet.
+    #[test]
+    fn id_encoding_base64url_preserves_leading_zero_bytes() {
+        assert_eq!(IdEncoding::Base64UrlNoPad.as_str(), "base64url-nopad");
+        // RFC 4648 §10 vectors, unpadded.
+        for (plain, encoded) in [
+            ("", ""),
+            ("f", "Zg"),
+            ("fo", "Zm8"),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg"),
+            ("fooba", "Zm9vYmE"),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(
+                IdEncoding::Base64UrlNoPad.encode(plain.as_bytes()),
+                encoded,
+                "encoding {plain:?}"
+            );
+            assert_eq!(
+                IdEncoding::Base64UrlNoPad.decode(encoded),
+                Ok(plain.as_bytes().to_vec()),
+                "decoding {encoded:?}"
+            );
+        }
+        assert_eq!(IdEncoding::Base64UrlNoPad.encode(&[0x00]), "AA");
+        assert_eq!(IdEncoding::Base64UrlNoPad.decode("AA"), Ok(vec![0x00]));
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.encode(&[0x00, 0x00, 0x01]),
+            "AAAB"
+        );
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.decode("AAAB"),
+            Ok(vec![0x00, 0x00, 0x01])
+        );
+    }
+
+    /// Oracle: only the unique unpadded canonical form decodes; padding,
+    /// an out-of-alphabet byte, an impossible length, and non-zero trailing
+    /// bits are each rejected.
+    #[test]
+    fn id_encoding_base64url_rejects_noncanonical_and_invalid() {
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.decode("Zg=="),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.decode("Zh"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.decode("A"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base64UrlNoPad.decode("Zg!"),
+            Err(IdEncodingError::InvalidDigit)
+        );
     }
 
     /// Oracle: fixed Base36 values and leading-zero prefixes must match the base-36 alphabet.
