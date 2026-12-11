@@ -14,7 +14,7 @@ export type OfflineWorkingSetRequest = {
 
 export type OfflineWorkingSetObject = {
   id: string;
-  authorization: "granted" | "denied";
+  authorization: "granted" | "denied" | "missing" | "unverified";
   locallyAvailable: boolean;
   /** Trusted encoded byte size; ignored unless authorization is granted. */
   bytes: number;
@@ -22,8 +22,10 @@ export type OfflineWorkingSetObject = {
 
 export type OfflineWorkingSetItem = {
   id: string;
-  status: "ready" | "missing" | "denied" | "over_budget";
+  status: "ready" | "missing" | "denied" | "over_budget" | "offline_unverified";
 };
+
+export type OfflineWorkingSetMode = "live" | "offline";
 
 export type OfflineWorkingSetPlan = {
   items: OfflineWorkingSetItem[];
@@ -155,6 +157,7 @@ export function saveOfflineWorkingSet(
 export function planOfflineWorkingSet(
   request: OfflineWorkingSetRequest,
   inventory: readonly OfflineWorkingSetObject[],
+  mode: OfflineWorkingSetMode = "live",
 ): OfflineWorkingSetPlan {
   if (!isSafeNonNegativeInteger(request.maxObjects) || !isSafeNonNegativeInteger(request.maxBytes)) {
     throw new RangeError("working set limits must be safe non-negative integers");
@@ -172,7 +175,7 @@ export function planOfflineWorkingSet(
       object.id.length === 0 ||
       byId.has(object.id) ||
       !isSafeNonNegativeInteger(object.bytes) ||
-      (object.authorization !== "granted" && object.authorization !== "denied")
+      !["granted", "denied", "missing", "unverified"].includes(object.authorization)
     ) {
       throw new RangeError("working set inventory must have unique IDs and valid byte sizes");
     }
@@ -184,7 +187,14 @@ export function planOfflineWorkingSet(
   const items = request.ids.map((id): OfflineWorkingSetItem => {
     const object = byId.get(id);
     if (!object) return { id, status: "missing" };
+    if (mode === "offline") {
+      return object.locallyAvailable
+        ? { id, status: "offline_unverified" }
+        : { id, status: "missing" };
+    }
     if (object.authorization === "denied") return { id, status: "denied" };
+    if (object.authorization === "missing") return { id, status: "missing" };
+    if (object.authorization === "unverified") return { id, status: "offline_unverified" };
     if (readyObjects >= request.maxObjects || object.bytes > request.maxBytes - readyBytes) {
       return { id, status: "over_budget" };
     }

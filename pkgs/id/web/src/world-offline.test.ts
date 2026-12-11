@@ -111,6 +111,30 @@ class MemoryStorage {
 }
 
 describe("offline working-set storage (#21852)", () => {
+  it("matches the shared web and native-shell readiness fixture", () => {
+    // Oracle: the shared fixture is the cross-presenter status/count contract;
+    // presenters expose requested IDs and statuses only, never denied values.
+    const fixture = JSON.parse(
+      readFileSync(resolve(here, "../../fixtures/offline-working-set.json"), "utf8"),
+    ) as {
+      request: { ids: string[]; maxObjects: number; maxBytes: number };
+      inventory: Array<{
+        id: string;
+        authorization: "granted" | "denied" | "missing" | "unverified";
+        locallyAvailable: boolean;
+        bytes: number;
+      }>;
+      expectedLive: unknown;
+      expectedOffline: unknown;
+    };
+    const live = planOfflineWorkingSet(fixture.request, fixture.inventory);
+    const offline = planOfflineWorkingSet(fixture.request, fixture.inventory, "offline");
+    expect(live).toEqual(fixture.expectedLive);
+    expect(offline).toEqual(fixture.expectedOffline);
+    expect(JSON.stringify({ live, offline })).not.toContain("private metadata");
+    expect(JSON.stringify({ live, offline })).not.toContain("1000");
+  });
+
   it("stores only authorized, fitting local values under the requested caps", () => {
     // Oracle: persisted keys are a subset of planner-ready selections and
     // stored value count and UTF-8 JSON bytes never exceed request limits.
