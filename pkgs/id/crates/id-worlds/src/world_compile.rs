@@ -1663,10 +1663,13 @@ fn apply_rlimits() -> std::io::Result<()> {
 /// process environment.
 fn roc_home_candidates(home: Option<String>) -> Vec<String> {
     match home {
-        Some(home) if !home.is_empty() => vec![format!(
-            "{home}/.local/share/plaza-tools/roc/nightly-{version}/roc_nightly-linux_x86_64-{version}/roc",
-            version = include_str!("../../../nix/roc-version").trim()
-        )],
+        Some(home) if !home.is_empty() => {
+            let tag = include_str!("../../../nix/roc-version").trim();
+            let suffix = tag.strip_prefix("nightly-").unwrap_or(tag);
+            vec![format!(
+                "{home}/.local/share/plaza-tools/roc/{tag}/roc_nightly-linux_x86_64-{suffix}/roc"
+            )]
+        }
         _ => Vec::new(),
     }
 }
