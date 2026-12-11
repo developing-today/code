@@ -5,7 +5,7 @@
 # Every upstream row (IDEA-0001..IDEA-0541) is upstream-verbatim except for additive IDEA-#### tokens in
 # depends_on/unblocks that make each edge symmetric; IDEA-0542..IDEA-0650 are the 109 Phase 1-2 ideas this branch's aggregation adds on top
 # (renumbered from the next free upstream ID; the old->new table is in doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md §8).
-# 660 entries, 531 symmetric DAG edges; 436 recorded, 183 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 5 landed.
+# 675 entries, 547 symmetric DAG edges; 160 recorded, 460 open-issue, 28 partially-landed, 9 inferred, 9 set-aside, 9 landed.
 # IDEA-#### IDs are stable: never renumber; append new entries at the end. Fields: id, title, statement,
 # area, kind, size (S/M/L/XL), tier (1 foundation, 2 programme, 3 item, 4 set-aside),
 # status (open-issue | recorded | partially-landed | landed | set-aside | inferred), sources, issues,
@@ -19,8 +19,10 @@ area = "capabilities"
 kind = "half-design"
 size = "L"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T09-15-00Z_design_id_capability_model/2026-11-08T09-15-00Z_design_id_capability_model.md"]
+status = "open-issue"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T09-15-00Z_design_id_capability_model/2026-11-08T09-15-00Z_design_id_capability_model.md", "pkgs/id/crates/id-caps/src/cap_disclosure.rs", "doc/2026-12-11T15-44-00Z_feature_id22045_capability_disclosure/2026-12-11T15-44-00Z_feature_id22045_capability_disclosure.md"]
+issues = ["https://github.com/developing-today/code/issues/22045"]
+# Slice 1: typed requested/derived disclosure; release persistence and admission wiring remain.
 depends_on = "capability registry schema; Capability taxonomy v0"
 unblocks = "capability diff semantics, certification, least-privilege audits; Certification; diff semantics; custom-compiled platforms; IDEA-0534, IDEA-0542, IDEA-0544, IDEA-0545, IDEA-0551, IDEA-0556, IDEA-0582, IDEA-0588, IDEA-0615"
 
@@ -32,23 +34,28 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
+status = "partially-landed"
 sources = ["doc/2026-11-01_design_id2028.md"]
+issues = ["https://github.com/developing-today/code/issues/22046"]
+# oc-code-05: discovery confines app.toml to its own canonical app folder;
+# property oracle covers contained/sibling/external targets and failure isolation.
+# Explicit reload and the full core acceptance bundle remain tracked by #22046.
 depends_on = "Capability taxonomy; app packaging"
 unblocks = "First ID apps; app discovery; IDEA-0588"
 
 [[idea]]
 id = "IDEA-0003"
 title = "SQL/PGQ graph query as a capability boundary"
-statement = "Graph query access over ID triples is a capability with a boundary (#5909), not a store login; table queries carry a sensitivity classification (#5817)."
+statement = "Graph query access over ID triples is a capability with a boundary (#5909), not a store login; table queries carry a sensitivity classification (#5817). Graph-wide classification composition now has a direct evaluator policy seam; classified bearer-cap serving, row/field filtering and table-query notices remain."
 area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "pkgs/id/crates/id-caps/src/query_policy.rs", "pkgs/id/crates/id-caps/tests/query_policy.rs", "doc/2026-12-11T15-45-00Z_feature_graph_query_classification/README.md"]
 depends_on = "capability model, triple model"
 unblocks = "query front doors, Atlas projectors; IDEA-0497, IDEA-0500, IDEA-0551, IDEA-0566, IDEA-0567, IDEA-0571"
+issues = [22047]
 
 [[idea]]
 id = "IDEA-0004"
@@ -58,10 +65,14 @@ area = "capabilities"
 kind = "half-design"
 size = "L"
 tier = 1
-status = "recorded"
+# #22048 slice: declaration.rs property test proves suspended declarations
+# expire absolutely, retain immutable audit records, and cannot resume after
+# tick marks them stale. Heartbeat/session TTL and persistent deployment remain.
+status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "capability model, provider security model (#5905)"
-unblocks = "all provider families, gallery/provider admission; IDEA-0556, IDEA-0590, IDEA-0592, IDEA-0650; IDEA-0660; IDEA-0661"
+unblocks = "all provider families, gallery/provider admission; IDEA-0556, IDEA-0590, IDEA-0592, IDEA-0650; IDEA-0660; IDEA-0661, IDEA-0678"
+issues = [22048]
 
 [[idea]]
 id = "IDEA-0005"
@@ -71,8 +82,9 @@ area = "authority-and-trust"
 kind = "half-design"
 size = "L"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/identity-directory-groups.md", "doc/2026-10-30T19-11-04Z_investigation_trust_visibility_model/2026-10-30T19-11-04Z_investigation_trust_visibility_model.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/identity-directory-groups.md", "doc/2026-10-30T19-11-04Z_investigation_trust_visibility_model/2026-10-30T19-11-04Z_investigation_trust_visibility_model.md", "pkgs/id/crates/id-events/src/event_store/writer_set.rs (#22049 retained event to OwnerVersion bridge; claim discovery and frontier-historical group resolution remain open)"]
+issues = [22049]
 depends_on = "writer sets, event store ingest outcomes; Writer-set objects"
 unblocks = "federation, knowledge layer, discovery; Boards moderation; discovery of uncounted claims; recommendations; IDEA-0558, IDEA-0567, IDEA-0576, IDEA-0598"
 
@@ -116,15 +128,16 @@ unblocks = "hosted editions, IndexedDB production wiring, offline; outbox delive
 [[idea]]
 id = "IDEA-0008"
 title = "Writer sets v2: view-as-object and set algebra"
-statement = "Writer sets evolve to v2 — views as objects, set algebra, federation and discovery v2 — over the shipped v1 projection and discovery (#5545)."
+statement = "Writer sets evolve to v2 — views as objects, set algebra, federation and discovery v2 — over the shipped v1 projection and discovery (#5545). First implementation slice: canonical idset.view descriptor bodies (code#22059)."
 area = "authority-and-trust"
 kind = "proposal"
 size = "L"
 tier = 1
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-11-08T11-10-00Z_design_id_writer_sets_v2/2026-11-08T11-10-00Z_design_id_writer_sets_v2.md"]
 depends_on = "writer-set v1, trust model; Writer-set objects v1"
 unblocks = "knowledge-layer views, federation trust; Shareable views; federated trust; IDEA-0548, IDEA-0554, IDEA-0558, IDEA-0567, IDEA-0598, IDEA-0607, IDEA-0646"
+issues = [22059]
 
 [[idea]]
 id = "IDEA-0009"
@@ -134,10 +147,11 @@ area = "identity"
 kind = "half-design"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/lifecycle.md"]
+status = "open-issue"
+sources = ["pkgs/id/book/research/lifecycle.md", "pkgs/id/crates/id-store/src/namespace_registry.rs", "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs", "pkgs/id/docs/2026-12-11T16-30-00Z_design_namespace_resolution_context/2026-12-11T16-30-00Z_design_namespace_resolution_context.md"]
 depends_on = "namespace registry, URI scheme #9117"
 unblocks = "#9107/#9116/#9122 namespace work; IDEA-0542, IDEA-0561, IDEA-0562, IDEA-0597, IDEA-0604, IDEA-0629"
+issues = [22060]
 
 [[idea]]
 id = "IDEA-0010"
@@ -147,10 +161,11 @@ area = "identity"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/implementation-plan.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/implementation-plan.md", "pkgs/id/examples/roc-world/ABI.md", "pkgs/id/crates/id-worlds/src/sandbox.rs", "pkgs/id/crates/id-worlds/src/program_bundle.rs", "doc/2026-12-11T15-55-00Z_design_guest_abi_refusal/2026-12-11T15-55-00Z_design_guest_abi_refusal.md", "doc/2026-12-11T18-50-00Z_design_guest_profile_pin/2026-12-11T18-50-00Z_design_guest_profile_pin.md"]
 depends_on = "Roc ABI, sandbox"
 unblocks = "all guest app proofs; IDEA-0552, IDEA-0616"
+issues = [22064]
 
 [[idea]]
 id = "IDEA-0011"
@@ -202,8 +217,13 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/ARCHITECTURE.md", "pkgs/id/tests/store_port_boundary.rs"]
+status = "open-issue"
+sources = [
+  "pkgs/id/ARCHITECTURE.md",
+  "pkgs/id/tests/store_port_boundary.rs",
+  "pkgs/id/crates/id-store/src/port_adapter.rs",
+]
+issues = [22070]
 depends_on = "Crate split"
 unblocks = "Atlas integration; alternative backends; IDEA-0543, IDEA-0555, IDEA-0557, IDEA-0563, IDEA-0564, IDEA-0567, IDEA-0568, IDEA-0626"
 
@@ -283,10 +303,11 @@ area = "sovereignty"
 kind = "half-design"
 size = "L"
 tier = 1
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/residency-jurisdiction.md", "doc/2026-11-01_design_id3398.md"]
 depends_on = "boundary config (shipped), evidence domains; Bridge semantics; jurisdiction partitions"
 unblocks = "jurisdiction-aware hosting, sanctions boundary (#5878); Launch gates for hosted federation; IDEA-0560, IDEA-0654"
+issues = [22075]
 
 [[idea]]
 id = "IDEA-0021"
@@ -296,10 +317,12 @@ area = "hosting"
 kind = "proposal"
 size = "L"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/charter.md"]
-depends_on = "signed inputs, policy snapshots"
+status = "partially-landed"
+sources = ["pkgs/id/book/research/charter.md", "pkgs/id/tests/bridge_fixtures.rs", "pkgs/id/hosted-worker/test/bridge-store.test.ts"]
+depends_on = "signed inputs, bounded waiting policy, fixed clock and finite causal cut"
+evidence = "#22076 adds one byte-exact native/hosted ingest cut covering out-of-order wait/release, duplicate delivery, invalid signature refusal and canonical chain projection. This is partial: no full authorization policy snapshot, visible application projection, fork/frozen equivalence, or broad policy matrix."
 unblocks = "cross-backend conformance, operations parity scripts; IDEA-0630"
+issues = [22076]
 
 [[idea]]
 id = "IDEA-0022"
@@ -309,10 +332,11 @@ area = "capabilities"
 kind = "todo"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "provider registry"
 unblocks = "guest programs with real effects; IDEA-0555, IDEA-0581, IDEA-0590, IDEA-0592, IDEA-0619"
+issues = [22078]
 
 [[idea]]
 id = "IDEA-0023"
@@ -322,10 +346,11 @@ area = "capabilities"
 kind = "idea"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-09T09-59-07Z_design_attenuated_capabilities/2026-10-09T09-59-07Z_design_attenuated_capabilities.md"]
 depends_on = "Attenuated capabilities v1; IDEA-0542, IDEA-0544, IDEA-0545, IDEA-0572"
 unblocks = "Federation without a central checker"
+issues = [22079]
 
 [[idea]]
 id = "IDEA-0024"
@@ -335,10 +360,11 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md", "pkgs/id/book/research/research-catalogue.md"]
 depends_on = "provider model; authority audit oracle"
 unblocks = "voice surfaces, audio apps; honest capability matrix; IDEA-0642"
+issues = [22081]
 
 [[idea]]
 id = "IDEA-0025"
@@ -362,10 +388,11 @@ area = "identity"
 kind = "proposal"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-client/src/lib.rs:18"]
 depends_on = "#7938 slice plan, enrollment slice"
 unblocks = "a full mobile/desktop client feature set; IDEA-0632"
+issues = [22082]
 
 [[idea]]
 id = "IDEA-0027"
@@ -403,10 +430,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/high-level-roadmap.md"]
 depends_on = "knowledge layer, id:// scheme, store abstraction"
 unblocks = "the consumer-facing payoff of the whole ID tier; IDEA-0547"
+issues = [22085]
 
 [[idea]]
 id = "IDEA-0030"
@@ -416,10 +444,11 @@ area = "store-and-data"
 kind = "todo"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-store/src/turso.rs:39"]
 depends_on = "store_traits backend contract, id-events EventStore semantics"
 unblocks = "hosted/Turso-backed event storage with no facade special cases"
+issues = [22087]
 
 [[idea]]
 id = "IDEA-0031"
@@ -429,10 +458,11 @@ area = "store-and-data"
 kind = "half-design"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "capability protocol, Plaza ABI"
 unblocks = "all world apps, shells, agents in worlds; IDEA-0549, IDEA-0553, IDEA-0609"
+issues = [22088]
 
 [[idea]]
 id = "IDEA-0032"
@@ -442,10 +472,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/hosted-editions.md"]
 depends_on = "serverless storage contracts"
 unblocks = "currency scaling stages, hosted scale"
+issues = [22089]
 
 [[idea]]
 id = "IDEA-0033"
@@ -455,10 +486,11 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/federation.md", "doc/2026-11-08T23-22-53Z_design_id_adapter-conformance/2026-11-08T23-22-53Z_design_id_adapter-conformance.md"]
 depends_on = "decisions #5808–#5815; Self-hosting/interop stance"
 unblocks = "adapter certification, interop claims; Third-party adapters; sibling fixture work (blocked on per-sibling content); IDEA-0595, IDEA-0634"
+issues = [22090]
 
 [[idea]]
 id = "IDEA-0034"
@@ -468,10 +500,11 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-30T19-35-00Z_investigation_hot_world_sharding/2026-10-30T19-35-00Z_investigation_hot_world_sharding.md"]
 depends_on = "Hosted worlds on Durable Objects; world journals"
 unblocks = "Native-spill leases; region handoff; IDEA-0549"
+issues = [22091]
 
 [[idea]]
 id = "IDEA-0035"
@@ -481,10 +514,11 @@ area = "worlds-and-runtime"
 kind = "todo"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/high-level-roadmap.md"]
 depends_on = "bench harness, #6304 generator (shipped); IDEA-0567"
 unblocks = "growth policy, hosting capacity claims; IDEA-0587"
+issues = [22092]
 
 [[idea]]
 id = "IDEA-0036"
@@ -550,10 +584,11 @@ area = "discovery"
 kind = "todo"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/high-level-roadmap.md"]
 depends_on = "pkarr publishing, registry lists; IDEA-0542"
 unblocks = "cross-server worlds, scale item 19's premise; IDEA-0562, IDEA-0629, IDEA-0645"
+issues = [22093]
 
 [[idea]]
 id = "IDEA-0041"
@@ -563,10 +598,11 @@ area = "discovery"
 kind = "todo"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["ROADMAP.md"]
 depends_on = "#9106 slice; hosted edition; authenticated discovery; IDEA-0554"
 unblocks = "Agents-in-worlds product line"
+issues = [22094]
 
 [[idea]]
 id = "IDEA-0042"
@@ -576,10 +612,11 @@ area = "discovery"
 kind = "proposal"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/foundations.md"]
 depends_on = "store-port contract (#9110)"
 unblocks = "federation, Atlas integration, recommendations"
+issues = [22095]
 
 [[idea]]
 id = "IDEA-0043"
@@ -589,10 +626,11 @@ area = "discovery"
 kind = "todo"
 size = "M"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/first-apps.md"]
 depends_on = "bundle records, world fork/provenance (F12.2)"
 unblocks = "ecosystem v2 gallery; IDEA-0623"
+issues = [22096]
 
 [[idea]]
 id = "IDEA-0044"
@@ -602,10 +640,11 @@ area = "economy"
 kind = "half-design"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/currency-metering.md", "doc/2026-11-01_design_id2043.md"]
 depends_on = "receipt contract, signed event graph; Graph token formats; currency control plane"
 unblocks = "production currencies v1 (#10070), conversions, grants; Conversion engine; rate authorisation"
+issues = [22097]
 
 [[idea]]
 id = "IDEA-0045"
@@ -615,10 +654,11 @@ area = "economy"
 kind = "half-design"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/tokens.md"]
 depends_on = "asset model, anchored settlement"
 unblocks = "trading, partial fills later"
+issues = [22099]
 
 [[idea]]
 id = "IDEA-0046"
@@ -628,10 +668,11 @@ area = "economy"
 kind = "half-design"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/tokens.md"]
 depends_on = "GuestBurnBudget, grant authority"
 unblocks = "paid execution, per-call resource receipts; IDEA-0639"
+issues = [22100]
 
 [[idea]]
 id = "IDEA-0047"
@@ -641,10 +682,11 @@ area = "economy"
 kind = "idea"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["ROADMAP.md"]
 depends_on = "Results-first plan triggers"
 unblocks = "Sequenced product expansion"
+issues = [22101]
 
 [[idea]]
 id = "IDEA-0048"
@@ -668,10 +710,11 @@ area = "economy"
 kind = "todo"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/first-apps.md"]
 depends_on = "ecosystem v1, registry design (D6)"
 unblocks = "creator tooling (#6308), discovery; IDEA-0597"
+issues = [22102]
 
 [[idea]]
 id = "IDEA-0050"
@@ -681,10 +724,11 @@ area = "sovereignty"
 kind = "half-design"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/scale.md", "pkgs/id/book/concepts/residency.md"]
 depends_on = "#3404 control plane (PR #13167), #3401 partition blobs; migration control core, hosted edition"
 unblocks = "#3402 transfer, #5528/#9935 world storage; operator-run jurisdiction migrations; IDEA-0630"
+issues = [22103]
 
 [[idea]]
 id = "IDEA-0051"
@@ -708,10 +752,11 @@ area = "hosting"
 kind = "half-design"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/hosted-editions.md", "doc/2026-11-01_design_id2046.md"]
 depends_on = "signed-object bridge, SSO-to-ID binding, store contracts; Bridge semantics; jurisdiction stores; Wasm portability"
 unblocks = "hosted worlds, public backstop, mainstream users without a node; Hosted worlds v1; hosted signup; IDEA-0630"
+issues = [22104]
 
 [[idea]]
 id = "IDEA-0053"
@@ -735,10 +780,11 @@ area = "operations"
 kind = "todo"
 size = "XL"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/TODO.md"]
 depends_on = "Group membership; p2panda-auth strong-remove rules"
 unblocks = "Private worlds and documents; IDEA-0574"
+issues = [22105]
 
 [[idea]]
 id = "IDEA-0055"
@@ -748,21 +794,23 @@ area = "operations"
 kind = "todo"
 size = "L"
 tier = 2
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/scale-hardening.md"]
 depends_on = "shared generator"
 unblocks = "trustworthy performance claims, DoS resistance evidence; IDEA-0587, IDEA-0635"
+issues = [22106]
 
 [[idea]]
 id = "IDEA-0056"
 title = "Attenuated capabilities: delegation only narrows"
-statement = "A capability may be passed on only in a weaker form; delegation narrows and never widens, for world access and agent delegation alike."
+statement = "A capability may be passed on only in a weaker form; delegation narrows and never widens, for world access and agent delegation alike. The world-capability narrowing path has regression coverage; agent delegation now has a property oracle over all recognized scope bits, proving issuance succeeds iff the requested scopes fit the role's implied ceiling. Broader invite and selective-sharing paths remain to be reconciled."
 area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-10-09T09-59-07Z_design_attenuated_capabilities/2026-10-09T09-59-07Z_design_attenuated_capabilities.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-10-09T09-59-07Z_design_attenuated_capabilities/2026-10-09T09-59-07Z_design_attenuated_capabilities.md", "pkgs/id/crates/id-caps/src/agent_delegation.rs", "pkgs/id/crates/id-caps/src/world_scopes.rs", "https://github.com/developing-today/code/issues/22107"]
+issues = [22107]
 depends_on = "capability model; Signed events; group membership; IDEA-0572"
 unblocks = "agent delegations, invite delegation, selective-sharing grants; Invites; cross-world access; delegation"
 
@@ -774,10 +822,11 @@ area = "capabilities"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/research/research-authority.md"]
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-authority.md", "pkgs/id/crates/id-core/src/graph/delegation.rs", "https://github.com/developing-today/code/issues/22108"]
 depends_on = "graph delegation, agent lifetimes"
 unblocks = "offline policy decisions; IDEA-0574"
+issues = [22108]
 
 [[idea]]
 id = "IDEA-0058"
@@ -800,10 +849,12 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions.md", "https://github.com/developing-today/code/pull/22517"]
+# #22110 slice: compile-time imports reject uncertified/unknown used sets, including empty reports; signed exception records and admin runtime grants remain.
 depends_on = "capability model, audit; Capability model; package import policy"
 unblocks = "provider admission at scale; Certification tooling; observability of exceptions"
+issues = [22110]
 
 [[idea]]
 id = "IDEA-0060"
@@ -822,27 +873,35 @@ unblocks = "permission UX, capability-change notices on reconnect; Safe app/worl
 [[idea]]
 id = "IDEA-0061"
 title = "Capability-class assignment design pass for newly registered cap names"
-statement = "A capability name registered after the shipped class table carries CLASS_UNKNOWN (always disclosing) until a design pass assigns it a class."
+statement = "The newly registered outbound capabilities http.request and ws.connect reuse the existing net.out class because both preserve the operator host-and-port allowlist boundary."
 area = "capabilities"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/crates/id-caps/src/cap_class.rs:21"]
-depends_on = "#5999 §2.4 class table, #13004 precedent"
+status = "landed"
+sources = [
+  "doc/2026-12-11T16-11-00Z_design_id_new_network_capability_classes/2026-12-11T16-11-00Z_design_id_new_network_capability_classes.md",
+  "pkgs/id/crates/id-caps/src/cap_class.rs",
+  "pkgs/id/crates/id-caps/src/world_caps/catalog.rs",
+  "https://github.com/developing-today/code/pull/21662",
+  "https://github.com/developing-today/code/issues/22112",
+]
+issues = [22112, 21545, 21547, 13004, 5999]
+depends_on = "#5999 §2.2–2.4 class semantics; #13004 capability-class assignment precedent; #21545 and #21547 provider contracts"
 unblocks = "precise change-notice disclosure for new capabilities"
 
 [[idea]]
 id = "IDEA-0062"
-title = "Capability-declaration open questions: key rotation and federation-scope admission"
-statement = "Two open questions routed to parent #5686 — key-rotation semantics and federation-scope admission — are explicitly not answered; a rotated key is conservatively a new provider identity."
+title = "Capability-declaration defaults: key rotation and federation-scope admission"
+statement = "A rotated key is a new provider identity with no inherited admission or grants; each registry must configure and locally admit a federation-scoped declaration before it becomes live."
 area = "capabilities"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/crates/id-caps/src/declaration.rs:18"]
-depends_on = "#5686 parent ruling"
+status = "partially-landed"
+sources = ["pkgs/id/crates/id-caps/src/declaration.rs:18", "doc/2026-12-11T17-17-23Z_design_id_federated_provider_admission/2026-12-11T17-17-23Z_design_id_federated_provider_admission.md", "https://github.com/developing-today/code/issues/22114"]
+issues = [22114]
+depends_on = "federation intent configured independently at each registry; key-lineage proofs are not implemented"
 unblocks = "provider key rotation, federated cap admission"
 
 [[idea]]
@@ -853,10 +912,11 @@ area = "capabilities"
 kind = "idea"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-10T06-00-00Z_research_identity_capabilities/2026-10-10T06-00-00Z_research_identity_capabilities.md"]
 depends_on = "—"
 unblocks = "Attenuated capabilities; group encryption choices"
+issues = [22115]
 
 [[idea]]
 id = "IDEA-0064"
@@ -866,10 +926,11 @@ area = "capabilities"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/foundations.md"]
 depends_on = "capability model"
 unblocks = "interop with Spritely-style object-capability systems"
+issues = [22116]
 
 [[idea]]
 id = "IDEA-0065"
@@ -879,10 +940,11 @@ area = "capabilities"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-catalogue.md"]
 depends_on = "world_caps registry, exit proof"
 unblocks = "trustworthy capability documentation"
+issues = [22117]
 
 [[idea]]
 id = "IDEA-0066"
@@ -892,10 +954,11 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-25T05-37-57Z_design_client_capability_providers/2026-10-25T05-37-57Z_design_client_capability_providers.md"]
 depends_on = "Capability ceilings; world caps"
 unblocks = "Device features for worlds; F13.7 providers"
+issues = [22118]
 
 [[idea]]
 id = "IDEA-0067"
@@ -905,10 +968,11 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/lifecycle.md"]
 depends_on = "owner report, #6017 observability"
 unblocks = "support exports, creator insight; IDEA-0649"
+issues = [22119]
 
 [[idea]]
 id = "IDEA-0068"
@@ -931,10 +995,11 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/roc.md"]
 depends_on = "registry exit proof"
 unblocks = "catalogue accuracy, cost-profile extension; IDEA-0608"
+issues = [22121]
 
 [[idea]]
 id = "IDEA-0070"
@@ -944,10 +1009,11 @@ area = "capabilities"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/scale-hardening.md"]
 depends_on = "journal format"
 unblocks = "many-worlds p99 target (currently 4,549 ms vs 50 ms target), scale tiers"
+issues = [22122]
 
 [[idea]]
 id = "IDEA-0071"
@@ -957,10 +1023,11 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/charter.md"]
 depends_on = "export/import, federation"
 unblocks = "federation acceptance, hosted parity; IDEA-0647"
+issues = [22124]
 
 [[idea]]
 id = "IDEA-0072"
@@ -970,10 +1037,11 @@ area = "capabilities"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/landing.md"]
 depends_on = "book configuration, Pages workflow"
 unblocks = "trustworthy published book"
+issues = [22125]
 
 [[idea]]
 id = "IDEA-0073"
@@ -983,10 +1051,11 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-08T08-19-40Z_design_id_knowledge_sharing_permissions/2026-11-08T08-19-40Z_design_id_knowledge_sharing_permissions.md"]
 depends_on = "Zettelkasten layer; capabilities"
 unblocks = "Shared notebooks and wikis"
+issues = [22126]
 
 [[idea]]
 id = "IDEA-0074"
@@ -996,10 +1065,11 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-04T06-40-00Z_feature_loc-capability.md"]
 depends_on = "provider model; Capability taxonomy; client providers"
 unblocks = "Android platform GPS exposure, driver scope; Privacy-preserving location features"
+issues = [22127]
 
 [[idea]]
 id = "IDEA-0075"
@@ -1009,10 +1079,11 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md", "pkgs/id/src/device_bridge.rs:3"]
 depends_on = "provider model; #2343 contract, #5901 settlement"
 unblocks = "ESP32 hardware line, device apps; real device integration over MQTT"
+issues = [22128]
 
 [[idea]]
 id = "IDEA-0076"
@@ -1022,10 +1093,11 @@ area = "capabilities"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-bevy-presenter/src/provider.rs:20"]
 depends_on = "id-caps catalog addition"
 unblocks = "non-speech audio in presenter worlds; IDEA-0642"
+issues = [22129]
 
 [[idea]]
 id = "IDEA-0077"
@@ -1035,10 +1107,11 @@ area = "capabilities"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-01_design_id786.md"]
 depends_on = "Portable world surfaces"
 unblocks = "Kitty/rich terminal features; capability providers"
+issues = [22130]
 
 [[idea]]
 id = "IDEA-0078"
@@ -1048,10 +1121,11 @@ area = "capabilities"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-worlds/src/program_update.rs:28"]
 depends_on = "#8546 apply-act slice, program bundle format"
 unblocks = "complete in-place program updates for worlds"
+issues = [22131]
 
 [[idea]]
 id = "IDEA-0079"
@@ -1061,10 +1135,11 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "provider registry"
 unblocks = "dynamic provider markets, hosted agent services"
+issues = [22132]
 
 [[idea]]
 id = "IDEA-0080"
@@ -1101,10 +1176,11 @@ area = "capabilities"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-worlds/src/world_terminal.rs:3"]
 depends_on = "SSH adapter (partly landed), iroh adapter"
 unblocks = "consistent terminal profiles across transports"
+issues = [22133]
 
 [[idea]]
 id = "IDEA-0083"
@@ -1114,10 +1190,11 @@ area = "capabilities"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/TODO.md"]
 depends_on = "Web UI; session frames"
 unblocks = "Non-CLI users"
+issues = [22135]
 
 [[idea]]
 id = "IDEA-0084"
@@ -1127,10 +1204,11 @@ area = "capabilities"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "capability model"
 unblocks = "MCP policy point, world governance, quotas"
+issues = [22136]
 
 [[idea]]
 id = "IDEA-0085"
@@ -1140,10 +1218,11 @@ area = "capabilities"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-worlds/src/world_function_host.rs:36"]
 depends_on = "sandbox instance poisoning (landed), #5962 budget design"
 unblocks = "resilient, budgeted long-lived world functions"
+issues = [22137]
 
 [[idea]]
 id = "IDEA-0086"
@@ -1153,10 +1232,11 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "worlds runtime, ceilings"
 unblocks = "multi-world hosting, federation safety"
+issues = [22139]
 
 [[idea]]
 id = "IDEA-0087"
@@ -1166,10 +1246,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/releases.md"]
 depends_on = "#7938, #1831"
 unblocks = "mobile-native release claim"
+issues = [22141]
 
 [[idea]]
 id = "IDEA-0088"
@@ -1179,10 +1260,11 @@ area = "authority-and-trust"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-worlds/src/attachment_dispatch.rs:13"]
 depends_on = "#6003 attachment semantics (frozen)"
 unblocks = "entities actually invoking attached libraries at runtime"
+issues = [22142]
 
 [[idea]]
 id = "IDEA-0089"
@@ -1192,10 +1274,11 @@ area = "authority-and-trust"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-29T11-27-00Z_investigation_bridge_semantics_hosted_native/2026-10-29T11-27-00Z_investigation_bridge_semantics_hosted_native.md"]
 depends_on = "Serverless edition; native sync protocol"
 unblocks = "Hosted users syncing with self-hosted nodes"
+issues = [22143]
 
 [[idea]]
 id = "IDEA-0090"
@@ -1205,10 +1288,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-05T15-10-00Z_design_cloudflare_workers_rendezvous_relay.md"]
 depends_on = "Relay/proxy protocol; serverless edition"
 unblocks = "Reachability for hosted and browser clients"
+issues = [22144]
 
 [[idea]]
 id = "IDEA-0091"
@@ -1218,10 +1302,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-29T10-55-00Z_investigation_comms_abuse_controls/2026-10-29T10-55-00Z_investigation_comms_abuse_controls.md", "doc/2026-11-01_design_id2033.md"]
 depends_on = "Messaging protocol; Comms abuse investigation"
 unblocks = "Abuse primitives v1; public messaging; Messaging v1; boards moderation"
+issues = [22146]
 
 [[idea]]
 id = "IDEA-0092"
@@ -1231,10 +1316,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md"]
 depends_on = "Module provenance; capability ceilings"
 unblocks = "Source-only world installs; module trust"
+issues = [22147]
 
 [[idea]]
 id = "IDEA-0093"
@@ -1244,10 +1330,11 @@ area = "authority-and-trust"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-discovery-search.md"]
 depends_on = "Atlas retrieval pipeline"
 unblocks = "local-first search design; IDEA-0663"
+issues = [22148]
 
 [[idea]]
 id = "IDEA-0094"
@@ -1257,10 +1344,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/implementation-plan.md"]
 depends_on = "guest profile pin, hosted parity, search projection"
 unblocks = "programme-wide acceptance case"
+issues = [22149]
 
 [[idea]]
 id = "IDEA-0095"
@@ -1270,10 +1358,11 @@ area = "authority-and-trust"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/src/grant_service.rs:54"]
 depends_on = "#2723 phase 2 (landed), spec #2254 §1.3/§1.4/§5"
 unblocks = "grants that actually settle and can be revoked"
+issues = [22150]
 
 [[idea]]
 id = "IDEA-0096"
@@ -1283,10 +1372,11 @@ area = "authority-and-trust"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/concepts/identity-directory.md", "pkgs/id/crates/id-cli/src/cli/groups.rs:75"]
 depends_on = "seitan admission, invite delegation; invite/ticket admission flow in id-groups / id-directory"
 unblocks = "invite-based group growth; joining groups from an invite via CLI"
+issues = [22151]
 
 [[idea]]
 id = "IDEA-0097"
@@ -1296,10 +1386,11 @@ area = "authority-and-trust"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "ceilings, audit log"
 unblocks = "scale hardening, agent quota ledgers, metering; IDEA-0639"
+issues = [22152]
 
 [[idea]]
 id = "IDEA-0098"
@@ -1323,10 +1414,11 @@ area = "authority-and-trust"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/agents-mcp.md"]
 depends_on = "agents as citizens, listing record family"
 unblocks = "always-on agent economy"
+issues = [22153]
 
 [[idea]]
 id = "IDEA-0100"
@@ -1336,10 +1428,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-01_design_id2054.md"]
 depends_on = "Boards model investigation; trust/visibility"
 unblocks = "Boards product line"
+issues = [22154]
 
 [[idea]]
 id = "IDEA-0101"
@@ -1349,10 +1442,11 @@ area = "authority-and-trust"
 kind = "idea"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-30T19-35-00Z_investigation_boards_model/2026-10-30T19-35-00Z_investigation_boards_model.md"]
 depends_on = "Trust/visibility model; chunk retrieval"
 unblocks = "Boards v1 design"
+issues = [22155]
 
 [[idea]]
 id = "IDEA-0102"
@@ -1362,10 +1456,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/charter.md"]
 depends_on = "capability registry, frontend prompts; IDEA-0545"
 unblocks = "capability UX acceptance"
+issues = [22156]
 
 [[idea]]
 id = "IDEA-0103"
@@ -1375,10 +1470,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-authority.md"]
 depends_on = "B18 disclosure policy, B19 receipts"
 unblocks = "auditable permission UX, support"
+issues = [22157]
 
 [[idea]]
 id = "IDEA-0104"
@@ -1388,10 +1484,11 @@ area = "authority-and-trust"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-events/src/admission.rs:83"]
 depends_on = "envelope-carrying producer path in the sync transport"
 unblocks = "uniform gated admission on every write path"
+issues = [22159]
 
 [[idea]]
 id = "IDEA-0105"
@@ -1401,10 +1498,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-02T00-31-45Z_design_module_trust/2026-11-02T00-31-45Z_design_module_trust.md"]
 depends_on = "Module provenance; compile service"
 unblocks = "Safe third-party modules"
+issues = [22160]
 
 [[idea]]
 id = "IDEA-0106"
@@ -1414,10 +1512,11 @@ area = "authority-and-trust"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md"]
 depends_on = "Execution tiers decision"
 unblocks = "High-performance worlds; native spill"
+issues = [22162]
 
 [[idea]]
 id = "IDEA-0107"
@@ -1427,10 +1526,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/identity-directory-groups.md"]
 depends_on = "accept-all ingest, writer sets"
 unblocks = "federation at scale, hosted edition as one peer among others"
+issues = [22163]
 
 [[idea]]
 id = "IDEA-0108"
@@ -1440,10 +1540,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/lifecycle.md"]
 depends_on = "#5960, #5999, #6017; IDEA-0545"
 unblocks = "permission UX across shells"
+issues = [22165]
 
 [[idea]]
 id = "IDEA-0109"
@@ -1453,10 +1554,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-08T09-06-08Z_design_id_permission_ux/2026-11-08T09-06-08Z_design_id_permission_ux.md"]
 depends_on = "Capability model; capability diff semantics"
 unblocks = "Trustworthy world joins"
+issues = [22166]
 
 [[idea]]
 id = "IDEA-0110"
@@ -1480,10 +1582,11 @@ area = "authority-and-trust"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-worlds/src/world/replica.rs:13"]
 depends_on = "admission lease primitive (landed), replication receiver sidecars"
 unblocks = "operable read replicas of worlds"
+issues = [22167]
 
 [[idea]]
 id = "IDEA-0112"
@@ -1493,10 +1596,11 @@ area = "authority-and-trust"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/implementation-plan.md"]
 depends_on = "#9142, #5800"
 unblocks = "scoped federation exchange, derived-visibility work; IDEA-0573"
+issues = [22168]
 
 [[idea]]
 id = "IDEA-0113"
@@ -1506,10 +1610,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-05T13-36-21Z_design_threat_list_feed_protocol/2026-11-05T13-36-21Z_design_threat_list_feed_protocol.md", "pkgs/id/book/design/identity-directory-groups.md"]
 depends_on = "Signed objects; abuse primitives; signed artifacts, federation"
 unblocks = "Shared moderation across servers; moderation packs, discovery curation; IDEA-0598"
+issues = [22169]
 
 [[idea]]
 id = "IDEA-0114"
@@ -1519,10 +1624,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "module trust (#identity)"
 unblocks = "program ecosystem share/fork, gallery"
+issues = [22171]
 
 [[idea]]
 id = "IDEA-0115"
@@ -1532,10 +1638,11 @@ area = "authority-and-trust"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/lifecycle.md"]
 depends_on = "program bundle, upgrade helper"
 unblocks = "app distribution, update channels #8546"
+issues = [22172]
 
 [[idea]]
 id = "IDEA-0116"
@@ -1545,10 +1652,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-31T04-00-00Z_design_waiting_pool_total_cap/2026-10-31T04-00-00Z_design_waiting_pool_total_cap.md"]
 depends_on = "Event store waiting pool"
 unblocks = "DoS suite; public relays"
+issues = [22173]
 
 [[idea]]
 id = "IDEA-0117"
@@ -1558,10 +1666,11 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-30T13-15-00Z_design_id_writer_set_view_projection/2026-10-30T13-15-00Z_design_id_writer_set_view_projection.md"]
 depends_on = "Signed events; author index"
 unblocks = "Trust/visibility model; discovery"
+issues = [22175]
 
 [[idea]]
 id = "IDEA-0118"
@@ -1571,10 +1680,11 @@ area = "identity"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["pkgs/id/book/research/research-media.md"]
+status = "landed"
+sources = ["pkgs/id/book/research/research-media.md", "https://github.com/developing-today/code/pull/22578"]
 depends_on = "#6439 knowledge interchange"
-unblocks = "independently understandable exports; IDEA-0647"
+unblocks = "independently understandable exports; IDEA-0647, IDEA-0674, IDEA-0681"
+issues = [22177]
 
 [[idea]]
 id = "IDEA-0119"
@@ -1584,10 +1694,11 @@ area = "identity"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-apps-backlog.md"]
 depends_on = "#2051 app contract, #2036 relay"
 unblocks = "comms family closure"
+issues = [22178]
 
 [[idea]]
 id = "IDEA-0120"
@@ -1597,10 +1708,11 @@ area = "identity"
 kind = "idea"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-authority.md"]
 depends_on = "keyset checkpoints"
 unblocks = "takeover resistance #9148; IDEA-0638"
+issues = [22179]
 
 [[idea]]
 id = "IDEA-0121"
@@ -1610,10 +1722,11 @@ area = "identity"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-01T15-42-00Z_architecture_id_crate_split/2026-11-01T15-42-00Z_architecture_id_crate_split.md"]
 depends_on = "Store port boundaries"
 unblocks = "Independent crate evolution; Atlas port contract"
+issues = [22180]
 
 [[idea]]
 id = "IDEA-0122"
@@ -1623,10 +1736,11 @@ area = "identity"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md"]
 depends_on = "Stable server identity; replication log placement (outbox vs journal)"
 unblocks = "Multi-server directory; home-server migration"
+issues = [22183]
 
 [[idea]]
 id = "IDEA-0123"
@@ -1636,10 +1750,11 @@ area = "identity"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md"]
 depends_on = "Directory journal"
 unblocks = "Durable sign-in across restarts"
+issues = [22187]
 
 [[idea]]
 id = "IDEA-0124"
@@ -1649,10 +1764,11 @@ area = "identity"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md"]
 depends_on = "identity/directory model, envelope ALPN; Directory accounts; account keys"
 unblocks = "multi-device identity, group sync; Cross-server friendship; federation"
+issues = [22189]
 
 [[idea]]
 id = "IDEA-0125"
@@ -1676,10 +1792,11 @@ area = "identity"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
 depends_on = "Fork proofs; multi-device delegation"
 unblocks = "Safe recovery from copied keys and restored backups; IDEA-0656"
+issues = [22190]
 
 [[idea]]
 id = "IDEA-0127"
@@ -1689,10 +1806,11 @@ area = "identity"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-operations.md"]
 depends_on = "structured logging"
 unblocks = "operating evidence, scale interpretation; IDEA-0649"
+issues = [22191]
 
 [[idea]]
 id = "IDEA-0128"
@@ -1702,10 +1820,11 @@ area = "identity"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-30T22-45-00Z_design_hosted_provisioning_sso_binding.md"]
 depends_on = "Hosted stores; account records"
 unblocks = "Hosted signup; key recovery"
+issues = [22192]
 
 [[idea]]
 id = "IDEA-0129"
@@ -1715,10 +1834,11 @@ area = "identity"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-01_design_id2051.md"]
 depends_on = "Messaging protocol v1; IRC-first investigation"
 unblocks = "Chat product line"
+issues = [22193]
 
 [[idea]]
 id = "IDEA-0130"
@@ -1728,10 +1848,11 @@ area = "identity"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-08T10-03-00Z_design_id_recovery_codes/2026-11-08T10-03-00Z_design_id_recovery_codes.md"]
 depends_on = "Setup ceremony; key envelope"
 unblocks = "Self-custody recovery without a server-held key"
+issues = [22194]
 
 [[idea]]
 id = "IDEA-0131"
@@ -1741,10 +1862,11 @@ area = "identity"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-01_design_id2818.md"]
 depends_on = "Hot-world sharding; world journals"
 unblocks = "Region migration; jurisdiction moves"
+issues = [22195]
 
 [[idea]]
 id = "IDEA-0132"
@@ -1754,10 +1876,11 @@ area = "identity"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/identity-directory-groups.md"]
 depends_on = "keysets, seed-phrase recovery, key envelope"
 unblocks = "hosted account recovery, mainstream onboarding; IDEA-0638"
+issues = [22196]
 
 [[idea]]
 id = "IDEA-0133"
@@ -1767,10 +1890,11 @@ area = "identity"
 kind = "open-question"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-29T11-28-18Z_investigation_key_recovery_hosted/2026-10-29T11-28-18Z_investigation_key_recovery_hosted.md"]
 depends_on = "SSO binding; device welcome flow"
 unblocks = "Hosted edition launch; recovery codes"
+issues = [22197]
 
 [[idea]]
 id = "IDEA-0134"
@@ -1794,10 +1918,11 @@ area = "identity"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-04T06-07-11Z_feature_local_key_envelope/2026-11-04T06-07-11Z_feature_local_key_envelope.md"]
 depends_on = "Identity key storage"
 unblocks = "Safer key export/import; recovery codes"
+issues = [22198]
 
 [[idea]]
 id = "IDEA-0136"
@@ -1807,10 +1932,11 @@ area = "identity"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/surface-coverage.md"]
 depends_on = "extraction script conventions"
 unblocks = "honest coverage claims"
+issues = [22200]
 
 [[idea]]
 id = "IDEA-0137"
@@ -1820,10 +1946,11 @@ area = "identity"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
 depends_on = "Delegation model"
 unblocks = "Multi-device use; group size warnings; IDEA-0638"
+issues = [22201]
 
 [[idea]]
 id = "IDEA-0138"
@@ -1847,10 +1974,11 @@ area = "identity"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-08T23-17-06Z_design_id_setup_ceremony/2026-11-08T23-17-06Z_design_id_setup_ceremony.md"]
 depends_on = "Recovery codes"
 unblocks = "Consistent onboarding across clients"
+issues = [22202]
 
 [[idea]]
 id = "IDEA-0140"
@@ -1860,10 +1988,11 @@ area = "identity"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-native-shell/README.md:46"]
 depends_on = "#12657 rich-surface work, #5782"
 unblocks = "full native-shell parity with other shells"
+issues = [22203]
 
 [[idea]]
 id = "IDEA-0141"
@@ -1873,10 +2002,11 @@ area = "identity"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-operations.md"]
 depends_on = "outbox, B19 receipts"
 unblocks = "honest sync UX, parity scripts"
+issues = [22204]
 
 [[idea]]
 id = "IDEA-0142"
@@ -1886,10 +2016,11 @@ area = "identity"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-client/src/enrollment.rs:17"]
 depends_on = "Android device/emulator access, SPIKE-02 record"
 unblocks = "production identity enrollment on Android"
+issues = [22205]
 
 [[idea]]
 id = "IDEA-0143"
@@ -1899,10 +2030,11 @@ area = "identity"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/discovery-curation.md"]
 depends_on = "registry lists and tombstones (shipped in id-sync)"
 unblocks = "public registry endpoint v2 (#10712), federation discovery"
+issues = [22207]
 
 [[idea]]
 id = "IDEA-0144"
@@ -1912,10 +2044,11 @@ area = "identity"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md"]
 depends_on = "Friend envelope transport"
 unblocks = "Server trust; relay authentication"
+issues = [22208]
 
 [[idea]]
 id = "IDEA-0145"
@@ -1925,10 +2058,11 @@ area = "identity"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-01_design_id557.md"]
 depends_on = "World hub ceilings"
 unblocks = "Hosted density; DoS resistance; IDEA-0546"
+issues = [22209]
 
 [[idea]]
 id = "IDEA-0146"
@@ -1938,10 +2072,11 @@ area = "identity"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/identity-directory-groups.md", "doc/2026-11-02T12-47-00Z_design_petname_unicode_confusable_skeleton/2026-11-02T12-47-00Z_design_petname_unicode_confusable_skeleton.md", "doc/2026-10-10T07-00-00Z_feature_petnames_invites/2026-10-10T07-00-00Z_feature_petnames_invites.md"]
 depends_on = "petnames and invites; Petnames; Directory accounts"
 unblocks = "safe naming in discovery and invites; Safer human identity display; Human-usable identity; invites; IDEA-0546, IDEA-0561, IDEA-0562"
+issues = [22210]
 
 [[idea]]
 id = "IDEA-0147"
@@ -1951,10 +2086,11 @@ area = "identity"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/lifecycle.md"]
 depends_on = "keyset, backup v1, #5888 codes, guardian Rule R"
 unblocks = "#5684 account status surfaces"
+issues = [22213]
 
 [[idea]]
 id = "IDEA-0148"
@@ -1964,10 +2100,11 @@ area = "identity"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-provenance.md"]
 depends_on = "equal-schema version-edge rule"
 unblocks = "lossless schema evolution; IDEA-0636"
+issues = [22214]
 
 [[idea]]
 id = "IDEA-0149"
@@ -1977,10 +2114,11 @@ area = "identity"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/hosted-editions.md"]
 depends_on = "store abstraction (item 16)"
 unblocks = "hosted edition, backend migration (#5867)"
+issues = [22215]
 
 [[idea]]
 id = "IDEA-0150"
@@ -1990,10 +2128,11 @@ area = "identity"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/hosted-editions.md"]
 depends_on = "key custody variants, hosted provisioning"
 unblocks = "hosted onboarding, account recovery"
+issues = [22216]
 
 [[idea]]
 id = "IDEA-0151"
@@ -2017,10 +2156,11 @@ area = "identity"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/TODO.md"]
 depends_on = "Tag store; signed claims"
 unblocks = "Trust in shared metadata"
+issues = [22218]
 
 [[idea]]
 id = "IDEA-0153"
@@ -2030,10 +2170,11 @@ area = "identity"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-directory/src/recovery.rs:46"]
 depends_on = "recovery Decision 4 follow-up design"
 unblocks = "guardian-driven recovery cancellation"
+issues = [22219]
 
 [[idea]]
 id = "IDEA-0154"
@@ -2057,10 +2198,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-29T12-50-36Z_design_id_app_packaging/2026-10-29T12-50-36Z_design_id_app_packaging.md"]
 depends_on = "World surfaces; capability taxonomy"
 unblocks = "Installable ID apps; TUI/web parity"
+issues = [22220]
 
 [[idea]]
 id = "IDEA-0156"
@@ -2070,10 +2212,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/knowledge-layer.md"]
 depends_on = "stable note model"
 unblocks = "wiki/notes UX, draft-approval forks"
+issues = [22223]
 
 [[idea]]
 id = "IDEA-0157"
@@ -2083,10 +2226,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-measurement.md"]
 depends_on = "batched FileJournal"
 unblocks = "durable I/O claims"
+issues = [22224]
 
 [[idea]]
 id = "IDEA-0158"
@@ -2096,10 +2240,11 @@ area = "store-and-data"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-core/src/boundary.rs:7"]
 depends_on = "residency evaluator (decomposition item 1)"
 unblocks = "boundaries that actually constrain data placement"
+issues = [22225]
 
 [[idea]]
 id = "IDEA-0159"
@@ -2109,10 +2254,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/store.md"]
 depends_on = "active IndexedDB profile"
 unblocks = "browser durability claims"
+issues = [22227]
 
 [[idea]]
 id = "IDEA-0160"
@@ -2122,10 +2268,11 @@ area = "store-and-data"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-01_design_id835.md"]
 depends_on = "Session frames; world governance"
 unblocks = "In-world moderation tooling"
+issues = [22228]
 
 [[idea]]
 id = "IDEA-0161"
@@ -2135,10 +2282,11 @@ area = "store-and-data"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-contracts.md"]
 depends_on = "#13583, derived_visibility fixtures"
 unblocks = "search/navigation/replication privacy proofs; IDEA-0557"
+issues = [22229]
 
 [[idea]]
 id = "IDEA-0162"
@@ -2148,10 +2296,11 @@ area = "store-and-data"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/high-level-roadmap.md", "doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md"]
 depends_on = "store abstraction, host mode (landed); Durable world journals"
 unblocks = "real deployments of discovery, scale and currency items; Hosted worlds; many-world scale"
+issues = [22230]
 
 [[idea]]
 id = "IDEA-0163"
@@ -2161,10 +2310,11 @@ area = "store-and-data"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-store/src/store_traits.rs:606"]
 depends_on = "task 10 design ruling"
 unblocks = "storage reclamation on the trait store"
+issues = [22231]
 
 [[idea]]
 id = "IDEA-0164"
@@ -2174,10 +2324,11 @@ area = "store-and-data"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-import-notion/src/comments.rs:25"]
 depends_on = "importer blob pipeline (§4)"
 unblocks = "complete Notion comment import fidelity"
+issues = [22232]
 
 [[idea]]
 id = "IDEA-0165"
@@ -2187,10 +2338,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/hosted-editions.md"]
 depends_on = "store ports, conformance fixtures (#10191)"
 unblocks = "Postgres-over-HTTP adapter, self-hosted tier, IndexedDB adapter"
+issues = [22233]
 
 [[idea]]
 id = "IDEA-0166"
@@ -2200,10 +2352,11 @@ area = "store-and-data"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/foundations.md"]
 depends_on = "local friendly-name resolution"
 unblocks = "usable naming across federated stores"
+issues = [22234]
 
 [[idea]]
 id = "IDEA-0167"
@@ -2213,10 +2366,11 @@ area = "store-and-data"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-30T13-25-00Z_design_friendly_name_references.md"]
 depends_on = "Petnames"
 unblocks = "Human-readable links inside documents and posts"
+issues = [22235]
 
 [[idea]]
 id = "IDEA-0168"
@@ -2226,10 +2380,11 @@ area = "store-and-data"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-worlds/src/host_drill.rs:18"]
 depends_on = "host state machine, #13744"
 unblocks = "unattended restore assurance for hosted worlds; IDEA-0648"
+issues = [22236]
 
 [[idea]]
 id = "IDEA-0169"
@@ -2239,10 +2394,11 @@ area = "store-and-data"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/concepts/hosted.md"]
 depends_on = "content-addressed media plane (#9084)"
 unblocks = "hosted storage cost control, federated delete; IDEA-0560"
+issues = [22238]
 
 [[idea]]
 id = "IDEA-0170"
@@ -2266,10 +2422,11 @@ area = "store-and-data"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/store.md"]
 depends_on = "adoption verdict"
 unblocks = "browser adapter activation"
+issues = [22239]
 
 [[idea]]
 id = "IDEA-0172"
@@ -2293,10 +2450,11 @@ area = "store-and-data"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-caps/src/world_limits.rs:29"]
 depends_on = "#557 phases 1–2 (landed)"
 unblocks = "complete per-world memory accounting"
+issues = [22240]
 
 [[idea]]
 id = "IDEA-0174"
@@ -2306,10 +2464,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/design-review.md", "doc/2026-11-01_design_id2819.md"]
 depends_on = "hosted journal, actor boundary record; Hot-world sharding ladder; native tier; IDEA-0542"
 unblocks = "hot-world native spill, spill v2 phases; Hosted scale beyond one Durable Object"
+issues = [22241]
 
 [[idea]]
 id = "IDEA-0175"
@@ -2319,10 +2478,11 @@ area = "store-and-data"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-archive.md"]
 depends_on = "signed-artifact correction, summit legacy-bytes record"
 unblocks = "legacy import, tag attribution; IDEA-0633, IDEA-0636"
+issues = [22243]
 
 [[idea]]
 id = "IDEA-0176"
@@ -2346,10 +2506,11 @@ area = "store-and-data"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-store/src/grant_authority.rs:27"]
 depends_on = "#14790 slice plan, id-grants model"
 unblocks = "durable selective-sharing grants"
+issues = [22244]
 
 [[idea]]
 id = "IDEA-0178"
@@ -2359,10 +2520,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-measurement.md"]
 depends_on = "world_bench harness"
 unblocks = "credible memory claims, #13086 follow-ups"
+issues = [22245]
 
 [[idea]]
 id = "IDEA-0179"
@@ -2372,10 +2534,11 @@ area = "store-and-data"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-messaging.md"]
 depends_on = "friend envelopes, directory intake limits"
 unblocks = "first-contact messaging UX"
+issues = [22246]
 
 [[idea]]
 id = "IDEA-0180"
@@ -2385,10 +2548,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-developer.md"]
 depends_on = "dev harness, upgrade helper"
 unblocks = "reproducible guest releases"
+issues = [22247]
 
 [[idea]]
 id = "IDEA-0181"
@@ -2398,10 +2562,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
 depends_on = "Signed event chains; snapshots"
 unblocks = "Bounded storage; late-joiner correctness; IDEA-0563, IDEA-0647"
+issues = [22248]
 
 [[idea]]
 id = "IDEA-0182"
@@ -2411,10 +2576,11 @@ area = "store-and-data"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-11-02T07-00-00Z_design_save_reservations/2026-11-02T07-00-00Z_design_save_reservations.md"]
 depends_on = "FileOps; Web save path; document events"
 unblocks = "collaborative editing saves, multi-device sync; Reliable multi-client editing saves"
+issues = [22249]
 
 [[idea]]
 id = "IDEA-0183"
@@ -2424,10 +2590,11 @@ area = "store-and-data"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/surface-coverage.md"]
 depends_on = "evidence/surface-coverage.csv"
 unblocks = "release proof, chapter completeness"
+issues = [22250]
 
 [[idea]]
 id = "IDEA-0184"
@@ -2437,10 +2604,11 @@ area = "store-and-data"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-store/src/store_traits.rs:623"]
 depends_on = "topic/group membership model decision"
 unblocks = "full EventStoreBackend conformance for alternate backends"
+issues = [22251]
 
 [[idea]]
 id = "IDEA-0185"
@@ -2476,10 +2644,11 @@ area = "store-and-data"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-store/src/port_adapter.rs:33"]
 depends_on = "9110 summit sequencing, slice 9110-09"
 unblocks = "a public, versioned store port surface"
+issues = [22253]
 
 [[idea]]
 id = "IDEA-0188"
@@ -2489,10 +2658,11 @@ area = "sync-and-transport"
 kind = "open-question"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/knowledge-layer.md"]
 depends_on = "writer sets, blob gate"
 unblocks = "shared notes, AI over notes, knowledge sharing permissions"
+issues = [22254]
 
 [[idea]]
 id = "IDEA-0189"
@@ -2502,10 +2672,11 @@ area = "sync-and-transport"
 kind = "open-question"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/TODO.md"]
 depends_on = "Transport negotiation"
 unblocks = "Transport resilience and privacy options"
+issues = [22256]
 
 [[idea]]
 id = "IDEA-0190"
@@ -2515,10 +2686,11 @@ area = "sync-and-transport"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-sync/src/federation/slices/b09_anti_entropy.rs:40"]
 depends_on = "conflict-report store (S1.38 behaviour landed)"
 unblocks = "automatic convergence of conflicted objects"
+issues = [22257]
 
 [[idea]]
 id = "IDEA-0191"
@@ -2528,10 +2700,11 @@ area = "sync-and-transport"
 kind = "open-question"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/foundations.md", "doc/2026-10-30T19-28-00Z_investigation_bittorrent_chunk_retrieval_for_graph_objects/2026-10-30T19-28-00Z_investigation_bittorrent_chunk_retrieval_for_graph_objects.md", "pkgs/id/book/research/federation.md"]
 depends_on = "content-addressed blobs; Holder discovery for object IDs; carrier framing decision #5810"
 unblocks = "large-object distribution; Media posts; large board and chat attachments; store-and-forward adapter fixtures"
+issues = [22258]
 
 [[idea]]
 id = "IDEA-0192"
@@ -2541,10 +2714,11 @@ area = "sync-and-transport"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-03T14-55-00Z_design_id4630_oversized_replication_entries.md"]
 depends_on = "Journal checkpoints; replication"
 unblocks = "Replicating long-lived worlds"
+issues = [22259]
 
 [[idea]]
 id = "IDEA-0193"
@@ -2554,10 +2728,11 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/store.md"]
 depends_on = "active IndexedDB profile"
 unblocks = "browser storage guarantees, recovery UX"
+issues = [22260]
 
 [[idea]]
 id = "IDEA-0194"
@@ -2567,10 +2742,11 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/clients.md"]
 depends_on = "pinned rule ID and boundary conditions"
 unblocks = "sparse chunks, rule packs, headless observation API"
+issues = [22261]
 
 [[idea]]
 id = "IDEA-0195"
@@ -2594,10 +2770,11 @@ area = "sync-and-transport"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-worlds/src/world/replication.rs:80"]
 depends_on = "#7970, Phase 3 closing audit #4593"
 unblocks = "earlier refusal of version-incompatible journal entries; IDEA-0636"
+issues = [22262]
 
 [[idea]]
 id = "IDEA-0197"
@@ -2607,10 +2784,11 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/federation.md"]
 depends_on = "#2036 design review, relay gate"
 unblocks = "relay topology evidence"
+issues = [22263]
 
 [[idea]]
 id = "IDEA-0198"
@@ -2620,10 +2798,11 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md"]
 depends_on = "Event chain format"
 unblocks = "Bounded frontier sizes"
+issues = [22264]
 
 [[idea]]
 id = "IDEA-0199"
@@ -2633,10 +2812,11 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-01_design_id2036.md"]
 depends_on = "Multi-hop relay investigation; abuse primitives"
 unblocks = "Chat v1; relay/proxy protocol"
+issues = [22265]
 
 [[idea]]
 id = "IDEA-0200"
@@ -2646,10 +2826,11 @@ area = "sync-and-transport"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-08T11-08-53Z_design_id5813_relay_proxy_protocol/2026-11-08T11-08-53Z_design_id5813_relay_proxy_protocol.md"]
 depends_on = "Messaging protocol v1 (#2036 design)"
 unblocks = "Hosted reachability; Workers rendezvous"
+issues = [22267]
 
 [[idea]]
 id = "IDEA-0201"
@@ -2659,10 +2840,11 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-11-01_design_id806.md"]
 depends_on = "journal format, region-seam handoff; World journals; receipt contract"
 unblocks = "hosted worlds, spill/read replicas, world mirror at scale; Read scale; hosted read paths"
+issues = [22268]
 
 [[idea]]
 id = "IDEA-0202"
@@ -2672,10 +2854,11 @@ area = "sync-and-transport"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md"]
 depends_on = "Group welcome flow; DCGKA add path"
 unblocks = "Fast joins for large groups"
+issues = [22269]
 
 [[idea]]
 id = "IDEA-0203"
@@ -2712,10 +2895,11 @@ area = "sync-and-transport"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media.md"]
 depends_on = "Gossip discovery; event chains"
 unblocks = "Reachable messaging without direct paths; media fan-out"
+issues = [22270]
 
 [[idea]]
 id = "IDEA-0206"
@@ -2725,10 +2909,11 @@ area = "sync-and-transport"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/sync-fileops.md"]
 depends_on = "range-store seam, writer sets"
 unblocks = "large-world clients, privacy-preserving federation; IDEA-0573"
+issues = [22271]
 
 [[idea]]
 id = "IDEA-0207"
@@ -2738,10 +2923,11 @@ area = "sync-and-transport"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-core/src/sync_method.rs:18"]
 depends_on = "id-sync log_sync completion recording (deferred until the initiator exists)"
 unblocks = "range sync actually being chosen in production group sync"
+issues = [22272]
 
 [[idea]]
 id = "IDEA-0208"
@@ -2751,10 +2937,11 @@ area = "sync-and-transport"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-29T16-57-03Z_design_id_sync_range_store_seam/2026-10-29T16-57-03Z_design_id_sync_range_store_seam.md"]
 depends_on = "/id-sync/1 handshake; range sync"
 unblocks = "Concurrent range sync sessions"
+issues = [22273]
 
 [[idea]]
 id = "IDEA-0209"
@@ -2764,10 +2951,11 @@ area = "sync-and-transport"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/TODO.md"]
 depends_on = "Collab server; document events"
 unblocks = "Web editing parity"
+issues = [22276]
 
 [[idea]]
 id = "IDEA-0210"
@@ -2777,10 +2965,11 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-messaging.md"]
 depends_on = "#10708 resolver"
 unblocks = "discovery privacy claims"
+issues = [22277]
 
 [[idea]]
 id = "IDEA-0211"
@@ -2790,10 +2979,11 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/federation.md"]
 depends_on = "hosted export, B09 anti-entropy; IDEA-0594"
 unblocks = "portability claims, #10698 complement"
+issues = [22278]
 
 [[idea]]
 id = "IDEA-0212"
@@ -2803,10 +2993,11 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/hosted-editions.md"]
 depends_on = "adapter contract, transport adapters (#5812)"
 unblocks = "exit from hosted, sovereignty story"
+issues = [22279]
 
 [[idea]]
 id = "IDEA-0213"
@@ -2816,10 +3007,11 @@ area = "sync-and-transport"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/high-level-roadmap.md"]
 depends_on = "IndexedDB production wiring, store interface"
 unblocks = "the web proof of the local-first principle"
+issues = [22280]
 
 [[idea]]
 id = "IDEA-0214"
@@ -2857,10 +3049,11 @@ area = "sync-and-transport"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md"]
 depends_on = "Sync protocol"
 unblocks = "Efficient catch-up at all scales"
+issues = [22282]
 
 [[idea]]
 id = "IDEA-0217"
@@ -2870,10 +3063,11 @@ area = "sync-and-transport"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-05T13-38-00Z_design_id5791_transport_negotiation.md", "pkgs/id/book/design/sync-fileops.md"]
 depends_on = "/id-sync/1 handshake; relay model; transport negotiation ordering"
 unblocks = "Reliable connectivity on hostile networks; hosted edge, restrictive-network clients, browser adapter"
+issues = [22283]
 
 [[idea]]
 id = "IDEA-0218"
@@ -2911,10 +3105,11 @@ area = "sync-and-transport"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-03T02-34-54Z_security_world_replication_authorization/2026-11-03T02-34-54Z_security_world_replication_authorization.md"]
 depends_on = "Capabilities; journal replication"
 unblocks = "Safe read replicas and mirrors"
+issues = [22284]
 
 [[idea]]
 id = "IDEA-0221"
@@ -2924,10 +3119,11 @@ area = "graph-and-query"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/knowledge-layer.md"]
 depends_on = "access policy, read-authority resolution order; IDEA-0544"
 unblocks = "source-grounded QA, summarisation, generated audio overviews"
+issues = [22285]
 
 [[idea]]
 id = "IDEA-0222"
@@ -2979,10 +3175,11 @@ area = "graph-and-query"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/src/boards.rs:40"]
 depends_on = "board graph edge store (landed)"
 unblocks = "federated discussion boards"
+issues = [22286]
 
 [[idea]]
 id = "IDEA-0226"
@@ -2992,10 +3189,11 @@ area = "graph-and-query"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id805.md"]
 depends_on = "signed event graph; Session frame protocol"
 unblocks = "sync efficiency, world frame cost; Low-bandwidth world sessions; IDEA-0567"
+issues = [22287]
 
 [[idea]]
 id = "IDEA-0227"
@@ -3005,10 +3203,11 @@ area = "graph-and-query"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/graph.md"]
 depends_on = "#5821 truncation rules; IDEA-0571"
 unblocks = "private graph queries, search privacy; IDEA-0557, IDEA-0646"
+issues = [22288]
 
 [[idea]]
 id = "IDEA-0228"
@@ -3018,10 +3217,11 @@ area = "graph-and-query"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-discovery-search.md"]
 depends_on = "extraction generation naming"
 unblocks = "model upgrades without cross-generation scoring errors"
+issues = [22289]
 
 [[idea]]
 id = "IDEA-0229"
@@ -3045,10 +3245,11 @@ area = "graph-and-query"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-archive.md"]
 depends_on = "name-lens model, location policy"
 unblocks = "disputed-name UX, #6062/#9109 proposals; IDEA-0561"
+issues = [22290]
 
 [[idea]]
 id = "IDEA-0231"
@@ -3058,10 +3259,11 @@ area = "graph-and-query"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/crates.md"]
 depends_on = "root id facade"
 unblocks = "external embedders, CLI/TUI/hosted as clients of one interface"
+issues = [22291]
 
 [[idea]]
 id = "IDEA-0232"
@@ -3071,10 +3273,11 @@ area = "graph-and-query"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/first-apps.md", "doc/2026-11-01_design_id2031.md"]
 depends_on = "event body persistence; ID core v1 app model"
 unblocks = "packaged first apps, knowledge objects; Notes product line; reference app"
+issues = [22292]
 
 [[idea]]
 id = "IDEA-0233"
@@ -3084,10 +3287,11 @@ area = "graph-and-query"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/shells-surfaces.md"]
 depends_on = "query model (#5675), federation"
 unblocks = "agent access, Atlas integration"
+issues = [22295]
 
 [[idea]]
 id = "IDEA-0234"
@@ -3097,10 +3301,11 @@ area = "graph-and-query"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/knowledge-layer.md"]
 depends_on = "stable note model"
 unblocks = "exit/sovereignty, interchange with other tools"
+issues = [22296]
 
 [[idea]]
 id = "IDEA-0235"
@@ -3110,10 +3315,11 @@ area = "graph-and-query"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/current-issue-map.md"]
 depends_on = "live GraphQL census"
 unblocks = "trustworthy dependency DAG, queue routing"
+issues = [22297]
 
 [[idea]]
 id = "IDEA-0236"
@@ -3123,10 +3329,11 @@ area = "graph-and-query"
 kind = "idea"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-30T19-40-00Z_investigation_irc_first_chat_on_id/2026-10-30T19-40-00Z_investigation_irc_first_chat_on_id.md"]
 depends_on = "Groups/invites; envelope delivery"
 unblocks = "ID chat v1"
+issues = [22298]
 
 [[idea]]
 id = "IDEA-0237"
@@ -3136,10 +3343,11 @@ area = "graph-and-query"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-worlds/src/kitty_graphics.rs:29"]
 depends_on = "kitty_still front half (landed)"
 unblocks = "richer terminal image presentation; IDEA-0584"
+issues = [22299]
 
 [[idea]]
 id = "IDEA-0238"
@@ -3162,10 +3370,11 @@ area = "graph-and-query"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-08T06-45-00Z_design_id_query_local_remote_v1/2026-11-08T06-45-00Z_design_id_query_local_remote_v1.md"]
 depends_on = "Tag/graph query surfaces"
 unblocks = "Uniform search across nodes; Atlas queries"
+issues = [22301]
 
 [[idea]]
 id = "IDEA-0240"
@@ -3175,10 +3384,11 @@ area = "graph-and-query"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-discovery-search.md"]
 depends_on = "Atlas FTS behavior; IDEA-0571"
 unblocks = "strict-visibility search contract; IDEA-0646"
+issues = [22302]
 
 [[idea]]
 id = "IDEA-0241"
@@ -3188,10 +3398,11 @@ area = "graph-and-query"
 kind = "idea"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/roc.md"]
 depends_on = "guest ABI, graph objects"
 unblocks = "notebook app, dependency-invalidation fixtures"
+issues = [22303]
 
 [[idea]]
 id = "IDEA-0242"
@@ -3201,10 +3412,11 @@ area = "graph-and-query"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2240.md"]
 depends_on = "signed event graph; Event kinds registry"
 unblocks = "journal replication, replay tooling; Session replay; transcript exports; IDEA-0559"
+issues = [22304]
 
 [[idea]]
 id = "IDEA-0243"
@@ -3214,10 +3426,11 @@ area = "graph-and-query"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/graph.md"]
 depends_on = "graph record envelope v1"
 unblocks = "schema evolution, JSON-LD interchange; IDEA-0569, IDEA-0636, IDEA-0637"
+issues = [22305]
 
 [[idea]]
 id = "IDEA-0244"
@@ -3227,10 +3440,11 @@ area = "graph-and-query"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/scale.md"]
 depends_on = "owner decision on #6377"
 unblocks = "#6381 AI file management, release packaging"
+issues = [22306]
 
 [[idea]]
 id = "IDEA-0245"
@@ -3240,10 +3454,11 @@ area = "worlds-and-runtime"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-caps/src/world_manifest.rs:74"]
 depends_on = "admin role operation on the host (design #13237, #835)"
 unblocks = "`id world apply` actually setting roles; declarative role management"
+issues = [22307]
 
 [[idea]]
 id = "IDEA-0246"
@@ -3253,10 +3468,11 @@ area = "worlds-and-runtime"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-archive.md"]
 depends_on = "#10662 listing record"
 unblocks = "#10663 hire, #10664 runtime drain, #10665 trust"
+issues = [22308]
 
 [[idea]]
 id = "IDEA-0247"
@@ -3266,10 +3482,11 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/agents-mcp.md"]
 depends_on = "agents v1, #1067 quota work; IDEA-0542"
 unblocks = "multi-agent worlds, owner review"
+issues = [22309]
 
 [[idea]]
 id = "IDEA-0248"
@@ -3293,10 +3510,11 @@ area = "worlds-and-runtime"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-caps/src/account_quota.rs:21"]
 depends_on = "WorldInstance budget install in id-worlds (landed)"
 unblocks = "hub-level account enforcement, runaway-account protection; IDEA-0639"
+issues = [22310]
 
 [[idea]]
 id = "IDEA-0250"
@@ -3306,10 +3524,11 @@ area = "worlds-and-runtime"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "world runtime, admin auth"
 unblocks = "operations, moderation, agent owner review"
+issues = [22311]
 
 [[idea]]
 id = "IDEA-0251"
@@ -3319,10 +3538,11 @@ area = "worlds-and-runtime"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-01T17-54-35Z_design_id_concurrent_world_sessions/2026-11-01T17-54-35Z_design_id_concurrent_world_sessions.md"]
 depends_on = "World session protocol"
 unblocks = "Multi-server/multi-client topology"
+issues = [22312]
 
 [[idea]]
 id = "IDEA-0252"
@@ -3346,10 +3566,11 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-messaging.md"]
 depends_on = "#10712"
 unblocks = "trustworthy public browsing; IDEA-0562, IDEA-0645"
+issues = [22313]
 
 [[idea]]
 id = "IDEA-0254"
@@ -3359,10 +3580,11 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/shells-surfaces.md", "pkgs/id/book/research/design-review.md", "doc/2026-11-08T10-26-00Z_design_id5996_hot_swap_decision/2026-11-08T10-26-00Z_design_id5996_hot_swap_decision.md"]
 depends_on = "Roc library imports, compile economics (#5965); worlds program #5955; World host; module installs"
 unblocks = "programmable worlds, bot games; user-programmable worlds; Live world updates without disconnects"
+issues = [22315]
 
 [[idea]]
 id = "IDEA-0255"
@@ -3386,10 +3608,11 @@ area = "worlds-and-runtime"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/src/hosted_world_partition.rs:155"]
 depends_on = "#3397 open question 1 ruling"
 unblocks = "guest access to partitioned hosted worlds"
+issues = [22316]
 
 [[idea]]
 id = "IDEA-0257"
@@ -3399,10 +3622,11 @@ area = "worlds-and-runtime"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-worlds/src/host.rs:26"]
 depends_on = "host state machine (landed)"
 unblocks = "operating hosted worlds over the network"
+issues = [22318]
 
 [[idea]]
 id = "IDEA-0258"
@@ -3440,10 +3664,11 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-01_design_id558.md"]
 depends_on = "Compile service; world fixtures"
 unblocks = "World authoring adoption"
+issues = [22319]
 
 [[idea]]
 id = "IDEA-0261"
@@ -3467,10 +3692,11 @@ area = "worlds-and-runtime"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/concepts/capabilities.md"]
 depends_on = "role_config types (shipped), admin frames"
 unblocks = "agents-as-citizens role configuration in practice"
+issues = [22320]
 
 [[idea]]
 id = "IDEA-0263"
@@ -3480,10 +3706,11 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-worlds/src/world_session/gesture.rs:27"]
 depends_on = "gesture design Decision 4 revisit"
 unblocks = "multi-touch interaction in worlds on touch shells; IDEA-0662"
+issues = [22321]
 
 [[idea]]
 id = "IDEA-0264"
@@ -3493,10 +3720,11 @@ area = "worlds-and-runtime"
 kind = "idea"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-08T10-26-00Z_design_id_per_user_function_mapping/2026-11-08T10-26-00Z_design_id_per_user_function_mapping.md"]
 depends_on = "Programming model; fuel budgets"
 unblocks = "Programmable worlds; agent play"
+issues = [22322]
 
 [[idea]]
 id = "IDEA-0265"
@@ -3506,10 +3734,11 @@ area = "worlds-and-runtime"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md"]
 depends_on = "Roc-defined worlds"
 unblocks = "World isolation; durable worlds"
+issues = [22323]
 
 [[idea]]
 id = "IDEA-0266"
@@ -3519,10 +3748,11 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-14T19-39-30Z_architecture_portable_world_surfaces/2026-10-14T19-39-30Z_architecture_portable_world_surfaces.md"]
 depends_on = "World presentations; capability ceilings"
 unblocks = "Same world on terminal, web and native surfaces"
+issues = [22324]
 
 [[idea]]
 id = "IDEA-0267"
@@ -3532,10 +3762,11 @@ area = "worlds-and-runtime"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-core/src/presentation_policy.rs:35"]
 depends_on = "#6013 presentation policy"
-unblocks = "graceful presentation degradation across shells"
+unblocks = "graceful presentation degradation across shells, IDEA-0676, IDEA-0677, IDEA-0680"
+issues = [22326]
 
 [[idea]]
 id = "IDEA-0268"
@@ -3572,10 +3803,11 @@ area = "worlds-and-runtime"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules.md", "pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "Scheduled events; cross-world access; scheduled events v1, world runtime"
 unblocks = "Automation inside worlds; always-on worlds, agent wake schedules"
+issues = [22328]
 
 [[idea]]
 id = "IDEA-0271"
@@ -3585,10 +3817,11 @@ area = "worlds-and-runtime"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/scale-hardening.md", "pkgs/id/book/research/scale.md"]
 depends_on = "world limits, stress tiers"
 unblocks = "10x/100x runs (#13087/#13088), hub ceiling trackers #15056/#16266; #15056 hub-ceiling work, honest tier reporting"
+issues = [22329]
 
 [[idea]]
 id = "IDEA-0272"
@@ -3598,10 +3831,11 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/agents-mcp.md"]
 depends_on = "agents as citizens"
 unblocks = "agent teamwork in worlds (#10049–#10054)"
+issues = [22330]
 
 [[idea]]
 id = "IDEA-0273"
@@ -3625,10 +3859,11 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-10T04-58-36Z_design_signed_artifacts/2026-10-10T04-58-36Z_design_signed_artifacts.md"]
 depends_on = "Signed event log"
 unblocks = "Cross-world access rules; removal semantics"
+issues = [22331]
 
 [[idea]]
 id = "IDEA-0275"
@@ -3638,10 +3873,11 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-playbook.md"]
 depends_on = "evidence/app-vectors.json"
 unblocks = "app implementation acceptance"
+issues = [22332]
 
 [[idea]]
 id = "IDEA-0276"
@@ -3651,10 +3887,11 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-measurement.md"]
 depends_on = "Territory or declared second fixture"
 unblocks = "interpreting flat fuel measurements"
+issues = [22334]
 
 [[idea]]
 id = "IDEA-0277"
@@ -3664,10 +3901,11 @@ area = "worlds-and-runtime"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-worlds/src/world_dev.rs:46"]
 depends_on = "#5541, compile and gate+migrate stage measurements"
 unblocks = "a fast world authoring loop"
+issues = [22336]
 
 [[idea]]
 id = "IDEA-0278"
@@ -3677,23 +3915,25 @@ area = "worlds-and-runtime"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-30T19-36-00Z_investigation_world_vm_wasm_portability/2026-10-30T19-36-00Z_investigation_world_vm_wasm_portability.md"]
 depends_on = "Serverless edition"
 unblocks = "Hosted world apps; self-host parity claims"
+issues = [22337]
 
 [[idea]]
 id = "IDEA-0279"
 title = "Zig guest SDK conformance run"
-statement = "The Zig SDK's four helpers and example world are in; the F12.7 conformance run remains as the follow-up slice on #12596."
+statement = "The checked-in Zig counter joined the F12.7 guest conformance matrix in #14470; #12596 records five passing checks."
 area = "worlds-and-runtime"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "landed"
 sources = ["pkgs/id/examples/zig-sdk/README.md:14"]
 depends_on = "#12596 slices 1–3 (landed)"
 unblocks = "Zig as a proven third guest language for worlds"
+issues = [22338]
 
 [[idea]]
 id = "IDEA-0280"
@@ -3717,10 +3957,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/archive-review.md"]
 depends_on = "evidence/archive.csv"
 unblocks = "design-history mining, chapter edits"
+issues = [22339]
 
 [[idea]]
 id = "IDEA-0282"
@@ -3730,10 +3971,11 @@ area = "platform-and-language"
 kind = "idea"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-core/src/holders.rs:31"]
 depends_on = "holder announcement format"
 unblocks = "smaller announcements for very large worlds"
+issues = [22340]
 
 [[idea]]
 id = "IDEA-0283"
@@ -3743,10 +3985,11 @@ area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-import-atproto/src/live.rs:23"]
 depends_on = "full CAR ingest path (landed)"
 unblocks = "stronger trust for live-mirrored records"
+issues = [22341]
 
 [[idea]]
 id = "IDEA-0284"
@@ -3770,10 +4013,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
 depends_on = "Removal semantics"
 unblocks = "Predictable moderation outcomes"
+issues = [22342]
 
 [[idea]]
 id = "IDEA-0286"
@@ -3783,10 +4027,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-graph.md"]
 depends_on = "namespace registry generations"
 unblocks = "navigation contract, name UX"
+issues = [22344]
 
 [[idea]]
 id = "IDEA-0287"
@@ -3796,10 +4041,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/graph.md"]
 depends_on = "B14 matrix, conflict artifacts"
 unblocks = "shared text, mind-map tree merge policy"
+issues = [22345]
 
 [[idea]]
 id = "IDEA-0288"
@@ -3809,10 +4055,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-sync/src/federation/slices/b28_takeover_response.rs:42"]
 depends_on = "claim log (b27), takeover response (b28)"
 unblocks = "reputation-weighted federation trust decisions"
+issues = [22346]
 
 [[idea]]
 id = "IDEA-0289"
@@ -3822,10 +4069,11 @@ area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
 depends_on = "Collab server; signed events"
 unblocks = "Durable documents from live editing"
+issues = [22347]
 
 [[idea]]
 id = "IDEA-0290"
@@ -3835,10 +4083,11 @@ area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-01T16-05-00Z_design_documents_session_frames/2026-11-01T16-05-00Z_design_documents_session_frames.md"]
 depends_on = "World session frames"
 unblocks = "Surface parity for documents and notes"
+issues = [22348]
 
 [[idea]]
 id = "IDEA-0291"
@@ -3848,10 +4097,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
 depends_on = "—"
 unblocks = "Partition-safe capability limits"
+issues = [22349]
 
 [[idea]]
 id = "IDEA-0292"
@@ -3875,10 +4125,11 @@ area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-29T10-45-00Z_investigation_ephemeral_live_data_retention/2026-10-29T10-45-00Z_investigation_ephemeral_live_data_retention.md"]
 depends_on = "Event graph; live streams"
 unblocks = "Retention policy per data class; low-cost live features"
+issues = [22350]
 
 [[idea]]
 id = "IDEA-0294"
@@ -3902,10 +4153,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-02T04-44-00Z_design_group_remove_modes/2026-11-02T04-44-00Z_design_group_remove_modes.md"]
 depends_on = "Group membership events"
 unblocks = "Predictable moderation; content-on-removal policy"
+issues = [22352]
 
 [[idea]]
 id = "IDEA-0296"
@@ -3929,10 +4181,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-caps/src/library_resolution.rs:62"]
 depends_on = "library_gate fetch/verify path"
 unblocks = "fully checked URL library imports"
+issues = [22353]
 
 [[idea]]
 id = "IDEA-0298"
@@ -3942,10 +4195,11 @@ area = "platform-and-language"
 kind = "open-question"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-developer.md"]
 depends_on = "pinned Wasmtime 49.0.6 inspection"
 unblocks = "signed simulation state, replay claims; IDEA-0616"
+issues = [22354]
 
 [[idea]]
 id = "IDEA-0299"
@@ -3955,10 +4209,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-clients.md"]
 depends_on = "widget model, form tokens"
 unblocks = "Linux input parity, Android accessibility"
+issues = [22355]
 
 [[idea]]
 id = "IDEA-0300"
@@ -3982,10 +4237,11 @@ area = "platform-and-language"
 kind = "idea"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
 depends_on = "Fork recovery (preferred path)"
 unblocks = "Preserving real work on the losing fork branch"
+issues = [22357]
 
 [[idea]]
 id = "IDEA-0302"
@@ -3995,10 +4251,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-store/src/search.rs:12"]
 depends_on = "Phase 5 tag search (landed)"
 unblocks = "content search across notes and documents; IDEA-0663"
+issues = [22358]
 
 [[idea]]
 id = "IDEA-0303"
@@ -4008,10 +4265,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/store.md"]
 depends_on = "IndexedDB adoption"
 unblocks = "multi-engine browser support claims"
+issues = [22360]
 
 [[idea]]
 id = "IDEA-0304"
@@ -4021,10 +4279,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/identity-directory-groups.md"]
 depends_on = "delegation model, seitan admission"
 unblocks = "viral group/world growth without authority leaks"
+issues = [22361]
 
 [[idea]]
 id = "IDEA-0305"
@@ -4034,10 +4293,11 @@ area = "platform-and-language"
 kind = "half-design"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/identity-directory-groups.md"]
 depends_on = "signed event graph, directory journal"
 unblocks = "world roles, moderation, knowledge sharing"
+issues = [22362]
 
 [[idea]]
 id = "IDEA-0306"
@@ -4047,10 +4307,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md"]
 depends_on = "Group encryption cost model; device counting"
 unblocks = "Informed group growth decisions"
+issues = [22363]
 
 [[idea]]
 id = "IDEA-0307"
@@ -4060,10 +4321,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-events/src/idset.rs:61"]
 depends_on = "idset expansion (landed)"
 unblocks = "set-size queries for routing decisions"
+issues = [22364]
 
 [[idea]]
 id = "IDEA-0308"
@@ -4073,10 +4335,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "tag claims, capability tiers"
 unblocks = "hosting policy, gallery admission, AGPL/GPL hosting position"
+issues = [22366]
 
 [[idea]]
 id = "IDEA-0309"
@@ -4086,10 +4349,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-provenance.md"]
 depends_on = "#5977 license taxonomy"
 unblocks = "gallery publication, Atlas export evidence"
+issues = [22367]
 
 [[idea]]
 id = "IDEA-0310"
@@ -4099,10 +4363,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/first-apps.md", "doc/2026-11-01_design_id2039.md", "pkgs/id/crates/id-events/src/attestation.rs:3"]
 depends_on = "world journals, replay/verify; Signed events; #2056 epic review round; IDEA-0616, IDEA-0624"
 unblocks = "competitive games, bot battles; Playable posts; competitive games in worlds; production game/match attestation"
+issues = [22368]
 
 [[idea]]
 id = "IDEA-0311"
@@ -4112,10 +4377,11 @@ area = "platform-and-language"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-31T18-03-36Z_investigation_native_tier_tradeoffs/2026-10-31T18-03-36Z_investigation_native_tier_tradeoffs.md"]
 depends_on = "Native Roc tier"
 unblocks = "Performance-critical worlds policy"
+issues = [22369]
 
 [[idea]]
 id = "IDEA-0312"
@@ -4125,10 +4391,11 @@ area = "platform-and-language"
 kind = "idea"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-17T15-00-00Z_architecture_next_stage_platform/2026-10-17T15-00-00Z_architecture_next_stage_platform.md"]
 depends_on = "Phase records through Phase 7"
 unblocks = "Programme sequencing"
+issues = [22370]
 
 [[idea]]
 id = "IDEA-0313"
@@ -4138,10 +4405,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/federation.md"]
 depends_on = "B13 evidence boundary, native signed grants"
 unblocks = "capability handoff design #9143"
+issues = [22371]
 
 [[idea]]
 id = "IDEA-0314"
@@ -4151,10 +4419,11 @@ area = "platform-and-language"
 kind = "idea"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media.md"]
 depends_on = "Multi-hop relay model"
 unblocks = "ID voice and video; IDEA-0644"
+issues = [22372]
 
 [[idea]]
 id = "IDEA-0315"
@@ -4164,23 +4433,25 @@ area = "platform-and-language"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/roadmap-routing.md"]
 depends_on = "frozen census JSON"
 unblocks = "lane pickup, programme sequencing"
+issues = [22373]
 
 [[idea]]
 id = "IDEA-0316"
 title = "Phase 8 scope: causal validity only, no time and witnesses"
-statement = "Whether Phase 8 should permanently exclude time/witness features and cover causal validity only was open, later ruled causal-validity-only."
+statement = "The #802 ruling permanently limits Phase 8 to causal validity. P8.1 time validity and witnesses is not reopened; #1825 and #1827 were closed as superseded, not implemented."
 area = "platform-and-language"
 kind = "open-question"
 size = "S"
 tier = 3
-status = "recorded"
-sources = ["doc/2026-10-13T23-44-27Z_phase_8_open_design_items/2026-10-13T23-44-27Z_phase_8_open_design_items.md"]
+status = "set-aside"
+sources = ["doc/2026-10-13T23-44-27Z_phase_8_open_design_items/2026-10-13T23-44-27Z_phase_8_open_design_items.md", "https://github.com/developing-today/code/issues/802#issuecomment-6599887845"]
 depends_on = "—"
 unblocks = "Phase 8 closure"
+issues = [22374]
 
 [[idea]]
 id = "IDEA-0317"
@@ -4190,10 +4461,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-provenance.md"]
 depends_on = "#9129 versioning, reference representation"
 unblocks = "quotation and annotation features"
+issues = [22375]
 
 [[idea]]
 id = "IDEA-0318"
@@ -4217,10 +4489,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-archive.md"]
 depends_on = "Phase 8 causal-validity boundary, retention tests"
 unblocks = "membership/retention fixtures"
+issues = [22377]
 
 [[idea]]
 id = "IDEA-0320"
@@ -4230,10 +4503,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2146.md"]
 depends_on = "file core, app packaging; Web listeners; app packaging"
 unblocks = "hosted editions, program ecosystem; Program publishing; web listener bindings; IDEA-0605"
+issues = [22378]
 
 [[idea]]
 id = "IDEA-0321"
@@ -4243,10 +4517,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-web/src/routes.rs:1057"]
 depends_on = "—"
 unblocks = "shareable read-only document links"
+issues = [22379]
 
 [[idea]]
 id = "IDEA-0322"
@@ -4256,10 +4531,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-cli/src/publications_runtime.rs:41"]
 depends_on = "publications registry (landed), serve-owned manager"
 unblocks = "dynamic path publication without restart (#2147)"
+issues = [22380]
 
 [[idea]]
 id = "IDEA-0323"
@@ -4269,10 +4545,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/current-issue-map.md"]
 depends_on = "PR-09 hygiene pass"
 unblocks = "lane claiming accuracy"
+issues = [22381]
 
 [[idea]]
 id = "IDEA-0324"
@@ -4282,10 +4559,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-sync/src/serving_limits.rs:19"]
 depends_on = "#5800 §5, reader snapshot path"
 unblocks = "reader-side protection against oversized shares"
+issues = [22383]
 
 [[idea]]
 id = "IDEA-0325"
@@ -4295,10 +4573,11 @@ area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-contracts.md"]
 depends_on = "MCP bridge #7917, messaging #2036"
 unblocks = "retry contract adoption"
+issues = [22384]
 
 [[idea]]
 id = "IDEA-0326"
@@ -4322,10 +4601,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/design/foundations.md"]
 depends_on = "content addressing, metadata model"
 unblocks = "graph navigation, knowledge-layer links"
+issues = [22385]
 
 [[idea]]
 id = "IDEA-0328"
@@ -4335,10 +4615,11 @@ area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-media.md"]
 depends_on = "MediaRef, blob gate"
 unblocks = "thumbnails, previews, seeking"
+issues = [22386]
 
 [[idea]]
 id = "IDEA-0329"
@@ -4348,10 +4629,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-cli/src/commands/serve.rs:655"]
 depends_on = "#2146 phase 2 program-surface routing (partly in id-web)"
 unblocks = "per-listener content selection in `id serve`"
+issues = [22387]
 
 [[idea]]
 id = "IDEA-0330"
@@ -4389,10 +4671,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-11-08T09-12-27Z_design_id-self-hosting-interop-stance/2026-11-08T09-12-27Z_design_id-self-hosting-interop-stance.md"]
 depends_on = "Adapter conformance harness"
 unblocks = "Third-party implementations; federation trust"
+issues = [22388]
 
 [[idea]]
 id = "IDEA-0333"
@@ -4402,10 +4685,11 @@ area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-graph.md"]
 depends_on = "deletion states, internal cursor"
 unblocks = "safe history APIs"
+issues = [22389]
 
 [[idea]]
 id = "IDEA-0334"
@@ -4415,10 +4699,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "L"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/src/serve_proxy.rs:30"]
 depends_on = "serve-proxy codec and legs (landed)"
 unblocks = "a complete serve-proxy broker"
+issues = [22390]
 
 [[idea]]
 id = "IDEA-0335"
@@ -4428,10 +4713,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/TODO.md"]
 depends_on = "Envelope transport; server identity"
 unblocks = "Server-side sharing without a client intermediary"
+issues = [22391]
 
 [[idea]]
 id = "IDEA-0336"
@@ -4441,10 +4727,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-clients.md"]
 depends_on = "id world dev promotion path"
 unblocks = "Morphic-style live inspection and editing"
+issues = [22392]
 
 [[idea]]
 id = "IDEA-0337"
@@ -4454,10 +4741,11 @@ area = "platform-and-language"
 kind = "open-question"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-caps/src/owner_review.rs:24"]
 depends_on = "#6301 open question 3 ruling"
 unblocks = "less repetitive owner approval for agent actions"
+issues = [22393]
 
 [[idea]]
 id = "IDEA-0338"
@@ -4467,10 +4755,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-caps/src/agent_majority.rs:45"]
 depends_on = "agent_delegation / role_config profile"
 unblocks = "bounded multi-agent worlds"
+issues = [22394]
 
 [[idea]]
 id = "IDEA-0339"
@@ -4480,10 +4769,11 @@ area = "platform-and-language"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/archive-review.md"]
 depends_on = "supersession note"
 unblocks = "correct federation history claims"
+issues = [22395]
 
 [[idea]]
 id = "IDEA-0340"
@@ -4507,10 +4797,11 @@ area = "platform-and-language"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/book/research/research-developer.md"]
 depends_on = "publisher trust roles"
 unblocks = "safe update channels, distribution"
+issues = [22396]
 
 [[idea]]
 id = "IDEA-0342"
@@ -4520,10 +4811,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/examples/roc-world/ABI.md:14"]
 depends_on = "ABI specification (landed)"
 unblocks = "safe evolution of the Roc guest ABI; IDEA-0609, IDEA-0613, IDEA-0650"
+issues = [22397]
 
 [[idea]]
 id = "IDEA-0343"
@@ -4533,10 +4825,11 @@ area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
 depends_on = "Event store frontiers"
 unblocks = "Debuggable sync and membership state"
+issues = [22402]
 
 [[idea]]
 id = "IDEA-0344"
@@ -4560,10 +4853,11 @@ area = "clients-and-shells"
 kind = "todo"
 size = "S"
 tier = 3
-status = "recorded"
+status = "open-issue"
 sources = ["pkgs/id/crates/id-native-shell/src/render.rs:18"]
 depends_on = "font asset packaging in the Bevy shell"
 unblocks = "faithful terminal styling in the native shell"
+issues = [22404]
 
 [[idea]]
 id = "IDEA-0346"
@@ -4880,7 +5174,7 @@ status = "open-issue"
 sources = ["pkgs/id/book/research/research-graph.md"]
 issues = [21852]
 depends_on = "partial replication #5800"
-unblocks = "offline graph apps, travel workflows"
+unblocks = "offline graph apps, travel workflows, IDEA-0671, IDEA-0672, IDEA-0675"
 
 [[idea]]
 id = "IDEA-0370"
@@ -5977,7 +6271,7 @@ tier = 3
 status = "partially-landed"
 sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
 depends_on = "—; IDEA-0552, IDEA-0578, IDEA-0634"
-unblocks = "—; IDEA-0484, IDEA-0601, IDEA-0602, IDEA-0603; IDEA-0667"
+unblocks = "—; IDEA-0484, IDEA-0601, IDEA-0602, IDEA-0603; IDEA-0667, IDEA-0669"
 
 [[idea]]
 id = "IDEA-0453"
@@ -6346,6 +6640,7 @@ status = "open-issue"
 sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
 depends_on = "Track D specialization declarations; IDEA-0471 declared levels"
 unblocks = "informed joining; per-world rule legibility; IDEA-0579"
+issues = [18843]
 
 [[idea]]
 id = "IDEA-0480"
@@ -6701,6 +6996,7 @@ status = "open-issue"
 sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)"]
 depends_on = "IDEA-0468; release manifest (releases chapter)"
 unblocks = "safe host upgrades; world backup restore; IDEA-0513"
+
 [[idea]]
 id = "IDEA-0507"
 title = "Unknown-schema-version reader contract"
@@ -6713,6 +7009,7 @@ status = "open-issue"
 sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)"]
 depends_on = "namespace registry generation checks"
 unblocks = "offline documents carrying newer schemas"
+
 [[idea]]
 id = "IDEA-0508"
 title = "Account governance surface: who can sign, deny, help"
@@ -6725,6 +7022,7 @@ status = "open-issue"
 sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)", "pkgs/id/book/research/lifecycle.md"]
 depends_on = "keyset chain; recovery-code and guardian flows"
 unblocks = "identity recovery UX; #5684/#5884 surfaces; IDEA-0509"
+
 [[idea]]
 id = "IDEA-0509"
 title = "World governance as chain events"
@@ -6737,6 +7035,7 @@ status = "open-issue"
 sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)"]
 depends_on = "IDEA-0508; world operator identity"
 unblocks = "accountable moderation; contested-action evidence; IDEA-0510"
+
 [[idea]]
 id = "IDEA-0510"
 title = "Abuse controls at the grant"
@@ -6749,6 +7048,7 @@ status = "open-issue"
 sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)"]
 depends_on = "grant machinery; IDEA-0509"
 unblocks = "first public worlds; directory listings; IDEA-0512"
+
 [[idea]]
 id = "IDEA-0511"
 title = "Accessibility fixtures as a cross-shell release gate"
@@ -6761,6 +7061,7 @@ status = "open-issue"
 sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)", "pkgs/id/book/research/research-clients.md"]
 depends_on = "shell conformance gate (#12821)"
 unblocks = "truthful per-platform accessibility claims; IDEA-0640"
+
 [[idea]]
 id = "IDEA-0512"
 title = "Signed world/app listing records"
@@ -6773,6 +7074,7 @@ status = "open-issue"
 sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)"]
 depends_on = "IDEA-0510; gallery operator policy"
 unblocks = "world discovery without a central catalog"
+
 [[idea]]
 id = "IDEA-0513"
 title = "World backup contract with rehearsed restore"
@@ -6785,6 +7087,7 @@ status = "open-issue"
 sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)", "pkgs/id/book/research/lifecycle.md"]
 depends_on = "IDEA-0506; journal capture format"
 unblocks = "participant data safety; hosting changes; IDEA-0648"
+
 [[idea]]
 id = "IDEA-0516"
 title = "The six-cliff load-test programme"
@@ -6797,6 +7100,7 @@ status = "open-issue"
 sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
 depends_on = "world_bench harness; #6304 scale spine"
 unblocks = "#13088 100x feasibility; capacity honesty; IDEA-0517, IDEA-0518, IDEA-0519, IDEA-0521"
+issues = [18847]
 
 [[idea]]
 id = "IDEA-0517"
@@ -6979,7 +7283,7 @@ tier = 2
 status = "recorded"
 sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
 depends_on = "IDEA-0453"
-unblocks = "conformance kit component checks; specialization declarations; IDEA-0537, IDEA-0539"
+unblocks = "conformance kit component checks; specialization declarations; IDEA-0537, IDEA-0539, IDEA-0679"
 
 [[idea]]
 id = "IDEA-0533"
@@ -8355,7 +8659,7 @@ tier = 2
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#103-the-5-year-no-stranded-world-guarantee-four-concrete-mechanisms", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
 depends_on = "IDEA-0170, IDEA-0175, IDEA-0268, IDEA-0269, IDEA-0444, IDEA-0647, IDEA-0650, IDEA-0654, IDEA-0655"
-unblocks = "—"
+unblocks = "IDEA-0682"
 
 [[idea]]
 id = "IDEA-0634"
@@ -8657,6 +8961,7 @@ status = "recorded"
 sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
 depends_on = "IDEA-0126, IDEA-0449"
 unblocks = "—"
+
 [[idea]]
 id = "IDEA-0657"
 title = "Godot presenter for Sketch on desktop and web"
@@ -8721,8 +9026,8 @@ area = "apps"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/21845"]
+status = "partially-landed"
+sources = ["https://github.com/developing-today/code/issues/21845", "https://github.com/developing-today/code/pull/21867"]
 issues = [21845]
 depends_on = "IDEA-0004, IDEA-0019"
 unblocks = "—"
@@ -8750,10 +9055,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["https://github.com/developing-today/code/issues/21851", "https://github.com/developing-today/code/pull/21883", "https://github.com/dezren39/fleet/actions/runs/48693732966/job/149675477487", "https://github.com/dezren39/fleet/actions/runs/48695437064/job/149681294907"]
-issues = [21851, 21887]
+sources = ["https://github.com/developing-today/code/issues/21851", "https://github.com/developing-today/code/pull/21883", "https://github.com/dezren39/fleet/actions/runs/48693732966/job/149675477487", "https://github.com/dezren39/fleet/actions/runs/48695437064/job/149681294907", "https://github.com/developing-today/code/pull/21922", "https://github.com/developing-today/code/pull/21995", "https://github.com/developing-today/code/pull/22580"]
+issues = [21851, 21887, 22571, 22576]
 depends_on = "IDEA-0093, IDEA-0302, IDEA-0646"
-unblocks = "—"
+unblocks = "IDEA-0670, IDEA-0674"
 
 [[idea]]
 id = "IDEA-0667"
@@ -8763,8 +9068,218 @@ area = "apps"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/21850"]
+status = "partially-landed"
+sources = ["https://github.com/developing-today/code/issues/21850", "https://github.com/developing-today/code/pull/21864", "https://github.com/developing-today/code/pull/22053", "https://github.com/developing-today/code/pull/22583", "https://github.com/developing-today/code/pull/22601"]
 issues = [21850]
 depends_on = "IDEA-0452"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0668"
+title = "Meeting planner across time zones"
+statement = "Use one IANA-aware planner to find a shared work interval and export identical iCalendar data from web and terminal."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "landed"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22574", "https://github.com/developing-today/code/pull/22579"]
+issues = [22574]
+depends_on = "—"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0669"
+title = "Study decks with private review history"
+statement = "Exchange a public deck between hosts without disclosing private grades, then resume from a separate personal snapshot."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22572"]
+issues = [22572]
+depends_on = "IDEA-0452"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0670"
+title = "Exact quotation from a permitted source"
+statement = "Use a revision, quote and context to distinguish exact, missing and ambiguous passages after a document changes."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22586"]
+issues = [22586]
+depends_on = "IDEA-0663"
+unblocks = "IDEA-0673"
+
+[[idea]]
+id = "IDEA-0671"
+title = "Shared equipment loans"
+statement = "Borrow and return by manual identifier with an optional scan and explicit concurrent-loan conflicts."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22588"]
+issues = [22588]
+depends_on = "IDEA-0369"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0672"
+title = "Offline field forms"
+statement = "Preserve typed answers, attachment omissions and the form version through an interrupted submission."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22589"]
+issues = [22589]
+depends_on = "IDEA-0369"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0673"
+title = "Portable reading shelf"
+statement = "Organize references in overlapping collections and retain passage resolution and provenance on export."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22590"]
+issues = [22590]
+depends_on = "IDEA-0670"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0674"
+title = "Reversible paperwork inbox"
+statement = "Triage duplicate receipts and manuals without overwriting distinct originals and retain authorized local search."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22591"]
+issues = [22591]
+depends_on = "IDEA-0118, IDEA-0663"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0675"
+title = "Offline departure cards"
+statement = "Resolve calendar exceptions and after-midnight departures from a bounded static timetable on two hosts."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22592"]
+issues = [22592]
+depends_on = "IDEA-0369"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0676"
+title = "Task continuity across adaptive windows"
+statement = "Preserve a draft, selection and pending operation across folds, split panes, resize and restore."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22593"]
+issues = [22593]
+depends_on = "IDEA-0267"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0677"
+title = "Shared TV projection with private companion"
+statement = "Use a remote to navigate a bounded projection with explicit expiry and redaction on viewer change."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22594"]
+issues = [22594]
+depends_on = "IDEA-0267"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0678"
+title = "Reversible typed app handoff"
+statement = "Open a selected date in a calendar draft with explicit field selection, cancellation and file fallback."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22595"]
+issues = [22595]
+depends_on = "IDEA-0004"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0679"
+title = "Switch and refreshable braille task proof"
+statement = "Complete one real task using OS scanning and braille routing and record physical outcomes independently."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22577"]
+issues = [22577]
+depends_on = "IDEA-0532"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0680"
+title = "Checklist glance on watch surfaces"
+statement = "Resume one permitted item from a wearable with ambient redaction and a stale-state indicator."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22596"]
+issues = [22596]
+depends_on = "IDEA-0267"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0681"
+title = "Significant properties of migrated originals"
+statement = "Record the original and migrated representation and compare meaningful fields independently of file checksums."
+area = "identity"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22585"]
+issues = [22585]
+depends_on = "IDEA-0118"
+unblocks = "IDEA-0682"
+
+[[idea]]
+id = "IDEA-0682"
+title = "Offline app recovery kit"
+statement = "Reopen a preserved app on a clean machine using a rights-cleared dependency set, with a readable fallback and explicit loss report."
+area = "apps"
+kind = "proposal"
+size = "L"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22587"]
+issues = [22587]
+depends_on = "IDEA-0633, IDEA-0681"
 unblocks = "—"
