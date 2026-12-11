@@ -63,6 +63,7 @@ pub mod lease_map;
 pub mod lease_delegation;
 pub mod lease_signed;
 pub mod location_ref;
+pub mod localization;
 pub mod login_binding;
 pub mod membership;
 pub mod migration_control;

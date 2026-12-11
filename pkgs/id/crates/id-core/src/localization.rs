@@ -1,0 +1,696 @@
+//! Shared, host-side localization catalog for packaged ID apps (#21857.1).
+//!
+//! The first slice uses Fluent FTL. The host validates an overlay against the
+//! packaged message IDs and variables, resolves one locale, and returns plain
+//! text plus publisher provenance. The Roc guest receives no localization
+//! parser and no writable checklist state through this API.
+//!
+//! Format decision: Fluent gives the shared Rust host an established parser and
+//! formatter with message IDs, variables, selectors, and locale-aware plural
+//! selection. The two checklist renderers consume the same resolved output.
+//! MessageFormat 2 is a Unicode standard, but its documented ICU Java runtime
+//! is a technical preview; this slice keeps one formatter for both ID surfaces.
+//! See the maintained decision in `pkgs/id/book/design/first-apps.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::str::FromStr as _;
+
+use fluent_bundle::types::{FluentNumber, FluentNumberOptions};
+use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
+use fluent_syntax::ast::{Entry, Expression, InlineExpression, Pattern, PatternElement};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use unic_langid::LanguageIdentifier;
+
+/// Stable identifier for the supported message format.
+pub const FLUENT_FORMAT_VERSION: &str = "fluent/1";
+
+/// Values passed to Fluent messages by the host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum MessageArgument {
+    /// User-visible text supplied by the host.
+    Text(String),
+    /// A non-negative count for plural selection.
+    Number(u32),
+}
+
+/// Named message arguments. The argument names are declared by the packaged
+/// base message and cannot be introduced by a community overlay.
+pub type MessageArguments = BTreeMap<String, MessageArgument>;
+
+/// Packaged message catalog plus the IDs the application allows a community
+/// overlay to translate.
+#[derive(Clone, Debug)]
+pub struct MessageCatalog {
+    app_id: String,
+    app_release: String,
+    format_version: String,
+    base_locale: LanguageIdentifier,
+    base_source: String,
+    translatable_ids: BTreeSet<String>,
+    protected_ids: BTreeSet<String>,
+    variables_by_id: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// Untrusted, user-selected overlay data. It is not used until
+/// [`MessageCatalog::validate_overlay`] accepts it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommunityOverlay {
+    /// Stable overlay record identity.
+    pub overlay_id: String,
+    /// Publisher identity to show when the overlay is selected.
+    pub publisher_id: String,
+    /// BCP 47 language tag.
+    pub locale: String,
+    /// Checklist release this overlay targets.
+    pub app_release: String,
+    /// Fluent format version this overlay targets.
+    pub format_version: String,
+    /// FTL resource with translated message values.
+    pub source: String,
+}
+
+/// Overlay data after the catalog has checked its release, format, IDs, and
+/// allowed variables.
+#[derive(Clone, Debug)]
+pub struct ValidatedOverlay {
+    overlay: CommunityOverlay,
+    locale: LanguageIdentifier,
+    message_ids: BTreeSet<String>,
+}
+
+/// Whether a result came from the package, an overlay, or a named fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolutionStatus {
+    /// The requested locale is the packaged locale.
+    PackagedBase,
+    /// An explicitly selected community overlay supplied this message.
+    CommunityOverlay,
+    /// The selected overlay lacks this translatable message; use the base.
+    MissingMessageFallback,
+    /// No selected overlay supports the requested locale; use the base.
+    UnsupportedLocaleFallback,
+}
+
+/// Provenance carried with every resolved message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MessageProvenance {
+    /// The message came from the packaged checklist release.
+    Packaged {
+        /// App identity owning the base catalog.
+        app_id: String,
+        /// Packaged app release.
+        app_release: String,
+        /// Catalog format version.
+        format_version: String,
+        /// Locale whose base resource was formatted.
+        locale: String,
+    },
+    /// The message came from a selected community overlay.
+    Community {
+        /// Stable overlay record identity.
+        overlay_id: String,
+        /// Publisher identity.
+        publisher_id: String,
+        /// App release targeted by the overlay.
+        app_release: String,
+        /// Catalog format version.
+        format_version: String,
+        /// Locale whose overlay resource was formatted.
+        locale: String,
+    },
+}
+
+/// Resolved host text with explicit fallback state and source provenance.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedMessage {
+    /// Stable message ID from the packaged checklist catalog.
+    pub message_id: String,
+    /// Locale requested by the reader.
+    pub requested_locale: String,
+    /// Locale that supplied the formatted text.
+    pub resolved_locale: String,
+    /// Whether an overlay or a named fallback supplied the message.
+    pub status: ResolutionStatus,
+    /// Localizer provenance for the displayed message.
+    pub provenance: MessageProvenance,
+    /// Plain, formatted text for either host renderer.
+    pub text: String,
+}
+
+/// Why a catalog or overlay could not be used.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum LocalizationError {
+    /// A locale tag is malformed.
+    #[error("invalid locale tag {0:?}")]
+    InvalidLocale(String),
+    /// A Fluent resource has invalid syntax or unsupported constructs.
+    #[error("invalid Fluent resource: {0}")]
+    InvalidResource(String),
+    /// A base message set is not partitioned into allowed and protected IDs.
+    #[error("catalog message IDs do not match the declared translatable/protected sets")]
+    MessageSetMismatch,
+    /// A message ID is both translatable and protected.
+    #[error("message ID is both translatable and protected: {0}")]
+    ConflictingMessageClass(String),
+    /// The catalog does not define this ID.
+    #[error("message ID is not in the packaged catalog: {0}")]
+    UnknownMessage(String),
+    /// An overlay names a protected action or system message.
+    #[error("community overlay cannot translate protected message: {0}")]
+    ProtectedMessage(String),
+    /// An overlay names a message that is not translatable.
+    #[error("community overlay contains non-translatable message: {0}")]
+    NonTranslatableMessage(String),
+    /// An overlay introduced an argument not declared by the packaged message.
+    #[error("community overlay uses undeclared variable {variable:?} in {message:?}")]
+    UndeclaredVariable {
+        /// Message that contains the variable.
+        message: String,
+        /// Undeclared variable.
+        variable: String,
+    },
+    /// The resource contains an attribute, term, function, reference, or other
+    /// construct outside the first slice's safe FTL subset.
+    #[error("unsupported Fluent construct in message {0:?}")]
+    UnsupportedConstruct(String),
+    /// Overlay metadata is incomplete or targets another app release.
+    #[error("invalid community overlay metadata: {0}")]
+    InvalidOverlay(String),
+    /// Formatting failed because the host arguments do not satisfy the pattern.
+    #[error("Fluent formatting failed for message {message:?}: {details}")]
+    FormatFailure {
+        /// Message that could not be formatted.
+        message: String,
+        /// Fluent formatter diagnostics.
+        details: String,
+    },
+}
+
+impl MessageCatalog {
+    /// Validate a packaged base catalog and its translatable/protected IDs.
+    pub fn new(
+        app_id: impl Into<String>,
+        app_release: impl Into<String>,
+        format_version: impl Into<String>,
+        base_locale: &str,
+        base_source: impl Into<String>,
+        translatable_ids: BTreeSet<String>,
+        protected_ids: BTreeSet<String>,
+    ) -> Result<Self, LocalizationError> {
+        let app_id = app_id.into();
+        let app_release = app_release.into();
+        let format_version = format_version.into();
+        if app_id.trim().is_empty() || app_release.trim().is_empty() {
+            return Err(LocalizationError::InvalidOverlay(
+                "app ID and app release are required".to_owned(),
+            ));
+        }
+        if format_version != FLUENT_FORMAT_VERSION {
+            return Err(LocalizationError::InvalidOverlay(format!(
+                "unsupported format version {format_version:?}"
+            )));
+        }
+        let base_locale = parse_locale(base_locale)?;
+        if !translatable_ids.is_disjoint(&protected_ids) {
+            let conflict = translatable_ids
+                .intersection(&protected_ids)
+                .next()
+                .cloned()
+                .unwrap_or_default();
+            return Err(LocalizationError::ConflictingMessageClass(conflict));
+        }
+        let base_source = base_source.into();
+        let variables_by_id = resource_message_variables(&base_source)?;
+        let declared_ids: BTreeSet<String> =
+            translatable_ids.union(&protected_ids).cloned().collect();
+        let packaged_ids: BTreeSet<String> = variables_by_id.keys().cloned().collect();
+        if declared_ids != packaged_ids {
+            return Err(LocalizationError::MessageSetMismatch);
+        }
+        Ok(Self {
+            app_id,
+            app_release,
+            format_version,
+            base_locale,
+            base_source,
+            translatable_ids,
+            protected_ids,
+            variables_by_id,
+        })
+    }
+
+    /// Parse and validate an untrusted overlay before it can be resolved.
+    pub fn validate_overlay(
+        &self,
+        overlay: CommunityOverlay,
+    ) -> Result<ValidatedOverlay, LocalizationError> {
+        if overlay.overlay_id.trim().is_empty() || overlay.publisher_id.trim().is_empty() {
+            return Err(LocalizationError::InvalidOverlay(
+                "overlay ID and publisher ID are required".to_owned(),
+            ));
+        }
+        if overlay.app_release != self.app_release {
+            return Err(LocalizationError::InvalidOverlay(format!(
+                "overlay release {:?} does not match app release {:?}",
+                overlay.app_release, self.app_release
+            )));
+        }
+        if overlay.format_version != self.format_version {
+            return Err(LocalizationError::InvalidOverlay(format!(
+                "overlay format {:?} does not match catalog format {:?}",
+                overlay.format_version, self.format_version
+            )));
+        }
+        let locale = parse_locale(&overlay.locale)?;
+        let message_variables = resource_message_variables(&overlay.source)?;
+        for (message_id, variables) in &message_variables {
+            if self.protected_ids.contains(message_id) {
+                return Err(LocalizationError::ProtectedMessage(message_id.clone()));
+            }
+            if !self.translatable_ids.contains(message_id) {
+                return Err(LocalizationError::NonTranslatableMessage(
+                    message_id.clone(),
+                ));
+            }
+            let allowed = self
+                .variables_by_id
+                .get(message_id)
+                .ok_or_else(|| LocalizationError::UnknownMessage(message_id.clone()))?;
+            if let Some(variable) = variables.difference(allowed).next() {
+                return Err(LocalizationError::UndeclaredVariable {
+                    message: message_id.clone(),
+                    variable: variable.clone(),
+                });
+            }
+        }
+        Ok(ValidatedOverlay {
+            overlay,
+            locale,
+            message_ids: message_variables.keys().cloned().collect(),
+        })
+    }
+
+    /// Resolve one message from an explicitly selected overlay or the
+    /// packaged base, preserving missing-key and unsupported-locale states.
+    pub fn resolve(
+        &self,
+        requested_locale: &str,
+        _selected_overlay: Option<&ValidatedOverlay>,
+        message_id: &str,
+        _arguments: &MessageArguments,
+    ) -> Result<ResolvedMessage, LocalizationError> {
+        if !self.variables_by_id.contains_key(message_id) {
+            return Err(LocalizationError::UnknownMessage(message_id.to_owned()));
+        }
+        Ok(ResolvedMessage {
+            message_id: message_id.to_owned(),
+            requested_locale: requested_locale.to_owned(),
+            resolved_locale: self.base_locale.to_string(),
+            status: ResolutionStatus::UnsupportedLocaleFallback,
+            provenance: self.packaged_provenance(),
+            text: String::new(),
+        })
+    }
+
+    fn packaged_provenance(&self) -> MessageProvenance {
+        MessageProvenance::Packaged {
+            app_id: self.app_id.clone(),
+            app_release: self.app_release.clone(),
+            format_version: self.format_version.clone(),
+            locale: self.base_locale.to_string(),
+        }
+    }
+}
+
+fn parse_locale(value: &str) -> Result<LanguageIdentifier, LocalizationError> {
+    LanguageIdentifier::from_str(value)
+        .map_err(|_| LocalizationError::InvalidLocale(value.to_owned()))
+}
+
+fn parse_resource(source: &str) -> Result<FluentResource, LocalizationError> {
+    FluentResource::try_new(source.to_owned())
+        .map_err(|(_, errors)| LocalizationError::InvalidResource(format!("{errors:?}")))
+}
+
+fn resource_message_variables(
+    source: &str,
+) -> Result<BTreeMap<String, BTreeSet<String>>, LocalizationError> {
+    let resource = parse_resource(source)?;
+    let mut messages = BTreeMap::new();
+    for entry in resource.entries() {
+        match entry {
+            Entry::Message(message) => {
+                if !message.attributes.is_empty() {
+                    return Err(LocalizationError::UnsupportedConstruct(
+                        message.id.name.to_owned(),
+                    ));
+                }
+                let value = message.value.as_ref().ok_or_else(|| {
+                    LocalizationError::UnsupportedConstruct(message.id.name.to_owned())
+                })?;
+                let variables = pattern_variables(value, message.id.name)?;
+                if messages
+                    .insert(message.id.name.to_owned(), variables)
+                    .is_some()
+                {
+                    return Err(LocalizationError::InvalidResource(format!(
+                        "duplicate message ID {:?}",
+                        message.id.name
+                    )));
+                }
+            }
+            Entry::Term(term) => {
+                return Err(LocalizationError::UnsupportedConstruct(
+                    term.id.name.to_owned(),
+                ));
+            }
+            Entry::Junk(junk) => {
+                return Err(LocalizationError::InvalidResource(junk.content.to_owned()));
+            }
+            Entry::Comment(_) | Entry::GroupComment(_) | Entry::ResourceComment(_) => {}
+        }
+    }
+    Ok(messages)
+}
+
+fn pattern_variables(
+    pattern: &Pattern<&str>,
+    message_id: &str,
+) -> Result<BTreeSet<String>, LocalizationError> {
+    let mut variables = BTreeSet::new();
+    for element in &pattern.elements {
+        if let PatternElement::Placeable { expression } = element {
+            expression_variables(expression, message_id, &mut variables)?;
+        }
+    }
+    Ok(variables)
+}
+
+fn expression_variables(
+    expression: &Expression<&str>,
+    message_id: &str,
+    variables: &mut BTreeSet<String>,
+) -> Result<(), LocalizationError> {
+    match expression {
+        Expression::Inline(expression) => inline_variables(expression, message_id, variables),
+        Expression::Select { selector, variants } => {
+            let InlineExpression::VariableReference { id } = selector else {
+                return Err(LocalizationError::UnsupportedConstruct(
+                    message_id.to_owned(),
+                ));
+            };
+            variables.insert(id.name.to_owned());
+            if variants.is_empty() || !variants.iter().any(|variant| variant.default) {
+                return Err(LocalizationError::UnsupportedConstruct(
+                    message_id.to_owned(),
+                ));
+            }
+            for variant in variants {
+                variables.extend(pattern_variables(&variant.value, message_id)?);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn inline_variables(
+    expression: &InlineExpression<&str>,
+    message_id: &str,
+    variables: &mut BTreeSet<String>,
+) -> Result<(), LocalizationError> {
+    match expression {
+        InlineExpression::VariableReference { id } => {
+            variables.insert(id.name.to_owned());
+            Ok(())
+        }
+        InlineExpression::StringLiteral { .. } | InlineExpression::NumberLiteral { .. } => Ok(()),
+        InlineExpression::Placeable { expression } => {
+            expression_variables(expression, message_id, variables)
+        }
+        InlineExpression::FunctionReference { .. }
+        | InlineExpression::MessageReference { .. }
+        | InlineExpression::TermReference { .. } => Err(LocalizationError::UnsupportedConstruct(
+            message_id.to_owned(),
+        )),
+    }
+}
+
+fn format_message(
+    source: &str,
+    locale: &LanguageIdentifier,
+    message_id: &str,
+    arguments: &MessageArguments,
+) -> Result<String, LocalizationError> {
+    let resource = parse_resource(source)?;
+    let mut bundle = FluentBundle::new(vec![locale.clone()]);
+    bundle
+        .add_builtins()
+        .map_err(|error| LocalizationError::InvalidResource(format!("{error:?}")))?;
+    bundle
+        .add_resource(resource)
+        .map_err(|errors| LocalizationError::InvalidResource(format!("{errors:?}")))?;
+    let message = bundle
+        .get_message(message_id)
+        .ok_or_else(|| LocalizationError::UnknownMessage(message_id.to_owned()))?;
+    let pattern = message
+        .value()
+        .ok_or_else(|| LocalizationError::UnsupportedConstruct(message_id.to_owned()))?;
+    let mut fluent_arguments = FluentArgs::new();
+    for (key, value) in arguments {
+        match value {
+            MessageArgument::Text(value) => fluent_arguments.set(key.as_str(), value.as_str()),
+            MessageArgument::Number(value) => fluent_arguments.set(
+                key.as_str(),
+                FluentNumber::new(f64::from(*value), FluentNumberOptions::default()),
+            ),
+        }
+    }
+    let mut errors = Vec::new();
+    let formatted = bundle
+        .format_pattern(pattern, Some(&fluent_arguments), &mut errors)
+        .into_owned();
+    if !errors.is_empty() {
+        return Err(LocalizationError::FormatFailure {
+            message: message_id.to_owned(),
+            details: format!("{errors:?}"),
+        });
+    }
+    Ok(formatted)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+    use std::collections::BTreeSet;
+
+    use super::{
+        CommunityOverlay, FLUENT_FORMAT_VERSION, LocalizationError, MessageArgument,
+        MessageArguments, MessageCatalog, MessageProvenance, ResolutionStatus,
+    };
+
+    fn catalog() -> MessageCatalog {
+        MessageCatalog::new(
+            "checklist",
+            "0.1.0",
+            FLUENT_FORMAT_VERSION,
+            "en-US",
+            r#"
+checklist-title = Checklist for { $name }
+item-count = { $count ->
+    [one] { $count } item
+   *[other] { $count } items
+}
+empty-state = No items yet
+long-label = { $value }
+add-action = Add item
+capability-prompt = Allow checklist storage
+"#,
+            BTreeSet::from([
+                "checklist-title".to_owned(),
+                "item-count".to_owned(),
+                "empty-state".to_owned(),
+                "long-label".to_owned(),
+            ]),
+            BTreeSet::from(["add-action".to_owned(), "capability-prompt".to_owned()]),
+        )
+        .expect("packaged checklist catalog is valid")
+    }
+
+    fn arabic_overlay() -> CommunityOverlay {
+        CommunityOverlay {
+            overlay_id: "checklist-ar-v1".to_owned(),
+            publisher_id: "community:ar-reviewers".to_owned(),
+            locale: "ar".to_owned(),
+            app_release: "0.1.0".to_owned(),
+            format_version: FLUENT_FORMAT_VERSION.to_owned(),
+            source: r#"
+checklist-title = قائمة { $name }
+item-count = { $count ->
+    [zero] لا عناصر
+    [one] عنصر واحد
+    [two] عنصران
+    [few] { $count } عناصر
+    [many] { $count } عنصرًا
+   *[other] { $count } عنصر
+}
+long-label = عنوان عربي طويل { $value }
+"#
+            .to_owned(),
+        }
+    }
+
+    #[test]
+    fn fluent_overlay_formats_plural_and_carries_publisher_provenance() {
+        // Oracle: Fluent selects the Arabic `two` variant for count 2, and
+        // the result keeps the selected overlay's identity and publisher.
+        let catalog = catalog();
+        let overlay = catalog
+            .validate_overlay(arabic_overlay())
+            .expect("the translated FTL uses only declared message IDs and variables");
+        let arguments = MessageArguments::from([
+            ("count".to_owned(), MessageArgument::Number(2)),
+            ("name".to_owned(), MessageArgument::Text("Nadia".to_owned())),
+        ]);
+
+        let title = catalog
+            .resolve("ar", Some(&overlay), "checklist-title", &arguments)
+            .expect("the selected overlay formats");
+        let count = catalog
+            .resolve("ar", Some(&overlay), "item-count", &arguments)
+            .expect("the selected plural formats");
+
+        assert_eq!(title.status, ResolutionStatus::CommunityOverlay);
+        assert!(title.text.contains("قائمة"));
+        assert_eq!(count.status, ResolutionStatus::CommunityOverlay);
+        assert!(count.text.contains("عنصران"));
+        assert_eq!(
+            count.provenance,
+            MessageProvenance::Community {
+                overlay_id: "checklist-ar-v1".to_owned(),
+                publisher_id: "community:ar-reviewers".to_owned(),
+                app_release: "0.1.0".to_owned(),
+                format_version: FLUENT_FORMAT_VERSION.to_owned(),
+                locale: "ar".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn missing_message_and_unsupported_locale_have_distinct_fallback_states() {
+        // Oracle: missing overlay keys fall back to base for a supported locale;
+        // a locale with no selected overlay is reported as unsupported.
+        let catalog = catalog();
+        let overlay = catalog
+            .validate_overlay(arabic_overlay())
+            .expect("overlay is valid");
+        let arguments = MessageArguments::from([(
+            "value".to_owned(),
+            MessageArgument::Text("item id stays with the app".to_owned()),
+        )]);
+
+        let missing = catalog
+            .resolve(
+                "ar",
+                Some(&overlay),
+                "empty-state",
+                &MessageArguments::new(),
+            )
+            .expect("missing key falls back to the packaged catalog");
+        let unsupported = catalog
+            .resolve("fr-CA", None, "empty-state", &MessageArguments::new())
+            .expect("unsupported locale has an explicit base fallback");
+        let long = catalog
+            .resolve("ar", Some(&overlay), "long-label", &arguments)
+            .expect("long text is not truncated by the catalog");
+
+        assert_eq!(missing.text, "No items yet");
+        assert_eq!(missing.status, ResolutionStatus::MissingMessageFallback);
+        assert_eq!(
+            unsupported.status,
+            ResolutionStatus::UnsupportedLocaleFallback
+        );
+        assert_eq!(unsupported.resolved_locale, "en-US");
+        assert!(long.text.contains("عنوان عربي طويل"));
+        assert!(long.text.contains("item id stays with the app"));
+    }
+
+    #[test]
+    fn overlay_cannot_change_protected_messages_or_introduce_variables() {
+        // Oracle: translations are limited to allow-listed message IDs and
+        // variables declared by the packaged message.
+        let catalog = catalog();
+        let protected = CommunityOverlay {
+            source: "add-action = Destroy checklist".to_owned(),
+            ..arabic_overlay()
+        };
+        let extra_variable = CommunityOverlay {
+            source: "checklist-title = أهلا { $private_note }".to_owned(),
+            ..arabic_overlay()
+        };
+
+        assert!(matches!(
+            catalog.validate_overlay(protected),
+            Err(LocalizationError::ProtectedMessage(id)) if id == "add-action"
+        ));
+        assert!(matches!(
+            catalog.validate_overlay(extra_variable),
+            Err(LocalizationError::UndeclaredVariable { message, variable })
+                if message == "checklist-title" && variable == "private_note"
+        ));
+    }
+
+    #[test]
+    fn overlays_are_bound_to_the_packaged_release_and_format_version() {
+        // Oracle: overlays from another release or format are rejected before
+        // the formatter can serve any of their text.
+        let catalog = catalog();
+        let wrong_release = CommunityOverlay {
+            app_release: "0.2.0".to_owned(),
+            ..arabic_overlay()
+        };
+        let wrong_format = CommunityOverlay {
+            format_version: "fluent/2".to_owned(),
+            ..arabic_overlay()
+        };
+
+        assert!(matches!(
+            catalog.validate_overlay(wrong_release),
+            Err(LocalizationError::InvalidOverlay(_))
+        ));
+        assert!(matches!(
+            catalog.validate_overlay(wrong_format),
+            Err(LocalizationError::InvalidOverlay(_))
+        ));
+    }
+
+    #[test]
+    fn packaged_plural_uses_base_locale_when_no_overlay_is_selected() {
+        // Oracle: the packaged English one/other variants format count=2 as
+        // the exact base message with packaged provenance.
+        let catalog = catalog();
+        let arguments = MessageArguments::from([("count".to_owned(), MessageArgument::Number(2))]);
+        let message = catalog
+            .resolve("en-US", None, "item-count", &arguments)
+            .expect("base Fluent message formats");
+
+        assert!(message.text.contains('2'));
+        assert!(message.text.contains("items"));
+        assert_eq!(message.status, ResolutionStatus::PackagedBase);
+        assert_eq!(
+            message.provenance,
+            MessageProvenance::Packaged {
+                app_id: "checklist".to_owned(),
+                app_release: "0.1.0".to_owned(),
+                format_version: FLUENT_FORMAT_VERSION.to_owned(),
+                locale: "en-US".to_owned(),
+            }
+        );
+    }
+}

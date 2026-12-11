@@ -24,6 +24,11 @@ test-provider = []
 anyhow = "1"
 argon2 = "0.6"
 chacha20poly1305 = "0.11"
+# Shared host-side catalog formatting for the portable checklist
+# localization slice (#21857.1); web and roc-stdio consume the same resolved
+# messages from id-core.
+fluent-bundle = "=0.16.0"
+fluent-syntax = "=0.12.0"
 # Signed transport advertisements (transport_advertisement.rs, #8214).
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 # Multi-scalar batch Ed25519 verification for id.journal/v1 cold replay (IDEA-0558).
@@ -87,6 +92,7 @@ tracing = "0.1"
 unicode-security = "0.1.3"
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
+unic-langid = "=0.9.6"
 
 [dev-dependencies]
 # Chunk-number ranges for the #2261 live-holder PoC test (swarm_live.rs).
