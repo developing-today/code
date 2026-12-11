@@ -196,17 +196,24 @@ fn join_args(
 }
 
 async fn rejected_join(
+    case: &str,
     addr: SocketAddr,
     invitation: String,
     receipt: &std::path::Path,
     world: Option<&str>,
 ) -> String {
-    cmd_world(WorldCommand::Join(join_args(
-        invitation, receipt, world, addr,
-    )))
+    let result = tokio::time::timeout(
+        Duration::from_secs(10),
+        cmd_world(WorldCommand::Join(join_args(
+            invitation, receipt, world, addr,
+        ))),
+    )
     .await
-    .unwrap_err()
-    .to_string()
+    .unwrap_or_else(|_| panic!("{case} invitation refusal did not return promptly"));
+    let Err(error) = result else {
+        panic!("{case} invitation was unexpectedly accepted");
+    };
+    error.to_string()
 }
 
 #[tokio::test]
@@ -219,6 +226,7 @@ async fn signed_app_refuses_wrong_world_expired_and_consumed_invitations() {
     let wrong_world_receipt = receipts.path().join("wrong-world.json");
     let before_wrong_world = host.cursor(&audit).await;
     let wrong_world = rejected_join(
+        "wrong-world",
         host.addr,
         wrong_world_invitation.clone(),
         &wrong_world_receipt,
@@ -231,10 +239,11 @@ async fn signed_app_refuses_wrong_world_expired_and_consumed_invitations() {
     assert!(!wrong_world_receipt.exists());
     assert_eq!(host.cursor(&audit).await, before_wrong_world);
 
-    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
     let expired_receipt = receipts.path().join("expired.json");
     let before_expired = host.cursor(&audit).await;
     let expired = rejected_join(
+        "expired",
         host.addr,
         wrong_world_invitation.clone(),
         &expired_receipt,
@@ -252,6 +261,7 @@ async fn signed_app_refuses_wrong_world_expired_and_consumed_invitations() {
     let consumed_receipt = receipts.path().join("consumed.json");
     let before_consumed = host.cursor(&audit).await;
     let consumed = rejected_join(
+        "consumed",
         host.addr,
         consumed_invitation.clone(),
         &consumed_receipt,
