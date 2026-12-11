@@ -2,7 +2,11 @@
  * sends an optional bearer token only as a request header, and never stores or
  * returns the token. Missing or non-HTTP sources fail before any fetch/write. */
 import { expect, test } from "bun:test";
-import { authoritativeEventsSourceFromEnvironment, captureAuthoritativeEventsPage } from "../src/collector/events-source.ts";
+import {
+  authoritativeEventsSourceFromEnvironment,
+  captureAuthoritativeEventsPage,
+  captureConfiguredAuthoritativeEventsPage,
+} from "../src/collector/events-source.ts";
 import type { CollectorFetch } from "../src/collector/fetch.ts";
 import type { AsyncAtomicSqlDb } from "../src/tenant-store/atomic.ts";
 import type { AsyncSqlValue } from "../src/tenant-store/libsql-http.ts";
@@ -92,6 +96,55 @@ test("missing token sends no authorization header", async () => {
       now: () => "2026-12-11T00:31:00Z",
     });
     expect(headers!.get("authorization")).toBeNull();
+  } finally {
+    db.close();
+  }
+});
+
+test("configured capture caller skips absent source and only captures when configured", async () => {
+  const { db, sql } = openTenantDb(":memory:");
+  try {
+    applyMigrations(sql, await tenantStoreMigrations(), () => "2026-12-11T00:00:00.000Z");
+    const page = {
+      events: [{ id: "fixture-event", source: "github" }],
+      health: { integrity: "ok" },
+      pagination: { total: 1, snapshotAt: "2026-12-11T00:30:00Z", nextCursor: null },
+      activity: { gaps: [], coverage: [{ source: "github", status: "complete" }] },
+    };
+    const requested: string[] = [];
+    let failCapture = false;
+    const fetchFn: CollectorFetch = async (input) => {
+      requested.push(String(input));
+      if (failCapture) return new Response("upstream unavailable", { status: 502 });
+      return new Response(JSON.stringify(page), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const input = { db: atomicDbFor(sql), fetchFn, now: () => "2026-12-11T00:31:00Z" };
+
+    expect(await captureConfiguredAuthoritativeEventsPage({ ...input, env: {} })).toBeUndefined();
+    expect(requested).toEqual([]);
+    expect(sql.all("SELECT snapshot_id FROM pm_events_snapshots")).toEqual([]);
+
+    const captured = await captureConfiguredAuthoritativeEventsPage({
+      ...input,
+      env: { PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json" },
+    });
+    expect(captured).toMatchObject({
+      source: "aggregator-events",
+      generatedAt: "2026-12-11T00:30:00.000Z",
+      recordedAt: "2026-12-11T00:31:00.000Z",
+    });
+    expect(requested).toEqual(["https://aggregator.test/api/events.json"]);
+    expect(sql.all<{ source: string; events_json: string }>("SELECT source, events_json FROM pm_events_snapshots")).toEqual([
+      { source: "aggregator-events", events_json: JSON.stringify(page) },
+    ]);
+
+    failCapture = true;
+    await expect(captureConfiguredAuthoritativeEventsPage({
+      ...input,
+      env: { PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json" },
+    })).rejects.toThrow("HTTP 502");
+    expect(requested).toHaveLength(2);
+    expect(sql.all("SELECT snapshot_id FROM pm_events_snapshots")).toHaveLength(1);
   } finally {
     db.close();
   }
