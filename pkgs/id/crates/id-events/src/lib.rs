@@ -28,6 +28,7 @@ pub mod admission;
 pub mod attestation;
 pub mod event_store;
 pub mod event_sync;
+pub mod entity_creation;
 pub mod graph_admission;
 pub mod groups;
 pub mod idset;
