@@ -25,6 +25,8 @@ use crate::{
 };
 
 mod announce;
+mod connection;
+use connection::{client_endpoint, connect};
 mod invitation;
 #[cfg(test)]
 mod invitation_refusal_tests;
@@ -43,46 +45,6 @@ use journal::check_journal_bytes;
 use journal::{journal_backup, print_journal_check, print_world_provenance, world_provenance};
 use manifest_apply::{apply_steps, current_world_state, parse_manifest_file};
 use scaffold::scaffold_world;
-
-/// Dial a world host and open one session.
-async fn connect(
-    node: &str,
-    addrs: &[SocketAddr],
-    no_relay: bool,
-    world: Option<&str>,
-) -> Result<(Endpoint, WorldClient)> {
-    if !is_node_id(node) {
-        bail!("`{node}` is not a node ID (expected 64 hex characters)");
-    }
-    let id: EndpointId = node.parse().context("parse node ID")?;
-    let endpoint = client_endpoint(addrs, no_relay).await?;
-    let addr = EndpointAddr::from_parts(id, addrs.iter().copied().map(TransportAddr::Ip));
-    let client = WorldClient::connect(&endpoint, addr)
-        .await?
-        .with_world(world);
-    Ok((endpoint, client))
-}
-
-/// A client endpoint for reaching a host: direct addresses need neither
-/// relay nor discovery, so keep it off the public network in that case.
-async fn client_endpoint(addrs: &[SocketAddr], no_relay: bool) -> Result<Endpoint> {
-    let key = load_or_create_keypair(CLIENT_KEY_FILE).await?;
-    let endpoint = if addrs.is_empty() {
-        id_core::connectivity::public_builder(id_core::connectivity::RelayPolicy::from_no_relay(
-            no_relay,
-        ))
-        .secret_key(key)
-        .bind()
-        .await?
-    } else {
-        Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
-            .secret_key(key)
-            .bind()
-            .await?
-    };
-    Ok(endpoint)
-}
 
 /// Renders one row of the plain (non-JSON) `id world list` output.
 ///
