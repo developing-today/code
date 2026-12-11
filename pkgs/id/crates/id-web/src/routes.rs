@@ -5295,7 +5295,12 @@ async fn identity_me_handler(
 ) -> impl IntoResponse {
     let Some((fresh_token, identity)) = state.identity.verify_and_refresh(&params.token).await
     else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        // RFC 9457 problem details (#21544 slice 1): API clients get
+        // the standard error envelope, not a bare status.
+        return super::problem::Problem::about_blank(StatusCode::UNAUTHORIZED)
+            .with_detail("invalid or expired identity token")
+            .with_instance("/api/identity/me")
+            .into_response();
     };
 
     (

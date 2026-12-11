@@ -16,9 +16,8 @@
 //! - [`FrameV1::endpoint_kind`] applies the D2 discriminator table at an
 //!   endpoint; a relay forwards a frame whose kind it does not know
 //!   without asking.
-//! - [`carrier`] holds the three carrier classes of the Track E layering
-//!   contract (stream length prefix, one frame per message, text armor),
-//!   each a lossless wrapper around the same frame bytes.
+//! - [`carrier`] holds the stream, message, text and IDBUNDLE/1 archive
+//!   framings. Each preserves the same canonical frame bytes.
 //!
 //! The D6 golden vectors are pinned in `tests/id_env_v1.rs`.
 
@@ -113,6 +112,9 @@ pub enum FrameError {
     /// The encoded frame is over [`MAX_FRAME_BYTES`].
     #[error("frame of {0} bytes is over the 1 MiB cap")]
     Oversized(usize),
+    /// A framed carrier unit is over its carrier-specific size limit.
+    #[error("carrier unit of {length} bytes exceeds its {limit} byte cap")]
+    OversizedCarrier { length: usize, limit: usize },
     /// The bytes end before the last field does.
     #[error("frame is truncated")]
     Truncated,
@@ -142,7 +144,7 @@ impl FrameError {
     #[must_use]
     pub const fn code(&self) -> ErrorCode {
         match self {
-            Self::Oversized(_) => ErrorCode::OversizedFrame,
+            Self::Oversized(_) | Self::OversizedCarrier { .. } => ErrorCode::OversizedFrame,
             Self::UnsupportedMajor(_) => ErrorCode::UnsupportedVersion,
             Self::UnknownKind(_) => ErrorCode::UnknownType,
             Self::Truncated
@@ -274,6 +276,8 @@ pub mod carrier {
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
+    use super::FrameV1;
+
     use super::{FrameError, MAX_FRAME_BYTES};
 
     /// The class a named carrier belongs to.
@@ -285,7 +289,16 @@ pub mod carrier {
         Message,
         /// Text carriers: base64url without padding (RFC 4648 §5).
         Text,
+        /// Archive carrier: one verified IDBUNDLE/1 entry containing the frame.
+        IdBundle,
     }
+
+    /// The one entry name used by the ID-ENV/1 IDBUNDLE carrier profile.
+    pub const IDBUNDLE_FRAME_ENTRY: &str = "id-env/1/frame.bin";
+    /// The media type recorded for the canonical #5808 frame entry.
+    pub const IDBUNDLE_FRAME_MEDIA_TYPE: &str = "application/vnd.id-env.v1-frame";
+
+    const MAX_IDBUNDLE_BYTES: usize = MAX_FRAME_BYTES * 5 + 64 * 1024;
 
     /// The class of each carrier the ID-ENV/1 parity vectors cover.
     #[must_use]
@@ -293,7 +306,8 @@ pub mod carrier {
         Some(match carrier {
             "quic" | "tor" => CarrierClass::Stream,
             "wss" | "mqtt" => CarrierClass::Message,
-            "rest" | "email" | "idbundle" => CarrierClass::Text,
+            "rest" | "email" => CarrierClass::Text,
+            "idbundle" => CarrierClass::IdBundle,
             _ => return None,
         })
     }
@@ -325,7 +339,7 @@ pub mod carrier {
     ///
     /// # Errors
     ///
-    /// [`FrameError::Oversized`] for bytes over the frame cap.
+    /// [`FrameError::Oversized`] for bytes over the frame or archive cap.
     pub fn wrap(class: CarrierClass, frame: &[u8]) -> Result<Vec<u8>, FrameError> {
         if frame.len() > MAX_FRAME_BYTES {
             return Err(FrameError::Oversized(frame.len()));
@@ -342,6 +356,31 @@ pub mod carrier {
             }
             CarrierClass::Message => frame.to_vec(),
             CarrierClass::Text => URL_SAFE_NO_PAD.encode(frame).into_bytes(),
+            CarrierClass::IdBundle => {
+                let decoded = FrameV1::decode(frame)?;
+                let bundle_id = bundle_id(frame);
+                let author = sender_text(&decoded.sender);
+                let archive = id_core::idbundle::IdBundleV1::pack(
+                    bundle_id,
+                    author,
+                    vec![(
+                        IDBUNDLE_FRAME_ENTRY.to_owned(),
+                        IDBUNDLE_FRAME_MEDIA_TYPE.to_owned(),
+                        frame.to_vec(),
+                    )],
+                )
+                .map_err(|error| bundle_error("pack", error))?;
+                let bytes = archive
+                    .to_bytes()
+                    .map_err(|error| bundle_error("encode", error))?;
+                if bytes.len() > MAX_IDBUNDLE_BYTES {
+                    return Err(FrameError::OversizedCarrier {
+                        length: bytes.len(),
+                        limit: MAX_IDBUNDLE_BYTES,
+                    });
+                }
+                bytes
+            }
         })
     }
 
@@ -349,8 +388,8 @@ pub mod carrier {
     ///
     /// # Errors
     ///
-    /// A length prefix that disagrees with the unit or exceeds the cap,
-    /// or text that is not canonical unpadded base64url.
+    /// A length prefix that disagrees with the unit, malformed text armor,
+    /// or an invalid IDBUNDLE/1 archive.
     pub fn unwrap(class: CarrierClass, unit: &[u8]) -> Result<Vec<u8>, FrameError> {
         match class {
             CarrierClass::Stream => {
@@ -386,6 +425,123 @@ pub mod carrier {
                     .decode(unit)
                     .map_err(|err| FrameError::Malformed(format!("text armor: {err}")))
             }
+            CarrierClass::IdBundle => {
+                if unit.len() > MAX_IDBUNDLE_BYTES {
+                    return Err(FrameError::OversizedCarrier {
+                        length: unit.len(),
+                        limit: MAX_IDBUNDLE_BYTES,
+                    });
+                }
+                let archive = id_core::idbundle::IdBundleV1::from_bytes_verified(unit)
+                    .map_err(|error| bundle_error("verify", error))?;
+                if archive.entries.len() != 1 {
+                    return Err(FrameError::Malformed(format!(
+                        "IDBUNDLE/1 carrier requires one frame entry, got {}",
+                        archive.entries.len()
+                    )));
+                }
+                let entry = &archive.entries[0];
+                if entry.name != IDBUNDLE_FRAME_ENTRY
+                    || entry.media_type != IDBUNDLE_FRAME_MEDIA_TYPE
+                {
+                    return Err(FrameError::Malformed(
+                        "IDBUNDLE/1 carrier entry name or media type is invalid".to_owned(),
+                    ));
+                }
+                let decoded = FrameV1::decode(&entry.bytes)?;
+                if archive.bundle_id != bundle_id(&entry.bytes)
+                    || archive.author != sender_text(&decoded.sender)
+                {
+                    return Err(FrameError::Malformed(
+                        "IDBUNDLE/1 carrier metadata does not match its frame".to_owned(),
+                    ));
+                }
+                Ok(entry.bytes.clone())
+            }
         }
+    }
+
+    fn bundle_id(frame: &[u8]) -> String {
+        format!("id-env/v1/{}", blake3::hash(frame).to_hex())
+    }
+
+    fn sender_text(sender: &[u8; 32]) -> String {
+        sender.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn bundle_error(action: &str, error: impl std::fmt::Display) -> FrameError {
+        FrameError::Malformed(format!("IDBUNDLE/1 {action}: {error}"))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod idbundle_carrier_tests {
+    use super::{FrameV1, carrier};
+    use id_core::idbundle::IdBundleV1;
+    use proptest::prelude::*;
+
+    fn frame_bytes(payload: Vec<u8>) -> Vec<u8> {
+        FrameV1 {
+            major: 1,
+            minor: 0,
+            kind: 2,
+            flags: 0,
+            sender: [7; 32],
+            recipient: Some([9; 32]),
+            stream_id: 0,
+            sequence: 4,
+            timestamp_ms: 1_700_000_000_000,
+            extensions: Vec::new(),
+            payload,
+        }
+        .encode()
+        .unwrap()
+    }
+
+    #[test]
+    fn idbundle_carrier_is_a_verified_archive_entry() {
+        // Oracle: the verified archive must expose the exact canonical frame
+        // bytes, and the carrier decoder must return those same bytes.
+        let frame = frame_bytes(b"signed-envelope-vector".to_vec());
+
+        let class = carrier::class_of("idbundle").expect("registered IDBUNDLE carrier");
+        let archive_bytes = carrier::wrap(class, &frame).unwrap();
+        let archive = IdBundleV1::from_bytes_verified(&archive_bytes).unwrap();
+
+        assert_eq!(archive.entries.len(), 1);
+        assert_eq!(archive.entries[0].name, "id-env/1/frame.bin");
+        assert_eq!(
+            archive.entries[0].media_type,
+            "application/vnd.id-env.v1-frame"
+        );
+        assert_eq!(archive.entries[0].bytes, frame);
+        assert_eq!(carrier::unwrap(class, &archive_bytes).unwrap(), frame);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn idbundle_preserves_every_canonical_frame_payload(payload in proptest::collection::vec(any::<u8>(), 0..2048)) {
+            // Oracle: carrier decode is byte-for-byte identity for every generated frame.
+            let frame = frame_bytes(payload);
+            let class = carrier::class_of("idbundle").expect("registered IDBUNDLE carrier");
+            let bundled = carrier::wrap(class, &frame).expect("frame fits IDBUNDLE profile");
+            let recovered = carrier::unwrap(class, &bundled).expect("verified frame entry");
+            prop_assert_eq!(recovered, frame);
+        }
+    }
+
+    #[test]
+    fn idbundle_rejects_tampered_entry_bytes() {
+        let frame = frame_bytes(b"signed-envelope-vector".to_vec());
+        let class = carrier::class_of("idbundle").expect("registered IDBUNDLE carrier");
+        let archive_bytes = carrier::wrap(class, &frame).unwrap();
+        let mut archive = IdBundleV1::from_bytes_verified(&archive_bytes).unwrap();
+        archive.entries[0].bytes[0] ^= 0xff;
+        let tampered = archive.to_bytes().unwrap();
+
+        assert!(carrier::unwrap(class, &tampered).is_err());
     }
 }
