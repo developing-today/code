@@ -39,3 +39,19 @@ forgets the predecessor; the same assertions must fail before implementation.
 
 References: [source proposal](../2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md),
 [issue](https://github.com/developing-today/code/issues/21986).
+
+---
+
+## 2026-12-11T15-41-00Z Update: remote oracle verified
+
+At source SHA `150e9f9af2f46e441db301dde9de40ea476cef08`, the pinned
+Roc compiler compiled the importing consumer with zero compiler errors.
+The red predecessor-dropping body produced two assertion failures and one
+pass; restoring the implementation produced three passes (22 ms), including
+the 1,024-case property corpus. See [verification excerpts](verification.txt).
+
+The aggregate registry check reported 668 violations elsewhere in the tree;
+none named id-journal. Therefore the overall remote run failed despite the
+verified green Roc command. This slice does not repair or suppress the global
+registry backlog. Two earlier abbreviated-SHA dispatches failed checkout before
+any tests ran; the successful oracle command used the full source SHA.
