@@ -1,0 +1,42 @@
+{
+  "request": {
+    "ids": ["public-note", "missing-note", "private-note", "large-note", "saved-note"],
+    "maxObjects": 1,
+    "maxBytes": 10
+  },
+  "inventory": [
+    { "id": "public-note", "authorization": "granted", "locallyAvailable": true, "bytes": 6 },
+    { "id": "missing-note", "authorization": "missing", "locallyAvailable": false, "bytes": 0 },
+    { "id": "private-note", "authorization": "denied", "locallyAvailable": true, "bytes": 1000 },
+    { "id": "large-note", "authorization": "granted", "locallyAvailable": true, "bytes": 20 },
+    { "id": "saved-note", "authorization": "unverified", "locallyAvailable": true, "bytes": 5 }
+  ],
+  "expectedLive": {
+    "items": [
+      { "id": "public-note", "status": "ready" },
+      { "id": "missing-note", "status": "missing" },
+      { "id": "private-note", "status": "denied" },
+      { "id": "large-note", "status": "over_budget" },
+      { "id": "saved-note", "status": "offline_unverified" }
+    ],
+    "requestedObjects": 5,
+    "readyObjects": 1,
+    "readyBytes": 6,
+    "maxObjects": 1,
+    "maxBytes": 10
+  },
+  "expectedOffline": {
+    "items": [
+      { "id": "public-note", "status": "offline_unverified" },
+      { "id": "missing-note", "status": "missing" },
+      { "id": "private-note", "status": "offline_unverified" },
+      { "id": "large-note", "status": "offline_unverified" },
+      { "id": "saved-note", "status": "offline_unverified" }
+    ],
+    "requestedObjects": 5,
+    "readyObjects": 0,
+    "readyBytes": 0,
+    "maxObjects": 1,
+    "maxBytes": 10
+  }
+}

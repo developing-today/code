@@ -5,7 +5,7 @@
 # Every upstream row (IDEA-0001..IDEA-0541) is upstream-verbatim except for additive IDEA-#### tokens in
 # depends_on/unblocks that make each edge symmetric; IDEA-0542..IDEA-0650 are the 109 Phase 1-2 ideas this branch's aggregation adds on top
 # (renumbered from the next free upstream ID; the old->new table is in doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md §8).
-# 660 entries, 531 symmetric DAG edges; 446 recorded, 178 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 0 landed.
+# 660 entries, 531 symmetric DAG edges; 440 recorded, 183 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 1 landed.
 # IDEA-#### IDs are stable: never renumber; append new entries at the end. Fields: id, title, statement,
 # area, kind, size (S/M/L/XL), tier (1 foundation, 2 programme, 3 item, 4 set-aside),
 # status (open-issue | recorded | partially-landed | landed | set-aside | inferred), sources, issues,
@@ -84,8 +84,18 @@ area = "authority-and-trust"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2898.md"]
+status = "landed"
+sources = [
+  "pkgs/id/book/design/foundations.md",
+  "doc/2026-11-01_design_id2898.md",
+  "https://github.com/developing-today/code/pull/3493",
+  "https://github.com/developing-today/code/pull/3508",
+  "https://github.com/developing-today/code/pull/4254",
+  "https://github.com/developing-today/code/pull/4261",
+  "https://github.com/developing-today/code/pull/4518",
+  "https://github.com/developing-today/code/pull/4949",
+]
+issues = [22056, 2898, 2894, 2890, 2863, 2868, 2882, 2876]
 depends_on = "signed event graph, receipt contract; Event admission gates"
 unblocks = "capability admission, federation ingest, currency artifact validity; Safe replay; replica correctness; IDEA-0558, IDEA-0569, IDEA-0594, IDEA-0618, IDEA-0620"
 
