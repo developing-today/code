@@ -22,6 +22,7 @@ pub mod feed_cursor;
 pub mod journal;
 pub mod journal_batch;
 pub mod link_display;
+pub mod live_query;
 pub mod live_sub;
 pub mod live_sub_wire;
 pub mod moderation_label;
