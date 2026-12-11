@@ -2506,10 +2506,22 @@ mod tests {
             "join",
             "--invitation",
             "idworld:invite:v1:opaque",
+            "--receipt",
+            "receipt.json",
         ]);
         assert!(
             parsed.is_ok(),
             "invitation-only join should parse: {parsed:?}"
+        );
+        let Some(crate::cli::Command::World(command)) = parsed.unwrap().command else {
+            panic!("invitation join parsed to a different command");
+        };
+        let crate::cli::WorldCommand::Join(args) = *command else {
+            panic!("invitation join parsed to a different world command");
+        };
+        assert_eq!(
+            args.receipt.as_deref(),
+            Some(std::path::Path::new("receipt.json"))
         );
     }
 
@@ -2765,6 +2777,25 @@ mod tests {
         let snapshot = second.recv_json().await.unwrap().unwrap();
         assert_eq!(snapshot["type"], "snapshot");
         assert_eq!(snapshot["snapshot"]["world_id"], "arena");
+        let receipt_dir = tempfile::tempdir().unwrap();
+        let receipt_path = receipt_dir.path().join("remote-receipt.json");
+        super::write_join_receipt(
+            &receipt_path,
+            &super::JoinReceipt {
+                node: parsed.node.clone(),
+                world: parsed.world.clone(),
+                publisher: parsed.publisher.clone(),
+                module_hash: parsed.module_hash.clone(),
+                release_identity: parsed.release_identity.clone(),
+                command: "id world join --invitation".to_owned(),
+            },
+        )
+        .unwrap();
+        let receipt = std::fs::read_to_string(&receipt_path).unwrap();
+        assert!(receipt.contains("\"world\": \"arena\""));
+        assert!(receipt.contains(&parsed.publisher));
+        assert!(receipt.contains(&parsed.release_identity));
+        assert!(!receipt.contains(&parsed.capability));
         second.close();
         second_endpoint.close().await;
 
