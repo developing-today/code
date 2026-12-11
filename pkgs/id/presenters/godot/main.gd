@@ -181,15 +181,15 @@ func _process(_delta: float) -> void:
 		WebSocketPeer.STATE_OPEN:
 			if not join_sent:
 				_send_join()
-			_read_packets()
+			if peer != null:
+				_read_packets()
 		WebSocketPeer.STATE_CLOSING:
 			_set_status("Closing…")
 		WebSocketPeer.STATE_CLOSED:
 			var code := peer.get_close_code()
 			var reason := peer.get_close_reason()
+			_close_peer()
 			_set_status("Disconnected (%s%s)" % [code, ": " + reason if not reason.is_empty() else ""], true)
-			peer = null
-			set_process(false)
 
 
 func _send_join() -> void:
@@ -206,6 +206,7 @@ func _send_join() -> void:
 	var error := peer.send_text(JSON.stringify(frame))
 	pending_grant = ""
 	if error != OK:
+		_close_peer()
 		_set_status("Could not send join frame (%s)" % error, true)
 		return
 	join_sent = true
@@ -241,8 +242,9 @@ func _handle_frame(frame: Dictionary) -> void:
 	match str(frame.get("type", "")):
 		"snapshot":
 			var snapshot: Variant = frame.get("snapshot")
-			if snapshot is Dictionary:
-				snapshot_id = {"world_id": snapshot.get("world_id"), "current_sequence": snapshot.get("current_sequence")}
+			var sequence: Variant = snapshot.get("current_sequence") if snapshot is Dictionary else null
+			if snapshot is Dictionary and snapshot.get("world_id") == selected_world and (sequence is int or sequence is float) and sequence >= 0 and float(sequence) == floor(float(sequence)):
+				snapshot_id = {"world_id": snapshot.get("world_id"), "current_sequence": sequence}
 				_set_status("Connected to %s" % snapshot.get("world_id", "world"))
 			else:
 				_set_status("Received an invalid snapshot frame", true)
@@ -271,9 +273,14 @@ func _report_smoke() -> void:
 	for marker in ["Sketch Canvas", "visible=0", "tombstones=0", "outcome=init"]:
 		if not view_text.get_parsed_text().contains(marker):
 			return
+	var reporting_peer := peer
+	var reporting_hash := active_module_hash
 	await RenderingServer.frame_post_draw
-	if smoke_finished:
+	if smoke_finished or peer != reporting_peer or active_module_hash != reporting_hash or snapshot_id.is_empty():
 		return
+	for marker in ["Sketch Canvas", "visible=0", "tombstones=0", "outcome=init"]:
+		if not view_text.get_parsed_text().contains(marker):
+			return
 	smoke_finished = true
 	var report := {"active_module_hash": active_module_hash, "snapshot": snapshot_id,
 		"view_text": view_text.get_parsed_text(), "drawn": view_text.is_visible_in_tree()}
