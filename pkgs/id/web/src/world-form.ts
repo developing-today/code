@@ -26,13 +26,22 @@ export type FormActionKind = "submit" | "cancel";
 
 export type FormAction = { id: string; label: string; kind?: FormActionKind };
 
+export type FormBranch = {
+  field_id: string;
+  depends_on: string;
+  equals: string | number | boolean | null;
+};
+
 export type FormSurface = {
   kind?: "form";
   version: number;
+  /** Form definition revision; absent legacy documents are revision 1. */
+  revision?: number;
   form_id: string;
   presentation_token?: string | null;
   title: string;
   fields: FormField[];
+  branches?: FormBranch[];
   actions: FormAction[];
 };
 
@@ -40,6 +49,7 @@ export type FormSurface = {
 export type FormResultFrame = {
   type: "form_result";
   form_id: string;
+  /** Host token binds this answer to the exact form revision. */
   presentation_token: string;
   action: string;
   values: Record<string, string | number | boolean | null>;
@@ -105,6 +115,8 @@ export function validateFormSurface(form: unknown): string | null {
   if (!form || typeof form !== "object") return "form must be an object";
   const surface = form as FormSurface;
   if (surface.version !== 1) return "unsupported world form version";
+  const revision = surface.revision ?? 1;
+  if (!Number.isInteger(revision) || revision < 1 || revision > 0xffff_ffff) return "form revision must be positive";
   if (!safeFormId(surface.form_id) || !safeFormText(surface.title)) return "invalid form id or title";
   if (!Array.isArray(surface.fields) || surface.fields.length === 0 || surface.fields.length > MAX_FORM_ITEMS)
     return "invalid form field count";
@@ -164,6 +176,23 @@ export function validateFormSurface(form: unknown): string | null {
     const kind = action.kind ?? "submit";
     if (kind !== "submit" && kind !== "cancel") return "unsupported form action kind";
   }
+  const branches = surface.branches ?? [];
+  if (!Array.isArray(branches) || branches.length > MAX_FORM_ITEMS) return "invalid form branch count";
+  const fieldPositions = new Map(surface.fields.map((field, index) => [field.id, index]));
+  const branchTargets = new Set<string>();
+  for (const branch of branches) {
+    if (!branch || typeof branch !== "object") return "invalid form branch";
+    if (!safeFormId(branch.field_id) || !safeFormId(branch.depends_on)) return "invalid form branch field id";
+    if (branchTargets.has(branch.field_id)) return "duplicate form branch target";
+    branchTargets.add(branch.field_id);
+    const targetIndex = fieldPositions.get(branch.field_id);
+    const sourceIndex = fieldPositions.get(branch.depends_on);
+    if (targetIndex === undefined) return "form branch target is not declared";
+    if (sourceIndex === undefined) return "form branch source is not declared";
+    if (sourceIndex >= targetIndex) return "form branch source must precede target";
+    const source = surface.fields[sourceIndex];
+    if (!source || !validFieldValue(source, branch.equals)) return "invalid form branch comparison value";
+  }
   const token = surface.presentation_token ?? null;
   if (token !== null && (typeof token !== "string" || !safeFormToken(token))) return "invalid form presentation token";
   let bytes = 0;
@@ -174,6 +203,31 @@ export function validateFormSurface(form: unknown): string | null {
   }
   if (bytes > MAX_FORM_BYTES) return `form exceeds ${MAX_FORM_BYTES} bytes`;
   return null;
+}
+
+function validFieldValue(field: FormField, value: unknown): boolean {
+  if (value === null) return false;
+  switch (field.kind) {
+    case "text":
+      return (
+        typeof value === "string" &&
+        (!field.required || value.trim() !== "") &&
+        [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)].length <= field.max_length
+      );
+    case "choice":
+      return typeof value === "string" && field.options.includes(value);
+    case "number":
+      return typeof value === "number" && Number.isInteger(value) && value >= field.min && value <= field.max;
+    case "date":
+      return (
+        typeof value === "string" &&
+        validFormDate(value) &&
+        (field.min == null || value >= field.min) &&
+        (field.max == null || value <= field.max)
+      );
+    case "confirm":
+      return typeof value === "boolean";
+  }
 }
 
 /**
@@ -294,6 +348,11 @@ function parseStatus(status: unknown): NormalizedStatus | null {
 export function createFormPresenter(root: HTMLElement, options: FormPresenterOptions): FormPresenter {
   const manifest = options.manifest ?? BROWSER_FORM_INPUT_MANIFEST;
   let active: FormSurface | null = null;
+  let pendingRevision: {
+    previous: FormSurface;
+    next: FormSurface;
+    draft: Record<string, string | number | boolean | null>;
+  } | null = null;
   /** The token the guest's view renders, paired with the host's current token. */
   let retryAlias: { formId: string; viewToken: string; currentToken: string } | null = null;
 
@@ -309,8 +368,9 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       if (surface === null || surface === undefined) {
         // A non-form view replaced the form; clear only if we were rendering
         // one, so an ordinary screen/text redraw is left untouched.
-        if (active === null) return false;
+        if (active === null && pendingRevision === null) return false;
         active = null;
+        pendingRevision = null;
         retryAlias = null;
         clear();
         return false;
@@ -330,6 +390,23 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         return false;
       }
       const form = surface as FormSurface;
+      if (pendingRevision && pendingRevision.next.form_id === form.form_id) {
+        pendingRevision.next = form;
+        renderRevisionWarning();
+        return false;
+      }
+      if (pendingRevision && pendingRevision.next.form_id !== form.form_id) pendingRevision = null;
+      if (
+        active &&
+        active.form_id === form.form_id &&
+        formRevision(active) !== formRevision(form)
+      ) {
+        pendingRevision = { previous: active, next: form, draft: collect(active) };
+        active = null;
+        retryAlias = null;
+        renderRevisionWarning();
+        return false;
+      }
       // A redraw may still carry the program's pre-rejection token while a
       // retry token is in force; keep the host-issued token active.
       if (retryAlias && retryAlias.formId === form.form_id) {
@@ -384,6 +461,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
   function collect(form: FormSurface): Record<string, string | number | boolean | null> {
     const values: Record<string, string | number | boolean | null> = {};
     for (const field of form.fields) {
+      if (!fieldVisible(form, field.id, values)) continue;
       const input = root.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-world-form-field="${field.id}"]`);
       if (!input) {
         if (!field.required) values[field.id] = null;
@@ -418,9 +496,12 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
     heading.textContent = form.title;
     container.append(heading);
 
+    const rows = new Map<string, HTMLLabelElement>();
     for (const field of form.fields) {
       const row = document.createElement("label");
       row.className = "id-world-form-field";
+      row.setAttribute("data-world-form-row", field.id);
+      rows.set(field.id, row);
       const caption = document.createElement("span");
       caption.textContent = `${field.label}${field.required ? " *" : ""}`;
       row.append(caption);
@@ -471,6 +552,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         control = input;
       }
       control.setAttribute("data-world-form-field", field.id);
+      control.addEventListener("change", updateBranchVisibility);
       row.append(control);
       container.append(row);
     }
@@ -492,6 +574,55 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
     }
     container.append(actions);
     root.replaceChildren(container);
+    updateBranchVisibility();
+
+    function updateBranchVisibility(): void {
+      const answers = collect(form);
+      for (const field of form.fields) {
+        const row = rows.get(field.id);
+        if (row) row.hidden = !fieldVisible(form, field.id, answers);
+      }
+    }
+  }
+
+  function renderRevisionWarning(): void {
+    const pending = pendingRevision;
+    if (!pending) return;
+    const warning = document.createElement("section");
+    warning.setAttribute("data-world-form-revision-warning", "true");
+    const message = document.createElement("p");
+    message.textContent = `This form changed from revision ${formRevision(pending.previous)} to revision ${formRevision(pending.next)}. Your current answers stay with the older revision and will not be sent under the new one.`;
+    const restart = document.createElement("button");
+    restart.type = "button";
+    restart.setAttribute("data-world-form-restart", "true");
+    restart.textContent = `Discard draft and restart with revision ${formRevision(pending.next)}`;
+    restart.addEventListener("click", () => {
+      const next = pendingRevision?.next;
+      pendingRevision = null;
+      if (!next) return;
+      active = next;
+      render();
+    });
+    warning.append(message, restart);
+    root.replaceChildren(warning);
+  }
+
+  function fieldVisible(
+    form: FormSurface,
+    fieldId: string,
+    answers: Record<string, string | number | boolean | null>,
+  ): boolean {
+    const branch = (form.branches ?? []).find((candidate) => candidate.field_id === fieldId);
+    return (
+      !branch ||
+      (Object.hasOwn(answers, branch.depends_on) &&
+        answers[branch.depends_on] !== null &&
+        answers[branch.depends_on] === branch.equals)
+    );
+  }
+
+  function formRevision(form: FormSurface): number {
+    return form.revision ?? 1;
   }
 
   return presenter;

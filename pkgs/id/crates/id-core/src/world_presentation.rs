@@ -3111,6 +3111,7 @@ mod tests {
         let WorldSurface::Form(form) = parsed else {
             panic!("expected form surface")
         };
+        assert_eq!(form.revision, 1, "legacy form documents default to revision 1");
         assert_eq!(
             form.text_projection(),
             "Join\n1. Name (text, max 40)\n2. Role (choice: Builder, Guide)\n3. Age (number: 0..120)\n4. Start date (date: 2026-01-01..2027-12-31)\n5. Accept? (confirm)\n1. Continue"
@@ -3152,6 +3153,7 @@ mod tests {
         let oversized = FormSurface {
             version: 1,
             form_id: "join-4".into(),
+            revision: 1,
             presentation_token: None,
             title: "Join".into(),
             fields: vec![FormField::Text {
@@ -3160,6 +3162,7 @@ mod tests {
                 required: false,
                 max_length: 1,
             }],
+            branches: vec![],
             actions: vec![FormAction {
                 id: "cancel".into(),
                 label: "Cancel".into(),
@@ -3176,6 +3179,7 @@ mod tests {
         let form = FormSurface {
             version: 1,
             form_id: "skip-form".into(),
+            revision: 1,
             presentation_token: None,
             title: "Field notes".into(),
             fields: vec![
@@ -3191,6 +3195,7 @@ mod tests {
                     required: true,
                 },
             ],
+            branches: vec![],
             actions: vec![FormAction {
                 id: "submit".into(),
                 label: "Submit".into(),
@@ -3865,6 +3870,7 @@ mod tests {
         let form = FormSurface {
             version: 1,
             form_id: "cancel-form".into(),
+            revision: 1,
             presentation_token: None,
             title: "Required form".into(),
             fields: vec![FormField::Text {
@@ -3873,6 +3879,7 @@ mod tests {
                 required: true,
                 max_length: 30,
             }],
+            branches: vec![],
             actions: vec![
                 FormAction {
                     id: "submit".into(),
@@ -3920,6 +3927,7 @@ mod tests {
         let encoder_form = FormSurface {
             version: 1,
             form_id: "encoder-form".into(),
+            revision: 1,
             presentation_token: None,
             title: "Choose".into(),
             fields: vec![FormField::Choice {
@@ -3928,6 +3936,7 @@ mod tests {
                 required: true,
                 options: vec!["quiet".into(), "loud".into()],
             }],
+            branches: vec![],
             actions: vec![FormAction {
                 id: "submit".into(),
                 label: "Submit".into(),
