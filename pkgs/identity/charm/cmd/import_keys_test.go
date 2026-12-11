@@ -9,32 +9,37 @@ import (
 	"github.com/charmbracelet/charm/testserver"
 )
 
+// NOTE: these tests drive the commands through RootCmd. Calling
+// Execute() on a subcommand delegates to the root command in cobra,
+// which then runs the root's own RunE (printing help) instead of the
+// subcommand — the subcommand's SetArgs/SetIn/SetOut are ignored.
+
 func TestImportKeysFromStdin(t *testing.T) {
 	c := testserver.SetupTestServer(t)
 
 	var r bytes.Buffer
-	BackupKeysCmd.SetArgs([]string{"-o", "-"})
-	BackupKeysCmd.SetOut(&r)
-	if err := BackupKeysCmd.Execute(); err != nil {
-		t.Fatalf(err.Error())
+	RootCmd.SetArgs([]string{"backup-keys", "-o", "-"})
+	RootCmd.SetOut(&r)
+	if err := RootCmd.Execute(); err != nil {
+		t.Fatal(err)
 	}
 
 	dd, _ := c.DataPath()
 	if err := os.RemoveAll(dd); err != nil {
-		t.Fatalf(err.Error())
+		t.Fatal(err)
 	}
 
-	ImportKeysCmd.SetIn(&r)
-	ImportKeysCmd.SetArgs([]string{"-f", "-"})
-	if err := ImportKeysCmd.Execute(); err != nil {
-		t.Fatalf(err.Error())
+	RootCmd.SetIn(&r)
+	RootCmd.SetArgs([]string{"import-keys", "-f", "-"})
+	if err := RootCmd.Execute(); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := os.Stat(filepath.Join(dd, "charm_ed25519")); err != nil {
-		t.Fatalf(err.Error())
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dd, "charm_ed25519.pub")); err != nil {
-		t.Fatalf(err.Error())
+		t.Fatal(err)
 	}
 }
 
@@ -43,25 +48,25 @@ func TestImportKeysFromFile(t *testing.T) {
 
 	f := filepath.Join(t.TempDir(), "backup.tar")
 
-	BackupKeysCmd.SetArgs([]string{"-o", f})
-	if err := BackupKeysCmd.Execute(); err != nil {
-		t.Fatalf(err.Error())
+	RootCmd.SetArgs([]string{"backup-keys", "-o", f})
+	if err := RootCmd.Execute(); err != nil {
+		t.Fatal(err)
 	}
 
 	dd, _ := c.DataPath()
 	if err := os.RemoveAll(dd); err != nil {
-		t.Fatalf(err.Error())
+		t.Fatal(err)
 	}
 
-	ImportKeysCmd.SetArgs([]string{"-f", f})
-	if err := ImportKeysCmd.Execute(); err != nil {
-		t.Fatalf(err.Error())
+	RootCmd.SetArgs([]string{"import-keys", "-f", f})
+	if err := RootCmd.Execute(); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := os.Stat(filepath.Join(dd, "charm_ed25519")); err != nil {
-		t.Fatalf(err.Error())
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dd, "charm_ed25519.pub")); err != nil {
-		t.Fatalf(err.Error())
+		t.Fatal(err)
 	}
 }
