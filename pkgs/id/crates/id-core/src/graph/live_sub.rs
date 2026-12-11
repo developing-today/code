@@ -30,6 +30,7 @@
 //!   bounded.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -144,7 +145,8 @@ pub struct DeltaBatch {
     pub store_epoch: u64,
     /// The view's policy epoch.
     pub policy_epoch: u64,
-    /// The deltas, in commit order.
+    /// The deltas, in commit order. Cohort subscribers share this
+    /// immutable backing array when the batch is queued for delivery.
     pub ops: Vec<DeltaOp>,
 }
 
@@ -218,8 +220,8 @@ pub enum SubEvent {
     },
     /// One delta batch, which cost one credit.
     Delta {
-        /// The batch.
-        batch: DeltaBatch,
+        /// A reference to the batch shared by this view's subscribers.
+        batch: Arc<DeltaBatch>,
         /// Credits left after this delivery.
         credits_remaining: u64,
     },
@@ -309,7 +311,7 @@ struct View {
     head_seq: u64,
     head_digest: [u8; 32],
     policy_epoch: u64,
-    history: VecDeque<(DeltaBatch, [u8; 32])>,
+    history: VecDeque<(Arc<DeltaBatch>, [u8; 32])>,
     subscribers: BTreeSet<SubId>,
 }
 
@@ -410,7 +412,7 @@ struct Subscriber {
     vis_key: VisKey,
     credits: u64,
     page_rows: usize,
-    ring: VecDeque<DeltaBatch>,
+    ring: VecDeque<Arc<DeltaBatch>>,
     phase: Phase,
     resumed: Option<u64>,
 }
@@ -524,13 +526,13 @@ impl LiveSubHost {
         if ops.is_empty() {
             return Ok(None);
         }
-        let batch = DeltaBatch {
+        let batch = Arc::new(DeltaBatch {
             seq: view.head_seq + 1,
             prev_batch_digest: view.head_digest,
             store_epoch,
             policy_epoch: view.policy_epoch,
             ops,
-        };
+        });
         let digest = batch.digest()?;
         view.head_seq = batch.seq;
         view.head_digest = digest;
@@ -690,7 +692,7 @@ impl LiveSubHost {
     }
 }
 
-fn enqueue(sub: &mut Subscriber, batch: &DeltaBatch, ring_cap: usize) {
+fn enqueue(sub: &mut Subscriber, batch: &Arc<DeltaBatch>, ring_cap: usize) {
     if matches!(sub.phase, Phase::Gap(_) | Phase::Ended(_)) {
         return;
     }
@@ -700,7 +702,7 @@ fn enqueue(sub: &mut Subscriber, batch: &DeltaBatch, ring_cap: usize) {
         sub.phase = Phase::Gap(GapReason::Overflow);
         return;
     }
-    sub.ring.push_back(batch.clone());
+    sub.ring.push_back(Arc::clone(batch));
 }
 
 /// Validates a resume cursor against a view. `Ok(Some(batches))` is the
@@ -709,7 +711,7 @@ fn resume_from(
     view: &View,
     store_epoch: u64,
     cursor: &CausalWatermark,
-) -> Result<Option<VecDeque<DeltaBatch>>, SubError> {
+) -> Result<Option<VecDeque<Arc<DeltaBatch>>>, SubError> {
     if cursor.store_epoch != store_epoch || cursor.policy_epoch != view.policy_epoch {
         return Ok(None);
     }
@@ -736,11 +738,11 @@ fn resume_from(
     if expected != cursor.prev_delta_digest {
         return Err(SubError::CursorMismatch(cursor.log_seq));
     }
-    let replay: VecDeque<DeltaBatch> = view
+    let replay: VecDeque<Arc<DeltaBatch>> = view
         .history
         .iter()
         .filter(|(batch, _)| batch.seq > cursor.log_seq)
-        .map(|(batch, _)| batch.clone())
+        .map(|(batch, _)| Arc::clone(batch))
         .collect();
     let first_needed = cursor.log_seq + 1;
     if cursor.log_seq < view.head_seq && replay.front().is_none_or(|b| b.seq != first_needed) {
@@ -794,6 +796,15 @@ impl CursorTracker {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[derive(Serialize)]
+    struct LegacyDeltaBatch {
+        seq: u64,
+        prev_batch_digest: [u8; 32],
+        store_epoch: u64,
+        policy_epoch: u64,
+        ops: Vec<DeltaOp>,
+    }
 
     const KEY_A: VisKey = [0xA; 32];
     const KEY_B: VisKey = [0xB; 32];
@@ -858,7 +869,7 @@ mod tests {
         }
     }
 
-    fn next_delta(host: &mut LiveSubHost, id: SubId) -> DeltaBatch {
+    fn next_delta(host: &mut LiveSubHost, id: SubId) -> Arc<DeltaBatch> {
         match host.poll(id).unwrap() {
             SubEvent::Delta { batch, .. } => batch,
             other => panic!("expected a delta, got {other:?}"),
@@ -920,7 +931,7 @@ mod tests {
             .flat_map(|_| {
                 let batch = next_delta(&mut host, id);
                 tracker.accept(&batch).unwrap();
-                batch.ops
+                batch.ops.iter().cloned().collect::<Vec<_>>()
             })
             .collect();
         assert_eq!(
@@ -968,7 +979,7 @@ mod tests {
         let batch = next_delta(&mut host, id);
         assert_eq!(batch.seq, 2);
         assert_eq!(
-            batch.ops,
+            batch.ops.to_vec(),
             vec![DeltaOp::Update {
                 key: b"k".to_vec(),
                 old: b"old".to_vec(),
@@ -1122,6 +1133,33 @@ mod tests {
     }
 
     #[test]
+    fn subscribers_share_one_batch_allocation() {
+        let mut host = LiveSubHost::new(config());
+        let vis_key = [42; 32];
+        let first = host.register(reg(vis_key, 1)).unwrap();
+        let second = host.register(reg(vis_key, 1)).unwrap();
+        snapshot(&mut host, first);
+        snapshot(&mut host, second);
+        host.commit(vis_key, vec![assert_row("row", "value", 1)])
+            .unwrap();
+
+        let SubEvent::Delta {
+            batch: first_batch, ..
+        } = host.poll(first).unwrap()
+        else {
+            panic!("first subscriber should receive a delta");
+        };
+        let SubEvent::Delta {
+            batch: second_batch,
+            ..
+        } = host.poll(second).unwrap()
+        else {
+            panic!("second subscriber should receive a delta");
+        };
+        assert_eq!(first_batch.ops.as_ptr(), second_batch.ops.as_ptr());
+    }
+
+    #[test]
     fn ring_overflow_gap_resets_and_resnapshots() {
         let mut host = LiveSubHost::new(config());
         let slow = host.register(reg(KEY_A, 0)).unwrap();
@@ -1221,17 +1259,17 @@ mod tests {
 
         let mut tracker = CursorTracker::new(start);
         assert_eq!(tracker.accept(&two), Err(SubError::CursorMismatch(2)));
-        let mut forked = one.clone();
+        let mut forked = (*one).clone();
         forked.prev_batch_digest = [1; 32];
         assert_eq!(tracker.accept(&forked), Err(SubError::CursorMismatch(1)));
-        let mut other_policy = one.clone();
+        let mut other_policy = (*one).clone();
         other_policy.policy_epoch = 3;
         assert!(tracker.accept(&other_policy).is_err());
         tracker.accept(&one).unwrap();
         // Changing a delivered batch changes its digest, so the next
         // batch no longer chains.
         let mut honest = tracker;
-        let mut edited = one;
+        let mut edited = (*one).clone();
         edited.ops.clear();
         let mut fresh = CursorTracker::new(start);
         fresh.accept(&edited).unwrap();
@@ -1253,6 +1291,15 @@ mod tests {
             }],
         };
         let bytes = postcard::to_allocvec(&batch).unwrap();
+        let legacy_bytes = postcard::to_allocvec(&LegacyDeltaBatch {
+            seq: batch.seq,
+            prev_batch_digest: batch.prev_batch_digest,
+            store_epoch: batch.store_epoch,
+            policy_epoch: batch.policy_epoch,
+            ops: batch.ops.clone(),
+        })
+        .unwrap();
+        assert_eq!(bytes, legacy_bytes, "shared storage preserves wire bytes");
         assert_ne!(batch.digest().unwrap(), *blake3::hash(&bytes).as_bytes());
         assert_eq!(batch.digest().unwrap(), batch.digest().unwrap());
         let decoded: DeltaBatch = postcard::from_bytes(&bytes).unwrap();

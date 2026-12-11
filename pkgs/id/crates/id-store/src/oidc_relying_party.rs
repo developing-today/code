@@ -29,10 +29,10 @@
 
 use std::fmt;
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context as _, Result};
 use id_core::login_binding::AuthenticatedAccount;
 use id_core::oidc_login::{
-    AuthorizationRequest, IdTokenPolicy, Jwks, Pkce, token_request_body, validate_id_token,
+    token_request_body, validate_id_token, AuthorizationRequest, IdTokenPolicy, Jwks, Pkce,
 };
 use serde_json::Value as Json;
 
@@ -93,6 +93,9 @@ impl OidcConfig {
             if !secure_url(url) {
                 bail!("OIDC {what} must be an https URL (or http on a loopback host)");
             }
+        }
+        if self.authorization_endpoint.contains('#') {
+            bail!("OIDC authorization endpoint must not contain a fragment");
         }
         Ok(())
     }
@@ -243,6 +246,9 @@ mod tests {
         let mut plain = config();
         plain.authorization_endpoint = "http://accounts.example/authorize".to_owned();
         assert!(plain.validate().is_err());
+        let mut fragment = config();
+        fragment.authorization_endpoint = "https://accounts.example/authorize#section".to_owned();
+        assert!(fragment.validate().is_err());
         let mut sneaky = config();
         sneaky.redirect_uri = "http://localhost.evil.example/callback".to_owned();
         assert!(sneaky.validate().is_err());

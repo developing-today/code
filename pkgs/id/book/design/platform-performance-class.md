@@ -58,6 +58,65 @@ window and signs the lowest observed updates/second with the named guest/runtime
 and host profile. These observations apply to that fixture and host profile;
 they do not imply a bound for other ECS workloads.
 
+## Reproducible measured-profile evidence (slice 4)
+
+The existing repeated-sample runner was run with identical fixture/build settings
+on the Fleet laptop and an automatically placed GitHub Actions runner. The
+example signing identity is public and explicitly nonproduction. Each retained
+JSON record contains the complete signed PlatformDeclaration v1, signed evidence
+fields, profile metadata, signature, and preflight result. The runner signs the
+lowest throughput across three sample windows; it does not retain each sample's
+individual rate. `memory_bytes` below is `/proc/meminfo` `MemTotal` as visible to
+the process, not a measured cgroup memory quota or available-memory figure. CPU
+count is `available_parallelism()` as visible to the process. We make no claim
+about unobserved container quotas. These are workload- and host-specific
+observations, not production trust, a universal performance class, or a
+cross-workload guarantee.
+
+Shared workload/build settings: 256 entities, 16 updates per batch (4,096 update
+operations), 3 samples of at least 100 ms each, debug/dev profile, 1 update/s
+preflight budget. Both profile assessments verified the signed sidecar against
+base declaration digest `d41e5bf12fc06cf055218bd75a2df4c6b0e33e50ca873e83fd9134a7640197b7`, required the exact named host, and returned `MeetsBudget`.
+
+| Named host profile | Observed CPU / OS | Process-visible CPUs | `/proc` MemTotal | Signed minimum updates/s | Evidence / run |
+| --- | --- | ---: | ---: | ---: | --- |
+| `fleet-laptop-amd-ryzen-7-7840u` | AMD Ryzen 7 7840U with Radeon 780M / NixOS 26.11 (Zokor) | 16 | 132,749,258,752 bytes | 54,329,091 | [`fleet-laptop-amd-ryzen-7-7840u.json`](platform-performance-evidence/fleet-laptop-amd-ryzen-7-7840u.json); laptop job `652ffa3fefe8` |
+| `fleet-actions-linux-x86_64` | Intel Xeon 6975P-C / Ubuntu 24.04.3 LTS | 4 | 16,464,273,408 bytes | 88,197,207 | [`fleet-actions-linux-x86_64.json`](platform-performance-evidence/fleet-actions-linux-x86_64.json); `dezren39/fleet#48831877609` ([run](https://github.com/dezren39/fleet/actions/runs/48831877609)) |
+
+Reproduce either profile with the same command and replace only `--profile` with
+the exact profile name (run on that host):
+
+```sh
+cd pkgs/id && cargo run -p id-caps --example platform_performance_measure -- \
+  --profile fleet-laptop-amd-ryzen-7-7840u --samples 3 --window-ms 100 \
+  --entities 256 --updates 16 --budget 1
+```
+
+The Actions measurement was dispatched against branch
+`oc-code-04/21853-profile-evidence`; its portable run ID is
+`dezren39/fleet#48831877609`. The laptop measurement used the same source commit
+and command from an isolated shallow clone, under `fleet shell --build`; the
+remote job exited 0. The evidence files preserve each record's actual host view
+and do not substitute host names for measured metadata.
+
+## Compare the retained profiles at one budget
+
+The retained signed observations can be replayed without measuring the current
+host. At a shared budget of 70,000,000 updates/s for this fixture, the laptop
+profile is functionally compatible but reports `BelowBudget` for
+`update_throughput` (54,329,091 observed), while the Actions profile also remains
+functionally compatible and reports `MeetsBudget` (88,197,207 observed).
+The regression uses the original signatures and exact named hosts, not newly
+signed samples. Run it on a Fleet runner:
+
+```sh
+cd pkgs/id && cargo test --locked -p id-caps --test measured_profile_budget
+```
+
+The profiles were built with different signed compiler versions (Rust 1.99.0
+and 1.99.1). This is a comparison of the retained profiles, not a controlled
+CPU comparison or a prediction for another workload or a future runner.
+
 ## Compatibility
 
 `PlatformDeclaration::canonical_bytes()` and all v1 signatures remain unchanged.

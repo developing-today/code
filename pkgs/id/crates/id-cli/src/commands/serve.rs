@@ -2641,6 +2641,59 @@ mod tests {
         assert_eq!(fs::read_to_string(path).unwrap(), current);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn startup_reclaims_sigkill_lock_without_changing_persistent_store() {
+        use std::process::Command;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join(".iroh-store/events.redb");
+        fs::create_dir_all(store.parent().unwrap()).unwrap();
+        let sentinel = b"persistent event store survives serve restart";
+        fs::write(&store, sentinel).unwrap();
+        let store_hash = blake3::hash(sentinel);
+
+        // Keep a real process alive while recording its PID and Linux start
+        // time, then kill and reap it as an ungraceful host crash would.
+        let mut child = Command::new("sleep").arg("60").spawn().unwrap();
+        let pid = child.id();
+        let start_time = get_process_start_time(pid);
+        assert!(is_process_alive(pid, start_time));
+
+        let lock_path = dir.path().join(".iroh-serve.lock");
+        let stale = serde_json::to_string(&ServeInfo {
+            node_id: "killed-process".to_owned(),
+            pid,
+            addrs: Vec::new(),
+            web_port: None,
+            web_bindings: Vec::new(),
+            start_time,
+            html_addr: None,
+            gopher_addr: None,
+            gemini_addr: None,
+            gemini_fingerprint: None,
+            telnet_addr: None,
+        })
+        .unwrap();
+        fs::write(&lock_path, &stale).unwrap();
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!is_process_alive(pid, start_time));
+
+        // This is the same locked reclaim path used by the next `id serve`
+        // startup. It replaces only the stale lock, leaving durable bytes
+        // untouched.
+        let current = r#"{"node_id":"restarted-process"}"#;
+        let _guard = lock_serve_lock(&lock_path).unwrap();
+        publish_serve_lock_reclaiming_stale_locked(&lock_path, current).unwrap();
+
+        assert_eq!(fs::read_to_string(&lock_path).unwrap(), current);
+        let after = fs::read(&store).unwrap();
+        assert_eq!(after, sentinel);
+        assert_eq!(blake3::hash(&after), store_hash);
+    }
+
     // The discovery view itself is unfiltered: it reports every
     // discovered peer. Group authorization is applied later, by the
     // sink's group frontier (#15912) — this test pins the provider
