@@ -5,7 +5,6 @@
   runCommand,
   writeShellApplication,
   python3,
-  fleet,
 }:
 let
   censusRoot = runCommand "sandbox-drift-census-source" { } ''
@@ -15,10 +14,7 @@ let
 in
 writeShellApplication {
   name = "sandbox-drift-census";
-  runtimeInputs = [
-    python3
-    fleet
-  ];
+  runtimeInputs = [ python3 ];
   text = ''
     # Command line: no arguments.
     if (($# != 0)); then
@@ -27,8 +23,8 @@ writeShellApplication {
       exit 2
     fi
 
-    # Probe the installed seat binaries, which are separate from the
-    # packaged Fleet CLI used below to post findings.
+    # Probe the installed seat binaries, including Fleet, which uses
+    # the seat's existing credentials to post findings.
     export PATH="/home/hatch/.local/share/muse-bootstrap/bin:/home/hatch/tools/bin:/home/hatch/tools:/home/hatch/.local/bin:$PATH"
 
     report="$(python3 -I ${../../scripts/drift-census.py} \
@@ -40,7 +36,7 @@ writeShellApplication {
       exit 0
     fi
 
-    ${fleet}/bin/fleet gh issue comment 14134 --body "$body"
+    /home/hatch/tools/bin/fleet gh issue comment 14134 --body "$body"
     echo "sandbox drift census report filed on #14134"
   '';
 }

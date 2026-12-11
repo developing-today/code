@@ -54,7 +54,7 @@ class SandboxDriftCensusTargetTests(unittest.TestCase):
         self.assertIn("--plane sandbox", package)
         self.assertIn("--format json", package)
         self.assertIn("/home/hatch/.local/share/muse-bootstrap/bin", package)
-        self.assertIn("${fleet}/bin/fleet gh issue comment 14134", package)
+        self.assertIn("/home/hatch/tools/bin/fleet gh issue comment 14134", package)
         self.assertIn("# Command line: no arguments.", package)
         self.assertIn("if (($# != 0)); then", package)
 
