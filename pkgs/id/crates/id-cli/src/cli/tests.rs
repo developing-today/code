@@ -4602,6 +4602,30 @@ fn test_legacy_world_join_keeps_identity_and_invitation_options() {
     );
 }
 
+/// Oracle: the public CLI accepts a complete share request without a redundant
+/// --share flag, including QR output. No new symbols are needed for the red test.
+#[test]
+fn test_top_level_share_accepts_ticket_request() {
+    let node = "01".repeat(32);
+    let parsed = try_parse_on_big_stack([
+        "id",
+        "share",
+        &node,
+        "--admin-token",
+        "test-admin-secret",
+        "--name",
+        "Friend",
+        "--world",
+        "garden",
+        "--qr-svg",
+        "invite.svg",
+    ]);
+    assert!(
+        parsed.is_ok(),
+        "id share must accept a ticket request; parser returned: {parsed:?}"
+    );
+}
+
 /// Oracle: command counts in the book come from Clap's live command tree,
 /// excluding generated help commands and the web-only `login serve` leaf.
 /// This normalizes to the book's non-web profile under either feature set.
