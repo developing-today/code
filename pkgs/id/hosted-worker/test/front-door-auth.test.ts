@@ -270,7 +270,7 @@ test("world caller context binds resolved identity, audience and short expiry", 
     const token = await mintWorldCallerContext({ bindingId: A, jurisdiction }, config, 1_800_000_000);
     const parts = token.split(".");
     assert.equal(parts.length, 3);
-    assert.deepEqual(JSON.parse(Buffer.from(parts[0], "base64url").toString()), { alg: "HS256", typ: "JWT" });
+    assert.deepEqual(JSON.parse(Buffer.from(parts[0], "base64url").toString()), { alg: "HS256", typ: "id-world-caller+jwt" });
     assert.deepEqual(JSON.parse(Buffer.from(parts[1], "base64url").toString()), {
       iss: config.issuer, aud: config.audience, sub: A, jurisdiction,
       iat: 1_800_000_000, exp: 1_800_000_030,
