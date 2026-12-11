@@ -42,7 +42,11 @@ export function observationsFromSelectedResponse(
   records: unknown,
   locallySaved: Record<string, unknown>,
 ): OfflineWorkingSetObject[] {
-  if (!Array.isArray(selection) || !records || typeof records !== "object" || Array.isArray(records) ||
+  if (request.ids.length === 0 || request.ids.length > 64 || new Set(request.ids).size !== request.ids.length ||
+      request.ids.some((id) => typeof id !== "string" || id.length === 0 || new TextEncoder().encode(id).byteLength > 256) ||
+      !isSafeNonNegativeInteger(request.maxObjects) || request.maxObjects > 64 ||
+      !isSafeNonNegativeInteger(request.maxBytes) || request.maxBytes > 786432 ||
+      !Array.isArray(selection) || !records || typeof records !== "object" || Array.isArray(records) ||
       selection.length !== request.ids.length || selection.some((item: unknown, index) => {
         if (!item || typeof item !== "object" || Array.isArray(item)) return true;
         const outcome = item as Partial<OfflineWorkingSetOutcome>;

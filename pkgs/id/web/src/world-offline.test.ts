@@ -557,6 +557,31 @@ describe("world page offline read model (#10927)", () => {
     expect(results.textContent).toContain("private: denied");
     expect(results.textContent).toContain("small: missing");
     expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("0 ready");
+
+    // Oracle: matching but malformed, stale, leaking or over-budget replies
+    // fail closed without throwing, and leave an explicit retry available.
+    for (const patch of [
+      { selection: [null, null, null] },
+      { sequence: 2 },
+      { records: { small: "ok", unrequested: "secret" } },
+      { records: { small: "this value exceeds the requested byte limit" } },
+    ]) {
+      q<HTMLButtonElement>("[data-world-working-set-plan]").click();
+      const requestId = secondReconnect.sent("selected_records").at(-1)?.requestId;
+      secondReconnect.deliver({
+        type: "selected_records", requestId, sequence: 3,
+        selection: [
+          { id: "small", status: "granted" },
+          { id: "private", status: "denied" },
+          { id: "missing", status: "missing" },
+        ],
+        records: { small: "ok" },
+        ...patch,
+      });
+      expect(results.textContent).toBe("");
+      expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("could not be verified");
+      expect(q<HTMLButtonElement>("[data-world-working-set-plan]").disabled).toBe(false);
+    }
   });
 
   it("keeps input effects gated through reconnects and allows an explicit joined action", async () => {

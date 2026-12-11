@@ -41,9 +41,24 @@ fn selected_response_drives_native_readiness_from_statuses_and_local_readback() 
         .collect();
     let observations =
         observations_from_selected_response(&request, &outcomes, &records, &local).unwrap();
-    let plan = plan(&request, &observations, false).unwrap();
+    let live_plan = plan(&request, &observations, false).unwrap();
     let expected: Plan = serde_json::from_value(selected["expectedPlan"].clone()).unwrap();
-    assert_eq!(plan, expected);
+    assert_eq!(live_plan, expected);
+    for id in ["private-note", "unrequested"] {
+        let mut leaking = records.clone();
+        leaking.insert(id.to_owned(), serde_json::json!("secret"));
+        assert!(
+            observations_from_selected_response(&request, &outcomes, &leaking, &local).is_err()
+        );
+    }
+    let stale =
+        std::collections::BTreeMap::from([("public-note".to_owned(), serde_json::json!("old"))]);
+    let observations =
+        observations_from_selected_response(&request, &outcomes, &records, &stale).unwrap();
+    assert_eq!(
+        plan(&request, &observations, false).unwrap().ready_objects,
+        0
+    );
     assert_eq!(
         observations
             .iter()

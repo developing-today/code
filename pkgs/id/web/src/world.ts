@@ -943,6 +943,13 @@ function initWorld(): void {
         documentsPending = false;
         documentsPages = 0;
         documentPending = false;
+        if (pendingWorkingSetRequest) {
+          pendingWorkingSetRequest = null;
+          pendingWorkingSetPersist = false;
+          workingSetResults?.replaceChildren();
+          if (workingSetStatus) workingSetStatus.textContent = "Selected records request failed. No objects are marked ready.";
+          if (workingSetPlanButton) workingSetPlanButton.disabled = !liveRecordsReady;
+        }
         setStatus(frame.message ?? "World request failed", "error");
         appendLine(log, `error: ${frame.message ?? "world request failed"}`);
         break;
