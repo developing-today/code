@@ -6,6 +6,27 @@ This page maintains bounded, normal-entry-point execution receipts for a utility
 and a game; it is not an exhaustive conformance matrix. See also the curated
 [starter catalogue](../research/starter-catalogue.md).
 
+## Find candidates for a host pair
+
+From a repository checkout with Python 3.11 or later, ask for the intersection
+of all the declarations you need. Use the first query for apps that declare
+both interface tables and the second for programs that declare both runtimes.
+
+```sh
+python3 -I pkgs/id/scripts/app_roster.py --find --interface web --interface cli
+python3 -I pkgs/id/scripts/app_roster.py --find --host roc-stdio --host roc-html
+```
+
+Atlas Notes has direct interfaces. A program with a stdio adapter can lack a
+CLI command table. Keep those queries separate unless you need both contracts.
+You can combine filters, repeat them or omit them to return every tracked app.
+Names match exactly. An unknown name yields a successful empty list.
+
+The JSON format `id.app-declarations/1` records the required names, app IDs,
+host lists and interface table names. Its manifest hash covers all inputs,
+including excluded apps. A table name alone says nothing about its completeness.
+Run each candidate through its normal entry point before recording a pass.
+
 ## Coverage and receipts
 
 The [QOTD manifest](../../apps/qotd/app.toml) and

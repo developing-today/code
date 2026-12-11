@@ -218,11 +218,15 @@ class Notebook:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, code, body, mime="application/json"):
-        if mime == "application/json":
+    def reply(self, code, body, mime="application/json", attachment=False):
+        if attachment:
+            body = (json.dumps(body, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        elif mime == "application/json":
             body = json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", mime)
+        if attachment:
+            self.send_header("Content-Disposition", 'attachment; filename="atlas-note.json"')
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -260,7 +264,7 @@ class Handler(BaseHTTPRequestHandler):
         base = "/api" + self.server.route
         if self.path not in {
             base + "/session", base + "/publish", base + "/grant", base + "/revoke",
-            base + "/search", base + "/open",
+            base + "/search", base + "/open", base + "/export",
         }:
             return self.reply(404, {})
         try:
@@ -317,6 +321,10 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.server.notebook.open(
                     payload["token"], payload["index"], payload.get("session")
                 )
+                if self.path.endswith("/export"):
+                    record = {"format": "id.atlas-note.v1", "source": result["source"],
+                              "provenance_id": result["provenance_id"], "text": result["text"]}
+                    return self.reply(200, record, attachment=True)
         except Refused:
             return self.reply(
                 409, {"error": "Result is stale or unavailable. Search again."}
