@@ -273,7 +273,7 @@ mod member_replica_config_tests {
         use id_worlds::world::{
             DurableReceiver, EmptyWorldProgram, JoinCapability, MAX_JOURNAL_VERSION,
             ReplicationEnvelope, SignedAdmissionLease, SignedReplicationEnvelope, WorldCore,
-            WorldHandle, WorldJournal, WorldLimits, WorldScopes, frame_digest,
+            WorldHandle, WorldLimits, WorldScopes, frame_digest,
         };
         use id_worlds::world_hub::{OpenFuture, WorldHub, WorldOpener};
         use id_worlds::world_session::{Inbound, SessionConfig, SessionIo, WorldService};
@@ -323,7 +323,7 @@ mod member_replica_config_tests {
         let writer = WorldHandle::spawn_durable(
             WorldCore::new(world, WorldLimits::default()).unwrap(),
             Box::<EmptyWorldProgram>::default(),
-            Some(Box::new(writer_journal) as Box<dyn WorldJournal>),
+            Some(Box::new(writer_journal)),
         );
         let primary = WorldService::new(writer.clone(), Some("primary-admin".to_owned()));
         let invite = primary
@@ -341,6 +341,7 @@ mod member_replica_config_tests {
             .input(join_token.clone(), b"replica prefix".to_vec())
             .await
             .unwrap();
+        let replica_sequence = writer.records().0;
         let verified_journal = std::fs::read(&writer_journal_path).unwrap();
 
         let replica_dir = temp.path().join("replica");
@@ -359,7 +360,6 @@ mod member_replica_config_tests {
             verified_journal,
         )
         .unwrap();
-        let replica_cursor = snapshot.cursor_after.sequence;
         let snapshot_frame = SignedReplicationEnvelope::sign(snapshot, &writer_key)
             .unwrap()
             .encode_frame()
@@ -428,7 +428,7 @@ mod member_replica_config_tests {
             .await
             .unwrap();
         let writer_sequence = writer.records().0;
-        assert!(writer_sequence > replica_cursor);
+        assert!(writer_sequence > replica_sequence);
 
         let (to_server, inbound) = mpsc::channel(16);
         let (outbound, mut from_server) = mpsc::channel(64);
@@ -458,10 +458,10 @@ mod member_replica_config_tests {
                 break frame;
             }
         };
-        assert_eq!(snapshot["snapshot"]["current_sequence"], replica_cursor);
+        assert_eq!(snapshot["snapshot"]["current_sequence"], replica_sequence);
         assert_eq!(
             snapshot["snapshot"]["replica"]["verified_through_sequence"],
-            replica_cursor
+            replica_sequence
         );
         assert_ne!(snapshot["snapshot"]["current_sequence"], writer_sequence);
 
