@@ -1,0 +1,21 @@
+[app]
+id = "hearts"
+name = "Hearts"
+version = "0.1.0"
+description = "Four-seat Hearts with per-viewer hands, the left, right, across and hold passing cycle, a SHA-256 commitment to every shuffled deck and a post-hand reveal journal that checks it."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/hearts"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/hearts-web.wasm"
+purity = "pure"
+permissions = []

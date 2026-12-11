@@ -539,6 +539,12 @@ pub struct ServeOptions {
     pub world_cap_policy: String,
     /// Capabilities the server allows any world to use (`None`: the whole catalog).
     pub world_allowed_caps: Option<Vec<String>>,
+    /// Exact host[:port] allowlist shared by `http.fetch` and `http.request`.
+    pub world_http_fetch_hosts: Vec<String>,
+    /// JSON file containing host-bound `http.request` bindings (names only).
+    pub world_http_request_bindings: Option<PathBuf>,
+    /// Directory containing private files for host-bound request secrets.
+    pub world_http_request_secret_dir: Option<PathBuf>,
     /// Roc binary for on-the-fly compilation.
     pub roc_bin: Option<String>,
     /// Platform directory for on-the-fly compilation.
@@ -972,6 +978,9 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         world_caps,
         world_cap_policy,
         world_allowed_caps,
+        world_http_fetch_hosts,
+        world_http_request_bindings,
+        world_http_request_secret_dir,
         roc_bin,
         roc_platform,
         world_native,
@@ -1168,7 +1177,13 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     };
     validate_protocol_options(&protocol_opts, bind, &app_discovery.apps)?;
     #[cfg(not(feature = "world-state"))]
-    let _ = (&world_allowed_caps, &world_module_trust_keys);
+    let _ = (
+        &world_allowed_caps,
+        &world_http_fetch_hosts,
+        &world_http_request_bindings,
+        &world_http_request_secret_dir,
+        &world_module_trust_keys,
+    );
     let key = load_or_create_keypair(KEY_FILE).await?;
     let node_id: EndpointId = key.public();
     info!("serve: {}", node_id);
@@ -1427,6 +1442,11 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         use id_worlds::world_hub::{HubLimits, WorldHub};
         let runtime = id_caps::world_limits::RuntimeLimits::from_args(&world_runtime)?;
         let server_caps = allowed_caps(world_allowed_caps.as_deref())?;
+        let http_request = worlds::http_request_settings(
+            &world_http_fetch_hosts,
+            world_http_request_bindings.as_deref(),
+            world_http_request_secret_dir.clone(),
+        )?;
         let world_idle_secs = resolve_world_idle_secs(world_idle_secs, world_host)?;
         let compiler = resolve_compiler(roc_bin, roc_platform)?;
         let trusted_module_keys = world_module_trust_keys
@@ -1483,6 +1503,9 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             default_module: world_module.clone(),
             grant_on_use: world_cap_policy == "grant-on-use",
             server_caps: server_caps.clone(),
+            http_fetch_hosts: http_request.hosts,
+            http_request_bindings: http_request.bindings,
+            http_request_secret_dir: http_request.secret_dir,
             compiler,
             native: world_native,
             source_only: world_source_only,
