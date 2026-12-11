@@ -116,7 +116,7 @@ unblocks = "hosted editions, IndexedDB production wiring, offline; outbox delive
 [[idea]]
 id = "IDEA-0008"
 title = "Writer sets v2: view-as-object and set algebra"
-statement = "Writer sets evolve to v2 — views as objects, set algebra, federation and discovery v2 — over the shipped v1 projection and discovery (#5545)."
+statement = "Writer sets evolve to v2 — views as objects, set algebra, federation and discovery v2 — over the shipped v1 projection and discovery (#5545). First implementation slice: canonical idset.view descriptor bodies (code#22059)."
 area = "authority-and-trust"
 kind = "proposal"
 size = "L"
