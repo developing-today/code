@@ -364,11 +364,7 @@ test("oracle: async diagnostics are awaited and rejection cannot abort unrelated
     };
     handle.sql.exec(`CREATE TRIGGER reject_diagnostic BEFORE INSERT ON pm_reconcile_findings
       BEGIN SELECT RAISE(ABORT, 'diagnostic rejected'); END`);
-    let first = true;
-    h.deps.tokens = async () => {
-      if (first) { first = false; throw new Error("token unavailable"); }
-      return "fixture-token";
-    };
+    h.deps.tokens = async () => { throw new Error("token unavailable"); };
     let settled = false;
     running = runHostedCollector(h.deps).then((report) => { settled = true; return report; });
     await entered.promise;
