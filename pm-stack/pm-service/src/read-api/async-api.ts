@@ -41,6 +41,11 @@ export async function projectsJsonAsync(deps: AsyncReadApiDeps) {
 }
 
 export async function itemJsonAsync(deps: AsyncReadApiDeps, ref: string): Promise<{ status: number; body: unknown }> {
+  // CF-7 (#14947): negative lookups use pm_items_ref_idx (migration 0001)
+  // without materialising the pool. Existing refs retain the whole-pool
+  // genealogy oracle until a behavior-preserving indexed traversal lands.
+  const exists = await deps.db.all<{ present: number }>("SELECT 1 AS present FROM pm_items WHERE ref = ? LIMIT 1", [ref]);
+  if (exists.length === 0) return { status: 404, body: { error: `no pool item with ref ${ref}` } };
   const pool = await loadPoolAsync(deps.db);
   const item = pool.find((entry) => entry.ref === ref);
   if (!item) return { status: 404, body: { error: `no pool item with ref ${ref}` } };
