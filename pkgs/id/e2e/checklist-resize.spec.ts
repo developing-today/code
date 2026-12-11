@@ -72,6 +72,12 @@ async function expectChecklistHeading(page: import("@playwright/test").Page) {
         hostRect: host.getBoundingClientRect().toJSON(),
         stageRect: stage?.getBoundingClientRect().toJSON() ?? null,
         titleRect: title?.getBoundingClientRect().toJSON() ?? null,
+        titleStyle: title ? {
+          fontSize: getComputedStyle(title).fontSize,
+          lineHeight: getComputedStyle(title).lineHeight,
+          margin: getComputedStyle(title).margin,
+          transform: getComputedStyle(title).transform,
+        } : null,
         title: title?.outerHTML ?? null,
         stageHtml: stage?.innerHTML ?? "",
         shadowText: host.shadowRoot?.textContent?.trim() ?? "",
