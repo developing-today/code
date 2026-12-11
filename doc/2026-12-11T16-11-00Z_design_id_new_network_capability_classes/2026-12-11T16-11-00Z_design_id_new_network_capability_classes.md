@@ -51,3 +51,9 @@ Fleet run [48823052531](https://github.com/dezren39/fleet/actions/runs/488230525
 ## 2026-12-11T16-40-00Z Verification: repeat after current-main merge
 
 After merging the latest `main`, Fleet run [48825758019](https://github.com/dezren39/fleet/actions/runs/48825758019) completed successfully for the same command at the updated branch head. It again passed all six `cap_class` unit tests, including `section_22_assignments_hold_for_every_member` and `reserved_fs_classes_have_no_members_yet`.
+
+---
+
+## 2026-12-11T16-47-00Z Verification: repeat after the latest main merge
+
+The branch then merged the next `main` update, which changed `id-caps/src/declaration.rs`. Fleet run [48827889379](https://github.com/dezren39/fleet/actions/runs/48827889379) completed successfully at that branch head. It passed the same six `cap_class` unit tests, including the two explicit network-provider assignments.
