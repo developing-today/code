@@ -3,6 +3,10 @@ if (process.argv.length !== 2) {
   console.error("Usage: node scripts/godot-sketch-presenter-runner.mjs (no arguments)");
   process.exit(2);
 }
+// Playwright protocol debugging may echo addInitScript arguments. Disable it
+// before importing the library; the credential is injected only in memory.
+delete process.env.DEBUG;
+delete process.env.PWDEBUG;
 const { chromium } = await import("playwright");
 const { spawn } = await import("node:child_process");
 const { createServer, request } = await import("node:http");
