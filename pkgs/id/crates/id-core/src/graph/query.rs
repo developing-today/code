@@ -391,6 +391,15 @@ impl Snapshot {
             .0
     }
 
+    /// Whether two graph-qualified assertions share one feed support id.
+    pub(super) fn has_duplicate_supports(&self) -> bool {
+        let mut seen = HashMap::with_capacity(self.assertions.len());
+        self.assertions.iter().any(|(_, assertion)| {
+            let key = (*assertion.record.content_id().digest(), assertion.index);
+            seen.insert(key, ()).is_some()
+        })
+    }
+
     /// Assertions present in this snapshot but not `previous`, followed by
     /// assertions present in `previous` but not this snapshot.
     pub(super) fn changed_assertions(

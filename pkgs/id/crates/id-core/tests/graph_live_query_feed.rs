@@ -295,6 +295,35 @@ fn one_pattern_refresh_spends_query_budget_only_on_changed_assertions() {
     assert_eq!(feed.rows(), vec![(key(&["x"]), 2), (key(&["z"]), 1)]);
 }
 
+#[test]
+fn duplicate_cross_graph_supports_fall_back_to_full_evaluation() {
+    let policy = reads(&[1, 2], 0);
+    let first = fact(1, 1, "alice", "likes", "x");
+    let mut second_graph = first.clone();
+    second_graph.graph = LogicalGraphId::new([2; 32]);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(vec![first, second_graph.clone()]),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+
+    let outcome = feed
+        .refresh(
+            &Snapshot::new(vec![second_graph]),
+            &policy,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
+
+    assert_eq!(outcome.head, None);
+    assert_eq!(feed.rows(), vec![(key(&["x"]), 1)]);
+}
+
 proptest! {
     #[test]
     fn one_pattern_incremental_rows_match_full_evaluation(before in any::<u8>(), after in any::<u8>()) {

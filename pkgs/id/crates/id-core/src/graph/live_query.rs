@@ -251,16 +251,20 @@ impl QueryFeed {
         let policy_reset = self.authority.is_some_and(|prev| prev != generation);
         let next = if !policy_reset && self.query.patterns.len() == 1 {
             match &self.snapshot {
-                Some(previous) => evaluate_single_pattern_delta(
-                    &self.query,
-                    &self.rows,
-                    previous,
-                    snapshot,
-                    policy,
-                    profile,
-                    self.max_rows,
-                )?,
-                None => evaluate(&self.query, snapshot, policy, profile, self.max_rows)?,
+                Some(previous)
+                    if !previous.has_duplicate_supports() && !snapshot.has_duplicate_supports() =>
+                {
+                    evaluate_single_pattern_delta(
+                        &self.query,
+                        &self.rows,
+                        previous,
+                        snapshot,
+                        policy,
+                        profile,
+                        self.max_rows,
+                    )?
+                }
+                Some(_) | None => evaluate(&self.query, snapshot, policy, profile, self.max_rows)?,
             }
         } else {
             evaluate(&self.query, snapshot, policy, profile, self.max_rows)?
