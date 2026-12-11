@@ -317,7 +317,12 @@ pub fn preflight_with_update_budget(
 ) -> PlatformPreflightAssessment {
     let offered = OfferedSide::from(&declaration.declaration);
     let functional = preflight(declared, scanned, &offered);
-    let _ = (declaration, evidence, expected_host_profile, required_updates_per_second);
+    let _ = (
+        declaration,
+        evidence,
+        expected_host_profile,
+        required_updates_per_second,
+    );
     let performance = PerformanceBudgetStatus::Unknown;
     PlatformPreflightAssessment {
         functional,
@@ -508,7 +513,7 @@ mod tests {
         PERFORMANCE_EVIDENCE_FORMAT_VERSION, PerformanceEvidenceRefusal, PerformanceLimitDimension,
         PlatformPerformanceEvidence, SignedPlatformPerformanceEvidence,
     };
-    use ed25519_dalek::SigningKey;
+    use ed25519_dalek::{Signer as _, SigningKey};
 
     fn side(caps: &[&str], components: &[&str]) -> (BTreeSet<String>, BTreeSet<String>) {
         (
@@ -614,6 +619,7 @@ mod tests {
         let declaration = signed_platform();
         let (declared, scanned) = matching_platform_sides(&declaration);
         let high = signed_performance(&declaration, "host-a", 60_000);
+        let exact = signed_performance(&declaration, "host-a", 50_000);
         let low = signed_performance(&declaration, "host-a", 40_000);
 
         let meets = preflight_with_update_budget(
@@ -632,11 +638,26 @@ mod tests {
             "host-a",
             50_000,
         );
+        let at_threshold = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&exact),
+            "host-a",
+            50_000,
+        );
 
         // Oracle: identical functional declarations remain compatible; only
         // the separate signed throughput measurement changes the budget result.
         assert!(meets.functional_compatible());
         assert!(below.functional_compatible());
+        assert_eq!(
+            at_threshold.performance,
+            PerformanceBudgetStatus::MeetsBudget {
+                required_updates_per_second: 50_000,
+                observed_updates_per_second: 50_000,
+            }
+        );
         assert_eq!(
             meets.performance,
             PerformanceBudgetStatus::MeetsBudget {
@@ -701,6 +722,21 @@ mod tests {
         assert!(missing.functional_compatible());
         assert_eq!(missing.performance, PerformanceBudgetStatus::Unknown);
         assert!(!missing.passes());
+
+        let zero_budget_evidence = signed_performance(&declaration, "host-a", 60_000);
+        let zero_budget = preflight_with_update_budget(
+            &declared,
+            &scanned,
+            &declaration,
+            Some(&zero_budget_evidence),
+            "host-a",
+            0,
+        );
+        assert_eq!(
+            zero_budget.performance,
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::InvalidRequiredThroughput)
+        );
+        assert!(!zero_budget.passes());
 
         let mut bad_signature = signed_performance(&declaration, "host-a", 60_000);
         bad_signature.signature = [0; 64];
