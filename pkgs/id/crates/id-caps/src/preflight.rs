@@ -317,13 +317,12 @@ pub fn preflight_with_update_budget(
 ) -> PlatformPreflightAssessment {
     let offered = OfferedSide::from(&declaration.declaration);
     let functional = preflight(declared, scanned, &offered);
-    let _ = (
+    let performance = assess_update_budget(
         declaration,
         evidence,
         expected_host_profile,
         required_updates_per_second,
     );
-    let performance = PerformanceBudgetStatus::Unknown;
     PlatformPreflightAssessment {
         functional,
         performance,

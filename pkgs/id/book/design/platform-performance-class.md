@@ -33,10 +33,20 @@ sidecar signature verifies against that declaration's platform identity. The
 measured bound applies only to the named guest/runtime, fixture, access profile
 and host profile.
 
-The first implementation slice defines and verifies this wire boundary. It does
-not select a universal performance class, benchmark multiple hosts, or add the
-evidence to platform preflight. Those results remain unknown until a later slice
-publishes reproducible measurements and integrates them into diagnostics.
+The first implementation slice defines and verifies this wire boundary. The
+preflight integration keeps its functional `PreflightReport` separate from a
+`PerformanceBudgetStatus`: absent evidence is `Unknown`; verified evidence on
+the requested host is `MeetsBudget` when its signed minimum updates/second
+reaches the requested rate, otherwise `BelowBudget` names `update_throughput`
+and reports required and observed rates. Invalid signatures, base-declaration
+mismatches, and host-profile mismatches are `Refused` and cannot pass the
+budget check. Functional compatibility can therefore remain true while the
+measured budget is unknown or below threshold. Presentation cadence is not an
+input to this check, and the sidecar never changes PlatformDeclaration v1.
+
+This slice does not select a universal performance class or benchmark multiple
+hosts. Results remain host/workload-specific until each additional profile is
+measured and signed.
 
 ## Reference fixture
 
