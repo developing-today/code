@@ -766,6 +766,28 @@ mod tests {
         );
     }
 
+    // Oracle: #9117 §3's 8 KiB cap and canonical round-trip identity.
+    // IDNA expands this host by six bytes; both input and output must fit.
+    #[test]
+    fn idna_expansion_respects_the_canonical_length_limit() {
+        let raw = "id://bücher.example/ns/";
+        let canonical = "id://xn--bcher-kva.example/ns/";
+        let at_limit = format!("{raw}{}", "a".repeat(MAX_ID_URI_LEN - canonical.len()));
+        let parsed = IdUri::parse(&at_limit).unwrap();
+        assert_eq!(parsed.to_string().len(), MAX_ID_URI_LEN);
+        assert_eq!(IdUri::parse(&parsed.to_string()).unwrap(), parsed);
+
+        let over = format!("{at_limit}a");
+        assert!(over.len() <= MAX_ID_URI_LEN);
+        assert_eq!(
+            IdUri::parse(&over),
+            Err(IdUriError::TooLong {
+                len: MAX_ID_URI_LEN + 1,
+                max: MAX_ID_URI_LEN,
+            })
+        );
+    }
+
     // Oracle: round-trip identity. Canonical serialisation of a parse
     // parses back to an equal value and serialises to the same text.
     #[test]
