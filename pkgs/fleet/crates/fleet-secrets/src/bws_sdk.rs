@@ -307,5 +307,14 @@ mod tests {
         assert!(diagnostic.contains("Bitwarden SDK secret retrieval failed"));
         assert!(!diagnostic.contains("sdk-test-value"));
         assert!(!diagnostic.contains("cli-test-value"));
+
+        let malformed = source(FakeSdkClient::returning(Err(BwsSdkFailure::Malformed)))
+            .resolve("some.name")
+            .unwrap_err();
+        assert!(matches!(
+            malformed,
+            SecretError::Unavailable { detail, .. }
+                if detail == "Bitwarden SDK returned an invalid response"
+        ));
     }
 }

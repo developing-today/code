@@ -8,7 +8,7 @@ description = "The one secrets-by-name path for fleet: broker first, opt-in Bitw
 
 [features]
 default = []
-bws-sdk = ["dep:bitwarden", "dep:tokio", "dep:uuid", "dep:log"]
+bws-sdk = ["dep:bitwarden", "dep:tokio", "dep:uuid", "dep:log", "dep:webpki-compat"]
 
 [dependencies]
 fleet-config = { workspace = true }
@@ -26,6 +26,10 @@ uuid = { version = "1", optional = true }
 # SDK 1.0 contains credential-bearing Debug logging: refuse its use
 # whenever the process enables Debug/Trace logging, before token lookup.
 log = { version = "0.4", optional = true }
+# Bitwarden 1.0 pins rustls-platform-verifier 0.3, whose Linux fallback
+# downcasts rustls-webpki::Error but forgets to enable webpki's `std`
+# feature. Feature-unify the compatible 0.102 line so the SDK compiles.
+webpki-compat = { package = "rustls-webpki", version = "0.102", default-features = false, features = ["std"], optional = true }
 # The Cloudflare secrets door leg (#17181) speaks HTTPS to the
 # fleet-hosted Worker; same ureq shape as fleet-queue's legs.
 ureq = { version = "3", features = ["rustls", "json", "platform-verifier"] }
