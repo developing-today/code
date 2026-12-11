@@ -2,7 +2,7 @@
 
 Add an explicitly selected `RuntimeProfile::PooledHubV1`, leaving the existing engine as `LegacyV1` rather than claiming it implements the separate StrictV1 certification work. One process-wide pooled engine bounds concurrent resident core instances and memories to 128; memory is capped at 16 MiB per slot, with 32 MiB guards and CoW initialization. Compilation caches include profile identity both in memory and on disk. No existing caller is migrated.
 
-Verified when: targeted sandbox tests demonstrate profile-separated module reuse and disk entries, a two-slot test engine rejects a third resident world and admits it after a drop, and recycled memory exposes only the new world's seed. Oracles are engine/module identity, disk filenames, pool admission and expected snapshot bytes.
+Verified when: targeted sandbox tests demonstrate profile-separated module reuse and disk entries, a two-slot test engine rejects a third resident world and admits it after a drop, and recycled memory exposes zeros in a tail region untouched by guest initialization. Growth also stops at the lower of the store ceiling and pool ceiling. Oracles are engine/module identity, disk filenames, pool admission, untouched zero bytes and exact memory page counts.
 
 ## Criteria against origin/main
 

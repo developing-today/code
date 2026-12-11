@@ -252,9 +252,10 @@
         "pkgs/id/packages/id-currency-quote/Quote.roc",
         "pkgs/id/packages/id-currency-quote/package.roc",
         "pkgs/id/packages/id-currency-quote/tests/Consumer.roc",
-        "pkgs/id/packages/id-currency-quote/tests/package.roc"
+        "pkgs/id/packages/id-currency-quote/tests/package.roc",
+        "pkgs/id/packages/id-journal/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",
@@ -262,8 +263,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5957, 19948],
-      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Consumer.roc expect assertions pin exact quotient/remainder, source provenance, expiry, and direction refusal."
+      "related_issues": [5957, 19948, 21986],
+      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986)."
     },
     {
       "id": "id.roc.examples",
