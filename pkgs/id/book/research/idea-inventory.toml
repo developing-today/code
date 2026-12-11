@@ -5,7 +5,7 @@
 # Every upstream row (IDEA-0001..IDEA-0541) is upstream-verbatim except for additive IDEA-#### tokens in
 # depends_on/unblocks that make each edge symmetric; IDEA-0542..IDEA-0650 are the 109 Phase 1-2 ideas this branch's aggregation adds on top
 # (renumbered from the next free upstream ID; the old->new table is in doc/2026-12-03T00-15-00Z_design_id-phase2-aggregation/README.md §8).
-# 660 entries, 531 symmetric DAG edges; 439 recorded, 183 open-issue, 18 partially-landed, 9 inferred, 9 set-aside, 2 landed.
+# 665 entries, 549 symmetric DAG edges; 435 recorded, 182 open-issue, 27 partially-landed, 9 inferred, 9 set-aside, 3 landed.
 # IDEA-#### IDs are stable: never renumber; append new entries at the end. Fields: id, title, statement,
 # area, kind, size (S/M/L/XL), tier (1 foundation, 2 programme, 3 item, 4 set-aside),
 # status (open-issue | recorded | partially-landed | landed | set-aside | inferred), sources, issues,
@@ -5895,7 +5895,7 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/preflight.rs"]
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/preflight.rs", "pkgs/id/crates/id-caps/src/session_synth/synth.rs", "pkgs/id/crates/id-cli/src/app_manifest.rs", "pkgs/id/crates/id-web/src/default_home_routes/caps_preflight/handlers.rs"]
 depends_on = "—"
 unblocks = "—; IDEA-0543, IDEA-0548, IDEA-0555, IDEA-0556, IDEA-0579, IDEA-0580, IDEA-0581, IDEA-0582, IDEA-0583, IDEA-0601, IDEA-0608, IDEA-0621, IDEA-0634, IDEA-0651"
 
@@ -5908,7 +5908,7 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "partially-landed"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/examples/tutorials/notes-wall/specializations.toml (sidecar declaration in the Track D format, validated by verify_specializations.py and id-caps::specialization; not enforced by runtime hosts yet)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/examples/tutorials/notes-wall/specializations.toml (sidecar declaration in the Track D format, validated by verify_specializations.py and id-caps::specialization; not enforced by runtime hosts yet)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs", "pkgs/id/crates/id-caps/src/session_synth/manifest.rs", "pkgs/id/crates/id-cli/src/app_manifest.rs", "pkgs/id/crates/id-platform-gemini/src/preflight/mod.rs"]
 depends_on = "—"
 unblocks = "—; IDEA-0544, IDEA-0546, IDEA-0552, IDEA-0556, IDEA-0579, IDEA-0583, IDEA-0596, IDEA-0605, IDEA-0621, IDEA-0631, IDEA-0634, IDEA-0649, IDEA-0652; IDEA-0660"
 
@@ -5934,7 +5934,7 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs", "pkgs/id/crates/id-core/src/graph/journal_handover/mod.rs", "pkgs/id/crates/id-core/src/graph/journal_reconcile/mod.rs", "pkgs/id/crates/id-store/src/graph_journal_maintenance/mod.rs"]
 depends_on = "—"
 unblocks = "—; IDEA-0553, IDEA-0555, IDEA-0558, IDEA-0559, IDEA-0586, IDEA-0594, IDEA-0600, IDEA-0601, IDEA-0602, IDEA-0604, IDEA-0610, IDEA-0624, IDEA-0635, IDEA-0655, IDEA-0656"
 
@@ -5947,7 +5947,7 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-core/src/graph/blob_object.rs", "pkgs/id/crates/id-store/src/blob_object_store.rs"]
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-core/src/graph/blob_object.rs", "pkgs/id/crates/id-store/src/blob_object_store.rs", "pkgs/id/crates/id-core/src/graph/blob_migration/mod.rs", "pkgs/id/crates/id-store/src/blob_migration/mod.rs", "pkgs/id/crates/id-store/src/graph_gc.rs"]
 depends_on = "—"
 unblocks = "—; IDEA-0555, IDEA-0558, IDEA-0559, IDEA-0560, IDEA-0586, IDEA-0599, IDEA-0600, IDEA-0604, IDEA-0605, IDEA-0606, IDEA-0617, IDEA-0619, IDEA-0620, IDEA-0641, IDEA-0643, IDEA-0654"
 
@@ -5973,7 +5973,7 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "partially-landed"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs", "pkgs/id/crates/id-caps/src/session_synth/platforms.rs", "pkgs/id/tests/caps_preflight_runtime.rs"]
 depends_on = "—; IDEA-0552, IDEA-0578, IDEA-0634"
 unblocks = "—; IDEA-0484, IDEA-0601, IDEA-0602, IDEA-0603; IDEA-0667"
 
@@ -6830,10 +6830,10 @@ area = "scale"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)", "pkgs/id/crates/id-store/src/graph_gc.rs", "pkgs/id/crates/id-store/src/blob_object_store.rs", "pkgs/id/tests/blob_migration_gc_safety.rs"]
 depends_on = "Track B blob design; IDEA-0516"
-unblocks = "terabyte blob stores; whole-world backup/restore"
+unblocks = "terabyte blob stores; whole-world backup/restore; IDEA-0670"
 
 [[idea]]
 id = "IDEA-0520"
@@ -6988,7 +6988,7 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "partially-landed"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs", "pkgs/id/crates/id-cli/src/app_manifest.rs", "pkgs/id/crates/id-caps/src/session_synth/manifest.rs", "pkgs/id/crates/id-web/src/default_home_routes/caps_preflight/handlers.rs"]
 issues = [21464]
 depends_on = "IDEA-0473; IDEA-0471"
 unblocks = "client pre-flight; conformance capability-honesty checks; IDEA-0534, IDEA-0536, IDEA-0579, IDEA-0652"
@@ -7002,7 +7002,7 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "partially-landed"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/preflight.rs"]
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/preflight.rs", "pkgs/id/crates/id-cli/src/app_manifest.rs", "pkgs/id/crates/id-caps/src/session_synth/synth.rs"]
 depends_on = "IDEA-0001; IDEA-0533"
 unblocks = "platform generation; client pre-flight; dry-run negotiation; IDEA-0535, IDEA-0536, IDEA-0539, IDEA-0651"
 
@@ -7014,8 +7014,8 @@ area = "capabilities"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/session_synth/mod.rs", "pkgs/id/crates/id-caps/src/session_synth/synth.rs", "pkgs/id/crates/id-worlds/src/world_session/preflight/mod.rs", "pkgs/id/tests/caps_preflight_runtime.rs"]
 depends_on = "IDEA-0534"
 unblocks = "least-privilege sessions; journal reconstruction of reachability; IDEA-0537"
 
@@ -7027,10 +7027,10 @@ area = "clients-and-shells"
 kind = "proposal"
 size = "M"
 tier = 2
-status = "recorded"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/session_synth/manifest.rs", "pkgs/id/crates/id-caps/src/session_synth/synth.rs", "pkgs/id/crates/id-cli/src/commands/world/join.rs", "pkgs/id/tests/caps_preflight_runtime.rs"]
 depends_on = "IDEA-0534; IDEA-0533"
-unblocks = "explainable refusals; author tooling; IDEA-0583"
+unblocks = "explainable refusals; author tooling; IDEA-0583, IDEA-0668"
 
 [[idea]]
 id = "IDEA-0537"
@@ -7067,7 +7067,7 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "partially-landed"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs", "pkgs/id/crates/id-caps/src/session_synth/platforms.rs", "pkgs/id/tests/caps_preflight_runtime.rs"]
 issues = [21467]
 depends_on = "IDEA-0532; IDEA-0534; IDEA-0577, IDEA-0583"
 unblocks = "third-party platforms users can trust; IDEA-0634; IDEA-0657; IDEA-0658; IDEA-0659"
@@ -7106,11 +7106,11 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#46-mandatory-deep-architectural-evaluation-jini-distributed-leasing-applied-to-id", "doc/2026-11-09T06-25-00Z_research_id5989_prior_art_capability_systems/2026-11-09T06-25-00Z_research_id5989_prior_art_capability_systems.md", "pkgs/id/crates/id-caps/src/agent_delegation.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+status = "partially-landed"
+sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#46-mandatory-deep-architectural-evaluation-jini-distributed-leasing-applied-to-id", "doc/2026-11-09T06-25-00Z_research_id5989_prior_art_capability_systems/2026-11-09T06-25-00Z_research_id5989_prior_art_capability_systems.md", "pkgs/id/crates/id-caps/src/agent_delegation.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md", "pkgs/id/crates/id-core/src/jini_lease/mod.rs", "pkgs/id/crates/id-caps/src/lease_policy/mod.rs", "pkgs/id/crates/id-caps/src/lease_policy/bridges.rs", "pkgs/id/tests/lease_quota_drf.rs"]
 issues = [21470]
 depends_on = "IDEA-0001, IDEA-0009, IDEA-0017"
-unblocks = "IDEA-0023, IDEA-0036, IDEA-0037, IDEA-0040, IDEA-0174, IDEA-0247, IDEA-0350, IDEA-0545, IDEA-0549, IDEA-0554, IDEA-0562, IDEA-0574, IDEA-0629, IDEA-0639"
+unblocks = "IDEA-0023, IDEA-0036, IDEA-0037, IDEA-0040, IDEA-0174, IDEA-0247, IDEA-0350, IDEA-0545, IDEA-0549, IDEA-0554, IDEA-0562, IDEA-0574, IDEA-0629, IDEA-0639, IDEA-0669"
 
 [[idea]]
 id = "IDEA-0543"
@@ -7331,7 +7331,7 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "partially-landed"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "https://github.com/dalek-cryptography/curve25519-dalek/blob/main/ed25519-dalek/README.md", "pkgs/id/crates/id-core/src/signed_envelope.rs", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-core/src/graph/journal_batch.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
+sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "https://github.com/dalek-cryptography/curve25519-dalek/blob/main/ed25519-dalek/README.md", "pkgs/id/crates/id-core/src/signed_envelope.rs", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-core/src/graph/journal_batch.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs", "pkgs/id/crates/id-core/src/graph/journal_handover/verify.rs", "pkgs/id/crates/id-store/src/graph_journal_maintenance/handover_prune.rs"]
 depends_on = "IDEA-0005, IDEA-0006, IDEA-0008, IDEA-0449, IDEA-0450"
 unblocks = "IDEA-0456, IDEA-0624, IDEA-0655"
 
@@ -7622,11 +7622,11 @@ area = "clients-and-shells"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#24-pre-connect-query-api-4-transports", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+status = "partially-landed"
+sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#24-pre-connect-query-api-4-transports", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md", "pkgs/id/crates/id-caps/src/session_synth/manifest.rs", "pkgs/id/crates/id-web/src/default_home_routes/caps_preflight/handlers.rs", "pkgs/id/crates/id-platform-gemini/src/preflight/mod.rs", "pkgs/id/crates/id-worlds/src/world_session/preflight/mod.rs", "pkgs/id/crates/id-cli/src/commands/world/join.rs", "pkgs/id/tests/caps_preflight_runtime.rs"]
 issues = [21464]
 depends_on = "IDEA-0479; IDEA-0446, IDEA-0447, IDEA-0533"
-unblocks = "IDEA-0350, IDEA-0583, IDEA-0596"
+unblocks = "IDEA-0350, IDEA-0583, IDEA-0596, IDEA-0668"
 
 [[idea]]
 id = "IDEA-0580"
@@ -7679,7 +7679,7 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "partially-landed"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#5-client-pre-flight-negotiation", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md", "pkgs/id/crates/id-caps/src/cap_agreement.rs", "pkgs/id/crates/id-caps/src/preflight.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#5-client-pre-flight-negotiation", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md", "pkgs/id/crates/id-caps/src/cap_agreement.rs", "pkgs/id/crates/id-caps/src/preflight.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs", "pkgs/id/crates/id-caps/src/lease_policy/bridges.rs", "pkgs/id/crates/id-worlds/src/world_session/preflight/mod.rs", "pkgs/id/crates/id-cli/src/commands/world/join.rs", "pkgs/id/crates/id-web/src/default_home_routes/caps_preflight/handlers.rs"]
 depends_on = "IDEA-0536; IDEA-0060, IDEA-0446, IDEA-0447, IDEA-0579"
 unblocks = "IDEA-0350, IDEA-0585, IDEA-0539, IDEA-0651"
 
@@ -8352,7 +8352,7 @@ size = "L"
 tier = 2
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#103-the-5-year-no-stranded-world-guarantee-four-concrete-mechanisms", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
-depends_on = "IDEA-0170, IDEA-0175, IDEA-0268, IDEA-0269, IDEA-0444, IDEA-0647, IDEA-0650, IDEA-0654, IDEA-0655"
+depends_on = "IDEA-0170, IDEA-0175, IDEA-0268, IDEA-0269, IDEA-0444, IDEA-0647, IDEA-0650, IDEA-0654, IDEA-0655, IDEA-0670, IDEA-0672"
 unblocks = "—"
 
 [[idea]]
@@ -8405,7 +8405,7 @@ size = "L"
 tier = 3
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#22-four-mechanism-architecture-for-live-graph-schema-evolution", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
-depends_on = "IDEA-0243, IDEA-0636, IDEA-0639"
+depends_on = "IDEA-0243, IDEA-0636, IDEA-0639, IDEA-0669, IDEA-0670"
 unblocks = "—"
 
 [[idea]]
@@ -8429,10 +8429,10 @@ area = "capabilities"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#43-quotas-as-first-class-attenuatable-leasable-capabilities-quotacap", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+status = "partially-landed"
+sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#43-quotas-as-first-class-attenuatable-leasable-capabilities-quotacap", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md", "pkgs/id/crates/id-caps/src/quota_cap/mod.rs", "pkgs/id/crates/id-caps/src/quota_cap/token.rs", "pkgs/id/crates/id-caps/src/quota_cap/drf.rs", "pkgs/id/tests/lease_quota_drf.rs"]
 depends_on = "IDEA-0046, IDEA-0097, IDEA-0249, IDEA-0412, IDEA-0542"
-unblocks = "IDEA-0637, IDEA-0644, IDEA-0646, IDEA-0649"
+unblocks = "IDEA-0637, IDEA-0644, IDEA-0646, IDEA-0649, IDEA-0669"
 
 [[idea]]
 id = "IDEA-0640"
@@ -8537,7 +8537,7 @@ tier = 2
 status = "recorded"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#82-portable-whole-world-exportimport-idbundle2-streaming-archive--whole-node-cli", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
 depends_on = "IDEA-0071, IDEA-0118, IDEA-0181"
-unblocks = "IDEA-0185, IDEA-0630, IDEA-0633, IDEA-0648"
+unblocks = "IDEA-0185, IDEA-0630, IDEA-0633, IDEA-0648, IDEA-0672"
 
 [[idea]]
 id = "IDEA-0648"
@@ -8587,9 +8587,9 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "partially-landed"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/cap_agreement.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/cap_agreement.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs", "pkgs/id/crates/id-web/src/default_home_routes/caps_preflight/handlers.rs", "pkgs/id/crates/id-cli/src/commands/world/join.rs"]
 depends_on = "IDEA-0446, IDEA-0534, IDEA-0583"
-unblocks = "—"
+unblocks = "IDEA-0668"
 
 [[idea]]
 id = "IDEA-0652"
@@ -8600,9 +8600,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs", "pkgs/id/crates/id-caps/src/session_synth/synth.rs", "pkgs/id/crates/id-web/src/default_home_routes/caps_preflight/handlers.rs"]
 depends_on = "IDEA-0447, IDEA-0529, IDEA-0533"
-unblocks = "—"
+unblocks = "IDEA-0668"
 
 [[idea]]
 id = "IDEA-0653"
@@ -8613,9 +8613,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/composition_purity.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/composition_purity.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs", "pkgs/id/crates/id-cli/src/app_manifest.rs", "pkgs/id/crates/id-web/src/default_home_routes/caps_preflight/handlers.rs"]
 depends_on = "IDEA-0451, IDEA-0615"
-unblocks = "—"
+unblocks = "IDEA-0668"
 
 [[idea]]
 id = "IDEA-0654"
@@ -8625,10 +8625,10 @@ area = "store-and-data"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/blob_object.rs", "pkgs/id/crates/id-store/src/blob_object_store.rs"]
+status = "partially-landed"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/blob_object.rs", "pkgs/id/crates/id-store/src/blob_object_store.rs", "pkgs/id/crates/id-core/src/graph/blob_migration/mod.rs", "pkgs/id/crates/id-store/src/blob_migration/mod.rs", "pkgs/id/tests/blob_migration_gc_safety.rs"]
 depends_on = "IDEA-0020, IDEA-0450, IDEA-0560"
-unblocks = "IDEA-0633"
+unblocks = "IDEA-0633, IDEA-0670, IDEA-0672"
 
 [[idea]]
 id = "IDEA-0655"
@@ -8638,10 +8638,10 @@ area = "store-and-data"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
+status = "partially-landed"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs", "pkgs/id/crates/id-core/src/graph/journal_handover/mod.rs", "pkgs/id/crates/id-store/src/graph_journal_maintenance/handover_prune.rs", "pkgs/id/crates/id-cli/src/commands/graph_journal.rs", "pkgs/id/tests/journal_handover_reconcile.rs"]
 depends_on = "IDEA-0449, IDEA-0558, IDEA-0638"
-unblocks = "IDEA-0633"
+unblocks = "IDEA-0633, IDEA-0671, IDEA-0672"
 
 [[idea]]
 id = "IDEA-0656"
@@ -8651,10 +8651,10 @@ area = "store-and-data"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "recorded"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
+status = "partially-landed"
+sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs", "pkgs/id/crates/id-core/src/graph/journal_reconcile/mod.rs", "pkgs/id/crates/id-store/src/graph_journal_maintenance/reconcile_replay.rs", "pkgs/id/crates/id-cli/src/commands/graph_journal.rs", "pkgs/id/tests/journal_handover_reconcile.rs"]
 depends_on = "IDEA-0126, IDEA-0449"
-unblocks = "—"
+unblocks = "IDEA-0671"
 [[idea]]
 id = "IDEA-0657"
 title = "Godot presenter for Sketch on desktop and web"
@@ -8766,3 +8766,67 @@ sources = ["https://github.com/developing-today/code/issues/21850"]
 issues = [21850]
 depends_on = "IDEA-0452"
 unblocks = "—"
+[[idea]]
+id = "IDEA-0668"
+title = "Browser pre-flight Parity Card UX, standalone id world preflight CLI, and notes-wall inline app.toml cutover"
+statement = "Wire the browser shell UI to render pre-connect Parity Cards, consent diffs, and per-slot purity badges from GET /.well-known/id/world/{world_id}/preflight and POST /api/caps/*, add the standalone read-only id world preflight CLI verb once cli/world.rs contention clears, and migrate pkgs/id/examples/tutorials/notes-wall from its sidecar specializations.toml to inline app.toml [specializations] with live scoped fs.sandbox.write export."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-web/src/default_home_routes/caps_preflight/handlers.rs", "pkgs/id/crates/id-cli/src/app_manifest.rs", "pkgs/id/examples/tutorials/notes-wall/specializations.toml"]
+depends_on = "IDEA-0536, IDEA-0579, IDEA-0651, IDEA-0652, IDEA-0653"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0669"
+title = "Live WorldHub LeaseMap renewal loops, LeasePolicyTable admission, and DrfScheduler QuotaCap runtime wiring"
+statement = "Wire id-core::jini_lease distributed leases, id-caps::lease_policy::LeasePolicyTable, and id-caps::quota_cap::DrfScheduler into live id serve, WorldHub, agent delegation, and grant-hold runtimes with background LeaseMap batch renewal and async QuotaCapToken propagation while enforcing non-expiring local owner and petname invariants by default."
+area = "capabilities"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/jini_lease/mod.rs", "pkgs/id/crates/id-caps/src/lease_policy/mod.rs", "pkgs/id/crates/id-caps/src/quota_cap/drf.rs"]
+depends_on = "IDEA-0542, IDEA-0639"
+unblocks = "IDEA-0637"
+
+[[idea]]
+id = "IDEA-0670"
+title = "Autonomous blob re-encryption, residency migration, and partition-aware GC operational scheduler"
+statement = "Build a rate-limited, resumable operational scheduler over BlobMigrationStore and PartitionGcBarrier that executes bulk tenant AEAD key-epoch rotations, dedup-tier promotions, residency-scope transitions, and peer-frontier-gated GC sweeps with live partition heartbeats and signed ResidencyWaiver audit trails."
+area = "store-and-data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-store/src/blob_migration/mod.rs", "pkgs/id/crates/id-store/src/graph_gc.rs"]
+depends_on = "IDEA-0519, IDEA-0654"
+unblocks = "IDEA-0633, IDEA-0637"
+
+[[idea]]
+id = "IDEA-0671"
+title = "Network-synced witness-handover gossip, fork-resolution propagation, and guided TUI/Web fork-recovery UX"
+statement = "Propagate WitnessHandoverCheckpoint, PrefixPruneTombstone, WriterKeyFence, and JournalForkResolution records over /id-sync/1 so offline peers converge deterministically after key rotation or fork healing, expose cmd_graph_journal in the top-level id CLI parser, and provide guided side-by-side fork reconciliation in the TUI and web shells."
+area = "store-and-data"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal_handover/mod.rs", "pkgs/id/crates/id-core/src/graph/journal_reconcile/mod.rs", "pkgs/id/crates/id-cli/src/commands/graph_journal.rs"]
+depends_on = "IDEA-0655, IDEA-0656"
+unblocks = "—"
+
+[[idea]]
+id = "IDEA-0672"
+title = "Offline multi-year archive verifier unifying PrefixPruneTombstone, BlobLineageKind::Succeeds chains, and IDBUNDLE/2"
+statement = "Provide a single offline archive verification pipeline that chains JournalGenesis through multi-epoch WitnessHandoverCheckpoints and PrefixPruneTombstones, verifies BlobMigrationReceipt id/succeeds lineage across retired AEAD epochs, and validates pinned WorldPreflightManifest digests inside self-contained IDBUNDLE/2 or Parquet archives without contacting any original host."
+area = "store-and-data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/blob_migration/records.rs", "pkgs/id/crates/id-core/src/graph/journal_handover/verify.rs", "pkgs/id/crates/id-caps/src/session_synth/manifest.rs"]
+depends_on = "IDEA-0647, IDEA-0654, IDEA-0655"
+unblocks = "IDEA-0633"
