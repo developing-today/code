@@ -338,7 +338,7 @@ mod member_replica_config_tests {
             .unwrap();
         let join_token = JoinCapability::from_wire(invite.capability.clone());
         writer
-            .input(join_token.clone(), b"replica prefix".to_vec())
+            .chat(join_token.clone(), "replica prefix")
             .await
             .unwrap();
         let replica_sequence = writer.records().0;
@@ -433,11 +433,14 @@ mod member_replica_config_tests {
         // The writer advances after the signed replica snapshot, making the
         // source of the member join observable rather than equal by accident.
         writer
-            .input(join_token.clone(), b"writer is newer".to_vec())
+            .chat(join_token.clone(), "writer is newer")
             .await
             .unwrap();
         let writer_sequence = writer.records().0;
-        assert!(writer_sequence > replica_sequence);
+        assert!(
+            writer_sequence > replica_sequence,
+            "writer sequence {writer_sequence} must advance beyond replica sequence {replica_sequence}"
+        );
 
         let (to_server, inbound) = mpsc::channel(16);
         let (outbound, mut from_server) = mpsc::channel(64);
@@ -474,8 +477,8 @@ mod member_replica_config_tests {
         );
         assert_ne!(snapshot["snapshot"]["current_sequence"], writer_sequence);
 
-        // The same member token routes to the read-only service; a primary
-        // write with that capability still commits because the writer owns it.
+        // The member's mutating input routes to the read-only service and is
+        // refused; a primary write with that capability still commits.
         to_server
             .send(Inbound::Text(
                 serde_json::json!({"type": "input", "data_hex": "6e"}).to_string(),
