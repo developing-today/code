@@ -1,8 +1,9 @@
 // PM-stack prompt submissions (#10032 S1, #10035 S6 chat/session surface, design #9539).
 // A submission is a prompt typed into a prompt widget, stored as one record in
 // a JSON file in the aggregator's data directory (PM_AGG_PROMPTS_FILE). Writes
-// are atomic (temp file + rename), like the comments store. This slice stores
-// submissions only; enqueueing them to the fleet queue is a later slice.
+// are atomic (temp file + rename), like the comments store. A stored
+// submission is then handed to the fleet queue as a kind: prompt task when a
+// queue is configured (prompt-queue.ts), and its queueItemId recorded here.
 //
 // S6 adds the chat/session surface on top of the same store: threads (replyTo),
 // cross-references (refs), archive toggle, read/unread tracking for the
@@ -146,6 +147,8 @@ export interface PromptRecord extends NewPrompt {
   createdAt: string;
   answer?: string;
   error?: string;
+  /** #10032 S1: the fleet queue task id once the submission is enqueued. */
+  queueItemId?: string;
   archived: boolean;
   read: boolean;
   replyTo: string | null;
@@ -186,6 +189,7 @@ function normalizeRecord(raw: Partial<PromptRecord> & Record<string, unknown>): 
     createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
     answer: typeof raw.answer === "string" ? raw.answer : undefined,
     error: typeof raw.error === "string" ? raw.error : undefined,
+    ...(typeof raw.queueItemId === "string" ? { queueItemId: raw.queueItemId } : {}),
     archived: raw.archived === true,
     read: raw.read === true,
   };
@@ -440,6 +444,7 @@ export class PromptsStore {
       read?: boolean;
       refs?: string[];
       replyTo?: string | null;
+      queueItemId?: string;
     } = {},
   ): Promise<PromptRecord | null> {
     await this.load();
@@ -449,6 +454,7 @@ export class PromptsStore {
     if (patch.status !== undefined && PROMPT_STATUSES.includes(patch.status)) rec.status = patch.status;
     if (patch.answer !== undefined) rec.answer = patch.answer;
     if (patch.error !== undefined) rec.error = patch.error;
+    if (typeof patch.queueItemId === "string") rec.queueItemId = patch.queueItemId;
     if (patch.archived !== undefined) rec.archived = patch.archived === true;
     if (patch.read !== undefined) rec.read = patch.read === true;
     if (patch.refs !== undefined && Array.isArray(patch.refs))

@@ -2,7 +2,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { MissingArtifactError } from '../../lib/assertions.mjs';
-import { DEFAULT_DRIVE_ROOT_ID, buildToolchainEnv } from '../../lib/targets.mjs';
+import {
+  DEFAULT_DRIVE_ROOT_ID,
+  buildToolchainEnv,
+  normalizeBranchCandidate,
+  resolveGitBranchName,
+} from '../../lib/targets.mjs';
 
 export const suiteMeta = {
   suite: 'pipeline',
@@ -14,28 +19,14 @@ export const suiteMeta = {
   edgeCases: [],
 };
 
-function detectGitBranchName(repoDir, fallbackRef) {
-  if (!repoDir || !fs.existsSync(repoDir)) return fallbackRef;
-  try {
-    const out = execFileSync('git', ['-C', repoDir, 'rev-parse', '--abbrev-ref', 'HEAD'], {
-      env: buildToolchainEnv(),
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    if (out && out !== 'HEAD') return out;
-  } catch {
-    // Fall back to configured ref
-  }
-  return fallbackRef;
-}
-
 function resolvePipelineConfig(ctx) {
   const cs = ctx.targets?.coreSuite;
   const pipelineRepo = cs?.pipelineRepo ?? ctx.repoRoot;
   const headRef = cs?.headRef ?? ctx.headRef ?? 'HEAD';
   const explicitBranch = cs?.branchName ?? ctx.branchName ?? null;
-  const branchName = explicitBranch
-    ?? (headRef && headRef !== 'HEAD' ? headRef : detectGitBranchName(pipelineRepo, 'HEAD'));
+  const manifestPath = pipelineRepo ? path.join(pipelineRepo, 'PR_SERIES_MANIFEST.json') : null;
+  const branchName = normalizeBranchCandidate(explicitBranch)
+    ?? resolveGitBranchName(pipelineRepo, headRef, manifestPath);
   return {
     pipelineRepo,
     fleetRepo: cs?.fleetRepo ?? ctx.fleetRoot,

@@ -3,8 +3,13 @@
 Multi-platform Roc IRC / ID Chat app (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 
 ## Features
+
 - Multi-channel chat (`/join`, `/msg`, `/say`, `/nick`, `/me`, `/topic`, `/list`, `/hist`, `/reply`, `/quit`).
 - D3 links (`reply`, `quote`, `attach`) with explicit refusal of `supersede`.
 - Topic management and per-channel unread tracking.
 - Composable `id-layout` sidebar + chat pane layout with responsive Semantic JSON v1 rendering.
 - Escape-free `roc-stdio` line protocol preserving multi-segment UTF-8.
+
+## Reference bridge core
+
+The external-network half lives in the `id-bridge-irc` crate (#18845 slice 3). An app's `[bridge]` table declares the channels it reads from and posts to, the creation grant it needs (namespace, the `irc-message` and `irc-reply` kinds, a quota) and how long a capture is kept. The network, the nick that speaks for the app and the nick-to-principal identity mapping are the operator's configuration, never the app's. The core imports each declared-channel message as a citable object with provenance naming the network and message id, links replies to known messages, raises a visible event when the quota is spent, and builds the lines that post ID content back. A host makes the connection and stores the results; this app's `app.toml` does not declare a `[bridge]` table yet.

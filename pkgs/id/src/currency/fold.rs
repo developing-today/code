@@ -750,6 +750,7 @@ mod tests {
             to: crate::currency::issuer_id(to),
             seq_ref: u64::from(seq),
             memo: None,
+            agreement: None,
         };
         let event = sign_transfer(key, seq, backlink, &body, after).unwrap();
         (event, body)
@@ -949,6 +950,7 @@ mod tests {
                 to: unknown_body.to,
                 seq_ref: 0,
                 memo: None,
+                agreement: None,
             },
             vec![],
         )
@@ -962,6 +964,7 @@ mod tests {
                 to: unknown_body.to,
                 seq_ref: 0,
                 memo: None,
+                agreement: None,
             }
             .body()
             .unwrap(),

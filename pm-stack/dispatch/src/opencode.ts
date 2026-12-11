@@ -6,11 +6,9 @@ import { readFile } from "node:fs/promises";
 import type { ModelRef } from "./validate.ts";
 import { outboundTimeout } from "./fetchTimeout.ts";
 
-// The OpenCode server caps `limit` at 200 and rejects a larger probe
-// with HTTP 400 (#13149), so the cap itself is the only usable
-// completeness probe: a response below 200 is complete; a response at
-// 200 is unprovable and listSessions fails closed.
-const SESSION_LIST_LIMITS = [200] as const;
+// The OpenCode server caps each session.list page at 200. Cleanup drains
+// its opaque cursor rather than treating one full page as a complete list.
+const SESSION_LIST_LIMIT = 200;
 
 export class OpenCodeError extends Error {
   status = 502;
@@ -56,7 +54,7 @@ export class OpenCodeClient {
     return `Basic ${Buffer.from(`opencode:${data.password}`).toString("base64")}`;
   }
 
-  private async api(method: string, path: string, body?: unknown): Promise<unknown> {
+  private async api(method: string, path: string, body?: unknown, unwrapData = true): Promise<unknown> {
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}${path}`, {
@@ -89,7 +87,7 @@ export class OpenCodeClient {
       throw new OpenCodeError(`opencode ${method} ${path} returned a non-JSON response (HTTP ${res.status})`);
     }
     // The v2 API wraps responses in a {data: …} envelope.
-    if (typeof parsed === "object" && parsed !== null && "data" in parsed) {
+    if (unwrapData && typeof parsed === "object" && parsed !== null && "data" in parsed) {
       return (parsed as { data: unknown }).data;
     }
     return parsed;
@@ -147,19 +145,49 @@ export class OpenCodeClient {
     await this.api("DELETE", `/api/session/${encodeURIComponent(sessionId)}`);
   }
 
-  async listSessions(): Promise<unknown> {
-    for (const limit of SESSION_LIST_LIMITS) {
-      const data = await this.api("GET", `/api/session?limit=${limit}`);
-      // OpenCode silently truncates the default session list at 50. A
-      // response below its requested limit is the only completeness proof
-      // this endpoint offers; if the largest supported probe is still full,
-      // do not let cleanup infer that an omitted session is absent.
-      if (!Array.isArray(data)) return data;
-      if (data.length < limit) return data;
+  async *listSessions(): AsyncGenerator<unknown> {
+    let cursor: string | undefined;
+    const seenCursors = new Set<string>();
+    while (true) {
+      const query = new URLSearchParams({ limit: String(SESSION_LIST_LIMIT) });
+      if (cursor === undefined) query.set("order", "asc");
+      else query.set("cursor", cursor);
+
+      // session.list returns both `data` and `cursor`; the generic API
+      // helper's ordinary data unwrap would discard the pagination cursor.
+      const page = (await this.api("GET", `/api/session?${query}`, undefined, false)) as {
+        data?: unknown;
+        cursor?: { next?: unknown };
+      } | null;
+      if (
+        typeof page !== "object" ||
+        page === null ||
+        !Array.isArray(page.data) ||
+        typeof page.cursor !== "object" ||
+        page.cursor === null ||
+        Array.isArray(page.cursor) ||
+        page.data.length > SESSION_LIST_LIMIT
+      ) {
+        throw new OpenCodeError("opencode session list returned an ambiguous page; retained");
+      }
+
+      for (const session of page.data) yield session;
+
+      const next = page.cursor.next;
+      // The server's page contract makes cursor.next authoritative: it
+      // can be present on a short non-empty page too. Only a missing
+      // next cursor on a short page proves this traversal is complete.
+      if (next === undefined && page.data.length < SESSION_LIST_LIMIT) return;
+      if (typeof next !== "string" || !next) {
+        const reason = page.data.length === SESSION_LIST_LIMIT ? "full page has no next cursor" : "invalid next cursor";
+        throw new OpenCodeError(`opencode session list ${reason}; retained`);
+      }
+      if (seenCursors.has(next) || next === cursor) {
+        throw new OpenCodeError("opencode session list cursor repeated; retained");
+      }
+      seenCursors.add(next);
+      cursor = next;
     }
-    throw new OpenCodeError(
-      `opencode session list reached the maximum completeness limit (${SESSION_LIST_LIMITS.at(-1)})`,
-    );
   }
 
   /** Read one session's current state (issue #5555): the raw session

@@ -20,7 +20,8 @@ use zeroize::Zeroizing;
 use crate::cli::KeysetCommand;
 use crate::{CLIENT_KEY_FILE, KEY_FILE};
 use id_core::hex::hex_encode;
-use id_directory::keyset::{AdminKeyState, KeysetEntry, KeysetState};
+use id_directory::keyset::{AdminKeyState, KeysetEntry, KeysetState, Log};
+use id_directory::keyset_explain::{KeyPermissions, KeysetExplanation, Role, explain};
 use id_directory::keyset_file::{CLIENT_KEYSET_FILE, KEYSET_FILE, KeysetFile};
 use id_directory::keyset_pairing::{DeviceQr, EnrolAccept, EnrolOffer};
 use id_directory::restored_key::{
@@ -60,6 +61,7 @@ pub async fn cmd_keyset(command: KeysetCommand) -> Result<()> {
         // Handled above; recovery opens keys and keysets as it needs.
         KeysetCommand::Recovery { .. } => false,
         KeysetCommand::Show { client }
+        | KeysetCommand::Explain { client, .. }
         | KeysetCommand::Enrol { client, .. }
         | KeysetCommand::EnrolOffer { client, .. }
         | KeysetCommand::EnrolComplete { client, .. }
@@ -166,6 +168,22 @@ pub async fn cmd_keyset(command: KeysetCommand) -> Result<()> {
             )?;
             println!("Updated the guardian set.");
         }
+        KeysetCommand::Explain { key, .. } => {
+            // Read-only: derive the governance view and print it,
+            // without the state dump and restore-marker settling the
+            // changing subcommands run below.
+            let mut log = Log::default();
+            for record in file.records() {
+                log.insert(record.clone())?;
+            }
+            let view = explain(&log, file.genesis_hash())?;
+            print!("{}", render_explanation(&view));
+            if let Some(key) = key {
+                let key = key.to_ascii_lowercase();
+                print!("{}", render_permissions(&key, &view.permissions_for(&key)));
+            }
+            return Ok(());
+        }
         // Answered before any keyset was opened; nothing more to do.
         KeysetCommand::Show { .. }
         | KeysetCommand::EnrolAccept { .. }
@@ -264,6 +282,88 @@ pub fn render_state(state: &KeysetState) -> String {
         }
     }
     let _ = writeln!(out, "records: {}", state.records_folded);
+    out
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Admin => "admin",
+        Role::Device => "device",
+        Role::Guardian => "guardian",
+        Role::IdpBinding => "idp-binding",
+    }
+}
+
+fn yes_no(value: bool) -> &'static str {
+    if value { "yes" } else { "no" }
+}
+
+/// The governance explanation as `id keyset explain` prints it
+/// (#18852): Q1 who can act and Q2 how it changed, every line
+/// citing the chain record it derives from.
+#[must_use]
+pub fn render_explanation(view: &KeysetExplanation) -> String {
+    let mut out = format!("identity: {}\n", view.identity_id);
+    let _ = writeln!(out, "state hash: {}", view.state_hash);
+    let _ = writeln!(out, "head: {}", view.head_hash);
+    out.push_str("who can act:\n");
+    if view.actors.is_empty() {
+        out.push_str("  (nobody)\n");
+    }
+    for actor in &view.actors {
+        let label = actor
+            .label
+            .as_deref()
+            .map(|label| format!(" \"{label}\""))
+            .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "  {}  {}{}  (record {} @{})",
+            actor.key,
+            role_name(actor.role),
+            label,
+            actor.record_hash,
+            actor.lamport
+        );
+    }
+    out.push_str("how it changed:\n");
+    for line in &view.timeline {
+        let _ = writeln!(
+            out,
+            "  @{} {} {} (by {})",
+            line.lamport, line.record_hash, line.summary, line.author
+        );
+    }
+    out
+}
+
+/// Q3 as `id keyset explain --key` prints it (#18852): what one
+/// key may do, at role level, with the surface's standing caveat.
+#[must_use]
+pub fn render_permissions(key: &str, permissions: &KeyPermissions) -> String {
+    let mut out = format!("what {key} may do:\n");
+    if permissions.roles.is_empty() {
+        out.push_str("  roles: none\n");
+    } else {
+        let roles: Vec<&str> = permissions
+            .roles
+            .iter()
+            .map(|role| role_name(*role))
+            .collect();
+        let _ = writeln!(out, "  roles: {}", roles.join(", "));
+    }
+    let _ = writeln!(out, "  administer: {}", yes_no(permissions.may_administer));
+    let _ = writeln!(
+        out,
+        "  act as device: {}",
+        yes_no(permissions.may_act_as_device)
+    );
+    let _ = writeln!(
+        out,
+        "  approve recovery: {}",
+        yes_no(permissions.may_approve_recovery)
+    );
+    let _ = writeln!(out, "  note: {}", permissions.scope_note);
     out
 }
 
@@ -467,5 +567,89 @@ mod tests {
             DeviceQr::for_key(&device)
         );
         assert!(parse_revoke_device("id:keyset-device?device=invalid").is_err());
+    }
+
+    /// Oracle: the fixture chain built through `KeysetFile` appends
+    /// (owner genesis, one enrolled-then-revoked device, one live
+    /// device, a guardian set) — the rendered explanation must list
+    /// exactly the live holders with their enrolment labels and
+    /// record citations, and the timeline must cover every record.
+    #[test]
+    fn explain_rendering_answers_who_acts_and_how_it_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEYSET_FILE);
+        let owner = SigningKey::from_bytes(&[1; 32]);
+        let laptop = SigningKey::from_bytes(&[2; 32]);
+        let lost = SigningKey::from_bytes(&[3; 32]);
+        let (mut file, _) = KeysetFile::open_or_migrate(&path, &owner).unwrap();
+        file.append(
+            &owner,
+            KeysetEntry::DeviceEnrolled {
+                device_key: public_hex(&laptop),
+                label: "laptop".to_owned(),
+            },
+            Some(&laptop),
+        )
+        .unwrap();
+        file.append(
+            &owner,
+            KeysetEntry::DeviceEnrolled {
+                device_key: public_hex(&lost),
+                label: "lost phone".to_owned(),
+            },
+            Some(&lost),
+        )
+        .unwrap();
+        let revoked = file
+            .append(
+                &owner,
+                KeysetEntry::DeviceRevoked {
+                    device_key: public_hex(&lost),
+                    reason: "lost".to_owned(),
+                },
+                None,
+            )
+            .unwrap();
+        let mut guardians: Vec<String> = [11u8, 12]
+            .iter()
+            .map(|seed| public_hex(&SigningKey::from_bytes(&[*seed; 32])))
+            .collect();
+        guardians.sort();
+        file.append(
+            &owner,
+            KeysetEntry::GuardianSetUpdated {
+                guardians: guardians.clone(),
+                threshold: 2,
+            },
+            None,
+        )
+        .unwrap();
+
+        let mut log = Log::default();
+        for record in file.records() {
+            log.insert(record.clone()).unwrap();
+        }
+        let view = explain(&log, file.genesis_hash()).unwrap();
+        let text = render_explanation(&view);
+        assert!(text.starts_with(&format!("identity: {}\n", public_hex(&owner))));
+        // Q1: the live device appears with its label and citation;
+        // the revoked device does not appear as an actor.
+        assert!(text.contains(&format!("{}  device \"laptop\"", public_hex(&laptop))));
+        let actors_section = text.split("how it changed:").next().unwrap();
+        assert!(!actors_section.contains(&public_hex(&lost)));
+        assert!(actors_section.contains(&format!("{}  guardian", guardians[0])));
+        // Q2: the timeline covers the revocation, citing its record.
+        assert!(text.contains(&format!("{} device revoked: lost", revoked.hash)));
+        // Q3: a guardian may approve recovery but not administer,
+        // and the rendering carries the role-level caveat.
+        let guardian_view = render_permissions(&guardians[0], &view.permissions_for(&guardians[0]));
+        assert!(guardian_view.contains("roles: guardian\n"));
+        assert!(guardian_view.contains("approve recovery: yes\n"));
+        assert!(guardian_view.contains("administer: no\n"));
+        assert!(guardian_view.contains("role-level only"));
+        // An unknown key holds no roles.
+        let stranger = public_hex(&SigningKey::from_bytes(&[42; 32]));
+        let stranger_view = render_permissions(&stranger, &view.permissions_for(&stranger));
+        assert!(stranger_view.contains("roles: none\n"));
     }
 }

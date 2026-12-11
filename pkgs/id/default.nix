@@ -128,6 +128,20 @@ in
       # profile here — see the header note).
       doCheck = true;
 
+      # The D5 graph tests read golden JSON files from root doc/. In this
+      # package-only source, pkgs/id/doc is a dangling symlink; materialize
+      # only the fixtures those Rust tests use before cargo test runs.
+      preCheck = ''
+        if [ -L doc ]; then rm doc; fi
+        mkdir -p doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures
+        cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json} \
+          doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json
+        cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json} \
+          doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json
+        cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json} \
+          doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json
+      '';
+
       # Additional check commands (run after cargo test)
       postCheck = ''
         echo "Running additional checks..."

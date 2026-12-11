@@ -38,16 +38,25 @@ jobs:
     name: "basic: go build (${{ matrix.tags }})"
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CHARM_LIBSQL_TEST_URL: http://127.0.0.1:8080
+    services:
+      libsql:
+        image: ghcr.io/tursodatabase/libsql-server:v0.24.32
+        env:
+          SQLD_NODE: primary
+        ports:
+          - 8080:8080
     strategy:
       fail-fast: false
       matrix:
         tags: [sqlite, libsql]
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: pkgs/identity/go.mod
           cache-dependency-path: pkgs/identity/go.sum
@@ -69,6 +78,15 @@ jobs:
             exit 1
           fi
 
+      - name: Verify identity-local Charm module is tidy
+        run: |
+          (cd pkgs/identity/charm && go mod tidy)
+          if [[ -n "$(git status --short -- pkgs/identity/charm/go.mod pkgs/identity/charm/go.sum)" ]]; then
+            echo "identity-local Charm go.mod or go.sum is not tidy; commit the tidy changes."
+            git diff -- pkgs/identity/charm/go.mod pkgs/identity/charm/go.sum
+            exit 1
+          fi
+
       - name: Build
         working-directory: pkgs/identity
         run: go build -tags ${{ matrix.tags }} ./...
@@ -77,18 +95,44 @@ jobs:
         working-directory: pkgs/identity
         run: go vet -tags ${{ matrix.tags }} ./...
 
-      # Test (#17783): the module's suite (7 tests in auth/, web/ and
-      # cmd/ssh/, including the credential-material and JWT log guards)
+      # Test (#17783): the module's suite in auth/, web/, cmd/ssh/ and
+      # cmd/charm/ (including credential-material, JWT logging and the
+      # Wish v1 module-graph guard)
       # was built and vetted but never run. Guard on the suite files
       # existing so a missing suite fails loudly instead of `go test`
       # reporting a false green (the go-modules-build.yml chat pattern).
       - name: Test
         working-directory: pkgs/identity
         run: |
-          for f in auth/auth_logging_test.go web/auth_logging_test.go cmd/ssh/layout_test.go cmd/ssh/metrics_test.go cmd/ssh/ssh_logging_test.go; do
+          for f in auth/auth_logging_test.go web/auth_logging_test.go cmd/ssh/layout_test.go cmd/ssh/metrics_test.go cmd/ssh/ssh_logging_test.go cmd/charm/wish_v1_graph_test.go; do
             if [[ ! -f "$f" ]]; then
               echo "pkgs/identity/$f is missing; refusing to report a test pass with no tests."
               exit 1
             fi
           done
           go test -tags ${{ matrix.tags }} ./...
+
+      # The identity-local Charm module is a nested Go module so identity can
+      # replace the pinned Charm fork without keeping its Wish v1 dependency
+      # in the identity module graph. Run its existing SSH/JWT and HTTP
+      # behavior tests explicitly under both storage build variants.
+      - name: Test identity-local Charm server
+        working-directory: pkgs/identity/charm
+        run: |
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error -H 'content-type: application/json' -d '{"statements":["SELECT 1"]}' "$CHARM_LIBSQL_TEST_URL" >/dev/null; then
+              break
+            fi
+            if [[ "$attempt" == 30 ]]; then
+              echo "local libSQL server did not become ready"
+              exit 1
+            fi
+            sleep 1
+          done
+          for f in server/auth_test.go server/http_test.go server/ssh_jwt_test.go; do
+            if [[ ! -f "$f" ]]; then
+              echo "pkgs/identity/charm/$f is missing; refusing to report a test pass with no tests."
+              exit 1
+            fi
+          done
+          go test -tags ${{ matrix.tags }} ./server

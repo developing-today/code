@@ -44,8 +44,12 @@ class CycleViolationError(RuntimeError):
         self.cycles = cycles
         self.context = context
         prefix = f"{context}: " if context else ""
-        formatted = ", ".join("[" + " -> ".join(f"#{n}" for n in cyc) + "]" for cyc in cycles)
-        super().__init__(f"{prefix}Tarjan SCC detected {len(cycles)} cycle(s): {formatted}")
+        formatted = ", ".join(
+            "[" + " -> ".join(f"#{n}" for n in cyc) + "]" for cyc in cycles
+        )
+        super().__init__(
+            f"{prefix}Tarjan SCC detected {len(cycles)} cycle(s): {formatted}"
+        )
 
 
 class InversionGuardError(RuntimeError):
@@ -171,7 +175,9 @@ def find_cycles(adjacency: Mapping[int, Iterable[int]]) -> list[list[int]]:
     return cycles
 
 
-def verify_zero_cycles(adjacency: Mapping[int, Iterable[int]], context: str = "") -> None:
+def verify_zero_cycles(
+    adjacency: Mapping[int, Iterable[int]], context: str = ""
+) -> None:
     """Assert that the directed dependency graph is a DAG (0 cycles, 0 self-loops)."""
     cycles = find_cycles(adjacency)
     if cycles:

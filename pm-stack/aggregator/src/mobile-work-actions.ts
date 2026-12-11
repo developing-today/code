@@ -18,13 +18,15 @@
 // * Item 5, public comment or reply: public by definition, so it needs
 //   an explicit confirmation (C-R083: confirmations for consequential
 //   actions).
-// * Item 6, urgency: the value must be a member of the queue profile
-//   `fleet.queue@1` (the PRI-01 golden, #7030's `expedite = 15` and
-//   `next-up = 25` included, never snapped). Priority labels sent with
-//   the request must be canonical and agree with the value. Every write
-//   crosses the protected-owner gate exactly as PRI-01's
-//   `check_priority_write` does, and every allowed write asks the #9200
-//   mapping to re-run; the adapter never writes a label itself.
+// * Item 6, urgency: the value is any integer in 1..=999 under the
+//   `fleet.queue@1` contract. Named band values such as #7030's
+//   `expedite = 15` and `next-up = 25` may project to canonical labels;
+//   unanchored in-range values remain valid and are never snapped.
+//   Priority labels sent with the request must be canonical and agree
+//   with an anchor value. Every write crosses the protected-owner gate
+//   exactly as PRI-01's `check_priority_write` does, and every allowed
+//   write asks the #9200 mapping to re-run; the adapter never writes a
+//   label itself.
 // * Item 7, `do-now`: a one-shot directive, separate from urgency. It
 //   never changes the score and cannot bypass blocked, parked,
 //   `manual_only` or terminal state.
@@ -41,28 +43,19 @@
 
 import type { WorkActionRequest } from "./work-action-contract.ts";
 
-/** The PRI-01 queue profile golden (`queue_v1_golden` in priority.rs). */
+/** The PRI-01 queue profile identity; the stored priority domain is 1..=999. */
 export const QUEUE_PROFILE_ID = "fleet.queue";
 export const QUEUE_PROFILE_VERSION = "1";
-export const QUEUE_V1_GOLDEN: ReadonlyMap<number, string> = new Map([
-  [10, "critical"],
-  [15, "expedite"],
-  [20, "high"],
-  [25, "next-up"],
-  [30, "scale-30"],
-  [40, "normal"],
-  [50, "scale-50"],
-  [70, "low"],
-  [90, "scale-90"],
-]);
+const PRIORITY_MIN = 1;
+const PRIORITY_MAX = 999;
 
 /** Canonical priority mirror labels, as the repo spells them: the
- *  `priority/<name>` labels for the four named scale values
+ *  `priority/<name>` labels for the named bands
  *  (pm-stack/dispatch/src/validate.ts PRIORITY_NAMES) and #7030's bare
- *  `expedite` / `next-up` band labels. Scale-only values (30, 50, 90) have
- *  no mirror label. Other priority-looking labels in the repo, such as
- *  `priority/medium` or `priority/very-high`, name no profile member, so
- *  they are refused as noncanonical rather than guessed at. */
+ *  `expedite` / `next-up` band labels. Values without a named band have
+ *  no mirror label but remain valid priorities. Other priority-looking
+ *  labels in the repo, such as `priority/medium` or `priority/very-high`,
+ *  are refused as noncanonical rather than guessed at. */
 export const PRIORITY_MIRROR_LABELS: ReadonlyMap<number, string> = new Map([
   [10, "priority/critical"],
   [15, "expedite"],
@@ -165,6 +158,7 @@ export type DenyCode =
   | "EMPTY_BODY"
   | "PUBLIC_MIRROR_NOT_PREVIEWED"
   | "CONFIRMATION_REQUIRED"
+  | "PRIORITY_OUT_OF_RANGE"
   | "NONCANONICAL_PRIORITY"
   | "CONTRADICTORY_PRIORITY_LABELS"
   | "REASON_REQUIRED"
@@ -302,11 +296,11 @@ export function planMobileAction(
       ]);
     }
     case "priority.set": {
-      if (!QUEUE_V1_GOLDEN.has(request.value)) {
+      if (!Number.isInteger(request.value) || request.value < PRIORITY_MIN || request.value > PRIORITY_MAX) {
         return deny(
           request.verb,
-          "NONCANONICAL_PRIORITY",
-          `${request.value} is not a member of ${QUEUE_PROFILE_ID}@${QUEUE_PROFILE_VERSION}; values are never snapped`,
+          "PRIORITY_OUT_OF_RANGE",
+          `priority must be an integer in ${PRIORITY_MIN}..=${PRIORITY_MAX}`,
         );
       }
       const shown = [...new Set((request.labels ?? []).map((l) => l.trim()).filter(priorityish))];

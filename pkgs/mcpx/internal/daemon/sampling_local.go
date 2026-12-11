@@ -32,9 +32,10 @@ import (
 //     than hanging on a broker question nobody will answer or silently
 //     succeeding with an invented answer.
 //
-// Bounds: the request's own maxTokens, capped by model.budget, and
-// model.timeout as the deadline -- the same bounds the model layer's
-// other callers get (modelMaxTokens, Server.modelLayer).
+// Bounds: the request's own maxTokens -- required and positive on
+// this path (#19402) -- capped by model.budget, and model.timeout as
+// the deadline -- the same bounds the model layer's other callers get
+// (modelMaxTokens, Server.modelLayer).
 func (r *Registry) sampleLocally(ctx context.Context, server, key string, params json.RawMessage) (any, error) {
 	pol := r.consumer
 
@@ -142,6 +143,16 @@ func samplingLocalRequest(params json.RawMessage, pol ConsumerPolicy) (model.Req
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return model.Request{}, fmt.Errorf("a CreateMessageRequest must be an object: %w", err)
+	}
+	// A locally answered request must carry its own usable token
+	// ceiling (#19402): maxTokens is required by the sampling request
+	// shape, and a missing, null, zero or negative value lands here as
+	// a non-positive int, which modelMaxTokens treats as UNSET -- with
+	// no model.budget configured either, the provider would be called
+	// with no limit at all. model.budget stays what it is elsewhere in
+	// the layer, a cap on a valid request, never a substitute for one.
+	if p.MaxTokens <= 0 {
+		return model.Request{}, errors.New("the request carries no usable maxTokens: a locally answered sampling request must name a positive token limit")
 	}
 	if len(p.Tools) > 0 && string(p.Tools) != "null" && string(p.Tools) != "[]" {
 		return model.Request{}, errors.New("the request carries tools, which a local text generation cannot answer")

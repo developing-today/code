@@ -49,11 +49,21 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::path::Path;
+use std::sync::Arc;
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use sha2::{Digest as _, Sha256};
 
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
 use id_core::key_envelope;
+use id_core::signed_envelope::{Envelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 
 /// Total v1 envelope length: 60-byte header + 32-byte wrapped key +
 /// 16-byte AEAD tag, matching `key_envelope`'s layout.
@@ -495,6 +505,34 @@ pub struct RestoreReceipt {
 /// record shape. Bound-device registrations and restore-notification
 /// state are server registry data, NOT part of a backup record's
 /// stored field set.
+///
+/// Production writes must enter through [`BackupAdmission`] so the
+/// fixed gate, replay ledger, hooks, and commit-time reauthorization
+/// run before the store changes. The raw mutation methods are private
+/// to this module; tests in this module may still exercise the store
+/// primitive directly.
+///
+/// External callers cannot bypass the admission boundary with a raw
+/// upload:
+///
+/// ```compile_fail
+/// use id::backup::BackupStore;
+///
+/// fn bypass(store: &mut BackupStore, key: &[u8; 32], envelope: &[u8], signature: &[u8; 64]) {
+///     let _ = store.upload(key, envelope, 1, signature, 0);
+/// }
+/// ```
+///
+/// External callers cannot bypass the admission boundary with a raw
+/// delete either:
+///
+/// ```compile_fail
+/// use id::backup::BackupStore;
+///
+/// fn bypass(store: &mut BackupStore, key: &[u8; 32], signature: &[u8; 64]) {
+///     let _ = store.delete(key, signature);
+/// }
+/// ```
 #[derive(Default)]
 pub struct BackupStore {
     entries: HashMap<[u8; 32], BackupEntry>,
@@ -586,10 +624,11 @@ impl BackupStore {
         self.generations.get(hash).copied().unwrap_or(0)
     }
 
-    /// Upload endpoint (#5033 item 4): verify the signature against
-    /// the named public key, reject non-increasing epochs, overwrite
-    /// only on a valid higher-epoch upload.
-    pub fn upload(
+    /// Raw store primitive for upload endpoint (#5033 item 4): verify
+    /// the signature against the named public key, reject
+    /// non-increasing epochs, and overwrite only on a valid
+    /// higher-epoch upload. Production callers use `BackupAdmission`.
+    fn upload(
         &mut self,
         public_key: &[u8; 32],
         envelope: &[u8],
@@ -736,10 +775,11 @@ impl BackupStore {
         })
     }
 
-    /// Delete endpoint: signed by the identity key at the record's
-    /// current epoch. Drops the ciphertext and counters and leaves
-    /// only the tombstone.
-    pub fn delete(
+    /// Raw store primitive for delete endpoint: verify the signature
+    /// at the record's current epoch, drop ciphertext and counters,
+    /// and leave only the tombstone. Production callers use
+    /// `BackupAdmission`.
+    fn delete(
         &mut self,
         public_key: &[u8; 32],
         signature: &[u8; 64],
@@ -914,6 +954,278 @@ pub fn create_backup(passphrase: &[u8], identity_key: &[u8; 32]) -> anyhow::Resu
 /// locally — the server is never signalled.
 pub fn restore_identity_key(passphrase: &[u8], envelope: &[u8]) -> anyhow::Result<[u8; 32]> {
     key_envelope::decrypt(passphrase, envelope)
+}
+
+/// Signing domain of the backup-upload carrier envelope (P-ING-06,
+/// issue #10192): the payload is one validated 108-byte v1
+/// [`id_core::key_envelope`] ciphertext.
+pub const BACKUP_UPLOAD_DOMAIN: &str = "id/backup/upload";
+
+/// Signing domain of the backup-delete carrier envelope (P-ING-06,
+/// issue #10192): the payload is the canonical [`delete_message`]
+/// bytes for the target key hash and epoch.
+pub const BACKUP_DELETE_DOMAIN: &str = "id/backup/delete";
+
+/// Backup mesh upload/delete ingress routed through the fixed
+/// admission pipeline (P-ING-06, issue #10192).
+///
+/// The carrier gate enforces domain separation, backup-envelope
+/// structural validation (for uploads) or canonical delete-message
+/// binding (for deletes), signer-to-key-holder equality, and the
+/// inner Ed25519 backup signature before any prepare hook runs or
+/// any ledger entry is recorded.
+pub struct BackupAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl fmt::Debug for BackupAdmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BackupAdmission").finish_non_exhaustive()
+    }
+}
+
+impl BackupAdmission {
+    /// Builds an admission adapter over a ready pipeline. The
+    /// pipeline's gate policy must admit [`BACKUP_UPLOAD_DOMAIN`]
+    /// and/or [`BACKUP_DELETE_DOMAIN`]; the adapter refuses any
+    /// mismatched domain as part of its carrier check.
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable backup-admission adapter persisting its
+    /// operation ledger at `dir/admission-ledger` and outbox journal
+    /// at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits a signed backup upload through the fixed pipeline and
+    /// commits it to `store`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused:
+    /// carrier gate, envelope gate, replay, prepare, reauthorization,
+    /// or a store state refusal (`StaleEpoch`, `Tombstoned`,
+    /// `Purged`) surfaced at commit so outbox hooks do not fire.
+    pub fn admit_upload(
+        &self,
+        store: &mut BackupStore,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        public_key: &[u8; 32],
+        epoch: u64,
+        backup_signature: &[u8; 64],
+        context: &AdmissionContext,
+        now_ms: u64,
+    ) -> Result<BackupAdmissionOutcome<UploadReceipt>, LifecycleRejection> {
+        check_upload_carrier(envelope, public_key, epoch, backup_signature)?;
+
+        let mut receipt_slot: Option<UploadReceipt> = None;
+        let outcome = self
+            .pipeline
+            .run(operation_id, envelope, context, |_commit| {
+                let uploaded = store
+                    .upload(
+                        public_key,
+                        &envelope.payload,
+                        epoch,
+                        backup_signature,
+                        now_ms,
+                    )
+                    .map_err(|err| format!("backup store upload refused: {err}"))?;
+                receipt_slot = Some(uploaded);
+                Ok(())
+            })?;
+
+        finish_backup_outcome(outcome, receipt_slot, "upload receipt")
+    }
+
+    /// Admits a signed backup deletion through the fixed pipeline and
+    /// commits the resulting tombstone to `store`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::admit_upload`], including `NotFound` or
+    /// `Tombstoned` store refusals surfaced at commit.
+    pub fn admit_delete(
+        &self,
+        store: &mut BackupStore,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        public_key: &[u8; 32],
+        epoch: u64,
+        backup_signature: &[u8; 64],
+        context: &AdmissionContext,
+    ) -> Result<BackupAdmissionOutcome<Tombstone>, LifecycleRejection> {
+        check_delete_carrier(envelope, public_key, epoch, backup_signature)?;
+
+        let mut tombstone_slot: Option<Tombstone> = None;
+        let outcome = self
+            .pipeline
+            .run(operation_id, envelope, context, |_commit| {
+                let tombstone = store
+                    .delete(public_key, backup_signature)
+                    .map_err(|err| format!("backup store delete refused: {err}"))?;
+                tombstone_slot = Some(tombstone);
+                Ok(())
+            })?;
+
+        finish_backup_outcome(outcome, tombstone_slot, "delete tombstone")
+    }
+}
+
+/// The outcome of one pipeline-backed backup admission.
+#[derive(Debug)]
+pub enum BackupAdmissionOutcome<T> {
+    /// The operation committed in this run; `result` is the
+    /// [`UploadReceipt`] or [`Tombstone`] produced by [`BackupStore`].
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The store result produced by the commit step.
+        result: T,
+    },
+    /// The operation was already committed by an earlier run; no
+    /// hook ran and the store was not mutated again.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn finish_backup_outcome<T>(
+    outcome: PipelineOutcome,
+    slot: Option<T>,
+    label: &str,
+) -> Result<BackupAdmissionOutcome<T>, LifecycleRejection> {
+    match outcome {
+        PipelineOutcome::Committed {
+            receipt,
+            annotations,
+            pending_outbox,
+            follow_ups,
+            policy_epoch,
+        } => match slot {
+            Some(result) => Ok(BackupAdmissionOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+                result,
+            }),
+            None => Err(LifecycleRejection::CommitFailed {
+                problem: format!("the commit step did not record its {label}"),
+            }),
+        },
+        PipelineOutcome::AlreadyCommitted { receipt } => {
+            Ok(BackupAdmissionOutcome::AlreadyCommitted { receipt })
+        }
+    }
+}
+
+fn check_upload_carrier(
+    envelope: &Envelope,
+    public_key: &[u8; 32],
+    epoch: u64,
+    backup_signature: &[u8; 64],
+) -> Result<(), LifecycleRejection> {
+    if envelope.body.domain != BACKUP_UPLOAD_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the backup upload carrier domain",
+            },
+        )));
+    }
+    if envelope.body.key != *public_key {
+        return Err(LifecycleRejection::Gate(
+            AdmissionRejection::SignerBinding {
+                signer_id: envelope.body.signer_id.clone(),
+                problem: "the envelope signer is not the backup key holder",
+            },
+        ));
+    }
+    validate_envelope(&envelope.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a valid v1 backup envelope",
+        }))
+    })?;
+    let hash = key_hash(public_key);
+    let env_hash = envelope_sha256(&envelope.payload);
+    verify(
+        public_key,
+        &upload_message(&hash, &env_hash, epoch),
+        backup_signature,
+    )
+    .map_err(|_| LifecycleRejection::Gate(AdmissionRejection::BadSignature))?;
+    Ok(())
+}
+
+fn check_delete_carrier(
+    envelope: &Envelope,
+    public_key: &[u8; 32],
+    epoch: u64,
+    backup_signature: &[u8; 64],
+) -> Result<(), LifecycleRejection> {
+    if envelope.body.domain != BACKUP_DELETE_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the backup delete carrier domain",
+            },
+        )));
+    }
+    if envelope.body.key != *public_key {
+        return Err(LifecycleRejection::Gate(
+            AdmissionRejection::SignerBinding {
+                signer_id: envelope.body.signer_id.clone(),
+                problem: "the envelope signer is not the backup key holder",
+            },
+        ));
+    }
+    let expected = delete_message(&key_hash(public_key), epoch);
+    if envelope.payload != expected {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "payload",
+                problem: "does not match the canonical backup delete message",
+            },
+        )));
+    }
+    verify(public_key, &envelope.payload, backup_signature)
+        .map_err(|_| LifecycleRejection::Gate(AdmissionRejection::BadSignature))?;
+    Ok(())
 }
 
 #[cfg(test)]

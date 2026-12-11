@@ -12,6 +12,7 @@
   "posture": "local-first: the shell is a presentation client of a world host — a local host when one is running, otherwise a remote host reached directly over iroh; it hosts no world and implements no hosted or quota surface",
   "presentation": {
     "error": "not presented as content: an error frame refuses the session and surfaces as a session failure",
+    "release_preflight": "before each connection's join the shell sends an `info` query and verifies the `module_info` reply as the browser shell verifies its release proof (signed bundle, publisher accepted by the host trust list, bundle and release-proof signatures, one module named throughout); the join then names the module hash and release identity (#19253). The reply is checked, not presented; a failure ends the session with its reason, and `--module-hash` pins a module explicitly instead",
     "events": "presented in the chat panel and folded into the room/object selector (chat_posted, region_changed, object_changed, input_applied, program_changed, system_event)",
     "screen": "terminal cell grid (ratatui): the view frame's screen surface rendered as styled terminal cells, with patch negotiation on join as in the browser shell",
     "surface_less_view": "the legacy `data` text fallback, the same rule the terminal shell presents",
@@ -21,7 +22,7 @@
   "providers": [],
   "reconnect": "reconnect presents the last applied sequence and the session's history identity (join `after` / `resume_token`); where continuity cannot be established the shell takes a fresh snapshot — divergence resolves by re-snapshot, never by merge (the v1 history-identity rule)",
   "recorded_for": "shells v2 slice 2 (issue #12818); terms per doc/2026-11-23T03-17-14Z_design_more_shells_v2 (issue #6297), section 2 and decision D3 — the claimed subset, recorded before implementation starts",
-  "sends": ["chat", "form_result", "input", "join", "paste", "records", "resize"],
+  "sends": ["chat", "form_result", "info", "input", "join", "paste", "records", "resize"],
   "shell": "id-tui-shell",
   "statement": "shell-capability-statement",
   "transport": "iroh (contract transport 'iroh', alpn /id-world/1)",

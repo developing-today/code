@@ -150,6 +150,15 @@ for instance_id, driver, display, var in (
             else {"binaryPath": binary}
         ),
     }
+    if (
+        driver == "muse"
+        and os.environ.get("MUSE_MCPX_BINDING_ENABLED") == "1"
+        and env("MUSE_MCPX_DAEMON_ENDPOINT")
+    ):
+        desired[instance_id]["environment"] = {
+            "MCPX_DAEMON_ENDPOINT": env("MUSE_MCPX_DAEMON_ENDPOINT"),
+            "MCPX_PLUGIN_PINNED_ENDPOINT": "1",
+        }
 
 # Pi, like Grok above, is only enabled when credentials are actually present
 # (~/.pi/agent/auth.json, written by `pi`'s own login). With none, an enabled
@@ -196,6 +205,31 @@ for k in FLEET_OWNED:
         config["binaryPath"] = binary
         refreshed.append(k)
 
+muse_binding_changed = False
+muse_instance = instances.get("muse")
+muse_endpoint = os.environ.get("MUSE_MCPX_DAEMON_ENDPOINT", "").strip()
+muse_binding_enabled = os.environ.get("MUSE_MCPX_BINDING_ENABLED") == "1"
+if isinstance(muse_instance, dict):
+    muse_environment = muse_instance.setdefault("environment", {})
+    if isinstance(muse_environment, dict):
+        current_endpoint = muse_environment.get("MCPX_DAEMON_ENDPOINT")
+        if muse_binding_enabled and muse_endpoint:
+            if current_endpoint != muse_endpoint:
+                muse_environment["MCPX_DAEMON_ENDPOINT"] = muse_endpoint
+                muse_binding_changed = True
+            if muse_environment.get("MCPX_PLUGIN_PINNED_ENDPOINT") != "1":
+                muse_environment["MCPX_PLUGIN_PINNED_ENDPOINT"] = "1"
+                muse_binding_changed = True
+        elif not muse_binding_enabled and current_endpoint == muse_endpoint and muse_endpoint:
+            del muse_environment["MCPX_DAEMON_ENDPOINT"]
+            if muse_environment.get("MCPX_PLUGIN_PINNED_ENDPOINT") == "1":
+                del muse_environment["MCPX_PLUGIN_PINNED_ENDPOINT"]
+            if not muse_environment:
+                muse_instance.pop("environment", None)
+            muse_binding_changed = True
+    else:
+        print("t3code-seed-providers: skipping malformed Muse environment", file=sys.stderr)
+
 # Safety: T3 Code V2 must never drive an OpenCode 1.x binary against the
 # shared OpenCode 2.x session DB (~/.local/share/opencode) -- OpenChamber and
 # the opencode-v2 instance both use that DB with 2.x binaries only. Any
@@ -217,7 +251,7 @@ for k, inst in instances.items():
         inst["enabled"] = False
         disabled.append(k)
 
-if not added and not refreshed and not disabled:
+if not added and not refreshed and not disabled and not muse_binding_changed:
     sys.exit(0)
 
 fd, tmp_name = tempfile.mkstemp(
@@ -241,6 +275,8 @@ if added:
     changes.append("added " + ", ".join(sorted(added)))
 if refreshed:
     changes.append("refreshed binaryPath for " + ", ".join(sorted(refreshed)))
+if muse_binding_changed:
+    changes.append("updated Muse Atlas endpoint binding")
 if disabled:
     changes.append(
         "disabled OpenCode 1.x instance(s) " + ", ".join(sorted(disabled))

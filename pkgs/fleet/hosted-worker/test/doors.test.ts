@@ -28,6 +28,8 @@
 // this table: they are public routes whose authority is the
 // per-set page token, not a fleet credential — an unauthenticated
 // probe there is a 403 from the handler, not a 401.
+// The feed door (#18229) joined DOOR_ROUTES live, never a stub;
+// its behaviour is covered by test/feed-door.test.ts.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -54,6 +56,9 @@ const DOOR_ROUTES: { method: string; path: string; fillingIssue: string }[] = [
   { method: "GET", path: "/v1/decisions/sets/:setId", fillingIssue: "#18224" },
   { method: "GET", path: "/v1/decisions/feed", fillingIssue: "#18224" },
   { method: "POST", path: "/v1/decisions/sets/:setId/retire", fillingIssue: "#18224" },
+  { method: "POST", path: "/v1/feed/publish", fillingIssue: "#18229" },
+  { method: "GET", path: "/v1/feed", fillingIssue: "#18229" },
+  { method: "GET", path: "/v1/feed/health", fillingIssue: "#18229" },
 ];
 
 const STUB_ROUTES = DOOR_ROUTES.filter(
@@ -72,7 +77,10 @@ const STUB_ROUTES = DOOR_ROUTES.filter(
     r.path !== "/v1/decisions/sets" &&
     r.path !== "/v1/decisions/sets/:setId" &&
     r.path !== "/v1/decisions/feed" &&
-    r.path !== "/v1/decisions/sets/:setId/retire",
+    r.path !== "/v1/decisions/sets/:setId/retire" &&
+    r.path !== "/v1/feed/publish" &&
+    r.path !== "/v1/feed" &&
+    r.path !== "/v1/feed/health",
 );
 
 test("every door route refuses an unauthenticated request", async () => {

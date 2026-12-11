@@ -109,8 +109,25 @@ function isKnownKind(kind: string): kind is RevisionKind {
   return (REVISION_KINDS as readonly string[]).includes(kind);
 }
 
+function normalizedValue(value: unknown): string | undefined {
+  // Preserve JSON's existing normalization (toJSON, omitted undefined object
+  // fields, null array holes/non-finite numbers) before ordering object keys.
+  const serialized = JSON.stringify(value);
+  if (serialized === undefined) return undefined;
+  return JSON.stringify(JSON.parse(serialized), (_key, item) =>
+    item !== null && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.keys(item)
+            .sort()
+            .map((key) => [key, item[key]]),
+        )
+      : item,
+  );
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  // JSON objects are unordered; JSON arrays retain their element order.
+  return normalizedValue(a) === normalizedValue(b);
 }
 
 /** True when `next` is provably after `prior`. Ordered kinds compare; opaque kinds must differ. */

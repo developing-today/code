@@ -106,10 +106,10 @@ it outside tests, so the flag alone does not activate the cache —
 with the flag on and the binding present, the Worker still never
 touches D1 and the read path is unchanged. Freshness
 (#13101), admission/eviction (#13103), measurement (#13107),
-and read-path integration (#13105) are separate follow-ons. The committed `database_id` is a
-local placeholder: the real `atlas-hot-cache` database is created at
-deploy time and its id replaces the placeholder in both
-`wrangler.toml` and `cloudflare.config.ts`.
+and read-path integration (#13105) are separate follow-ons. The
+`atlas-hot-cache` database is provisioned as
+`38a3e95d-163b-49f9-abf4-eeea4cf77cbb`; the same real id is committed
+in `wrangler.toml` and `cloudflare.config.ts`.
 
 Invalidation (§8 item 5, #13106) is implemented in
 `src/invalidation.ts` over the tenant-state and purge-audit tables
@@ -191,6 +191,33 @@ is the reviewed step that moves a class to `live-cold`; it answers 409
 `not_earned` until the class's two latest scheduled reports agree, and 404
 for an unknown class.
 
+Query archive (#9099 §4, slice G3; `src/query_archive.ts`,
+`migrations/0006_query_archive_class.sql`): migration 0006 adds the
+`query-archive` class to the envelope tables — family `search_history`,
+no time window (answers are kept, with compaction), starting in
+`dry-run` like every class. Every answered search (session or not) is
+archived best-effort when the class is enabled, a `RETAINED` binding
+exists and an `ARCHIVE_SINK` cold-tier store is provisioned: one
+`atlas-query-archive/v1` line in the day's
+`atlas-query-archive-YYYY-MM-DD.jsonl.zst` file, plus one index row
+whose payload holds only `query_id`, the text/parameters/served-set
+hashes, `ts` and the `versions` digest, and whose `inputs_ref` points
+at the archived answer. Query text appears in an archived answer only
+when the class allows it. `readArchivedAnswer` round-trips an answer
+from its index row and verifies the hashes agree.
+
+Cross-time comparison (#9099 §4.3, slice G6; `src/query_compare.ts`):
+a series is every archived execution of the same query, keyed by
+`(query_text_hash, parameters_hash)`. `compareSeries` walks one series
+in time order and, for each change of the served set, reports the rank
+diff (entered, left, moved) and which `versions` fields changed
+between the two answers — corpus watermark, embedder, search build or
+schema — so a changed answer can be attributed. `compareArchive`
+reports every series in an archive, and `readSeriesFromSink` loads one
+series from the daily archive files. The report is derived from the
+archive only (never a second counting path, #6027 invariant 5) and is
+deterministic: the same archive always yields the same report.
+
 ## Secrets (names only; set with `wrangler secret put`)
 
 `GATE_TOKEN`, `SERVICE_TOKEN` (the service's `cf-worker` client
@@ -206,15 +233,17 @@ npm test        # vitest + @cloudflare/vitest-pool-workers
 
 ## Deploy (cf versions flow)
 
-Deploys go through the sanctioned `cf` binary's versions flow —
-the same one `pkgs/pkarr-worker` and `pkgs/message-bridge` use —
-never a silent overwrite. `cloudflare.config.ts` is the deploy
-source of truth; `wrangler.toml` drives local dev and tests.
-Keep the two in step.
+Deploys use the Atlas programme's `cf` Versions flow through
+`.github/workflows/atlas-search-worker-deploy.yml`; the shared generic
+Worker release workflow is not used. The workflow tests the source,
+uploads with the pinned `cf` tool, stages the candidate at 0%, verifies
+the exact `/version` commit, and promotes only after that gate.
+`cloudflare.config.ts` is the deploy source of truth; `wrangler.toml`
+drives local dev, tests, and D1 migrations. Keep the two in step.
 
 ```sh
-# CLOUDFLARE_API_TOKEN from the fleet secrets route
-# (cloudflare.api-token-account-wide), exported transiently.
+# Operator recovery continues to use the same pinned versions tools;
+# routine main-branch releases use the automated workflow above.
 cf workers versions create --tag git-<sha12> --message "<sha + summary>" \
   --secrets-file <file holding GATE_TOKEN, SERVICE_TOKEN,
                   ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET>
@@ -223,13 +252,38 @@ cf workers deployments create --worker atlas-search \
   --version <new-version-id> --percentage 100
 ```
 
-The secrets file is a throwaway `.env` assembled from fleet
-secrets (`atlas.search-worker-gate-token`,
-`atlas.search-cf-worker-token`,
-`cloudflare.access-atlas-search-client-id`,
-`cloudflare.access-atlas-search-client-secret`) and deleted
-after the upload; values never land in the repo. Rollback is a
-new deployment at the previous version id — no upload needed.
+Every deploy is recorded in the `atlas_versions` registry (G4,
+#18610; design #9099 §6.1) — one row per upload, promotion and
+rollback, appended by the deploy step itself, following the
+record-before-promotion pattern `pm-service-deploy` uses. After the
+upload above, and again after the promotion:
+
+```sh
+bun run record-deploy -- --version-id <new-version-id> \
+  --commit <sha> --event upload --tag git-<sha12>
+bun run record-deploy -- --version-id <new-version-id> \
+  --commit <sha> --event promotion
+# Rollback (a new deployment at the previous version id):
+bun run record-deploy -- --version-id <previous-version-id> \
+  --commit <its sha> --event rollback --rollback-of <version rolled back from>
+```
+
+The script writes through `wrangler d1 execute` to the
+atlas-hot-cache database; the row it appends is the one
+`VersionRegistry.recordWorkerDeploy` builds in
+`src/version_registry.ts`.
+
+The main-push workflow is restricted by the `atlas-search-production`
+GitHub environment's `main` branch policy. Its environment secrets are
+sourced by name from Fleet: `GATE_TOKEN` from
+`atlas.search-worker-gate-token`, `SERVICE_TOKEN` from
+`atlas.search-cf-worker-token`, and the Access pair from
+`cloudflare.access-atlas-search-client-id` and
+`cloudflare.access-atlas-search-client-secret`. Each run writes these
+values to a mode-0600 temporary JSON file for `cf workers versions
+create` and removes it when upload finishes; no value lands in the repo.
+Rollback is a new deployment at the previous version id — no upload
+needed.
 
 ## Service dependency
 

@@ -78,43 +78,56 @@ goes through a design record first.
 
 ## The Worker deploy
 
-First, a correction this book states once and applies everywhere: the
-Worker does **not** deploy via wrangler. `wrangler.toml` drives local
-development and the test suite; the deploy source of truth is
-`cloudflare.config.ts`, and the deploy command (the Worker's
-`package.json` `deploy` script) is the sanctioned `cf` binary's
-versions flow:
+The Worker does **not** deploy via `wrangler deploy`. `wrangler.toml`
+drives local development, tests, and D1 migrations; the deploy source of
+truth is `cloudflare.config.ts`, and main-push releases use the Atlas
+programme workflow `.github/workflows/atlas-search-worker-deploy.yml`:
 
-1. **Create a version** with `cf workers versions create`, uploading a
-   throwaway secrets file assembled at deploy time from fleet secrets,
-   **by name** — the gate token, the service token and the Access
-   client pair (`atlas.search-worker-gate-token`,
+1. **Test and migrate.** The workflow runs the Worker typecheck and test
+   suite, then applies the pending `atlas-hot-cache` D1 migrations.
+2. **Create a version** with the pinned `cf workers versions create`,
+   uploading a mode-0600 secrets file assembled from fleet secrets by
+   name: `atlas.search-worker-gate-token`,
    `atlas.search-cf-worker-token`,
-   `cloudflare.access-atlas-search-client-id`,
-   `cloudflare.access-atlas-search-client-secret`). No version deploys
-   without its secrets, and no secret value ever lands in a config file
-   or the Nix store.
-2. **Verify the bindings** on the created version: the `QUERY_CACHE`
-   Durable Object, `SERVICE_BASE`, the `HOT_CACHE` D1 binding and its
-   flag (below), and the four secret names present.
-3. **Create the deployment at 100%.** There is no percentage rollout
-   machinery in this Worker; the versions flow's deployment step is
-   the rollout.
-4. **Verify**: `GET /health` on the workers.dev hostname answers
-   `{status: "ok", service: "atlas-search-worker"}` unauthenticated;
-   then a gated search and, if the change touched it, an MCP
-   `tools/call` — remembering that the Worker degrades to 502 with
-   nothing cached while the laptop service is unreachable, so a Worker
-   verification is also a service verification.
-5. **Rollback** is a new deployment at the previous version id. No
-   upload is needed and no code changes hands; the previous version is
-   still there.
+   `cloudflare.access-atlas-search-client-id`, and
+   `cloudflare.access-atlas-search-client-secret`. No secret value lands
+   in a config file or the Nix store.
+3. **Verify bindings** on that version: the `QUERY_CACHE` Durable
+   Object, `SERVICE_BASE`, the exact `HOT_CACHE` D1 binding and its
+   flag, and all four secret names.
+4. **Stage and gate.** The workflow keeps the previous version at 100%,
+   stages the candidate at 0%, and requires the candidate's `/version`
+   endpoint to report the exact merge SHA through a version override.
+   Only then does it promote the candidate to 100%.
+5. **Verify and record.** `/health` and normal `/version` must answer for
+   the promoted commit; the workflow records upload and promotion in
+   `atlas_versions` and updates `workers.json`. A failed gate restores
+   the previous version and never promotes the candidate.
 
-One deploy-time substitution to check every time: the D1 `database_id`
-committed in both config files is a local placeholder
-(`00000000-0000-0000-0000-000000000001`), replaced with the real id when
-the database is created at deploy time. A deploy that ships the
-placeholder has not connected the hot cache to anything.
+   The recording is the Worker's `record-deploy` script (G4, #18610;
+   design #9099 §6.1), run by the deploy step once per upload, promotion
+   and rollback: `bun run record-deploy -- --version-id <id> --commit
+<sha> --event upload --tag git-<sha12>`, and again with `--event
+promotion` after the promotion. Each run appends one `worker` row to
+   the `atlas_versions` table in the `atlas-hot-cache` D1 database —
+   kind `worker`, name `atlas-search`, version the Cloudflare version
+   id, digest the SHA-256 of
+   `worker<TAB>atlas-search<TAB><version-id><TAB><commit>`, and the
+   commit, tag, event and rollback-of detail as JSON in `source` — via
+   `wrangler d1 execute`; the row is the one
+   `VersionRegistry.recordWorkerDeploy` builds in
+   `src/version_registry.ts`.
+
+6. **Rollback** remains a new deployment at the previous version id, and
+   is recorded the same way with `--event rollback --rollback-of
+<version rolled back from>` (a rollback recording without
+   `--rollback-of` is rejected).
+
+The D1 `database_id` is the provisioned Atlas database
+`38a3e95d-163b-49f9-abf4-eeea4cf77cbb` in both config files. The
+automatic Worker release applies pending migrations before upload; a
+release that omits `HOT_CACHE` or its version registry table fails before
+promotion.
 
 ## The flag posture
 
@@ -149,9 +162,10 @@ step from the landing change.
 1. Merged to `main` when verified; main-tier CI watched after the merge.
 2. Package built from `main`; service restarted; `/health` ok and the
    embedder ready; one real search per touched surface.
-3. Worker, if touched: version created with its secrets file, bindings
-   verified (placeholder D1 id checked), deployment at 100%, `/health`
-   and one gated call verified.
+3. Worker, if touched: Atlas's main-push release stages a `cf`-created
+   version at 0%, checks its exact `/version` commit through an override,
+   promotes only after the gate, and reads back `/health` plus the deploy
+   registry. A failed gate restores the previous version to 100%.
 4. Flags: every new path landed off; every enabling is its own step.
 5. This book updated in the same change — including this chapter, if
    the rollout shape itself moved.

@@ -49,9 +49,29 @@ where the owner can see it stuck in the pipeline.";
 
 /// Labels that hold an issue (FDR-0012): a person set them on purpose.
 pub const HOLD_LABELS: [&str; 3] = ["held", "user/owned", "do-not-auto-edit"];
+/// The repo the standing hard-stop set belongs to (#20592).
+pub const HARD_STOP_REPO: &str = "developing-today/code";
+/// Standing hard-stop issues in `HARD_STOP_REPO` (#20592): the epic
+/// containers (#1233, #1234, #1334, #1149) and the owner-held /
+/// blocked issues (#1657, #1658, #16842, #1187, #2072, #5060, #2179,
+/// #3989, #12229, #17070, #16006) that no intake rung may serve as a
+/// work candidate. One shared list: `kept_out` is the single rule the
+/// ranking (`candidates`, used by the refill and priority rungs) and
+/// the hand-out recheck both go through, so the rungs cannot drift
+/// apart. #3989's slices are kept out by the same rule once they are
+/// added here; slices carrying tracker/hold labels are already out.
+pub const HARD_STOP_ISSUES: [u64; 15] = [
+    1149, 1187, 1233, 1234, 1334, 16006, 1657, 1658, 2072, 2179, 3989, 5060, 12229, 16842, 17070,
+];
 /// Labels on an issue that indexes other work and is not itself a
-/// piece of work to hand out.
-pub const NOT_WORK_LABELS: [&str; 1] = ["kind/tracker"];
+/// piece of work to hand out. `meta/epic` (#20600) marks an
+/// epic/programme container: it coordinates other work, exactly like
+/// a tracker, and its remainder is typically gated on owner design
+/// decisions — serving it as an ordinary candidate wastes a lane.
+/// Epic containers also carry an `epic/*` label; `kept_out` treats
+/// that prefix the same way, so a container labelled only with its
+/// programme label is kept out too.
+pub const NOT_WORK_LABELS: [&str; 2] = ["kind/tracker", "meta/epic"];
 /// How an issue body marks a hands item
 /// (`<!-- hands:v1 kind=... action="..." -->`).
 pub const HANDS_MARKER: &str = "<!-- hands:v1 ";
@@ -190,9 +210,17 @@ const MAX_PAGES_PER_RANK: usize = 5;
 /// Why an issue, as GitHub returns it, may not be handed to an agent;
 /// None when it may. One rule for the ranking and for the recheck
 /// before a hand-out.
-fn kept_out(issue: &Value) -> Option<&'static str> {
+fn kept_out(issue: &Value, repo: &str) -> Option<&'static str> {
     if issue.get("pull_request").is_some() {
         return Some("it is a pull request");
+    }
+    if repo == HARD_STOP_REPO
+        && issue
+            .get("number")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| HARD_STOP_ISSUES.contains(&n))
+    {
+        return Some("it is a standing hard-stop issue");
     }
     let labels = label_names(issue);
     if labels.iter().any(|l| HOLD_LABELS.contains(&l.as_str())) {
@@ -203,6 +231,9 @@ fn kept_out(issue: &Value) -> Option<&'static str> {
     }
     if labels.iter().any(|l| NOT_WORK_LABELS.contains(&l.as_str())) {
         return Some("it is a tracker");
+    }
+    if labels.iter().any(|l| l.starts_with("epic/")) {
+        return Some("it is an epic container");
     }
     // A hands item waits on a person's hands (FDR-0013): no agent can
     // do it, so no agent is handed it.
@@ -256,7 +287,7 @@ pub fn candidates(world: &dyn World, repo: &str, want: usize) -> Result<Vec<Entr
                 let Some(number) = issue.get("number").and_then(Value::as_u64) else {
                     continue;
                 };
-                if kept_out(issue).is_some() || found.iter().any(|e| e.issue == number) {
+                if kept_out(issue, repo).is_some() || found.iter().any(|e| e.issue == number) {
                     continue;
                 }
                 let labels = label_names(issue);
@@ -314,7 +345,7 @@ pub fn recheck(world: &dyn World, entry: &Entry) -> Recheck {
     if issue.get("state").and_then(Value::as_str) != Some("open") {
         return Recheck::Gone("it is closed");
     }
-    if let Some(why) = kept_out(&issue) {
+    if let Some(why) = kept_out(&issue, &entry.repo) {
         return Recheck::Gone(why);
     }
     let labels = label_names(&issue);

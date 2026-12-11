@@ -5,12 +5,22 @@
 //! statement this crate builds is a SELECT, and the token it holds
 //! is read-only by construction of the resolution chain.
 //!
+//! The one write-shaped item here is `write_batch_request`, a pure
+//! builder for the publish pass's request body (#6228 phase 5): this
+//! module never sends it, and the read-only token could not commit it.
+//!
 //! The read-only property rests on the chain's sources, not on
 //! the Turso Platform API: that API's mint endpoint ignores
 //! read-only request bodies (verified 2026-10-31 — it returns
 //! claim `a=rw` regardless), so minting goes through the `turso`
 //! CLI, whose tokens carry `a=ro`, and the named Bitwarden
 //! secrets hold CLI-minted tokens (#13284).
+//!
+//! [`ReplicaTransport`] is the embedded-replica form of the same seam
+//! (design 5.5, decision #12868): one process owns a pull-only local
+//! replica of a public or internal scan shard and reads it in-process.
+//! A secret-tier replica is refused before any token, file or network
+//! access. The sync engine plugs in through [`ReplicaConnector`].
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -29,6 +39,7 @@ use crate::filters::{
     turso_allowed_session_stmt, vector_top_k_stmt,
 };
 use crate::manifest::{LoadedManifest, Manifest, builtin_manifest, parse_manifest_rows};
+use crate::shards::{Tier, parse_shard_name};
 use crate::types::{
     BranchHit, BranchPools, BranchQuery, ChunkDetail, MessageRow, NeighborRow, Row, Stmt, Value,
     detail_from_row,
@@ -86,6 +97,40 @@ fn hrana_val(v: &Json) -> Value {
             .unwrap_or(Value::Null),
         _ => Value::Null,
     }
+}
+
+/// The hrana `/v2/pipeline` body that commits `stmts` atomically
+/// (#6228 phase 5, design §3): one `batch` request whose first step is
+/// `BEGIN IMMEDIATE`, each later step runs only if the step before it
+/// succeeded, `COMMIT` runs only if every statement did, and
+/// `ROLLBACK` runs only if the commit didn't. A plain run of `execute`
+/// requests is not atomic — a failed statement does not stop the ones
+/// after it — so a publish pass sends this shape, the same one the
+/// libsql clients use for a write batch. Pure: building it touches no
+/// network, and this backend's read-only token never sends it.
+pub fn write_batch_request(stmts: &[Stmt]) -> Json {
+    let exec = |sql: &str, args: &[Value]| json!({"sql": sql, "args": args.iter().map(hrana_arg).collect::<Vec<_>>()});
+    let mut steps: Vec<Json> = vec![json!({"stmt": exec("BEGIN IMMEDIATE", &[])})];
+    for s in stmts {
+        let prev = steps.len() - 1;
+        steps.push(json!({
+            "stmt": exec(&s.sql, &s.args),
+            "condition": {"type": "ok", "step": prev},
+        }));
+    }
+    let commit = steps.len();
+    steps.push(json!({
+        "stmt": exec("COMMIT", &[]),
+        "condition": {"type": "ok", "step": commit - 1},
+    }));
+    steps.push(json!({
+        "stmt": exec("ROLLBACK", &[]),
+        "condition": {"type": "not", "cond": {"type": "ok", "step": commit}},
+    }));
+    json!({"requests": [
+        {"type": "batch", "batch": {"steps": steps}},
+        {"type": "close"},
+    ]})
 }
 
 /// The query-vector JSON the Python builds with
@@ -255,6 +300,293 @@ fn parse_pipeline_response(out: &Json) -> Result<(Vec<Vec<Row>>, Vec<Option<Stat
         usage.push(meter);
     }
     Ok((results, usage))
+}
+
+// --------------------------------------------------- embedded replica ---
+
+/// The named refusal for a secret-tier replica (decision #12868,
+/// design 5.5). A secret shard never leaves its home node, so a
+/// request for its replica fails with this message before any token
+/// is read, any replica file is opened, or any network call is made.
+pub const REPLICA_SECRET_TIER_REFUSED: &str = "replica: secret tier refused";
+
+/// One pull-only embedded replica of a scan shard: the tier the caller
+/// asked for, the shard's database name, its remote URL, and the
+/// absolute path of the local replica file the sync owner keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplicaTarget {
+    pub tier: Tier,
+    pub database: String,
+    pub remote_url: String,
+    pub local_path: PathBuf,
+}
+
+/// Check a replica request before anything touches a credential, a file
+/// or the network. The secret-tier refusal comes first, so a later
+/// field that is also wrong cannot mask it; then the database must name
+/// a scan shard of the requested tier (never a content store or the
+/// monolith), the URL must point at that same database, and the local
+/// path must be absolute.
+pub fn validate_replica_target(target: &ReplicaTarget) -> Result<()> {
+    let named_tier = parse_shard_name(&target.database).map(|(tier, _, _)| tier);
+    if target.tier == Tier::Secret || named_tier == Some(Tier::Secret) {
+        return Err(Error::fatal(REPLICA_SECRET_TIER_REFUSED));
+    }
+    if named_tier != Some(target.tier) {
+        return Err(Error::fatal(format!(
+            "replica: {} is not a {}-tier scan shard",
+            target.database, target.tier
+        )));
+    }
+    let url = target.remote_url.trim();
+    let host_prefix = format!("{}-", target.database);
+    let matches = ["libsql://", "turso://", "https://"]
+        .iter()
+        .filter_map(|scheme| url.strip_prefix(scheme))
+        .any(|host| host.starts_with(&host_prefix));
+    if !matches {
+        return Err(Error::fatal(format!(
+            "replica: remote URL does not name {}",
+            target.database
+        )));
+    }
+    if !target.local_path.is_absolute() {
+        return Err(Error::fatal("replica: local path must be absolute"));
+    }
+    Ok(())
+}
+
+/// The sync engine behind a replica. `open` bootstraps a new replica
+/// file or resumes an existing one; it is the only call that receives
+/// the token.
+pub trait ReplicaConnector {
+    type Replica: ReplicaHandle;
+    fn open(&self, target: &ReplicaTarget, token: &str) -> Result<Self::Replica>;
+}
+
+/// An open replica. Reads run on the local copy; `pull` is the one
+/// network operation and fetches remote changes, returning whether any
+/// arrived. Nothing here pushes: replicas are pull-only.
+pub trait ReplicaHandle: Send {
+    fn pull(&mut self) -> Result<bool>;
+    fn query(&mut self, stmt: &Stmt) -> Result<Vec<Row>>;
+}
+
+/// A [`PipelineTransport`] over an embedded replica, owned by the one
+/// process that syncs it (decision #12868). Reads and pulls share one
+/// handle behind a mutex, so no read overlaps a pull and no second
+/// connection reads a replica while it syncs. Being `Send + Sync`, it
+/// serves as a [`crate::shards::ShardTransport`] in the fan-out like the
+/// HTTP and local transports.
+pub struct ReplicaTransport<R: ReplicaHandle> {
+    target: ReplicaTarget,
+    replica: std::sync::Mutex<R>,
+}
+
+impl<R: ReplicaHandle> ReplicaTransport<R> {
+    /// Validate `target`, then ask `token` for the tier's credential,
+    /// then open the replica through `connector`, in that order. A
+    /// refused target never reaches the token source or the connector.
+    pub fn open<C>(
+        connector: &C,
+        target: ReplicaTarget,
+        token: impl FnOnce(Tier) -> Result<String>,
+    ) -> Result<ReplicaTransport<R>>
+    where
+        C: ReplicaConnector<Replica = R>,
+    {
+        validate_replica_target(&target)?;
+        let token = token(target.tier)?;
+        let replica = connector.open(&target, &token)?;
+        Ok(ReplicaTransport {
+            target,
+            replica: std::sync::Mutex::new(replica),
+        })
+    }
+
+    pub fn target(&self) -> &ReplicaTarget {
+        &self.target
+    }
+
+    /// One incremental pull from the remote shard; true when rows
+    /// changed.
+    pub fn pull(&self) -> Result<bool> {
+        self.lock()?.pull()
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, R>> {
+        self.replica
+            .lock()
+            .map_err(|_| Error::backend(format!("replica {}: lock poisoned", self.target.database)))
+    }
+}
+
+impl<R: ReplicaHandle> PipelineTransport for ReplicaTransport<R> {
+    fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>> {
+        let mut replica = self.lock()?;
+        stmts.iter().map(|s| replica.query(s)).collect()
+    }
+}
+
+// ------------------------------------------- production sync connector --
+
+/// One atlas [`Value`] as the sync SDK's value (#11213 item 3(a)): the
+/// two enums carry the same five shapes, so the conversion is total.
+#[cfg(feature = "replica-sync")]
+fn turso_value(v: &Value) -> turso::Value {
+    match v {
+        Value::Null => turso::Value::Null,
+        Value::Integer(i) => turso::Value::Integer(*i),
+        Value::Float(f) => turso::Value::Real(*f),
+        Value::Text(s) => turso::Value::Text(s.clone()),
+        Value::Blob(b) => turso::Value::Blob(b.clone()),
+    }
+}
+
+/// One sync-SDK value back as an atlas [`Value`] (#11213 item 3(a)).
+#[cfg(feature = "replica-sync")]
+fn atlas_value(v: turso::Value) -> Value {
+    match v {
+        turso::Value::Null => Value::Null,
+        turso::Value::Integer(i) => Value::Integer(i),
+        turso::Value::Real(f) => Value::Float(f),
+        turso::Value::Text(s) => Value::Text(s),
+        turso::Value::Blob(b) => Value::Blob(b),
+    }
+}
+
+/// The production [`ReplicaConnector`] (#11213 item 3(a)): the Turso
+/// sync SDK behind the `replica-sync` feature, pinned exactly as the
+/// stage-1 harness measured it (`turso = "=0.8.4"`, `features =
+/// ["sync"]`; scripts/atlas-replica-stage1). The SDK is async and the
+/// seam is sync, so the handle owns a tokio runtime and `block_on`s
+/// every call — the same shape stage 1's `main` used. The replica is
+/// Initial open and connection have a finite five-minute deadline:
+/// enough for a normal remote bootstrap, while bounding SDK retry loops.
+/// The connector can inject a shorter deadline in seam tests.
+/// The replica is only ever opened through the SDK: a synced
+/// database's file must not be inspected with SQLite or rusqlite
+/// (stage-1's warning), so `query` runs on the SDK connection, never
+/// on the file.
+#[cfg(feature = "replica-sync")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TursoReplicaConnector;
+
+#[cfg(feature = "replica-sync")]
+const REPLICA_OPEN_TIMEOUT: Duration = Duration::from_secs(300);
+
+#[cfg(feature = "replica-sync")]
+impl ReplicaConnector for TursoReplicaConnector {
+    type Replica = TursoReplica;
+
+    fn open(&self, target: &ReplicaTarget, token: &str) -> Result<TursoReplica> {
+        Self::open_with_timeout(target, token, REPLICA_OPEN_TIMEOUT)
+    }
+}
+
+#[cfg(feature = "replica-sync")]
+impl TursoReplicaConnector {
+    fn open_with_timeout(
+        target: &ReplicaTarget,
+        token: &str,
+        timeout: Duration,
+    ) -> Result<TursoReplica> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| Error::backend(format!("replica {}: runtime: {e}", target.database)))?;
+        let database = runtime.block_on(async {
+            tokio::time::timeout(timeout, async {
+                let db = turso::sync::Builder::new_remote(&target.local_path.to_string_lossy())
+                    .with_remote_url(target.remote_url.clone())
+                    .with_auth_token(token.to_string())
+                    .with_client_name("atlas-core-replica")
+                    .build()
+                    .await
+                    .map_err(|e| {
+                        Error::backend(format!("replica {}: open: {e}", target.database))
+                    })?;
+                let connection = db.connect().await.map_err(|e| {
+                    Error::backend(format!("replica {}: connect: {e}", target.database))
+                })?;
+                Ok::<_, Error>((db, connection))
+            })
+            .await
+            .map_err(|_| {
+                Error::backend(format!(
+                    "replica {}: open timed out after {} seconds",
+                    target.database,
+                    timeout.as_secs()
+                ))
+            })?
+        })?;
+        Ok(TursoReplica {
+            database_name: target.database.clone(),
+            runtime,
+            database: database.0,
+            connection: database.1,
+        })
+    }
+}
+
+/// An open production replica: the sync SDK database and one
+/// connection to it, driven through the handle's owned runtime.
+#[cfg(feature = "replica-sync")]
+pub struct TursoReplica {
+    database_name: String,
+    runtime: tokio::runtime::Runtime,
+    database: turso::sync::Database,
+    connection: turso::Connection,
+}
+
+#[cfg(feature = "replica-sync")]
+impl ReplicaHandle for TursoReplica {
+    fn pull(&mut self) -> Result<bool> {
+        let name = self.database_name.clone();
+        self.runtime.block_on(async {
+            self.database
+                .pull()
+                .await
+                .map_err(|e| Error::backend(format!("replica {name}: pull: {e}")))
+        })
+    }
+
+    fn query(&mut self, stmt: &Stmt) -> Result<Vec<Row>> {
+        let name = self.database_name.clone();
+        let sql = stmt.sql.clone();
+        let params: Vec<turso::Value> = stmt.args.iter().map(turso_value).collect();
+        self.runtime.block_on(async {
+            let mut statement = self
+                .connection
+                .prepare(&sql)
+                .await
+                .map_err(|e| Error::backend(format!("replica {name}: prepare: {e}")))?;
+            let mut rows = statement
+                .query(params)
+                .await
+                .map_err(|e| Error::backend(format!("replica {name}: query: {e}")))?;
+            let count = rows.column_count();
+            let mut out = Vec::new();
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(|e| Error::backend(format!("replica {name}: row: {e}")))?
+            {
+                let mut cols = Vec::with_capacity(count.max(0) as usize);
+                for idx in 0..count {
+                    let value = row
+                        .get_value(idx)
+                        .map_err(|e| Error::backend(format!("replica {name}: value: {e}")))?;
+                    cols.push((
+                        rows.column_name(idx).unwrap_or_default().to_string(),
+                        atlas_value(value),
+                    ));
+                }
+                out.push(Row::new(cols));
+            }
+            Ok(out)
+        })
+    }
 }
 
 // ------------------------------------------------------------- token ----
@@ -753,7 +1085,11 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
                             .collect();
                     }
                 }
-                pools.vector = self.index_branch(filters, qj, q.pool, q.vector_backend)?;
+                // #5774: shard_top_k / global_top_k bind the
+                // monolith's single-shard vector pool (see
+                // BranchQuery::vector_pool_limit).
+                pools.vector =
+                    self.index_branch(filters, qj, q.vector_pool_limit(), q.vector_backend)?;
             }
             // Scan (and FTS-only): both branch statements in ONE
             // pipeline call, results consumed in statement order.
@@ -797,6 +1133,13 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
                 }
             }
         }
+        // #5774: the scan statement's LIMIT is `pool`, shared with
+        // the FTS statement in the same pipeline call; the vector
+        // rows arrive distance-ordered, so truncating here keeps
+        // exactly the top-`vector_pool_limit` prefix — the same
+        // hits a LIMIT at that value would have returned. (The
+        // index arm above already fetched at the limit.)
+        pools.vector.truncate(q.vector_pool_limit());
         Ok(pools)
     }
 
@@ -874,6 +1217,76 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Scan stub for the #5774 top-k wiring tests: manifest absent,
+    /// FTS returns 4 rows, the vector scan returns 5 distance-ordered
+    /// rows. Anything else is a test bug.
+    struct ScanStub;
+
+    impl PipelineTransport for ScanStub {
+        fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>> {
+            let mut out = Vec::new();
+            for s in stmts {
+                if s.sql.contains("sqlite_master") || s.sql.contains("classification_manifest") {
+                    out.push(Vec::new());
+                } else if s.sql.contains("chunks_fts MATCH") {
+                    out.push(
+                        (1..=4)
+                            .map(|i| Row::new(vec![("cid".to_string(), Value::Integer(i))]))
+                            .collect(),
+                    );
+                } else if s.sql.contains("vector_distance_cos") {
+                    out.push(
+                        (1..=5)
+                            .map(|i| {
+                                Row::new(vec![
+                                    ("cid".to_string(), Value::Integer(i)),
+                                    ("dist".to_string(), Value::Float(i as f64 / 10.0)),
+                                ])
+                            })
+                            .collect(),
+                    );
+                } else {
+                    panic!("unexpected SQL in scan stub: {}", s.sql);
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// Oracle: the #5774 knob inventory applied to the monolith —
+    /// `shard_top_k` / `global_top_k` shrink the turso vector pool
+    /// (the top hits, in distance order) while the FTS pool, which
+    /// the knobs do not govern on any backend, keeps `pool` rows.
+    #[test]
+    fn branch_pools_topk_knobs_bind_turso_vector_pool_only() {
+        let be = TursoBackend::with_transport(ScanStub, "chunk_vec");
+        let filters = Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).unwrap();
+        let q = |shard_top_k, global_top_k| BranchQuery {
+            query_text: None,
+            match_expr: Some("\"backup\"".to_string()),
+            query_vector: Some(vec![0.5, 0.25]),
+            pool: 100,
+            shard_top_k,
+            global_top_k,
+            vector_backend: VectorBackend::Scan,
+        };
+        let pools = be.branch_pools(&q(100, 100), &filters).unwrap();
+        assert_eq!(pools.vector.len(), 5, "defaults: full vector pool");
+        assert_eq!(pools.fts.len(), 4, "defaults: full FTS pool");
+
+        let pools = be.branch_pools(&q(2, 100), &filters).unwrap();
+        assert_eq!(
+            pools.vector.iter().map(|h| h.chunk_id).collect::<Vec<_>>(),
+            vec![1, 2],
+            "shard_top_k=2 keeps the two nearest vector hits"
+        );
+        assert_eq!(pools.fts.len(), 4, "shard_top_k does not bind FTS");
+
+        let pools = be.branch_pools(&q(100, 3), &filters).unwrap();
+        assert_eq!(pools.vector.len(), 3, "global_top_k=3 caps the pool");
+        assert_eq!(pools.fts.len(), 4, "global_top_k does not bind FTS");
+    }
 
     #[test]
     fn depths_fixed_and_fill() {
@@ -1132,5 +1545,52 @@ mod tests {
         assert_eq!(be.manifest, builtin_manifest());
         assert!(be.manifest_source.contains("rejected"));
         assert_eq!(be.notes().len(), 1);
+    }
+
+    /// #11213 item 3(a): the value conversions are total and
+    /// round-trip every atlas shape through the SDK's value enum —
+    /// the seam-level oracle for the production connector (the
+    /// live-engine test is item 4, laptop-gated).
+    #[cfg(feature = "replica-sync")]
+    #[test]
+    fn replica_sync_values_round_trip() {
+        let shapes = [
+            Value::Null,
+            Value::Integer(-42),
+            Value::Float(2.5),
+            Value::Text("shard".to_string()),
+            Value::Blob(vec![0u8, 1, 255]),
+        ];
+        for shape in shapes {
+            assert_eq!(atlas_value(turso_value(&shape)), shape);
+        }
+    }
+
+    /// #11213 item 3(a): opening a production replica against a
+    /// remote that cannot be reached returns a backend error within
+    /// the injected deadline, not a panic or an unbounded retry. The
+    /// URL is a closed loopback port, so no real shard is touched. A
+    /// prior attempt without a deadline did not return within 420
+    /// seconds (lane 1811-B-KN staged run 47139272294).
+    #[cfg(feature = "replica-sync")]
+    #[test]
+    fn replica_sync_open_refuses_an_unreachable_remote() {
+        let target = ReplicaTarget {
+            tier: Tier::Public,
+            database: "public_all_0".to_string(),
+            remote_url: "http://127.0.0.1:1".to_string(),
+            local_path: std::env::temp_dir()
+                .join(format!("atlas-replica-sync-{}-x.db", std::process::id())),
+        };
+        let started = std::time::Instant::now();
+        let err =
+            TursoReplicaConnector::open_with_timeout(&target, "token", Duration::from_secs(2))
+                .err()
+                .expect("unreachable remote must refuse");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "unreachable remote must return within the injected deadline plus scheduling margin"
+        );
+        assert!(err.to_string().contains("replica"), "{err}");
     }
 }

@@ -50,36 +50,73 @@ const PRIMARY_POINTER_ID: u32 = 0;
 /// are surface cells — the shell has already mapped device pixels —
 /// and `at_ms` is the shell's monotonic clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TouchInput {
+pub enum TouchInput {
     /// A contact touched down.
     Down {
+        /// The contact's id, unique within the producing connection.
         pointer_id: u32,
+        /// Surface column.
         x: u16,
+        /// Surface row.
         y: u16,
+        /// The shell's monotonic clock, in milliseconds.
         at_ms: u64,
     },
     /// The active contact moved.
-    Move { pointer_id: u32, x: u16, y: u16 },
+    Move {
+        /// The contact's id.
+        pointer_id: u32,
+        /// Surface column.
+        x: u16,
+        /// Surface row.
+        y: u16,
+    },
     /// The active contact lifted.
     Up {
+        /// The contact's id.
         pointer_id: u32,
+        /// Surface column.
         x: u16,
+        /// Surface row.
         y: u16,
+        /// The shell's monotonic clock, in milliseconds.
         at_ms: u64,
     },
     /// The pointer stream was interrupted (OS gesture takeover,
     /// producer-side `pointercancel`).
-    Cancel { pointer_id: u32 },
+    Cancel {
+        /// The contact's id.
+        pointer_id: u32,
+    },
     /// A pan/fling delta not attached to a contact (the shell turns a
     /// fling's velocity into continued deltas, per the design).
-    Pan { x: u16, y: u16, dx: i64, dy: i64 },
+    Pan {
+        /// Surface column the scroll is over.
+        x: u16,
+        /// Surface row the scroll is over.
+        y: u16,
+        /// Column delta.
+        dx: i64,
+        /// Row delta.
+        dy: i64,
+    },
     /// A pinch gesture started: outside the v1 subset.
     PinchStart,
     /// A stylus hover sample: Android refuses hover in the model.
-    StylusHover { x: u16, y: u16 },
+    StylusHover {
+        /// Surface column.
+        x: u16,
+        /// Surface row.
+        y: u16,
+    },
     /// A secondary (right) button press: Android has no secondary
     /// button; `long_press` is its equivalent.
-    SecondaryDown { x: u16, y: u16 },
+    SecondaryDown {
+        /// Surface column.
+        x: u16,
+        /// Surface row.
+        y: u16,
+    },
 }
 
 /// One output of the translator, in the order the shell must act on
@@ -112,10 +149,9 @@ struct ActivePress {
     long_press_sent: bool,
 }
 
-/// Translates raw Android touch samples into pointer frames. Inert
-/// until the S3 app shell wires it to a live session (slice S3b);
-/// the translation contract is proven here, ahead of the shell, the
-/// same way `input_framing` was proven ahead of its activation.
+/// Translates raw Android touch samples into pointer frames. The
+/// Android shell bridge drives it through [`AndroidGestures`] (slice
+/// S3d); the translation contract is proven by the tests below.
 #[derive(Clone, Debug)]
 pub(crate) struct GestureTranslator {
     click_threshold_ms: u64,
@@ -339,6 +375,130 @@ fn pointer_frame(event: PointerEvent, pointer_id: u32, x: u16, y: u16) -> Client
         dy: None,
         screen_revision: None,
     }
+}
+
+/// One output of [`AndroidGestures`]: a pointer frame for the host, as
+/// the JSON the shell contract checks, or a gesture the v1 subset
+/// refuses producer-side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AndroidGestureOutput {
+    /// A `pointer` client frame to send, in order.
+    Frame(serde_json::Value),
+    /// A gesture outside the v1 subset. `gesture` and `reason` use the
+    /// design's vocabulary (for example `pinch` and
+    /// `gesture_not_in_subset`), the same names a host refusal uses.
+    Refused {
+        /// The refused gesture.
+        gesture: &'static str,
+        /// The design's refusal reason, in its wire spelling.
+        reason: String,
+    },
+}
+
+/// The Android gesture translator for the app shell bridge (#1831
+/// slice S3d).
+///
+/// It wraps the crate's translator so the shell turns raw touch
+/// samples into the same frames the design specifies: tap, drag,
+/// long press, cancel and scroll, with a second contact, pinch, stylus
+/// hover and a secondary button refused by name. The shell owns the
+/// clock: it stamps each `Down` and `Up` and calls
+/// [`Self::advance_time`] on a timer while a press is open.
+#[derive(Clone, Debug, Default)]
+pub struct AndroidGestures {
+    translator: GestureTranslator,
+}
+
+impl AndroidGestures {
+    /// A translator with the design's default thresholds.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Feed one raw touch sample.
+    pub fn handle(&mut self, input: TouchInput) -> Vec<AndroidGestureOutput> {
+        public_outputs(self.translator.handle(input))
+    }
+
+    /// Advance the shell's clock, which can synthesize `long_press`.
+    pub fn advance_time(&mut self, now_ms: u64) -> Vec<AndroidGestureOutput> {
+        public_outputs(self.translator.advance_time(now_ms))
+    }
+
+    /// End any open press with a `cancel` before the session closes.
+    pub fn disconnect(&mut self) -> Vec<AndroidGestureOutput> {
+        public_outputs(self.translator.disconnect())
+    }
+}
+
+fn public_outputs(outputs: Vec<GestureOutput>) -> Vec<AndroidGestureOutput> {
+    outputs
+        .into_iter()
+        .filter_map(|output| match output {
+            GestureOutput::Frame(frame) => {
+                pointer_frame_json(&frame).map(AndroidGestureOutput::Frame)
+            }
+            GestureOutput::Refused { gesture, reason } => Some(AndroidGestureOutput::Refused {
+                gesture,
+                reason: serde_json::to_value(reason)
+                    .ok()
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                    .unwrap_or_default(),
+            }),
+        })
+        .collect()
+}
+
+/// The wire JSON of a translator frame. The translator only emits
+/// `pointer` frames, and `ClientFrame` is not `Serialize`, so the
+/// frame is written out field by field with the contract's optional
+/// fields left out when absent.
+fn pointer_frame_json(frame: &ClientFrame) -> Option<serde_json::Value> {
+    let ClientFrame::Pointer {
+        event,
+        environment,
+        pointer_id,
+        x,
+        y,
+        button,
+        held_duration_ms,
+        is_click,
+        dx,
+        dy,
+        screen_revision,
+    } = frame
+    else {
+        return None;
+    };
+    let mut json = serde_json::json!({
+        "type": "pointer",
+        "event": event,
+        "environment": environment,
+        "pointer_id": pointer_id,
+        "x": x,
+        "y": y,
+    });
+    let optional = [
+        ("button", button.map(|button| serde_json::json!(button))),
+        (
+            "held_duration_ms",
+            held_duration_ms.map(|ms| serde_json::json!(ms)),
+        ),
+        ("is_click", is_click.map(|click| serde_json::json!(click))),
+        ("dx", dx.map(|dx| serde_json::json!(dx))),
+        ("dy", dy.map(|dy| serde_json::json!(dy))),
+        (
+            "screen_revision",
+            screen_revision.map(|rev| serde_json::json!(rev)),
+        ),
+    ];
+    for (key, value) in optional {
+        if let Some(value) = value {
+            json[key] = value;
+        }
+    }
+    Some(json)
 }
 
 #[cfg(test)]
@@ -694,5 +854,128 @@ mod tests {
         assert_eq!(event, PointerEvent::Cancel);
         assert_eq!((x, y), (2, 2));
         assert!(translator.disconnect().is_empty());
+    }
+
+    fn frames(outputs: Vec<AndroidGestureOutput>) -> Vec<serde_json::Value> {
+        outputs
+            .into_iter()
+            .map(|output| match output {
+                AndroidGestureOutput::Frame(frame) => frame,
+                AndroidGestureOutput::Refused { gesture, reason } => {
+                    panic!("expected a frame, got a refused {gesture} ({reason})")
+                }
+            })
+            .collect()
+    }
+
+    /// The public face emits the design's frames as JSON the shell
+    /// contract accepts in the joined phase: a drag, a long press and
+    /// a scroll, each frame checked by the contract oracle.
+    #[test]
+    fn android_gestures_emit_contract_valid_pointer_frames() {
+        use crate::shell_contract::{Phase, ShellContract};
+        let contract = ShellContract::embedded().unwrap();
+        let mut gestures = AndroidGestures::new();
+        let mut sent = Vec::new();
+        sent.extend(frames(gestures.handle(TouchInput::Down {
+            pointer_id: 0,
+            x: 1,
+            y: 1,
+            at_ms: 1_000,
+        })));
+        sent.extend(frames(gestures.handle(TouchInput::Move {
+            pointer_id: 0,
+            x: 2,
+            y: 1,
+        })));
+        sent.extend(frames(gestures.handle(TouchInput::Up {
+            pointer_id: 0,
+            x: 2,
+            y: 1,
+            at_ms: 1_400,
+        })));
+        sent.extend(frames(gestures.handle(TouchInput::Down {
+            pointer_id: 0,
+            x: 3,
+            y: 0,
+            at_ms: 2_000,
+        })));
+        sent.extend(frames(gestures.advance_time(2_600)));
+        sent.extend(frames(gestures.handle(TouchInput::Up {
+            pointer_id: 0,
+            x: 3,
+            y: 0,
+            at_ms: 2_700,
+        })));
+        sent.extend(frames(gestures.handle(TouchInput::Pan {
+            x: 0,
+            y: 0,
+            dx: 0,
+            dy: -2,
+        })));
+        let events: Vec<&str> = sent
+            .iter()
+            .map(|frame| frame["event"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            events,
+            [
+                "press",
+                "drag_move",
+                "release",
+                "press",
+                "long_press",
+                "release",
+                "scroll"
+            ]
+        );
+        for frame in &sent {
+            assert_eq!(frame["environment"], "android");
+            assert_eq!(
+                contract.check_client_frame(frame, Phase::Joined).unwrap(),
+                "pointer",
+                "contract rejects {frame}"
+            );
+        }
+        assert_eq!(
+            sent[2]["is_click"], false,
+            "a drag's release is not a click"
+        );
+        assert_eq!(sent[2]["held_duration_ms"], 400);
+        assert_eq!(sent[6]["dy"], -2);
+        assert!(sent[0].get("button").is_none(), "absent fields stay absent");
+    }
+
+    #[test]
+    fn android_gestures_name_refusals_in_wire_spelling() {
+        let mut gestures = AndroidGestures::new();
+        assert_eq!(
+            gestures.handle(TouchInput::PinchStart),
+            [AndroidGestureOutput::Refused {
+                gesture: "pinch",
+                reason: "gesture_not_in_subset".to_owned(),
+            }]
+        );
+        let _ = gestures.handle(TouchInput::Down {
+            pointer_id: 0,
+            x: 0,
+            y: 0,
+            at_ms: 0,
+        });
+        assert_eq!(
+            gestures.handle(TouchInput::Down {
+                pointer_id: 1,
+                x: 1,
+                y: 0,
+                at_ms: 10,
+            }),
+            [AndroidGestureOutput::Refused {
+                gesture: "press",
+                reason: "multi_touch_deferred".to_owned(),
+            }]
+        );
+        let cancel = frames(gestures.disconnect());
+        assert_eq!(cancel.len(), 1);
+        assert_eq!(cancel[0]["event"], "cancel");
     }
 }

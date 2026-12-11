@@ -428,6 +428,12 @@ function updateBackLink(navHistory: string[], currentPath: string): void {
   }
 }
 
+// The SSR button cannot submit until its inline handler has a live app.
+function enableReadyFileCreate(): void {
+  const submit = document.querySelector<HTMLButtonElement>("#new-file-form button[type='submit']");
+  if (submit && typeof window.idApp?.createFile === "function") submit.disabled = false;
+}
+
 /**
  * Initialize file filter: search input and show-auto checkbox.
  * Filters .file-item elements based on data-name and data-kind attributes.
@@ -487,6 +493,7 @@ const { fetchPartial, navigateTo } = createNavigation({ onPartialSwapped, onMain
 function onMainSwapped(): void {
   const app = (window as unknown as Record<string, IdApp>).idApp;
   if (!app) return;
+  enableReadyFileCreate();
 
   // Refresh identity token if it's been more than 24 hours since last refresh.
   // This keeps the 30-day token alive for users who navigate via SPA (no full
@@ -1467,6 +1474,9 @@ async function init(): Promise<void> {
       event.preventDefault();
       const input = document.getElementById("new-file-name") as HTMLInputElement | null;
       if (!input) return;
+      const status = document.getElementById("new-file-status");
+      const failure = "Could not create the file. Try again.";
+      if (status) status.textContent = "";
 
       const name = input.value.trim();
       if (!name) return;
@@ -1481,12 +1491,17 @@ async function init(): Promise<void> {
         if (!response.ok) {
           const errorText = await response.text();
           console.error("[id] Create file failed:", errorText);
+          if (status) {
+            status.textContent =
+              response.status === 409 ? "A file with that name already exists. Choose a different name." : failure;
+          }
           return;
         }
 
         const result: unknown = await response.json();
         if (!isNewFileResponse(result)) {
           console.error("[id] Create file failed: unexpected /api/new response shape", result);
+          if (status) status.textContent = failure;
           return;
         }
         console.log("[id] File created:", result);
@@ -1499,6 +1514,7 @@ async function init(): Promise<void> {
         await navigateTo(editUrl);
       } catch (err) {
         console.error("[id] Create file error:", err);
+        if (status) status.textContent = failure;
       }
     },
 
@@ -1738,6 +1754,7 @@ async function init(): Promise<void> {
   };
 
   window.idApp = app;
+  enableReadyFileCreate();
 
   // Event delegation for theme buttons (handles both header and settings page buttons)
   document.body.addEventListener("click", (event: MouseEvent) => {

@@ -1,0 +1,234 @@
+"""Oracle tests for the repo-shipped class-B daily composition.
+
+The integration oracle is the real cohort planner/Restic runner fed by
+fake Turso, exporter, compressor, and Restic executables. It proves that
+only the due non-class-A cohort reaches export and snapshot commands, and
+that the emitted run record carries the scheduler date, cohort, and each
+database outcome. No live Turso or R2 endpoint is used.
+"""
+
+import importlib.util
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = ROOT.parents[1]
+SCRIPT = ROOT / "scripts" / "turso-mesh-restic-class-b-daily.sh"
+RUNNER = ROOT / "scripts" / "turso-mesh-restic-runner.py"
+PLANNER_PATH = ROOT / "scripts" / "turso-mesh-cohorts.py"
+SERVICE = (
+    REPO_ROOT
+    / "infra"
+    / "turso-mesh-backup"
+    / "systemd"
+    / "turso-mesh-restic-class-b.service"
+)
+TIMER = (
+    REPO_ROOT
+    / "infra"
+    / "turso-mesh-backup"
+    / "systemd"
+    / "turso-mesh-restic-class-b.timer"
+)
+SCHEDULE_REGISTRY = REPO_ROOT / "doc" / "fleet-schedule-registry.md"
+DAY = "2026-12-04"
+
+
+def load_planner():
+    spec = importlib.util.spec_from_file_location(
+        "turso_mesh_cohorts_test", PLANNER_PATH
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+PLANNER = load_planner()
+
+
+def cohort_names(day):
+    due_cohort = PLANNER.cohort_for_date(date.fromisoformat(day))
+    due = []
+    other = None
+    for number in range(10000):
+        name = "test-db-%d" % number
+        cohort = PLANNER.cohort_of(name)
+        if cohort == due_cohort and len(due) < 2:
+            due.append(name)
+        elif cohort != due_cohort and other is None:
+            other = name
+        if len(due) == 2 and other is not None:
+            break
+    return due_cohort, due, other
+
+
+def write_executable(path, source):
+    path.write_text(source, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+class TursoMeshResticNightlyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="turso-mesh-class-b-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.turso_log = self.root / "turso.log"
+        self.export_log = self.root / "export.log"
+        self.restic_log = self.root / "restic.log"
+        self.inventory = ["atlas", "fleet-platform", "fleet-queue"]
+        self.cohort, self.due, self.not_due = cohort_names(DAY)
+        self.inventory.extend(self.due)
+        self.inventory.append(self.not_due)
+        self.env = os.environ.copy()
+        self.env.update(
+            {
+                "TURSO_BIN": str(
+                    write_executable(
+                        self.bin / "turso",
+                        "#!/usr/bin/env bash\n"
+                        "set -euo pipefail\n"
+                        'printf \'%s\\n\' "$*" >> "$TURSO_LOG"\n'
+                        "printf 'NAME LOCATIONS URL\\n'\n"
+                        "while IFS= read -r db; do\n"
+                        '  printf \'%s loc (primary) libsql://%s.turso.io\\n\' "$db" "$db"\n'
+                        'done <<< "$TURSO_DB_NAMES"\n',
+                    )
+                ),
+                "TURSO_LOG": str(self.turso_log),
+                "TURSO_DB_NAMES": "\n".join(self.inventory),
+                "TURSO_MESH_RESTIC_RUNNER": str(RUNNER),
+                "TURSO_MESH_EXPORT_ONE": str(
+                    write_executable(
+                        self.bin / "export-one",
+                        "#!/usr/bin/env python3\n"
+                        "import argparse, os, sqlite3\n"
+                        "from pathlib import Path\n"
+                        "parser = argparse.ArgumentParser()\n"
+                        "parser.add_argument('--class', dest='mesh_class', required=True)\n"
+                        "parser.add_argument('--db', required=True)\n"
+                        "parser.add_argument('--dump', required=True)\n"
+                        "parser.add_argument('--sqlite', required=True)\n"
+                        "args = parser.parse_args()\n"
+                        "if args.mesh_class != 'b':\n"
+                        "    raise SystemExit(3)\n"
+                        "with open(os.environ['EXPORT_LOG'], 'a', encoding='utf-8') as log:\n"
+                        "    log.write(args.db + '\\n')\n"
+                        "Path(args.dump).write_text('fixture dump for ' + args.db + '\\n', encoding='utf-8')\n"
+                        "with sqlite3.connect(args.sqlite) as db:\n"
+                        "    db.execute('create table fixture (name text)')\n"
+                        "    db.execute('insert into fixture values (?)', (args.db,))\n",
+                    )
+                ),
+                "EXPORT_LOG": str(self.export_log),
+                "RESTIC_BIN": str(
+                    write_executable(
+                        self.bin / "restic",
+                        "#!/usr/bin/env bash\n"
+                        "set -euo pipefail\n"
+                        'printf \'%s\\n\' "$*" >> "$RESTIC_LOG"\n',
+                    )
+                ),
+                "RESTIC_LOG": str(self.restic_log),
+                "TURSO_MESH_RESTIC_COMPRESS_CMD": "cat",
+                "TURSO_MESH_RESTIC_WORK_DIR": str(self.root / "runner-work"),
+                "TURSO_MESH_RESTIC_REPOSITORY": "r2:test-only-repository",
+                "TURSO_MESH_RESTIC_PASSWORD_ENV": "TEST_RESTIC_PASSWORD",
+                "TEST_RESTIC_PASSWORD": "test-only-secret-value",
+                "TURSO_PLATFORM_API_TOKEN": "test-only-platform-token",
+                "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
+            }
+        )
+
+    def run_script(self, *args):
+        return subprocess.run(
+            [str(SCRIPT), *args],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=self.env,
+        )
+
+    def test_daily_composition_snapshots_only_the_due_non_class_a_cohort(self):
+        result = self.run_script("--date", DAY)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads(result.stdout)
+        self.assertEqual(record["date"], DAY)
+        self.assertEqual(record["cohort"], self.cohort)
+        self.assertEqual(record["class"], "B")
+        self.assertTrue(record["ok"], record)
+        self.assertEqual(
+            set(record["excluded_class_a"]),
+            {"atlas", "fleet-platform", "fleet-queue"},
+        )
+        self.assertEqual(set(record["outcomes"]), set(self.due))
+        self.assertEqual(set(record["outcomes"].values()), {"ok"})
+        self.assertEqual(
+            {line.strip() for line in self.export_log.read_text().splitlines()},
+            set(self.due),
+        )
+        restic_calls = self.restic_log.read_text().splitlines()
+        backup_calls = [line for line in restic_calls if " backup " in " " + line + " "]
+        self.assertEqual(len(backup_calls), len(self.due), restic_calls)
+        for db in self.due:
+            self.assertTrue(
+                any("db=" + db in line and "class-b" in line for line in backup_calls)
+            )
+        self.assertTrue(
+            any(
+                line.strip() == "db list"
+                for line in self.turso_log.read_text().splitlines()
+            )
+        )
+
+    def test_unknown_argument_is_rejected_before_runtime_inventory(self):
+        result = self.run_script("--date", DAY, "--unrecognized")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("unexpected argument", result.stderr)
+        self.assertFalse(self.turso_log.exists(), "invalid CLI must not call Turso")
+
+    def test_invalid_calendar_date_is_rejected_before_runtime_inventory(self):
+        result = self.run_script("--date", "2026-99-99")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("valid calendar date", result.stderr)
+        self.assertFalse(self.turso_log.exists(), "invalid date must not call Turso")
+
+    def test_today_supplies_the_runtime_date_to_the_cohort_runner(self):
+        expected_day = subprocess.run(
+            ["date", "-u", "+%F"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        result = self.run_script("--today")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads(result.stdout)
+        self.assertEqual(record["date"], expected_day)
+
+    def test_daily_timer_matches_repo_schedule_registry(self):
+        service_text = SERVICE.read_text(encoding="utf-8")
+        timer_text = TIMER.read_text(encoding="utf-8")
+        registry_text = SCHEDULE_REGISTRY.read_text(encoding="utf-8")
+        row = next(
+            line
+            for line in registry_text.splitlines()
+            if "`turso-mesh-restic-class-b.timer`" in line
+        )
+        self.assertIn("turso-mesh-restic-class-b-daily.sh --today", service_text)
+        self.assertIn("OnCalendar=*-*-* 06:10:00", timer_text)
+        self.assertIn("RandomizedDelaySec=30m", timer_text)
+        self.assertIn("turso-mesh-restic-class-b.service", row)
+        self.assertIn("OnCalendar=*-*-* 06:10:00", row)
+        self.assertIn("RandomizedDelaySec=30m", row)
+
+
+if __name__ == "__main__":
+    unittest.main()

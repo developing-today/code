@@ -1,0 +1,55 @@
+{
+  "title": "Preserve Antigravity prompt-block outcomes as a terminal error",
+  "body": "PR #1457 review finding: the provider declares promptFeedback but drops blockReason, so blocked prompts can appear as empty success or incomplete stream. Preserve the policy outcome and add focused cases.",
+  "priority": 40,
+  "dedupe_key": "repo-health:v1:fix:developing-today-forks/opencode:issue:3054",
+  "payload": {
+    "schema": "repo-task/v1",
+    "kind": "small_fix",
+    "repo": "developing-today-forks/opencode",
+    "issue": {
+      "number": 3054,
+      "url": "https://github.com/developing-today-forks/opencode/issues/3054",
+      "title": "fix(ai): preserve Antigravity prompt-block outcomes",
+      "state_checked_at": "2026-12-06T04:31:00Z"
+    },
+    "problem": "The Antigravity stream parser does not retain promptFeedback.blockReason. A blocked response with usage can finish as an empty success; without usage it may have no terminal event.",
+    "evidence": [
+      "PR #1457 review finding https://github.com/developing-today-forks/opencode/pull/1457#discussion_r4448844418",
+      "Current packages/ai/src/protocols/antigravity.ts declares promptFeedback in the event schema but does not consume it in step() or finish().",
+      "The later #1414 closure reports a successful live request but no prompt-block case; Lane 4 routed this closure concern to code#13871 issuecomment-7451471898."
+    ],
+    "acceptance": [
+      "A blocked prompt is reported as a content-filter/content-policy failure or established equivalent, never as an empty successful completion.",
+      "A terminal outcome is emitted whether or not the blocked response includes usage.",
+      "Tests cover blocked responses with and without usage using the provider event sequence and typed finish/failure as the oracle."
+    ],
+    "scope": {
+      "include": [
+        "Change Antigravity protocol parsing and focused tests.",
+        "Preserve existing unblocked streaming and non-streaming behavior."
+      ],
+      "exclude": [
+        "Do not change unrelated provider error classification or the #2693 token-endpoint rejection-facts path."
+      ]
+    },
+    "tests": [
+      "A named test supplies promptFeedback.blockReason plus usage and asserts the typed terminal result; oracle: provider event sequence and final failure/finish reason.",
+      "A named test supplies promptFeedback.blockReason without usage and asserts a terminal result rather than an incomplete stream; oracle: terminal event count and type."
+    ],
+    "risk": { "level": "low", "flags": [] },
+    "priority_reason": "Priority/normal: a bounded provider error-shape defect; no current production outage is established.",
+    "timebox_minutes": 45,
+    "max_attempts": 1000,
+    "context_refs": [
+      "https://github.com/developing-today-forks/opencode/issues/3054",
+      "https://github.com/developing-today-forks/opencode/issues/1414",
+      "https://github.com/developing-today-forks/opencode/pull/1457",
+      "https://github.com/developing-today/code/issues/13871#issuecomment-7451471898"
+    ],
+    "dedupe": {
+      "checked_at": "2026-12-06T04:31:00Z",
+      "basis": "Search for promptFeedback.blockReason in the owning repo found the PR #1457 review finding but no later merged implementation or separate issue. The existing #1414 closure record does not cover this response shape."
+    }
+  }
+}

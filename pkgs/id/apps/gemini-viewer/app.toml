@@ -19,3 +19,12 @@ line_mode = true
 wasm_bundle = "web/gemini-viewer-web.wasm"
 purity = "impure"
 permissions = ["net.connect"]
+
+# The curator grant (#18845, IDEA-0487): the viewer files each page it
+# fetches as one `gemini-page` object and each `=>` link on it as one
+# `gemini-link`, in this namespace only, up to this many creations per
+# grant. See crates/id-platform-gemini/src/curator.rs.
+[curator]
+namespace = "gemini/captures"
+kinds = ["gemini-page", "gemini-link"]
+quota = 512

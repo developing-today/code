@@ -2,10 +2,20 @@
 # service's read API (#12828), served from the tenant plane's
 # Turso/libSQL DB through the async store layer.
 #
-# Worker secrets are managed separately; values never belong in
-# this file. Set with `wrangler secret put`:
-#   PM_TENANT_DB_URL    tenant DB base URL (libsql:// or https://)
-#   PM_TENANT_DB_TOKEN  tenant DB auth token
+# Deployment bindings and secrets are managed separately; values and
+# account-specific D1 IDs never belong in this file. Production requires:
+#   PM_AUTH_DB          D1 storage for pending OAuth state, sessions, audit
+#   TENANCY_DB          central identity/role/tenant-registry D1 binding
+#   PM_TENANT_US_D1     US tenant-store D1 binding
+#   PM_TENANT_EU_D1     EU tenant-store D1 binding
+#   PM_TENANT_FEDRAMP_D1 FedRAMP tenant-store D1 binding
+#   PM_OAUTH_CLIENT_SECRET (secret) provider client secret
+#   PM_OAUTH_ISSUER, PM_OAUTH_AUTHORIZATION_ENDPOINT,
+#   PM_OAUTH_TOKEN_ENDPOINT, PM_OAUTH_JWKS_URL, PM_OAUTH_CLIENT_ID,
+#   PM_OAUTH_REDIRECT_URI (non-secret vars)
+# Without these bindings/config values the Worker fails closed with 503;
+# there is no global single-tenant store fallback. The deploy task must
+# provision the real binding IDs and provider values before enabling login.
 # VERSION is a plain var stamped by the deploy workflow with the
 # full commit SHA on every versions upload (design §4); /health
 # reports it and the deploy's health gate requires the match.

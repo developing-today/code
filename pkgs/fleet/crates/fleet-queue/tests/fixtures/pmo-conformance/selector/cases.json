@@ -95,6 +95,14 @@
     },
     {
       "input": "35",
+      "expected_value": 35
+    },
+    {
+      "input": "0",
+      "expected_error": "off_profile_value"
+    },
+    {
+      "input": "1000",
       "expected_error": "off_profile_value"
     },
     {

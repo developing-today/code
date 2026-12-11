@@ -584,6 +584,88 @@ test("a minted capability reads the bytes back, checked against the digest", asy
   assert.deepEqual(new Uint8Array(await read.arrayBuffer()), bytes);
 });
 
+function setArchiveRow(
+  primary: SqlitePrimary,
+  key: string,
+  answer: Answer,
+  scope = "shared:team",
+  namespace = "files",
+): void {
+  primary.db
+    .prepare(
+      `INSERT OR REPLACE INTO kv_archive (owner_user_id, context_id, partition_id, namespace, key, version,
+         state, value, host_incarnation, outbox_id, archived_at_ms,
+         blob_scope_id, blob_registry_id, blob_jurisdiction, blob_tier,
+         blob_content_id, blob_bytes_len, blob_locator)
+       VALUES ('owner-1', 'ctx-1', 'part-1', ?, ?, 1, 'blob', X'', 'test', 1, 0, ?, ?, 'eu', 'standard', ?, ?, ?)`,
+    )
+    .run(namespace, key, scope, REGISTRY, answer.digest, answer.bytes_len, answer.locator);
+}
+
+test("an archive capability is minted from the archive row, not the live head", async () => {
+  const primary = await primaryWithNamespaces();
+  const bucket = new MemoryKvBlobBucket();
+  const d = await deps({ primary, bucket, capabilityKey: CAPABILITY_KEY });
+  const bytes = pattern(5000);
+  const up = await dispatch(uploadReq(UPLOAD_TOKEN, { bytes }), d);
+  assert.equal(up.status, 201, await up.clone().text());
+  const answer = (await up.json()) as Answer;
+  // No live head names the blob: the live path finds nothing, and
+  // only the archive row — written by a checkpoint for its owner —
+  // can mint.
+  setArchiveRow(primary, "big", answer);
+  let res = await dispatch(
+    capabilityReq(UPLOAD_TOKEN, { registry: REGISTRY, namespace: "files", scope: "shared:team", key: "big" }),
+    d,
+  );
+  assert.equal(res.status, 404, await res.clone().text());
+  assert.equal(((await res.json()) as { error: string }).error, "no_live_reference");
+
+  res = await dispatch(
+    capabilityReq(UPLOAD_TOKEN, {
+      archive: true,
+      registry: REGISTRY,
+      namespace: "files",
+      scope: "shared:team",
+      key: "big",
+    }),
+    d,
+  );
+  assert.equal(res.status, 200, await res.clone().text());
+  const minted = (await res.json()) as Minted;
+  assert.equal(minted.digest, answer.digest);
+  assert.equal(minted.bytes_len, 5000);
+  const read = await dispatch(readReq(minted.read_url), d);
+  assert.equal(read.status, 200, await read.clone().text());
+  assert.deepEqual(new Uint8Array(await read.arrayBuffer()), bytes);
+
+  // A key with no archive row mints nothing in archive mode, and a
+  // scope the caller may not use is refused before any lookup.
+  res = await dispatch(
+    capabilityReq(UPLOAD_TOKEN, {
+      archive: true,
+      registry: REGISTRY,
+      namespace: "files",
+      scope: "shared:team",
+      key: "absent",
+    }),
+    d,
+  );
+  assert.equal(res.status, 404, await res.clone().text());
+  assert.equal(((await res.json()) as { error: string }).error, "no_archive_reference");
+  res = await dispatch(
+    capabilityReq(UPLOAD_TOKEN, {
+      archive: true,
+      registry: REGISTRY,
+      namespace: "files",
+      scope: "shared:elsewhere",
+      key: "big",
+    }),
+    d,
+  );
+  assert.equal(res.status, 403, await res.clone().text());
+});
+
 test("a capability that is tampered with or expired reads nothing", async () => {
   const { d, answer } = await uploadedAndHeaded(pattern(100));
   const minted = (await (await mint(d)).json()) as Minted;

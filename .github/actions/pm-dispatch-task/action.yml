@@ -36,7 +36,7 @@ inputs:
     required: false
     default: ""
   priority:
-    description: "Optional priority: 10-90 or critical|high|normal|low. For ci-fix, when empty it defaults to high when the failed branch is the target repo's default branch, otherwise normal."
+    description: "Optional priority: integer 1..=999 or critical|high|normal|low (customary anchors 10/20/40/70). For ci-fix, when empty it defaults to high when the failed branch is the target repo's default branch, otherwise normal."
     required: false
     default: ""
   prompt:

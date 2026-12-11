@@ -32,7 +32,7 @@ Guardians are the recovery path. A guardian set with a threshold is recorded by 
 - `id keyset recovery status <REQUEST> --relay <FILE>` — read the request state.
 - `id keyset recovery complete <REQUEST> --relay <FILE>` — finish the recovery.
 
-The library code is in `id-directory`: `keyset`, `keyset_file`, `recovery`, `recovery_flow`, `recovery_relay`, `recovery_view` and `restored_key`. The fuller ceremony designs — guardian social recovery record formats and successor-key authority (#2382), the keyset authorization log ADR (#2380), and the delegation and cross-signing ceremony — are design records carried in [Design: identity, directory, groups and delegation](../design/identity-directory-groups.md).
+The library code is in `id-directory`: `keyset`, `keyset_explain`, `keyset_file`, `recovery`, `recovery_flow`, `recovery_relay`, `recovery_view` and `restored_key`. The fuller ceremony designs — guardian social recovery record formats and successor-key authority (#2382), the keyset authorization log ADR (#2380), and the delegation and cross-signing ceremony — are design records carried in [Design: identity, directory, groups and delegation](../design/identity-directory-groups.md).
 
 ## The directory
 

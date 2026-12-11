@@ -1,5 +1,5 @@
 {
-  "$comment": "Example #1270 plan store for `bin/check-pool-ordering.mjs --plans`. Shape: the opencode plans.json store (model-plan.ts), the same shape ~/tools/provider-usage/reconcile.py reads. Rows transcribed from the plan-facts block on developing-today/code#1270 (seeded 2026-11-23, slice 2). Copy this file and point --plans at the live store (~/.local/share/opencode/plans.json) for the daily audit; do not edit the live store through this file.",
+  "$comment": "Example #1270 plan store for `bin/check-pool-ordering.mjs --plans`. Shape: the opencode plans.json store (model-plan.ts), the same shape ~/tools/provider-usage/reconcile.py reads. Rows transcribed from the plan-facts block on developing-today/code#1270 (seeded 2026-11-23, slice 2). Copy this file and point --plans at the live store (~/.local/share/opencode/plans.json) for the daily audit; also pass the fresh gatherer file with --quota-current ~/.local/state/pm-aggregator/quota-current.json so measured reset instants replace calendar estimates. Do not edit the live store through this file.",
   "plans": [
     {
       "fee": { "amount": 100, "period": "monthly" },

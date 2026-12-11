@@ -216,6 +216,31 @@ class RecordWorkerDeployTest(unittest.TestCase):
         self.assertIn("already records", second.stdout)
         self.assert_recorded(self.remote_workers(), "github-ci", commit)
 
+    def test_worker_specific_workflow_is_recorded(self):
+        result = self.run_script(
+            self.clone("worker-specific-workflow"),
+            "github-ci",
+            "f" * 40,
+            extra_env={"WORKFLOW": "github-ci-worker-deploy.yml"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entry = self.remote_workers()["github-ci"]
+        self.assertEqual(entry["workflow"], "github-ci-worker-deploy.yml")
+        self.assertEqual(entry["lastDeployedCommit"], "f" * 40)
+
+    def test_workflow_value_must_be_a_file_name_before_any_mutation(self):
+        clone = self.clone("bad-workflow")
+        head_before = git(clone, "rev-parse", "HEAD").stdout.strip()
+        result = self.run_script(
+            clone,
+            "github-ci",
+            "f" * 40,
+            extra_env={"WORKFLOW": "../evil.yml"},
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(git(clone, "rev-parse", "HEAD").stdout.strip(), head_before)
+        self.assertEqual(git(clone, "diff", "--quiet", check=False).returncode, 0)
+
     def test_usage_contract_rejects_before_any_mutation(self):
         clone = self.clone("usage")
         head_before = git(clone, "rev-parse", "HEAD").stdout.strip()

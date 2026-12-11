@@ -1,0 +1,27 @@
+# Sidecar specialization declaration for the notes-wall tutorial app.
+#
+# FORMAT STATUS: keys follow Track D section 2.3
+# (doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md).
+# The shipped `AppManifest` parser uses `deny_unknown_fields` and would reject a
+# `[specializations]` table inside app.toml, so the declaration lives beside it.
+# `verify_specializations.py` validates this file and renders the simulated
+# pre-flight cards; `pkgs/id/crates/id-caps/src/specialization.rs` now also
+# parses, validates, and evaluates this exact format in Rust (exercised directly
+# by `pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs`). Runtime host
+# enforcement, pre-flight wire endpoints, and `app.toml` promotion remain
+# follow-up work (IDEA-0447 / IDEA-0533).
+
+[specializations]
+schema_version = 1
+portable_core = "semantic/1"
+default_equivalence = "identical-rules"
+
+[[specializations.entries]]
+id = "local-export-folder"
+platform = "roc-world"
+kind = "local-fs-access"
+divergence = "feature-extended"
+summary = "The export action writes the pinned notes into a dedicated per-world folder on the local machine."
+affects_other_platforms = false
+other_platform_behavior = "Web, terminal, HTTP and Gemini clients see the same notes inline; export only records the request and writes no file."
+requires_capabilities = ["fs.sandbox.write"]

@@ -176,3 +176,59 @@ test("import refuses a payload naming a table the store does not have", () => {
     /does not have/,
   );
 });
+
+test("import refuses a payload that omits a table, before touching the store", async () => {
+  const r2 = fakeR2();
+  const a = harness(r2);
+  await seed(a);
+  await a.call(`/api/${OWNER}/backup-export`, { method: "POST", headers: a.bearer(OWNER) });
+  const payload = JSON.parse(r2.objects.get("exports/latest.json").body);
+  payload.tables = payload.tables.filter((t) => t.name !== "messages");
+  assert.ok(payload.tables.length > 0, "payload still carries other tables");
+
+  const b = harness(fakeR2());
+  await seed(b);
+  const before = b.object.stats("all");
+  assert.throws(() => importBridgeState(b.object.ctx.storage.sql, payload), /omits table messages/);
+  assert.deepEqual(b.object.stats("all"), before);
+});
+
+test("import refuses column mismatches and short rows", async () => {
+  const r2 = fakeR2();
+  const a = harness(r2);
+  await seed(a);
+  await a.call(`/api/${OWNER}/backup-export`, { method: "POST", headers: a.bearer(OWNER) });
+  const body = r2.objects.get("exports/latest.json").body;
+
+  const freshSql = () => {
+    const sql = sqlite();
+    new MessageStore({ storage: { sql }, waitUntil: () => {} }, {});
+    return sql;
+  };
+  const badCols = JSON.parse(body);
+  badCols.tables.find((t) => t.name === "messages").columns[0] = "nope";
+  assert.throws(() => importBridgeState(freshSql(), badCols), /do not match/);
+
+  const badRow = JSON.parse(body);
+  const msg = badRow.tables.find((t) => t.name === "messages");
+  msg.rows = [msg.rows[0].slice(1)];
+  assert.throws(() => importBridgeState(freshSql(), badRow), /not an array of/);
+});
+
+test("a mid-import failure rolls the store back to its prior state", async () => {
+  const r2 = fakeR2();
+  const a = harness(r2);
+  await seed(a);
+  await a.call(`/api/${OWNER}/backup-export`, { method: "POST", headers: a.bearer(OWNER) });
+  const payload = JSON.parse(r2.objects.get("exports/latest.json").body);
+  const msg = payload.tables.find((t) => t.name === "messages");
+  msg.rows.push(msg.rows[0]); // duplicate primary key: fails after the deletes have run
+
+  const b = harness(fakeR2());
+  await seed(b);
+  const beforeStats = b.object.stats("all");
+  const beforeIdentities = await b.object.noteIdentities();
+  assert.throws(() => importBridgeState(b.object.ctx.storage.sql, payload));
+  assert.deepEqual(b.object.stats("all"), beforeStats);
+  assert.deepEqual(await b.object.noteIdentities(), beforeIdentities);
+});

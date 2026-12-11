@@ -19,7 +19,7 @@
 //   - a missing decisions_sets row reads back as null — unknown set
 //     is a value, not an exception.
 
-import type { DecisionsDoorEvent, DecisionsStore, StoredDecisionSet } from "./decisions-door.ts";
+import type { DecisionDraft, DecisionsDoorEvent, DecisionsStore, StoredDecisionSet } from "./decisions-door.ts";
 import { D1DatabaseClient, type D1DatabaseLike } from "./d1-queue-store.ts";
 
 const SETS_DDL =
@@ -35,6 +35,15 @@ const EVENTS_DDL =
   "set_id TEXT NOT NULL, " +
   "kind TEXT NOT NULL, " +
   "at TEXT NOT NULL, " +
+  "record_json TEXT NOT NULL)";
+
+// Drafts (the decisions-store migration's hosted draft home): one
+// row per set, the laptop store's draft record riding verbatim as
+// JSON beside its key and its updated_at stamp.
+const DRAFTS_DDL =
+  "CREATE TABLE IF NOT EXISTS decisions_drafts (" +
+  "set_id TEXT PRIMARY KEY, " +
+  "updated_at TEXT NOT NULL, " +
   "record_json TEXT NOT NULL)";
 
 function rowString(row: Record<string, unknown>, column: string): string {
@@ -58,6 +67,7 @@ export class D1DecisionsStore implements DecisionsStore {
       this.ensured = (async () => {
         await this.client.execute({ sql: SETS_DDL, args: [] });
         await this.client.execute({ sql: EVENTS_DDL, args: [] });
+        await this.client.execute({ sql: DRAFTS_DDL, args: [] });
       })();
     }
     return this.ensured;
@@ -90,6 +100,38 @@ export class D1DecisionsStore implements DecisionsStore {
       args: [],
     });
     return res.rows.map((r) => JSON.parse(rowString(r, "record_json")) as StoredDecisionSet);
+  }
+
+  async getDraft(setId: string): Promise<DecisionDraft | null> {
+    await this.ensure();
+    const res = await this.client.execute({
+      sql: "SELECT record_json FROM decisions_drafts WHERE set_id = ?",
+      args: [setId],
+    });
+    if (!res.rows.length) return null;
+    return JSON.parse(rowString(res.rows[0]!, "record_json")) as DecisionDraft;
+  }
+
+  async putDraft(setId: string, draft: DecisionDraft): Promise<void> {
+    await this.ensure();
+    await this.client.execute({
+      sql:
+        "INSERT INTO decisions_drafts (set_id, updated_at, record_json) VALUES (?, ?, ?) " +
+        "ON CONFLICT(set_id) DO UPDATE SET updated_at = excluded.updated_at, record_json = excluded.record_json",
+      args: [setId, draft.updatedAt, JSON.stringify(draft)],
+    });
+  }
+
+  async listDrafts(): Promise<{ setId: string; draft: DecisionDraft }[]> {
+    await this.ensure();
+    const res = await this.client.execute({
+      sql: "SELECT set_id, record_json FROM decisions_drafts ORDER BY set_id",
+      args: [],
+    });
+    return res.rows.map((r) => ({
+      setId: rowString(r, "set_id"),
+      draft: JSON.parse(rowString(r, "record_json")) as DecisionDraft,
+    }));
   }
 
   async appendEvent(event: DecisionsDoorEvent): Promise<void> {

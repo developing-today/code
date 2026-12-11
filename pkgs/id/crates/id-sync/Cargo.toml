@@ -21,11 +21,14 @@ license = "MIT OR Apache-2.0"
 default = []
 # Mainline DHT address lookup (P7.3). Off in the default build; the
 # facade forwards its `dht` feature here.
-dht = ["dep:iroh-mainline-address-lookup"]
+dht = ["dep:iroh-mainline-address-lookup", "dep:iroh-mainline-endpoint-discovery", "dep:n0-mainline"]
 test-utils = []
 
 [dependencies]
 anyhow = "1"
+# Text-carrier armor for #5808 frames (wire_frame::carrier, #21548); the
+# same version the rest of the workspace already uses.
+base64 = "0.23"
 blake3 = "1"
 cbor-core = { version = "=0.10.1", features = ["serde"] }
 futures-lite = "2"
@@ -36,6 +39,7 @@ rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 sha2 = "0.11"
 unicode-normalization = "0.1"
+id-caps = { path = "../id-caps", default-features = false }
 id-core = { path = "../id-core", default-features = false }
 id-events = { path = "../id-events", default-features = false }
 id-store = { path = "../id-store", default-features = false }
@@ -43,6 +47,12 @@ iroh = "1"
 iroh-base = "1"
 iroh-blobs = "0.103"
 iroh-mainline-address-lookup = { version = "0.6", optional = true }
+# Per-world endpoint discovery over Mainline (#18519): Publisher/Resolver/
+# AddrIndex for the world infohash announcements in world_dht.rs. Built on
+# n0-mainline 0.8, so it runs its own Mainline node beside the 0.7 node of
+# the address lookup above (see world_dht.rs module docs).
+iroh-mainline-endpoint-discovery = { version = "0.2", optional = true }
+n0-mainline = { version = "0.8", optional = true }
 p2panda-core = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded" }
 p2panda-store = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded", default-features = false }
 p2panda-sync = { path = "../../vendor/p2panda-sync" }

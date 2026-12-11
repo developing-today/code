@@ -1,0 +1,26 @@
+[
+  {
+    "sha": "f08aa687f4c39f4f020257f107271e4a03f615bc",
+    "filename": "packages/ai/src/providers/commandcode.ts",
+    "status": "modified",
+    "additions": 22,
+    "deletions": 1,
+    "changes": 23,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/102e9dfd7800038c38ec43dfd54eebcd825ed1c2/packages%2Fai%2Fsrc%2Fproviders%2Fcommandcode.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/102e9dfd7800038c38ec43dfd54eebcd825ed1c2/packages%2Fai%2Fsrc%2Fproviders%2Fcommandcode.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fproviders%2Fcommandcode.ts?ref=102e9dfd7800038c38ec43dfd54eebcd825ed1c2",
+    "patch": "@@ -85,12 +85,33 @@ export const MODELS: ReadonlyArray<ModelPreset> = [\n export const route = CommandCode.route\n export const routes = [route]\n \n+/**\n+ * The models.dev catalog entry for this provider id describes the hosted\n+ * Provider API of the vendor (https://api.commandcode.ai/provider/v1, for\n+ * the @ai-sdk/openai-compatible package), and the catalog layer seeds that\n+ * URL as the baseURL setting of the provider. This native provider does\n+ * not speak that API - its wire is the /alpha/generate endpoint of the CLI\n+ * on https://api.commandcode.ai - so a seeded hosted-API base URL must\n+ * never reach the endpoint: requests addressed to the hosted base plus\n+ * /alpha/generate return 404 (verified live 2026-11-06 against the\n+ * deployed build, whose sessions failed with the verbatim gateway error\n+ * naming POST https://api.commandcode.ai/provider/v1/alpha/generate as\n+ * not a registered API route). An explicitly configured base URL for any\n+ * other target (a test listener, a mirror) is honored unchanged.\n+ */\n+export const HOSTED_PROVIDER_API_BASE_URL = \"https://api.commandcode.ai/provider/v1\"\n+\n+const resolveBaseURL = (baseURL: string | undefined): string => {\n+  if (baseURL === undefined) return CommandCode.DEFAULT_BASE_URL\n+  return baseURL.replace(/\\/+$/, \"\") === HOSTED_PROVIDER_API_BASE_URL ? CommandCode.DEFAULT_BASE_URL : baseURL\n+}\n+\n const configuredRoute = (input: Config) => {\n   const { baseURL, auth, apiKey, sources, cliVersion, ...rest } = input\n   return CommandCode.route.with({\n     ...rest,\n     provider: id,\n-    endpoint: { baseURL: baseURL ?? CommandCode.DEFAULT_BASE_URL },\n+    endpoint: { baseURL: resolveBaseURL(baseURL) },\n     auth: CommandCodeAuth.commandCodeAuth({ auth, apiKey, sources, cliVersion }),\n   })\n }"
+  },
+  {
+    "sha": "9acf870065b4490f58641d3443d171db36792cf0",
+    "filename": "packages/ai/test/provider/commandcode.test.ts",
+    "status": "modified",
+    "additions": 23,
+    "deletions": 0,
+    "changes": 23,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/102e9dfd7800038c38ec43dfd54eebcd825ed1c2/packages%2Fai%2Ftest%2Fprovider%2Fcommandcode.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/102e9dfd7800038c38ec43dfd54eebcd825ed1c2/packages%2Fai%2Ftest%2Fprovider%2Fcommandcode.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fprovider%2Fcommandcode.test.ts?ref=102e9dfd7800038c38ec43dfd54eebcd825ed1c2",
+    "patch": "@@ -45,6 +45,29 @@ it.effect(\"Command Code route points at the CLI's own gateway endpoint, not the\n   }),\n )\n \n+it.effect(\"a catalog-seeded hosted Provider API baseURL never reaches the wire\", () =>\n+  Effect.gen(function* () {\n+    const seeded = Commandcode.model(\"deepseek/deepseek-v4-flash\", {\n+      apiKey: \"user_fixturekey\",\n+      baseURL: \"https://api.commandcode.ai/provider/v1\",\n+    })\n+    const seededRequest = LLM.request({ model: seeded, prompt: \"Hello\" })\n+    const seededCompiled = yield* compileRequest(seededRequest)\n+    expect(\n+      Endpoint.render(seeded.route.endpoint, { request: seededRequest, body: seededCompiled.body }).toString(),\n+    ).toBe(\"https://api.commandcode.ai/alpha/generate\")\n+    const custom = Commandcode.model(\"deepseek/deepseek-v4-flash\", {\n+      apiKey: \"user_fixturekey\",\n+      baseURL: \"http://127.0.0.1:18904\",\n+    })\n+    const customRequest = LLM.request({ model: custom, prompt: \"Hello\" })\n+    const customCompiled = yield* compileRequest(customRequest)\n+    expect(\n+      Endpoint.render(custom.route.endpoint, { request: customRequest, body: customCompiled.body }).toString(),\n+    ).toBe(\"http://127.0.0.1:18904/alpha/generate\")\n+  }),\n+)\n+\n it.effect(\"the request body matches the CLI bundle's createModelClient envelope\", () =>\n   Effect.gen(function* () {\n     const compiled = yield* compileRequest("
+  }
+]

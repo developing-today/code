@@ -146,3 +146,23 @@ test("retries issuer revocation after a failed attempt", async () => {
     at.toISOString(),
   );
 });
+
+// #15538: a D1 tenant's Worker binding is its credential boundary, so
+// there is no per-tenant token to mint. Issuance refuses with its own
+// reason, after the §7 prerequisite checks, and the signer is never
+// called, so no bearer token and no metadata row ever exist.
+test("refuses a D1 tenant without calling the signer (#15538)", async () => {
+  const { db, sql, deps, calls } = setup();
+  db.prepare(
+    "UPDATE tenant_db SET backend = 'd1', turso_db_id = NULL, turso_db_url = NULL, database_id = 'd1-db-a'",
+  ).run();
+  assert.deepEqual(await issueCredential(sql, session, "readwrite", deps), {
+    ok: false,
+    reason: "binding_is_credential",
+  });
+  assert.equal(calls.length, 0);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM credential").get() as { n: number }).n, 0);
+  // The §7 order still holds: an inactive D1 tenant reads as inactive.
+  db.prepare("UPDATE tenant_db SET state = 'suspended'").run();
+  assert.deepEqual(await issueCredential(sql, session, "read", deps), { ok: false, reason: "tenant_not_active" });
+});

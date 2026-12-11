@@ -124,6 +124,14 @@ pub struct BranchPools {
     /// Empty for monolith-served pools (no shard provenance) and
     /// for candidates from unattributed shards.
     pub candidate_corpora: std::collections::HashMap<i64, String>,
+    /// The corpus watermark (#18630, design #9092 section 5.1) the
+    /// fan-out read from the attached stage registry: the monotonic
+    /// count of chunk-landing promotions, carried into the response
+    /// envelope as `versions.corpus_watermark`. `None` when no
+    /// stage registry is attached (monolith-served pools, local
+    /// runs) — absence is not an observation, and the envelope
+    /// reports null rather than an invented value.
+    pub corpus_watermark: Option<i64>,
 }
 
 /// The branch inputs, mirroring `run_search`'s per-mode state.
@@ -137,6 +145,26 @@ pub struct BranchQuery {
     pub shard_top_k: usize,
     pub global_top_k: usize,
     pub vector_backend: crate::VectorBackend,
+    /// The raw query text, when the caller has it. The mixed-model
+    /// shard fan-out (#18634) needs it to embed the query once per
+    /// embedding model present in the scanned set; single-model
+    /// paths ignore it.
+    pub query_text: Option<String>,
+}
+
+impl BranchQuery {
+    /// The vector-pool limit for a single-store (monolith) backend
+    /// (#5774). A monolith is a fan-out of one shard: its vector
+    /// branch is that shard's scan, so `shard_top_k` bounds it, and
+    /// the merged fan-in is the same single pool, so `global_top_k`
+    /// bounds it too — the effective limit is `pool` (the per-branch
+    /// candidate pool) cut by both knobs. The FTS branch is NOT
+    /// bounded by either knob, mirroring the sharded path, where
+    /// FTS is monolith-served with `pool` alone and the knobs bind
+    /// only the vector fan-out.
+    pub fn vector_pool_limit(&self) -> usize {
+        self.pool.min(self.shard_top_k).min(self.global_top_k)
+    }
 }
 
 /// A chunk's detail row (the Python's `fetch_details` output), with
@@ -200,6 +228,31 @@ pub fn round6(x: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Oracle: the #5774 knob inventory — on a single-store
+    /// backend the vector pool is bounded by every one of `pool`,
+    /// `shard_top_k`, and `global_top_k`, i.e. their minimum; any
+    /// one of them alone can shrink the pool, none can grow it
+    /// past another.
+    #[test]
+    fn vector_pool_limit_is_the_min_of_pool_and_topk_knobs() {
+        let q = |pool, shard_top_k, global_top_k| BranchQuery {
+            query_text: None,
+            match_expr: None,
+            query_vector: None,
+            pool,
+            shard_top_k,
+            global_top_k,
+            vector_backend: crate::VectorBackend::Scan,
+        };
+        // Shipped defaults (query-parameters-v1.json): no change.
+        assert_eq!(q(100, 100, 100).vector_pool_limit(), 100);
+        assert_eq!(q(100, 5, 100).vector_pool_limit(), 5);
+        assert_eq!(q(100, 100, 7).vector_pool_limit(), 7);
+        assert_eq!(q(100, 5, 7).vector_pool_limit(), 5);
+        // A knob above `pool` never widens the per-branch pool.
+        assert_eq!(q(10, 500, 500).vector_pool_limit(), 10);
+    }
 
     #[test]
     fn round6_matches_python() {

@@ -195,7 +195,7 @@ judged by trigger class (verified against the workflow files on main,
 build`, `go modules build`, `identity build`, `map build`, `id bench`):
   an exact-SHA push run when one exists, else the latest push-to-main
   run — a commit outside their paths legitimately never triggered them.
-- Non-push workflows (`nix ci`, schedule/workflow_dispatch only): the
+- Non-push workflows (`nix ci`, `pm-console nightly`, schedule/workflow_dispatch only): the
   latest completed run on main, of any event, whose head SHA is the
   release SHA or an ancestor of it (decision on #1782, 2026-11-13,
   option (b) of issue note 6782949534). The judged code is always
@@ -203,9 +203,14 @@ build`, `go modules build`, `identity build`, `map build`, `id bench`):
   push-only rule would refuse every tag release permanently.
 
 The script keeps its watched-workflow lists in sync with
-`main-broken.yml` and the workflow triggers explicitly; if a watched
+`main-broken.yml` and the workflow triggers explicitly; its
+`--self-test` compares `WATCHED_WORKFLOWS` against
+`main-broken.yml`'s `workflow_run.workflows` list (when that file is
+present in the checkout) and fails when the two disagree; if a watched
 workflow is renamed or its trigger class changes, update both in the
-same change. A failed, cancelled, skipped, or in-progress verdict — or
+same change. The `workflow-lint.yml` `main-broken-contracts` job runs
+`release-gate.sh --self-test`, so list drift fails CI. A failed,
+cancelled, skipped, or in-progress verdict — or
 a workflow with no qualifying runs at all — refuses the release. A tag
 on a stale commit is refused even if its older runs were green. The
 checks use the Actions API and require `actions: read` permission.
@@ -223,3 +228,29 @@ current-main SHA; then remove the exception in a follow-up PR. Never
 add a wildcard or a standing "skip gate" switch. The normal recovery
 path for missing or red checks is to fix forward on main, wait for all
 watched checks to succeed, and tag that green main head.
+
+## Action pinning (2026-12-06, #20540)
+
+Every external GitHub Action referenced from `.github/workflows/` or
+`.github/actions/` is pinned to a full commit SHA, with the version it
+resolves to recorded in a trailing comment:
+
+```yaml
+uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+```
+
+One action name carries exactly one ref across the whole tree. Mutable
+refs (`@v7`, `@v7.1.0`, `@main`, …) are not used for external actions:
+a major tag can be re-pointed upstream, so a tag-pinned workflow does
+not necessarily run the code this repo reviewed, and two forms of the
+same action defeat Dependabot-style reconciliation. When bumping an
+action, change the SHA and the version comment together, everywhere
+that action appears.
+
+Documented exceptions — the ref is not a version pin:
+
+- `dtolnay/rust-toolchain@stable` / `@<version>`: the ref selects the
+  Rust toolchain the action installs; it is an input, not a pin.
+- Local path actions (`./.github/actions/…`, `./.pm-central/…`) and
+  same-repo reusable-workflow refs: they resolve inside this repo, so
+  no external code is fetched by ref.

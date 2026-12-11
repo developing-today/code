@@ -30,6 +30,10 @@
 export interface DecisionEventsSource {
   url: string;
   secret: string;
+  /** The `decision-events` service binding's fetch, where the Worker is
+   * reached by binding rather than over the internet (the url is then
+   * only the binding's nominal origin). */
+  fetch?: FetchLike;
 }
 
 /** One set as the Worker's enumeration names it: its activity, newest
@@ -412,6 +416,26 @@ export async function submitQuestionAnswers(
  * of its reads could not be made. A set with no definitions stored
  * (404) is not a failure — the aggregator has not published it —
  * and reads as activity only. */
+/** Where the edge reads questions from: the decision-events Worker's
+ * address where one is given, else its service binding (#13503: the
+ * console binds to decision-events as a service, as the decision pages
+ * do); neither without the shared secret. */
+export function decisionEventsSource(env: {
+  DECISION_EVENTS?: { fetch(request: Request): Promise<Response> };
+  DECISION_EVENTS_URL?: string;
+  DECISION_EVENTS_SECRET?: string;
+}): DecisionEventsSource | undefined {
+  if (!env.DECISION_EVENTS_SECRET) return undefined;
+  if (env.DECISION_EVENTS_URL) return { url: env.DECISION_EVENTS_URL, secret: env.DECISION_EVENTS_SECRET };
+  const binding = env.DECISION_EVENTS;
+  if (!binding) return undefined;
+  return {
+    url: "https://decision-events.internal",
+    secret: env.DECISION_EVENTS_SECRET,
+    fetch: ((url: string, init?: RequestInit) => binding.fetch(new Request(url, init))) as unknown as FetchLike,
+  };
+}
+
 export async function readQuestionSets(
   source: DecisionEventsSource,
   fetchImpl: FetchLike,

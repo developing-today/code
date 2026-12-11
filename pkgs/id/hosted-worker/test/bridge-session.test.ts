@@ -10,6 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore } from "../src/bridge-store.ts";
+import { BridgeRevocationRegistry } from "../src/bridge-admission.ts";
 import { importIdKey, type IdKey } from "../src/ed25519.ts";
 import { parseEvent, signEvent, type SignedEvent } from "../src/event.ts";
 import {
@@ -49,7 +50,25 @@ function fakeSql() {
 function makeStore(): BridgeStore {
   const sql = fakeSql();
   for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
-  return new BridgeStore(sql as never);
+  const store = new BridgeStore(sql as never);
+  new BridgeRevocationRegistry(store).synchronize([], {
+    bindingId: BINDING,
+    sequence: 1,
+    issuedAtMs: NOW - 1_000,
+    expiresAtMs: NOW + 3_600_000,
+  });
+  return store;
+}
+
+function captureBatchReceipts(store: BridgeStore): unknown[] {
+  const receipts: unknown[] = [];
+  const mutable = store as unknown as { ingestVerifiedBatch: (...args: unknown[]) => unknown };
+  const original = mutable.ingestVerifiedBatch.bind(store);
+  mutable.ingestVerifiedBatch = (...args) => {
+    receipts.push(args[0]);
+    return original(...args);
+  };
+  return receipts;
 }
 
 class End implements FrameTransport {
@@ -179,6 +198,49 @@ test("convergence in both directions in one session", async () => {
     assert.deepEqual(serverStore.heldEvent(e.id)?.bytes, e.bytes);
     assert.deepEqual(clientStore.heldEvent(e.id)?.bytes, e.bytes);
   }
+});
+
+test("authenticated WebSocket BATCH passes its verified receipt to the store", async () => {
+  const bound = await importIdKey(new Uint8Array(32).fill(51));
+  const alice = await importIdKey(new Uint8Array(32).fill(61));
+  const clientStore = makeStore();
+  const serverStore = makeStore();
+  await chainOf(alice, 1, clientStore);
+  const receipts = captureBatchReceipts(serverStore);
+
+  await runSession(clientStore, serverStore, bound, bound);
+
+  assert.ok(receipts.length > 0, "the session received at least one BATCH");
+  for (const receipt of receipts) {
+    assert.ok(receipt && typeof receipt === "object", "the store receives a verified batch receipt");
+    const fields = receipt as Record<string, unknown>;
+    assert.equal(fields.bindingId, BINDING);
+    assert.equal(fields.topic, "ws");
+    assert.equal(typeof fields.peerId, "string");
+    assert.equal(typeof fields.batchDigest, "string");
+  }
+});
+
+test("a verified receipt cannot be paired with event bytes from another batch", async () => {
+  const bound = await importIdKey(new Uint8Array(32).fill(51));
+  const alice = await importIdKey(new Uint8Array(32).fill(62));
+  const mallory = await importIdKey(new Uint8Array(32).fill(63));
+  const clientStore = makeStore();
+  const serverStore = makeStore();
+  const [expected] = await chainOf(alice, 1, clientStore);
+  const [substitute] = await chainOf(mallory, 1);
+  const mutable = serverStore as unknown as {
+    ingestVerifiedBatch: (...args: unknown[]) => unknown;
+  };
+  const original = mutable.ingestVerifiedBatch.bind(serverStore);
+  mutable.ingestVerifiedBatch = (receipt, bindingId, topic, wireBatch, rawEvents, nowMs) => {
+    const altered = [...(rawEvents as Uint8Array[])];
+    altered[0] = substitute.bytes;
+    return original(receipt, bindingId, topic, wireBatch, altered, nowMs);
+  };
+
+  await assert.rejects(runSession(clientStore, serverStore, bound, bound), /do not match the receipted batch/);
+  assert.equal(serverStore.heldEvent(expected.id), null, "mismatched event bytes do not reach storage");
 });
 
 test("an equal-height fork is detected by proof exchange, not heights", async () => {
@@ -581,9 +643,7 @@ test("a duplicated key in a Head frame is refused and names the key", () => {
   // #16360: a bridge frame is frontier evidence, so the hosted leg
   // takes the duplicate-key refusal too (#6520) — a duplicated
   // `next_seq` must not collapse last-wins into the announced head.
-  const dup = new TextEncoder().encode(
-    '[{"author":"abc","next_seq":5,"next_seq":9000,"head":null}]',
-  );
+  const dup = new TextEncoder().encode('[{"author":"abc","next_seq":5,"next_seq":9000,"head":null}]');
   assert.throws(() => parseJson(dup), /duplicate JSON object key "next_seq"/);
 
   // A duplicate at any depth is refused, naming that key.
@@ -591,8 +651,6 @@ test("a duplicated key in a Head frame is refused and names the key", () => {
   assert.throws(() => parseJson(nested), /duplicate JSON object key "b"/);
 
   // The same frame with each key written once parses as before.
-  const clean = new TextEncoder().encode(
-    '[{"author":"abc","next_seq":5,"head":null}]',
-  );
+  const clean = new TextEncoder().encode('[{"author":"abc","next_seq":5,"head":null}]');
   assert.deepEqual(parseJson(clean), [{ author: "abc", next_seq: 5, head: null }]);
 });

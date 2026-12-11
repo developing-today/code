@@ -32,11 +32,15 @@
 //!                                #  event store's `blocks` table, #2245, and gates read it
 //!                                #  from there via `id_events::event_store::BlockList`)
 //!
-//! [budgets]                        # absent: the #2247 code defaults apply
+//! [budgets]                        # absent: the #2247/#2262 code defaults apply
 //! app_inbound_bytes_per_second = 33554432    # 32 MiB/s app-wide inbound
 //! app_inbound_bytes_per_hour = 21474836480   # 20 GiB/h app-wide inbound
+//! app_outbound_bytes_per_second = 67108864   # 64 MiB/s app-wide outbound
+//! app_outbound_bytes_per_hour = 42949672960  # 40 GiB/h app-wide outbound
 //! per_peer_bytes_per_hour = 104857600        # 100 MiB/h per peer
 //! per_peer_burst_bytes_per_minute = 8388608  # 8 MiB/min per-peer burst window
+//! per_world_bytes_per_hour = 104857600       # 100 MiB/h across peers in one world
+//! per_world_burst_bytes_per_minute = 8388608 # 8 MiB/min across peers in one world
 //! per_ip_bytes_per_hour = 262144000          # 250 MiB/h per directly observed IP
 //!
 //! [[budgets.counterparty]]         # an override row for one specific peer;

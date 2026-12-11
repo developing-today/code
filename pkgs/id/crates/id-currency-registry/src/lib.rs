@@ -19,7 +19,10 @@
 //!   ([`store::InMemoryStore`]) that enforces the same constraints
 //!   the migration enforces, so the acceptance behaviour is testable
 //!   without a database. The SQL behaviour itself is verified
-//!   against a real Postgres by `scripts/test-migration.sh`.
+//!   against a real Postgres by `scripts/test-migration.sh`;
+//! - behind the `postgres` feature, `PostgresStore`: the same seam
+//!   written through to those tables (#10070 item 1), tested against
+//!   a real Postgres by `scripts/test-postgres-store.sh`.
 //!
 //! Ratified range split (design section 6, decision 2):
 //! `0x00000001..=0x000FFFFF` is tenancy/system, `0x00100000..` is
@@ -29,6 +32,8 @@
 pub mod allocator;
 pub mod factory;
 pub mod grants;
+#[cfg(feature = "postgres")]
+pub mod postgres;
 pub mod registry;
 pub mod store;
 
@@ -43,11 +48,13 @@ pub use grants::{
     GrantStoreError, InMemoryGrantStore, LedgerError, PendingLedger, PendingTransferSpec,
     RegisterGrant, StubLedger, steam_key_hash, steam_key_hash_u64,
 };
+#[cfg(feature = "postgres")]
+pub use postgres::PostgresStore;
 pub use registry::{
     AccountKind, AccountRecord, CurrencyRecord, CurrencyStatus, IssuerGrant, IssuerRole,
     RegisterAccount, RegisterCurrency, Registry, RegistryError, SupplyPolicy,
 };
-pub use store::{InMemoryStore, Store, StoreError};
+pub use store::{CurrencyRegistrySnapshot, InMemoryStore, Store, StoreError};
 
 /// The first migration: the four registry tables, the allocator
 /// sequences and function, and the never-delete guard.

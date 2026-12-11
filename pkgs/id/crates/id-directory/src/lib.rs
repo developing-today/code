@@ -27,6 +27,7 @@ pub mod directory_view;
 pub mod invite;
 pub mod invites;
 pub mod keyset;
+pub mod keyset_explain;
 pub mod keyset_file;
 pub mod keyset_pairing;
 pub mod recovery;

@@ -508,9 +508,9 @@ $ fleet queue stack replay --stack book-13165
 usage: repo-queue placement-load [--worker <id>] [--json]
 ```
 
-| Flag       | Argument  | Default                              | Meaning                                                                                          |
-| ---------- | --------- | ------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `--worker` | worker id | caller's worker (`repo-worker-code`) | Attribution only; the load read does not use it beyond the shared envelope (as `health`, #7349). |
+| Flag       | Argument  | Default                              | Meaning                                                                                                    |
+| ---------- | --------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `--worker` | worker id | caller's worker (`repo-worker-code`) | Attribution only; the load read does not use it beyond the shared envelope (as `health`, #7349).           |
 | `--json`   | boolean   | off                                  | Print the broker's `/placement-load` answer verbatim (pretty-printed) instead of the rendered owner lines. |
 
 **Behaviour.** The read-only front door for the broker coordinator's `/placement-load` view (#15900, #13765): observed GitHub load, active claims, and sweep freshness per owner, without dispatching or mutating placement. It renders one line per owner — `owner= cap= gh_running= gh_queued= claims_active= occupancy= load_read_at= load_source=` — and an owner the sweep has never read shows its freshness fields as `-`, never as a fabricated read; an empty view prints `(no owners in the coordinator view)`. The read goes through the coordinator client, so `FLEET_PLACE_COORD=off` and a down broker both report as coordinator-unavailable on stderr (`repo-queue placement-load: coordinator unavailable: …`) instead of an empty view.

@@ -41,7 +41,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use id_native_shell::{
-    FileReadExecutor, LocalBounds, ProviderAdapter, input_frame, run_session_with_providers,
+    ClientProviderExecutor, FileReadExecutor, LocalBounds, ProviderAdapter, input_frame,
+    run_session_with_providers,
 };
 use id_worlds::world::{
     WorldCore, WorldEvent, WorldEventKind, WorldHandle, WorldLimits, WorldProgram, WorldScopes,
@@ -446,6 +447,64 @@ fn opted_in_adapter(root: &PathBuf) -> ProviderAdapter {
         .grant_file_read("", root.clone(), LocalBounds::DESIGN_DEFAULT, true)
         .unwrap();
     adapter
+}
+
+/// A deterministic local executor for the author walkthrough. It has
+/// no filesystem, network, device, or hosted-world effects.
+struct FixtureExecutor;
+
+impl ClientProviderExecutor for FixtureExecutor {
+    fn execute(&mut self, _args: &Value, _max_bytes: u32) -> std::result::Result<Vec<u8>, String> {
+        Ok(b"fake local provider result".to_vec())
+    }
+}
+
+#[tokio::test]
+async fn fake_local_provider_needs_both_world_gates_and_a_local_grant() {
+    let host = hosted_world("e2e-fake-provider").await;
+    host.open_world_gates().await;
+    let (_, ann) = host.world.issue("ann", WorldScopes::GUEST).await.unwrap();
+
+    let mut adapter = ProviderAdapter::new();
+    adapter.register_executor("client.file.read", Box::new(FixtureExecutor));
+    adapter.grant("", "client.file.read", LocalBounds::DESIGN_DEFAULT);
+    let shell = start_shell(&host, ann.expose(), adapter).await;
+
+    // Explicit local grant plus both host gates reaches the fake executor.
+    shell.input("notes.txt").await;
+    let results = host.wait_results(1).await;
+    assert_eq!(results[0]["ok"], true, "result: {}", results[0]);
+    assert_eq!(
+        results[0]["value"]["result_hex"],
+        json!(hex_encode(b"fake local provider result"))
+    );
+    assert_eq!(shell.adapter.lock().unwrap().audit_entries().len(), 1);
+
+    // The client still offers the provider, but a closed world ceiling
+    // refuses before any request reaches the local adapter.
+    host.world
+        .set_caps_ceiling(vec!["chat.say".to_owned()])
+        .await
+        .unwrap();
+    shell.input("notes.txt").await;
+    let results = host.wait_results(2).await;
+    assert_eq!(results[1]["error"], "outside_ceiling");
+    assert_eq!(shell.adapter.lock().unwrap().audit_entries().len(), 1);
+
+    // Reopen the world gates, then revoke locally: the next request reaches
+    // the shell and is refused there instead of running the fake executor.
+    host.world
+        .set_caps_ceiling(vec!["client.file.read".to_owned()])
+        .await
+        .unwrap();
+    assert!(shell.adapter.lock().unwrap().revoke("", "client.file.read"));
+    shell.input("notes.txt").await;
+    let results = host.wait_results(3).await;
+    assert_eq!(results[2]["error"], "cap_denied");
+    assert_eq!(results[2]["reason"], "provider_revoked");
+
+    shell.finish().await;
+    host.client_ep.close().await;
 }
 
 #[tokio::test]

@@ -36,7 +36,7 @@ Reads become typed items in `pm-stack/aggregator/src/model.ts`. Subjects join th
 
 ## Publication: pages and twins
 
-The page manifest in `pm-stack/aggregator/src/pages.ts` registers 26 pages in four nav groups — Overview, Work, Ops, System — with a primary-or-dropdown curation per page. Seven sub-route and detail pages bring the aggregator total to 33 routes: item detail, discuss, one project page, one quota service page, alert preferences, the decision-set page, and the C6 incident pages. Most pages declare a machine twin (`/api/overview.json`, `/api/board.json`, `/api/roadmap.json`, and so on) serving the same data; Datastar fragments under `/frag/` serve partial renders, and `/freshness/stream` is a server-sent-events stream.
+The page manifest in `pm-stack/aggregator/src/pages.ts` registers 27 pages in four nav groups — Overview, Work, Ops, System — with a primary-or-dropdown curation per page (the 27th page is the grounded read-only `/ask` page, added 2026-12-02, #18557). Seven sub-route and detail pages bring the aggregator total to 34 routes: item detail, discuss, one project page, one quota service page, alert preferences, the decision-set page, and the C6 incident pages. Most pages declare a machine twin (`/api/overview.json`, `/api/board.json`, `/api/roadmap.json`, and so on) serving the same data; Datastar fragments under `/frag/` serve partial renders, and `/freshness/stream` is a server-sent-events stream.
 
 Two manifest gaps are part of the reconciled behaviour, not errors to smooth over:
 

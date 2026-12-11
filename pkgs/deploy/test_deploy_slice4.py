@@ -165,6 +165,23 @@ class TimerValidationTests(unittest.TestCase):
 
 
 class RenderTests(unittest.TestCase):
+    def test_sandbox_service_renders_working_directory_and_environment_files(self):
+        # Oracle: systemd service path settings have the same validated
+        # rendering in the sandbox class as in laptop system services.
+        defn = dict(
+            TIMER_DEFN,
+            workingDirectory="/home/hatch/pm state",
+            environmentFiles=[
+                "/home/hatch/pm state/.env",
+                "-/home/hatch/.config/optional.env",
+            ],
+        )
+        units = deploy.render_sandbox_units("quota-recorder", defn, "/base")
+        service = units["quota-recorder.service"]
+        self.assertIn('WorkingDirectory="/home/hatch/pm state"', service)
+        self.assertIn('EnvironmentFile="/home/hatch/pm state/.env"', service)
+        self.assertIn("EnvironmentFile=-/home/hatch/.config/optional.env", service)
+
     def test_timer_target_renders_oneshot_plus_timer(self):
         units = deploy.render_sandbox_units("quota-recorder", TIMER_DEFN, "/base")
         self.assertEqual(

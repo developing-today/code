@@ -97,6 +97,7 @@ type Set struct {
 	mu      sync.RWMutex
 	values  map[string]*Value
 	unknown []UnknownKeys
+	legacy  []LegacySpelling
 
 	// base is the set this one layers on. A per-request view of the daemon's
 	// configuration is a Set with a handful of overrides and no copy of the

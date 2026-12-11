@@ -20,11 +20,15 @@
 //   when the caller supplies them; absent seams stay uncertified in
 //   the producer, which suppresses those anomaly classes in the
 //   detector — partial data never fabricates an anomaly (#4825 rules).
-//   Production ingestion of rollups and census data remains a separate
-//   slice (see COST-ANOMALY.md): until it lands, the store is empty or
-//   partial and the detector stays honestly silent.
+//   costAnomalyCensusSeams supplies the busiest-root, source-total
+//   and closure-count seams from the censuses spend ingestion records
+//   each tick (closure counts are supplied via the store's closure
+//   entries; absent entries stay uncertified); charge activity is
+//   still absent, so that class suppresses (see COST-ANOMALY.md).
 import type { CostEvidence } from "./cost-anomaly.ts";
+import type { CostAnomalyCensusStore } from "./cost-anomaly-census-store.ts";
 import { loadCostAnomalyEvidence, type CostAnomalyProducerDeps } from "./cost-anomaly-producer.ts";
+import { certifiedBusiestRoot, certifiedClosedChildren, certifiedSourceTotal } from "./cost-anomaly-rollup-sources.ts";
 
 export const COST_ANOMALY_ENABLED_ENV = "PM_COST_ANOMALY_ENABLED";
 
@@ -50,4 +54,20 @@ export function productionCostAnomalyEvidence(
 ): (() => Promise<CostEvidence[]>) | undefined {
   if (!costAnomalyEnabled(env)) return undefined;
   return buildCostAnomalyEvidenceLoader(deps);
+}
+
+/**
+ * The busiest-root, source-total and closure-count seams over the
+ * censuses spend ingestion records. Each call reads the store as it
+ * stands, so a window the latest tick recorded answers on the next
+ * alert tick; a window with no census stays null, which suppresses.
+ */
+export function costAnomalyCensusSeams(
+  census: Pick<CostAnomalyCensusStore, "rootEntries" | "populationEntries" | "closureEntries">,
+): Pick<CostAnomalyProducerDeps, "busiestRoot" | "sourceTotal" | "closedChildren"> {
+  return {
+    busiestRoot: (spend) => certifiedBusiestRoot(census.rootEntries())(spend),
+    sourceTotal: (rollup) => certifiedSourceTotal(census.populationEntries())(rollup),
+    closedChildren: (spend) => certifiedClosedChildren(census.closureEntries())(spend),
+  };
 }

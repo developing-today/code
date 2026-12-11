@@ -51,7 +51,11 @@ def app_manifest(worker_url):
         },
         "redirect_url": "http://localhost:8765/callback",
         "public": False,
-        "default_permissions": {"metadata": "read", "contents": "read"},
+        # Keep the manifest request in sync with the permissions used by
+        # the backup system. `administration:write` lets the publisher
+        # verify and disable Actions on passive mirrors before writing refs
+        # (#18165); its installation token is requested for those four repos.
+        "default_permissions": CFG["app"]["permissions"],
         "default_events": CFG["app"]["events"],
     }
 

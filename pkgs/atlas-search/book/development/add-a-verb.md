@@ -13,15 +13,16 @@ tests and this book all describe the same verb — in the same change, per
 
 ### 0. Pick the host binary first
 
-The seven binaries have two parser cultures, and a new verb inherits its
+The eleven binaries have two parser cultures, and a new verb inherits its
 host's:
 
 - **clap 4 derive**: `atlas-search` (`crates/atlas-search/src/main.rs`) and
   `atlas-stage` (`crates/atlas-search/src/bin/atlas-stage.rs`). Most new
   verbs belong on `atlas-search`.
-- **Hand-rolled strict parsers**: `atlas-classify`, `atlas-eval`,
-  `atlas-sweep`, `atlas-github-comments` and
-  `atlas-cold-roundtrip-verify`, all in `crates/atlas-core/src/bin/`.
+- **Hand-rolled strict parsers**: `atlas-chats`, `atlas-classify`,
+  `atlas-cold-roundtrip-verify`, `atlas-eval`, `atlas-github-comments`,
+  `atlas-github-objects`, `atlas-latency-bench`, `atlas-series-diff` and
+  `atlas-sweep`, all in `crates/atlas-core/src/bin/`.
   These declare their whole command line in the source header and reject
   anything unaccounted for (`atlas-cold-roundtrip-verify` is the limiting
   case: it declares no arguments at all). Add a verb here only when the

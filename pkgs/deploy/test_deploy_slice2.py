@@ -74,6 +74,121 @@ def record(state, gen, artifact, action="deploy", result="activated"):
 
 
 class RenderTests(unittest.TestCase):
+    def test_systemd_renders_best_effort_prestart_and_wrapper_prefix(self):
+        # Oracle: M4 must preserve the live pm-aggregator unit's
+        # ExecStartPre refresh (ignore failure) and sigterm-witness wrapper
+        # when deploy points the final program at its per-service profile.
+        # The active source is nixos/services/pm-stack/default.nix.
+        defn = dict(
+            DEFN,
+            execStartPre=[
+                {
+                    "argv": ["/home/user/.local/bin/fleet-feed-oc-password.sh"],
+                    "ignoreFailure": True,
+                }
+            ],
+            execStartPrefix=[
+                "/nix/store/witness/bin/sigterm-witness",
+                "--log",
+                "/home/user/.local/state/pm-aggregator/sigterm-witness.log",
+                "/nix/store/coreutils/bin/env",
+                "PM_AGG_HOSTS=127.0.0.1",
+                "PM_AGG_PORT=14870",
+                "PM_AGG_FRESHNESS_PORT=14871",
+            ],
+        )
+
+        unit = deploy.render_unit("pm-aggregator", defn, base=BASE)
+
+        self.assertIn(
+            "ExecStartPre=-/home/user/.local/bin/fleet-feed-oc-password.sh", unit
+        )
+        self.assertIn(
+            "ExecStart=/nix/store/witness/bin/sigterm-witness --log "
+            "/home/user/.local/state/pm-aggregator/sigterm-witness.log "
+            "/nix/store/coreutils/bin/env PM_AGG_HOSTS=127.0.0.1 "
+            "PM_AGG_PORT=14870 PM_AGG_FRESHNESS_PORT=14871 "
+            "/profiles/pm-aggregator/current/bin/svc --port 8080 "
+            '--greeting "hello world"',
+            unit,
+        )
+        self.assertEqual(deploy.validate({"pm-aggregator": defn}), [])
+
+    def test_systemd_renders_backend_readiness_poststart(self):
+        # Oracle: the active socket-proxied pm-aggregator unit waits for
+        # its private backend port before systemd considers it ready.
+        defn = dict(
+            DEFN,
+            execStartPost=[
+                {
+                    "argv": ["/bin/bash", "/nix/store/backend-ready.sh", "14870", "30"],
+                    "ignoreFailure": False,
+                }
+            ],
+        )
+        unit = deploy.render_unit("pm-aggregator", defn, base=BASE)
+        self.assertIn(
+            "ExecStartPost=/bin/bash /nix/store/backend-ready.sh 14870 30", unit
+        )
+        self.assertEqual(deploy.validate({"pm-aggregator": defn}), [])
+
+    def test_unit_renders_working_directory_and_environment_files(self):
+        # Oracle: the existing NixOS pm-aggregator unit's systemd
+        # WorkingDirectory and EnvironmentFile inputs must survive the
+        # deploy-generation renderer without putting file contents in
+        # the registry.
+        defn = dict(
+            DEFN,
+            workingDirectory="/home/user/pm stack",
+            environmentFiles=[
+                "/home/user/.local/state/pm-aggregator/.env",
+                "-/home/user/.local/state/opencode/mistral-api-key.env",
+            ],
+        )
+        unit = deploy.render_unit("svc", defn, base=BASE)
+        self.assertIn('WorkingDirectory="/home/user/pm stack"', unit)
+        self.assertIn(
+            "EnvironmentFile=/home/user/.local/state/pm-aggregator/.env", unit
+        )
+        self.assertIn(
+            "EnvironmentFile=-/home/user/.local/state/opencode/mistral-api-key.env",
+            unit,
+        )
+        self.assertEqual(deploy.validate({"svc": defn}), [])
+
+    def test_unit_location_fields_reject_relative_or_multiline_paths(self):
+        # Oracle: each path must remain one absolute systemd directive;
+        # invalid paths cannot inject another unit setting.
+        for field, value in (
+            ("workingDirectory", "relative/path"),
+            ("workingDirectory", "/tmp/run\nEnvironment=EVIL=1"),
+            ("environmentFiles", ["relative.env"]),
+            ("environmentFiles", ["/tmp/run\nEnvironment=EVIL=1"]),
+        ):
+            with self.subTest(field=field, value=value):
+                errors = deploy.validate({"svc": dict(DEFN, **{field: value})})
+                self.assertTrue(
+                    any(field in error for error in errors),
+                    f"expected {field} validation error, got {errors!r}",
+                )
+
+    def test_unit_location_fields_are_systemd_only(self):
+        # Oracle: launchd and Cloudflare renderers cannot silently ignore
+        # systemd-only working-directory or EnvironmentFile settings.
+        defn = dict(
+            DEFN,
+            **{
+                "class": "launchd",
+                "workingDirectory": "/home/user/state",
+                "environmentFiles": ["/home/user/state/.env"],
+            },
+        )
+        errors = deploy.validate({"svc": defn})
+        self.assertTrue(
+            any("require a systemd or sandbox class" in error for error in errors),
+            errors,
+        )
+
     def test_unit_points_at_profile_current_link(self):
         unit = deploy.render_unit("svc", DEFN, base=BASE)
         self.assertIn(
@@ -212,6 +327,70 @@ class KillSignalValidationTests(unittest.TestCase):
             errors = self.errors(killSignal=bad)
             self.assertTrue(errors, f"killSignal={bad!r} must be rejected")
             self.assertIn("killSignal", errors[0])
+
+
+class ProcessWrapperValidationTests(unittest.TestCase):
+    # Oracle: systemd ExecStartPre and ExecStart argv are directives,
+    # not shell snippets. The deploy registry must accept explicit argv
+    # only, preserve the optional-failure bit, and reject multiline input.
+
+    def errors(self, **overrides):
+        return deploy.validate({"svc": dict(DEFN, **overrides)})
+
+    def test_valid_prestart_and_wrapper_prefix_pass(self):
+        self.assertEqual(
+            self.errors(
+                execStartPre=[{"argv": ["/bin/refresh"], "ignoreFailure": True}],
+                execStartPrefix=["/bin/witness", "--log", "/var/log/witness.log"],
+            ),
+            [],
+        )
+
+    def test_prestart_and_prefix_reject_invalid_shapes(self):
+        cases = [
+            (
+                "execStartPre",
+                [
+                    {
+                        "argv": ["/bin/refresh\nExecStart=/bin/evil"],
+                        "ignoreFailure": True,
+                    }
+                ],
+            ),
+            ("execStartPre", [{"argv": ["/bin/refresh"], "ignoreFailure": "yes"}]),
+            (
+                "execStartPost",
+                [{"argv": ["/bin/ready"], "ignoreFailure": True, "extra": "bad"}],
+            ),
+            (
+                "execStartPre",
+                [{"argv": ["/bin/refresh"], "ignoreFailure": True, "shell": True}],
+            ),
+            ("execStartPrefix", ["/bin/witness\nExecStart=/bin/evil"]),
+        ]
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                errors = self.errors(**{field: value})
+                self.assertTrue(errors, f"{field}={value!r} must be rejected")
+                self.assertTrue(any(field in error for error in errors), errors)
+
+    def test_prestart_and_prefix_are_systemd_only(self):
+        errors = deploy.validate(
+            {
+                "svc": dict(
+                    DEFN,
+                    **{
+                        "class": "launchd",
+                        "execStartPre": [
+                            {"argv": ["/bin/refresh"], "ignoreFailure": True}
+                        ],
+                    },
+                )
+            }
+        )
+        self.assertTrue(
+            any("require a systemd class" in error for error in errors), errors
+        )
 
 
 class GenerationLogTests(unittest.TestCase):

@@ -1456,6 +1456,125 @@ test("id-render #5849 semantics: split, status-bar, master-detail, attrs.kind va
   }
 });
 
+test("semantic/2: parseView accepts version 2 and the six new kinds render natively with their values", () => {
+  const raw = JSON.stringify({
+    kind: "semantic",
+    version: 2,
+    title: "Ops",
+    root: {
+      kind: "page",
+      children: [
+        { kind: "meter", attrs: { label: "Disk", value: 3, max: 10, unit: "GB" } },
+        { kind: "meter", attrs: { label: "Broken", value: "x", max: 10 } },
+        { kind: "badge", attrs: { tone: "success" }, text: "Healthy" },
+        { kind: "badge", attrs: { tone: "purple" }, text: "Odd" },
+        { kind: "toast", attrs: { tone: "error" }, text: "Sync failed" },
+        { kind: "toast", attrs: { tone: "info" }, text: "Saved" },
+        { kind: "sparkline", attrs: { title: "Latency", points: "1,5,3,9" } },
+        { kind: "sparkline", attrs: { title: "Empty", points: "1,,2" } },
+        {
+          kind: "tree",
+          attrs: { title: "Files" },
+          children: [
+            {
+              kind: "tree-item",
+              attrs: { label: "src", expanded: false },
+              children: [{ kind: "tree-item", attrs: { label: "main.rs" } }],
+            },
+            { kind: "tree-item", attrs: { label: "README.md" } },
+          ],
+        },
+      ],
+    },
+    actions: [],
+  });
+  const parsed = parseView(raw);
+  assert.equal(parsed.kind, "semantic");
+  assert.equal(parsed.version, 2);
+  assert.equal(parseView(raw.replace('"version":2', '"version":3')).kind, "text");
+
+  const { container } = makeContainer();
+  renderSemantic(container, parsed);
+
+  const meters = container.querySelectorAll("meter");
+  assert.equal(meters.length, 1);
+  assert.equal(meters[0].getAttribute("value"), "3");
+  assert.equal(meters[0].getAttribute("max"), "10");
+  assert.equal(meters[0].getAttribute("aria-label"), "Disk");
+  const meterWraps = container.querySelectorAll(".sem-meter");
+  assert.equal(meterWraps[0].textContent, "Disk3/10 GB (30%)");
+  assert.equal(meterWraps[1].textContent, "Broken: unknown");
+
+  const badges = container.querySelectorAll(".sem-badge");
+  assert.equal(badges[0].dataset.tone, "success");
+  assert.equal(badges[0].tagName, "SPAN");
+  assert.equal(badges[1].dataset.tone, "info");
+
+  const toasts = container.querySelectorAll(".sem-toast");
+  assert.equal(toasts[0].getAttribute("role"), "alert");
+  assert.equal(toasts[1].getAttribute("role"), "status");
+  assert.equal(toasts[1].getAttribute("aria-live"), "polite");
+  assert.equal(toasts[1].textContent, "Saved");
+
+  const sparks = container.querySelectorAll(".sem-sparkline");
+  const glyphs = sparks[0].querySelector(".sem-sparkline-glyphs");
+  assert.equal(glyphs.textContent, "\u2581\u2585\u2583\u2588");
+  assert.equal(glyphs.getAttribute("aria-label"), "Latency: min 1, max 9, last 9");
+  assert.deepEqual(
+    sparks[0].querySelectorAll("td").map((td) => td.textContent),
+    ["1", "5", "3", "9"],
+  );
+  assert.equal(sparks[1].textContent, "Empty: no data");
+
+  const tree = container.querySelector(".sem-tree");
+  assert.equal(tree.getAttribute("role"), "tree");
+  assert.equal(tree.getAttribute("aria-label"), "Files");
+  const items = container.querySelectorAll(".sem-tree-item");
+  assert.equal(items.length, 3);
+  assert.equal(items[0].getAttribute("aria-expanded"), "false");
+  const details = items[0].querySelector("details");
+  assert.ok(details);
+  assert.equal(details.hasAttribute("open"), false);
+  assert.equal(items[0].querySelector("summary").textContent, "src");
+  assert.equal(items[1].textContent, "main.rs");
+  assert.equal(items[2].textContent, "README.md");
+
+  // aria-expanded follows the reader's toggle, not the starting state.
+  details.setAttribute("open", "");
+  details.dispatchEvent({ type: "toggle" });
+  assert.equal(items[0].getAttribute("aria-expanded"), "true");
+
+  const firstBranchOpen = () =>
+    container.querySelectorAll(".sem-tree-item")[0].querySelector("details").hasAttribute("open");
+
+  // A rebuild with the same expanded value keeps the branch the reader opened.
+  renderSemantic(container, parsed);
+  const kept = container.querySelectorAll(".sem-tree-item")[0];
+  assert.equal(kept.querySelector("details").hasAttribute("open"), true);
+  assert.equal(kept.getAttribute("aria-expanded"), "true");
+
+  // When the app changes the branch's expanded value, the app's value wins.
+  const reopened = parseView(raw.replace('"expanded":false', '"expanded":true'));
+  renderSemantic(container, reopened);
+  assert.equal(firstBranchOpen(), true);
+  renderSemantic(container, parsed);
+  assert.equal(firstBranchOpen(), false);
+
+  // Enter, Space and Tab on a summary keep their native action and do not
+  // reach the app's key handler.
+  for (const summary of container.querySelectorAll("summary")) {
+    for (const key of ["Enter", " ", "Tab"]) {
+      const ev = { type: "keydown", key };
+      summary.dispatchEvent(ev);
+      assert.equal(ev.propagationStopped, true);
+      assert.equal(ev.defaultPrevented, false);
+    }
+    const other = { type: "keydown", key: "ArrowDown" };
+    summary.dispatchEvent(other);
+    assert.equal(other.propagationStopped, false);
+  }
+});
+
 test("renderScreen: invalid and no-op style spans do not mask overlapping subsequent valid spans", () => {
   const { container } = makeContainer();
   renderScreen(container, {
@@ -2741,3 +2860,69 @@ test("I3-LOW-02: CapBridge.integrate rejects boxed String objects in extraCaps (
   assert.equal(boxedCtor.isPure(), true);
   assert.equal(boxedCtor.isAllowed("players"), false);
 });
+
+test("<roc-wasm-app>: supports data-app, data-slot, data-mode, wasm-url, and data-wasm attribute parity", async () => {
+  const tttBytes = await readWasm("tic-tac-toe");
+  const registry = new MockCustomElementRegistry();
+  const TestEl = createRocWasmAppElementClass(MockElement);
+  registerRocWasmApp(registry, "roc-wasm-app", TestEl);
+  const doc = new MockDocument(registry);
+
+  const loadedUrls = [];
+  const pool = new WasmSessionPool({
+    loader: async (src) => {
+      loadedUrls.push(src);
+      return WebWasmApp.instantiate(tttBytes, 0n);
+    },
+  });
+
+  // Matches exact markup emitted by id-render::lower_semantic_html
+  const el = doc.createElement("roc-wasm-app");
+  el.setPool(pool);
+  el.setAttribute("data-app", "tic-tac-toe");
+  el.setAttribute("data-slot", "main");
+  el.setAttribute("data-mode", "embed");
+  el.setAttribute("src", "/static/tic-tac-toe-web.wasm");
+  assert.equal(el.appId, "tic-tac-toe");
+  assert.equal(el.slotId, "main");
+  assert.equal(el.mode, "embed");
+  el.connectedCallback();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(el.sessionState, "ready");
+  assert.deepEqual(loadedUrls, ["/static/tic-tac-toe-web.wasm"]);
+  assert.equal(el.opaqueHandle.appId, "tic-tac-toe");
+  assert.equal(el.opaqueHandle.slotId, "main");
+  assert.equal(el.opaqueHandle.mode, "embed");
+
+  // data-mode="integrate" and wasm-url / data-wasm fallbacks
+  const el2 = doc.createElement("roc-wasm-app");
+  el2.setPool(pool);
+  el2.setAttribute("data-app", "tic-tac-toe");
+  el2.setAttribute("data-mode", "integrate");
+  el2.setAttribute("wasm-url", "/static/tic-tac-toe-web.wasm");
+  assert.equal(el2.mode, "integrate");
+  el2.connectedCallback();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(el2.sessionState, "ready");
+  assert.equal(loadedUrls.length, 2);
+
+  const el3 = doc.createElement("roc-wasm-app");
+  el3.setPool(pool);
+  el3.setAttribute("data-app", "tic-tac-toe");
+  el3.setAttribute("data-wasm", "/static/tic-tac-toe-web.wasm");
+  el3.connectedCallback();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(el3.sessionState, "ready");
+  assert.equal(loadedUrls.length, 3);
+
+  // Primary attributes take precedence over data-* fallbacks
+  el2.setAttribute("app", "override-app");
+  el2.setAttribute("mode", "embed");
+  assert.equal(el2.appId, "override-app");
+  assert.equal(el2.mode, "embed");
+
+  el.destroy();
+  el2.destroy();
+  el3.destroy();
+});
+

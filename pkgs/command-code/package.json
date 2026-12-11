@@ -31,7 +31,7 @@
     "ink": "7.1.0",
     "ink-spinner": "^5.0.0",
     "is-unicode-supported": "^2.1.0",
-    "jimp": "^1.6.1",
+    "jimp": "^2.2.2",
     "jiti": "^2.6.1",
     "js-yaml": "^4.2.0",
     "log-symbols": "^7.0.1",

@@ -211,16 +211,24 @@ impl NativeProgram {
         limits: NativeLimits,
         snapshot: Option<&str>,
     ) -> Result<Self> {
-        let worker = Worker::new(path, seed, &limits)?;
-        let mut program = Self {
-            worker: Some(worker),
-            limits,
-            dead: None,
-        };
-        if let Some(snapshot) = snapshot {
-            program.call(OP_RESTORE, snapshot.as_bytes().to_vec())?;
+        #[cfg(not(feature = "sandbox-exec"))]
+        {
+            let _ = (path, seed, limits, snapshot);
+            bail!("world execution is unavailable in this build; enable `sandbox-exec`");
         }
-        Ok(program)
+        #[cfg(feature = "sandbox-exec")]
+        {
+            let worker = Worker::new(path, seed, &limits)?;
+            let mut program = Self {
+                worker: Some(worker),
+                limits,
+                dead: None,
+            };
+            if let Some(snapshot) = snapshot {
+                program.call(OP_RESTORE, snapshot.as_bytes().to_vec())?;
+            }
+            Ok(program)
+        }
     }
 
     /// Deliver an event as `participant`; host events arrive as 0.
@@ -772,7 +780,7 @@ fn native_seccomp_filter() -> (usize, [libc::sock_filter; 64]) {
     (len, out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sandbox-exec"))]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
@@ -928,6 +936,7 @@ int main() {
     (void)s;
     return fd >= 0 ? 1 : 0;
 }
+
 "#,
         )
         .unwrap();
@@ -1166,8 +1175,7 @@ int main(void) {
             .unwrap();
         assert!(status.success(), "zig cc failed to build layout_probe");
 
-        let mut program =
-            spawn_program_for_layout_test(&bin, 42, NativeLimits::default()).unwrap();
+        let mut program = spawn_program_for_layout_test(&bin, 42, NativeLimits::default()).unwrap();
         let viewer = crate::world::Participant {
             id: 1,
             display_name: "ann".to_owned(),
@@ -1223,8 +1231,7 @@ int main(void) {
             .unwrap();
         assert!(status.success(), "roc build --target=x64musl failed");
 
-        let mut program =
-            spawn_program_for_layout_test(&bin, 7, NativeLimits::default()).unwrap();
+        let mut program = spawn_program_for_layout_test(&bin, 7, NativeLimits::default()).unwrap();
         let viewer = crate::world::Participant {
             id: 1,
             display_name: "ann".to_owned(),
@@ -1247,5 +1254,23 @@ int main(void) {
             default_screen.contains(r#""width":20"#),
             "view: {default_screen}"
         );
+    }
+}
+
+#[cfg(all(test, feature = "world-state", not(feature = "sandbox-exec")))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod state_only_tests {
+    use super::*;
+
+    #[test]
+    fn native_program_constructor_reports_execution_unavailable_before_spawn() {
+        let error = NativeProgram::new(
+            Path::new("missing-native-worker"),
+            7,
+            NativeLimits::default(),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("world execution is unavailable"));
     }
 }

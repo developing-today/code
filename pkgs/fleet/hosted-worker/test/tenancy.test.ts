@@ -12,6 +12,8 @@ import {
   BINDING_ID_RE,
   CompositeTenancyDirectory,
   FixtureTenancyDirectory,
+  MembershipLookupError,
+  normalizeGroupId,
   parseTenancyFixture,
 } from "../src/tenancy.ts";
 import { BINDING_A, BINDING_B, ISSUER, SERVICE_TOKEN } from "./helpers.ts";
@@ -224,4 +226,94 @@ test("config: a malformed extra source never unconfigures the primary (#17074)",
   const dead = configFromEnv({ TENANCY_EXTRA_JSON: "{not json" });
   assert.equal(dead.serviceAuthConfigured, false);
   assert.equal(dead.tenancy, null);
+});
+
+test("membership oracle: lookup is keyed by canonical bindingId and normalized group id", async () => {
+  // Oracle: only the exact bindingId/group pair in the fixture resolves;
+  // names, emails, and caller-supplied group spellings are not identity.
+  const dir = new FixtureTenancyDirectory({
+    group_memberships: [
+      {
+        binding_id: BINDING_A,
+        group_id: "repo-code",
+        active: true,
+        revision: 4,
+        recorded_at: "2026-12-04T22:00:00.000Z",
+      },
+    ],
+  });
+  assert.deepEqual(await dir.lookupGroupMembership(BINDING_A, "REPO-CODE"), {
+    bindingId: BINDING_A,
+    groupId: "repo-code",
+    active: true,
+    revision: 4,
+    recordedAt: "2026-12-04T22:00:00.000Z",
+  });
+  assert.equal(await dir.lookupGroupMembership(BINDING_B, "repo-code"), null);
+  assert.equal(await dir.lookupGroupMembership(BINDING_A, "repo-other"), null);
+  assert.equal(normalizeGroupId(" Repo-Code "), "repo-code");
+});
+
+test("membership oracle: the latest revision defines removal and an absent row denies", async () => {
+  // Oracle: a later inactive event is authoritative for new decisions;
+  // no older active record may restore membership.
+  const dir = new FixtureTenancyDirectory({
+    group_memberships: [
+      {
+        binding_id: BINDING_A,
+        group_id: "repo-code",
+        active: true,
+        revision: 1,
+        recorded_at: "2026-12-04T21:00:00.000Z",
+      },
+      {
+        binding_id: BINDING_A,
+        group_id: "repo-code",
+        active: false,
+        revision: 2,
+        recorded_at: "2026-12-04T22:00:00.000Z",
+      },
+    ],
+  });
+  assert.equal((await dir.lookupGroupMembership(BINDING_A, "repo-code"))?.active, false);
+  assert.equal(await dir.lookupGroupMembership(BINDING_B, "repo-code"), null);
+});
+
+test("membership oracle: duplicate latest revisions fail closed as ambiguous", async () => {
+  const dir = new FixtureTenancyDirectory({
+    group_memberships: [
+      {
+        binding_id: BINDING_A,
+        group_id: "repo-code",
+        active: true,
+        revision: 2,
+        recorded_at: "2026-12-04T22:00:00.000Z",
+      },
+      {
+        binding_id: BINDING_A,
+        group_id: "repo-code",
+        active: false,
+        revision: 2,
+        recorded_at: "2026-12-04T22:00:01.000Z",
+      },
+    ],
+  });
+  await assert.rejects(
+    () => dir.lookupGroupMembership(BINDING_A, "repo-code"),
+    (error: unknown) => error instanceof MembershipLookupError && error.code === "ambiguous",
+  );
+});
+
+test("membership fixtures reject non-canonical IDs, invalid revisions, and timestamps", () => {
+  const base = {
+    binding_id: BINDING_A,
+    group_id: "repo-code",
+    active: true,
+    revision: 1,
+    recorded_at: "2026-12-04T22:00:00.000Z",
+  };
+  assert.throws(() => new FixtureTenancyDirectory({ group_memberships: [{ ...base, binding_id: "email" }] }));
+  assert.throws(() => new FixtureTenancyDirectory({ group_memberships: [{ ...base, group_id: "../kv" }] }));
+  assert.throws(() => new FixtureTenancyDirectory({ group_memberships: [{ ...base, revision: 0 }] }));
+  assert.throws(() => new FixtureTenancyDirectory({ group_memberships: [{ ...base, recorded_at: "yesterday" }] }));
 });

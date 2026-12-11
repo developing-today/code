@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { sha256Hex } from "../src/auth.ts";
 import { JOB_COLUMNS } from "../src/jobs.ts";
 import worker, { handleFetch, handleScheduled, type Env } from "../src/index.ts";
-import { FakeGateway, JOB_ROW, executeResult } from "./fake-gateway.ts";
+import { FakeGateway, JOB_ROW, StatefulGateway, executeResult } from "./fake-gateway.ts";
 
 const TOKEN = "caller-token-for-tests";
 
@@ -146,13 +146,13 @@ describe("routing edges", () => {
 });
 
 describe("scheduled (Cron Trigger)", () => {
-  test("writes exactly one heartbeat pipeline and no jobs-table statement", async () => {
-    const gw = new FakeGateway(() => [executeResult([], []), executeResult([], [])]);
+  test("a held tick writes the heartbeat and exactly one wake-cycle row (the wake slice's oracle)", async () => {
+    const gw = new StatefulGateway();
     await handleScheduled({ cron: "*/15 * * * *" }, { D1GW: gw });
-    expect(gw.calls.length).toBe(1);
-    const sqls = gw.allSql();
-    expect(sqls.length).toBe(2);
-    expect(sqls.every((s) => s.includes("dispatch_hosted_meta"))).toBe(true);
+    expect(gw.meta.get("heartbeat")).toBe("*/15 * * * *");
+    expect(gw.cycles.length).toBe(1);
+    expect(gw.cycles[0].driver).toBe("hosted");
+    expect(gw.cycles[0].evaluated).toBe(0);
   });
 
   test("the default export wires fetch and scheduled to the same handlers", async () => {
@@ -160,9 +160,8 @@ describe("scheduled (Cron Trigger)", () => {
     const env = await authedEnv(gw);
     const res = await worker.fetch(req("/version"), env);
     expect(res.status).toBe(200);
-    await worker.scheduled(
-      { cron: "*/15 * * * *" },
-      { D1GW: new FakeGateway(() => [executeResult([], []), executeResult([], [])]) },
-    );
+    const sgw = new StatefulGateway();
+    await worker.scheduled({ cron: "*/15 * * * *" }, { D1GW: sgw });
+    expect(sgw.cycles.length).toBe(1);
   });
 });

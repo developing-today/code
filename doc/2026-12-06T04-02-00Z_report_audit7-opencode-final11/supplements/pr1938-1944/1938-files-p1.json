@@ -1,0 +1,26 @@
+[
+  {
+    "sha": "980b5241e2f62fe75b35773752274ec0a818e3eb",
+    "filename": "packages/ai/src/quota/providers/openrouter.ts",
+    "status": "modified",
+    "additions": 7,
+    "deletions": 1,
+    "changes": 8,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/6c3224f4e8ffe9cc38ae8cf69f85cc6a861efb9c/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fopenrouter.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/6c3224f4e8ffe9cc38ae8cf69f85cc6a861efb9c/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fopenrouter.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fopenrouter.ts?ref=6c3224f4e8ffe9cc38ae8cf69f85cc6a861efb9c",
+    "patch": "@@ -115,7 +115,13 @@ export const provider: QuotaProvider = {\n         return buildResult({ providerId, providerName, ok: false, configured: true, error: \"No quota data in response\" })\n       }\n       const usageMonthly = toNumber(data.usage_monthly)\n-      if (limit === null && usageMonthly === null) {\n+      // A negative spend is impossible wire data (#1913): read it as\n+      // absent, the way sibling parsers read negative amounts\n+      // (turso numNonNegative, opencode-go toMicroCents). On the\n+      // unlimited path the spend is the only figure, so absent is\n+      // the no-data contract — the same disposition as the\n+      // zero/negative limit above (#1799, contract rule 4).\n+      if (limit === null && (usageMonthly === null || usageMonthly < 0)) {\n         return buildResult({ providerId, providerName, ok: false, configured: true, error: \"No quota data in response\" })\n       }\n "
+  },
+  {
+    "sha": "899db5c9075d343bc0a72b24c3b2dbf36f541b51",
+    "filename": "packages/ai/test/quota.test.ts",
+    "status": "modified",
+    "additions": 14,
+    "deletions": 0,
+    "changes": 14,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/6c3224f4e8ffe9cc38ae8cf69f85cc6a861efb9c/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/6c3224f4e8ffe9cc38ae8cf69f85cc6a861efb9c/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=6c3224f4e8ffe9cc38ae8cf69f85cc6a861efb9c",
+    "patch": "@@ -1161,6 +1161,20 @@ describe(\"openrouter quota mapping (#1799)\", () => {\n     expect(result.usage?.windows.monthly?.valueLabel).toBe(\"$12.50 spent\")\n   })\n \n+  test(\"a negative spend on the unlimited path is read as absent — the no-data contract (#1913)\", async () => {\n+    const result = await fetchWith({ data: { limit: null, limit_remaining: null, usage_monthly: -5 } })\n+    expect(result.ok).toBe(false)\n+    expect(result.configured).toBe(true)\n+    expect(result.error).toBe(\"No quota data in response\")\n+    expect(result.usage).toBeNull()\n+  })\n+\n+  test(\"a zero spend on the unlimited path still publishes (control, #1913)\", async () => {\n+    const result = await fetchWith({ data: { limit: null, limit_remaining: null, usage_monthly: 0 } })\n+    expect(result.ok).toBe(true)\n+    expect(result.usage?.windows.monthly?.valueLabel).toBe(\"$0.00 spent\")\n+  })\n+\n   test(\"normal and over-limit controls keep their probed shapes\", async () => {\n     const over = await fetchWith({\n       data: { limit: 100, limit_remaining: -20, usage_monthly: 120, limit_reset: \"monthly\" },"
+  }
+]

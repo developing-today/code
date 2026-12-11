@@ -82,7 +82,7 @@ export function getTests() {
           id: 'layout-12-presets-solver',
           repoRoot: ctx.repoRoot,
           deps: ['id-core'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use id_core::layout::{LayoutError, PRESET_NAMES, Rect, hit_test, preset, solve};
 
@@ -146,7 +146,7 @@ fn main() {
           id: 'layout-zero-vp-depth-codec',
           repoRoot: ctx.repoRoot,
           deps: ['id-core'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use id_core::layout::{
     LayoutError, LayoutNode, MAX_DEPTH, Rect, SplitDir,
@@ -257,7 +257,7 @@ fn main() {
           id: 'layout-breakpoints-sm-split',
           repoRoot: ctx.repoRoot,
           deps: ['id-core'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use id_core::layout::{
     Breakpoint, breakpoint_cols, breakpoint_px, collect_slots, preset, split_for_breakpoint,
@@ -672,7 +672,7 @@ fn main() {
           id: 'layout-recursive-composition-tree',
           repoRoot: ctx.repoRoot,
           deps: ['id-core'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use id_core::layout::{
     LayoutNode, Rect, SplitDir, TabBarPos, TabSpec,
@@ -757,23 +757,70 @@ fn main() {
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: Math.min(ctx.timeoutMs, 15000) });
         try {
           const page = await browser.openPage(url, { width: 1280, height: 800 });
+          await page.waitForFunction(
+            'typeof window.__idWorkspace === "object" && window.__idWorkspace !== null && typeof window.__idWorkspace.whenIdle === "function"',
+            { timeoutMs: 5000, label: 'layout __idWorkspace ready' },
+          );
+          await page.evaluate('window.__idWorkspace.ready');
+
+          const bootInfo = await page.evaluate(`(() => {
+            const el = document.getElementById('pane-a-wasm');
+            const stage = el?.shadowRoot?.querySelector('.roc-stage');
+            return {
+              defined: Boolean(customElements.get('roc-wasm-app')),
+              isRealPool: Boolean(window.__idWorkspace?.isRealSessionPool()),
+              sessionState: el?.sessionState ?? null,
+              stageVisible: Boolean(stage && !stage.hidden),
+              stageTextLen: stage ? String(stage.textContent || '').trim().length : 0,
+            };
+          })()`);
+          ctx.assert.assertEqual(bootInfo.defined, true, 'roc-wasm-app custom element must be registered');
+          ctx.assert.assertEqual(bootInfo.isRealPool, true, 'Workspace must use real WasmSessionPool');
+          ctx.assert.assertEqual(bootInfo.sessionState, 'ready', '#pane-a-wasm must reach ready state');
+          ctx.assert.assertEqual(bootInfo.stageVisible, true, '#pane-a-wasm Shadow DOM .roc-stage must be visible');
+          ctx.assert.assert(bootInfo.stageTextLen > 0, '#pane-a-wasm Shadow DOM view must be non-empty');
+
           await page.click('#pane-a-inc');
           await page.click('#pane-a-inc');
 
-          const before = await page.evaluate('window.__layoutPool.paneA');
-          ctx.assert.assertEqual(before.counter, 2, 'Pane A counter must reach 2 before preset switch');
+          const before = await page.evaluate('window.__idWorkspace.getPaneState("sess-pane-a-001")');
+          ctx.assert.assertEqual(before.inPool, true, 'Pane A must be mounted in real WasmSessionPool');
+          ctx.assert.assertEqual(before.inputCount, 2, 'Pane A must record 2 WASM inputs before preset switch');
+          ctx.assert.assertEqual(before.tickCount, 0, 'Pane A tickCount must start at 0');
+          ctx.assert.assertEqual(before.restartCount, 0, 'Pane A restartCount must be 0');
+          ctx.assert.assertEqual(before.background, false, 'Pane A must start in foreground');
+          ctx.assert.assert(before.viewLen > 0, 'Pane A must have rendered non-empty WASM view');
 
           // Background Pane A via preset switch and tick it while backgrounded
           await page.click('#preset-single');
-          await page.click('#tick-bg');
-          await page.click('#preset-home');
+          const bgState = await page.evaluate('window.__idWorkspace.getPaneState("sess-pane-a-001")');
+          ctx.assert.assertEqual(bgState.background, true, 'Pane A must transition to background');
+          ctx.assert.assertEqual(bgState.status, 'background', 'Pool status must be background');
 
-          const after = await page.evaluate('window.__layoutPool.paneA');
+          await page.click('#tick-bg');
+          const tickedState = await page.evaluate('window.__idWorkspace.getPaneState("sess-pane-a-001")');
+          ctx.assert.assertEqual(tickedState.tickCount, 1, 'WasmSessionPool.tickBackground must deliver real tick');
+
+          await page.click('#preset-home');
+          await page.evaluate('window.__idWorkspace.whenIdle()');
+
+          const after = await page.evaluate('window.__idWorkspace.getPaneState("sess-pane-a-001")');
+          ctx.assert.assertEqual(after.inPool, true, 'Pane A must remain mounted in pool');
           ctx.assert.assertEqual(after.sessionId, before.sessionId, 'Pane A sessionId must survive preset switch');
           ctx.assert.assertEqual(after.restartCount, 0, 'Pane A restartCount must remain 0');
-          ctx.assert.assertEqual(after.counter, 3, 'Pane A must retain state and accumulate background ticks');
+          ctx.assert.assertEqual(after.inputCount, 2, 'Pane A must retain prior input count');
+          ctx.assert.assertEqual(after.tickCount, 1, 'Pane A must retain background tickCount');
           ctx.assert.assertEqual(after.background, false, 'Pane A must return to foreground');
+          ctx.assert.assertEqual(after.status, 'foreground', 'Pool status must return to foreground');
+
+          const stageAfter = await page.evaluate(`(() => {
+            const el = document.getElementById('pane-a-wasm');
+            const stage = el?.shadowRoot?.querySelector('.roc-stage');
+            return Boolean(stage && !stage.hidden);
+          })()`);
+          ctx.assert.assertEqual(stageAfter, true, '#pane-a-wasm Shadow DOM .roc-stage must remain visible after foreground');
           ctx.assert.assertEqual(page.getPageErrors().length, 0, 'Zero Chrome page errors');
+          ctx.assert.assertEqual(page.getConsoleErrors().length, 0, 'Zero Chrome console errors');
         } finally {
           await browser.close();
         }

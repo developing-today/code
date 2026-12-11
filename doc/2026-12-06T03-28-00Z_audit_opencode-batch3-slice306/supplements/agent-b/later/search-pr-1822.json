@@ -1,0 +1,91 @@
+{
+  "total_count": 1,
+  "incomplete_results": false,
+  "items": [
+    {
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1843",
+      "repository_url": "https://api.github.com/repos/developing-today-forks/opencode",
+      "labels_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1843/labels{/name}",
+      "comments_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1843/comments",
+      "events_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1843/events",
+      "html_url": "https://github.com/developing-today-forks/opencode/pull/1843",
+      "id": 6242070793,
+      "node_id": "PR_kwDOVB4e4M8AAAABNTB7og",
+      "number": 1843,
+      "title": "fix(ai): GOCSPX scan recovers stable-boundary straddles whole (#1822)",
+      "user": {
+        "login": "dezren39",
+        "id": 11225574,
+        "node_id": "MDQ6VXNlcjExMjI1NTc0",
+        "avatar_url": "https://avatars.githubusercontent.com/u/11225574?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/dezren39",
+        "html_url": "https://github.com/dezren39",
+        "followers_url": "https://api.github.com/users/dezren39/followers",
+        "following_url": "https://api.github.com/users/dezren39/following{/other_user}",
+        "gists_url": "https://api.github.com/users/dezren39/gists{/gist_id}",
+        "starred_url": "https://api.github.com/users/dezren39/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/dezren39/subscriptions",
+        "organizations_url": "https://api.github.com/users/dezren39/orgs",
+        "repos_url": "https://api.github.com/users/dezren39/repos",
+        "events_url": "https://api.github.com/users/dezren39/events{/privacy}",
+        "received_events_url": "https://api.github.com/users/dezren39/received_events",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "labels": [
+        {
+          "id": 13199050018,
+          "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+          "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+          "name": "audit:complete",
+          "color": "0e8a16",
+          "default": false,
+          "description": "PR fully implemented spawning issue",
+          "archived_at": null,
+          "archived_by": null
+        }
+      ],
+      "state": "closed",
+      "locked": false,
+      "assignees": [],
+      "milestone": null,
+      "comments": 0,
+      "created_at": "2026-11-06T11:46:19Z",
+      "updated_at": "2026-11-26T11:07:58Z",
+      "closed_at": "2026-11-06T12:12:03Z",
+      "assignee": null,
+      "author_association": "NONE",
+      "issue_field_values": [],
+      "type": null,
+      "active_lock_reason": null,
+      "draft": false,
+      "pull_request": {
+        "url": "https://api.github.com/repos/developing-today-forks/opencode/pulls/1843",
+        "html_url": "https://github.com/developing-today-forks/opencode/pull/1843",
+        "diff_url": "https://github.com/developing-today-forks/opencode/pull/1843.diff",
+        "patch_url": "https://github.com/developing-today-forks/opencode/pull/1843.patch",
+        "merged_at": "2026-11-06T12:12:02Z"
+      },
+      "body": "Fixes #1822 — queue task 11018, route decided in triage task 10960 (confirmed, stronger than filed).\n\n## What\n\nIn `binaryIntel`'s chunked scan (packages/ai/src/providers/antigravity-auth.ts), `collect` matched GOCSPX runs on the stable region (all but the last 256 chars) with no boundary guard: a run crossing the stable-region boundary was emitted as a truncated prefix, and the whole run was never recovered (the carry holds only its suffix). A run starting <17 chars before the boundary was lost entirely.\n\n- `collect` now returns a pending start index instead of collecting a match that reaches the end of the stable region; the carry begins at that start, so the next pass (or the final flush) sees the run from its first char and matches it whole.\n- The same deferral applies when only a fragment of a run — or of the `GOCSPX-` literal itself — sits at the end of the stable region, below the match minimum.\n- The scan comment now states the implemented guarantee.\n\n## Tests\n\nNew `Antigravity GOCSPX stable-boundary recovery (#1822)` suite in packages/ai/test/provider/antigravity-auth.test.ts with >1 MiB fixtures: stable-boundary straddle at 20 chars inside, at 10 chars inside (below the match minimum), a 300-char run straddling into the next chunk, and a chunk-boundary straddle control. Each asserts the token endpoint is tried exactly once, with the whole run's candidate (no truncated-prefix attempt).\n\nVerified on the laptop:\n- `bun test test/provider/antigravity-auth.test.ts` — 16 pass, 0 fail (new tests fail on the pre-fix code with invalid_client exhaustion)\n- `bun run typecheck` in packages/ai — clean\n- `git diff --check` — clean\n- Probe replication of the patched loop: 11/11 boundary cases whole-only, including prefix-literal straddle and run-ends-at-boundary\n\n<!-- agent-note:v1 agent=repo-queue-worker-shift-opencode lane=opencode-a task=11018 transition=claimed->pr-open -->",
+      "reactions": {
+        "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1843/reactions",
+        "total_count": 0,
+        "+1": 0,
+        "-1": 0,
+        "laugh": 0,
+        "hooray": 0,
+        "confused": 0,
+        "heart": 0,
+        "rocket": 0,
+        "eyes": 0
+      },
+      "timeline_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/1843/timeline",
+      "performed_via_github_app": null,
+      "state_reason": null,
+      "score": 1.0
+    }
+  ],
+  "search_type": "lexical"
+}

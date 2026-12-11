@@ -209,8 +209,8 @@ impl NativeLink {
         if self.partitioned {
             return Err(NativeTransportError::Partitioned);
         }
-        let body = serde_json::to_vec(frame)
-            .map_err(|e| NativeTransportError::Protocol(e.to_string()))?;
+        let body =
+            serde_json::to_vec(frame).map_err(|e| NativeTransportError::Protocol(e.to_string()))?;
         if body.len() > MAX_HANDOFF_FRAME_BYTES {
             return Err(NativeTransportError::Protocol(format!(
                 "handoff frame of {} bytes exceeds {MAX_HANDOFF_FRAME_BYTES}",
@@ -251,8 +251,7 @@ impl NativeLink {
         self.stream
             .read_exact(&mut body)
             .map_err(|e| classify_io(&e))?;
-        serde_json::from_slice(&body)
-            .map_err(|e| NativeTransportError::Protocol(e.to_string()))
+        serde_json::from_slice(&body).map_err(|e| NativeTransportError::Protocol(e.to_string()))
     }
 
     /// Cut the link while both endpoints stay alive: a real
@@ -364,19 +363,22 @@ impl NativeHandoffPeer {
             };
         };
         let epoch = *epoch;
-        let restored = match WorldCore::restore("w", WorldLimits::default(), journal_prefix.iter().cloned()) {
-            Ok(restored) => restored.core,
-            Err(error) => {
-                return HandoffFrame::Refuse {
-                    epoch,
-                    reason: HandoffRefusal::BadPrefix {
-                        error: format!("{error:#}"),
-                    },
-                };
-            }
-        };
+        let restored =
+            match WorldCore::restore("w", WorldLimits::default(), journal_prefix.iter().cloned()) {
+                Ok(restored) => restored.core,
+                Err(error) => {
+                    return HandoffFrame::Refuse {
+                        epoch,
+                        reason: HandoffRefusal::BadPrefix {
+                            error: format!("{error:#}"),
+                        },
+                    };
+                }
+            };
         let mut core = restored;
-        if epoch <= core.write_lease().epoch && core.write_lease().holder.as_deref() != Some(&*self.holder) {
+        if epoch <= core.write_lease().epoch
+            && core.write_lease().holder.as_deref() != Some(&*self.holder)
+        {
             return HandoffFrame::Refuse {
                 epoch,
                 reason: HandoffRefusal::StaleEpoch {
@@ -400,7 +402,10 @@ impl NativeHandoffPeer {
         if let Some(receipt) = first_receipt {
             match core.record_mirror_receipt(receipt.clone()) {
                 Ok(()) => recorded_receipt = Some(receipt),
-                Err(ReplayBarrierError::StaleEpoch { receipt_epoch, current_epoch }) => {
+                Err(ReplayBarrierError::StaleEpoch {
+                    receipt_epoch,
+                    current_epoch,
+                }) => {
                     return HandoffFrame::Refuse {
                         epoch,
                         reason: HandoffRefusal::StaleEpoch {
@@ -498,6 +503,7 @@ pub fn bind_native_endpoint(tag: &str) -> Result<NativeListener, NativeTransport
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::world::{DO_WRITE_LEASE_HOLDER, JOURNAL_VERSION_MIRROR_RECEIPT};
@@ -513,8 +519,11 @@ mod tests {
     /// The #17197 oracle over a journal assembled from entries that
     /// crossed (or would cross) the native transport: exactly one
     /// writer per epoch, stamp chain unbroken.
-    fn assert_exactly_one_writer(entries: &[JournalEntry]) -> std::collections::BTreeMap<u64, String> {
-        let mut writers: std::collections::BTreeMap<u64, Vec<String>> = std::collections::BTreeMap::new();
+    fn assert_exactly_one_writer(
+        entries: &[JournalEntry],
+    ) -> std::collections::BTreeMap<u64, String> {
+        let mut writers: std::collections::BTreeMap<u64, Vec<String>> =
+            std::collections::BTreeMap::new();
         let mut seq = 0u64;
         for entry in entries {
             if let JournalEntry::AppendStamp {
@@ -780,15 +789,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         let mut link = link.expect("peer process never listened");
-        let complete = initiate_native_handoff(
-            &mut link,
-            "native-1",
-            1,
-            Some(31_000),
-            lease_prefix(),
-            None,
-        )
-        .unwrap();
+        let complete =
+            initiate_native_handoff(&mut link, "native-1", 1, Some(31_000), lease_prefix(), None)
+                .unwrap();
         assert!(matches!(complete, HandoffFrame::Complete { epoch: 1, .. }));
         // The peer is alive and answers probes.
         link.probe_alive().unwrap();

@@ -47,10 +47,11 @@ test/run-local-proof.mjs   npm test: packs a real bundle with the Python
                            decoder that is tested)
 dist/worker.js    esbuild bundle — local build output; the deploy
                   artifact is the flake package build (package.nix)
-wrangler.toml     binding configuration the deploy app stages with
-                  the built bundle (ids are not secrets)
+wrangler.toml     local-development binding configuration
+cloudflare.config.ts  deployment configuration, parity-tested against
+                      wrangler.toml for the deployed bindings/migration
 package.nix       the bundle as a flake package (lockfile-pinned deps)
-deploy.sh/.mjs    the deploy app: wrangler versions flow (see Deploy)
+deploy.sh/.mjs    the deploy app: cf Workers Versions API upload/promote
 ```
 
 ## Build
@@ -65,28 +66,82 @@ Commit `package.json`, `package-lock.json`, and `src/` together. The
 committed `dist/` is a convenience copy for local inspection only —
 deploys upload the flake-built bundle, never the committed one.
 
-## Deploy (the deploy app — issue #5767 phase 2)
+## Production releases
 
-```sh
-nix run .#cold-store-rehydrator-deploy            # upload + deploy HEAD
-nix run .#cold-store-rehydrator-deploy -- --dry-run
-nix run .#cold-store-rehydrator-deploy -- --deploy-version <id>   # rollback
-```
+Changes under `pkgs/cold-store-reaper/worker/` on `main` run
+`.github/workflows/cold-store-rehydrator-deploy.yml`. The workflow installs
+the test tools, runs `npm test` and `npm run build`, then calls the shared CF
+versions workflow. It keeps the current version at 100%, stages the candidate
+at 0%, requires `/version` to report the exact merge SHA, promotes only after
+that gate, and records the deployed commit in `pm-stack/platform/workers.json`.
+To roll back, dispatch `.github/workflows/cf-worker-versions-release.yml`
+from `main`, choose `cold-store-rehydrator`, select `rollback`, and enter the
+version id.
 
-The deploy app (deploy.sh + deploy.mjs, registered as the
-`cold-store-rehydrator` target of the `deploy` CLI) replaces the old
-manual REST PUT of the committed bundle: it stages the flake-built
-bundle (`nix build .#cold-store-rehydrator`) with `wrangler.toml`,
-uploads it as a git-SHA-tagged version through the wrangler versions
-flow, creates the deployment at 100%, and (re)sets the Worker's
-secrets from Bitwarden by name — `REHYDRATOR_API_KEY`
-(`cold-store.rehydrator-api-key`), `GOOGLE_CLIENT_ID`,
-`GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`
-(`google.cold-store-reaper.client-id` / `.client-secret` /
-`.refresh-token`; the Google pair/refresh token are the same grant
-the reaper uses). The D1/DO bindings and the `BundleFlight` migration
-come from `wrangler.toml`. The manual REST PUT remains possible in an
-emergency but is no longer the deploy path.
+## Deploy (GitHub Actions, staging gate required)
+
+The deployment sequence is **upload → private staging → promote**. The
+`cold-store-rehydrator-upload` workflow builds the lockfile-pinned bundle,
+uploads that exact `worker.js` as the `cold-store-rehydrator-bundle` artifact,
+and uploads a git-SHA-tagged immutable version with the pinned `cf` binary.
+It captures the currently serving deployment before upload and checks that
+it is unchanged afterward. Uploading a version does not change traffic.
+
+Cloudflare does not generate Version URLs for Workers with Durable Objects.
+This Worker uses `BUNDLE_FLIGHT`, so the upload workflow does not assign a
+preview alias, send requests to a purported preview URL, enable public
+preview access, or use production refresh secrets for test traffic. The
+trusted `.github/workflows/cold-store-rehydrator-private-staging.yml`
+workflow takes the successful upload run ID, validates its version record,
+checks out the uploaded source SHA, and deploys the exact bundle artifact to
+the separate staging Worker and D1. It runs the staging smoke checks and
+uploads a `cold-store-rehydrator-private-staging-evidence` artifact bound to
+the upload run, version ID, and source SHA. Staging uses isolated resources
+and no production secrets.
+
+After private staging succeeds, the
+`cold-store-rehydrator-promote` workflow takes both run IDs, verifies the
+evidence contract and that the serving baseline has not changed, then
+promotes the uploaded version. Missing or mismatched evidence keeps
+promotion fail-closed.
+
+Promotion compares the current serving deployment fingerprint with the exact
+baseline captured by the successful upload run. It refuses a stale or
+malformed artifact and refuses to promote a version unless its tag matches
+the uploaded source SHA, and refuses a version missing any existing secret
+binding names. The deploy app itself accepts promotion only from the trusted
+GitHub workflow after its staging evidence checks; a local operator
+invocation cannot bypass this gate.
+Runtime secret values are never fetched or copied by these workflows; the
+Worker continues to use its existing Cloudflare secret bindings. The D1 and
+Durable Object bindings, the existing SQLite `BundleFlight` class, the
+original `workers.dev` route, and storage are retained unchanged.
+
+Actions require the protected GitHub environment
+`cold-store-rehydrator-production`, a required reviewer, the dedicated
+Worker-scoped environment secret `COLD_STORE_REHYDRATOR_CF_API_TOKEN`, and
+the environment variable `COLD_STORE_REHYDRATOR_CF_ACCOUNT_ID`. The token
+needs only Workers Scripts read/edit permissions for this Worker’s version
+upload, inspection, and deployment. The secret is available only to the
+trusted `main` dispatch job step; no PR workflow has access to it.
+
+For local operator use, `deploy.sh` keeps the existing SOPS account-ID and
+Bitwarden token lookup (`cloudflare.api-token-day-to-day`, overridable with
+`CSR_CF_TOKEN_SECRET`), or accepts explicit `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_API_TOKEN` environment values. Runtime API and Google refresh
+secrets are not fetched or copied. Local no-argument invocation uploads an
+immutable version. Promotion/rollback is available only through the trusted
+workflow after private staging passes.
+
+## Secret maintenance
+
+The deploy app no longer provisions or rotates the Worker's runtime
+secrets: it never fetches or copies their values. Before promotion it
+verifies that the version carries the existing secret bindings —
+`REHYDRATOR_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+`GOOGLE_REFRESH_TOKEN` — and refuses a version missing any of them. The
+bindings themselves live on the Worker in Cloudflare and are maintained
+outside this app.
 
 Until `sync-manifest` has run at least once against a manifest containing
 verified bundles, every `/fetch/<sha>` is a well-formed 404.

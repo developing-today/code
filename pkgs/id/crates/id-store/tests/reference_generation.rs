@@ -168,10 +168,7 @@ fn delayed_plain_delete_of_g_leaves_g_plus_1_retrievable() {
         authority.phase(&c, 0).unwrap(),
         Some(GenerationPhase::Deleted)
     );
-    assert_eq!(
-        authority.phase(&c, 1).unwrap(),
-        Some(GenerationPhase::Live)
-    );
+    assert_eq!(authority.phase(&c, 1).unwrap(), Some(GenerationPhase::Live));
 }
 
 #[test]
@@ -408,7 +405,10 @@ fn model_interleaving_matches_oracle() {
                 if model.live() {
                     assert_eq!(result.unwrap(), model.keys[&model.current], "step {step}");
                 } else {
-                    assert!(result.is_err(), "step {step}: put after tombstone must reject");
+                    assert!(
+                        result.is_err(),
+                        "step {step}: put after tombstone must reject"
+                    );
                 }
             }
             8 => {

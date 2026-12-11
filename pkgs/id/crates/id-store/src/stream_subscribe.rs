@@ -506,15 +506,20 @@ impl StreamSubscription {
 
     /// Re-folds the subscription against the stream's current
     /// lifecycle and retained records as it grows (or is pruned).
-    /// The previously validated chain prefix must be preserved —
-    /// the fold checks it against the lifecycle's chain, which is
-    /// append-only, so a rewritten history cannot fold.
+    /// The previously validated chain prefix must be preserved:
+    /// the incoming lifecycle must contain the last accepted head
+    /// record at its original sequence. Its hash commits to the
+    /// entire prefix, including records no longer retained and
+    /// chunks this subscription has not consumed yet.
     ///
     /// # Errors
     ///
-    /// As the fold in [`StreamSubscription::subscribe`]. When the
-    /// retention floor has moved past this subscription's
-    /// position, refresh fails with
+    /// As the fold in [`StreamSubscription::subscribe`], plus
+    /// [`SubscribeError::ChainMismatch`] when the replacement
+    /// lifecycle rolls the head behind an accepted one or rewrites
+    /// its accepted prefix. Continuity or fold validation failures
+    /// leave the subscription unchanged. When the retention floor has moved
+    /// past this subscription's position, refresh fails with
     /// [`SubscribeError::CursorExpired`] and the subscription is
     /// dead: later polls fail the same way.
     pub fn refresh(
@@ -526,6 +531,7 @@ impl StreamSubscription {
         if lifecycle.descriptor().stream_id != self.stream_id {
             return Err(SubscribeError::Stream(StreamError::StreamMismatch));
         }
+        self.check_continuity(lifecycle)?;
         let folded = Self::fold(lifecycle, records, retained_from, &self.context)?;
         self.records = records.to_vec();
         self.retained_from = retained_from;
@@ -688,6 +694,29 @@ impl StreamSubscription {
         self.state
     }
 
+    /// Refuses a replacement lifecycle that rolls back or rewrites
+    /// the previously accepted chain. The stored head record ID
+    /// commits, through the chain's `prev_record_id` hash links, to
+    /// every earlier accepted record — so one lookup at
+    /// `head - 1` protects the entire prefix, retained or not.
+    fn check_continuity(&self, lifecycle: &StreamLifecycle) -> Result<(), SubscribeError> {
+        if self.head == 0 {
+            return Ok(());
+        }
+        let head_record_id = self.head_record_id.ok_or(SubscribeError::ChainMismatch {
+            sequence: self.head,
+        })?;
+        let index = usize::try_from(self.head - 1).map_err(|_| SubscribeError::ChainMismatch {
+            sequence: self.head,
+        })?;
+        if lifecycle.chain().get(index).copied() != Some(head_record_id) {
+            return Err(SubscribeError::ChainMismatch {
+                sequence: self.head,
+            });
+        }
+        Ok(())
+    }
+
     fn validate_cursor(
         lifecycle: &StreamLifecycle,
         sequence: u64,
@@ -816,9 +845,11 @@ pub enum SubscribeError {
         /// The chain head at validation time.
         head: u64,
     },
-    /// A retained record does not fold onto the accepted chain.
+    /// A retained record does not fold onto the accepted chain,
+    /// or a refresh does not preserve the accepted head anchor.
     ChainMismatch {
-        /// The first sequence that does not fold.
+        /// The mismatching record's sequence, or the previously
+        /// accepted head sequence when continuity is broken.
         sequence: u64,
     },
     /// The terminal page has already been delivered.

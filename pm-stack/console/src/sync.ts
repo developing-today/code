@@ -47,6 +47,11 @@ export interface LinkOptions {
   url: string;
   /** The host's key pair. Made on first use; the private half stays here. */
   keys: Store;
+  /** A code the owner minted on the Machines screen (#13492): when
+   * given, the public half is enrolled with it before the first report,
+   * so a machine the tunnel does not lead to is taken under its own key.
+   * A code is used once; one the edge refuses is not offered again. */
+  enrollCode?: string | null;
   /** What became of each held action, so none is run twice. */
   done: Store;
   /** The same record, when something else keeps it too (the console's
@@ -104,6 +109,8 @@ export class EdgeLink {
   /** The revision of the owner's changed settings this machine runs
    * with: 0, its own, until the edge says otherwise. */
   private settingsRev = 0;
+  /** Whether the enrollment code has had its answer from the edge. */
+  private enrollAnswered = false;
 
   constructor(private o: LinkOptions) {
     this.now = o.now ?? Date.now;
@@ -215,6 +222,45 @@ export class EdgeLink {
     this.log(`${why}; reporting without it for ten minutes`);
   }
 
+  /** Enroll this host's key with the owner's code (#13492), once.
+   * Answers what came of it: "enrolled", "refused" (the code was not one
+   * the owner minted, or it ran out: the owner mints another), or
+   * "unreached" (asked again before the next report). Null when there is
+   * no code, or it already had its answer. */
+  async enroll(): Promise<"enrolled" | "refused" | "unreached" | null> {
+    const code = this.o.enrollCode ?? null;
+    if (code === null || this.enrollAnswered) return null;
+    const pair = await this.keys();
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.o.url}/console/edge/enroll`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key: pair.publicJwk, code }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(SYNC_TIMEOUT_MS),
+      });
+    } catch (error) {
+      this.log(`cannot reach the edge to enroll: ${(error as Error).message}`);
+      return "unreached";
+    }
+    const answer = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+    if (res.ok && answer?.ok === true) {
+      this.enrollAnswered = true;
+      this.log(`enrolled with the edge under key ${pair.kid}`);
+      return "enrolled";
+    }
+    if (res.status >= 500 || res.status === 0) {
+      this.log(`the edge could not take the enrollment: http ${res.status}`);
+      return "unreached";
+    }
+    this.enrollAnswered = true;
+    this.log(
+      `the edge refused the enrollment code: ${answer?.error ?? `http ${res.status}`}; mint another on the Machines screen`,
+    );
+    return "refused";
+  }
+
   /** One report to the edge. Returns its answer, or null if it could not
    * be reached or refused the report; nothing is lost either way. */
   async once(): Promise<SyncResponse | null> {
@@ -222,6 +268,9 @@ export class EdgeLink {
     this.busy = true;
     try {
       const pair = await this.keys();
+      // A machine the owner enrolled reports under its key only once
+      // the edge has it: the code goes first.
+      await this.enroll();
       this.more = false;
       // What the edge said it reads itself is not reported to it: not
       // the copy, and not this host's word on how current it is.

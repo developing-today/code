@@ -1,0 +1,7 @@
+{"from":"client","frame":{"type":"join","capability":"fixture-capability"}}
+{"from":"server","frame":{"type":"snapshot","snapshot":{"world_id":"fixture","current_sequence":1,"participants":[]}}}
+{"from":"server","frame":{"type":"view","sequence":1,"data":"Ready","view_revision":1}}
+{"from":"client","frame":{"type":"input","data_hex":"6c","screen_revision":101}}
+{"from":"server","frame":{"type":"error","code":"stale_decision","message":"refresh the view before retrying"}}
+{"from":"server","frame":{"type":"view","sequence":1,"data":"Ready","view_revision":1}}
+{"from":"server","frame":{"type":"input_refused","event":"hover_enter","environment":"android","reason":"unknown_or_unsupported_event"}}

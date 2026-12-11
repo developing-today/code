@@ -4,7 +4,7 @@
 //! bound to a short-lived, single-use server-side handle before the local-door
 //! credential form is shown, so the browser cannot alter the ACS or request ID.
 
-use super::MetadataSigner;
+use super::{AuthenticationContext, MetadataSigner};
 use crate::{
     AppState,
     flow::{FlowState, err_json},
@@ -34,12 +34,21 @@ const REQUEST_TTL_SECS: i64 = 300;
 const MAX_CLOCK_SKEW_SECS: i64 = 60;
 
 #[derive(Clone, Debug)]
-struct PendingRequest {
+pub struct PendingRequest {
     request_id: String,
     entity_id: String,
     acs_url: String,
     relay_state: Option<String>,
     expires_at: i64,
+}
+
+impl PendingRequest {
+    pub(crate) fn entity_id(&self) -> &str {
+        &self.entity_id
+    }
+    pub(crate) fn expires_at(&self) -> i64 {
+        self.expires_at
+    }
 }
 
 /// Ephemeral, process-local single-use state for SAML requests. The request ID
@@ -75,7 +84,7 @@ impl SamlRuntime {
         Ok(handle)
     }
 
-    fn consume(&self, handle: &str) -> Result<PendingRequest, &'static str> {
+    pub(crate) fn consume(&self, handle: &str) -> Result<PendingRequest, &'static str> {
         let mut requests = self
             .pending
             .lock()
@@ -264,12 +273,25 @@ fn parse_request(
     })
 }
 
-fn login_form(handle: &str, error: Option<&str>) -> Response {
+fn login_form(flow: &FlowState, handle: &str, error: Option<&str>) -> Response {
+    let doors = flow
+        .doors
+        .iter()
+        .filter(|door| door.enabled())
+        .map(|door| {
+            format!(
+                "<p><a href=\"/saml/door/{}/start?handle={}\">Continue with {}</a></p>",
+                html_escape(&registry::url_encode(door.name())),
+                html_escape(handle),
+                html_escape(&door.config.display_name)
+            )
+        })
+        .collect::<String>();
     let error = error
         .map(|e| format!("<p role=\"alert\">{}</p>", html_escape(e)))
         .unwrap_or_default();
     Html(format!(
-        "<!doctype html><html><body><h1>Sign in</h1>{error}<form method=\"post\" action=\"/saml/sso\"><input type=\"hidden\" name=\"handle\" value=\"{}\"><label>Login ID <input name=\"login_id\" autocomplete=\"username\" required></label><label>Credential <input type=\"password\" name=\"credential\" autocomplete=\"current-password\" required></label><button type=\"submit\">Continue</button></form></body></html>",
+        "<!doctype html><html><body><h1>Sign in</h1>{error}<form method=\"post\" action=\"/saml/sso\"><input type=\"hidden\" name=\"handle\" value=\"{}\"><label>Login ID <input name=\"login_id\" autocomplete=\"username\" required></label><label>Credential <input type=\"password\" name=\"credential\" autocomplete=\"current-password\" required></label><button type=\"submit\">Continue</button></form>{doors}</body></html>",
         html_escape(handle)
     )).into_response()
 }
@@ -311,7 +333,7 @@ fn challenge(flow: &FlowState, runtime: &SamlRuntime, request: ParsedRequest) ->
         &request.entity_id,
         "",
     );
-    login_form(&handle, None)
+    login_form(flow, &handle, None)
 }
 
 fn get_sso_inner(state: &AppState, uri: &str, params: SsoParams) -> Response {
@@ -413,14 +435,89 @@ fn complete_login(
     ) {
         return denied(flow, "bad_credential", &request.entity_id, &identity);
     }
-    let account = match flow.account_by_id(&account_id) {
+    issue_response(
+        flow,
+        signer,
+        request,
+        &account_id,
+        &identity,
+        AuthenticationContext::VerifiedLocalPassword,
+        None,
+    )
+}
+
+pub(crate) fn complete_upstream(
+    flow: &FlowState,
+    signer: &MetadataSigner,
+    request: PendingRequest,
+    account_id: &str,
+    identity: &str,
+    door: &str,
+) -> Response {
+    issue_response(
+        flow,
+        signer,
+        request,
+        account_id,
+        identity,
+        AuthenticationContext::Upstream,
+        Some(door),
+    )
+}
+
+fn issue_response(
+    flow: &FlowState,
+    signer: &MetadataSigner,
+    request: PendingRequest,
+    account_id: &str,
+    identity: &str,
+    authentication: AuthenticationContext,
+    door: Option<&str>,
+) -> Response {
+    if request.expires_at < registry::now_unix() {
+        return denied(
+            flow,
+            "unknown_or_expired_request",
+            &request.entity_id,
+            identity,
+        );
+    }
+    let account = match flow.account_by_id(account_id) {
         Some(account) => account,
-        None => return denied(flow, "identity_unlinked", &request.entity_id, &identity),
+        None => return denied(flow, "identity_unlinked", &request.entity_id, identity),
     };
+    // SAML cannot yet continue a second factor. Neither local nor upstream
+    // first factors may bypass policy; an unreadable policy fails closed.
+    match flow
+        .factor_policies
+        .as_deref()
+        .map(|store| store.policy(&account.account_id))
+    {
+        Some(Ok(None)) => {}
+        Some(Ok(Some(_))) => {
+            return denied(
+                flow,
+                "factor_policy_requires_second_factor",
+                &request.entity_id,
+                identity,
+            );
+        }
+        _ => {
+            return denied(
+                flow,
+                "factor_policy_unavailable",
+                &request.entity_id,
+                identity,
+            );
+        }
+    }
     let sp = match flow.registry.saml_sp(&request.entity_id) {
         Some(sp) => sp,
         None => return denied(flow, "sp_not_registered", &request.entity_id, &identity),
     };
+    if !sp.accepts_acs(&request.acs_url) {
+        return denied(flow, "acs_mismatch", &request.entity_id, identity);
+    }
     let attributes = response_attributes(sp, &account.roles, &account.display_name);
     let response_xml = match signer.signed_response(
         &account.account_id,
@@ -428,6 +525,7 @@ fn complete_login(
         &request.acs_url,
         &request.request_id,
         &attributes,
+        authentication,
     ) {
         Ok(xml) => xml,
         Err(error) => {
@@ -455,6 +553,25 @@ fn complete_login(
             "server_error",
             "audit log unavailable",
         );
+    }
+    if let Some(door) = door {
+        if flow
+            .audit
+            .record(
+                &format!("door/{door}"),
+                "allowed",
+                "saml_assertion_issued",
+                &request.entity_id,
+                identity,
+            )
+            .is_err()
+        {
+            return err_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "audit log unavailable",
+            );
+        }
     }
     let encoded_response = B64.encode(response_xml.as_bytes());
     let relay_state = request
@@ -542,55 +659,154 @@ mod tests {
             released_attributes: vec!["roles".into(), "displayName".into()],
             require_signed_requests: false,
         };
-        let xml = signer
-            .signed_response(
-                "account-123",
-                &sp_config.entity_id,
-                &sp_config.acs_urls[0],
-                "_request-1",
-                &response_attributes(&sp_config, &roles, "Example User"),
-            )
-            .unwrap();
-        let metadata: EntityDescriptor = signer.metadata_xml().unwrap().parse().unwrap();
-        let sp = ServiceProviderBuilder::default()
-            .entity_id(Some(sp_config.entity_id.clone()))
-            .acs_url(Some(sp_config.acs_urls[0].clone()))
-            .idp_metadata(metadata)
-            .build()
-            .unwrap();
-        let request_ids = ["_request-1"];
-        let assertion = sp.parse_xml_response(&xml, Some(&request_ids)).unwrap();
-        let name_id = assertion.subject.unwrap().name_id.unwrap();
-        assert_eq!(name_id.value, "account-123");
-        assert_eq!(
-            name_id.format.as_deref(),
-            Some("urn:oasis:names:tc:SAML:2.0:nameid-format:persistent")
-        );
-        let conditions = assertion.conditions.unwrap();
-        let audience = conditions.audience_restrictions.unwrap()[0].audience[0].clone();
-        assert_eq!(audience, sp_config.entity_id);
-        let attrs = assertion.attribute_statements.unwrap().remove(0).attributes;
-        let roles_attr = attrs
-            .iter()
-            .find(|attr| attr.name.as_deref() == Some("roles"))
-            .unwrap();
-        assert_eq!(
-            roles_attr
-                .values
+        // Exhaustive finite-model oracle: only locally verified password
+        // evidence justifies Password. Neither upstream nor unknown evidence
+        // justifies a password, protected transport, or MFA class.
+        for (authentication, expected_class) in [
+            (
+                AuthenticationContext::VerifiedLocalPassword,
+                "urn:oasis:names:tc:SAML:2.0:ac:classes:Password",
+            ),
+            (
+                AuthenticationContext::Upstream,
+                "urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified",
+            ),
+            (
+                AuthenticationContext::Unknown,
+                "urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified",
+            ),
+        ] {
+            let xml = signer
+                .signed_response(
+                    "account-123",
+                    &sp_config.entity_id,
+                    &sp_config.acs_urls[0],
+                    "_request-1",
+                    &response_attributes(&sp_config, &roles, "Example User"),
+                    authentication,
+                )
+                .unwrap();
+            let metadata: EntityDescriptor = signer.metadata_xml().unwrap().parse().unwrap();
+            let sp = ServiceProviderBuilder::default()
+                .entity_id(Some(sp_config.entity_id.clone()))
+                .acs_url(Some(sp_config.acs_urls[0].clone()))
+                .idp_metadata(metadata)
+                .build()
+                .unwrap();
+            let request_ids = ["_request-1"];
+            let assertion = sp.parse_xml_response(&xml, Some(&request_ids)).unwrap();
+            // Inspect the assertion returned by the cryptographic SP verifier, not
+            // unsigned text or a helper that merely repeats the mapping logic.
+            let statements = assertion.authn_statements.as_ref().unwrap();
+            assert_eq!(statements.len(), 1);
+            assert_eq!(
+                statements[0]
+                    .authn_context
+                    .as_ref()
+                    .unwrap()
+                    .value
+                    .as_ref()
+                    .unwrap()
+                    .value
+                    .as_deref(),
+                Some(expected_class),
+            );
+            // Oracle: XML-DSig must cover the authentication claim. Editing
+            // just the class URI without re-signing must fail SP verification.
+            let other_class = if expected_class.ends_with(":Password") {
+                "urn:oasis:names:tc:SAML:2.0:ac:classes:unspecified"
+            } else {
+                "urn:oasis:names:tc:SAML:2.0:ac:classes:Password"
+            };
+            let tampered_context = xml.replace(expected_class, other_class);
+            assert_ne!(tampered_context, xml);
+            assert!(
+                sp.parse_xml_response(&tampered_context, Some(&request_ids))
+                    .is_err()
+            );
+            let name_id = assertion.subject.unwrap().name_id.unwrap();
+            assert_eq!(name_id.value, "account-123");
+            assert_eq!(
+                name_id.format.as_deref(),
+                Some("urn:oasis:names:tc:SAML:2.0:nameid-format:persistent")
+            );
+            let conditions = assertion.conditions.unwrap();
+            let audience = conditions.audience_restrictions.unwrap()[0].audience[0].clone();
+            assert_eq!(audience, sp_config.entity_id);
+            let attrs = assertion.attribute_statements.unwrap().remove(0).attributes;
+            let roles_attr = attrs
                 .iter()
-                .filter_map(|v| v.value.as_deref())
-                .collect::<Vec<_>>(),
-            ["owner", "orchestrator"]
-        );
+                .find(|attr| attr.name.as_deref() == Some("roles"))
+                .unwrap();
+            assert_eq!(
+                roles_attr
+                    .values
+                    .iter()
+                    .filter_map(|v| v.value.as_deref())
+                    .collect::<Vec<_>>(),
+                ["owner", "orchestrator"]
+            );
 
-        let tampered = xml.replace(
+            let tampered = xml.replace(
             "</saml2p:Response>",
             "<saml2:Assertion ID=\"_wrapped\" Version=\"2.0\" IssueInstant=\"2026-01-01T00:00:00Z\"><saml2:Issuer>https://idp.example</saml2:Issuer></saml2:Assertion></saml2p:Response>",
         );
-        assert!(
-            sp.parse_xml_response(&tampered, Some(&request_ids))
-                .is_err()
-        );
+            assert!(
+                sp.parse_xml_response(&tampered, Some(&request_ids))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn opaque_handles_follow_single_use_reference_model() {
+        // Oracle: a two-entry set model. Exhaust every four-action sequence of
+        // consume-local/transfer-upstream/unknown/expire; either consumer removes
+        // the same handle and neither path can resurrect it or alter its fields.
+        for sequence in 0..256_u32 {
+            let runtime = SamlRuntime::default();
+            let mut expected = [true, true];
+            let mut handles = Vec::new();
+            for i in 0..2 {
+                handles.push(
+                    runtime
+                        .park(PendingRequest {
+                            request_id: format!("_request-{i}"),
+                            entity_id: format!("sp-{i}"),
+                            acs_url: format!("https://sp-{i}.example/acs"),
+                            relay_state: Some(format!("relay-{i}")),
+                            expires_at: registry::now_unix() + REQUEST_TTL_SECS,
+                        })
+                        .unwrap(),
+                );
+            }
+            let mut actions = sequence;
+            for _ in 0..4 {
+                let action = actions % 4;
+                actions /= 4;
+                match action {
+                    0 | 1 => {
+                        let i = action as usize;
+                        let consumed = runtime.consume(&handles[i]);
+                        assert_eq!(consumed.is_ok(), expected[i]);
+                        expected[i] = false;
+                        if let Ok(request) = consumed {
+                            assert_eq!(request.request_id, format!("_request-{i}"));
+                            assert_eq!(request.entity_id, format!("sp-{i}"));
+                            assert_eq!(request.acs_url, format!("https://sp-{i}.example/acs"));
+                            assert_eq!(request.relay_state, Some(format!("relay-{i}")));
+                        }
+                    }
+                    2 => assert!(runtime.consume("not-a-handle").is_err()),
+                    _ => {
+                        for request in runtime.pending.lock().unwrap().values_mut() {
+                            request.expires_at = registry::now_unix() - 1;
+                        }
+                        expected = [false, false];
+                    }
+                }
+            }
+        }
     }
 
     #[test]

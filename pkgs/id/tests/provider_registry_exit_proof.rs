@@ -243,6 +243,8 @@ fn multiplatform_and_layout_providers_register_with_expected_ceilings_and_purity
         ("layout.inspect.pages", ImpurityKind::AmbientRead),
         ("layout.inspect.background", ImpurityKind::AmbientRead),
         ("net.connect", ImpurityKind::ExternalIo),
+        ("http.request", ImpurityKind::ExternalIo),
+        ("ws.connect", ImpurityKind::ExternalIo),
         ("exec.python", ImpurityKind::ExternalIo),
         ("ipc.call", ImpurityKind::CrossAppBridge),
         ("ipc.subscribe", ImpurityKind::CrossAppBridge),

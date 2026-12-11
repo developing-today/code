@@ -178,7 +178,7 @@ init_if_needed() { # $1 repo
 }
 
 backup_backend() { # $1 label, $2 repo
-  local label="$1" repo="$2" out added
+  local label="$1" repo="$2" out added check_out check_rc
   init_if_needed "$repo"
   log "backup start: $label ($repo)"
   out="$("$RESTIC" -r "$repo" backup "${SNAPSHOTS[@]}" --tag "$DB_TAG" 2>&1)" ||
@@ -189,7 +189,18 @@ backup_backend() { # $1 label, $2 repo
   printf '%s\n' "$out" | grep -E '^(Files:|Dirs:|Added to the repository|Data Blobs|Tree Blobs|total )' || true
   added="$(printf '%s\n' "$out" | grep '^Added to the repository' || true)"
   log "backup done: $label — $added"
-  "$RESTIC" -r "$repo" check >/dev/null 2>&1 || fail "restic check failed for $label"
+  # Capture the check output instead of discarding it (code#19725):
+  # a failed check used to leave no trace of its cause in the journal,
+  # so a transient R2/S3 read failure was indistinguishable from
+  # repository/index/pack integrity damage. restic check prints its
+  # verdict (and never credentials) to stderr; on failure that output
+  # goes to the journal verbatim with the exit status, and the run
+  # still stops before retention and the next backend.
+  check_out="$("$RESTIC" -r "$repo" check 2>&1)" && check_rc=0 || check_rc=$?
+  if [ "$check_rc" -ne 0 ]; then
+    printf '%s\n' "$check_out" >&2
+    fail "restic check failed for $label (exit $check_rc; check output above)"
+  fi
   log "check ok: $label"
   # retention only ever runs after a successful, verified backup
   "$RESTIC" -r "$repo" forget --tag "$DB_TAG" \

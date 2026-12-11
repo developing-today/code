@@ -7,7 +7,10 @@
 //! into the close comment, and every successful close or reopen
 //! appends one closure record (JSON line) to the closure log, which
 //! lives in the fleet state directory so it is backed up with it.
-//! `fleet gh closures [<item>]` reads the log back.
+//! `fleet gh closures [<item>]` reads the log back. Every record
+//! carries a non-null `run_id` (#19493): the inherited `FLEET_RUN_ID`
+//! when a Fleet execution supplies one, otherwise an ID minted for
+//! that closure operation.
 //!
 //! The close comment's free text comes from `--reason-text`. gh's
 //! native `--comment`/`-c` is accepted as an alias of `--reason-text`
@@ -30,6 +33,7 @@
 use fleet_config::Config;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const POLICY_ERROR: &str = "Please give a reason. This is required by policy.";
@@ -57,15 +61,18 @@ pub struct Intent {
 /// Recognise `issue|pr close|reopen`. Returns Ok(None) for every
 /// other gh call, which then passes through untouched.
 pub fn parse(args: &[String]) -> Result<Option<Intent>, String> {
-    if args.len() < 3 {
-        return Ok(None);
-    }
-    let kind = match args[0].as_str() {
-        "issue" => "issue",
-        "pr" => "pr",
-        _ => return Ok(None),
+    // gh accepts an implicit current-branch selector for PR closures, and
+    // inherited repo flags may precede either command word. Recognize those
+    // forms before requiring a positional; never let them fall through to gh.
+    // Leave the existing issue and non-closure command surfaces unchanged.
+    let (kind_index, action_index) = match pr_closure_words(args) {
+        Some(indices) => indices,
+        None if args.len() >= 3 && args[0] == "issue" => (0, 1),
+        None => return Ok(None),
     };
-    let action = match args[1].as_str() {
+    let kind = args[kind_index].as_str();
+    let kind = if kind == "pr" { "pr" } else { "issue" };
+    let action = match args[action_index].as_str() {
         "close" => "close",
         "reopen" => "reopen",
         _ => return Ok(None),
@@ -75,12 +82,20 @@ pub fn parse(args: &[String]) -> Result<Option<Intent>, String> {
     let mut reason_text = None;
     let mut successor = None;
     let mut repo = None;
-    let mut gh_args = vec![args[0].clone(), args[1].clone()];
-    let mut i = 2;
+    let mut gh_args = Vec::new();
+    let mut i = 0;
     while i < args.len() {
+        if i == kind_index || i == action_index {
+            gh_args.push(args[i].clone());
+            i += 1;
+            continue;
+        }
         let a = args[i].as_str();
         let (name, inline) = match a.split_once('=') {
             Some((n, v)) if a.starts_with("--") => (n, Some(v.to_string())),
+            _ if kind == "pr" && a.starts_with("-R") && a.len() > 2 => {
+                ("-R", Some(a[2..].trim_start_matches('=').to_string()))
+            }
             _ => (a, None),
         };
         let takes_value = matches!(
@@ -188,6 +203,33 @@ pub fn parse(args: &[String]) -> Result<Option<Intent>, String> {
     }))
 }
 
+/// Locate only PR close/reopen, allowing gh's inherited repository option
+/// before `pr` or its action. Values are skipped, not mistaken for command
+/// words. Other commands (including API calls) retain their existing path.
+fn pr_closure_words(args: &[String]) -> Option<(usize, usize)> {
+    let next_word = |mut i: usize| -> Option<usize> {
+        while let Some(arg) = args.get(i) {
+            match arg.as_str() {
+                "--repo" | "-R" => {
+                    args.get(i + 1)?;
+                    i += 2;
+                }
+                a if a.starts_with("--repo=") || (a.starts_with("-R") && a.len() > 2) => {
+                    i += 1;
+                }
+                _ => return Some(i),
+            }
+        }
+        None
+    };
+    let kind = next_word(0)?;
+    if args[kind] != "pr" {
+        return None;
+    }
+    let action = next_word(kind + 1)?;
+    matches!(args[action].as_str(), "close" | "reopen").then_some((kind, action))
+}
+
 /// Fold one piece of close text into the reason text. `--reason-text`
 /// and gh's `--comment` both land here; when both are given (or one is
 /// repeated) the pieces join in argument order with a single space.
@@ -283,7 +325,7 @@ impl Intent {
             "successor": self.successor,
             "at_unix": at_unix,
             "binding": {
-                "run_id": null,
+                "run_id": resolve_run_id(binding.run_id.as_deref(), at_unix),
                 "worker": binding.worker,
                 "lane": binding.lane,
                 "task_id": binding.task_id,
@@ -294,11 +336,35 @@ impl Intent {
     }
 }
 
+/// The run ID a closure record carries (#19493, the narrowed
+/// FDR-0005 decision on #9178): the inherited `FLEET_RUN_ID` when a
+/// Fleet execution already supplies one, otherwise a freshly minted
+/// unique opaque ID for this closure operation. Never empty: every
+/// Fleet-mediated close/reopen is attributable to exactly one run.
+pub fn resolve_run_id(inherited: Option<&str>, at_unix: u64) -> String {
+    match inherited.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(id) => id.to_string(),
+        None => mint_run_id(at_unix),
+    }
+}
+
+static MINT_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Mint a unique opaque run ID for one closure operation. The
+/// process id plus a per-process sequence keep separately invoked
+/// closes distinct even within the same second.
+pub fn mint_run_id(at_unix: u64) -> String {
+    let seq = MINT_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("run-{at_unix:x}-{}-{seq}", std::process::id())
+}
+
 /// Who is acting, as far as the environment says. Every field is
-/// optional; `run_id` stays null until the fleet-init stamp (#9178)
-/// lands and is then filled by that stamp rather than here.
+/// optional in the binding itself; the record's `run_id` is not —
+/// `Intent::record` resolves it through `resolve_run_id`, inheriting
+/// `FLEET_RUN_ID` or minting one (#19493).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Binding {
+    pub run_id: Option<String>,
     pub worker: Option<String>,
     pub lane: Option<String>,
     pub task_id: Option<String>,
@@ -328,6 +394,10 @@ impl Binding {
                 .filter(|value| !value.is_empty())
         };
         Binding {
+            // The inherited run stamp is execution context, not a
+            // session value: it is read even when session resolution
+            // failed, so a closure never loses its run attribution.
+            run_id: get("FLEET_RUN_ID"),
             worker: get("FLEET_WORKER"),
             lane: get("FLEET_LANE"),
             task_id: get("FLEET_TASK_ID"),
@@ -424,6 +494,112 @@ mod tests {
             parse(&s(&["pr", "close", "12", "--repo", "a/b"])),
             Err(POLICY_ERROR.to_string())
         );
+    }
+
+    // oracle: #9178 — a PR close/reopen without an explicit selector must
+    // fail closed, even when inherited repo options precede the command.
+    #[test]
+    fn pr_closures_require_an_explicit_selector() {
+        for prefix in [
+            s(&[]),
+            s(&["--repo", "a/b"]),
+            s(&["--repo=a/b"]),
+            s(&["-Ra/b"]),
+        ] {
+            for action in ["close", "reopen"] {
+                for flags in [
+                    s(&[]),
+                    s(&["--repo", "a/b"]),
+                    s(&["--comment", "42"]),
+                    s(&["--reason", "cancelled", "--comment", "42"]),
+                    s(&["--reason", "cancelled", "--delete-branch"]),
+                ] {
+                    let mut args = prefix.clone();
+                    args.extend(s(&["pr", action]));
+                    args.extend(flags);
+                    assert!(parse(&args).is_err(), "selector-less call: {args:?}");
+                }
+                let args = s(&["pr", "--repo", "a/b", action]);
+                assert!(parse(&args).is_err(), "selector-less call: {args:?}");
+            }
+        }
+    }
+
+    // oracle: #9178 — recognizing inherited options must preserve explicit
+    // number/URL selectors, composed reasons and untouched non-closure calls.
+    #[test]
+    fn inherited_repo_options_do_not_bypass_pr_closure_policy() {
+        for args in [
+            s(&["--repo", "a/b", "pr", "close", "42"]),
+            s(&["pr", "-R", "a/b", "close", "42"]),
+        ] {
+            assert_eq!(parse(&args), Err(POLICY_ERROR.to_string()));
+        }
+        for selector in ["42", "https://github.com/a/b/pull/42"] {
+            let args = s(&["-Ra/b", "pr", "reopen", selector]);
+            let intent = parse(&args).unwrap().unwrap();
+            assert_eq!(intent.item, "42");
+            assert_eq!(intent.repo.as_deref(), Some("a/b"));
+            assert_eq!(
+                intent.gh_args_with_reason(),
+                s(&["-R", "a/b", "pr", "reopen", selector])
+            );
+        }
+        for args in [
+            s(&[]),
+            s(&["pr"]),
+            s(&["pr", "view"]),
+            s(&["--repo", "a/b", "pr", "view", "42"]),
+            s(&["api", "graphql"]),
+        ] {
+            assert_eq!(parse(&args), Ok(None), "non-closure: {args:?}");
+        }
+    }
+
+    proptest::proptest! {
+        // oracle: removing the only positional selector always refuses a PR
+        // closure; option values (including numeric comments) are not selectors.
+        #[test]
+        fn pr_option_values_are_never_implicit_selectors(
+            reopen in proptest::bool::ANY,
+            comment in "[0-9]{1,10}",
+            repo in "[a-z]{1,8}/[a-z]{1,8}",
+            placement in 0usize..3,
+            inline in proptest::bool::ANY,
+        ) {
+            let action = if reopen { "reopen" } else { "close" };
+            let option = if inline { vec![format!("--repo={repo}")] }
+                else { vec!["--repo".into(), repo] };
+            let mut args = s(&["pr", action]);
+            args.splice(placement..placement, option);
+            args.extend(s(&["--comment", &comment, "--reason", "cancelled"]));
+            proptest::prop_assert!(parse(&args).is_err(), "{:?}", args);
+        }
+
+        // oracle: an explicit numeric/URL selector always produces the same
+        // identity, taxonomy reason and non-null run binding across repo-option
+        // placement; only omission is refused, not these supported selectors.
+        #[test]
+        fn explicit_pr_selectors_keep_closure_attribution(
+            reopen in proptest::bool::ANY,
+            number in 1u32..u32::MAX,
+            url in proptest::bool::ANY,
+            placement in 0usize..3,
+        ) {
+            let action = if reopen { "reopen" } else { "close" };
+            let selector = if url { format!("https://github.com/a/b/pull/{number}") }
+                else { number.to_string() };
+            let mut args = s(&["pr", action]);
+            args.splice(placement..placement, s(&["--repo", "a/b"]));
+            args.extend(s(&["--reason", "cancelled", &selector]));
+            let intent = parse(&args).unwrap().unwrap();
+            proptest::prop_assert_eq!(&intent.item, &number.to_string());
+            proptest::prop_assert_eq!(intent.repo.as_deref(), Some("a/b"));
+            proptest::prop_assert_eq!(intent.reason.as_deref(), Some("cancelled"));
+            let record = intent.record(&Binding::default(), 1700000000);
+            proptest::prop_assert_eq!(record["item"]["number"].as_u64(), Some(u64::from(number)));
+            proptest::prop_assert!(record["binding"]["run_id"].as_str().is_some_and(|id| !id.is_empty()));
+        }
     }
 
     // oracle: the four taxonomy values from #9221 each close and keep their value.
@@ -653,6 +829,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let b = Binding {
+            run_id: None,
             worker: Some("repo-worker-code".into()),
             lane: Some("code-f".into()),
             task_id: Some("20372".into()),
@@ -667,7 +844,66 @@ mod tests {
         assert_eq!(r["reason"], "implemented");
         assert_eq!(r["at_unix"], 1700000000u64);
         assert_eq!(r["binding"]["task_id"], "20372");
-        assert!(r["binding"]["run_id"].is_null());
+        // #19493: no inherited run stamp — the record still carries a
+        // generated, non-null run ID.
+        let generated = r["binding"]["run_id"].as_str().expect("run_id is a string");
+        assert!(!generated.is_empty());
+    }
+
+    // oracle: #19493 acceptance — an inherited FLEET_RUN_ID is
+    // preserved verbatim in the closure record.
+    #[test]
+    fn inherited_run_id_is_preserved_in_the_record() {
+        let i = parse(&s(&["pr", "close", "12", "--reason", "cancelled"]))
+            .unwrap()
+            .unwrap();
+        let b = Binding {
+            run_id: Some("fp_9ad77d55fe2cc367455b14d89e57b4e9".into()),
+            ..Binding::default()
+        };
+        let r = i.record(&b, 1700000000);
+        assert_eq!(
+            r["binding"]["run_id"],
+            "fp_9ad77d55fe2cc367455b14d89e57b4e9"
+        );
+        assert_eq!(
+            resolve_run_id(Some("  fp_x  "), 1700000000),
+            "fp_x",
+            "an inherited ID is trimmed, never replaced"
+        );
+    }
+
+    // oracle: #19493 acceptance — a missing ID is generated, on
+    // reopens as well as closes.
+    #[test]
+    fn missing_run_id_is_generated_for_close_and_reopen() {
+        for args in [
+            s(&["issue", "close", "5", "--reason", "implemented"]),
+            s(&["issue", "reopen", "5"]),
+        ] {
+            let i = parse(&args).unwrap().unwrap();
+            let r = i.record(&Binding::default(), 1700000000);
+            let id = r["binding"]["run_id"].as_str().expect("run_id is a string");
+            assert!(id.starts_with("run-"), "{id}");
+        }
+        // Blank inherited values count as missing.
+        assert!(resolve_run_id(Some("   "), 1700000000).starts_with("run-"));
+        assert!(resolve_run_id(None, 1700000000).starts_with("run-"));
+    }
+
+    // oracle: #19493 acceptance — separately invoked closes without
+    // inherited context receive distinct IDs, even at the same
+    // timestamp.
+    #[test]
+    fn separately_invoked_closes_receive_distinct_run_ids() {
+        let i = parse(&s(&["issue", "close", "5", "--reason", "implemented"]))
+            .unwrap()
+            .unwrap();
+        let b = Binding::default();
+        let first = i.record(&b, 1700000000)["binding"]["run_id"].clone();
+        let second = i.record(&b, 1700000000)["binding"]["run_id"].clone();
+        assert_ne!(first, second);
+        assert_ne!(mint_run_id(1700000000), mint_run_id(1700000000));
     }
 
     #[test]

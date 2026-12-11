@@ -5,6 +5,11 @@
 # snapshot and the heartbeat alarm state. The DO alarm is the only
 # scheduler — there is no cron anywhere in this design.
 #
+# POST /notify (shared-secret auth) is the hosted producer door
+# added under #14950 (Drew's 2026-12-01 laptop-independence
+# order): any fleet producer raises a needs-user event and the DO
+# delivers it to the mirrored set — no laptop in the path.
+#
 # Secrets (wrangler secret put; values never in this file):
 #   RELAY_SHARED_SECRET  authenticates the laptop -> edge POSTs
 #     (/mirror/*, /heartbeat). Vaulted in Bitwarden by name

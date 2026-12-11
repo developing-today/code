@@ -1,0 +1,26 @@
+[
+  {
+    "sha": "abba89956abbb0e46287154f50b1095c49c3319b",
+    "filename": "packages/ai/src/quota/providers/codex.ts",
+    "status": "modified",
+    "additions": 6,
+    "deletions": 1,
+    "changes": 7,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/b0a762ed8de6c13fb6f5fdc461189460b1d2ca4c/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fcodex.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/b0a762ed8de6c13fb6f5fdc461189460b1d2ca4c/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fcodex.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fcodex.ts?ref=b0a762ed8de6c13fb6f5fdc461189460b1d2ca4c",
+    "patch": "@@ -119,7 +119,12 @@ const fetchQuotaForEntry = async (\n       if (!window) return []\n       const usedPercent = clampPercent(toNumber(window.used_percent))\n       if (usedPercent === null) return []\n-      const windowSeconds = toNumber(window.limit_window_seconds)\n+      // A non-positive duration is an unknown duration (#1848): the\n+      // meta precedent (meta.ts) guards duration > 0 before labelling,\n+      // so a negative/zero value publishes windowSeconds: null with\n+      // the missing-duration label, never a \"-1h\"/\"-1d\" window.\n+      const rawWindowSeconds = toNumber(window.limit_window_seconds)\n+      const windowSeconds = rawWindowSeconds !== null && rawWindowSeconds > 0 ? rawWindowSeconds : null\n       return [\n         {\n           role,"
+  },
+  {
+    "sha": "1fb15ee6092e5760db8ee477729aa54e703417f6",
+    "filename": "packages/ai/test/quota.test.ts",
+    "status": "modified",
+    "additions": 29,
+    "deletions": 0,
+    "changes": 29,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/b0a762ed8de6c13fb6f5fdc461189460b1d2ca4c/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/b0a762ed8de6c13fb6f5fdc461189460b1d2ca4c/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=b0a762ed8de6c13fb6f5fdc461189460b1d2ca4c",
+    "patch": "@@ -549,6 +549,35 @@ describe(\"codex quota window mapping (#1762)\", () => {\n     expect(result.usage?.windows[\"5h-secondary\"]?.usedPercent).toBe(80)\n   })\n \n+  test(\"non-positive durations publish as unknown duration, never negative labels (#1848)\", async () => {\n+    const negative = await fetchWith({\n+      rate_limit: {\n+        primary_window: { used_percent: 10, limit_window_seconds: -3600, reset_at: reset },\n+        secondary_window: { used_percent: 80, limit_window_seconds: 604800, reset_at: reset },\n+      },\n+    })\n+    expect(negative.ok).toBe(true)\n+    expect(negative.usage?.windows[\"-1h\"]).toBeUndefined()\n+    expect(negative.usage?.windows.tokens?.usedPercent).toBe(10)\n+    expect(negative.usage?.windows.tokens?.windowSeconds).toBeNull()\n+    expect(negative.usage?.windows.tokens?.resetAt).toBe(reset * 1000)\n+    expect(negative.usage?.windows.weekly?.usedPercent).toBe(80)\n+\n+    const zero = await fetchWith({\n+      rate_limit: { primary_window: { used_percent: 10, limit_window_seconds: 0, reset_at: reset } },\n+    })\n+    expect(zero.usage?.windows.tokens?.windowSeconds).toBeNull()\n+\n+    const bothNegative = await fetchWith({\n+      rate_limit: {\n+        primary_window: { used_percent: 10, limit_window_seconds: -3600, reset_at: reset },\n+        secondary_window: { used_percent: 80, limit_window_seconds: -3600, reset_at: reset },\n+      },\n+    })\n+    expect(bothNegative.usage?.windows[\"tokens-primary\"]?.usedPercent).toBe(10)\n+    expect(bothNegative.usage?.windows[\"tokens-secondary\"]?.usedPercent).toBe(80)\n+  })\n+\n   test(\"an empty window object mints no phantom window\", async () => {\n     const result = await fetchWith({\n       rate_limit: {"
+  }
+]

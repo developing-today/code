@@ -1,0 +1,787 @@
+{
+  "schema": "pool-effort-design-slices-reconciled/v1",
+  "program_issue": "developing-today/code#9399",
+  "tracking_issue": "developing-today/code#20096",
+  "design_source": {
+    "repo": "developing-today/code",
+    "pr": 19507,
+    "commit": "c258fd7bb5ab82c85fea50f14bce9492a984c0cd",
+    "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D3-stats-store.md"
+  },
+  "source_bridge": {
+    "repo": "developing-today/code",
+    "pr": 19787,
+    "merge_commit": "4ea0e9b4e79702bd8b2fd0ab2a41fae2b9c6b8fc",
+    "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D1-D3-source-contracts.md"
+  },
+  "source_heads": {
+    "developing-today/code": {
+      "ref": "main",
+      "commit": "37312a3dd35fac1751f7990b3e49102ed7670b2a"
+    },
+    "developing-today-forks/opencode": {
+      "ref": "main",
+      "commit": "187ca48cb11dd9869762143b4c8f9e9e99962e4b"
+    },
+    "preserved_design": {
+      "ref": "PR #19507 head",
+      "commit": "c258fd7bb5ab82c85fea50f14bce9492a984c0cd"
+    }
+  },
+  "status": "D3-S5 is the only settled implementation slice ready now and has native issue #20124/live task 27626. D3 source, export, dimension, outcome, and consumer slices remain blocked/deferred below; no implementation issue is filed for unavailable data or unsettled source contracts.",
+  "current_source_contracts": [
+    {
+      "id": "attempt-read",
+      "repo": "developing-today-forks/opencode",
+      "path": "packages/server/src/handlers/route.ts",
+      "lines": "102-123",
+      "status": "available-paged",
+      "contract": "route.attempt.list is cursor-paged; current Attempt schema intentionally omits credential ID, quota JSON, and raw provider response body."
+    },
+    {
+      "id": "decision-read",
+      "repo": "developing-today-forks/opencode",
+      "path": "packages/server/src/handlers/route.ts",
+      "lines": "177-186",
+      "status": "limited",
+      "contract": "route.decision.list accepts a limit but returns no cursor/high-water mark; not yet sufficient for complete incremental replay."
+    },
+    {
+      "id": "session-read",
+      "repo": "developing-today-forks/opencode",
+      "path": "packages/core/src/session/activity.ts",
+      "lines": "48-94",
+      "status": "aggregate-only",
+      "contract": "session.activity returns tool/skill counts, fleet shell command strings, session totals and user-turn totals; it does not expose row-level session_v2/session_message events."
+    },
+    {
+      "id": "aggregator-boundary",
+      "repo": "developing-today/code",
+      "path": "pm-stack/aggregator/src/analytics-store.ts",
+      "lines": "1-29, 450-460",
+      "status": "current",
+      "contract": "Quota analytics uses OpenCode server APIs and local versioned Fleet/mcpx ledgers; direct opencode.db reads were removed."
+    },
+    {
+      "id": "fleet-mcpx-ledgers",
+      "repo": "developing-today/code",
+      "path": "pm-stack/aggregator/src/analytics-store.ts",
+      "lines": "466-568",
+      "status": "producer-available",
+      "contract": "fleet-invocation/v1 and mcpx call ledgers are consumed; issues #9373 and #9374 are closed; transcript inference remains explicitly inferred."
+    },
+    {
+      "id": "D6-boundary",
+      "repo": "developing-today/code",
+      "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D1-D3-source-contracts.md",
+      "lines": "29-35",
+      "status": "interface-only",
+      "contract": "D3 owns fact_outcome storage shape; D6 owns outcome-label meaning/capture; D5/D6 own decision_record semantics."
+    }
+  ],
+  "data_sources": {
+    "aa_last_good": {
+      "path": "~/.local/state/pm-aggregator/aa-last-good.json",
+      "status": "host-local-unversioned",
+      "note": "Present on amd at audit, not read into the map and not replayable by CI; no issue may assume another worker can read it."
+    },
+    "duckdb_cli": {
+      "status": "unavailable-on-amd",
+      "note": "No `duckdb` executable and no current Nix/package declaration were found."
+    },
+    "quota_snapshots": {
+      "path": "pm-stack/aggregator/src/analytics-store.ts",
+      "status": "current-aggregator-source",
+      "note": "Quota history is read through UsageView/history; it is not an event-grain D3 table."
+    }
+  },
+  "shared_schema_boundary": {
+    "d3_storage": ["fact_outcome", "fact_link", "fact_feedback shape only"],
+    "d6_owns": ["outcome code meanings", "observer/capture semantics", "feedback gauge meaning and review workflow"],
+    "d5_d6_own": ["decision_record and decision-leg field semantics"],
+    "current_code_caveat": "pm-stack/aggregator/src/outcome-attribution.ts is the #2072 hot-list attribution projection and does not implement the D3/D6 decision-outcome contract.",
+    "publication_rule": "D3-S11 remains blocked until the D6/D5 schema and semantics land as a current-source contract; do not open a D3-S11 implementation issue."
+  },
+  "deferred_actions": [
+    {
+      "kind": "research",
+      "item": "D3 Q-D3-1: DeepSeek 1107 is not evidenced in the preserved ledger; do not guess an alias or run provider probes."
+    },
+    {
+      "kind": "source-contract",
+      "item": "Decide the privacy-filtered full-grain API/export contract for route decisions and session events; direct aggregator access to opencode.db is no longer the current path."
+    },
+    {
+      "kind": "host-tooling",
+      "item": "DuckDB CLI is absent on amd; its Nix/profile installation belongs with the eventual exporter implementation and must not create a Fleet schedule before then."
+    },
+    {
+      "kind": "local-data",
+      "item": "AA last-good is host-local only; turn it into a reviewed/versioned fixture before issue-ready price crosswalk or calibration work."
+    },
+    {
+      "kind": "consumer-path",
+      "item": "Roadmap & Stats has no current consumer path in code; keep D3-S14 contingent until a concrete code path appears."
+    }
+  ],
+  "slices": [
+    {
+      "id": "D3-S1",
+      "title": "Current-source full-grain fact extraction and append-only capture",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": ["D3 §4.1-4.3", "D3 §4.6.4"],
+      "current_sources": [
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/server/src/handlers/route.ts",
+          "ref": "main@187ca48cb11dd9869762143b4c8f9e9e99962e4b",
+          "lines": "102-123",
+          "note": "route.attempt.list is cursor-paged; decision.list at 177-186 is limit-only."
+        },
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/schema/src/route-attempt.ts",
+          "ref": "main@187ca48cb11dd9869762143b4c8f9e9e99962e4b",
+          "lines": "6-37",
+          "note": "Raw attempt response omits credential id, quota, and provider response body by contract."
+        },
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/session/activity.ts",
+          "ref": "main@187ca48cb11dd9869762143b4c8f9e9e99962e4b",
+          "lines": "48-94",
+          "note": "session activity returns counts and shell command strings, not raw session/message events."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/analytics-store.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "1-29",
+          "note": "Aggregator now reads server APIs and local ledgers; direct opencode.db reads were removed."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/route-rollup.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "49-83",
+          "note": "Credential attribution uses a 16-hex SHA-256 credentialKey on rollups."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/route-ledger-export/route-ledger-export.mjs (new)",
+        "pm-stack/route-ledger-export/route-ledger-export.test.mjs (new)",
+        "pm-stack/route-ledger-export/route-ledger-export.sh (new)"
+      ],
+      "tests": [
+        "pm-stack/route-ledger-export/route-ledger-export.test.mjs (new; fixture-backed API pagination and append idempotence oracle)"
+      ],
+      "oracle": "For fixed fake pages, every source event id appears exactly once; cursor/high-water replay produces the same event set; unknown source fields are preserved or counted, never silently dropped; no message content or credential id crosses the API boundary.",
+      "dependencies": [],
+      "status": "blocked-source-contract",
+      "blocked_reason": "The preserved design reads opencode.db directly, but current aggregator policy uses read APIs. The attempt API omits quota/credential identity, decision listing has no cursor, and session activity is aggregate-only. Settle a privacy-filtered full-grain API/source contract before implementing the exporter; do not reopen opencode.db from the aggregator.",
+      "deferred_actions": [
+        "No provider probe. No live DB export. No issue until the API contract and required row grains are settled."
+      ],
+      "issue_task": null
+    },
+    {
+      "id": "D3-S2",
+      "title": "Measure storage growth and choose retention after 30 days",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": ["D3 §4.6.1-4.6.3"],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/route-ledger-export/route-ledger-export.mjs (new)",
+          "ref": "N/A",
+          "note": "The design assigns storage_growth rows to the nightly exporter; the path does not exist yet."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/route-ledger-export/storage-growth.mjs (new)",
+        "pm-stack/route-ledger-export/storage-growth.test.mjs (new)"
+      ],
+      "tests": ["pm-stack/route-ledger-export/storage-growth.test.mjs (new; fixture sizes and accounting oracle)"],
+      "oracle": "For each captured table/day, row counts and raw/export bytes reconcile to the input files; retention is not selected until 30 days of measured rows exist.",
+      "dependencies": [
+        {
+          "id": "D3-S1",
+          "kind": "hard",
+          "why": "Storage-growth measurements must be computed from the exporter output and source high-water marks."
+        }
+      ],
+      "status": "blocked-on-D3-S1-and-measurement-window",
+      "blocked_reason": "No current D3 exporter exists, and the selected retention policy explicitly requires 30 days of measured growth.",
+      "issue_task": null
+    },
+    {
+      "id": "D3-S3",
+      "title": "Versioned model, door, provider, effort, and lineage dimensions",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": ["D3 §4.2.4", "D3 §4.8.1", "D1/D3 bridge §D3"],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D1-D3-source-contracts.md",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "25-35",
+          "note": "D1 identity/provenance contract; D1-S1 is on OpenCode main, later pool overlays are still live work."
+        },
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/database/migration/20261006083034_model_route_log.ts",
+          "ref": "main@187ca48cb11dd9869762143b4c8f9e9e99962e4b",
+          "lines": "9-36",
+          "note": "Raw route_attempt columns, without the AA/model crosswalk."
+        },
+        {
+          "repo": "local-state",
+          "path": "~/.local/state/pm-aggregator/aa-last-good.json",
+          "ref": "host-local",
+          "lines": "unversioned",
+          "note": "File is present on amd but is not repository-tracked or CI-replayable; values were not read into this map."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/route-ledger-export/dims/*.json (new)",
+        "pm-stack/route-ledger-export/dimensions.mjs (new)"
+      ],
+      "tests": [
+        "pm-stack/route-ledger-export/dimensions.test.mjs (new; Type-2 boundaries, alias uniqueness, and explicit-unmapped oracle)"
+      ],
+      "oracle": "Every dimension natural key resolves to one current row at event time; Type-2 intervals do not overlap; unmapped model/effort rows remain explicit and no provider/model equivalence is inferred from spelling.",
+      "dependencies": [
+        {
+          "id": "D1-S2 / D1-S4",
+          "kind": "hard",
+          "why": "The canonical overlay and migrated pool inventory determine effort and native-variant rows.",
+          "issue": "developing-today/code#20059, #20066"
+        }
+      ],
+      "status": "deferred-data-and-D1",
+      "blocked_reason": "The AA file is host-local and unversioned, and the D1 overlay/pool migrations are not complete. The preserved design also records an unresolved DeepSeek 1107 identity question; do not guess a crosswalk or create a provider-probe issue.",
+      "deferred_actions": [
+        "Review a versioned AA fixture/source and resolve Q-D3-1 from observed data before publishing live model alias rows."
+      ],
+      "issue_task": null
+    },
+    {
+      "id": "D3-S4",
+      "title": "Session-derived turn and tool-call facts with provenance",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": ["D3 §4.2.1 fact_turn/fact_tool_call", "D3 §4.7"],
+      "current_sources": [
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/session/activity.ts",
+          "ref": "main@187ca48cb11dd9869762143b4c8f9e9e99962e4b",
+          "lines": "48-94",
+          "note": "Current API returns aggregate tools/skills and fleet shell command strings, not per-event rows."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/session-activity.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "1-57",
+          "note": "Aggregator consumes the aggregate activity API."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/analytics-store.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "466-568",
+          "note": "Reads the mcpx and Fleet ledgers as separate sources; exact per-event joins are not in a D3 store."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/route-ledger-export/fact-tool-call.mjs (new)",
+        "pm-stack/route-ledger-export/fact-tool-call.test.mjs (new)"
+      ],
+      "tests": ["pm-stack/route-ledger-export/fact-tool-call.test.mjs (new; redaction and event-grain oracle)"],
+      "oracle": "Every row is a tool-part or script-parse occurrence with a stable ID and source label; only names/status/timestamps/byte lengths are stored, never tool input/output content.",
+      "dependencies": [
+        {
+          "id": "D3-S1",
+          "kind": "hard",
+          "why": "Per-message and per-tool rows are not served by the current aggregate session.activity API."
+        }
+      ],
+      "status": "blocked-on-row-level-session-source",
+      "blocked_reason": "The D3 design requires event-grain session_message rows while the current API deliberately provides aggregate counts and selected shell commands. Existing Fleet/mcpx ledgers do not replace the session-message source.",
+      "issue_task": null
+    },
+    {
+      "id": "D3-S5",
+      "title": "Independent mergeable-statistics oracle and deterministic runner",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": ["D3 §4.4", "D3 §4.10"],
+      "current_sources": [],
+      "owned_paths": ["scripts/stats/stats_rollup_oracle.py (new)", "scripts/stats/test_stats_rollup_oracle.py (new)"],
+      "tests": ["python3 -I scripts/stats/test_stats_rollup_oracle.py"],
+      "oracle": "Exact per-day/per-group recomputation from raw synthetic events. At least 200 fixed seeds must conserve counts, exactly match count/sum/min/max/mode, match Welford mean and sample stddev within relative 1e-9, and keep DDSketch-style Q1/median/Q3/p90/p99/p99.9 within alpha 0.01; report p99.9 cells below n=1000 as unresolved.",
+      "dependencies": [],
+      "status": "ready-issue-and-task-published",
+      "publication": {
+        "issue": 20124,
+        "issue_url": "https://github.com/developing-today/code/issues/20124",
+        "queue_task": 27626,
+        "queue": "repo-health-code-pilot",
+        "queue_status": "queued",
+        "implementation_repo": "developing-today/code"
+      },
+      "reference_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/research/prototypes/stats_rollup_oracle.py",
+          "ref": "PR #19507@c258fd7bb5ab82c85fea50f14bce9492a984c0cd",
+          "lines": "1-295",
+          "note": "Historical oracle prototype to port; it is not present on current main."
+        }
+      ]
+    },
+    {
+      "id": "D3-S6",
+      "title": "Read-only incremental export pipeline, Parquet partitions, and DuckDB views",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": ["D3 §4.6.4", "D3 §7 Q-D3-8/Q-D3-15"],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/cloudflare-export/cloudflare-quota-export.mjs",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "1-40",
+          "note": "Local exporter precedent, but it collects different Cloudflare data."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/cloudflare-export/cloudflare-quota-export.timer",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "1-20",
+          "note": "Existing laptop user-timer precedent; no D3 schedule is registered yet."
+        }
+      ],
+      "owned_paths": ["pm-stack/route-ledger-export/* (new)"],
+      "tests": [
+        "pm-stack/route-ledger-export/route-ledger-export.test.mjs (new; current source-page fixtures and atomic high-water checks)"
+      ],
+      "oracle": "A replay from the same fixture/high-water mark produces byte-identical event sets; a failed conversion does not advance state; DuckDB views return the same row IDs/counts as staged input.",
+      "dependencies": [
+        {
+          "id": "D3-S1",
+          "kind": "hard",
+          "why": "The exporter needs a settled, privacy-filtered source contract."
+        },
+        {
+          "id": "DuckDB CLI availability",
+          "kind": "hard",
+          "why": "The design requires a laptop DuckDB CLI; it is not installed or declared in current code/Nix profiles."
+        }
+      ],
+      "status": "blocked-source-contract-and-toolchain",
+      "blocked_reason": "Direct opencode.db access in the old design conflicts with the current server-API boundary. `duckdb` is unavailable on amd and is not declared in current repo manifests. Any new timer must also update doc/fleet-schedule-registry.md in the implementation pass.",
+      "issue_task": null
+    },
+    {
+      "id": "D3-S7",
+      "title": "Cost basis and AA calibration per route door",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "recommended",
+      "kind": "implement",
+      "design_refs": ["D3 §4.8.1", "D3 §3.6", "D3 Q-D3-3/Q-D3-13"],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/analytics-store.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "65-83",
+          "note": "Current quota analytics counts recorded cost and cost-bearing rows."
+        },
+        {
+          "repo": "local-state",
+          "path": "~/.local/state/pm-aggregator/aa-last-good.json",
+          "ref": "host-local",
+          "lines": "unversioned",
+          "note": "Present locally, not a tracked or replayable fixture; no price values were read."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/route-ledger-export/cost-basis.mjs (new)",
+        "pm-stack/route-ledger-export/cost-basis.test.mjs (new)"
+      ],
+      "tests": ["pm-stack/route-ledger-export/cost-basis.test.mjs (new; cost provenance and calibration oracle)"],
+      "oracle": "Unknown prices never become zero; recorded, subscription-zero, derived-aa, and unknown remain distinct; fixture calibration reports match rate and median absolute error without changing source values.",
+      "dependencies": [
+        {
+          "id": "D3-S1",
+          "kind": "hard",
+          "why": "Requires event-grain attempts and recorded cost/token fields."
+        },
+        {
+          "id": "D3-S3",
+          "kind": "hard",
+          "why": "Requires reviewed versioned AA/model/door crosswalks."
+        }
+      ],
+      "status": "deferred-unversioned-price-source",
+      "deferred_actions": [
+        "Use versioned non-sensitive price fixtures and measured attempt rows; do not read provider pricing APIs or file a task that assumes host-local AA state exists for all workers."
+      ],
+      "issue_task": null
+    },
+    {
+      "id": "D3-S8",
+      "title": "Historical quota analytics reader over the D3 store",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "recommended",
+      "kind": "implement",
+      "design_refs": ["D3 §4.6.4", "D3 §4.6.4 quota analytics consumer"],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/analytics-store.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "299-341",
+          "note": "Current consumer already queries the OpenCode rollup API for 7/21-day views."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/route-rollup.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "67-83",
+          "note": "API supports arbitrary since/until and time buckets for aggregated route attempts."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/quota-analytics.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "1-40",
+          "note": "Projection math is a separate pure module."
+        }
+      ],
+      "owned_paths": ["pm-stack/aggregator/src/analytics-store.ts (future historical D3 adapter; existing file)"],
+      "tests": [
+        "pm-stack/aggregator/src/quota-analytics.test.ts (existing pure projection oracle); a source parity test is new if the D3 reader is later built."
+      ],
+      "oracle": "The current API-backed 7/21-day counts and projections remain equal before/after; D3 historical rows cover older data without double counting the live window.",
+      "dependencies": [
+        {
+          "id": "D3-S6",
+          "kind": "hard",
+          "why": "No D3 Parquet view exists yet; the current API-backed reader already covers the requested windows."
+        }
+      ],
+      "status": "existing-consumer-parquet-integration-deferred",
+      "reason": "The quota analytics surface already reads the API-backed historical windows; no issue is opened for a duplicate page feature. Only a future D3 store migration remains, after S6.",
+      "issue_task": null
+    },
+    {
+      "id": "D3-S9",
+      "title": "Production rollup engine and append-only stat_rollup_event",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": ["D3 §4.4-4.5", "D3 §4.10"],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/route-ledger-export/rollup.mjs (new)",
+          "ref": "N/A",
+          "note": "No production rollup exists on current main."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/route-ledger-export/rollup.mjs (new)",
+        "pm-stack/route-ledger-export/rollup.test.mjs (new)"
+      ],
+      "tests": ["pm-stack/route-ledger-export/rollup.test.mjs (new; uses D3-S5 oracle on identical generated events)"],
+      "oracle": "D3-S5 exact oracle; the same synthetic input must produce identical exact states and sketch quantiles within alpha regardless of partition merge order.",
+      "dependencies": [
+        {
+          "id": "D3-S1",
+          "kind": "hard",
+          "why": "Needs captured fact tables."
+        },
+        {
+          "id": "D3-S5",
+          "kind": "hard",
+          "why": "The production implementation must pass the independent oracle."
+        },
+        {
+          "id": "D3-S6",
+          "kind": "hard",
+          "why": "Needs Parquet partitions and stable event IDs."
+        }
+      ],
+      "status": "blocked-on-D3-S1-S6",
+      "issue_task": null
+    },
+    {
+      "id": "D3-S10",
+      "title": "D1/D4 data-basis query set over versioned facts",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "recommended",
+      "kind": "implement",
+      "design_refs": ["D3 §4.9"],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/route-rollup.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "71-83",
+          "note": "Current bounded route aggregation covers a subset of D3 questions."
+        },
+        {
+          "repo": "developing-today-forks/opencode",
+          "path": "packages/core/src/database/migration/20261006083034_model_route_log.ts",
+          "ref": "main@187ca48cb11dd9869762143b4c8f9e9e99962e4b",
+          "lines": "9-63",
+          "note": "Route source tables exist; D3 may not access the DB directly."
+        }
+      ],
+      "owned_paths": ["scripts/stats/queries/q*.sql (new)"],
+      "tests": [
+        "scripts/stats/queries/test_queries.py (new, or the explicitly selected local DuckDB/SQLite query runner after S6 settles)"
+      ],
+      "oracle": "For each query, fixture rows with known group/window results compare exactly to the query output; every query names its source, dimensions, time basis, and missing-source state.",
+      "dependencies": [
+        {
+          "id": "D3-S1",
+          "kind": "hard",
+          "why": "The full-grain source rows and versioned facts do not exist in current main."
+        },
+        {
+          "id": "D3-S6",
+          "kind": "hard",
+          "why": "The preserved query set targets `v_*` exported views."
+        }
+      ],
+      "status": "partially-covered-source-contract-unsettled",
+      "reason": "Some route/session aggregates are already served to quota analytics, but the 16-query D3 data-basis suite is not present and current APIs do not expose every needed row grain.",
+      "issue_task": null
+    },
+    {
+      "id": "D3-S11",
+      "title": "D3 outcome/link storage adapter for D5/D6 records",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": ["D3 §4.2.1 fact_decision/fact_outcome/fact_link/fact_feedback", "D1/D3 bridge §D3"],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D1-D3-source-contracts.md",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "29-35",
+          "note": "D3 owns outcome storage; D6 owns label meaning/capture; D5/D6 own decision_record columns."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/outcome-attribution.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "5-29",
+          "note": "Separate #2072 hot-list attribution schema; not interchangeable with D3 fact_outcome."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/route-ledger-export/outcomes.mjs (new)",
+        "pm-stack/route-ledger-export/outcomes.test.mjs (new)"
+      ],
+      "tests": ["pm-stack/route-ledger-export/outcomes.test.mjs (new; append-only correction/supersedes oracle)"],
+      "oracle": "Append-only corrections preserve prior observations; a fact_link references a valid shared identifier; outcome-code meanings and feedback fields match the settled D6 contract exactly.",
+      "dependencies": [
+        {
+          "id": "D6 outcome/schema contract",
+          "kind": "hard",
+          "why": "D6 owns outcome-label meanings and capture; D5/D6 own decision_record semantics. The preserved design is not yet a settled current-source interface."
+        }
+      ],
+      "status": "blocked-on-D6-shared-contract",
+      "shared_schema_boundary": {
+        "d3_owns": ["fact_outcome storage shape", "fact_link append-only joins", "fact_feedback storage adapter shape"],
+        "d6_owns": ["outcome code meaning", "observer/capture semantics", "feedback gauges and review flow"],
+        "d5_d6_own": ["decision_record and decision-leg field semantics"],
+        "do_not_reuse": "pm-stack/aggregator outcome-attribution.ts is the #2072 hot-list projection; it is not the D3/D6 shared decision-outcome ledger."
+      },
+      "issue_task": null,
+      "reference_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D6-outcomes-review.md",
+          "ref": "PR #19507@c258fd7bb5ab82c85fea50f14bce9492a984c0cd",
+          "lines": "199-275",
+          "note": "Historical D6 decision_record contract; not yet reconciled as a current D6 implementation interface."
+        }
+      ]
+    },
+    {
+      "id": "D3-S12",
+      "title": "Fleet and mcpx invocation ledger sources",
+      "repo": "developing-today/code",
+      "version": "V2/V2.1",
+      "tier": "crucial",
+      "kind": "integrate",
+      "design_refs": ["D3 §4.2.1 fact_tool_call", "D3 §4.7"],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pkgs/fleet/crates/fleet/src/invocation_ledger.rs",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "1-120",
+          "note": "fleet-invocation/v1 records are emitted by the CLI; issue #9373 closed."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/src/analytics-store.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "466-568",
+          "note": "Reads mcpx and Fleet ledgers; fallback tool transcript parsing is explicitly inferred."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/test/fleet-invocation-ledger-9373.test.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "12-80",
+          "note": "Version/window/rotation behavior tests."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/test/mcpx-call-ledger-9374.test.ts",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "17-43",
+          "note": "Direct daemon-call ledger window and error-count tests."
+        }
+      ],
+      "owned_paths": ["D3 fact export/join of the existing ledgers (new; part of D3-S4/S6)"],
+      "tests": [
+        "pm-stack/aggregator/test/fleet-invocation-ledger-9373.test.ts (existing)",
+        "pm-stack/aggregator/test/mcpx-call-ledger-9374.test.ts (existing)"
+      ],
+      "oracle": "The producer ledgers are source-complete and tested; a future D3 integration must retain each source marker and never relabel transcript inference as recorded.",
+      "dependencies": [
+        {
+          "id": "D3-S1 / D3-S4",
+          "kind": "hard",
+          "why": "Producer records exist, but D3 event-level storage and tool-call joining need the settled raw session export."
+        }
+      ],
+      "status": "producer-contracts-complete-d3-store-join-blocked",
+      "existing_issues": [
+        {
+          "issue": 9373,
+          "state": "closed"
+        },
+        {
+          "issue": 9374,
+          "state": "closed"
+        }
+      ],
+      "issue_task": null
+    },
+    {
+      "id": "D3-S13",
+      "title": "Change markers, expected/actual measures, and trial windows",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "crucial",
+      "kind": "implement",
+      "design_refs": ["D3 §4.3", "D3 §4.6.3", "D3 §4.9 Q15"],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D1-D3-source-contracts.md",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "lines": "25-35",
+          "note": "D1/D3 measurement and provenance interface."
+        },
+        {
+          "repo": "developing-today/code",
+          "path": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/slices/D4-slices.json",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "note": "D4 trial design map; runtime trial records are not yet the D3 marker producer."
+        }
+      ],
+      "owned_paths": [
+        "pm-stack/route-ledger-export/change-markers.mjs (new)",
+        "pm-stack/route-ledger-export/change-markers.test.mjs (new)"
+      ],
+      "tests": [
+        "pm-stack/route-ledger-export/change-markers.test.mjs (new; append-only pre/post windows and sample-size oracle)"
+      ],
+      "oracle": "Expected values never mutate; measurements append with pre/post n, delta, interval and `n_min_met`; replayed event windows reproduce the same source IDs.",
+      "dependencies": [
+        {
+          "id": "D3-S1 / D3-S6",
+          "kind": "hard",
+          "why": "Markers need captured event windows and stable event IDs."
+        },
+        {
+          "id": "D1-S2 / D1-S4",
+          "kind": "hard",
+          "why": "Marker scope needs settled pool/effort identities.",
+          "issue": "developing-today/code#20059, #20066"
+        },
+        {
+          "id": "D4 trial contract",
+          "kind": "hard",
+          "why": "Expected/actual comparisons require the settled trial/arm boundary."
+        }
+      ],
+      "status": "blocked-on-D1-D4-and-event-source",
+      "issue_task": null
+    },
+    {
+      "id": "D3-S14",
+      "title": "Roadmap and Stats consumer adapter",
+      "repo": "developing-today/code",
+      "version": "V2",
+      "tier": "contingent",
+      "kind": "integrate",
+      "design_refs": ["D3 §4.6.4", "D3 §7 Q-D3-6"],
+      "current_sources": [
+        {
+          "repo": "developing-today/code",
+          "path": "pm-stack/aggregator/README.md",
+          "ref": "main@37312a3dd35fac1751f7990b3e49102ed7670b2a",
+          "note": "No current Roadmap & Stats consumer path is declared here."
+        }
+      ],
+      "owned_paths": ["consumer-specific adapter (new; path not determined)"],
+      "tests": ["consumer-specific contract test (new; command/path not determined)"],
+      "oracle": "A named consumer reads the versioned rollup contract and can re-render the same rollup ID/input digest.",
+      "dependencies": [
+        {
+          "id": "D3-S9",
+          "kind": "hard",
+          "why": "The consumer needs the stat_rollup_event and v_rollup_latest contract."
+        }
+      ],
+      "status": "contingent-consumer-path-not-in-code",
+      "deferred_reason": "Keep the storage/rollup independent. Trigger a map update when a current Roadmap & Stats consumer path exists; no person decision is required.",
+      "issue_task": null
+    }
+  ],
+  "state_checked_at": "2026-12-05T11:17:53Z"
+}

@@ -177,14 +177,20 @@ fn staged_memory_carries_the_design_provenance_set() {
 
     let meta: serde_json::Value =
         serde_json::from_str(items[0].meta.as_deref().expect("meta recorded")).unwrap();
-    assert_eq!(meta["corpus"], "agent-memory");
-    assert_eq!(meta["agent"], "main");
-    assert_eq!(meta["source_ref"], "memory-lancedb:mem-transcript");
-    assert_eq!(meta["updated_at"], "2025-11-13T02:13:20Z");
-    assert_eq!(meta["sensitivity"], "internal");
-    assert_eq!(meta["zone"], "fleet");
-    assert_eq!(meta["category"], "fact");
-    assert_eq!(meta["lancedb_id"], "mem-transcript");
+    assert_eq!(meta["schema_version"], 1);
+    assert_eq!(meta["fields"]["kind"], "prose");
+    assert_eq!(meta["fields"]["sensitivity"], "personal");
+    assert_eq!(meta["extras"]["corpus"], "agent-memory");
+    assert_eq!(meta["extras"]["agent"], "main");
+    assert_eq!(
+        meta["extras"]["source_ref"],
+        "memory-lancedb:mem-transcript"
+    );
+    assert_eq!(meta["extras"]["updated_at"], "2025-11-13T02:13:20Z");
+    assert_eq!(meta["extras"]["sensitivity"], "internal");
+    assert_eq!(meta["extras"]["zone"], "fleet");
+    assert_eq!(meta["extras"]["category"], "fact");
+    assert_eq!(meta["extras"]["lancedb_id"], "mem-transcript");
 }
 
 /// Oracle: replaying the same source revision is a no-op, reported by
@@ -554,12 +560,13 @@ fn native_store_rebuilds_the_index_from_sources() {
         )
         .unwrap();
     let meta: serde_json::Value = serde_json::from_str(&raw_meta).unwrap();
-    assert_eq!(meta["corpus"], "agent-memory");
-    assert_eq!(meta["agent"], "main");
-    assert_eq!(meta["source_ref"], source);
-    assert!(meta["updated_at"].is_string());
-    assert_eq!(meta["sensitivity"], "internal");
-    assert_eq!(meta["zone"], "fleet");
+    assert_eq!(meta["schema_version"], 1);
+    assert_eq!(meta["extras"]["corpus"], "agent-memory");
+    assert_eq!(meta["extras"]["agent"], "main");
+    assert_eq!(meta["extras"]["source_ref"], source);
+    assert!(meta["extras"]["updated_at"].is_string());
+    assert_eq!(meta["extras"]["sensitivity"], "internal");
+    assert_eq!(meta["extras"]["zone"], "fleet");
     let report = embed_unit_into_shard(
         &registry,
         AGENT_MEMORY_UNIT,

@@ -38,7 +38,9 @@ class TestP0Modules(unittest.TestCase):
 
         self.assertIn(14946, by_issue)
         self.assertTrue(by_issue[14946].safety.allowed)  # type: ignore[union-attr]
-        self.assertEqual(by_issue[14946].params["remove_labels"], ["status/in-progress"])
+        self.assertEqual(
+            by_issue[14946].params["remove_labels"], ["status/in-progress"]
+        )
         self.assertEqual(by_issue[14946].params["add_labels"], ["status/blocked"])
 
         self.assertIn(14952, by_issue)
@@ -56,10 +58,19 @@ class TestP0Modules(unittest.TestCase):
 
         # #6276 & #10155 & #1241 remove status/* only; #10155 & #1241 emit monitor_reconcile_needed for queue/blocked
         for a in actions:
-            for lbl in (*(a.params.get("add_labels") or ()), *(a.params.get("remove_labels") or ())):
-                self.assertFalse(lbl.startswith("queue/"), f"Unexpected queue/* mutation: {lbl}")
+            for lbl in (
+                *(a.params.get("add_labels") or ()),
+                *(a.params.get("remove_labels") or ()),
+            ):
+                self.assertFalse(
+                    lbl.startswith("queue/"), f"Unexpected queue/* mutation: {lbl}"
+                )
 
-        reconcile_issues = {a.issue_number for a in actions if a.action_type == "monitor_reconcile_needed"}
+        reconcile_issues = {
+            a.issue_number
+            for a in actions
+            if a.action_type == "monitor_reconcile_needed"
+        }
         self.assertIn(10155, reconcile_issues)
         self.assertIn(1241, reconcile_issues)
 
@@ -92,11 +103,15 @@ class TestP0Modules(unittest.TestCase):
         self.assertTrue(all(not a.mutates for a in default_acts))
 
         # allow_close=True WITHOUT repo_dir -> still audit_only
-        no_git_acts = plan_p0_3(self.snapshot, self.manifest, now_utc=self.now, allow_close=True)
+        no_git_acts = plan_p0_3(
+            self.snapshot, self.manifest, now_utc=self.now, allow_close=True
+        )
         self.assertTrue(all(not a.mutates for a in no_git_acts))
 
         # allow_close=True WITH mock git proof returning 0 -> close_issue planned
-        def fake_git_ok(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_git_ok(
+            cmd: list[str], **_kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         verified_acts = plan_p0_3(

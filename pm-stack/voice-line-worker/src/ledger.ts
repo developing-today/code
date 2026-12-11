@@ -60,22 +60,65 @@ export function parseQueueSnapshotResult(out: PipelineResult): QueueSnapshot | n
   return { ...parsed, at: at.value };
 }
 
+type PipelineBody = {
+  requests: Array<{ type: "execute"; stmt: { sql: string; args: TursoValue[] } } | { type: "close" }>;
+};
+
+/** Same-account d1-gateway Gateway entrypoint; credentials are not sent over RPC. */
+export interface LedgerGateway {
+  pipeline(database: string, body: unknown): Promise<PipelineResult>;
+}
+
+export interface LedgerEnv {
+  TURSO_URL: string;
+  TURSO_TOKEN: string;
+  LEDGER_BACKEND?: string;
+  D1GW?: LedgerGateway;
+}
+
+/** Binding presence alone never switches a live ledger away from Turso. */
+export function createLedger(env: LedgerEnv): TursoClient {
+  if (env.LEDGER_BACKEND === undefined || env.LEDGER_BACKEND === "turso") {
+    return new TursoClient(env.TURSO_URL, env.TURSO_TOKEN);
+  }
+  if (env.LEDGER_BACKEND !== "d1-gateway") throw new Error("unknown LEDGER_BACKEND");
+  const gateway = env.D1GW;
+  if (!gateway || typeof gateway.pipeline !== "function") throw new Error("D1GW binding is required");
+  return new TursoClient(env.TURSO_URL, env.TURSO_TOKEN, async (body) => {
+    const out = await gateway.pipeline("voice-line-ledger", body);
+    // Like the dispatch-hosted consumer, reject SQL errors and incomplete
+    // execution lists. Never turn an RPC failure into a second Turso write.
+    const expected = body.requests.filter((r) => r.type === "execute").length;
+    if (
+      !Array.isArray(out?.results) ||
+      out.results.some((r) => r.type !== "ok") ||
+      out.results.filter((r) => r.response?.type === "execute" && r.response.result).length !== expected
+    ) {
+      throw new Error("d1-gateway pipeline failed or returned incomplete results");
+    }
+    return out;
+  });
+}
+
 export class TursoClient {
   constructor(
     private url: string,
     private token: string,
+    private transport?: (body: PipelineBody) => Promise<PipelineResult>,
   ) {}
 
   private async pipeline(statements: Array<{ sql: string; args: TursoValue[] }>): Promise<PipelineResult> {
+    const body: PipelineBody = {
+      requests: [...statements.map((stmt) => ({ type: "execute" as const, stmt })), { type: "close" }],
+    };
+    if (this.transport) return this.transport(body);
     const res = await fetch(`${this.url.replace(/\/$/, "")}/v2/pipeline`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${this.token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        requests: [...statements.map((stmt) => ({ type: "execute", stmt })), { type: "close" }],
-      }),
+      body: JSON.stringify(body),
     });
     if (!res.ok) throw new Error(`turso pipeline failed: HTTP ${res.status}`);
     return (await res.json()) as PipelineResult;

@@ -405,6 +405,7 @@ describe("over HTTP, without the sign-in", () => {
       expect(got.status).toBe(200);
       expect(await got.json()).toEqual({
         v: 1,
+        deviceId: id,
         at: new Date(w.now.t).toISOString(),
         now: { count: 2, top: [{ title: "T", step: "" }] },
         next: { count: 1, top: [] },

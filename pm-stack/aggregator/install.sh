@@ -41,6 +41,122 @@ PROJECTOR_ENV="$HOME/.local/state/pm-projector/.env"
 UNIT_SRC="$(dirname "$SRC")/systemd/pm-aggregator.service"
 UNIT_DST="$HOME/.config/systemd/user/pm-aggregator.service"
 TAILNET_IP="${TAILNET_IP:-100.99.113.103}"
+# D1's account ID is a non-secret platform environment value; the
+# fleet-platform database ID has one source of truth in the D1 gateway
+# manifest. Render both into the service env so the local D1 API client
+# does not silently see an unset database ID after the backend flip.
+CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-$(systemctl --user show-environment | sed -n 's/^CLOUDFLARE_ACCOUNT_ID=//p' | head -n 1)}"
+D1_GATEWAY_MANIFEST="$HOME/git/code/pkgs/d1-gateway/worker/wrangler.jsonc"
+if [ ! -r "$D1_GATEWAY_MANIFEST" ]; then
+  echo "ERROR: cannot read the D1 gateway manifest at $D1_GATEWAY_MANIFEST" >&2
+  exit 1
+fi
+PM_AGG_D1_DATABASE_ID="$(
+  python3 - "$D1_GATEWAY_MANIFEST" <<'PY'
+import json
+import re
+import sys
+
+source = open(sys.argv[1], encoding="utf-8").read()
+out = []
+in_string = escaped = line_comment = block_comment = False
+i = 0
+while i < len(source):
+    char = source[i]
+    following = source[i + 1] if i + 1 < len(source) else ""
+    if line_comment:
+        if char == "\n":
+            line_comment = False
+            out.append(char)
+        i += 1
+        continue
+    if block_comment:
+        if char == "*" and following == "/":
+            block_comment = False
+            i += 2
+        else:
+            i += 1
+        continue
+    if in_string:
+        out.append(char)
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == '"':
+            in_string = False
+        i += 1
+        continue
+    if char == '"':
+        in_string = True
+        out.append(char)
+        i += 1
+    elif char == "/" and following == "/":
+        line_comment = True
+        i += 2
+    elif char == "/" and following == "*":
+        block_comment = True
+        i += 2
+    else:
+        out.append(char)
+        i += 1
+if in_string or block_comment:
+    raise SystemExit("D1 gateway manifest has an unterminated JSONC token")
+
+jsonc = "".join(out)
+# JSONC permits trailing commas. Remove only commas outside strings and
+# only when the next non-whitespace token closes an array/object.
+normalized = []
+in_string = escaped = False
+i = 0
+while i < len(jsonc):
+    char = jsonc[i]
+    if in_string:
+        normalized.append(char)
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == '"':
+            in_string = False
+        i += 1
+        continue
+    if char == '"':
+        in_string = True
+        normalized.append(char)
+        i += 1
+        continue
+    if char == ",":
+        following = i + 1
+        while following < len(jsonc) and jsonc[following].isspace():
+            following += 1
+        if following < len(jsonc) and jsonc[following] in "]}":
+            i += 1
+            continue
+    normalized.append(char)
+    i += 1
+manifest = json.loads("".join(normalized))
+matches = [
+    entry for entry in manifest.get("d1_databases", [])
+    if entry.get("database_name") == "fleet-platform"
+    and entry.get("binding") == "DB_FLEET_PLATFORM"
+]
+if len(matches) != 1:
+    raise SystemExit("D1 gateway manifest must have exactly one DB_FLEET_PLATFORM/fleet-platform binding")
+database_id = matches[0].get("database_id", "")
+if not re.fullmatch(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}", database_id):
+    raise SystemExit("fleet-platform D1 database ID is missing or malformed in the D1 gateway manifest")
+print(database_id)
+PY
+)"
+if [[ ! $CLOUDFLARE_ACCOUNT_ID =~ ^[a-fA-F0-9]{32}$ ]]; then
+  echo "ERROR: CLOUDFLARE_ACCOUNT_ID is unavailable from the process or systemd user environment" >&2
+  exit 1
+fi
+if [[ ! $PM_AGG_D1_DATABASE_ID =~ ^[a-fA-F0-9-]{36}$ ]]; then
+  echo "ERROR: fleet-platform D1 database ID is missing or malformed in $D1_GATEWAY_MANIFEST" >&2
+  exit 1
+fi
 
 mkdir -p "$STATE_DIR/snapshots" "$HOME/.config/systemd/user"
 chmod 700 "$STATE_DIR"
@@ -78,6 +194,8 @@ DEPLOYED_TREE_HASH=""
 deploy_inputs_hash() {
   {
     printf 'TAILNET_IP=%s\n' "$TAILNET_IP"
+    printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$CLOUDFLARE_ACCOUNT_ID"
+    printf 'PM_AGG_D1_DATABASE_ID=%s\n' "$PM_AGG_D1_DATABASE_ID"
     printf 'STATE_DIR=%s\n' "$STATE_DIR"
     if [ -f "$SOPS" ]; then sha256sum "$SOPS"; else echo "sops:absent"; fi
     if [ -f "$PROJECTOR_ENV" ]; then sha256sum "$PROJECTOR_ENV"; else echo "projector-env:absent"; fi
@@ -183,6 +301,8 @@ if [ "$CHANGED" -eq 1 ]; then
     echo "PM_AGG_QUOTA_CURRENT_FILE=${STATE_DIR}/quota-current.json"
     echo "PM_AGG_COVERAGE_SNAPSHOT_FILE=${STATE_DIR}/coverage-snapshot.json"
     echo "PM_AGG_ROADMAP_ANNOTATIONS_FILE=${STATE_DIR}/roadmap-annotations.json"
+    echo "CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID}"
+    echo "PM_AGG_D1_DATABASE_ID=${PM_AGG_D1_DATABASE_ID}"
     # #6815: the four stores that used to be laptop-local files
     # (actions, activity-ingestion, usage snapshots, aa-last-good) are
     # canonical in Turso (src/turso-stores.ts); the local files remain a

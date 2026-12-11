@@ -31,7 +31,7 @@ re-implemented here:
   for integer columns). D1's own `_cf_KV` table is excluded — it is not part
   of the backup and the query API prohibits reading it.
 - Command (scheduled form): `systemctl --user start
-  fleet-queue-backup-d1-home.service`, whose wrapper
+fleet-queue-backup-d1-home.service`, whose wrapper
   `systemd/run-d1-home-export.sh` fetches credentials from Bitwarden by name
   at runtime and execs `python3 bin/export_to_turso.py`. By hand, from a
   checkout: `python3 bin/export_to_turso.py [--d1-name NAME] [--home-url URL]`.
@@ -74,13 +74,13 @@ re-implemented here:
 ## 3. Restore verification (item 3)
 
 - Tool: `python3 bin/restore_drill_d1_home.py --out <scratch.db>
-  --d1-name fleet-queue-backup` (with `TURSO_HOME_TOKEN` in the
+--d1-name fleet-queue-backup` (with `TURSO_HOME_TOKEN` in the
   environment).
 - It reads the home's committed import record, loads every recorded table
   out of the home over the libsql HTTP API into a local SQLite file (the
   leg's "local SQLite equivalent" scratch target), and verifies the rebuilt
   per-table row counts against the record. It must end with `counts match
-  the import record`; any difference exits non-zero. The drill never writes
+the import record`; any difference exits non-zero. The drill never writes
   to the home or to any production store.
 - The rebuilt SQLite file is a faithful copy of the D1 database's content;
   loading it into a scratch D1 via the D1 import API is the disaster path if

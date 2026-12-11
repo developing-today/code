@@ -223,7 +223,7 @@ describe("async read path parity with the synchronous handler", () => {
 });
 
 describe("worker entry", () => {
-  test("uses the tenant D1 binding for hosted reads", async () => {
+  test("fails closed when OAuth and central tenant routing are not configured", async () => {
     const queries: { sql: string; args: unknown[] }[] = [];
     const d1 = {
       prepare(sql: string) {
@@ -241,12 +241,11 @@ describe("worker entry", () => {
         return statement;
       },
     };
-    const env = { PM_TENANT_D1: d1 } as unknown as Parameters<typeof handlePmServiceFetch>[1];
+    const env = { PM_TENANT_US_D1: d1 } as unknown as Parameters<typeof handlePmServiceFetch>[1];
     const response = await handlePmServiceFetch(new Request("https://pm.test/api/projects.json"), env);
 
-    expect(response.status).toBe(200);
-    expect(queries.length).toBeGreaterThan(0);
-    expect(queries.every(({ sql }) => /^\s*SELECT\b/i.test(sql))).toBe(true);
+    expect(response.status).toBe(503);
+    expect(queries).toHaveLength(0);
   });
 
   test("/health reports the commit and age of its deployment", async () => {
@@ -278,10 +277,10 @@ describe("worker entry", () => {
     }
   });
 
-  test("API routes answer an honest 503 until the tenant store is configured", async () => {
+  test("API routes fail closed until browser OAuth is configured", async () => {
     const res = await handlePmServiceFetch(new Request("https://pm.test/api/projects.json"), {});
     expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ error: "pm-service tenant store is not configured" });
+    expect(await res.json()).toEqual({ error: "browser login is not configured" });
   });
 });
 

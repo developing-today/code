@@ -274,7 +274,7 @@ impl KeyRegistry {
     /// First registration wins: if ANY fingerprint in the set already
     /// identifies a row, the presentation rejects and the existing row
     /// and grant are untouched.
-    pub fn register(
+    pub(crate) fn register(
         &mut self,
         storefront_id: &str,
         fingerprints: &[String],

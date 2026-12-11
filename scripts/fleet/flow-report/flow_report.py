@@ -118,7 +118,13 @@ class ToolError(Exception):
 
 
 def parse_time(value: str) -> dt.datetime:
-    return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        # A stamp without a zone has no knowable age: refuse the
+        # scoreboard (ToolError -> exit 3) instead of crashing on an
+        # aware/naive comparison or counting it under a guessed zone.
+        raise ToolError(f"timestamp has no timezone: {value!r}")
+    return parsed
 
 
 def iso_week(value: str) -> str:
@@ -440,7 +446,7 @@ def issue_fetch_started_at(rows: list[dict]) -> str | None:
         return None
     try:
         parsed = parse_time(stamp)
-    except ValueError:
+    except (ValueError, ToolError):
         return None
     return parsed.isoformat() if parsed.tzinfo is not None else None
 

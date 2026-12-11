@@ -1,4 +1,4 @@
-{"from": "client", "frame": {"type": "join", "capability": "guest-capability", "after": null, "world": null, "screen_patches": true, "screen_msgpack": true, "screen_compress": true, "device_input": {"keys": 128, "encoder": false, "pointer": true, "text_entry": "keyboard"}}}
+{"from": "client", "frame": {"type": "join", "capability": "guest-capability", "expected_module_hash": "abababababababababababababababababababababababababababababababab", "expected_release_identity": "9b448c995506a5ae31d035823a2b92e05ff54bf38b5b5b6e9ffa1b9621398602", "after": null, "world": null, "screen_patches": true, "screen_msgpack": true, "screen_compress": true, "device_input": {"keys": 128, "encoder": false, "pointer": true, "text_entry": "keyboard"}}}
 {"from": "client", "frame": {"type": "resize", "width": 1, "height": 1}}
 {"from": "server", "frame": {"type": "snapshot", "snapshot": {"world_id": "lobby", "current_sequence": 4, "participants": [{"id": 1, "display_name": "ada"}], "seed": 0}}}
 {"from": "client", "frame": {"type": "records", "capability": "guest-capability"}}

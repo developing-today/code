@@ -46,7 +46,19 @@
 //! recorded in the spec as §6.3. Ingest itself (§6.2 step 4) lives
 //! in [`crate::hosted_ingest`], downstream of a verified import.
 
+use std::fmt as admission_fmt;
+use std::path::Path;
+use std::sync::Arc;
+
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
+use id_core::signed_envelope::{Envelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -189,6 +201,106 @@ impl ExportBlob {
     }
 }
 
+/// Source of the full-snapshot event set (#15538).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EventLogResidency {
+    /// Durable Object event log.
+    Do,
+    /// Per-tenant D1 event log.
+    D1,
+}
+
+/// Event target emitted by the hosted full-snapshot producer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportEventWatermark {
+    /// Store the snapshot was read from.
+    pub residency: EventLogResidency,
+    /// Applied-event count across all authors, NOT a sequence or bookmark.
+    /// This contract does not describe delta exports.
+    pub watermark: u64,
+}
+
+/// Authenticated replay targets for a two-source full snapshot (#15538).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportWatermarks {
+    /// Full-snapshot applied-event target.
+    pub events: ExportEventWatermark,
+    /// UserDO committed mutation head for the KV/meta snapshot.
+    pub state: u64,
+}
+
+/// Format tag of the v1 state payload (#15538 state-payload design §6).
+/// It is the payload's `format`, the [`state_digest`] domain and the
+/// manifest's canonical-bytes extension tag; a v2 changes all three.
+pub const HOSTED_STATE_FORMAT_V1: &str = "hosted-state/v1";
+
+/// Longest key the UserDO `kv` table accepts, in bytes.
+pub const STATE_KEY_MAX_LEN: usize = 128;
+
+/// One UserDO `kv` row, carried verbatim.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateKvEntry {
+    /// Row key, `[A-Za-z0-9._-]{1,128}`.
+    pub key: String,
+    /// Row value: the UTF-8 text the UserDO stored. Under client-side
+    /// encryption it is whatever the client wrote; the format never
+    /// looks inside it.
+    pub value: String,
+}
+
+/// The state half of a two-source full snapshot (#15538): the tenant's
+/// UserDO `kv` rows at the signed state head. No `meta` row travels;
+/// those are the producing object's own operational state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportState {
+    /// Payload format tag. v1 is exactly [`HOSTED_STATE_FORMAT_V1`].
+    pub format: String,
+    /// The UserDO head these rows were read at. Must equal
+    /// `manifest.watermarks.state`.
+    pub watermark: u64,
+    /// Every `kv` row, sorted by key bytes, keys unique.
+    pub kv: Vec<StateKvEntry>,
+}
+
+/// True when `key` is a key the UserDO `kv` table could hold.
+#[must_use]
+pub fn state_key_valid(key: &str) -> bool {
+    (1..=STATE_KEY_MAX_LEN).contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// True when every key is valid and the rows are strictly increasing
+/// by key bytes (sorted, no duplicates).
+fn state_entries_canonical(kv: &[StateKvEntry]) -> bool {
+    kv.iter().all(|entry| state_key_valid(&entry.key))
+        && kv
+            .windows(2)
+            .all(|pair| pair[0].key.as_bytes() < pair[1].key.as_bytes())
+}
+
+/// SHA-256 (hex) over the v1 state rows: the domain
+/// [`HOSTED_STATE_FORMAT_V1`], then for each entry in order the 8-byte
+/// big-endian length and bytes of its key, then of its value.
+#[must_use]
+pub fn state_digest(kv: &[StateKvEntry]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(HOSTED_STATE_FORMAT_V1.as_bytes());
+    for entry in kv {
+        hasher.update((entry.key.len() as u64).to_be_bytes());
+        hasher.update(entry.key.as_bytes());
+        hasher.update((entry.value.len() as u64).to_be_bytes());
+        hasher.update(entry.value.as_bytes());
+    }
+    hex_encode(&hasher.finalize())
+}
+
 /// The export manifest (§6.1 item 4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportManifest {
@@ -213,6 +325,18 @@ pub struct ExportManifest {
     /// The §7 client-side-encryption choice in force for the binding:
     /// when true, object payloads and blob contents are ciphertext.
     pub client_side_encryption: bool,
+    /// Optional two-source full-snapshot replay targets. Absent on legacy
+    /// event/blob-only exports; presence is authenticated, not inferred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watermarks: Option<ExportWatermarks>,
+    /// Number of state rows, present exactly when the export carries
+    /// a `state` section (#15538).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_count: Option<u64>,
+    /// [`state_digest`] of the state rows, present exactly when the
+    /// export carries a `state` section (#15538).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_digest: Option<String>,
     /// Signature over [`ExportManifest::canonical_bytes`], hex: the
     /// user's root key, or the service key when `unkeyed_export`.
     pub signature: String,
@@ -249,6 +373,31 @@ impl ExportManifest {
             out.extend_from_slice(&(field.len() as u64).to_be_bytes());
             out.extend_from_slice(field.as_bytes());
         }
+        // No extension when absent: legacy canonical bytes remain exact.
+        if let Some(marks) = &self.watermarks {
+            fingerprint_field(&mut out, "two-source-full-snapshot/v1");
+            fingerprint_field(
+                &mut out,
+                match marks.events.residency {
+                    EventLogResidency::Do => "do",
+                    EventLogResidency::D1 => "d1",
+                },
+            );
+            fingerprint_field(&mut out, &marks.events.watermark.to_string());
+            fingerprint_field(&mut out, &marks.state.to_string());
+        }
+        // Likewise no state extension when absent, so a two-source
+        // export without state keeps its exact canonical bytes.
+        if self.state_count.is_some() || self.state_digest.is_some() {
+            fingerprint_field(&mut out, HOSTED_STATE_FORMAT_V1);
+            fingerprint_field(
+                &mut out,
+                &self
+                    .state_count
+                    .map_or_else(String::new, |count| count.to_string()),
+            );
+            fingerprint_field(&mut out, self.state_digest.as_deref().unwrap_or(""));
+        }
         out
     }
 }
@@ -273,6 +422,10 @@ pub struct HostedExport {
     /// Producing service's public key, hex: verifies the binding
     /// attestation, rebind records, and an `unkeyed_export` manifest.
     pub service_public_key: String,
+    /// The UserDO `kv` half of a two-source full snapshot, when the
+    /// producer carried it (#15538). Absent on legacy exports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<ExportState>,
 }
 
 /// A named import refusal (§6.2): verification failed at the named
@@ -336,6 +489,24 @@ pub enum ExportError {
     /// nor the manifest digest, so verification derives the
     /// citations from the envelope itself (#13289).
     BlobCitationMismatch,
+    /// The export carries a `state` section but its manifest names no
+    /// two-source watermarks, so the state head is unauthenticated.
+    StateWithoutWatermarks,
+    /// The `state` section and the manifest's `state_count` /
+    /// `state_digest` are not both present or both absent.
+    StateManifestMismatch,
+    /// The state payload's format tag is not one this verifier reads;
+    /// nothing is ingested rather than dropping the state.
+    StateFormatUnsupported,
+    /// The state payload's watermark is not the signed state head.
+    StateWatermarkMismatch,
+    /// The number of state rows is not the signed `state_count`.
+    StateCountMismatch,
+    /// The state rows do not hash to the signed `state_digest`.
+    StateDigestMismatch,
+    /// A state row is out of key order, duplicates a key, or has a key
+    /// outside `[A-Za-z0-9._-]{1,128}`.
+    StateEntryInvalid,
 }
 
 impl std::fmt::Display for ExportError {
@@ -407,6 +578,29 @@ impl std::fmt::Display for ExportError {
                     "object's blob references do not match its envelope's content citations"
                 )
             }
+            Self::StateWithoutWatermarks => {
+                write!(f, "export carries state but its manifest has no watermarks")
+            }
+            Self::StateManifestMismatch => write!(
+                f,
+                "state section and manifest state count and digest are not both present"
+            ),
+            Self::StateFormatUnsupported => {
+                write!(f, "state payload format is not hosted-state/v1")
+            }
+            Self::StateWatermarkMismatch => {
+                write!(f, "state payload watermark is not the signed state head")
+            }
+            Self::StateCountMismatch => {
+                write!(f, "state row count does not match the manifest")
+            }
+            Self::StateDigestMismatch => {
+                write!(f, "state rows do not match the manifest state digest")
+            }
+            Self::StateEntryInvalid => write!(
+                f,
+                "state rows are out of order, duplicated, or have an invalid key"
+            ),
         }
     }
 }
@@ -444,6 +638,8 @@ pub struct VerifiedImport {
     /// Canonical fingerprint of the exact verified export
     /// ([`export_fingerprint`]).
     export_fingerprint: String,
+    /// Authenticated full-snapshot targets, when present.
+    watermarks: Option<ExportWatermarks>,
 }
 
 impl VerifiedImport {
@@ -488,6 +684,12 @@ impl VerifiedImport {
     #[must_use]
     pub fn client_side_encryption(&self) -> bool {
         self.client_side_encryption
+    }
+
+    /// Authenticated full-snapshot targets; no replay is implied by verification.
+    #[must_use]
+    pub fn watermarks(&self) -> Option<&ExportWatermarks> {
+        self.watermarks.as_ref()
     }
 
     /// Canonical fingerprint of the exact verified export.
@@ -620,6 +822,19 @@ pub fn export_fingerprint(export: &HostedExport) -> String {
     for blob in blobs {
         fingerprint_bytes(&mut out, &blob.bytes);
     }
+    // The state half, when carried: format, head and every row, so a
+    // token cannot move to an export whose state was swapped. Nothing
+    // is appended when absent, keeping legacy fingerprints exact.
+    if let Some(state) = &export.state {
+        fingerprint_field(&mut out, "state");
+        fingerprint_field(&mut out, &state.format);
+        fingerprint_field(&mut out, &state.watermark.to_string());
+        fingerprint_field(&mut out, &state.kv.len().to_string());
+        for entry in &state.kv {
+            fingerprint_field(&mut out, &entry.key);
+            fingerprint_field(&mut out, &entry.value);
+        }
+    }
     hex_encode(&Sha256::digest(&out))
 }
 
@@ -656,6 +871,9 @@ pub fn build_export(
         objects_digest: objects_digest(&objects),
         unkeyed_export: user_key.is_none(),
         client_side_encryption: binding.client_side_encryption,
+        watermarks: None,
+        state_count: None,
+        state_digest: None,
         signature: String::new(),
     };
     let signature = match user_key {
@@ -670,7 +888,141 @@ pub fn build_export(
         binding: binding.clone(),
         rebind_records,
         service_public_key: hex_encode(&service.service_public_key()),
+        state: None,
     }
+}
+
+/// Assemble a two-source full snapshot, authenticating the producer's
+/// event and UserDO state targets. The wire shape matches the hosted
+/// producer's `watermarks`; callers must pass them explicitly, not drop
+/// them through the legacy event/blob-only builder.
+///
+/// # Errors
+/// Returns [`ExportError::CountMismatch`] if the event target is not the
+/// full snapshot's object count. Delta/bookmark semantics are unsupported.
+#[allow(clippy::too_many_arguments)]
+pub fn build_two_source_export(
+    service: &HostedBindingService,
+    binding: &BindingRecord,
+    rebind_records: Vec<RebindRecord>,
+    objects: Vec<ExportObject>,
+    blobs: Vec<ExportBlob>,
+    user_key: Option<&SigningKey>,
+    export_id: impl Into<String>,
+    created_at: impl Into<String>,
+    watermarks: ExportWatermarks,
+) -> Result<HostedExport, ExportError> {
+    build_two_source_export_with_state(
+        service,
+        binding,
+        rebind_records,
+        objects,
+        blobs,
+        user_key,
+        export_id,
+        created_at,
+        watermarks,
+        None,
+    )
+}
+
+/// [`build_two_source_export`] carrying the UserDO `kv` rows read at
+/// `watermarks.state` (#15538). The rows are sorted by key bytes; the
+/// manifest commits to their count and [`state_digest`] and the
+/// payload's watermark is the signed state head. `None` builds the
+/// state-less two-source export, byte-identical to
+/// [`build_two_source_export`].
+///
+/// # Errors
+/// Returns [`ExportError::CountMismatch`] as [`build_two_source_export`]
+/// does, and [`ExportError::StateEntryInvalid`] when a key is invalid
+/// or appears twice.
+#[allow(clippy::too_many_arguments)]
+pub fn build_two_source_export_with_state(
+    service: &HostedBindingService,
+    binding: &BindingRecord,
+    rebind_records: Vec<RebindRecord>,
+    objects: Vec<ExportObject>,
+    blobs: Vec<ExportBlob>,
+    user_key: Option<&SigningKey>,
+    export_id: impl Into<String>,
+    created_at: impl Into<String>,
+    watermarks: ExportWatermarks,
+    state_kv: Option<Vec<StateKvEntry>>,
+) -> Result<HostedExport, ExportError> {
+    if watermarks.events.watermark != objects.len() as u64 {
+        return Err(ExportError::CountMismatch);
+    }
+    let state = match state_kv {
+        Some(mut kv) => {
+            kv.sort_by(|a, b| a.key.as_bytes().cmp(b.key.as_bytes()));
+            if !state_entries_canonical(&kv) {
+                return Err(ExportError::StateEntryInvalid);
+            }
+            Some(ExportState {
+                format: HOSTED_STATE_FORMAT_V1.to_owned(),
+                watermark: watermarks.state,
+                kv,
+            })
+        }
+        None => None,
+    };
+    let mut export = build_export(
+        service,
+        binding,
+        rebind_records,
+        objects,
+        blobs,
+        user_key,
+        export_id,
+        created_at,
+    );
+    export.manifest.watermarks = Some(watermarks);
+    if let Some(state) = &state {
+        export.manifest.state_count = Some(state.kv.len() as u64);
+        export.manifest.state_digest = Some(state_digest(&state.kv));
+    }
+    export.state = state;
+    let signature = match user_key {
+        Some(key) => key.sign(&export.manifest.canonical_bytes()).to_bytes(),
+        None => service.sign_service_bytes(&export.manifest.canonical_bytes()),
+    };
+    export.manifest.signature = hex_encode(&signature);
+    Ok(export)
+}
+
+/// Step 3 for the state half (#15538): the `state` section, when
+/// carried, is exactly the rows the signed manifest commits to.
+fn verify_state(export: &HostedExport) -> Result<(), ExportError> {
+    let manifest = &export.manifest;
+    let Some(state) = &export.state else {
+        if manifest.state_count.is_some() || manifest.state_digest.is_some() {
+            return Err(ExportError::StateManifestMismatch);
+        }
+        return Ok(());
+    };
+    let Some(marks) = &manifest.watermarks else {
+        return Err(ExportError::StateWithoutWatermarks);
+    };
+    let (Some(count), Some(digest)) = (manifest.state_count, &manifest.state_digest) else {
+        return Err(ExportError::StateManifestMismatch);
+    };
+    if state.format != HOSTED_STATE_FORMAT_V1 {
+        return Err(ExportError::StateFormatUnsupported);
+    }
+    if state.watermark != marks.state {
+        return Err(ExportError::StateWatermarkMismatch);
+    }
+    if !state_entries_canonical(&state.kv) {
+        return Err(ExportError::StateEntryInvalid);
+    }
+    if state.kv.len() as u64 != count {
+        return Err(ExportError::StateCountMismatch);
+    }
+    if state_digest(&state.kv) != *digest {
+        return Err(ExportError::StateDigestMismatch);
+    }
+    Ok(())
 }
 
 /// Verify an export before ingesting anything (§6.2 steps 1–3).
@@ -777,12 +1129,17 @@ pub fn verify_import(
     // its own verified envelope, all before ingest.
     if manifest.object_count != export.objects.len() as u64
         || manifest.blob_count != export.blobs.len() as u64
+        || manifest
+            .watermarks
+            .as_ref()
+            .is_some_and(|marks| marks.events.watermark != export.objects.len() as u64)
     {
         return Err(ExportError::CountMismatch);
     }
     if objects_digest(&export.objects) != manifest.objects_digest {
         return Err(ExportError::ObjectsDigestMismatch);
     }
+    verify_state(export)?;
     let mut chain_keys: Vec<&str> = vec![binding.iroh_id.as_str()];
     chain_keys.extend(binding.history.iter().map(|e| e.iroh_id.as_str()));
     // Blob bytes are verified and indexed by citation identity
@@ -881,7 +1238,202 @@ pub fn verify_import(
         unkeyed_export: manifest.unkeyed_export,
         client_side_encryption: manifest.client_side_encryption,
         export_fingerprint: export_fingerprint(export),
+        watermarks: manifest.watermarks.clone(),
     })
+}
+
+/// Signing domain of the hosted-export import carrier envelope
+/// (P-ING-05, issue #10192): the payload is the UTF-8 JSON encoding
+/// of a [`HostedExport`].
+pub const HOSTED_IMPORT_DOMAIN: &str = "id/hosted-export/import";
+
+/// Hosted export import ingress routed through the fixed admission
+/// pipeline (P-ING-05, issue #10192).
+///
+/// The carrier gate enforces domain separation, JSON decoding of
+/// [`HostedExport`], signer binding against the export's trust-class
+/// signing key (`binding.iroh_id` for keyed exports,
+/// `service_public_key` for `unkeyed_export`), and full
+/// [`verify_import`] verification before any prepare hook runs, any
+/// replay-ledger entry is written, or the commit closure executes.
+pub struct HostedImportAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl admission_fmt::Debug for HostedImportAdmission {
+    fn fmt(&self, f: &mut admission_fmt::Formatter<'_>) -> admission_fmt::Result {
+        f.debug_struct("HostedImportAdmission")
+            .finish_non_exhaustive()
+    }
+}
+
+impl HostedImportAdmission {
+    /// Builds an admission adapter over a ready pipeline. The
+    /// pipeline's gate policy must admit [`HOSTED_IMPORT_DOMAIN`];
+    /// any other domain is refused at the carrier gate.
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable hosted-import admission adapter persisting
+    /// its operation ledger at `dir/admission-ledger` and outbox
+    /// journal at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits a signed hosted-export import carrier through the
+    /// fixed pipeline and runs `commit` only after carrier
+    /// verification, envelope verification, replay checks, ordered
+    /// prepare hooks, and commit-time reauthorization all succeed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused.
+    pub fn admit_import<T>(
+        &self,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        confirm_untrusted: bool,
+        context: &AdmissionContext,
+        commit: impl FnOnce(&HostedExport, &VerifiedImport) -> Result<T, String>,
+    ) -> Result<HostedImportAdmissionOutcome<T>, LifecycleRejection> {
+        let (export, verified) = check_import_carrier(envelope, confirm_untrusted)?;
+
+        let mut result_slot: Option<T> = None;
+        let outcome = self
+            .pipeline
+            .run(operation_id, envelope, context, |_commit| {
+                let committed = commit(&export, &verified)?;
+                result_slot = Some(committed);
+                Ok(())
+            })?;
+
+        match outcome {
+            PipelineOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+            } => match result_slot {
+                Some(result) => Ok(HostedImportAdmissionOutcome::Committed {
+                    receipt,
+                    annotations,
+                    pending_outbox,
+                    follow_ups,
+                    policy_epoch,
+                    verified,
+                    result,
+                }),
+                None => Err(LifecycleRejection::CommitFailed {
+                    problem: "the commit step did not record its import outcome".to_owned(),
+                }),
+            },
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                Ok(HostedImportAdmissionOutcome::AlreadyCommitted { receipt })
+            }
+        }
+    }
+}
+
+/// The outcome of one pipeline-backed hosted-export import admission.
+#[derive(Debug)]
+pub enum HostedImportAdmissionOutcome<T> {
+    /// The import committed in this run.
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The verified import summary produced by [`verify_import`].
+        verified: VerifiedImport,
+        /// The caller's commit-step result.
+        result: T,
+    },
+    /// The operation was already committed by an earlier run; no
+    /// hook ran and `commit` was not invoked again.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn check_import_carrier(
+    envelope: &Envelope,
+    confirm_untrusted: bool,
+) -> Result<(HostedExport, VerifiedImport), LifecycleRejection> {
+    if envelope.body.domain != HOSTED_IMPORT_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the hosted import carrier domain",
+            },
+        )));
+    }
+    let export: HostedExport = serde_json::from_slice(&envelope.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a decodable hosted export JSON payload",
+        }))
+    })?;
+    let expected_key_hex = if export.manifest.unkeyed_export {
+        export.service_public_key.as_str()
+    } else {
+        export.binding.iroh_id.as_str()
+    };
+    if hex_encode(&envelope.body.key) != expected_key_hex {
+        return Err(LifecycleRejection::Gate(
+            AdmissionRejection::SignerBinding {
+                signer_id: envelope.body.signer_id.clone(),
+                problem: "the envelope signer does not match the export authority key",
+            },
+        ));
+    }
+    let verified = verify_import(&export, confirm_untrusted).map_err(map_export_error)?;
+    Ok((export, verified))
+}
+
+fn map_export_error(err: ExportError) -> LifecycleRejection {
+    let rejection = match err {
+        ExportError::ManifestSignatureInvalid
+        | ExportError::BindingKeySignatureInvalid
+        | ExportError::BindingAttestationInvalid
+        | ExportError::ObjectSignatureInvalid => AdmissionRejection::BadSignature,
+        ExportError::UnkeyedNotConfirmed => AdmissionRejection::Policy {
+            problem: err.to_string(),
+        },
+        _ => AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "failed hosted export verification",
+        }),
+    };
+    LifecycleRejection::Gate(rejection)
 }
 
 #[cfg(test)]
@@ -980,6 +1532,153 @@ mod tests {
             CREATED,
         );
         (svc, export)
+    }
+
+    #[test]
+    fn unsigned_two_source_watermarks_are_refused() {
+        // Oracle: adding unauthenticated replay targets must invalidate the
+        // manifest, not silently erase them during JSON decoding (#15538).
+        let (_, export) = sample_export(None);
+        let mut wire = serde_json::to_value(&export).unwrap();
+        wire["manifest"]["watermarks"] = serde_json::json!({
+            "events": { "residency": "d1", "watermark": 1 },
+            "state": 42
+        });
+        let altered: HostedExport = serde_json::from_value(wire).unwrap();
+        assert_eq!(
+            verify_import(&altered, false),
+            Err(ExportError::ManifestSignatureInvalid)
+        );
+    }
+
+    #[test]
+    fn two_source_targets_round_trip_and_every_mutation_breaks_authentication() {
+        // Oracle: the exact signed full-snapshot targets survive the wire;
+        // changing either target, source, or presence breaks verification.
+        let (svc, legacy) = sample_export(None);
+        let legacy_bytes = legacy.manifest.canonical_bytes();
+        let mut legacy_wire = serde_json::to_value(&legacy).unwrap();
+        legacy_wire["manifest"]
+            .as_object_mut()
+            .unwrap()
+            .remove("watermarks");
+        let decoded: HostedExport = serde_json::from_value(legacy_wire).unwrap();
+        assert_eq!(decoded.manifest.canonical_bytes(), legacy_bytes);
+        assert!(verify_import(&decoded, false).is_ok());
+
+        for residency in [EventLogResidency::Do, EventLogResidency::D1] {
+            for state in [0, 1, u64::MAX] {
+                let marks = ExportWatermarks {
+                    events: ExportEventWatermark {
+                        residency,
+                        watermark: 1,
+                    },
+                    state,
+                };
+                let export = build_two_source_export(
+                    &svc,
+                    &legacy.binding,
+                    vec![],
+                    legacy.objects.clone(),
+                    legacy.blobs.clone(),
+                    Some(&root_key(21)),
+                    "two-source",
+                    CREATED,
+                    marks.clone(),
+                )
+                .unwrap();
+                let wire = serde_json::to_vec(&export).unwrap();
+                let decoded: HostedExport = serde_json::from_slice(&wire).unwrap();
+                assert_eq!(
+                    verify_import(&decoded, false).unwrap().watermarks(),
+                    Some(&marks)
+                );
+                let mut variants = vec![decoded.clone(); 4];
+                variants[0].manifest.watermarks.as_mut().unwrap().state ^= 1;
+                variants[1]
+                    .manifest
+                    .watermarks
+                    .as_mut()
+                    .unwrap()
+                    .events
+                    .watermark += 1;
+                variants[2]
+                    .manifest
+                    .watermarks
+                    .as_mut()
+                    .unwrap()
+                    .events
+                    .residency = match residency {
+                    EventLogResidency::Do => EventLogResidency::D1,
+                    EventLogResidency::D1 => EventLogResidency::Do,
+                };
+                variants[3].manifest.watermarks = None;
+                for altered in variants {
+                    assert_eq!(
+                        verify_import(&altered, false),
+                        Err(ExportError::ManifestSignatureInvalid)
+                    );
+                    assert_ne!(export_fingerprint(&decoded), export_fingerprint(&altered));
+                }
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn signed_state_target_cannot_be_substituted(state in proptest::prelude::any::<u64>()) {
+            // Oracle: changing any bit of a signed state target changes the
+            // canonical transcript and invalidates the signature.
+            let (svc, legacy) = sample_export(None);
+            let mut export = build_two_source_export(
+                &svc, &legacy.binding, vec![], legacy.objects, legacy.blobs,
+                Some(&root_key(21)), "generated", CREATED,
+                ExportWatermarks {
+                    events: ExportEventWatermark { residency: EventLogResidency::D1, watermark: 1 },
+                    state,
+                },
+            ).unwrap();
+            proptest::prop_assert!(verify_import(&export, false).is_ok());
+            export.manifest.watermarks.as_mut().unwrap().state = state ^ 1;
+            proptest::prop_assert_eq!(verify_import(&export, false), Err(ExportError::ManifestSignatureInvalid));
+        }
+    }
+
+    #[test]
+    fn signed_full_snapshot_count_must_match_received_events() {
+        // Oracle: this producer contract is an applied-event count, not a
+        // per-chain sequence/bookmark. A signed contradictory count refuses.
+        let (svc, mut export) = sample_export(None);
+        export.manifest.watermarks = Some(ExportWatermarks {
+            events: ExportEventWatermark {
+                residency: EventLogResidency::D1,
+                watermark: 2,
+            },
+            state: 3,
+        });
+        export.manifest.signature = hex_encode(
+            &root_key(21)
+                .sign(&export.manifest.canonical_bytes())
+                .to_bytes(),
+        );
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::CountMismatch)
+        );
+        assert_eq!(
+            build_two_source_export(
+                &svc,
+                &export.binding,
+                vec![],
+                export.objects.clone(),
+                export.blobs.clone(),
+                Some(&root_key(21)),
+                "invalid",
+                CREATED,
+                export.manifest.watermarks.unwrap(),
+            ),
+            Err(ExportError::CountMismatch)
+        );
     }
 
     #[test]
@@ -1814,5 +2513,316 @@ mod tests {
         let verified = verify_import(&received, false).unwrap();
         assert_eq!(verified.object_count(), 2);
         assert_eq!(verified.blob_count(), 2);
+    }
+
+    // ---- #15538 state payload (state-payload design §9) ----
+
+    fn kv(key: &str, value: &str) -> StateKvEntry {
+        StateKvEntry {
+            key: key.to_owned(),
+            value: value.to_owned(),
+        }
+    }
+
+    fn state_marks(state: u64) -> ExportWatermarks {
+        ExportWatermarks {
+            events: ExportEventWatermark {
+                residency: EventLogResidency::D1,
+                watermark: 1,
+            },
+            state,
+        }
+    }
+
+    /// A signed two-source export over `sample_export`'s one object,
+    /// carrying `rows` at state head 7.
+    fn state_export(rows: Vec<StateKvEntry>) -> HostedExport {
+        let (svc, legacy) = sample_export(None);
+        build_two_source_export_with_state(
+            &svc,
+            &legacy.binding,
+            vec![],
+            legacy.objects,
+            legacy.blobs,
+            Some(&root_key(21)),
+            "with-state",
+            CREATED,
+            state_marks(7),
+            Some(rows),
+        )
+        .unwrap()
+    }
+
+    fn resign(export: &mut HostedExport) {
+        export.manifest.signature = hex_encode(
+            &root_key(21)
+                .sign(&export.manifest.canonical_bytes())
+                .to_bytes(),
+        );
+    }
+
+    fn golden_manifest() -> ExportManifest {
+        ExportManifest {
+            export_id: "golden-export".to_owned(),
+            binding_id: "binding-golden".to_owned(),
+            iroh_id: "ab".repeat(32),
+            created_at: "2026-12-09T00:00:00Z".to_owned(),
+            object_count: 3,
+            blob_count: 1,
+            objects_digest: "cd".repeat(32),
+            unkeyed_export: false,
+            client_side_encryption: true,
+            watermarks: None,
+            state_count: None,
+            state_digest: None,
+            signature: String::new(),
+        }
+    }
+
+    #[test]
+    fn manifests_without_state_keep_their_exact_canonical_bytes() {
+        // Oracle: hashes computed independently from the pre-#15538
+        // encoding. A legacy manifest and a two-source manifest without
+        // state must not move a byte, so every existing signature holds.
+        let mut manifest = golden_manifest();
+        assert_eq!(
+            hex_encode(&Sha256::digest(manifest.canonical_bytes())),
+            "34b47bdabda3a4dec67baedc26751032e2ae5d9e9d1d7ad54383ff318dc4060b"
+        );
+        manifest.watermarks = Some(ExportWatermarks {
+            events: ExportEventWatermark {
+                residency: EventLogResidency::D1,
+                watermark: 3,
+            },
+            state: 7,
+        });
+        assert_eq!(
+            hex_encode(&Sha256::digest(manifest.canonical_bytes())),
+            "eb5bc9c48155b189a1178db61da71df1b6e2634365b6a891d2d14eb99d60a03f"
+        );
+        // The state extension is the design's exact layout.
+        let rows = vec![kv("a.b", "1"), kv("z_z", "two")];
+        assert_eq!(
+            state_digest(&rows),
+            "6e1616d8e9832a7a6efe84f570503f03ce819251459662e8e6884a5135577096"
+        );
+        manifest.state_count = Some(2);
+        manifest.state_digest = Some(state_digest(&rows));
+        assert_eq!(
+            hex_encode(&Sha256::digest(manifest.canonical_bytes())),
+            "1b478b73337c149f4d7e0ffd19314a5ee1b64c740ec58709c1d0251f88f03239"
+        );
+    }
+
+    #[test]
+    fn state_less_exports_verify_and_omit_state_on_the_wire() {
+        let (svc, legacy) = sample_export(None);
+        let wire = serde_json::to_value(&legacy).unwrap();
+        assert!(wire.get("state").is_none());
+        assert!(wire["manifest"].get("state_count").is_none());
+        assert!(wire["manifest"].get("state_digest").is_none());
+        let plain = build_two_source_export(
+            &svc,
+            &legacy.binding,
+            vec![],
+            legacy.objects.clone(),
+            legacy.blobs.clone(),
+            Some(&root_key(21)),
+            "plain",
+            CREATED,
+            state_marks(7),
+        )
+        .unwrap();
+        let none = build_two_source_export_with_state(
+            &svc,
+            &legacy.binding,
+            vec![],
+            legacy.objects.clone(),
+            legacy.blobs.clone(),
+            Some(&root_key(21)),
+            "plain",
+            CREATED,
+            state_marks(7),
+            None,
+        )
+        .unwrap();
+        assert_eq!(plain, none);
+        assert!(plain.state.is_none());
+        assert!(verify_import(&plain, false).is_ok());
+    }
+
+    #[test]
+    fn state_rows_round_trip_sorted_and_signed() {
+        let export = state_export(vec![kv("zeta", "last"), kv("Alpha", "A"), kv("a-b", "")]);
+        let state = export.state.as_ref().unwrap();
+        assert_eq!(state.format, HOSTED_STATE_FORMAT_V1);
+        assert_eq!(state.watermark, 7);
+        let keys: Vec<&str> = state.kv.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, ["Alpha", "a-b", "zeta"]);
+        assert_eq!(export.manifest.state_count, Some(3));
+        assert_eq!(
+            export.manifest.state_digest.as_deref(),
+            Some(state_digest(&state.kv).as_str())
+        );
+        let wire = serde_json::to_vec(&export).unwrap();
+        let decoded: HostedExport = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(decoded, export);
+        assert!(verify_import(&decoded, false).is_ok());
+        // An empty kv table is a valid, signed state half.
+        assert!(verify_import(&state_export(Vec::new()), false).is_ok());
+    }
+
+    #[test]
+    fn state_payload_rejects_unknown_fields() {
+        let export = state_export(vec![kv("k", "v")]);
+        let mut wire = serde_json::to_value(&export).unwrap();
+        wire["state"]["meta"] = serde_json::json!([{ "key": "store_seq", "value": "9" }]);
+        assert!(serde_json::from_value::<HostedExport>(wire.clone()).is_err());
+        let mut wire = serde_json::to_value(&export).unwrap();
+        wire["state"]["kv"][0]["extra"] = serde_json::json!(1);
+        assert!(serde_json::from_value::<HostedExport>(wire).is_err());
+    }
+
+    #[test]
+    fn signed_state_fields_cannot_be_altered() {
+        let export = state_export(vec![kv("k", "v")]);
+        let mut count = export.clone();
+        count.manifest.state_count = Some(2);
+        let mut digest = export.clone();
+        digest.manifest.state_digest = Some("00".repeat(32));
+        for altered in [count, digest] {
+            assert_eq!(
+                verify_import(&altered, false),
+                Err(ExportError::ManifestSignatureInvalid)
+            );
+        }
+    }
+
+    #[test]
+    fn swapped_state_changes_the_fingerprint() {
+        let export = state_export(vec![kv("k", "v")]);
+        let mut swapped = export.clone();
+        swapped.state.as_mut().unwrap().kv[0].value = "w".to_owned();
+        assert_ne!(export_fingerprint(&export), export_fingerprint(&swapped));
+        let mut legacy = export.clone();
+        legacy.state = None;
+        assert_ne!(export_fingerprint(&export), export_fingerprint(&legacy));
+    }
+
+    #[test]
+    fn state_without_watermarks_is_refused() {
+        let mut export = state_export(vec![kv("k", "v")]);
+        export.manifest.watermarks = None;
+        resign(&mut export);
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::StateWithoutWatermarks)
+        );
+    }
+
+    #[test]
+    fn state_and_manifest_fields_must_travel_together() {
+        // Manifest commits to state the export does not carry.
+        let mut dropped = state_export(vec![kv("k", "v")]);
+        dropped.state = None;
+        assert_eq!(
+            verify_import(&dropped, false),
+            Err(ExportError::StateManifestMismatch)
+        );
+        // State carried, manifest commits to none (signed that way).
+        let mut uncommitted = state_export(vec![kv("k", "v")]);
+        uncommitted.manifest.state_count = None;
+        uncommitted.manifest.state_digest = None;
+        resign(&mut uncommitted);
+        assert_eq!(
+            verify_import(&uncommitted, false),
+            Err(ExportError::StateManifestMismatch)
+        );
+        // Only one of the two signed fields.
+        let mut half = state_export(vec![kv("k", "v")]);
+        half.manifest.state_digest = None;
+        resign(&mut half);
+        assert_eq!(
+            verify_import(&half, false),
+            Err(ExportError::StateManifestMismatch)
+        );
+    }
+
+    #[test]
+    fn unknown_state_format_is_refused_not_dropped() {
+        let mut export = state_export(vec![kv("k", "v")]);
+        export.state.as_mut().unwrap().format = "hosted-state/v2".to_owned();
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::StateFormatUnsupported)
+        );
+    }
+
+    #[test]
+    fn state_watermark_must_be_the_signed_head() {
+        let mut export = state_export(vec![kv("k", "v")]);
+        export.state.as_mut().unwrap().watermark ^= 1;
+        assert_eq!(
+            verify_import(&export, false),
+            Err(ExportError::StateWatermarkMismatch)
+        );
+    }
+
+    #[test]
+    fn state_rows_must_match_the_signed_count_and_digest() {
+        let mut extra = state_export(vec![kv("k", "v")]);
+        extra.state.as_mut().unwrap().kv.push(kv("l", "w"));
+        assert_eq!(
+            verify_import(&extra, false),
+            Err(ExportError::StateCountMismatch)
+        );
+        let mut changed = state_export(vec![kv("k", "v")]);
+        changed.state.as_mut().unwrap().kv[0].value = "w".to_owned();
+        assert_eq!(
+            verify_import(&changed, false),
+            Err(ExportError::StateDigestMismatch)
+        );
+    }
+
+    #[test]
+    fn malformed_state_rows_are_refused() {
+        let long = "k".repeat(STATE_KEY_MAX_LEN + 1);
+        let cases: Vec<Vec<StateKvEntry>> = vec![
+            vec![kv("b", "1"), kv("a", "2")],
+            vec![kv("a", "1"), kv("a", "1")],
+            vec![kv("a b", "1")],
+            vec![kv("", "1")],
+            vec![kv(&long, "1")],
+            vec![kv("caf\u{e9}", "1")],
+        ];
+        for rows in cases {
+            let mut export = state_export(vec![kv("k", "v")]);
+            export.state.as_mut().unwrap().kv = rows.clone();
+            assert_eq!(
+                verify_import(&export, false),
+                Err(ExportError::StateEntryInvalid),
+                "{rows:?}"
+            );
+        }
+        assert!(state_key_valid(&"k".repeat(STATE_KEY_MAX_LEN)));
+        // The producer refuses the same rows rather than signing them.
+        let (svc, legacy) = sample_export(None);
+        for rows in [vec![kv("a", "1"), kv("a", "2")], vec![kv("a b", "1")]] {
+            assert_eq!(
+                build_two_source_export_with_state(
+                    &svc,
+                    &legacy.binding,
+                    vec![],
+                    legacy.objects.clone(),
+                    legacy.blobs.clone(),
+                    Some(&root_key(21)),
+                    "bad",
+                    CREATED,
+                    state_marks(7),
+                    Some(rows),
+                ),
+                Err(ExportError::StateEntryInvalid)
+            );
+        }
     }
 }

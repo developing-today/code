@@ -324,10 +324,7 @@ mod surface {
             .expect("register finish");
         assert_eq!(finish.status(), reqwest::StatusCode::OK);
         let row: serde_json::Value = finish.json().await.expect("row json");
-        let cred_id = row["credential_id"]
-            .as_str()
-            .expect("cred id")
-            .to_string();
+        let cred_id = row["credential_id"].as_str().expect("cred id").to_string();
 
         // An account with no active passkey cannot begin a
         // login (and the answer does not distinguish it from

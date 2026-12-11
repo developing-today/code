@@ -789,6 +789,129 @@ fn the_priority_rung_skips_holds_and_keeps_owner_parks() {
 }
 
 #[test]
+fn the_priority_rung_never_serves_a_standing_hard_stop_issue() {
+    // Oracle (#20592): the epic containers and owner-held issues on the
+    // standing hard-stop list stay out of the priority rung even when
+    // they carry the rung's label and sort first.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "labels=now",
+            vec![ok(json!([
+                issue(1233, &["now"]),
+                issue(16842, &["now"]),
+                issue(19999, &["now"]),
+            ]))],
+        )
+        .on("gh api", vec![ok(json!([]))]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3", "--no-shortlist"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "priority");
+    assert_eq!(out["task"]["issue"], 19999);
+}
+
+#[test]
+fn refill_candidates_never_include_a_standing_hard_stop_issue() {
+    // Oracle (#20592): the refill rung hands the filler its candidates
+    // through the same `candidates` rule, so a hard-stop issue is not
+    // offered as refill material either.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "labels=now",
+            vec![ok(json!([issue(1234, &["now"]), issue(557, &["now"]),]))],
+        )
+        .on("gh api", vec![ok(json!([]))]);
+    fake.seed(vec![entry(900, 5, 10), entry(901, 5, 11)]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "refill");
+    let candidates = out["task"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["issue"], 557);
+}
+
+#[test]
+fn the_priority_rung_never_serves_a_meta_epic_issue() {
+    // Oracle (#20600): an epic/programme container that is NOT in
+    // HARD_STOP_ISSUES stays out of the priority rung. Fixture is
+    // #5350's live label set: meta/epic + epic/* + priority/high,
+    // no hold/busy/tracker label.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "labels=now",
+            vec![ok(json!([
+                issue(5350, &["now", "meta/epic", "epic/atlas", "priority/high"]),
+                issue(19999, &["now"]),
+            ]))],
+        )
+        .on("gh api", vec![ok(json!([]))]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3", "--no-shortlist"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "priority");
+    assert_eq!(out["task"]["issue"], 19999);
+}
+
+#[test]
+fn refill_candidates_never_include_an_epic_container() {
+    // Oracle (#20600): the refill rung goes through the same
+    // `candidates` rule, so an issue carrying only an `epic/*`
+    // programme label (no meta/epic) is not offered as refill
+    // material either.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "labels=now",
+            vec![ok(json!([
+                issue(5350, &["now", "epic/atlas"]),
+                issue(557, &["now"]),
+            ]))],
+        )
+        .on("gh api", vec![ok(json!([]))]);
+    fake.seed(vec![entry(900, 5, 10), entry(901, 5, 11)]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "refill");
+    let candidates = out["task"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["issue"], 557);
+}
+
+#[test]
+fn a_listed_issue_that_became_an_epic_container_is_dropped_at_recheck() {
+    // Oracle (#20600): the hand-out recheck goes through the same
+    // `kept_out` rule, so a listed entry that gained `meta/epic`
+    // since it was listed is dropped, not handed out.
+    let fake = Fake::new();
+    fake.on(INBOX, vec![empty_inbox()])
+        .on(CLAIM, vec![no_claim()])
+        .on(
+            "issues/900",
+            vec![ok(open_issue(900, &["now", "meta/epic"]))],
+        )
+        .on("issues/901", vec![ok(open_issue(901, &["now"]))]);
+    fake.seed(vec![
+        entry(900, 2, 10),
+        entry(901, 2, 11),
+        entry(902, 2, 12),
+        entry(903, 2, 13),
+        entry(904, 2, 14),
+    ]);
+    let (out, code) = run(&fake, &["next", "--agent", "muse-3"]);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(out["rung"], "shortlist");
+    assert_eq!(out["task"]["issue"], 901);
+    assert_eq!(out["task"]["rechecked"], true);
+    let list = shortlist::load(&fake.shortlist_path()).unwrap();
+    assert!(!list.has("developing-today/code", 900));
+}
+
+#[test]
 fn nothing_on_any_rung_is_exit_five_with_every_rung_accounted_for() {
     let fake = Fake::new();
     fake.on(INBOX, vec![empty_inbox()])
@@ -1948,6 +2071,30 @@ fn a_compound_build_command_uses_one_lock_and_a_shared_workspace_lane() {
     assert!(command.contains("cargo test -p"));
 }
 
+/// Waits for a spawned test child up to `deadline`, so an
+/// environment-specific hang fails fast with diagnostics instead of
+/// stalling the suite. Kills and reaps a child that outlives the
+/// deadline and returns `None` (#19344, from #14748).
+fn wait_with_deadline(
+    child: &mut std::process::Child,
+    deadline: std::time::Duration,
+) -> Option<std::process::ExitStatus> {
+    let start = std::time::Instant::now();
+    while start.elapsed() < deadline {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            Err(err) => panic!("try_wait on test child failed: {err}"),
+        }
+    }
+    if let Ok(Some(status)) = child.try_wait() {
+        return Some(status);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
 #[test]
 fn a_background_cargo_build_holds_its_target_lease_until_exit() {
     let home = home_with_a_recording_lock();
@@ -2021,11 +2168,19 @@ fn a_background_cargo_build_holds_its_target_lease_until_exit() {
         .map(|log| !log.is_empty())
         .unwrap_or(false);
     std::fs::write(home.join("release"), "").unwrap();
-    let output = child.wait_with_output().unwrap();
+    let status =
+        wait_with_deadline(&mut child, std::time::Duration::from_secs(60)).unwrap_or_else(|| {
+            panic!(
+                "background build wrapper did not exit within 60s and was killed \
+                 (broker.log={:?} started={} finished={})",
+                std::fs::read_to_string(home.join("broker.log")).unwrap_or_default(),
+                home.join("started").exists(),
+                home.join("finished").exists(),
+            )
+        });
     assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        status.success(),
+        "background build wrapper failed: {status}"
     );
     assert!(
         !checked_in_early,
@@ -2037,6 +2192,43 @@ fn a_background_cargo_build_holds_its_target_lease_until_exit() {
         "checkin --lease lease-1\n"
     );
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_deadline_wait_collects_a_fast_child() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("exit 0")
+        .spawn()
+        .unwrap();
+    let status = wait_with_deadline(&mut child, std::time::Duration::from_secs(10))
+        .expect("a child that exits at once is collected before the deadline");
+    assert!(status.success());
+}
+
+#[test]
+fn a_deadline_wait_kills_and_reaps_a_hung_child() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("exec sleep 30")
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    let outcome = wait_with_deadline(&mut child, std::time::Duration::from_millis(200));
+    assert!(
+        outcome.is_none(),
+        "a sleeping child should hit the deadline"
+    );
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(10),
+        "the deadline wait took {:?}; it must fail fast",
+        start.elapsed()
+    );
+    let reaped = child.try_wait().unwrap();
+    assert!(
+        reaped.is_some(),
+        "the hung child should be killed and reaped"
+    );
 }
 
 #[test]

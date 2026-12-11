@@ -1,7 +1,15 @@
 /** Browser presentation for the server-authoritative world session. */
 
 import { createFormPresenter, type FormPresenter, type FormSurface } from "./world-form";
-import { advanceHostViewCursor, parseWorldHostViewPage, parseWorldInviteResponse } from "./world-http";
+import { renderCapabilityGrants } from "./capability-grants";
+import {
+  advanceHostViewCursor,
+  parseGrantPageResponse,
+  parseWorldHostViewPage,
+  parseWorldInviteResponse,
+  resolveCurrentWorldRelease,
+  type VerifiedWorldRelease,
+} from "./world-http";
 import { richTerminalBytesForKey, terminalBytesForKey } from "./world-keyboard";
 import { decodeViewPatchAsync } from "./screen-codec";
 import { parseWorldSeed } from "./world-seed";
@@ -14,6 +22,14 @@ import {
   parseDocumentsPage,
 } from "./documents";
 import { loadWorldSnapshot, saveWorldSnapshot, type StoredWorldSnapshot } from "./world-snapshot-store";
+import {
+  loadOfflineWorkingSet,
+  planOfflineWorkingSet,
+  saveOfflineWorkingSet,
+  type OfflineWorkingSetObject,
+  type OfflineWorkingSetPlan,
+  type OfflineWorkingSetRequest,
+} from "./offline-working-set";
 import { applyScreenPatch, renderWorldSurface, type ScreenPatch, type ScreenSurface } from "./world-surface";
 import { viewportCellsForPane } from "./world-viewport";
 
@@ -108,12 +124,42 @@ function initWorld(): void {
   const worldInput = element<HTMLInputElement>(root, "[data-world-world]");
   const recordsView = element<HTMLElement>(root, "[data-world-records]");
   const recordsRefresh = element<HTMLButtonElement>(root, "[data-world-records-refresh]");
+  const workingSetIds = element<HTMLInputElement>(root, "[data-world-working-set-ids]");
+  const workingSetMaxObjects = element<HTMLInputElement>(root, "[data-world-working-set-max-objects]");
+  const workingSetMaxBytes = element<HTMLInputElement>(root, "[data-world-working-set-max-bytes]");
+  const workingSetPlanButton = element<HTMLButtonElement>(root, "[data-world-working-set-plan]");
+  const workingSetStatus = element<HTMLOutputElement>(root, "[data-world-working-set-status]");
+  const workingSetResults = element<HTMLOListElement>(root, "[data-world-working-set-results]");
   const documentsList = element<HTMLElement>(root, "[data-world-documents]");
   const documentsView = element<HTMLElement>(root, "[data-world-document]");
   const documentsRefresh = element<HTMLButtonElement>(root, "[data-world-documents-refresh]");
   const documentsPrefix = element<HTMLInputElement>(root, "[data-world-documents-prefix]");
   const copyButton = element<HTMLButtonElement>(root, "[data-world-copy]");
   const inviteOutput = element<HTMLElement>(root, "[data-world-invite-output]");
+  const grantPage = element<HTMLDetailsElement>(root, "[data-world-grant-page]");
+  const grantPageRefresh = element<HTMLButtonElement>(root, "[data-world-grant-page-refresh]");
+  const grantPageStatus = element<HTMLElement>(root, "[data-world-grant-page-status]");
+  const grantPageList = element<HTMLElement>(root, "[data-world-grant-page-list]");
+  // The notice is only actionable after the signed release and exact module
+  // bytes have verified. Unknown, legacy and unsupported releases leave the
+  // action disabled, so the notice cannot become a connect bypass.
+  const connectNotice = document.createElement("section");
+  connectNotice.hidden = true;
+  connectNotice.dataset.worldConnectNotice = "unknown";
+  connectNotice.setAttribute("role", "alertdialog");
+  connectNotice.setAttribute("aria-labelledby", "world-connect-notice-title");
+  connectNotice.className = "card border border-warning bg-base-100 p-4 space-y-3";
+  connectNotice.innerHTML = `
+    <h2 id="world-connect-notice-title" tabindex="-1" class="font-bold">Review this verified release</h2>
+    <p data-world-release-summary></p>
+    <p>Accept the publisher key and message set in this tab before connecting.</p>
+    <div class="flex gap-2">
+      <button type="button" data-world-connect-once class="btn btn-primary" disabled>Accept publisher and connect once</button>
+      <button type="button" data-world-connect-decline class="btn btn-ghost">Don't connect</button>
+    </div>`;
+  root.prepend(connectNotice);
+  const connectOnceButton = element<HTMLButtonElement>(connectNotice, "[data-world-connect-once]");
+  const declineConnectButton = element<HTMLButtonElement>(connectNotice, "[data-world-connect-decline]");
   // The host controls (admin token, invite minting, module install,
   // host view) are optional: the program-only surface (#2146 phase 2)
   // renders a guest page without them, and their wiring below is
@@ -159,10 +205,34 @@ function initWorld(): void {
   if (root.dataset.worldProgram) worldInput.value = root.dataset.worldProgram;
   // The world a request is addressed to; `null` means the server's default.
   const selectedWorld = (): string | null => worldInput.value.trim() || null;
+  const acceptedPublisherKey = (world: string | null): string => {
+    const worldKey = world === null ? "default" : `named:${encodeURIComponent(world)}`;
+    return `id-world-accepted-publisher:${window.location.host}:${worldKey}`;
+  };
 
   const storageKey = `id-world-capability:${window.location.host}`;
   capability.value = sessionStorage.getItem(storageKey) ?? "";
   let socket: WebSocket | null = null;
+  let connectConsent: {
+    token: string;
+    world: string | null;
+    moduleHash: string;
+    releaseIdentity: string;
+    publisher: string;
+  } | null = null;
+  let pendingRelease: VerifiedWorldRelease | null = null;
+  let connectGeneration = 0;
+  capability.addEventListener("input", () => {
+    connectConsent = null;
+    pendingRelease = null;
+    connectGeneration += 1;
+  });
+  worldInput.addEventListener("input", () => {
+    connectConsent = null;
+    pendingRelease = null;
+    connectGeneration += 1;
+    invalidateWorkingSetPlan("World selection changed. Join to refresh authorization and local availability.");
+  });
   let cursor = 0;
   let renderedSurface: ScreenSurface | null = null;
   let renderedViewRevision: number | null = null;
@@ -172,6 +242,11 @@ function initWorld(): void {
   let recordsAfter: string | null = null;
   let recordsPending = false;
   let recordsRefetch = false;
+  // Current-session records have fresh host authorization only after a
+  // complete live records response. A cached snapshot is never enough to
+  // assert that the grant is still current while disconnected.
+  let liveRecordsReady = false;
+  let liveRecordsWorld: string | null = null;
   let documentsNames: string[] = [];
   let documentsAfter: string | null = null;
   let documentsPages = 0;
@@ -222,6 +297,7 @@ function initWorld(): void {
     offlineWorld = world;
     const stored = loadWorldSnapshot(localStorage, window.location.host, world);
     offlineSnapshot = stored;
+    renderSavedOfflineWorkingSet(world);
     // A world selection or a stored snapshot carries no proof that its
     // sequence belongs to the host's current journal. The next join must
     // re-snapshot rather than replay from that cursor (or the prior world).
@@ -245,10 +321,212 @@ function initWorld(): void {
     setStatus("Offline — saved snapshot");
   };
 
+  const refreshGrantPage = async () => {
+    if (!grantPageRefresh || !grantPageStatus || !grantPageList) return;
+    grantPageRefresh.disabled = true;
+    grantPageStatus.textContent = "Loading remembered permissions…";
+    try {
+      const clientId = localStorage.getItem("id_identity_client_id")?.trim() || "unregistered";
+      const key = `id-capability-baselines:${window.location.host}:${clientId}`;
+      let baselineStore: unknown = { baselines: {} };
+      const stored = localStorage.getItem(key);
+      if (stored) {
+        try {
+          const parsed: unknown = JSON.parse(stored);
+          if (
+            typeof parsed === "object" &&
+            parsed !== null &&
+            !Array.isArray(parsed) &&
+            "baselines" in parsed &&
+            typeof parsed.baselines === "object" &&
+            parsed.baselines !== null &&
+            !Array.isArray(parsed.baselines)
+          ) {
+            baselineStore = parsed;
+          }
+        } catch {
+          baselineStore = { baselines: {} };
+        }
+      }
+      const response = await fetch("/api/world/grant-page", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ baseline_store: baselineStore }),
+      });
+      if (!response.ok) throw new Error(`grant-page request failed (${response.status})`);
+      const listing = parseGrantPageResponse(await response.json());
+      if (!root.isConnected) return;
+      renderCapabilityGrants(grantPageList, listing.worlds);
+      grantPageStatus.textContent = `${listing.worlds.length} world${listing.worlds.length === 1 ? "" : "s"} with remembered decisions.`;
+    } catch {
+      if (root.isConnected) grantPageStatus.textContent = "Remembered permissions are unavailable.";
+    } finally {
+      if (grantPageRefresh) grantPageRefresh.disabled = false;
+    }
+  };
+  grantPage?.addEventListener("toggle", () => {
+    if (grantPage.open) void refreshGrantPage();
+  });
+  grantPageRefresh?.addEventListener("click", () => void refreshGrantPage());
+
   const setStatus = (text: string, state: "idle" | "good" | "error" = "idle") => {
     status.textContent = text;
     status.dataset.state = state;
   };
+
+  const invalidateWorkingSetPlan = (message: string) => {
+    liveRecordsReady = false;
+    liveRecordsWorld = null;
+    if (workingSetPlanButton) workingSetPlanButton.disabled = true;
+    workingSetResults?.replaceChildren();
+    if (workingSetStatus) workingSetStatus.textContent = message;
+  };
+
+  const renderWorkingSetItems = (plan: OfflineWorkingSetPlan, label?: string) => {
+    if (!workingSetResults) return;
+    workingSetResults.replaceChildren();
+    for (const item of plan.items) {
+      const row = document.createElement("li");
+      row.textContent = `${item.id}: ${label ?? item.status}`;
+      workingSetResults.append(row);
+    }
+  };
+
+  const renderSavedOfflineWorkingSet = (world: string | null) => {
+    if (!workingSetIds || !workingSetMaxObjects || !workingSetMaxBytes || !workingSetStatus || !workingSetResults) return;
+    workingSetResults.replaceChildren();
+    const saved = loadOfflineWorkingSet(localStorage, window.location.host, world);
+    if (!saved) {
+      workingSetStatus.textContent = "No saved working set for this world.";
+      return;
+    }
+    workingSetIds.value = saved.ids.join(", ");
+    workingSetMaxObjects.value = String(saved.maxObjects);
+    workingSetMaxBytes.value = String(saved.maxBytes);
+    workingSetResults.replaceChildren();
+    for (const id of saved.ids) {
+      const row = document.createElement("li");
+      row.textContent = Object.prototype.hasOwnProperty.call(saved.savedRecords, id)
+        ? `${id}: saved, authorization unverified`
+        : `${id}: missing`;
+      workingSetResults.append(row);
+    }
+    const savedCount = Object.keys(saved.savedRecords).length;
+    workingSetStatus.textContent = `Saved but unverified: ${savedCount} saved / ${saved.ids.length} requested. Join to revalidate authorization.`;
+  };
+
+  const revalidateSavedWorkingSet = () => {
+    const saved = loadOfflineWorkingSet(localStorage, window.location.host, selectedWorld());
+    if (!saved || !workingSetStatus) return;
+    const inventory: OfflineWorkingSetObject[] = saved.ids.flatMap((id) => {
+      if (!Object.prototype.hasOwnProperty.call(records, id)) return [];
+      let encoded: string | undefined;
+      try {
+        encoded = JSON.stringify(records[id]);
+      } catch {
+        return [];
+      }
+      if (encoded === undefined) return [];
+      // The protocol returns only records authorized by the current
+      // capability and has no per-ID denial list. Absent IDs stay missing;
+      // the saved-record readback distinguishes local eviction from presence.
+      return [{
+        id,
+        authorization: "granted" as const,
+        locallyAvailable: Object.prototype.hasOwnProperty.call(saved.savedRecords, id),
+        bytes: new TextEncoder().encode(encoded).byteLength,
+      }];
+    });
+    try {
+      const plan = planOfflineWorkingSet(saved, inventory);
+      renderWorkingSetItems(plan);
+      workingSetStatus.textContent =
+        `${plan.readyObjects} ready / ${plan.requestedObjects} requested; ` +
+        `${plan.readyBytes} / ${plan.maxBytes} bytes revalidated from local storage.`;
+    } catch {
+      workingSetStatus.textContent = "Saved working set could not be revalidated.";
+    }
+  };
+
+  const planLiveWorkingSet = () => {
+    if (
+      !workingSetIds ||
+      !workingSetMaxObjects ||
+      !workingSetMaxBytes ||
+      !workingSetPlanButton ||
+      !workingSetStatus ||
+      !workingSetResults
+    ) {
+      return;
+    }
+    if (
+      !liveRecordsReady ||
+      liveRecordsWorld !== selectedWorld() ||
+      socket?.readyState !== WebSocket.OPEN ||
+      hostMode
+    ) {
+      invalidateWorkingSetPlan("Join the world to refresh authorization and local availability.");
+      return;
+    }
+
+    const ids = workingSetIds.value
+      .split(/[\n,]/)
+      .map((id) => id.trim())
+      .filter(Boolean);
+    const maxObjects = Number(workingSetMaxObjects.value);
+    const maxBytes = Number(workingSetMaxBytes.value);
+    const stored = loadWorldSnapshot(localStorage, window.location.host, selectedWorld());
+    const storedRecords = stored?.records ?? {};
+    const inventory: OfflineWorkingSetObject[] = [];
+    const encoder = new TextEncoder();
+
+    for (const [id, value] of Object.entries(records)) {
+      let encoded: string | undefined;
+      try {
+        encoded = JSON.stringify(value);
+      } catch {
+        // Values delivered as JSON frames should be serializable. If a
+        // future record type is not, leave it out instead of guessing size.
+      }
+      if (encoded === undefined) continue;
+      inventory.push({
+        id,
+        // These records arrived in the current capability-authorized live
+        // session. Offline cached state alone never gets this authorization.
+        authorization: "granted",
+        locallyAvailable: Object.prototype.hasOwnProperty.call(storedRecords, id),
+        bytes: encoder.encode(encoded).byteLength,
+      });
+    }
+
+    try {
+      const request: OfflineWorkingSetRequest = { ids, maxObjects, maxBytes };
+      const plan = planOfflineWorkingSet(request, inventory);
+      if (!saveOfflineWorkingSet(localStorage, window.location.host, selectedWorld(), request, plan, records)) {
+        invalidateWorkingSetPlan("The working set could not be saved. No objects are marked ready offline.");
+        return;
+      }
+      const saved = loadOfflineWorkingSet(localStorage, window.location.host, selectedWorld());
+      if (!saved) {
+        invalidateWorkingSetPlan("The working set could not be read back. No objects are marked ready offline.");
+        return;
+      }
+      const savedInventory = inventory.map((object) => ({
+        ...object,
+        locallyAvailable: Object.prototype.hasOwnProperty.call(saved.savedRecords, object.id),
+      }));
+      const persistedPlan = planOfflineWorkingSet(request, savedInventory);
+      renderWorkingSetItems(persistedPlan);
+      workingSetStatus.textContent =
+        `${persistedPlan.readyObjects} ready / ${persistedPlan.requestedObjects} requested; ` +
+        `${persistedPlan.readyBytes} / ${persistedPlan.maxBytes} bytes saved locally.`;
+      workingSetPlanButton.disabled = false;
+    } catch {
+      invalidateWorkingSetPlan("Enter unique non-empty IDs and non-negative integer limits.");
+    }
+  };
+
+  workingSetPlanButton?.addEventListener("click", planLiveWorkingSet);
 
   const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value);
@@ -378,6 +656,7 @@ function initWorld(): void {
         // A live host snapshot proves journal continuity for this page
         // lifetime: later reconnects may resume from the live cursor.
         requiresFreshSnapshot = false;
+        invalidateWorkingSetPlan("Loading authorized records from the joined world…");
         renderParticipants(snapshot.participants);
         // #10927: a snapshot (re)starts the offline read model for
         // this world. Records are reset — the records fetch below
@@ -535,6 +814,16 @@ function initWorld(): void {
             offlineSnapshot.records = { ...records };
             persistOfflineSnapshot();
           }
+          if (socket?.readyState === WebSocket.OPEN && !hostMode && liveRecordsWorld === selectedWorld()) {
+            liveRecordsReady = true;
+            if (workingSetPlanButton) workingSetPlanButton.disabled = false;
+            if (loadOfflineWorkingSet(localStorage, window.location.host, selectedWorld())) {
+              revalidateSavedWorkingSet();
+            } else if (workingSetStatus) {
+              workingSetStatus.textContent =
+                "Authorized records loaded. Check the local snapshot against your limits.";
+            }
+          }
           // #1458: a re-request arrived while this fetch was in flight
           // and was coalesced (see requestRecords). Now that a complete
           // set has rendered, run the refetch it was waiting for.
@@ -682,10 +971,12 @@ function initWorld(): void {
 
   const requestRecords = () => {
     if (hostMode) {
+      invalidateWorkingSetPlan("Join as a guest to check working-set readiness.");
       void refreshHostView();
       return;
     }
     if (socket?.readyState !== WebSocket.OPEN) {
+      invalidateWorkingSetPlan("Join the world to refresh authorization and local availability.");
       setStatus("Join the world before reading records", "error");
       return;
     }
@@ -696,9 +987,12 @@ function initWorld(): void {
     // recordsPending guard. Coalesce instead: note that a refetch is
     // due and run it when the in-flight fetch completes.
     if (recordsPending) {
+      invalidateWorkingSetPlan("Refreshing authorized records…");
       recordsRefetch = true;
       return;
     }
+    invalidateWorkingSetPlan("Loading authorized records from the joined world…");
+    liveRecordsWorld = selectedWorld();
     records = {};
     recordsAfter = null;
     recordsPending = true;
@@ -794,6 +1088,7 @@ function initWorld(): void {
   documentsRefresh?.addEventListener("click", requestDocuments);
 
   refreshHostView = async () => {
+    invalidateWorkingSetPlan("Join as a guest to check working-set readiness.");
     if (!admin || !hostViewButton) return;
     const secret = admin.value.trim();
     if (!secret) {
@@ -886,12 +1181,72 @@ function initWorld(): void {
   };
   hostViewButton?.addEventListener("click", () => void refreshHostView());
 
-  const connect = () => {
+  const connect = async () => {
+    const generation = ++connectGeneration;
     const token = capability.value.trim();
     if (!token) {
       setStatus("Create or paste a guest capability first", "error");
       return;
     }
+    const world = selectedWorld();
+    pendingRelease = null;
+    if (connectOnceButton) connectOnceButton.disabled = true;
+    setStatus("Verifying the current world release…");
+    let release: VerifiedWorldRelease;
+    try {
+      release = await resolveCurrentWorldRelease(world, token);
+    } catch (error) {
+      if (generation !== connectGeneration) return;
+      pendingRelease = null;
+      connectConsent = null;
+      if (connectOnceButton) connectOnceButton.disabled = true;
+      connectNotice.hidden = false;
+      const title = element<HTMLElement>(connectNotice, "#world-connect-notice-title");
+      if (title) title.textContent = "World release could not be verified";
+      const summary = element<HTMLElement>(connectNotice, "[data-world-release-summary]");
+      if (summary) {
+        summary.textContent = error instanceof Error ? error.message : "Release unavailable: verification failed";
+      }
+      element<HTMLElement>(connectNotice, "#world-connect-notice-title")?.focus();
+      setStatus(error instanceof Error ? error.message : "Release unavailable", "error");
+      return;
+    }
+    if (generation !== connectGeneration) return;
+    if (
+      connectConsent?.token !== token ||
+      connectConsent.world !== world ||
+      connectConsent.moduleHash !== release.moduleHash ||
+      connectConsent.releaseIdentity !== release.releaseIdentity ||
+      connectConsent.publisher !== release.publisher
+    ) {
+      connectConsent = null;
+      pendingRelease = release;
+      if (connectOnceButton) connectOnceButton.disabled = false;
+      connectNotice.hidden = false;
+      const title = element<HTMLElement>(connectNotice, "#world-connect-notice-title");
+      if (title) title.textContent = "Review this verified release";
+      const summary = element<HTMLElement>(connectNotice, "[data-world-release-summary]");
+      if (summary) {
+        const classes = release.messageSet.length ? release.messageSet.join(", ") : "no disclosing capabilities";
+        const acceptedPublisher = sessionStorage.getItem(acceptedPublisherKey(world));
+        const publisherState =
+          acceptedPublisher === release.publisher
+            ? "This publisher key was accepted in this tab."
+            : acceptedPublisher
+              ? "The publisher key changed; accept the new key before connecting."
+              : "This tab has not accepted this publisher key.";
+        if (connectOnceButton) {
+          connectOnceButton.textContent =
+            acceptedPublisher === release.publisher ? "Connect once" : "Accept publisher and connect once";
+        }
+        summary.textContent = `${publisherState} Publisher key: ${release.publisher}. Verified release ${release.moduleHash.slice(0, 12)}…; message set: ${classes}`;
+      }
+      element<HTMLElement>(connectNotice, "#world-connect-notice-title")?.focus();
+      setStatus("Review the verified release before connecting");
+      return;
+    }
+    pendingRelease = null;
+    connectNotice.hidden = true;
     intentionalClose = false;
     // #10927: joining a world other than the one the accumulated
     // snapshot belongs to restores that world's stored snapshot first
@@ -941,6 +1296,8 @@ function initWorld(): void {
         JSON.stringify({
           type: "join",
           capability: token,
+          expected_module_hash: release.moduleHash,
+          expected_release_identity: release.releaseIdentity,
           after: freshResnapshot ? null : cursor || null,
           world: selectedWorld(),
           screen_patches: true,
@@ -967,6 +1324,8 @@ function initWorld(): void {
     });
     ws.addEventListener("error", () => {
       if (ws !== socket) return;
+      invalidateWorkingSetPlan("Connection failed; join again to refresh working-set readiness.");
+      renderSavedOfflineWorkingSet(selectedWorld());
       setStatus("World connection failed", "error");
     });
     ws.addEventListener("close", () => {
@@ -978,6 +1337,8 @@ function initWorld(): void {
       documentsPending = false;
       documentsPages = 0;
       documentPending = false;
+      invalidateWorkingSetPlan("Disconnected. Join again to refresh authorization and local availability.");
+      renderSavedOfflineWorkingSet(selectedWorld());
       if (intentionalClose) return;
       // The server may have restarted or rebuilt its journal while this
       // socket was down. Without a durable history identity, the next
@@ -986,10 +1347,31 @@ function initWorld(): void {
       setStatus("Disconnected; retrying…", "error");
       const wait = Math.min(500 * 2 ** reconnects++, 10_000);
       window.setTimeout(() => {
-        if (!intentionalClose && socket === null && capability.value.trim()) connect();
+        if (!intentionalClose && socket === null && capability.value.trim()) void connect();
       }, wait);
     });
   };
+
+  connectOnceButton?.addEventListener("click", () => {
+    if (!pendingRelease) return;
+    const world = selectedWorld();
+    sessionStorage.setItem(acceptedPublisherKey(world), pendingRelease.publisher);
+    connectConsent = {
+      token: capability.value.trim(),
+      world,
+      moduleHash: pendingRelease.moduleHash,
+      releaseIdentity: pendingRelease.releaseIdentity,
+      publisher: pendingRelease.publisher,
+    };
+    void connect();
+  });
+  declineConnectButton?.addEventListener("click", () => {
+    pendingRelease = null;
+    connectConsent = null;
+    if (connectOnceButton) connectOnceButton.disabled = true;
+    connectNotice.hidden = true;
+    setStatus("Not connected", "idle");
+  });
 
   inviteButton?.addEventListener("click", async () => {
     if (!admin || !inviteButton) return;
@@ -1247,7 +1629,13 @@ function initWorld(): void {
     });
   });
 
-  joinButton.addEventListener("click", () => {
+  // `freshChoice` is true for a button press: a new user initiated
+  // connection asks for the capability notice again. A notification
+  // resync (#10930) is a reconnect within the same live session, so it
+  // reuses that session's one-time choice for the same capability and
+  // world; connect() still holds at the notice when there is none.
+  const rejoin = (freshChoice: boolean) => {
+    invalidateWorkingSetPlan("Joining a world is required to refresh working-set readiness.");
     hostViewGeneration += 1;
     hostMode = false;
     chatForm.hidden = false;
@@ -1268,8 +1656,12 @@ function initWorld(): void {
       retired.close();
     }
     intentionalClose = false;
-    connect();
-  });
+    // A button press is a new user initiated connection. The previous
+    // one-time choice only covers its own live session and reconnects.
+    if (freshChoice) connectConsent = null;
+    void connect();
+  };
+  joinButton.addEventListener("click", () => rejoin(true));
 
   // #10930: the service worker forwards a notification click as a
   // hint-only message. Sequence numbers do not prove journal identity:
@@ -1290,7 +1682,7 @@ function initWorld(): void {
     cursor = 0;
     dropResumeUnit();
     notificationResyncPending = true;
-    joinButton.click();
+    rejoin(false);
   });
 
   chatForm.addEventListener("submit", (event) => {
@@ -1332,7 +1724,7 @@ function initWorld(): void {
   // any connection exists; a stored capability auto-joins on top of
   // the restored state and resumes from the stored sequence.
   restoreOfflineSnapshot(selectedWorld());
-  if (capability.value) connect();
+  if (capability.value) void connect();
 }
 
 if (document.readyState === "loading") {

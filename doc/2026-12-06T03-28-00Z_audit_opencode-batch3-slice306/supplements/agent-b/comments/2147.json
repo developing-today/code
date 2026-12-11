@@ -1,0 +1,49 @@
+[
+  {
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/comments/6727905351",
+    "html_url": "https://github.com/developing-today-forks/opencode/issues/2147#issuecomment-6727905351",
+    "issue_url": "https://api.github.com/repos/developing-today-forks/opencode/issues/2147",
+    "id": 6727905351,
+    "node_id": "IC_kwDOVB4e4M8AAAABkQOwRw",
+    "user": {
+      "login": "dezren39",
+      "id": 11225574,
+      "node_id": "MDQ6VXNlcjExMjI1NTc0",
+      "avatar_url": "https://avatars.githubusercontent.com/u/11225574?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/dezren39",
+      "html_url": "https://github.com/dezren39",
+      "followers_url": "https://api.github.com/users/dezren39/followers",
+      "following_url": "https://api.github.com/users/dezren39/following{/other_user}",
+      "gists_url": "https://api.github.com/users/dezren39/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/dezren39/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/dezren39/subscriptions",
+      "organizations_url": "https://api.github.com/users/dezren39/orgs",
+      "repos_url": "https://api.github.com/users/dezren39/repos",
+      "events_url": "https://api.github.com/users/dezren39/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/dezren39/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "created_at": "2026-11-08T22:17:44Z",
+    "updated_at": "2026-11-08T22:17:44Z",
+    "body": "Triage verdict (task 13906, lane opencode-a): MOOT / SUPERSEDED — do not add the literal-split tests.\n\nVerified fresh on current main c6766d8ad5:\n- At the packet's checked main c54d11129ba4, antigravity-auth.test.ts did carry the (#1822) boundaryRun suite with inside = 20, 10, 20 (none < 7) — the gap was real when filed (checked 2026-11-08T17:54Z).\n- PR #2164 \"fix(ai): remove binary credential dependencies\" (fixes #1964), merged 2026-11-08T20:40:49Z, commit 80d6b2f1f6, removed the whole binary-intel path: findAgyBinary/binaryIntel and the GOCSPX extraction scan are gone from packages/ai/src/providers/antigravity-auth.ts (315 lines changed, file now 222 lines), and the entire \"(#1822)\" stable-boundary test suite was deleted with it (test file 294 lines changed, now 185 lines). Current main grep for GOCSPX / boundaryRun in packages/ai/src/providers/antigravity-auth.ts and its test returns nothing.\n- The branch this issue asks to test (stable.endsWith('GOCSPX-'.slice(0,k))) therefore no longer exists; there is nothing to add a test to. The OAuth secret is now provisioned via ANTIGRAVITY_OAUTH_CLIENT_SECRET per #2164.\n\nClosing as superseded by #2164 — not a wontfix on the original finding, which was correct at filing time.\n\nagent-note:v1 lane opencode-a task 13906\n",
+    "author_association": "NONE",
+    "pin": null,
+    "reactions": {
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/issues/comments/6727905351/reactions",
+      "total_count": 0,
+      "+1": 0,
+      "-1": 0,
+      "laugh": 0,
+      "hooray": 0,
+      "confused": 0,
+      "heart": 0,
+      "rocket": 0,
+      "eyes": 0
+    },
+    "performed_via_github_app": null,
+    "minimized": null
+  }
+]

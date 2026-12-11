@@ -367,15 +367,17 @@ pub enum RolloutError {
         /// The staged document's identity.
         candidate: String,
     },
-    /// The staged revision does not strictly advance the active
-    /// revision. Returning to an earlier revision is rollback's job,
-    /// never a silent front-door downgrade.
+    /// The staged revision does not strictly advance every committed
+    /// revision, even after rollback. Returning to an earlier revision
+    /// is rollback's job, never a new activation with a reused identity.
     #[error(
-        "revision {candidate} does not advance the active revision {active}; use rollback to return to an earlier revision"
+        "revision {candidate} does not advance the highest committed revision {highest_committed} (active revision {active}); use rollback to restore a retained revision"
     )]
     RevisionNotAdvanced {
-        /// The active revision.
+        /// The active revision, which may be below the high-water mark.
         active: u64,
+        /// The highest revision ever committed by this machine.
+        highest_committed: u64,
         /// The staged document's revision.
         candidate: u64,
     },
@@ -395,13 +397,17 @@ struct EffectRecord {
 
 /// The rollout state machine for one configuration identity: at most
 /// one active revision, one retained previous revision (the rollback
-/// target), and one staged revision awaiting commit.
+/// target), and one staged revision awaiting commit. Newly staged revisions
+/// must exceed every revision ever committed, including after rollback.
 #[derive(Debug, Default)]
 pub struct Rollout {
     active: Option<RevisionRecord>,
     previous: Option<RevisionRecord>,
     staged: Option<RevisionRecord>,
     effects: Vec<EffectRecord>,
+    // Only commit advances this mark; neither rollback nor slot eviction
+    // can make a historical revision identity available for reuse.
+    highest_committed: Option<u64>,
 }
 
 impl Rollout {
@@ -440,7 +446,7 @@ impl Rollout {
     /// [`RolloutError::Config`] if the document fails resolution,
     /// [`RolloutError::ConfigIdMismatch`] or
     /// [`RolloutError::RevisionNotAdvanced`] if the document does not
-    /// belong to — or does not advance — the active configuration, and
+    /// belong to the active configuration or exceed every committed revision, and
     /// [`RolloutError::Capability`] if capability validation rejects
     /// the resolved config.
     pub fn stage(
@@ -461,11 +467,14 @@ impl Rollout {
                     candidate: resolved.config_id.clone(),
                 });
             }
-            if resolved.revision <= active.revision() {
-                return Err(RolloutError::RevisionNotAdvanced {
-                    active: active.revision(),
-                    candidate: resolved.revision,
-                });
+            if let Some(highest_committed) = self.highest_committed {
+                if resolved.revision <= highest_committed {
+                    return Err(RolloutError::RevisionNotAdvanced {
+                        active: active.revision(),
+                        highest_committed,
+                        candidate: resolved.revision,
+                    });
+                }
             }
         }
         let digest = resolved_digest(&resolved)?;
@@ -493,6 +502,7 @@ impl Rollout {
     /// staged.
     pub fn commit(&mut self) -> Result<RevisionRecord, RolloutError> {
         let staged = self.staged.take().ok_or(RolloutError::NothingStaged)?;
+        self.highest_committed = Some(staged.revision());
         self.previous = self.active.replace(staged);
         // `replace` has just installed the staged record, so the active
         // slot is occupied; the error arm is unreachable in practice and

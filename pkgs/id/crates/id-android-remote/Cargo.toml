@@ -23,7 +23,12 @@ tokio = { version = "1", features = [
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.22.4"
+# jni 0.22 replaced JNIEnv's string calls (get_string, new_string) and
+# made jboolean a bool, so android_jni.rs does not build against it; the
+# 0.22.4 bump (#16597) was never compiled for an Android target. The id
+# shell release's Android leg (id-shell-release.sh) builds this crate for
+# Android, so a future bump can be checked there before it lands.
+jni = "0.21.1"
 zeroize = "1"
 
 [dev-dependencies]

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the daily plan reconciliation diff (code#1270)
+
+[Timer]
+OnCalendar=*-*-* 06:15:00
+Persistent=true
+RandomizedDelaySec=10min
+Unit=pm-plan-reconcile.service
+
+[Install]
+WantedBy=timers.target
