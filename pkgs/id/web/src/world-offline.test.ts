@@ -12,6 +12,7 @@ import {
 import {
   loadOfflineWorkingSet,
   offlineWorkingSetStoreKey,
+  observationsFromSelectedResponse,
   parseStoredOfflineWorkingSet,
   planOfflineWorkingSet,
   saveOfflineWorkingSet,
@@ -111,6 +112,24 @@ class MemoryStorage {
 }
 
 describe("offline working-set storage (#21852)", () => {
+  it("derives readiness from the shared selected response and rejects malformed or leaking outcomes", () => {
+    // Oracle: native and web consume the same selected transcript and yield
+    // exactly the fixture plan; nulls, unrequested/denied values fail closed.
+    const fixture = JSON.parse(readFileSync(resolve(here, "../../fixtures/offline-working-set.json"), "utf8"));
+    const selected = fixture.selectedResponse;
+    const local = Object.fromEntries(selected.locallySaved.map((id: string) => [id, selected.records[id] ?? null]));
+    const observe = (selection: unknown, records: unknown) =>
+      observationsFromSelectedResponse(fixture.request, selection, records, local);
+    const inventory = observe(selected.selection, selected.records);
+    expect(planOfflineWorkingSet(fixture.request, inventory)).toEqual(selected.expectedPlan);
+    expect(() => observe([null, ...selected.selection.slice(1)], selected.records)).toThrow();
+    expect(() => observe(selected.selection, { ...selected.records, "private-note": "secret" })).toThrow();
+    expect(() => observe(selected.selection, { ...selected.records, unrequested: "secret" })).toThrow();
+    expect(() => observe(selected.selection, {})).toThrow();
+    const stale = observationsFromSelectedResponse(fixture.request, selected.selection, selected.records, { "public-note": "old" });
+    expect(planOfflineWorkingSet(fixture.request, stale).readyObjects).toBe(0);
+  });
+
   it("matches the shared web and native-shell readiness fixture", () => {
     // Oracle: the shared fixture is the cross-presenter status/count contract;
     // presenters expose requested IDs and statuses only, never denied values.
@@ -432,6 +451,27 @@ describe("world page offline read model (#10927)", () => {
     q<HTMLInputElement>("[data-world-working-set-max-objects]").value = "1";
     q<HTMLInputElement>("[data-world-working-set-max-bytes]").value = "6";
     q<HTMLButtonElement>("[data-world-working-set-plan]").click();
+    // Planning asks the world for the explicit IDs; the reply is the only
+    // source of granted/denied/missing/over_budget outcomes.
+    expect(socket.sent("selected_records")).toEqual([{
+      type: "selected_records",
+      capability: "guest-capability",
+      requestId: 1,
+      ids: ["small", "private", "missing"],
+      maxObjects: 1,
+      maxBytes: 6,
+    }]);
+    socket.deliver({
+      type: "selected_records",
+      requestId: 1,
+      sequence: 1,
+      selection: [
+        { id: "small", status: "granted" },
+        { id: "private", status: "over_budget" },
+        { id: "missing", status: "missing" },
+      ],
+      records: { small: "ok" },
+    });
 
     const results = q<HTMLOListElement>("[data-world-working-set-results]");
     expect(results.textContent).toContain("small: ready");
@@ -459,6 +499,27 @@ describe("world page offline read model (#10927)", () => {
       snapshot: { world_id: "lobby", current_sequence: 2, participants: [{ id: 1, display_name: "ada" }] },
     });
     reconnected.deliver({ type: "records", records: { small: "ok" }, next_after: null });
+    // Revalidation is a request-scoped selected read, not a general
+    // records inference: absent IDs stay missing even if the full map lacks them.
+    expect(reconnected.sent("selected_records")).toEqual([{
+      type: "selected_records",
+      capability: "guest-capability",
+      requestId: 2,
+      ids: ["small", "private", "missing"],
+      maxObjects: 1,
+      maxBytes: 6,
+    }]);
+    reconnected.deliver({
+      type: "selected_records",
+      requestId: 2,
+      sequence: 2,
+      selection: [
+        { id: "small", status: "granted" },
+        { id: "private", status: "missing" },
+        { id: "missing", status: "missing" },
+      ],
+      records: { small: "ok" },
+    });
     expect(results.textContent).toContain("small: ready");
     expect(results.textContent).toContain("private: missing");
     expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("1 ready");
@@ -480,6 +541,20 @@ describe("world page offline read model (#10927)", () => {
       snapshot: { world_id: "lobby", current_sequence: 3, participants: [{ id: 1, display_name: "ada" }] },
     });
     secondReconnect.deliver({ type: "records", records: { small: "ok" }, next_after: null });
+    // A stale response must not consume the current request.
+    secondReconnect.deliver({ type: "selected_records", requestId: 2, sequence: 2, selection: null, records: {} });
+    secondReconnect.deliver({
+      type: "selected_records",
+      requestId: 3,
+      sequence: 3,
+      selection: [
+        { id: "small", status: "granted" },
+        { id: "private", status: "denied" },
+        { id: "missing", status: "missing" },
+      ],
+      records: { small: "ok" },
+    });
+    expect(results.textContent).toContain("private: denied");
     expect(results.textContent).toContain("small: missing");
     expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("0 ready");
   });

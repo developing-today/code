@@ -1,4 +1,7 @@
-use id_native_shell::offline_working_set::{Observation, Plan, Request, plan};
+use id_native_shell::offline_working_set::{
+    Authorization, Observation, Plan, Request, SelectedOutcome, SelectedStatus,
+    observations_from_selected_response, plan,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -9,6 +12,58 @@ struct Fixture {
     expected_live: Plan,
     #[serde(rename = "expectedOffline")]
     expected_offline: Plan,
+}
+
+#[test]
+fn selected_response_drives_native_readiness_from_statuses_and_local_readback() {
+    // Oracle: the shared selected-response transcript yields the fixture's
+    // expected plan, and denial/unrequested value leaks fail closed.
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../fixtures/offline-working-set.json")).unwrap();
+    let selected = &fixture["selectedResponse"];
+    let request: Request = serde_json::from_value(fixture["request"].clone()).unwrap();
+    let outcomes: Vec<SelectedOutcome> =
+        serde_json::from_value(selected["selection"].clone()).unwrap();
+    let records: std::collections::BTreeMap<String, serde_json::Value> =
+        serde_json::from_value(selected["records"].clone()).unwrap();
+    let local: std::collections::BTreeMap<String, serde_json::Value> = selected["locallySaved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            let id = id.as_str().unwrap().to_owned();
+            let value = selected["records"]
+                .get(&id)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            (id, value)
+        })
+        .collect();
+    let observations =
+        observations_from_selected_response(&request, &outcomes, &records, &local).unwrap();
+    let plan = plan(&request, &observations, false).unwrap();
+    let expected: Plan = serde_json::from_value(selected["expectedPlan"].clone()).unwrap();
+    assert_eq!(plan, expected);
+    assert_eq!(
+        observations
+            .iter()
+            .find(|item| item.id == "private-note")
+            .unwrap()
+            .authorization,
+        Authorization::Denied
+    );
+    assert!(
+        observations_from_selected_response(
+            &request,
+            &outcomes,
+            &records,
+            &std::collections::BTreeMap::from([(
+                "unrequested".to_owned(),
+                serde_json::Value::Null
+            )])
+        )
+        .is_err()
+    );
 }
 
 #[test]

@@ -704,6 +704,114 @@ async fn records_ticket_session<I: SessionIo>(
 /// Compatibility alias for the provider manifest's shared records-page bound.
 pub const MAX_RECORDS_PAGE_BYTES: usize = crate::world_caps::MAX_RECORDS_PAGE_BYTES;
 
+/// Serve one bounded explicit selection (`selected_records`): a status for
+/// every requested ID in request order, and values only for IDs the joined
+/// capability authorized within the caller's declared object/byte limits.
+///
+/// An unauthorized request answers `denied` for every requested ID and
+/// carries no values. The frame never contains an ID the request did not
+/// name, and never carries a denial reason or any other metadata.
+async fn selected_records_session<I: SessionIo>(
+    meter: &WorldMetrics,
+    world: &WorldHandle,
+    io: &mut I,
+    token: JoinCapability,
+    ids: &[String],
+    max_objects: usize,
+    max_bytes: usize,
+    request_id: u64,
+) -> Result<(), &'static str> {
+    if ids.is_empty() {
+        return Err("selected records need at least one ID");
+    }
+    if ids.len() > crate::world_caps::MAX_SELECTED_RECORDS {
+        return Err("selected record ID set is too large");
+    }
+    let unique: std::collections::HashSet<&String> = ids.iter().collect();
+    if unique.len() != ids.len()
+        || ids
+            .iter()
+            .any(|id| id.is_empty() || id.len() > crate::world_caps::MAX_SELECTED_RECORD_ID_BYTES)
+    {
+        return Err("selected record IDs must be unique and 1..256 UTF-8 bytes");
+    }
+    if max_objects > crate::world_caps::MAX_SELECTED_RECORDS
+        || max_bytes > MAX_RECORDS_PAGE_BYTES
+        || request_id > 9_007_199_254_740_991
+    {
+        return Err("selected records limits are too large");
+    }
+
+    // Never read the world state or disclose its sequence on denial.
+    let authorized = world.participant_id(token).await.is_ok();
+    let (sequence, records) = if authorized {
+        let (sequence, records) = world.records();
+        (Some(sequence), records)
+    } else {
+        (None, crate::world::Records::new())
+    };
+    let mut selection: Vec<_> = ids
+        .iter()
+        .map(|id| SelectedRecordOutcome {
+            id: id.clone(),
+            status: if authorized {
+                SelectedRecordStatus::OverBudget
+            } else {
+                SelectedRecordStatus::Denied
+            },
+        })
+        .collect();
+    let mut granted = crate::world::Records::new();
+    let mut ready_bytes = 0usize;
+    if authorized {
+        for (index, id) in ids.iter().enumerate() {
+            let Some(value) = records.get(id.as_str()) else {
+                selection[index].status = SelectedRecordStatus::Missing;
+                continue;
+            };
+            // Client budgets count encoded VALUES, identically to both planners.
+            // Independently cap the entire serialized frame, including escaped
+            // IDs, status entries, keys and the response envelope.
+            let size = serde_json::to_vec(value)
+                .map_err(|_| "record encoding failed")?
+                .len();
+            if granted.len() >= max_objects || size > max_bytes.saturating_sub(ready_bytes) {
+                continue;
+            }
+            granted.insert(id.clone(), value.clone());
+            selection[index].status = SelectedRecordStatus::Granted;
+            let encoded = serde_json::to_vec(&ServerFrame::SelectedRecords {
+                request_id,
+                sequence,
+                selection: selection.clone(),
+                records: granted.clone(),
+            })
+            .map_err(|_| "record encoding failed")?;
+            if encoded.len() > MAX_RECORDS_PAGE_BYTES {
+                granted.remove(id.as_str());
+                selection[index].status = SelectedRecordStatus::OverBudget;
+            } else {
+                ready_bytes += size;
+            }
+        }
+    }
+    if !send_json(
+        meter,
+        io,
+        &ServerFrame::SelectedRecords {
+            request_id,
+            sequence,
+            selection,
+            records: granted,
+        },
+    )
+    .await
+    {
+        return Err("connection closed");
+    }
+    Ok(())
+}
+
 async fn records_session<I: SessionIo>(
     meter: &WorldMetrics,
     world: &WorldHandle,
@@ -1805,6 +1913,29 @@ async fn handle_client_frame<I: SessionIo>(
                 token.clone(),
                 prefix.as_deref(),
                 after.as_deref(),
+            )
+            .await
+            {
+                return send_error(service.frame_meter(), io, message).await;
+            }
+            return true;
+        }
+        ClientFrame::SelectedRecords {
+            ids,
+            max_objects,
+            max_bytes,
+            request_id,
+            ..
+        } => {
+            if let Err(message) = selected_records_session(
+                service.frame_meter(),
+                world,
+                io,
+                token.clone(),
+                &ids,
+                max_objects,
+                max_bytes,
+                request_id,
             )
             .await
             {
