@@ -2,7 +2,9 @@
  * and the invariant that no token, registry or write is touched before routing succeeds. */
 import { expect, test } from "bun:test";
 import worker, { type PmServiceEnv } from "../src/worker.ts";
+import { createAsyncReadApiHandler } from "../src/read-api/async-api.ts";
 import { IngestDO, MemoryIngestStorage } from "../src/collector/ingest-do.ts";
+import { d1AsyncDb } from "../src/tenant-store/d1.ts";
 import type { D1DatabaseLike, D1AtomicDatabaseLike, D1PreparedStatementLike } from "../src/tenant-store/d1.ts";
 import type { AsyncSqlValue } from "../src/tenant-store/libsql-http.ts";
 import { tenantStoreMigrations } from "../src/tenant-store/load.ts";
@@ -37,6 +39,32 @@ function configuration(calls: string[]) {
     now: () => NOW,
   };
 }
+
+function sqliteD1(sql: ReturnType<typeof openTenantDb>["sql"]): D1AtomicDatabaseLike {
+  const entries = new Map<D1PreparedStatementLike, { query: string; params: readonly AsyncSqlValue[] }>();
+  return {
+    prepare(query) {
+      const entry = { query, params: [] as readonly AsyncSqlValue[] };
+      const statement: D1PreparedStatementLike = {
+        bind(...params) { entry.params = params; return statement; },
+        async all<T>() { return { success: true, results: sql.all<T>(entry.query, entry.params) }; },
+      };
+      entries.set(statement, entry);
+      return statement;
+    },
+    async batch(statements) {
+      sql.transaction(() => {
+        for (const statement of statements) {
+          const entry = entries.get(statement);
+          if (!entry) throw new Error("batch received an unknown prepared statement");
+          sql.run(entry.query, entry.params);
+        }
+      });
+      return statements.map(() => ({ success: true }));
+    },
+  };
+}
+
 const run = (env: unknown) => worker.scheduled(event, env as PmServiceEnv);
 
 for (const jurisdiction of ["us", "eu", "fedramp"]) {
@@ -171,6 +199,72 @@ test("scheduled hosted composition captures configured events in the active juri
 
   expect(report.landedBoardIds).toEqual([]);
   expect(calls).toEqual(["events-fetch:https://aggregator.test/api/events.json", "atomic-batch"]);
+});
+
+/** Oracle: after the real scheduled composer writes the active-jurisdiction D1, the async GET reader returns that exact source page and freshness; before it writes, the same GET stays explicitly unloaded. */
+test("scheduled capture serves its selected-tenant snapshot with freshness while absence stays explicit", async () => {
+  const selectedHandle = openTenantDb(":memory:");
+  const otherHandle = openTenantDb(":memory:");
+  try {
+    const migrations = await tenantStoreMigrations();
+    applyMigrations(selectedHandle.sql, migrations, () => NOW);
+    applyMigrations(otherHandle.sql, migrations, () => NOW);
+    const selected = sqliteD1(selectedHandle.sql);
+    const other = sqliteD1(otherHandle.sql);
+    const calls: string[] = [];
+    const page = {
+      events: [{ id: "event-1", source: "github", hash: "fixture-hash" }],
+      health: { integrity: "ok" },
+      pagination: { total: 1, snapshotAt: NOW, nextCursor: null },
+      activity: { gaps: [], coverage: [{ source: "github", status: "complete" }] },
+    };
+    const config = {
+      ...configuration(calls),
+      async fetchFn(url: string) {
+        calls.push(`events-fetch:${url}`);
+        return Response.json(page);
+      },
+    };
+    const read = createAsyncReadApiHandler({ db: d1AsyncDb(selected), now: () => NOW });
+    const request = () => new Request("https://pm.test/api/events.json");
+
+    const absent = await read(request());
+    expect(absent.status).toBe(503);
+    expect(await absent.json()).toEqual({
+      error: "events projection is not loaded",
+      freshness: { latestSnapshotAt: null },
+    });
+
+    const report = await run({
+      TENANCY_DB: central("eu"),
+      HOSTED_COLLECTOR_CONFIG: config,
+      PM_TENANT_US_D1: other,
+      PM_TENANT_EU_D1: selected,
+      PM_TENANT_FEDRAMP_D1: other,
+      PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json",
+    });
+    expect(report.landedBoardIds).toEqual([]);
+    expect(calls).toEqual(["events-fetch:https://aggregator.test/api/events.json"]);
+
+    const selectedRows = selectedHandle.sql.all<{
+      snapshot_id: string; generated_at: string; source: string; events_json: string;
+    }>("SELECT snapshot_id, generated_at, source, events_json FROM pm_events_snapshots");
+    expect(selectedRows).toHaveLength(1);
+    expect(otherHandle.sql.all("SELECT snapshot_id FROM pm_events_snapshots")).toEqual([]);
+
+    const served = await read(request());
+    expect(served.status).toBe(200);
+    expect(await served.json()).toEqual({
+      generatedAt: NOW,
+      source: "aggregator-events",
+      freshness: { latestSnapshotAt: NOW, snapshotId: selectedRows[0]!.snapshot_id },
+      page,
+    });
+    expect(JSON.parse(selectedRows[0]!.events_json)).toEqual(page);
+  } finally {
+    selectedHandle.db.close();
+    otherHandle.db.close();
+  }
 });
 
 test("configured events capture refuses a collector without the selected tenant D1 store", async () => {
