@@ -58,6 +58,9 @@ area = "capabilities"
 kind = "half-design"
 size = "L"
 tier = 1
+# #22048 slice: declaration.rs property test proves suspended declarations
+# expire absolutely, retain immutable audit records, and cannot resume after
+# tick marks them stale. Heartbeat/session TTL and persistent deployment remain.
 status = "recorded"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "capability model, provider security model (#5905)"

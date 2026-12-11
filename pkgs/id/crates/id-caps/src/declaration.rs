@@ -992,15 +992,15 @@ impl DeclarationRegistry {
         Ok(())
     }
 
-    /// Advance time (D6): live or admitted declarations past their
-    /// absolute expiry become stale; stale declarations are then
+    /// Advance time (D6): live, admitted, or suspended declarations at
+    /// their absolute expiry become stale; stale declarations are then
     /// tombstoned by [`DeclarationRegistry::sweep_tombstones`].
     /// Expiry is absolute — use never renews it (#5904 §5).
     pub fn tick(&mut self, now: u64) {
         for record in self.records.values_mut() {
             if matches!(
                 record.state,
-                LifecycleState::Live | LifecycleState::Admitted
+                LifecycleState::Live | LifecycleState::Admitted | LifecycleState::Suspended
             ) && record.declaration.expires_at.is_some_and(|e| e <= now)
             {
                 record.state = LifecycleState::Stale;
