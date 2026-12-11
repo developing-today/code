@@ -1,0 +1,55 @@
+[[receipt]]
+app = "qotd"
+surface = "host:roc-stdio"
+task = "date, clear corpus and quit"
+revision = "6d09a4a870e03fa842a6b7567ffb9e5f53733cba"
+run = "https://github.com/dezren39/fleet/actions/runs/48729870637"
+
+[[receipt]]
+app = "tic-tac-toe"
+surface = "host:roc-stdio"
+task = "complete a game and read records"
+revision = "6d09a4a870e03fa842a6b7567ffb9e5f53733cba"
+run = "https://github.com/dezren39/fleet/actions/runs/48729870637"
+
+[[receipt]]
+app = "checklist"
+surface = "host:roc-stdio"
+task = "export reconciled VTODO from native stdio"
+revision = "eb0f7a1f3e339023218843bb0446375e40d739c2"
+run = "https://github.com/dezren39/fleet/actions/runs/48700008269"
+
+[[receipt]]
+app = "checklist"
+surface = "host:roc-web-wasm"
+task = "export reconciled VTODO in WebWasmApp"
+revision = "eb0f7a1f3e339023218843bb0446375e40d739c2"
+run = "https://github.com/dezren39/fleet/actions/runs/48700008269"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:web"
+task = "search, inspect and open using Chromium and isolated Atlas"
+revision = "cd940dce9ba4b39fa120ca0e40ebd2b672ef3604"
+run = "https://github.com/dezren39/fleet/actions/runs/48695437064"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:cli"
+task = "search, inspect and open using the terminal and isolated Atlas"
+revision = "cd940dce9ba4b39fa120ca0e40ebd2b672ef3604"
+run = "https://github.com/dezren39/fleet/actions/runs/48695437064"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:web"
+task = "export an authorized revision in Chromium and refuse revoked access"
+revision = "c4d6d38b1f8db4e4b88a4ced25949d8dce1328c8"
+run = "https://github.com/dezren39/fleet/actions/runs/48884148240"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:cli"
+task = "save an authorized revision without overwriting an existing file"
+revision = "c4d6d38b1f8db4e4b88a4ced25949d8dce1328c8"
+run = "https://github.com/dezren39/fleet/actions/runs/48884148240"

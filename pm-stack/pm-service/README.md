@@ -138,6 +138,24 @@ Invariants pinned by `test/read-api.test.ts`:
   item with no chain serves empty ancestors and the chain-break
   sentence; an unknown ref 404s. Nothing is fabricated.
 
+### CF-7 indexed negative item reads (#14947)
+
+The hosted async `/api/item/<ref>.json` first probes `pm_items_ref_idx`
+with `SELECT 1 ... WHERE ref = ? LIMIT 1`. Missing refs return the same
+structured 404 without loading any pool payload rows. Known refs still
+load the pool for genealogy parity: this is not the completed indexed
+item surface and adds one indexed probe to successful requests.
+
+Projection source: snapshot-landed `pm_items`; migration 0001 creates
+its ref index. Rebuild the index with `REINDEX pm_items_ref_idx` (no new
+writer or schema). `test/read-api-async.test.ts` records the comparison:
+on fixture pools of 0, 1 and 5 rows, negative reads previously materialised
+0, 1 and 5 payload rows respectively; now they materialise zero, and
+`EXPLAIN QUERY PLAN` must select the covering ref index. Sync/async body
+parity remains the response oracle. This is fixture row-count evidence,
+not a live hosted latency measurement; production data/binding and the
+other CF-7 surfaces remain outstanding.
+
 ## H4 slice — surface C agent request acceptance (#14262)
 
 `src/agent-front-door.ts` layers the component H design §§4.2/4.5
@@ -275,6 +293,12 @@ the synchronous path's behaviour:
   row; only the matching `PM_TENANT_US_D1`, `PM_TENANT_EU_D1`, or
   `PM_TENANT_FEDRAMP_D1` binding is selected. Missing mappings and
   stores fail closed; a configured single-store fallback is never used.
+- `src/collector/store.ts` — `landSnapshotAsync` lands the header,
+  board delete, item inserts and valid Metadata copies as one D1
+  `batch`; the statements come from the same builders as the
+  synchronous landing. The D1 binding must therefore expose `batch`
+  (the `D1AtomicDatabaseLike` capability); read paths keep the
+  read-only binding.
 - Production Code+PKCE composition is built from `PM_AUTH_DB`,
   `TENANCY_DB`, and the configured OAuth provider vars/secrets. The
   D1 store holds pending PKCE state, opaque browser sessions, and an
@@ -311,8 +335,48 @@ First wave of the CF-5 programme's M5 surfaces. Per-surface record:
   HTML shows per-board snapshot stamps and absence, distinct from render
   time. This is the Project-pool view, **not** the laptop's full editorial
   program or health summaries; those inputs are not in this projection.
+- **Quota — read contract and dashboard landed.** `GET /api/quota.json`
+  and `/quota` read the latest `pm_quota_snapshots` row. The JSON carries
+  `latestSnapshotAt` and `snapshotId`; the page shows the source, snapshot
+  time, and stored quota payload. Until the quota projection writer lands
+  its first row, the JSON returns 503 and the page says the projection is
+  not loaded; neither reports invented zero usage. This slice adds no
+  writer or dashboard cutover.
+- **Events — captured-page reader implemented (not full service parity).**
+  `GET /api/events.json` and the read-only `/events` HTML page read the latest
+  `pm_events_snapshots` row by source
+  timestamp, receipt timestamp, then snapshot ID (descending). The API returns
+  `{generatedAt, source, freshness: {latestSnapshotAt, snapshotId}, page}`;
+  `page` preserves the copied source events, health, activity coverage/gaps
+  and pagination unchanged. Source cursors are evidence only, not hosted
+  continuation tokens. All query parameters return 400 rather than silently
+  ignoring filtering/pagination; API POST remains 404 (HTML POST is 405).
+  Missing projection returns API 503 with null freshness; the HTML page answers
+  200 with explicit unloaded/null freshness instead of an empty history. The HTML
+  escapes metadata and the complete captured page, labels source evidence as not
+  hosted guarantees, and offers no pagination controls. Malformed JSON or a
+  missing/non-array `events` field fails loudly (individual event/health fields
+  are opaque source data). This HTML slice adds zero writes (#14865); rollback
+  removes its dashboard route/rendering, with no schema or route flip performed.
+  The code-only writer adapter `landEventsSnapshot` / `landEventsSnapshotAsync`
+  now inserts one copied page atomically; it requires explicit-offset timestamps
+  and normalizes source and receipt times to UTC ISO-8601 with fixed
+  millisecond precision. The fixture oracle compares the JSON round-trip to the
+  source page, including health, pagination, and activity coverage/gaps.
+  `captureAuthoritativeEventsPage` is an explicit fetch-and-land adapter for
+  the aggregator's `/api/events.json` page: it validates the page-level source
+  snapshot timestamp, preserves the full JSON page verbatim, and sends it
+  through the async atomic writer. Receipt time is sampled only after the
+  source page has been read and validated; snapshot IDs combine that timestamp
+  with a UUID so same-millisecond captures do not collide. It has no runtime
+  caller or production schedule; `PM_AGGREGATOR_EVENTS_URL` names the source and an optional
+  `PM_AGGREGATOR_EVENTS_TOKEN` secret binding is used only in the request
+  header, never stored or returned. Endpoint credentials and deployment wiring
+  remain outside this code-only slice. It adds one insert per explicit
+  invocation and no writes to the existing collector/read path (#14865);
+  production binding and live cutover remain gated by #14969.
 - **Stayed (later waves):** board and roadmap already serve as the
-  §6 routes above; quota, events, today, digest, reports,
+  §6 routes above; quota/events writers, full events query parity, today, digest, reports,
   /aa, and /chat remain on their current stacks. Their data is not
   in the tenant projections yet, so their waves land their
   projection first — nothing here fabricates them.
@@ -352,13 +416,14 @@ dashboard paths first and falls through to the API for the rest.
 | `/program`    | Epic groups, missing headers and unassigned pool rows, with snapshot freshness      |
 | `/releases`   | milestone close-out cards with carried-over epics                                   |
 | `/attention`  | open reconcile findings plus the coverage checks over each board's snapshot         |
-| `/quota`      | names quota/usage as not yet in the tenant store                                    |
+| `/quota`      | latest quota projection with source and snapshot freshness; honest absence          |
 
 GETs only (anything else is a 405), SELECTs only, no token on the
 path. Absence renders as absence: a board with no snapshot says so,
 an unknown board or item is a 404 page, and quota shows no numbers it
-cannot back (#14065). Pages behind the same 503 as the API until the
-tenant store secrets are set.
+cannot back (#14065). The `/quota` page remains available when no
+snapshot has landed and says that explicitly. Pages return the same 503
+as the API until the tenant store secrets are set.
 
 Not in this slice, each tracked separately: quota/usage data in the
 tenant store, the Kaneo/Pad/Grist embeds, dispatch intake, the console

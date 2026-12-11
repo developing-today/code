@@ -102,7 +102,9 @@ fn wire_decoded_web_route_envelope_admits_and_replays_identically() {
     let admission = WebRouteAdmission::new(pipeline);
 
     let out1 = admission
-        .admit_route(op("op-wire"), &decoded, &ctx("alice", TENANT_A), |_| Ok(1u8))
+        .admit_route(op("op-wire"), &decoded, &ctx("alice", TENANT_A), |_| {
+            Ok(1u8)
+        })
         .unwrap();
     let id1 = match out1 {
         WebRouteAdmissionOutcome::Committed { receipt, .. } => *receipt.envelope_id(),
@@ -110,10 +112,14 @@ fn wire_decoded_web_route_envelope_admits_and_replays_identically() {
     };
 
     let out2 = admission
-        .admit_route(op("op-wire"), &original, &ctx("alice", TENANT_A), |_| Ok(2u8))
+        .admit_route(op("op-wire"), &original, &ctx("alice", TENANT_A), |_| {
+            Ok(2u8)
+        })
         .unwrap();
     match out2 {
-        WebRouteAdmissionOutcome::AlreadyCommitted { receipt } => assert_eq!(receipt.envelope_id(), &id1),
+        WebRouteAdmissionOutcome::AlreadyCommitted { receipt } => {
+            assert_eq!(receipt.envelope_id(), &id1)
+        }
         WebRouteAdmissionOutcome::Committed { .. } => panic!("expected AlreadyCommitted"),
     }
 }

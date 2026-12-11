@@ -147,7 +147,7 @@ update = |model, _pid, raw_ev| {
         "syncall" => sync_all(model)
         "range" => handle_range(model, cmd.args)
         "freebusy" => handle_freebusy(model, cmd.args)
-        "conflicts" => { ..model, last_msg: conflict_report(current_ops(model)) }
+        "conflicts" => { ..model, last_msg: conflict_report(current_ops(model), model.viewer) }
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE cal-shared" }
         _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
@@ -541,9 +541,10 @@ freebusy_ics = |model, viewer| {
     Str.concat(Str.join_with(lines, "\r\n"), "\r\n")
 }
 
-conflict_report : List(Op) -> Str
-conflict_report = |ops| {
-    found = List.fold(List.keep_if(entries(ops), |e| !e.deleted), [], |acc, e| {
+conflict_report : List(Op), Str -> Str
+conflict_report = |ops, viewer| {
+    readable = List.keep_if(entries(ops), |e| !e.deleted and grant_level(ops, e.owner, viewer) >= 2)
+    found = List.fold(readable, [], |acc, e| {
         time = if e.time_conflict { ["${e.uid}:time"] } else { [] }
         title = if e.title_conflict { ["${e.uid}:title"] } else { [] }
         List.concat(acc, List.concat(time, title))
@@ -655,7 +656,7 @@ records = |model| {
         { key: "replicas", value: RocJson.Number(U64.to_str(List.len(model.replicas))) },
         { key: "ops", value: RocJson.Number(U64.to_str(List.len(ops))) },
         { key: "visible", value: RocJson.Number(U64.to_str(List.len(window_view(model, model.viewer)))) },
-        { key: "conflicts", value: RocJson.String(conflict_report(ops)) },
+        { key: "conflicts", value: RocJson.String(conflict_report(ops, model.viewer)) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "freebusy", value: RocJson.String(freebusy_ics(model, model.viewer)) },
@@ -1030,6 +1031,19 @@ expect {
     m.last_msg == "CONFLICTS ev1:time"
     and replica_digest(m, "alice") == "ev1|alice|2026-12-01 10:00|60|Standup|T--"
     and replica_digest(m, "bob") == replica_digest(m, "alice")
+}
+
+# Conflict identifiers require detail access, including in structured records.
+expect {
+    m = run(concurrent, ["syncall", "grant carol details", "viewer carol", "conflicts"])
+    busy = run(m, ["grant carol freebusy", "conflicts"])
+    denied = run(m, ["grant carol none", "conflicts"])
+    m.last_msg == "CONFLICTS ev1:time"
+    and Str.contains(records(m), "ev1:time")
+    and busy.last_msg == "CONFLICTS none"
+    and !Str.contains(records(busy), "ev1")
+    and denied.last_msg == "CONFLICTS none"
+    and !Str.contains(records(denied), "ev1")
 }
 
 # An edit by a writer who has seen both heads resolves the conflict.

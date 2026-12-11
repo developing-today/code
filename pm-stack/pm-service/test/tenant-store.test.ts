@@ -88,19 +88,21 @@ function insertBoard(sql: ReturnType<typeof openTenantDb>["sql"], board: BoardDe
 describe("migrations", () => {
   test("apply to an empty tenant DB, record the schema version, and are idempotent", async () => {
     const { sql, result } = await migratedDb();
-    expect(result.applied).toEqual([1, 2]);
-    expect(currentSchemaVersion(sql)).toEqual([1, 2]);
+    expect(result.applied).toEqual([1, 2, 3, 4]);
+    expect(currentSchemaVersion(sql)).toEqual([1, 2, 3, 4]);
     const rows = sql.all<{ version: number; name: string; applied_at: string }>(
       "SELECT version, name, applied_at FROM pm_schema_migrations",
     );
     expect(rows).toEqual([
       { version: 1, name: "pm_tenant_store", applied_at: NOW },
       { version: 2, name: "pm_search_index", applied_at: NOW },
+      { version: 3, name: "pm_quota_snapshots", applied_at: NOW },
+      { version: 4, name: "pm_events_snapshots", applied_at: NOW },
     ]);
 
     const migrations = await tenantStoreMigrations();
     expect(applyMigrations(sql, migrations, now).applied).toEqual([]);
-    expect(currentSchemaVersion(sql)).toEqual([1, 2]);
+    expect(currentSchemaVersion(sql)).toEqual([1, 2, 3, 4]);
   });
 
   test("create the full PM store schema (design §3 + §5)", async () => {
@@ -110,6 +112,7 @@ describe("migrations", () => {
       .map((row) => row.name);
     expect(tables).toEqual([
       "pm_boards",
+      "pm_events_snapshots",
       "pm_item_metadata",
       "pm_items",
       "pm_items_fts",
@@ -119,6 +122,7 @@ describe("migrations", () => {
       "pm_items_fts_idx",
       "pm_links",
       "pm_milestones",
+      "pm_quota_snapshots",
       "pm_reconcile_findings",
       "pm_release_snapshots",
       "pm_roadmap_rows",
@@ -153,9 +157,13 @@ describe("migrations", () => {
     expect(migrations.map((m) => [m.version, m.name])).toEqual([
       [1, "pm_tenant_store"],
       [2, "pm_search_index"],
+      [3, "pm_quota_snapshots"],
+      [4, "pm_events_snapshots"],
     ]);
     expect(migrations[0]?.sql).toContain("CREATE TABLE pm_writer_leases");
     expect(migrations[1]?.sql).toContain("CREATE VIRTUAL TABLE pm_items_fts");
+    expect(migrations[2]?.sql).toContain("CREATE TABLE pm_quota_snapshots");
+    expect(migrations[3]?.sql).toContain("CREATE TABLE pm_events_snapshots");
   });
 });
 

@@ -105,6 +105,17 @@ state_pending() { awk '{for (i = 1; i <= NF; i++) if ($i ~ /^pending=/) {sub(/^p
 run_keeper() { # $1=target-name; extra args in ${@:2}; echoes rc
   local name=$1
   shift
+  # Success/drift fixtures supply both allow hooks; match and --check-only
+  # never execute them, so passing them unconditionally is safe here.
+  bash "$KEEPER" --target "$WORK/targets/$name" --repo fake/fake \
+    --log-file "$WORK/$name.log" --state-file "$WORK/$name.state" \
+    --broker-health-command "printf '%s' '{\"refreshing\":false}'" \
+    --safe-window-command true "$@" >/dev/null 2>&1
+  echo $?
+}
+run_keeper_without_hooks() { # drift with no gate hooks: must fail closed
+  local name=$1
+  shift
   bash "$KEEPER" --target "$WORK/targets/$name" --repo fake/fake \
     --log-file "$WORK/$name.log" --state-file "$WORK/$name.state" "$@" >/dev/null 2>&1
   echo $?
@@ -169,8 +180,23 @@ else
   note FAIL "check-only: rc=$rc status=$(state_status "$WORK/c5.state") pending=$(state_pending "$WORK/c5.state")"
 fi
 
+# --- case 6: drift without gate hooks fails closed ---------------------
+cp "$WORK/old-bin" "$WORK/targets/c6"
+old_sha=$(sha_of "$WORK/targets/c6")
+printf 'prior backup\n' >"$WORK/targets/c6.keeper-prev"
+prev_before="$(sha_of "$WORK/targets/c6.keeper-prev")"
+rc=$(run_keeper_without_hooks c6)
+if [ "$rc" -eq 4 ] && [ "$(sha_of "$WORK/targets/c6")" = "$old_sha" ] &&
+  [ "$(sha_of "$WORK/targets/c6.keeper-prev")" = "$prev_before" ] &&
+  [ "$(state_status "$WORK/c6.state")" = "deferred-health" ] &&
+  [ "$(state_pending "$WORK/c6.state")" = "fleet-static-test" ]; then
+  note PASS "missing hooks: exit 4, target and prior preserved, state deferred-health"
+else
+  note FAIL "missing hooks: rc=$rc status=$(state_status "$WORK/c6.state") pending=$(state_pending "$WORK/c6.state")"
+fi
+
 if [ "$fails" -eq 0 ]; then
-  echo "test-fleet-binary-keeper: all 5 cases passed"
+  echo "test-fleet-binary-keeper: all 6 cases passed"
   exit 0
 fi
 echo "test-fleet-binary-keeper: $fails case(s) failed"

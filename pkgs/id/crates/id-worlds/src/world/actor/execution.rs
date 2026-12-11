@@ -1437,13 +1437,14 @@ impl WorldActor {
             secret_dir.as_deref(),
         )
         .await?;
-        Ok(serde_json::json!({
-            "url": outcome.url,
-            "status": outcome.status,
-            "headers": outcome.headers,
-            "body": super::super::blob_encode(&outcome.body),
-            "body_bytes": outcome.body.len(),
-        }))
+        id_caps::http_request::http_request_result_value(
+            &request.id,
+            &outcome.url,
+            outcome.status,
+            outcome.headers,
+            &super::super::blob_encode(&outcome.body),
+            outcome.body.len(),
+        )
     }
 
     /// Opening a form opens the deferred result channel. Apply normal grant,

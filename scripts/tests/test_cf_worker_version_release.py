@@ -56,10 +56,18 @@ class VersionReleaseFixtureTest(unittest.TestCase):
             "elif args[:2] == ['versions', 'upload']:\n"
             " print('Version ID: " + CANDIDATE_VERSION + "')\n"
             "elif args[:2] == ['versions', 'view']:\n"
-            " print(json.dumps({'id': args[2], 'bindings': ["
+            " mode = os.environ.get('CURL_MODE')\n"
+            " if mode == 'view-failure':\n"
+            "  print('sensitive-stderr [code: 10000]', file=sys.stderr); sys.exit(7)\n"
+            " if mode == 'invalid-json':\n"
+            "  print('sensitive-response-not-json'); sys.exit(0)\n"
+            " bindings = ["
             "{'name':'GHB_EVENTS','type':'kv_namespace','namespace_id':'46b1fe46e6434c5fa509556ed3a53ea2'},"
             "{'name':'DRAIN_BEARER','type':'secret_text'},"
-            "{'name':'GITHUB_WEBHOOK_SECRET','type':'secret_text'}]}))\n"
+            "{'name':'GITHUB_WEBHOOK_SECRET','type':'secret_text'}]\n"
+            " if mode == 'missing-secret': bindings.pop()\n"
+            " if mode == 'wrong-kv': bindings[0]['namespace_id'] = 'wrong'\n"
+            " print(json.dumps({'id': args[2], 'resources': {'bindings': bindings}}))\n"
             "elif args[:2] == ['versions', 'deploy']:\n"
             " print('deployed')\n"
             "else:\n"
@@ -281,6 +289,52 @@ class VersionReleaseFixtureTest(unittest.TestCase):
         self.assertLess(
             viewed, staged, "the binding gate must pass before candidate staging"
         )
+
+    def test_metadata_gate_failures_have_distinct_safe_diagnostics(self):
+        # Oracle: view/JSON/checker failures are distinguishable but none may
+        # stage, promote, poll health, publish outputs, or disclose raw data.
+        checker = ROOT / "infra/github-backup/worker/release-version.mjs"
+        cases = {
+            "view-failure": "metadata lookup failed (wrangler exit 7; API codes 10000)",
+            "invalid-json": "metadata is not valid JSON",
+            "missing-secret": "binding checker rejected metadata (exit 1)",
+            "wrong-kv": "binding checker rejected metadata (exit 1)",
+        }
+        for mode, diagnostic in cases.items():
+            with self.subTest(mode=mode):
+                self.wrangler_log.unlink(missing_ok=True)
+                result = self.run_helper(
+                    mode=mode,
+                    extra_args=("--version-checker", str(checker)),
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertIn(CANDIDATE_VERSION, result.stderr)
+                self.assertIn("serving deployment is unchanged", result.stderr)
+                self.assertNotIn("sensitive-", result.stdout + result.stderr)
+                self.assertFalse(
+                    any(
+                        args[:2] == ["versions", "deploy"]
+                        for args in self.wrangler_calls()
+                    )
+                )
+                self.assertFalse(self.curl_log.exists())
+                self.assertFalse(self.github_output.exists())
+
+    def test_arbitrary_checker_output_is_not_logged(self):
+        # Oracle: a checker failure cannot expose a response embedded in an
+        # exception, even when it is not one of the bundled validators.
+        checker = self.tmp / "reject.mjs"
+        checker.write_text("console.error('sensitive-checker-error'); process.exit(9);")
+        result = self.run_helper(extra_args=("--version-checker", str(checker)))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("binding checker rejected metadata (exit 9)", result.stderr)
+        self.assertNotIn("sensitive-", result.stdout + result.stderr)
+        self.assertFalse(
+            any(args[:2] == ["versions", "deploy"] for args in self.wrangler_calls())
+        )
+        self.assertFalse(self.curl_log.exists())
+        self.assertFalse(self.github_output.exists())
 
     def test_post_promotion_mismatch_rolls_back(self):
         result = self.run_helper(mode="post-promote-mismatch")
