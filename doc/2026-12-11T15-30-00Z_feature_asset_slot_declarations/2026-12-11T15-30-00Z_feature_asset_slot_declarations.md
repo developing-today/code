@@ -19,3 +19,15 @@ This bounded schema supports a nonempty distinct MIME allow-list and positive en
 - Remaining: decoded media validation (including alpha/contrast), opaque handles and Roc references, binding resolution, visibility/trust/mute enforcement and deterministic fallback/purity evidence.
 
 Verified when `cargo test -p id-cli --no-default-features --lib app_manifest::tests` passes on a remote runner. The initial regression only calls the existing parser, so its pre-implementation failure is unknown-field rejection, not missing Rust symbols. Property oracles cover digest syntax, inclusive dimension bounds and duplicate slot rejection. No new test file or dependencies.
+
+---
+
+## 2026-12-11T15-35-00Z Update: review and remote evidence handoff
+
+- Test-only commit: `f480a3b8de11424d6201548ad1138ab6c5d997c8`; implementation commit: `832e376dc68c235cb4ad60e3280302930b85b9c2`.
+- `rustfmt --edition 2024 pkgs/id/crates/id-cli/src/app_manifest.rs` and `git diff --check` passed locally. No compilation or tests ran locally.
+- Independent read-only workhorse reviewer (`ses_e5d9a47c3f7ffeT7RrGng3aMxp`) agreed the bounded slice was correct; no blockers, no execution evidence claimed.
+- Initial red dispatch: `fp_2e0b30fddf7f78f8f74563b1380269b0`, [dezren39/fleet#48813698589](https://github.com/dezren39/fleet/actions/runs/48813698589), still running at handoff; mutable branch checkout makes the explicit-SHA run below authoritative.
+- Authoritative red/green dispatch after dry-run: `fp_2273370ddf3a98630ff06f1b7a92c7c7`, [dezren39/fleet#48815221351](https://github.com/dezren39/fleet/actions/runs/48815221351). Command fetches/checks out the full test-only SHA, requires the focused regression to fail with `unknown field …assets`, then checks out the full implementation SHA and runs `cargo test -p id-cli --no-default-features --lib app_manifest::tests`. **Pending at handoff, not a passing or failing test result.** Selected actual surface: GitHub Actions `fleet-personal` (other org surfaces had Actions disabled).
+- A superseded dispatch `dezren39/fleet#48814847024` used an abbreviated fetch SHA; cancellation requested, not evidence.
+- [PR #22465](https://github.com/developing-today/code/pull/22465) remains open for parent review/merge. This slice does not close #21983.
