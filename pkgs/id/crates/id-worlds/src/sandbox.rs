@@ -1735,6 +1735,25 @@ mod tests {
         }
     }
 
+    mod abi_negotiation_properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            // Oracle: the only admitted explicit version is JSON ABI v1.
+            #[test]
+            fn test_abi_negotiation_version_matches_v1_model(version in any::<i32>()) {
+                let guest = abi_guest(&format!(
+                    r#"(func (export "plaza_abi_version") (result i32) (i32.const {version}))"#,
+                ));
+                let result = compile(&guest, SandboxLimits::default())
+                    .unwrap()
+                    .instantiate(7);
+                prop_assert_eq!(result.is_ok(), version == 1);
+            }
+        }
+    }
+
     fn assert_abi_rejected_before_init(guest: &str, expected: &str) {
         // If init is reached first, its trap produces the wrong error.
         let guest = guest.replace(
