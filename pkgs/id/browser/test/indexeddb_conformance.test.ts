@@ -453,6 +453,14 @@ test("indexeddb conformance: shared vectors + engine probes in Chromium", { time
       ],
     ],
   });
+  // Oracle: concurrent submissions share one immutable operation ID;
+  // both complete, both namespaces agree, and replay cannot overwrite
+  // a later operation (which distinguishes dedupe from repeated puts).
+  assert.deepEqual(result.probes.concurrentBatch, {
+    outcomes: ["committed", "committed"],
+    afterConcurrent: [[["note", "initial"]], [["tag", "initial"]]],
+    afterReplay: [[["note", "later"]], [["tag", "later"]]],
+  });
   assert.equal(result.probes.reopenValue, "persisted-value");
   assert.deepEqual(result.probes.upgrade, {
     preserved: "v1-data",

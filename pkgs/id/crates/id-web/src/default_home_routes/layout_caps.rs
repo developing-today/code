@@ -1444,6 +1444,8 @@ async fn api_caps_classify(Json(req): Json<CapsClassifyReq>) -> Response {
     )
 }
 
+// Descriptive input for a diagnostic gate, not authenticated certification or
+// runtime authority. Production analyzer/provenance wiring remains deferred.
 #[derive(Debug, Deserialize)]
 struct LibraryGateReq {
     #[serde(default)]
@@ -1454,6 +1456,8 @@ struct LibraryGateReq {
     transitive_reqs: Vec<String>,
     #[serde(default)]
     discovered_used: Vec<String>,
+    #[serde(default)]
+    discovered_used_certified: bool,
 }
 
 const fn subreason_priority(sr: GateSubreason) -> u8 {
@@ -1463,7 +1467,8 @@ const fn subreason_priority(sr: GateSubreason) -> u8 {
         GateSubreason::NotOnPlatform => 2,
         GateSubreason::NotRequested => 3,
         GateSubreason::DeclarationMismatch => 4,
-        GateSubreason::UnverifiedProvenance => 5,
+        GateSubreason::UncertifiedUsedSet => 5,
+        GateSubreason::UnverifiedProvenance => 6,
     }
 }
 
@@ -1497,6 +1502,7 @@ async fn api_caps_library_gate(Json(req): Json<LibraryGateReq>) -> Response {
         platform_surface: req.platform_surface.into_iter().collect(),
         world_requested: req.world_requested.into_iter().collect(),
         discovered_used: req.discovered_used.into_iter().collect(),
+        discovered_used_certified: req.discovered_used_certified,
         require_checked: true,
     };
 

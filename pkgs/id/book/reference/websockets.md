@@ -221,6 +221,28 @@ Rules that apply to every frame:
 | `error`               | An error. May carry a stable `code`, for example `actor_denied`.                                                                                 |
 | `input_refused`       | An `input` frame was refused.                                                                                                                    |
 
+### Selected working-set records
+
+Revision 26 adds `selected_records`, available as an opening read-only query or
+inside a joined session. Send `capability`, a safe-integer `requestId`, `ids`
+(1–64 unique non-empty IDs, each at most 256 UTF-8 bytes), `maxObjects` (0–64)
+and `maxBytes` (0–786432). Joined requests use the session capability, not the
+frame's capability. Ordinary `records` pagination is unchanged.
+
+The reply echoes `requestId` and contains one `{id,status}` in request order:
+`granted`, `missing`, `denied` or `over_budget`. `records` contains exactly the
+granted values. Client byte limits count JSON-encoded **values**; independently,
+the complete serialized response (including keys, statuses and envelope) is
+capped at 768 KiB. A value that cannot fit is `over_budget`, and later values
+may still fit. Unauthorized requests return only requested IDs marked `denied`,
+empty `records`, and **no sequence or denial metadata**. Authorized replies
+include the current `sequence`.
+
+A shell correlates the reply with its current request and connection, validates
+the status/value correspondence and limits, then compares granted values with
+local readback before declaring readiness. A reconnect rechecks authorization;
+it does not overwrite saved working-set values or issue input effects.
+
 ### Contract revisions
 
 The world WebSocket uses version 1 of the [shell contract](https://github.com/developing-today/code/blob/main/pkgs/id/contract/shell-contract.v1.json). Its `revision` field tracks additive changes; refer to that file for the current complete schema. Selected milestones relevant to WebSocket clients:

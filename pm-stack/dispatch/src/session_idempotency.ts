@@ -16,7 +16,10 @@ interface StoredReceipt {
 }
 
 export class IdempotencyError extends Error {
-  constructor(readonly status: 409 | 503, message: string) {
+  constructor(
+    readonly status: 409 | 503,
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -26,7 +29,10 @@ function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value !== null && typeof value === "object") {
     const obj = value as Record<string, unknown>;
-    return `{${Object.keys(obj).sort().map((key) => `${JSON.stringify(key)}:${canonical(obj[key])}`).join(",")}}`;
+    return `{${Object.keys(obj)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(obj[key])}`)
+      .join(",")}}`;
   }
   return JSON.stringify(value);
 }
@@ -46,7 +52,12 @@ export class SessionIdempotencyStore {
 
   constructor(private readonly directory: string) {}
 
-  async run(key: string, repo: string, digest: string, operation: () => Promise<SessionReceipt>): Promise<SessionReceipt> {
+  async run(
+    key: string,
+    repo: string,
+    digest: string,
+    operation: () => Promise<SessionReceipt>,
+  ): Promise<SessionReceipt> {
     if (!/^[\x21-\x7e]{1,200}$/.test(key)) {
       throw new IdempotencyError(409, "Idempotency-Key must contain 1 to 200 visible ASCII characters");
     }
@@ -54,13 +65,15 @@ export class SessionIdempotencyStore {
     const file = join(this.directory, `${id}.json`);
     const active = this.inFlight.get(id);
     if (active) {
-      if (active.digest !== digest) throw new IdempotencyError(409, "Idempotency-Key was already used with a different request");
+      if (active.digest !== digest)
+        throw new IdempotencyError(409, "Idempotency-Key was already used with a different request");
       return await active.promise;
     }
 
     const stored = this.read(file);
     if (stored) {
-      if (stored.digest !== digest) throw new IdempotencyError(409, "Idempotency-Key was already used with a different request");
+      if (stored.digest !== digest)
+        throw new IdempotencyError(409, "Idempotency-Key was already used with a different request");
       if (stored.state === "complete" && stored.receipt) return stored.receipt;
       throw new IdempotencyError(503, "a request with this Idempotency-Key is already in progress");
     }
@@ -69,12 +82,16 @@ export class SessionIdempotencyStore {
     const reservation: StoredReceipt = { version: 1, digest, state: "in_progress" };
     try {
       const fd = openSync(file, "wx", 0o600);
-      try { writeFileSync(fd, JSON.stringify(reservation)); }
-      finally { closeSync(fd); }
+      try {
+        writeFileSync(fd, JSON.stringify(reservation));
+      } finally {
+        closeSync(fd);
+      }
     } catch (error) {
       if (typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST") {
         const raced = this.read(file);
-        if (raced?.digest !== digest) throw new IdempotencyError(409, "Idempotency-Key was already used with a different request");
+        if (raced?.digest !== digest)
+          throw new IdempotencyError(409, "Idempotency-Key was already used with a different request");
         if (raced?.state === "complete" && raced.receipt) return raced.receipt;
         throw new IdempotencyError(503, "a request with this Idempotency-Key is already in progress");
       }
@@ -90,7 +107,11 @@ export class SessionIdempotencyStore {
           writeFileSync(temporary, JSON.stringify(complete), { mode: 0o600, flag: "wx" });
           renameSync(temporary, file);
         } finally {
-          try { unlinkSync(temporary); } catch { /* rename already consumed it */ }
+          try {
+            unlinkSync(temporary);
+          } catch {
+            /* rename already consumed it */
+          }
         }
       } else {
         // The endpoint's non-2xx paths compensate created work before
@@ -109,20 +130,26 @@ export class SessionIdempotencyStore {
 
   private read(file: string): StoredReceipt | null {
     let raw: string;
-    try { raw = readFileSync(file, "utf8"); }
-    catch (error) {
+    try {
+      raw = readFileSync(file, "utf8");
+    } catch (error) {
       if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return null;
       throw error;
     }
     let parsed: unknown;
-    try { parsed = JSON.parse(raw); }
-    catch { throw new IdempotencyError(503, "stored idempotency record is unreadable; refusing duplicate side effects"); }
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new IdempotencyError(503, "stored idempotency record is unreadable; refusing duplicate side effects");
+    }
     if (
-      typeof parsed !== "object" || parsed === null ||
+      typeof parsed !== "object" ||
+      parsed === null ||
       (parsed as StoredReceipt).version !== 1 ||
       typeof (parsed as StoredReceipt).digest !== "string" ||
       !["in_progress", "complete"].includes((parsed as StoredReceipt).state)
-    ) throw new IdempotencyError(503, "stored idempotency record is malformed; refusing duplicate side effects");
+    )
+      throw new IdempotencyError(503, "stored idempotency record is malformed; refusing duplicate side effects");
     return parsed as StoredReceipt;
   }
 }
