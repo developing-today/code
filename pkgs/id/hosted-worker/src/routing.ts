@@ -115,7 +115,11 @@ export function tenantWorkerStub(
     throw new FailClosed(503, "invalid_tenant_database_id", "tenant D1 database id is invalid; failing closed");
   }
   if (!ns || typeof ns.get !== "function") {
-    throw new FailClosed(503, "tenant_worker_unavailable", "tenant D1 Worker namespace is not configured; failing closed");
+    throw new FailClosed(
+      503,
+      "tenant_worker_unavailable",
+      "tenant D1 Worker namespace is not configured; failing closed",
+    );
   }
   try {
     const stub = ns.get(scriptName);

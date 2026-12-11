@@ -126,7 +126,10 @@ export function saveOfflineWorkingSet(
   for (const item of plan.items) {
     if (item.status !== "ready" || !Object.prototype.hasOwnProperty.call(authorizedRecords, item.id)) continue;
     Object.defineProperty(savedRecords, item.id, {
-      value: authorizedRecords[item.id], enumerable: true, writable: true, configurable: true,
+      value: authorizedRecords[item.id],
+      enumerable: true,
+      writable: true,
+      configurable: true,
     });
   }
   const entry: StoredOfflineWorkingSet = {
@@ -185,10 +188,10 @@ export function planOfflineWorkingSet(
     const object = byId.get(id);
     if (!object) return { id, status: "missing" };
     if (object.authorization === "denied") return { id, status: "denied" };
+    if (!object.locallyAvailable) return { id, status: "missing" };
     if (readyObjects >= request.maxObjects || object.bytes > request.maxBytes - readyBytes) {
       return { id, status: "over_budget" };
     }
-    if (!object.locallyAvailable) return { id, status: "missing" };
     readyObjects += 1;
     readyBytes += object.bytes;
     return { id, status: "ready" };

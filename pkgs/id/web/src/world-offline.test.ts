@@ -124,10 +124,12 @@ describe("offline working-set storage (#21852)", () => {
       { id: "small", status: "ready" },
       { id: "private", status: "denied" },
     ]);
-    expect(saveOfflineWorkingSet(storage, "example.test", "lobby", request, plan, {
-      small: "ok",
-      private: "secret",
-    })).toBe(true);
+    expect(
+      saveOfflineWorkingSet(storage, "example.test", "lobby", request, plan, {
+        small: "ok",
+        private: "secret",
+      }),
+    ).toBe(true);
     expect(offlineWorkingSetStoreKey("example.test", "lobby")).toBe("id-world-working-set:example.test:lobby");
     expect(loadOfflineWorkingSet(storage, "example.test", "lobby")).toEqual({
       version: 1,
@@ -137,20 +139,26 @@ describe("offline working-set storage (#21852)", () => {
       savedRecords: { small: "ok" },
     });
     expect(loadOfflineWorkingSet(storage, "other.test", "lobby")).toBeNull();
-    expect(parseStoredOfflineWorkingSet(JSON.stringify({
-      version: 1,
-      ids: ["small"],
-      maxObjects: 0,
-      maxBytes: 2,
-      savedRecords: { small: "too large" },
-    }))).toBeNull();
+    expect(
+      parseStoredOfflineWorkingSet(
+        JSON.stringify({
+          version: 1,
+          ids: ["small"],
+          maxObjects: 0,
+          maxBytes: 2,
+          savedRecords: { small: "too large" },
+        }),
+      ),
+    ).toBeNull();
   });
 
   it("does not report a successful save when storage writes fail", () => {
     // Oracle: a failed localStorage write cannot produce a saved-readiness claim.
     const storage = {
       getItem: () => null,
-      setItem: () => { throw new Error("quota"); },
+      setItem: () => {
+        throw new Error("quota");
+      },
       removeItem: () => {},
     } as unknown as Storage;
     const request = { ids: ["small"], maxObjects: 1, maxBytes: 8 };

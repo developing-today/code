@@ -38,7 +38,10 @@ fn provider_table_scopes_by_world_and_evicts_stale_entries() {
     let ann = HolderAnnouncement::new_with_ranges(
         ep1,
         Some("alpha".to_owned()),
-        [(h1, HeldRanges::Ranges(vec![(0, 4)])), (h2, HeldRanges::Complete)],
+        [
+            (h1, HeldRanges::Ranges(vec![(0, 4)])),
+            (h2, HeldRanges::Complete),
+        ],
         1_700_000_000,
     );
     table.apply_announcement(&ann, now);

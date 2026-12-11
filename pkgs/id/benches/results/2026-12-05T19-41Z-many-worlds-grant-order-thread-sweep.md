@@ -22,11 +22,11 @@ the post-fix plateau under overload rather than a claim that all offered
 inputs were acknowledged on time.
 
 | Active worlds | Offered inputs/s | Acknowledged inputs/s | Input ack p99 (ms) | Load elapsed (s) | Thread samples | Max threads |
-| ------------: | ---------------: | -------------------: | -----------------: | --------------: | -------------: | ----------: |
-|           500 |           10,000 |              7,276.5 |            107.270 |          13.743 |             16 |         518 |
-|           600 |           12,000 |              7,050.4 |            144.133 |          17.020 |             20 |         518 |
-|           700 |           14,000 |              7,217.9 |            186.968 |          19.396 |             23 |         518 |
-|           800 |           16,000 |              7,404.0 |            305.311 |          21.610 |             25 |         518 |
+| ------------: | ---------------: | --------------------: | -----------------: | ---------------: | -------------: | ----------: |
+|           500 |           10,000 |               7,276.5 |            107.270 |           13.743 |             16 |         518 |
+|           600 |           12,000 |               7,050.4 |            144.133 |           17.020 |             20 |         518 |
+|           700 |           14,000 |               7,217.9 |            186.968 |           19.396 |             23 |         518 |
+|           800 |           16,000 |               7,404.0 |            305.311 |           21.610 |             25 |         518 |
 
 The measured thread maximum remained 518 at each tier. This count is for
 the benchmark process, including its runtime threads; it is not a count of

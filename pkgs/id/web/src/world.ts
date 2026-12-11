@@ -393,7 +393,8 @@ function initWorld(): void {
   };
 
   const renderSavedOfflineWorkingSet = (world: string | null) => {
-    if (!workingSetIds || !workingSetMaxObjects || !workingSetMaxBytes || !workingSetStatus || !workingSetResults) return;
+    if (!workingSetIds || !workingSetMaxObjects || !workingSetMaxBytes || !workingSetStatus || !workingSetResults)
+      return;
     workingSetResults.replaceChildren();
     const saved = loadOfflineWorkingSet(localStorage, window.location.host, world);
     if (!saved) {
@@ -430,12 +431,14 @@ function initWorld(): void {
       // The protocol returns only records authorized by the current
       // capability and has no per-ID denial list. Absent IDs stay missing;
       // the saved-record readback distinguishes local eviction from presence.
-      return [{
-        id,
-        authorization: "granted" as const,
-        locallyAvailable: Object.prototype.hasOwnProperty.call(saved.savedRecords, id),
-        bytes: new TextEncoder().encode(encoded).byteLength,
-      }];
+      return [
+        {
+          id,
+          authorization: "granted" as const,
+          locallyAvailable: Object.prototype.hasOwnProperty.call(saved.savedRecords, id),
+          bytes: new TextEncoder().encode(encoded).byteLength,
+        },
+      ];
     });
     try {
       const plan = planOfflineWorkingSet(saved, inventory);
@@ -820,8 +823,7 @@ function initWorld(): void {
             if (loadOfflineWorkingSet(localStorage, window.location.host, selectedWorld())) {
               revalidateSavedWorkingSet();
             } else if (workingSetStatus) {
-              workingSetStatus.textContent =
-                "Authorized records loaded. Check the local snapshot against your limits.";
+              workingSetStatus.textContent = "Authorized records loaded. Check the local snapshot against your limits.";
             }
           }
           // #1458: a re-request arrived while this fetch was in flight

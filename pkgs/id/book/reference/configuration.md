@@ -263,36 +263,36 @@ Each `fanout.remotes[]` entry names a peer that fan-out may ask:
 
 The file accepts the keys below. `[budgets]` has nine scalar keys plus optional counterparty override rows.
 
-| Key                                            | Default / rule                                                                                         |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `[create] users[]`                             | With `[create]` absent, anyone may create a group.                                                     |
-| `[create] groups[]`                            | As above.                                                                                              |
-| `[create] min_role`                            | Unset means any member may create.                                                                     |
-| `[[users]] key`                                | A provisioned user entry.                                                                              |
-| `[[users]] id`                                 | The user's 64-hex Ed25519 public key.                                                                  |
-| `[[users]] alias`                              | Optional. Users are provisioned at startup, idempotently.                                              |
-| `[[groups]] key`                               | A provisioned group entry.                                                                             |
-| `[[groups]] name`                              | The group name.                                                                                        |
-| `[[groups]] creator`                           | A user key; that user becomes Admin.                                                                   |
-| `[[groups]] alias`                             | Optional.                                                                                              |
-| `[[groups.members]] user`                      | A member entry for the group above it.                                                                 |
-| `[[groups.members]] role`                      | One of `pull`, `read`, `write`, `manage`, `admin`.                                                     |
-| `[policy] freshness_window_seconds`            | `300` (5 minutes).                                                                                     |
-| `[policy] pull_policy`                         | `open`. The other value is `members`.                                                                  |
-| `[budgets] app_inbound_bytes_per_hour`         | 20 GiB/h: `21474836480`.                                                                               |
-| `[budgets] app_inbound_bytes_per_second`       | 32 MiB/s: `33554432` (the 1-second window of `BudgetPolicy::default` in `id-core`).                   |
-| `[budgets] app_outbound_bytes_per_hour`        | 40 GiB/h: `42949672960`.                                                                              |
-| `[budgets] app_outbound_bytes_per_second`      | 64 MiB/s: `67108864`.                                                                                 |
-| `[budgets] per_peer_bytes_per_hour`            | 100 MiB/h: `104857600`.                                                                                |
-| `[budgets] per_peer_burst_bytes_per_minute`    | 8 MiB/min: `8388608` (the 60-second window of `BudgetPolicy::default` in `id-core`).                 |
-| `[budgets] per_world_bytes_per_hour`           | 100 MiB/h shared by all peers served for each world: `104857600`.                                      |
-| `[budgets] per_world_burst_bytes_per_minute`   | 8 MiB/min shared by all peers served for each world: `8388608`.                                       |
-| `[budgets] per_ip_bytes_per_hour`              | 250 MiB/h: `262144000`.                                                                                |
-| `[[budgets.counterparty]] peer`                | A per-peer override entry.                                                                             |
-| `[[budgets.counterparty]] bytes_per_window`    | Replaces — does not stack with — the per-peer limits for that peer.                                    |
-| `[[budgets.counterparty]] window_seconds`      | The override window.                                                                                   |
-| `[[budgets.counterparty]] messages_per_window` | Optional.                                                                                              |
-| `[residency]`, `[[boundaries]]`                | Optional tables; their shapes are owned by `server_config/boundaries.rs`.                              |
+| Key                                            | Default / rule                                                                       |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `[create] users[]`                             | With `[create]` absent, anyone may create a group.                                   |
+| `[create] groups[]`                            | As above.                                                                            |
+| `[create] min_role`                            | Unset means any member may create.                                                   |
+| `[[users]] key`                                | A provisioned user entry.                                                            |
+| `[[users]] id`                                 | The user's 64-hex Ed25519 public key.                                                |
+| `[[users]] alias`                              | Optional. Users are provisioned at startup, idempotently.                            |
+| `[[groups]] key`                               | A provisioned group entry.                                                           |
+| `[[groups]] name`                              | The group name.                                                                      |
+| `[[groups]] creator`                           | A user key; that user becomes Admin.                                                 |
+| `[[groups]] alias`                             | Optional.                                                                            |
+| `[[groups.members]] user`                      | A member entry for the group above it.                                               |
+| `[[groups.members]] role`                      | One of `pull`, `read`, `write`, `manage`, `admin`.                                   |
+| `[policy] freshness_window_seconds`            | `300` (5 minutes).                                                                   |
+| `[policy] pull_policy`                         | `open`. The other value is `members`.                                                |
+| `[budgets] app_inbound_bytes_per_hour`         | 20 GiB/h: `21474836480`.                                                             |
+| `[budgets] app_inbound_bytes_per_second`       | 32 MiB/s: `33554432` (the 1-second window of `BudgetPolicy::default` in `id-core`).  |
+| `[budgets] app_outbound_bytes_per_hour`        | 40 GiB/h: `42949672960`.                                                             |
+| `[budgets] app_outbound_bytes_per_second`      | 64 MiB/s: `67108864`.                                                                |
+| `[budgets] per_peer_bytes_per_hour`            | 100 MiB/h: `104857600`.                                                              |
+| `[budgets] per_peer_burst_bytes_per_minute`    | 8 MiB/min: `8388608` (the 60-second window of `BudgetPolicy::default` in `id-core`). |
+| `[budgets] per_world_bytes_per_hour`           | 100 MiB/h shared by all peers served for each world: `104857600`.                    |
+| `[budgets] per_world_burst_bytes_per_minute`   | 8 MiB/min shared by all peers served for each world: `8388608`.                      |
+| `[budgets] per_ip_bytes_per_hour`              | 250 MiB/h: `262144000`.                                                              |
+| `[[budgets.counterparty]] peer`                | A per-peer override entry.                                                           |
+| `[[budgets.counterparty]] bytes_per_window`    | Replaces — does not stack with — the per-peer limits for that peer.                  |
+| `[[budgets.counterparty]] window_seconds`      | The override window.                                                                 |
+| `[[budgets.counterparty]] messages_per_window` | Optional.                                                                            |
+| `[residency]`, `[[boundaries]]`                | Optional tables; their shapes are owned by `server_config/boundaries.rs`.            |
 
 The operator block list is explicitly **not** configuration: it lives in the event store's `blocks` table (see [Data stores and schemas](data-stores.md)), not in this file.
 

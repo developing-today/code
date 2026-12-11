@@ -22,15 +22,18 @@ log=$(mktemp)
 "$id_binary" --port 0 --atlas-binary "$atlas_binary" >"$log" &
 server_pid=$!
 cleanup() {
-    kill "$server_pid" 2>/dev/null || true
-    wait "$server_pid" 2>/dev/null || true
-    rm -f "$log"
+  kill "$server_pid" 2>/dev/null || true
+  wait "$server_pid" 2>/dev/null || true
+  rm -f "$log"
 }
 trap cleanup EXIT
-for ((i=0; i<200; i++)); do
-    if ! kill -0 "$server_pid" 2>/dev/null; then cat "$log"; exit 1; fi
-    if rg -q 'http://127\.0\.0\.1:' "$log"; then break; fi
-    sleep 0.1
+for ((i = 0; i < 200; i++)); do
+  if ! kill -0 "$server_pid" 2>/dev/null; then
+    cat "$log"
+    exit 1
+  fi
+  if rg -q 'http://127\.0\.0\.1:' "$log"; then break; fi
+  sleep 0.1
 done
 cat "$log"
 base_url=$(sed -nE 's|.*(http://127\.0\.0\.1:[0-9]+)/atlas-notes.*|\1|p' "$log" | head -n 1)
