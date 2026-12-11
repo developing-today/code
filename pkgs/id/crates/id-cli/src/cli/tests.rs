@@ -4482,6 +4482,8 @@ fn test_cli_parse_http_request_operator_credentials() {
     );
 }
 
+/// Oracle: Clap accepts the one-ticket shape and conversion fixes identity inputs.
+/// This format-only fixture does not exercise invitation decoding or signatures.
 #[test]
 fn test_top_level_join_ticket_invitation_is_available() {
     let ticket = "id://ticket/IFBEGRCFIZDUQSKK";
@@ -4514,6 +4516,150 @@ fn test_top_level_join_ticket_invitation_is_available() {
     assert_eq!(via, WorldVia::Iroh);
 }
 
+/// Oracle: the ticket surface must not allow caller-supplied identity/transport.
+#[test]
+fn test_top_level_join_rejects_identity_overrides() {
+    let ticket = "id://ticket/IFBEGRCFIZDUQSKK";
+    for flag in [
+        "--capability",
+        "--world",
+        "--module-hash",
+        "--release-identity",
+        "--via",
+        "--ssh-host-key",
+    ] {
+        let error = try_parse_on_big_stack(["id", "join", ticket, flag, "override"])
+            .expect_err("ticket identity overrides must be rejected");
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::UnknownArgument,
+            "{flag}"
+        );
+    }
+    let error = try_parse_on_big_stack(["id", "join", ticket, "extra-node"])
+        .expect_err("an extra positional node must be rejected");
+    assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
+}
+
+/// Oracle: the pre-existing world join still accepts both its explicit identity
+/// and invitation forms; the new shorthand must not narrow the legacy parser.
+#[test]
+fn test_legacy_world_join_keeps_identity_and_invitation_options() {
+    let node = "01".repeat(32);
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "join",
+        &node,
+        "--capability",
+        "cap",
+        "--world",
+        "world",
+        "--module-hash",
+        "module",
+        "--release-identity",
+        "release",
+        "--via",
+        "ssh",
+        "--ssh-host-key",
+        "SHA256:host",
+    ]);
+    let Some(Command::World(command)) = cli.command else {
+        panic!("expected world command");
+    };
+    let WorldCommand::Join(args) = *command else {
+        panic!("expected legacy join");
+    };
+    assert_eq!(args.node.as_deref(), Some(node.as_str()));
+    assert_eq!(args.capability.as_deref(), Some("cap"));
+    assert_eq!(args.world.as_deref(), Some("world"));
+    assert_eq!(args.module_hash.as_deref(), Some("module"));
+    assert_eq!(args.release_identity.as_deref(), Some("release"));
+    assert_eq!(args.via, WorldVia::Ssh);
+    assert_eq!(args.ssh_host_key.as_deref(), Some("SHA256:host"));
+    assert!(args.invitation.is_none());
+
+    let ticket = "id://ticket/IFBEGRCFIZDUQSKK";
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "join",
+        "--invitation",
+        ticket,
+        "--receipt",
+        "receipt.json",
+    ]);
+    let Some(Command::World(command)) = cli.command else {
+        panic!("expected world command");
+    };
+    let WorldCommand::Join(args) = *command else {
+        panic!("expected legacy invitation join");
+    };
+    assert_eq!(args.invitation.as_deref(), Some(ticket));
+    assert_eq!(
+        args.receipt.as_deref(),
+        Some(std::path::Path::new("receipt.json"))
+    );
+}
+
+/// Oracle: command counts in the book come from Clap's live command tree,
+/// excluding generated help commands and counting only terminal commands.
+#[test]
+fn test_book_command_counts_match_live_clap() {
+    fn leaves(command: &clap::Command) -> usize {
+        let children: Vec<_> = command
+            .get_subcommands()
+            .filter(|child| child.get_name() != "help")
+            .collect();
+        if children.is_empty() {
+            1
+        } else {
+            children.into_iter().map(leaves).sum()
+        }
+    }
+    let (top, leaf) = on_big_stack(|| {
+        let command = Cli::command();
+        (
+            command
+                .get_subcommands()
+                .filter(|child| child.get_name() != "help")
+                .count(),
+            leaves(&command),
+        )
+    });
+    println!("live Clap counts: {top} top-level commands and {leaf} leaf commands");
+    let expected = format!("{top} top-level commands and {leaf} leaf commands");
+    for (path, content) in [
+        (
+            "reference/cli.md",
+            include_str!("../../../../book/reference/cli.md"),
+        ),
+        (
+            "concepts/architecture.md",
+            include_str!("../../../../book/concepts/architecture.md"),
+        ),
+        (
+            "concepts/shells.md",
+            include_str!("../../../../book/concepts/shells.md"),
+        ),
+        ("index.md", include_str!("../../../../book/index.md")),
+        (
+            "getting-started/shape.md",
+            include_str!("../../../../book/getting-started/shape.md"),
+        ),
+    ] {
+        assert!(
+            content
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains(&expected),
+            "{path}: expected live Clap counts: {expected}"
+        );
+    }
+}
+
+/// Oracle: every supported connection/UX option survives the world-join adapter.
 #[test]
 fn test_top_level_join_accepts_connection_options() {
     let cli = parse_on_big_stack([
@@ -4522,6 +4668,8 @@ fn test_top_level_join_accepts_connection_options() {
         "id://ticket/IFBEGRCFIZDUQSKK",
         "--addr",
         "127.0.0.1:17001",
+        "--addr",
+        "[::1]:17002",
         "--no-relay",
         "--after",
         "7",
@@ -4532,7 +4680,14 @@ fn test_top_level_join_accepts_connection_options() {
     ]);
     match cli.command {
         Some(Command::Join(args)) => {
-            assert_eq!(args.addrs.len(), 1);
+            let args = args.into_world_join();
+            assert_eq!(
+                args.addrs,
+                vec![
+                    "127.0.0.1:17001".parse::<std::net::SocketAddr>().unwrap(),
+                    "[::1]:17002".parse::<std::net::SocketAddr>().unwrap(),
+                ]
+            );
             assert!(args.no_relay && args.command_mode && args.json);
             assert_eq!(args.after, Some(7));
             assert_eq!(
