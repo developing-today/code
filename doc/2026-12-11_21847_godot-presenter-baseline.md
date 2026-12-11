@@ -15,11 +15,22 @@ decode binary patches.
 
 ## Engine and export evidence
 
-- Target engine: Godot 4.7.2 stable, selected from the [official Godot download
-  page](https://godotengine.org/download/); this version was not available in
-  the lane's local environment and is **not yet tested**.
-- Export templates: matching 4.7.2 templates were not installed or available
-  in the lane environment; desktop and Web exports are **unverified**.
+- Target engine: Godot 4.7.2 stable from the [official Godot download
+  page](https://godotengine.org/download/). Fleet run
+  [#48684367382](https://github.com/dezren39/fleet/actions/runs/48684367382)
+  printed `4.7.2.stable.official.ed1daf0bf` and completed
+  `--headless --editor --path pkgs/id/presenters/godot --quit`; the first file
+  scan reached `[ DONE ]` with no script parse errors. The workflow was
+  cancelled during post-command cleanup after the command output was captured.
+- Runner runtime: Godot logged `Unable to load fontconfig, system font support
+  is disabled.` The project import completed, but desktop system-font
+  rendering was not verified.
+- Export templates: matching 4.7.2 templates were absent. Linux export reported
+  missing `linux_debug.x86_64` and `linux_release.x86_64`; Web export reported
+  missing `web_nothreads_debug.zip` and `web_nothreads_release.zip`. Both
+  commands were attempted and both exports are **unverified**. The matching
+  `Godot_v4.7.2-stable_export_templates.tpz` archive is 1,281,349,702 bytes;
+  it was not downloaded.
 - Local prerequisite check: `command -v godot || command -v godot4` returned
   no executable.
 - The lane shell also had no configured ordinary ID world host or join
@@ -44,10 +55,16 @@ godot --headless --path . --export-debug Linux build/id-godot-shell.x86_64
 godot --headless --path . --export-debug Web build/web/index.html
 ```
 
-For connection smoke, run either export, enter an ordinary host URL ending in
+The remote run used the official 4.7.2 binary and the same project path. Its
+import command exited successfully; export commands were blocked by the
+missing template files listed above. For connection smoke, run either export,
+enter an ordinary host URL ending in
 `/ws/world` plus a world join capability, and confirm the status reaches
 `Connected to <world>` followed by the Sketch `view.data`. The Web path must be
 served over HTTP(S); use `wss://` for an HTTPS page.
+
+The live connection remains **unverified**: the lane had no ordinary ID host
+and no world join capability.
 
 ## Next slice
 

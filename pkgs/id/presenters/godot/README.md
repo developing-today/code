@@ -45,11 +45,20 @@ client. The Web export uses the single-threaded preset and does not require
 cross-origin isolation headers. The hosting page still needs a secure context
 to use `wss://` without mixed-content restrictions.
 
-The initial baseline was not executable in the lane environment: neither
-`godot` nor `godot4` was on `PATH`, and no export templates were installed.
-Consequently the engine version, template version, desktop launch and browser
-launch remain unverified here. The dated receipt records the exact checks and
-the next connection-smoke step.
+The lane had neither `godot` nor `godot4` on `PATH`. Fleet run
+[#48684367382](https://github.com/dezren39/fleet/actions/runs/48684367382)
+downloaded and ran the official 4.7.2 binary: headless editor import completed
+the first filesystem scan without a script parse error. GitHub Actions was
+cancelled during post-command cleanup after the command output was captured.
+The runner lacks fontconfig, so Godot reported that system font support was
+disabled. Matching 4.7.2 export templates were not installed: Linux export needs
+`linux_debug.x86_64` and `linux_release.x86_64`; Web export needs
+`web_nothreads_debug.zip` and `web_nothreads_release.zip`. Both exports were
+attempted and reported those files missing. The matching
+`Godot_v4.7.2-stable_export_templates.tpz` archive is 1,281,349,702 bytes and
+was not downloaded. A live Sketch view remains unverified because the lane has
+no ordinary ID world host or join capability. The dated receipt records these
+results and the next connection-smoke step.
 
 ## Protocol references
 
