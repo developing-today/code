@@ -613,7 +613,6 @@ impl ExportApi {
                 children: BTreeMap::new(),
                 path_to_id: &path_to_id,
                 uuid_to_id: &uuid_to_id,
-                archive,
             };
             let lines = page_body_lines(text, &entry.title, is_row);
             let top = normalizer.blocks(&lines);
@@ -745,7 +744,6 @@ struct Normalizer<'a> {
     children: BTreeMap<String, Vec<Value>>,
     path_to_id: &'a BTreeMap<String, (String, ExportKind)>,
     uuid_to_id: &'a BTreeMap<String, String>,
-    archive: &'a ExportArchive,
 }
 
 fn indent_of(line: &str) -> usize {
@@ -1091,8 +1089,13 @@ impl Normalizer<'_> {
         let payload = if target.contains("://") {
             json!({"type": "external", "external": {"url": target}, "caption": caption})
         } else {
+            // Preserve the reference even when the export does not
+            // carry the file: presence is the converter's concern, and
+            // its fetch failure is what records the missing file in
+            // the fidelity ledger. Dropping the block here would
+            // silently degrade the image to a paragraph and report
+            // the page clean (#22138).
             let path = self.resolve_rel(target);
-            self.archive.file(&path)?;
             json!({"type": "file", "file": {"url": path}, "caption": caption})
         };
         Some(self.block("image", payload, Vec::new()))
