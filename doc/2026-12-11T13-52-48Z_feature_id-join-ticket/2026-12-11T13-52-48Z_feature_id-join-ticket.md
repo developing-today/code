@@ -8,7 +8,7 @@ This slice does not implement browser/WASM joining, QR scanning, relay/NAT diagn
 
 ## Initial approach
 
-Add a top-level `id join <ticket>` command whose sole argument is the invitation ticket. Reuse the existing world-join invitation flow rather than duplicating ticket decoding, publisher/release verification, or refusal behavior. Keep `id world join` unchanged for compatibility. Unknown flags, identity overrides, malformed tickets, and non-canonical ticket forms must be rejected rather than silently ignored.
+Add a top-level `id join <ticket>` command whose sole argument is the invitation ticket. Reuse the existing world-join invitation flow rather than duplicating ticket decoding, publisher/release verification, or refusal behavior. Keep `id world join` unchanged for compatibility. Unknown flags and identity overrides must be rejected by Clap rather than silently ignored. Ticket decoding and canonical-envelope validation remain the existing invitation decoder's responsibility; its compatibility with legacy `idworld:invite:v1:` invitations is unchanged.
 
 Connection and UX flags are intentionally not part of this first command surface; the ticket join uses the existing default connection behavior. A future slice can add an option only with a separately specified compatibility contract.
 
