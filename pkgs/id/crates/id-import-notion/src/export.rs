@@ -356,6 +356,9 @@ pub fn parse_csv(text: &str) -> Result<Vec<Vec<String>>> {
                     field.push('"');
                     chars.next();
                 } else {
+                    if !matches!(chars.peek().copied(), None | Some(',' | '\r' | '\n')) {
+                        bail!("CSV has an unexpected character after a closing quote");
+                    }
                     quoted = false;
                 }
             } else {
@@ -366,7 +369,13 @@ pub fn parse_csv(text: &str) -> Result<Vec<Vec<String>>> {
         match c {
             '"' if field.is_empty() => quoted = true,
             ',' => row.push(std::mem::take(&mut field)),
-            '\r' => {}
+            '\r' if chars.peek() == Some(&'\n') => {
+                chars.next();
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+                any = false;
+            }
+            '\r' => bail!("CSV contains a bare carriage return outside a quoted field"),
             '\n' => {
                 row.push(std::mem::take(&mut field));
                 rows.push(std::mem::take(&mut row));
@@ -1439,6 +1448,61 @@ mod tests {
             ]
         );
         assert!(parse_csv("\"open").is_err());
+        let bare_cr_rows = parse_csv("A,B\r\n1,2\r\n").unwrap();
+        assert_eq!(bare_cr_rows.len(), 2);
+        assert!(
+            parse_csv("A,B\r1,2\r")
+                .unwrap_err()
+                .to_string()
+                .contains("bare carriage return")
+        );
+        assert!(
+            parse_csv("A,one\rtwo\n")
+                .unwrap_err()
+                .to_string()
+                .contains("bare carriage return")
+        );
+    }
+
+    #[test]
+    fn csv_rejects_characters_after_a_closing_quote() {
+        for input in ["\"a\"x,b", "\"a\" ,b", "\"a\"b,c", "\"\"x,b", "\"a\"\t,b"] {
+            let error = parse_csv(input).unwrap_err();
+            assert!(
+                error.to_string().contains("after a closing quote"),
+                "{input:?}: {error}"
+            );
+        }
+        assert_eq!(parse_csv("\"a\"").unwrap(), vec![vec!["a"]]);
+        assert_eq!(parse_csv("\"\"").unwrap(), vec![vec![""]]);
+        assert!(
+            parse_csv("\"a\"\r")
+                .unwrap_err()
+                .to_string()
+                .contains("bare carriage return")
+        );
+    }
+
+    #[test]
+    fn csv_export_archive_rejects_a_malformed_quoted_field() {
+        let malformed = b"Name,Status\r\n\"First\"x,Open\r\n".to_vec();
+        let indexed = ExportArchive::from_files(BTreeMap::from([(
+            "Table.csv".to_owned(),
+            malformed.clone(),
+        )]));
+        assert!(
+            indexed.err().unwrap().to_string().contains("after a closing quote")
+        );
+
+        // Non-CSV attachments are not parsed during indexing. The public CSV
+        // accessor must still reject malformed bytes when called explicitly.
+        let archive = ExportArchive::from_files(BTreeMap::from([(
+            "Table.rows".to_owned(),
+            malformed,
+        )]))
+        .unwrap();
+        let error = archive.csv("Table.rows").unwrap_err();
+        assert!(error.to_string().contains("after a closing quote"));
     }
 
     #[test]
