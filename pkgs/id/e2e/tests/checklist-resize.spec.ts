@@ -76,7 +76,11 @@ async function expectChecklistHeading(page: import("@playwright/test").Page) {
         stageHidden: stage?.hidden,
         stageDisplay: stage ? getComputedStyle(stage).display : null,
         stageVisibility: stage ? getComputedStyle(stage).visibility : null,
+        hostRect: host.getBoundingClientRect().toJSON(),
+        stageRect: stage?.getBoundingClientRect().toJSON() ?? null,
+        titleRect: title?.getBoundingClientRect().toJSON() ?? null,
         ancestors,
+        stageHtml: stage?.innerHTML ?? "",
         shadowText: host.shadowRoot?.textContent?.trim() ?? "",
       };
     });
