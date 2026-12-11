@@ -130,7 +130,10 @@ export function parseStoredOfflineWorkingSet(raw: string | null): StoredOfflineW
   const maxObjects = value.maxObjects as number;
   const maxBytes = value.maxBytes as number;
   const keys = Object.keys(savedRecords);
-  if (keys.some((id) => !ids.includes(id)) || keys.length > maxObjects) {
+  // Local storage can contain large selections, so index IDs once instead of
+  // rescanning the whole ID list for every saved-record key.
+  const knownIds = new Set(ids);
+  if (keys.some((id) => !knownIds.has(id)) || keys.length > maxObjects) {
     return null;
   }
   let totalBytes = 0;
@@ -238,10 +241,11 @@ export function planOfflineWorkingSet(
     if (object.authorization === "missing") return { id, status: "missing" };
     if (object.authorization === "over_budget") return { id, status: "over_budget" };
     if (object.authorization === "unverified") return { id, status: "offline_unverified" };
+    // Match native readiness: lost local readback is not a budget refusal.
+    if (!object.locallyAvailable) return { id, status: "missing" };
     if (readyObjects >= request.maxObjects || object.bytes > request.maxBytes - readyBytes) {
       return { id, status: "over_budget" };
     }
-    if (!object.locallyAvailable) return { id, status: "missing" };
     readyObjects += 1;
     readyBytes += object.bytes;
     return { id, status: "ready" };
