@@ -1,0 +1,65 @@
+# FileJournal rewrite RSS probe (#22003)
+
+Run on Linux, once per fresh process:
+
+```sh
+cd pkgs/id
+cargo build -p id-worlds --example compaction_rss
+for old in 2000 100000; do
+  for replacement in 64 100000; do
+    target/debug/examples/compaction_rss "$old" "$replacement"
+  done
+done
+```
+
+The command takes exactly two integers (1–1,000,000): old committed-entry
+count and replacement committed-entry count, excluding the Created header.
+Each chat entry has a fixed 256-byte payload. The output is one JSON row.
+Use Fleet dispatch for builds and execution; do not build in a sandbox.
+
+## What is measured
+
+The generator streams the old JSONL fixture to disk. The worker opens it
+through the real `FileJournal`, retains the recovered entries and constructs
+the replacement. It then resets Linux's peak counter with
+`/proc/self/clear_refs = 5`, reads baseline VmRSS and reset VmHWM, times only
+`WorldJournal::compact`, and reads VmRSS/VmHWM immediately afterward.
+Unsupported peak reset fails rather than silently reporting lifetime peak.
+
+`additional_peak_bytes = max(0, peak_rss_bytes - baseline_rss_bytes)` is
+**additional rewrite memory**, not total journal/world memory. Setup and
+replacement inputs remain resident throughout, preventing freed recovery
+allocations from masking the rewrite buffer. Absolute baseline and peak,
+serialized old/replacement byte counts, elapsed microseconds, PID, and the
+replacement digest are reported alongside it. Sampling `/proc` has small
+measurement overhead; sub-page differences are not meaningful.
+
+The oracle is exact canonical JSONL BLAKE3 equality followed by reopened
+`JournalEntry` equality, both checked **after** the peak sample. This proves
+rewrite/reopen preservation for the generated fixture, not world semantic
+replay, concurrent safety, power-loss durability, or a production latency tail.
+A fresh process per sample plus the peak reset excludes fixture high-water
+marks. Repeat samples and retain run identity and machine class before making
+comparisons.
+
+## Why vary both axes
+
+The old stress benchmark includes open + restore + replacement in its timed
+region and subtracts current RSS from process-lifetime VmHWM. Its historical
+~89 MiB at 100k entries cannot alone be attributed to compaction. See
+`book/research/research-measurement.md` (compaction path memory row).
+The current `compact` serializes the **replacement**, not the old journal,
+into one Vec. A large old journal replaced by 64 entries is therefore a
+control; a large replacement exposes the actual rewrite buffer. This probe
+does not claim to fix recovery's O(n) memory or meet the issue's end-to-end
+<16 MiB target.
+
+## Slice acceptance
+
+After this slice, the command above emits isolated rewrite RSS observations
+and validates each replacement against two exact oracles. No product behavior
+changes, so no product red/green result is claimed. The next implementation
+slice should run the same probe before/after bounded streaming serialization,
+plus the existing compaction failure/atomicity tests. Full issue completion
+still needs shared post-fdatasync group commit, crash trials, and end-to-end
+2k/100k/1M checkpoint memory and replay-hash evidence.
