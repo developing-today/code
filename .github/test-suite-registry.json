@@ -164,7 +164,7 @@
     {
       "id": "id.rust.integration",
       "paths": ["pkgs/id/tests/*.rs"],
-      "invocation": "bash scripts/test-shard-sandbox.sh <shard> 4 (four partitions)",
+      "invocation": "bash scripts/test-shard-sandbox.sh <shard> 4 (four partitions; includes invitation_refusals) or cargo test -p id --test invitation_refusals",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (test-shard-0..3)",
@@ -172,7 +172,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "PR shards skip serve_tests; the separate test-int flake check runs cargo test --all-features --test cli_integration outside the PR list."
+      "notes": "PR shards skip serve_tests; the separate test-int flake check runs cargo test --all-features --test cli_integration outside the PR list. The signed packaged-app invitation_refusals target exercises the id binary against an in-process signed-world host."
     },
     {
       "id": "id.rust.crash-gate",
@@ -3747,7 +3747,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Wired by #10329: test-crate-integration is a named pkgs/id flake check included in the id PR-check list; its just recipe runs all six member-crate targets, including the MCP bridge surface, the four named by the issue and id-caps/roc_import_policy."
+      "notes": "Wired by #10329: test-crate-integration is a named pkgs/id flake check included in the id PR-check list; its just recipe runs the listed member-crate targets, including the MCP bridge surface and id-caps/roc_import_policy."
     },
     {
       "id": "id.rust.crate-tests",

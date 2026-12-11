@@ -27,6 +27,8 @@ use crate::{
 
 mod announce;
 mod invitation;
+#[cfg(test)]
+mod invitation_refusal_tests;
 mod join;
 mod journal;
 mod locks;
@@ -1124,7 +1126,15 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     let (endpoint, mut client) =
                         connect(&node, &addrs, no_relay, world.as_deref()).await?;
                     let module_result = if parsed_invitation.is_some() {
-                        join::verified_module(&mut client, &capability).await
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(10),
+                            join::verified_module(&mut client, &capability),
+                        )
+                        .await
+                        {
+                            Ok(result) => result,
+                            Err(_) => Err(anyhow::anyhow!("join denied")),
+                        }
                     } else {
                         join::bound_module(&mut client, &capability, given).await
                     };
@@ -1133,9 +1143,7 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                         Err(error) => {
                             client.close();
                             endpoint.close().await;
-                            if parsed_invitation.is_some()
-                                && format!("{error:#}").contains("join denied")
-                            {
+                            if parsed_invitation.is_some() {
                                 bail!("{INVITATION_REFUSAL}");
                             }
                             return Err(error);
@@ -1145,14 +1153,12 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                         let Some(module) = module.as_ref() else {
                             client.close();
                             endpoint.close().await;
-                            bail!("invitation names a signed app release, but the world has none");
+                            bail!("{INVITATION_REFUSAL}");
                         };
                         if !invitation_matches_release(invite, module) {
                             client.close();
                             endpoint.close().await;
-                            bail!(
-                                "invitation publisher or signed release does not match this world"
-                            );
+                            bail!("{INVITATION_REFUSAL}");
                         }
                         eprintln!(
                             "Invitation verified for world {} and publisher {}",

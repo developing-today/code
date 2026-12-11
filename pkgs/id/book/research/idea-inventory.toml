@@ -263,13 +263,14 @@ unblocks = "importers, backlinks, AI over notes, graph apps; Notion importer #65
 [[idea]]
 id = "IDEA-0019"
 title = "The id:// URI scheme"
-statement = "A portable `id://` URI scheme names objects and namespaces in text form, with per-namespace handlers and encodings (#9117)."
+statement = "A portable `id://` URI scheme names objects and namespaces in text form, with per-namespace handlers and encodings (#9117). Parser/serializer and namespace selection exist in id-core; #22072 adds the canonical-length check after IDNA expansion, with an exact-boundary regression and property round-trip tests. End-to-end handler dispatch and extension-encoding adoption remain to be proven."
 area = "discovery"
 kind = "proposal"
 size = "M"
 tier = 1
-status = "recorded"
-sources = ["pkgs/id/book/design/foundations.md"]
+status = "open-issue"
+sources = ["pkgs/id/book/design/foundations.md", "pkgs/id/crates/id-core/src/id_uri.rs", "pkgs/id/crates/id-core/src/id_namespace.rs"]
+issues = [22072]
 depends_on = "content addressing"
 unblocks = "graph apps item 15, federation addressing, walk skeleton; IDEA-0561, IDEA-0597, IDEA-0629; IDEA-0661"
 
