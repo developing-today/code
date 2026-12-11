@@ -163,4 +163,53 @@ mod tests {
 
         assert!(result.is_none());
     }
+
+    proptest::proptest! {
+        #[test]
+        fn selection_matches_the_first_nonempty_upstream_model(hits in proptest::collection::vec(proptest::bool::ANY, 0..8)) {
+            // Oracle: a straightforward model scan over the configured hit/miss
+            // sequence returns exactly its first true index, or no result.
+            let query = NamePath::new(["chess"], ComparisonProfile::Exact).unwrap();
+            let stores = hits
+                .iter()
+                .enumerate()
+                .map(|(index, hit)| {
+                    let mut store = NameCandidateStore::default();
+                    if *hit {
+                        store
+                            .insert(candidate("chess", format!("target-{index}").as_bytes(), "upstream", index as u8 + 1))
+                            .unwrap();
+                    }
+                    store
+                })
+                .collect::<Vec<_>>();
+            let signers = (0..hits.len())
+                .map(|index| authorized(index as u8 + 1))
+                .collect::<Vec<_>>();
+            let authorities = (0..hits.len())
+                .map(|index| format!("upstream-{index}"))
+                .collect::<Vec<_>>();
+            let upstreams = stores
+                .iter()
+                .zip(&signers)
+                .zip(&authorities)
+                .map(|((store, authorized_signers), authority)| UpstreamCandidates {
+                    authority,
+                    store,
+                    authorized_signers,
+                })
+                .collect::<Vec<_>>();
+
+            let result = resolve_priority(&query, &upstreams).unwrap();
+            let expected = hits.iter().position(|hit| *hit);
+            prop_assert_eq!(
+                result.as_ref().map(|matched| matched.authority.as_str()),
+                expected.map(|index| authorities[index].as_str()),
+            );
+            prop_assert_eq!(
+                result.as_ref().map(|matched| matched.candidates.len()),
+                expected.map(|_| 1),
+            );
+        }
+    }
 }
