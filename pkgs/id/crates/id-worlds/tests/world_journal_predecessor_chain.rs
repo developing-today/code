@@ -140,11 +140,11 @@ fn predecessor_linked_journal_envelopes_commit_with_distinct_receipts() {
         .admit_append(&mut journal, op("op-p2"), &env2, &ctx("alice", TENANT_A))
         .unwrap();
     let r1 = match o1 {
-        WorldJournalAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id,
+        WorldJournalAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id(),
         WorldJournalAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit"),
     };
     let r2 = match o2 {
-        WorldJournalAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id,
+        WorldJournalAdmissionOutcome::Committed { receipt, .. } => receipt.envelope_id(),
         WorldJournalAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected commit"),
     };
     assert_ne!(r1, r2);
