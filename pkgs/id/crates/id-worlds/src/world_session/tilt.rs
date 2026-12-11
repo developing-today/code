@@ -10,10 +10,10 @@
 /// and axis convention before constructing this value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AngularRateSample {
-    pub x_rad_s: f64,
-    pub y_rad_s: f64,
-    pub z_rad_s: f64,
-    pub elapsed_since_activation_us: u64,
+    x_rad_s: f64,
+    y_rad_s: f64,
+    z_rad_s: f64,
+    elapsed_since_activation_us: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,15 +28,38 @@ impl AngularRateSample {
         z_rad_s: f64,
         elapsed_since_activation_us: u64,
     ) -> Result<Self, AngularRateSampleError> {
-        // TODO(#21844): validate the normalized rate fields.
-        let _ = (x_rad_s, y_rad_s, z_rad_s, elapsed_since_activation_us);
-        Err(AngularRateSampleError::NonFiniteRate)
+        if !x_rad_s.is_finite() || !y_rad_s.is_finite() || !z_rad_s.is_finite() {
+            return Err(AngularRateSampleError::NonFiniteRate);
+        }
+        Ok(Self {
+            x_rad_s,
+            y_rad_s,
+            z_rad_s,
+            elapsed_since_activation_us,
+        })
+    }
+
+    pub fn x_rad_s(&self) -> f64 {
+        self.x_rad_s
+    }
+
+    pub fn y_rad_s(&self) -> f64 {
+        self.y_rad_s
+    }
+
+    pub fn z_rad_s(&self) -> f64 {
+        self.z_rad_s
+    }
+
+    pub fn elapsed_since_activation_us(&self) -> u64 {
+        self.elapsed_since_activation_us
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{AngularRateSample, AngularRateSampleError};
+    use proptest::prelude::*;
 
     #[test]
     fn normalized_sample_preserves_axes_units_and_activation_clock() {
@@ -68,6 +91,25 @@ mod tests {
                     Err(AngularRateSampleError::NonFiniteRate),
                 );
             }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn every_finite_rate_triple_is_preserved(
+            x in any::<f64>().prop_filter("finite angular rate", |v| v.is_finite()),
+            y in any::<f64>().prop_filter("finite angular rate", |v| v.is_finite()),
+            z in any::<f64>().prop_filter("finite angular rate", |v| v.is_finite()),
+            elapsed_us in any::<u64>(),
+        ) {
+            let sample = AngularRateSample::new(x, y, z, elapsed_us).unwrap();
+
+            // Oracle: the normalized contract is an identity mapping for all
+            // finite axis rates and every activation-relative timestamp.
+            prop_assert_eq!(sample.x_rad_s(), x);
+            prop_assert_eq!(sample.y_rad_s(), y);
+            prop_assert_eq!(sample.z_rad_s(), z);
+            prop_assert_eq!(sample.elapsed_since_activation_us(), elapsed_us);
         }
     }
 }

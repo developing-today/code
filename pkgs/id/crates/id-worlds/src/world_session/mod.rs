@@ -96,12 +96,12 @@ mod tilt;
 mod view;
 pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
 pub use hex::{decode_hex, encode_hex};
-pub use tilt::{AngularRateSample, AngularRateSampleError};
 pub(crate) use install::{
     ACTOR_DENIED, download_module_admin_session, download_module_session, install_module_session,
     install_module_session_joined,
 };
 pub(crate) use read_only::ReadOnlyIo;
+pub use tilt::{AngularRateSample, AngularRateSampleError};
 
 use audit::{admin_frame_name, audit_admin_frame};
 pub(crate) use session_core::run_world_session;
