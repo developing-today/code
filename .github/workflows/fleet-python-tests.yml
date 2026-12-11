@@ -8,8 +8,8 @@ name: fleet python tests
 # v1 selector contract, and the tailnet proxy env contract) plus the
 # two pkgs/fleet/archer-slack suites as the package's Python test
 # surface — but no workflow, flake check, or other runner ever executed
-# them. This workflow runs all seven on every PR and push to main that
-# touches pkgs/fleet/**.
+# them. This main-only workflow runs all seven after a push to main that
+# touches the paths below. It has no PR trigger, per the repository CI policy.
 #
 # All seven suites are stdlib unittest with no network and no
 # credentials; each file is run individually (the fleet-queue-backup
