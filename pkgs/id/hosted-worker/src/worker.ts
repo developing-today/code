@@ -56,6 +56,8 @@ import {
 import { FENCE_RETRY_AFTER_SECONDS, HDR_MIGRATION } from "./migration-fence.ts";
 import { HDR_ACTOR_ID, HDR_ACTOR_ROLE, HDR_TRIGGER } from "./tenant-ops.ts";
 import type { D1Binding } from "./d1-bridge-store.ts";
+import { handleInitialBindingRequest } from "./initial-binding-route.ts";
+import { handleRebindRequest } from "./rebind-route.ts";
 
 export { UserDO } from "./user-do.ts";
 // The tenancy control plane's per-tenant operations object (E2 of
@@ -91,6 +93,10 @@ interface Env extends BlobsEnv {
   MIGRATION_OPERATOR_TOKEN?: string;
   /** The central account/binding registry. Missing configuration fails closed. */
   TENANCY_DB?: TenancyDatabase;
+  /** Pinned binding-service key for signed central-registry rebind writes. */
+  REBIND_SERVICE_PUBLIC_KEY?: string;
+  /** Shared write token for the login service's verified initial account/binding records. */
+  TENANCY_REGISTRY_WRITE_TOKEN?: string;
   /** Transitional route projection; consulted only for migration state. */
   HOSTED_DIRECTORY?: HostedDirectoryDatabase;
   /** The front-door caller directory (#15479): a JSON array of
@@ -254,6 +260,12 @@ export default {
     try {
       if (env.TENANT_DB_ID !== undefined) return await tenantWorkerFetch(req, env);
       const url = new URL(req.url);
+      if (url.pathname.startsWith("/v1/internal/bindings/")) {
+        return await handleRebindRequest(req, env);
+      }
+      if (url.pathname.startsWith("/v1/internal/tenancy/")) {
+        return await handleInitialBindingRequest(req, env);
+      }
       if (url.pathname.startsWith("/v1/internal/migrations/")) {
         if (!migrationOperatorEnabled(env)) {
           throw new FailClosed(503, "migration_operator_disabled", "migration operator route is disabled");

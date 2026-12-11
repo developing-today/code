@@ -5817,6 +5817,7 @@ dependencies = [
  "vt100",
  "wasmtime",
  "wat",
+ "zeroize",
 ]
 
 [[package]]
