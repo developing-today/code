@@ -348,6 +348,75 @@ impl fmt::Debug for WorldJoinArgs {
     }
 }
 
+/// The arguments of `id join`: a complete invitation ticket and the
+/// non-identity connection options that the invitation join supports.
+#[derive(Args)]
+pub struct JoinTicketArgs {
+    /// One complete `id://ticket/<base32>` invitation from
+    /// `id world invite --share`.
+    #[arg(value_name = "TICKET")]
+    pub ticket: String,
+    /// Direct socket address of the host (repeatable); skips discovery.
+    #[arg(long = "addr")]
+    pub addrs: Vec<SocketAddr>,
+    /// Disable relay servers (direct connection only).
+    #[arg(long)]
+    pub no_relay: bool,
+    /// Replay events after this sequence instead of a full snapshot.
+    #[arg(long)]
+    pub after: Option<u64>,
+    /// Write a private, create-only JSON receipt after the join receives
+    /// the world's first snapshot.
+    #[arg(long, value_name = "PATH")]
+    pub receipt: Option<PathBuf>,
+    /// Parse stdin as commands (`/chat`, `/records`, `/stats`, `/caps`,
+    /// `/quit`, ...) instead of sending every line as chat.
+    #[arg(long)]
+    pub command_mode: bool,
+    /// Emit local command responses as JSONL records on stdout.
+    #[arg(long, requires = "command_mode")]
+    pub json: bool,
+}
+
+impl fmt::Debug for JoinTicketArgs {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JoinTicketArgs")
+            .field("ticket", &"<redacted>")
+            .field("addrs", &self.addrs)
+            .field("no_relay", &self.no_relay)
+            .field("after", &self.after)
+            .field("receipt", &self.receipt)
+            .field("command_mode", &self.command_mode)
+            .field("json", &self.json)
+            .finish()
+    }
+}
+
+impl JoinTicketArgs {
+    /// Adapt onto the existing world invitation join. The ticket supplies
+    /// the node, capability, world and release identity; caller options
+    /// cannot override those ticket-bound values.
+    #[must_use]
+    pub fn into_world_join(self) -> WorldJoinArgs {
+        WorldJoinArgs {
+            node: None,
+            capability: None,
+            invitation: Some(self.ticket),
+            receipt: self.receipt,
+            after: self.after,
+            command_mode: self.command_mode,
+            json: self.json,
+            via: WorldVia::Iroh,
+            ssh_host_key: None,
+            world: None,
+            addrs: self.addrs,
+            no_relay: self.no_relay,
+            module_hash: None,
+            release_identity: None,
+        }
+    }
+}
+
 /// The arguments of `id world sshtunnel`, extracted into
 /// their own `Args` struct for the same reason as `ServeArgs`
 /// (#4751): keeping clap's derive-generated construction in its

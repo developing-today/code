@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [`id join <ticket>` (#22017)](2026-12-11T13-52-48Z_feature_id-join-ticket/2026-12-11T13-52-48Z_feature_id-join-ticket.md) — initial scope and fail-closed CLI boundary; lane code-g.
 - [Remove the unsupported v1 MCP presence setter (#22376)](2026-12-11T14-50-00Z_design_id_mcp_presence_removal/2026-12-11T14-50-00Z_design_id_mcp_presence_removal.md) — remove `presence.set` from the pinned agents-in-worlds MCP surface instead of adding a protocol frame; resolved WEB-13 and IDEA-0318; lane code-j.
 - [ID pickup review and patch handoff](2026-12-11_id-pickup-review/README.md) — December 10 Central. Cross-host apps, Atlas search and hosting, game engines, input and ESP32, producer patch dispositions, and the current issue order.
 
