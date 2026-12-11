@@ -168,6 +168,9 @@ fn roc_import_policy_fixture_matrix() {
                 platform_surface: surface,
                 world_requested: str_set(&case["world_requested"]),
                 discovered_used: str_set(&case["discovered_used"]),
+                discovered_used_certified: case["discovered_used_certified"]
+                    .as_bool()
+                    .unwrap_or(true),
                 require_checked: case["require_checked"].as_bool().expect("require_checked"),
             },
         );

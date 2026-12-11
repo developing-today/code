@@ -49,6 +49,9 @@ pub enum GateSubreason {
     /// The closure uses a capability no closure manifest declares
     /// (discovered-used ⊄ declared).
     DeclarationMismatch,
+    /// The discovered-used set is absent or non-authoritative because its
+    /// analysis was not certified; an empty set is not proof of no use.
+    UncertifiedUsedSet,
     /// A URL import's bytes are not yet fetched/verified against the
     /// pin, and the importing world requires checked requirements.
     UnverifiedProvenance,
@@ -64,6 +67,7 @@ impl GateSubreason {
             Self::UnknownRequirement => "unknown_requirement",
             Self::VersionMismatch => "version_mismatch",
             Self::DeclarationMismatch => "declaration_mismatch",
+            Self::UncertifiedUsedSet => "uncertified_used_set",
             Self::UnverifiedProvenance => "unverified_provenance",
         }
     }
@@ -187,6 +191,10 @@ pub struct GateInputs {
     /// (the `#5958` manifest invariant, consumed unchanged): what the
     /// code actually reaches for, as opposed to what manifests declare.
     pub discovered_used: BTreeSet<String>,
+    /// Whether the analysis proves `discovered_used` is complete. False
+    /// means the authoritative set is unknown, even if the diagnostic
+    /// partial result is empty.
+    pub discovered_used_certified: bool,
     /// The importing world's policy on declared-only imports: when
     /// true, a URL import whose bytes are not yet fetched and verified
     /// against the pin is refused as [`GateSubreason::UnverifiedProvenance`]
@@ -437,6 +445,7 @@ mod tests {
             platform_surface: platform.iter().map(|s| (*s).to_string()).collect(),
             world_requested: requested.iter().map(|s| (*s).to_string()).collect(),
             discovered_used: discovered.iter().map(|s| (*s).to_string()).collect(),
+            discovered_used_certified: true,
             require_checked: false,
         }
     }
@@ -493,6 +502,20 @@ mod tests {
         let verdict = check_import(&rec, &PROVIDER_REGISTRY, &inputs(&[], &[], &[]));
         assert_eq!(verdict.outcome, GateOutcome::Accepted);
         assert!(verdict.diagnostic.is_none());
+    }
+
+    #[test]
+    fn uncertified_empty_used_set_is_refused() {
+        // Oracle: the certification policy says uncertified/unknown is not
+        // certified empty; absence of known names cannot establish safety.
+        let rec = record(Vec::new());
+        let mut gate = inputs(&[], &[], &[]);
+        gate.discovered_used_certified = false;
+        let verdict = check_import(&rec, &PROVIDER_REGISTRY, &gate);
+        assert_eq!(
+            failure(&verdict, GateSubreason::UncertifiedUsedSet).excess,
+            Vec::new()
+        );
     }
 
     #[test]

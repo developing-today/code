@@ -1497,6 +1497,7 @@ async fn api_caps_library_gate(Json(req): Json<LibraryGateReq>) -> Response {
         platform_surface: req.platform_surface.into_iter().collect(),
         world_requested: req.world_requested.into_iter().collect(),
         discovered_used: req.discovered_used.into_iter().collect(),
+        discovered_used_certified: true,
         require_checked: true,
     };
 

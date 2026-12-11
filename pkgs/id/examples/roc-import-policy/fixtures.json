@@ -295,6 +295,33 @@
       "platform": { "identity": "roc-world/standard", "surface_from": "standard_surface" },
       "require_checked": false,
       "world_requested": ["records.read", "time.now"]
+    },
+    {
+      "case": "uncertified-empty-used-set",
+      "discovered_used": [],
+      "discovered_used_certified": false,
+      "expected": {
+        "failures": [{ "excess": [], "subreason": "uncertified_used_set" }],
+        "outcome": "refused"
+      },
+      "import": {
+        "hash": "blake3:pure1",
+        "name": "pure-parser",
+        "source": "registry",
+        "url_bytes_verified": true,
+        "version": "0.1.0",
+        "world": "chess-room"
+      },
+      "manifests": [
+        {
+          "depends_on": [],
+          "kdl": "library \"pure-parser\" version=\"0.1.0\" {\n    kind \"source-library\"\n    build-mode \"compile-in\"\n    hash \"blake3:pure1\"\n    license \"MIT\"\n}\n"
+        }
+      ],
+      "matrix": "Capability-certification policy: uncertified/unknown is not certified empty; an empty used set cannot prove no capability use",
+      "platform": { "identity": "roc-world/standard", "surface_from": "standard_surface" },
+      "require_checked": false,
+      "world_requested": []
     }
   ],
   "catalog_version": "2026-11",
