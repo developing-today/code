@@ -139,7 +139,27 @@ add_card = |model, front, back| {
         review = { card_id: chosen.id, box: 0, due_day: model.day, interval: 0 }
         cards = List.append(model.cards, card)
         reviews = List.append(model.reviews, review)
-        { ..model, cards: cards, reviews: reviews, selected: List.len(cards) - 1, revealed: Bool.False, next_id: chosen.next, last_msg: "ADDED ${chosen.id} due=${U64.to_str(model.day)}" }
+        if deck_fits(cards) {
+            { ..model, cards: cards, reviews: reviews, selected: List.len(cards) - 1, revealed: Bool.False, next_id: chosen.next, last_msg: "ADDED ${chosen.id} due=${U64.to_str(model.day)}" }
+        } else {
+            { ..model, last_msg: "ERR deck_size" }
+        }
+    }
+}
+
+## Bound the serialized content and every possible future grade before accepting
+## a deck. The shared JSON codec permits 64 KiB per document. Reserve 16 KiB
+## for the selected card, exchange status and other host record fields.
+deck_fits : List(Card) -> Bool
+deck_fits = |cards| {
+    deck = deck_export(cards)
+    worst_reviews = List.map(cards, |card| { card_id: card.id, box: max_box, due_day: max_day, interval: 14 })
+    progress = progress_export(max_day, worst_reviews)
+    if deck == "{}" or progress == "{}" { Bool.False } else {
+        match RocJson.encode(RocJson.Array([RocJson.String(deck), RocJson.String(progress)])) {
+            Ok(wire) => text_bytes(wire) <= 49152
+            Err(_) => Bool.False
+        }
     }
 }
 
@@ -159,6 +179,8 @@ grade = |model, remembered| {
         None => { ..model, last_msg: "ERR no_cards" }
         Some(card) => if !model.revealed {
             { ..model, last_msg: "ERR reveal_first" }
+        } else if review_for(model.reviews, card.id).due_day > model.day {
+            { ..model, last_msg: "ERR card_not_due" }
         } else {
             old = review_for(model.reviews, card.id)
             new_box = if remembered {
@@ -266,7 +288,7 @@ decode_deck = |raw| match RocJson.decode(raw) {
 parse_cards : List(RocJson), U64, List(Card) -> [Ok(List(Card)), Err(Str)]
 parse_cards = |items, idx, acc| {
     if idx >= List.len(items) {
-        Ok(acc)
+        if deck_fits(acc) { Ok(acc) } else { Err("deck_size") }
     } else {
         item = List.get(items, idx) ?? RocJson.Null
         id = json_str_or(item, "id", "")
@@ -437,7 +459,7 @@ records = |model| {
             { key: "due_today", value: RocJson.Number(U64.to_str(due_count(model.cards, model.reviews, model.day))) },
             { key: "deck_export", value: RocJson.String(deck_export(model.cards)) },
             { key: "progress_export", value: RocJson.String(progress_export(model.day, model.reviews)) },
-            { key: "last_msg", value: RocJson.String(model.last_msg) },
+            { key: "last_msg", value: RocJson.String(if Str.starts_with(model.last_msg, "DECK_JSON ") { "DECK_READY" } else if Str.starts_with(model.last_msg, "PROGRESS_JSON ") { "PROGRESS_READY" } else { model.last_msg }) },
         ],
         card_fields,
     )))

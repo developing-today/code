@@ -111,3 +111,18 @@ assert.deepEqual(publicDoc(reader.view()), deck, "malformed final card destroyed
 reader.update(1, "progress");
 assert.deepEqual(privateDoc(reader.view()), progress, "failed deck import reset review progress");
 console.log("Study Cards: native deck → web review → private progress → native resume; malformed import leaves deck and history intact.");
+
+// A future card cannot be graded early through the terminal command surface.
+const early = privateDoc(terminal([...resume, "show", "remember", "progress"]));
+assert.deepEqual(early, progress);
+const unknown = structuredClone(progress);
+unknown.reviews[0].card_id = "absent-card";
+assert.deepEqual(privateDoc(terminal([...resume, "restore " + JSON.stringify(unknown), "progress"])), progress);
+
+// Refuse a well-formed deck that cannot fit the shared JSON transport before
+// replacing an existing, exportable deck.
+const oversized = { v: 1, cards: Array.from({ length: 17 }, (_, i) => ({
+  id: "size-" + i, front: "p".repeat(1500), back: "a".repeat(1500),
+})) };
+const large = await web(["import " + deckLine, "import " + JSON.stringify(oversized), "deck"]);
+assert.deepEqual(publicDoc(large.view()), deck);
