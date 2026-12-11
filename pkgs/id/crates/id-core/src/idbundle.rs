@@ -51,6 +51,19 @@ pub enum IdBundleError {
     /// Duplicate entry path inside one bundle.
     #[error("duplicate IDBUNDLE entry: {0}")]
     DuplicateEntry(String),
+    /// An input stream did not contain the declared number of payload bytes.
+    #[error("IDBUNDLE entry {name:?} length mismatch: expected {expected}, got {actual}")]
+    EntryLengthMismatch {
+        /// Entry logical path.
+        name: String,
+        /// Declared payload size.
+        expected: u64,
+        /// Bytes actually read before EOF.
+        actual: u64,
+    },
+    /// Reading an entry source or writing the archive failed.
+    #[error("IDBUNDLE stream I/O failed: {0}")]
+    IoError(String),
 }
 
 /// One content-addressed entry inside an [`IdBundleV1`].
@@ -247,10 +260,218 @@ impl IdBundleV1 {
     }
 }
 
+const IDBUNDLE_V2_PREFIX: &[u8; 10] = b"IDBUNDLE\x02\0";
+const IDBUNDLE_V2_INDEX_MAGIC: &[u8; 4] = b"IDX2";
+const IDBUNDLE_V2_FOOTER_MAGIC: &[u8; 8] = b"IDB2END!";
+
+#[derive(Debug)]
+struct IdBundleV2IndexEntry {
+    name: String,
+    offset: u64,
+    length: u64,
+    digest: [u8; 32],
+}
+
+/// Incrementally writes the payload section of an `IDBUNDLE/2` archive.
+///
+/// Each entry is framed as marker, name length, media-type length, payload
+/// length, name, media type, and payload. `finish` appends an `IDX2` table
+/// containing each entry's offset, size and BLAKE3 digest, followed by the
+/// index digest, index length and `IDB2END!` footer. Payload bytes are copied
+/// through a fixed-size buffer; only entry metadata is retained in memory.
+///
+/// If adding an entry or finishing returns an error, discard the partially
+/// written destination.
+#[derive(Debug)]
+pub struct IdBundleV2Writer<W> {
+    destination: W,
+    offset: u64,
+    entries: Vec<IdBundleV2IndexEntry>,
+    names: std::collections::BTreeSet<String>,
+}
+
+impl<W: std::io::Write> IdBundleV2Writer<W> {
+    /// Start a binary `IDBUNDLE/2` archive in `destination`.
+    pub fn new(destination: W) -> Result<Self, IdBundleError> {
+        let mut writer = Self {
+            destination,
+            offset: 0,
+            entries: Vec::new(),
+            names: std::collections::BTreeSet::new(),
+        };
+        writer.write_bytes(IDBUNDLE_V2_PREFIX)?;
+        Ok(writer)
+    }
+
+    /// Stream exactly `length` payload bytes from `source`.
+    ///
+    /// The source is read in fixed-size chunks and is never buffered in full.
+    /// Returns an error if it reaches EOF before `length` bytes. Any bytes
+    /// after that length remain unread. Entry names use the same path safety
+    /// rules as `IDBUNDLE/1`.
+    pub fn add_entry<R: std::io::Read>(
+        &mut self,
+        name: &str,
+        media_type: &str,
+        length: u64,
+        mut source: R,
+    ) -> Result<(), IdBundleError> {
+        if !is_safe_entry_name(name) {
+            return Err(IdBundleError::UnsafeEntryName(name.to_owned()));
+        }
+        if !self.names.insert(name.to_owned()) {
+            return Err(IdBundleError::DuplicateEntry(name.to_owned()));
+        }
+        let name_len = u32::try_from(name.len())
+            .map_err(|_| IdBundleError::DecodeError("entry name exceeds u32 length".into()))?;
+        let media_type_len = u32::try_from(media_type.len())
+            .map_err(|_| IdBundleError::DecodeError("media type exceeds u32 length".into()))?;
+        let offset = self.offset;
+        self.write_bytes(&[1])?;
+        self.write_bytes(&name_len.to_le_bytes())?;
+        self.write_bytes(&media_type_len.to_le_bytes())?;
+        self.write_bytes(&length.to_le_bytes())?;
+        self.write_bytes(name.as_bytes())?;
+        self.write_bytes(media_type.as_bytes())?;
+
+        let mut remaining = length;
+        let mut hasher = blake3::Hasher::new();
+        let mut buffer = [0_u8; 64 * 1024];
+        while remaining > 0 {
+            let limit = usize::try_from(remaining.min(buffer.len() as u64))
+                .map_err(|_| IdBundleError::DecodeError("entry chunk length overflow".into()))?;
+            let count = source
+                .read(&mut buffer[..limit])
+                .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+            if count == 0 {
+                return Err(IdBundleError::EntryLengthMismatch {
+                    name: name.to_owned(),
+                    expected: length,
+                    actual: length - remaining,
+                });
+            }
+            hasher.update(&buffer[..count]);
+            self.write_bytes(&buffer[..count])?;
+            remaining -= count as u64;
+        }
+        self.entries.push(IdBundleV2IndexEntry {
+            name: name.to_owned(),
+            offset,
+            length,
+            digest: *hasher.finalize().as_bytes(),
+        });
+        Ok(())
+    }
+
+    /// Append the trailing offset index and integrity footer, returning the sink.
+    pub fn finish(mut self) -> Result<W, IdBundleError> {
+        let mut index = Vec::new();
+        index.extend_from_slice(IDBUNDLE_V2_INDEX_MAGIC);
+        let entry_count = u32::try_from(self.entries.len())
+            .map_err(|_| IdBundleError::DecodeError("too many IDBUNDLE entries".into()))?;
+        index.extend_from_slice(&entry_count.to_le_bytes());
+        for entry in &self.entries {
+            let name_len = u32::try_from(entry.name.len())
+                .map_err(|_| IdBundleError::DecodeError("entry name exceeds u32 length".into()))?;
+            index.extend_from_slice(&entry.offset.to_le_bytes());
+            index.extend_from_slice(&entry.length.to_le_bytes());
+            index.extend_from_slice(&name_len.to_le_bytes());
+            index.extend_from_slice(entry.name.as_bytes());
+            index.extend_from_slice(&entry.digest);
+        }
+        let index_digest = blake3::hash(&index);
+        let index_len = u64::try_from(index.len())
+            .map_err(|_| IdBundleError::DecodeError("index length exceeds u64".into()))?;
+        self.write_bytes(&index)?;
+        self.write_bytes(index_digest.as_bytes())?;
+        self.write_bytes(&index_len.to_le_bytes())?;
+        self.write_bytes(IDBUNDLE_V2_FOOTER_MAGIC)?;
+        Ok(self.destination)
+    }
+
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), IdBundleError> {
+        self.destination
+            .write_all(bytes)
+            .map_err(|error| IdBundleError::IoError(error.to_string()))?;
+        self.offset = self
+            .offset
+            .checked_add(bytes.len() as u64)
+            .ok_or_else(|| IdBundleError::DecodeError("archive offset overflow".into()))?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v2_writer_streams_payload_and_records_trailing_index() {
+        use std::io::Cursor;
+
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        writer
+            .add_entry(
+                "notes/hello.md",
+                "text/markdown",
+                7,
+                Cursor::new(b"# Hello"),
+            )
+            .unwrap();
+        writer.finish().unwrap();
+
+        assert_eq!(&encoded[..10], b"IDBUNDLE\x02\0");
+        assert!(encoded.windows(7).any(|window| window == b"# Hello"));
+        let index_start = encoded
+            .windows(4)
+            .position(|window| window == b"IDX2")
+            .unwrap();
+        let footer_start = encoded.len() - IDBUNDLE_V2_FOOTER_MAGIC.len();
+        let index_len_start = footer_start - 8;
+        let index_len =
+            u64::from_le_bytes(encoded[index_len_start..footer_start].try_into().unwrap()) as usize;
+        assert_eq!(index_start, footer_start - 8 - 32 - index_len);
+        let index = &encoded[index_start..index_start + index_len];
+        assert_eq!(u32::from_le_bytes(index[4..8].try_into().unwrap()), 1);
+        assert_eq!(u64::from_le_bytes(index[8..16].try_into().unwrap()), 10);
+        assert_eq!(u64::from_le_bytes(index[16..24].try_into().unwrap()), 7);
+        let indexed_name_len = u32::from_le_bytes(index[24..28].try_into().unwrap()) as usize;
+        let indexed_name_end = 28 + indexed_name_len;
+        assert_eq!(&index[28..indexed_name_end], b"notes/hello.md");
+        assert_eq!(
+            &index[indexed_name_end..indexed_name_end + 32],
+            blake3::hash(b"# Hello").as_bytes()
+        );
+        let digest_start = footer_start - 8 - 32;
+        assert_eq!(
+            &encoded[digest_start..digest_start + 32],
+            blake3::hash(index).as_bytes()
+        );
+        assert!(encoded.ends_with(b"IDB2END!"));
+    }
+
+    #[test]
+    fn v2_writer_rejects_a_source_shorter_than_declared_length() {
+        use std::io::Cursor;
+
+        let mut encoded = Vec::new();
+        let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
+        assert_eq!(
+            writer.add_entry(
+                "short.bin",
+                "application/octet-stream",
+                8,
+                Cursor::new(b"1234567")
+            ),
+            Err(IdBundleError::EntryLengthMismatch {
+                name: "short.bin".into(),
+                expected: 8,
+                actual: 7,
+            })
+        );
+    }
 
     #[test]
     fn pack_roundtrip_and_atomic_reject_on_tamper() {

@@ -1,7 +1,7 @@
 use note_submission::{
-    content_sha256, promote, stage, submit, CorpusControl, DestinationWriter, HumanApproval,
-    MemoryStore, NoteOutStatus, PipelineError, PlacementDecision, Provenance, ProvenanceSpan,
-    SensitivityCeiling, SensitivityTier, SubmissionState, SubmissionStore, UploadAttemptStatus,
+    CorpusControl, DestinationWriter, HumanApproval, MemoryStore, NoteOutStatus, PipelineError,
+    PlacementDecision, Provenance, ProvenanceSpan, SensitivityCeiling, SensitivityTier,
+    SubmissionState, SubmissionStore, UploadAttemptStatus, content_sha256, promote, stage, submit,
 };
 
 #[derive(Default)]

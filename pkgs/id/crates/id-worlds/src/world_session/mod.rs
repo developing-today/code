@@ -2436,6 +2436,3 @@ async fn handle_client_frame<I: SessionIo>(
     }
     send_error(service.frame_meter(), io, "world event rejected").await
 }
-
-/// Serialize and send one server frame, metering its bytes into the
-/// world's host metrics (F11.7 frame bytes).

@@ -1,5 +1,5 @@
 use fleet_queue::work::operations::idempotency::{
-    IdentityBlock, Provenance, ReceiptStatus, Scope, FORWARDER_KEY_PREFIX, MAX_KEY_BYTES,
+    FORWARDER_KEY_PREFIX, IdentityBlock, MAX_KEY_BYTES, Provenance, ReceiptStatus, Scope,
     WARNING_OPERATION_ID_SUPERSEDED,
 };
 

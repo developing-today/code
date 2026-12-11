@@ -2497,6 +2497,34 @@ mod tests {
 
     struct TracingReauthorizer(Arc<Mutex<Vec<&'static str>>>);
 
+    struct RejectFirstReauthorizer {
+        calls: Arc<Mutex<usize>>,
+        reject_first: Mutex<bool>,
+    }
+
+    impl Reauthorizer for RejectFirstReauthorizer {
+        fn policy_epoch(&self) -> u64 {
+            9
+        }
+
+        fn reauthorize(
+            &self,
+            _receipt: &AdmissionReceipt,
+            _context: &AdmissionContext,
+        ) -> Result<(), AdmissionRejection> {
+            *self.calls.lock().unwrap() += 1;
+            let mut reject_first = self.reject_first.lock().unwrap();
+            if *reject_first {
+                *reject_first = false;
+                Err(AdmissionRejection::Policy {
+                    problem: "transient reauthorization denial".to_string(),
+                })
+            } else {
+                Ok(())
+            }
+        }
+    }
+
     impl Reauthorizer for TracingReauthorizer {
         fn policy_epoch(&self) -> u64 {
             9
@@ -2605,10 +2633,9 @@ mod tests {
 
     #[tokio::test]
     async fn async_commit_follows_reauthorization_and_resumes_after_failure() {
-        // Oracle: the ordered lifecycle trace is prepare -> current
-        // policy reauthorization -> async commit. A failed commit
-        // remains admitted; retry reauthorizes but does not rerun a
-        // completed prepare hook.
+        // Oracle (#21954): a commit-stage failure leaves the operation
+        // admitted; retry reauthorizes and commits without rerunning the
+        // completed prepare hook (prepare exactly once across both tries).
         let trace = Arc::new(Mutex::new(Vec::new()));
         let ledger = Arc::new(MemoryOperationLedger::new());
         let pipeline = AdmissionPipeline::new(
@@ -2677,6 +2704,82 @@ mod tests {
         assert_eq!(
             *trace.lock().unwrap(),
             ["prepare", "reauthorize", "commit", "reauthorize", "commit"]
+        );
+        assert_eq!(
+            trace
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|step| **step == "prepare")
+                .count(),
+            1,
+            "a commit retry resumes from the prepare cursor"
+        );
+    }
+
+    #[test]
+    fn reauthorization_denial_retries_fresh_and_reruns_prepare() {
+        // Oracle (#21954): a reauthorization refusal at the commit-time
+        // check parks the operation `Rejected`; a retry of a rejected
+        // operation starts fresh, so prepare runs again (2 total).
+        let trace: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        let reauth_calls = Arc::new(Mutex::new(0));
+        let ledger = Arc::new(MemoryOperationLedger::new());
+        let commit_calls = Arc::new(Mutex::new(0));
+        let mut pipeline = AdmissionPipeline::new(
+            gate(),
+            Arc::new(RejectFirstReauthorizer {
+                calls: reauth_calls.clone(),
+                reject_first: Mutex::new(true),
+            }),
+            ledger.clone(),
+            Arc::new(MemoryOutboxJournal::new()),
+        );
+        let prepare_trace = trace.clone();
+        pipeline.register_prepare(prepare_hook("counter", 0, move |_| {
+            prepare_trace.lock().unwrap().push("prepare");
+            PrepareDecision::Proceed
+        }));
+
+        let env = envelope(vec![12; 8]);
+        let first_commits = commit_calls.clone();
+        let err = pipeline
+            .run(op("op-reauth-retry"), &env, &context(), move |_| {
+                *first_commits.lock().unwrap() += 1;
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(err.class(), "policy");
+        assert_eq!(err.stage(), "reauthorize");
+        assert_eq!(
+            ledger.entry(&op("op-reauth-retry")).unwrap().state,
+            OpState::Rejected
+        );
+        assert_eq!(*commit_calls.lock().unwrap(), 0, "denial must not commit");
+
+        let retry_commits = commit_calls.clone();
+        let outcome = pipeline
+            .run(op("op-reauth-retry"), &env, &context(), move |_| {
+                *retry_commits.lock().unwrap() += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(*commit_calls.lock().unwrap(), 1);
+        assert!(matches!(outcome, PipelineOutcome::Committed { .. }));
+        assert_eq!(
+            trace
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|step| **step == "prepare")
+                .count(),
+            2,
+            "a rejected operation retries from a fresh prepare pass"
+        );
+        assert_eq!(
+            *reauth_calls.lock().unwrap(),
+            2,
+            "both attempts reach the commit-time reauthorization"
         );
     }
 

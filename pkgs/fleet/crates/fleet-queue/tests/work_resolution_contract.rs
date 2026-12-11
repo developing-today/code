@@ -1,8 +1,8 @@
 use fleet_queue::work::contracts::WorkRef;
-use fleet_queue::work::operations::resolution::{
-    plan_route, Locator, ManualClaimAuthorization, RouteAction, RouteReason, Snapshot, WorkItem,
-};
 use fleet_queue::work::operations::Verb;
+use fleet_queue::work::operations::resolution::{
+    Locator, ManualClaimAuthorization, RouteAction, RouteReason, Snapshot, WorkItem, plan_route,
+};
 use fleet_queue::work::relations::{ExternalRef, Provider, ResourceKind};
 
 fn sample_item(number: &str, manual_only: bool) -> WorkItem {
@@ -45,7 +45,11 @@ fn plan_route_inspects_status_and_starts_ready_item() {
         manual_claim: ManualClaimAuthorization { allowed: false },
     };
 
-    let status = plan_route(Verb::Status, &Locator::Number("10192".to_string()), snapshot);
+    let status = plan_route(
+        Verb::Status,
+        &Locator::Number("10192".to_string()),
+        snapshot,
+    );
     assert_eq!(status.action, RouteAction::Inspect);
     assert_eq!(status.reason, RouteReason::StatusRequested);
 

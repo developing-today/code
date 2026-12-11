@@ -1,4 +1,4 @@
-use fleet_queue::work::source_keys::{artifact_key, ArtifactKind, SourceError, SourceRef};
+use fleet_queue::work::source_keys::{ArtifactKind, SourceError, SourceRef, artifact_key};
 
 #[test]
 fn source_ref_builds_canonical_uri_and_rejects_unsafe_segments() {

@@ -181,9 +181,7 @@ class DependabotNpmTargetTests(unittest.TestCase):
         enumerated_targets = {
             path.lstrip("/") for path in list_values(bun_block(text), "directories")
         }
-        single_dirs = {
-            path.lstrip("/") for path in bun_single_directories(text)
-        }
+        single_dirs = {path.lstrip("/") for path in bun_single_directories(text)}
         bun_targets = enumerated_targets | single_dirs
         self.assertEqual(enumerated_targets, BUN_TARGETS - single_dirs)
         self.assertEqual(bun_targets, BUN_TARGETS)
