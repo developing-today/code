@@ -1105,7 +1105,7 @@ mod tests {
                 expires_at_ms,
             };
             let wire = lease.wire_form(&MigrationId("migration".to_string()), now_ms);
-            prop_assert_eq!(wire.granted_ttl_ms, expires_at_ms.saturating_sub(now_ms));
+            proptest::prop_assert_eq!(wire.granted_ttl_ms, expires_at_ms.saturating_sub(now_ms));
         }
     }
 
