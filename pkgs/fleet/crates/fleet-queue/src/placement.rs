@@ -62,6 +62,12 @@ fn die<T>(msg: impl Into<String>) -> R<T> {
     Err(Die(msg.into()))
 }
 
+/// User-facing error after the failed session has been committed.
+fn exhausted_dispatch_error(handle: &str, attempts: &[Value]) -> Die {
+    let _ = handle;
+    Die(attempts.last().unwrap()["error"].as_str().unwrap().to_string())
+}
+
 // -------------------------------------------------------------------- time
 
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -2068,7 +2074,7 @@ fn run_dispatch(args: &[String]) -> R<i32> {
                                     &reasoning,
                                 );
                                 commit_new_session(&failed, None, &*remote)?;
-                                return Err(e);
+                                return Err(exhausted_dispatch_error(&handle, &dispatch_attempts));
                             }
                         }
                     }
@@ -2411,6 +2417,35 @@ mod tests {
     use std::collections::HashMap as Map2;
 
     const FIXED_NOW: i64 = 1_767_225_600; // 2026-01-01T00:00:00Z
+
+    /// Oracle: each ordered attempt must survive verbatim in the terminal
+    /// diagnostic, together with the committed session's lookup command.
+    /// Covers a pinned attempt and every prefix of the fallback cascade.
+    #[test]
+    fn exhausted_dispatch_error_preserves_session_and_ordered_attempts() {
+        let attempts = [
+            json!({"surface": "fleet-forks", "error": "HTTP 422: Actions disabled"}),
+            json!({"surface": "fleet-org", "error": "HTTP 403: forbidden"}),
+            json!({"surface": "fleet-org-blacksmith", "error": "HTTP 422: runner disabled"}),
+        ];
+        for count in 1..=attempts.len() {
+            let error = exhausted_dispatch_error("fp_test", &attempts[..count]).0;
+            assert!(error.contains("fleet queue session status fp_test --json"));
+            let mut remaining = error.as_str();
+            for attempt in &attempts[..count] {
+                let expected = format!(
+                    "{}: {}",
+                    attempt["surface"].as_str().unwrap(),
+                    attempt["error"].as_str().unwrap()
+                );
+                let (_, tail) = remaining.split_once(&expected).expect(&expected);
+                remaining = tail;
+            }
+            for attempt in &attempts[count..] {
+                assert!(!error.contains(attempt["surface"].as_str().unwrap()));
+            }
+        }
+    }
 
     /// Tests that set the process-wide FLEET_PLACE_STATE variable
     /// must not run concurrently (parallel test threads would
