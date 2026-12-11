@@ -24,7 +24,9 @@ pub type MergeKey = (u64, String, String);
 /// The adjacency index must keep this proportional to the log, not to
 /// its square.
 #[cfg(test)]
-static CONTINUATION_PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static CONTINUATION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// One authorization-log event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -841,7 +843,7 @@ impl Fold<'_> {
             .copied()
             .inspect(|_record| {
                 #[cfg(test)]
-                CONTINUATION_PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                CONTINUATION_PROBES.with(|probes| probes.set(probes.get() + 1));
             })
             .filter(|record| {
                 record.lamport > head_lamport
@@ -1142,8 +1144,6 @@ mod tests {
     /// the whole log, so this probe count grew quadratically (#22438).
     #[test]
     fn linear_histories_fold_with_one_continuation_probe_per_record() {
-        use std::sync::atomic::Ordering;
-
         let first = genesis();
         let admin = key(1);
         let mut log = Log::default();
@@ -1164,18 +1164,20 @@ mod tests {
             prior = record;
         }
 
-        let before = CONTINUATION_PROBES.load(Ordering::Relaxed);
+        CONTINUATION_PROBES.with(|probes| probes.set(0));
         let state = fold(&log, &first.hash).unwrap();
-        let probes = CONTINUATION_PROBES.load(Ordering::Relaxed) - before;
+        let probes = CONTINUATION_PROBES.with(std::cell::Cell::get);
 
         assert_eq!(state.head_hash, prior.hash);
         assert_eq!(state.records_folded, N);
-        // A linear chain examines the genesis head once and each one of
-        // the N-1 remaining heads once: N probes. The old quadratic
-        // scan examined N records per step. Allow a small constant for
-        // fork bookkeeping without admitting a per-step full scan.
-        assert!(
-            probes <= 2 * N as usize,
+        // A linear chain examines each chain head's continuation exactly
+        // once: genesis has one, and the terminal head has none, so the
+        // adjacency index yields N-1 records in total. A restored
+        // per-step full-log scan examines all N records at each step and
+        // fails this bound by orders of magnitude.
+        assert_eq!(
+            probes,
+            N as usize - 1,
             "linear fold examined {probes} continuations for {N} records"
         );
     }
