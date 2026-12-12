@@ -63,6 +63,22 @@ test('malformed provider response fails closed instead of treating it as an empt
   assert.match(result.stderr, /provider.*id/i);
 });
 
+test('invalid tracked switchboard fails immediately before a live probe', (t) => {
+  const { configPath } = withFixtures(t, {
+    config: { not_disabled_providers: [] },
+    providers: { data: [{ id: 'openai' }] },
+  });
+  const result = spawnSync(process.execPath, [
+    SCRIPT,
+    '--config', configPath,
+    '--url', 'not-a-valid-url',
+  ], { encoding: 'utf8' });
+
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /disabled_providers array/);
+  assert.doesNotMatch(result.stderr, /could not be read/);
+});
+
 test('live endpoint failures are marked inconclusive for the watchdog grace window', (t) => {
   const { configPath } = withFixtures(t, {
     config: { disabled_providers: ['meta'] },

@@ -56,7 +56,7 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function inspectProviderSwitchboard({ config, providerPayload }) {
+function validateDisabledProviders(config) {
   if (!isRecord(config) || !Array.isArray(config.disabled_providers)) {
     throw new Error('tracked config must contain a disabled_providers array');
   }
@@ -67,6 +67,11 @@ export function inspectProviderSwitchboard({ config, providerPayload }) {
   if (new Set(disabledProviders).size !== disabledProviders.length) {
     throw new Error('tracked disabled_providers contains duplicate provider IDs');
   }
+  return disabledProviders;
+}
+
+export function inspectProviderSwitchboard({ config, providerPayload }) {
+  const disabledProviders = validateDisabledProviders(config);
   if (!isRecord(providerPayload) || !Array.isArray(providerPayload.data)) {
     throw new Error('provider response must contain a data array');
   }
@@ -115,13 +120,14 @@ export async function run(argv = process.argv.slice(2), env = process.env) {
 
   const configText = fs.readFileSync(options.config, 'utf8');
   const config = parseJsonc(configText);
+  validateDisabledProviders(config);
   const providerPayload = await readProviderPayload(options, env);
   let result;
   try {
     result = inspectProviderSwitchboard({ config, providerPayload });
   } catch (error) {
-    if (options.providerJson === null) {
-      throw new ProviderProbeError(error instanceof Error ? error.message : String(error));
+    if (options.providerJson === null && error instanceof Error && error.message.startsWith('provider response')) {
+      throw new ProviderProbeError(error.message);
     }
     throw error;
   }

@@ -148,6 +148,7 @@ let
               exit 1
             fi
             if [ "$provider_status" -ne 3 ]; then
+              rm -f "$provider_probe_stamp"
               printf '%s\n' "$provider_output" >&2
               exit "$provider_status"
             fi
@@ -172,11 +173,14 @@ let
               exit 1
             fi
           fi
+        else
+          rm -f "$provider_probe_stamp"
         fi
         exit 0
       fi
 
       # Dark: unit not active and nothing serving the port.
+      rm -f "$provider_probe_stamp"
       mkdir -p "$state_dir"
       now="$(date +%s)"
       first=""
