@@ -60,8 +60,21 @@ if not root.is_dir():
 if not reg_path.is_file():
     print(f"FAIL registry: {reg_path} is not a regular file")
     sys.exit(1)
+def no_duplicate_keys(pairs):
+    # Duplicate keys last-win in plain json.loads, so a row saying
+    # "status":"uncovered","status":"mapped" would certify coverage
+    # the registry does not unambiguously state (#23906).
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in registry JSON")
+        obj[key] = value
+    return obj
+
+
 try:
-    reg = json.loads(reg_path.read_text())
+    reg = json.loads(reg_path.read_text(),
+                     object_pairs_hook=no_duplicate_keys)
 except Exception as e:
     print(f"FAIL registry: cannot read {reg_path}: {e}")
     sys.exit(1)
@@ -269,11 +282,34 @@ def anchors(s):
             out.add(p)
     return out
 
+def live_text(text):
+    # Venue evidence must be live lines, not comments (#23906): a
+    # workflow whose only anchor mention is "# bash scripts/x.sh
+    # (disabled)" names no suite. Drop full-line comments and
+    # trailing comments (a # outside quotes, preceded by whitespace
+    # or at line start, per YAML/Nix comment rules).
+    out = []
+    for line in text.splitlines():
+        quote = None
+        cut = len(line)
+        for i, ch in enumerate(line):
+            if quote:
+                if ch == quote:
+                    quote = None
+            elif ch in ("'", '"'):
+                quote = ch
+            elif ch == "#" and (i == 0 or line[i - 1] in " \t"):
+                cut = i
+                break
+        out.append(line[:cut])
+    return "\n".join(out)
+
+
 flake_file = root / "flake.nix"
 flake_text = ""
 if flake_file.exists() or flake_file.is_symlink():
     if flake_file.is_file():
-        flake_text = flake_file.read_text(errors="replace")
+        flake_text = live_text(flake_file.read_text(errors="replace"))
     else:
         failures.append("venue: flake.nix is not a regular file")
 for s in suites:
@@ -287,7 +323,7 @@ for s in suites:
     wf_path = root / wf
     if not wf_path.is_file():
         continue  # already reported as dangling
-    text = wf_path.read_text(errors="replace")
+    text = live_text(wf_path.read_text(errors="replace"))
     if "flake check" in (s.get("invocation") or ""):
         text += "\n" + flake_text
     if not any(a in text for a in anchors(s)):
