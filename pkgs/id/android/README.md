@@ -12,6 +12,14 @@ Launchpad requires no Rust toolchain, emulator or Android NDK.
 gradle :launchpad:testDebugUnitTest :launchpad:assembleDebug
 ```
 
+For the full offline edition, run `bash build-starter.sh` inside the
+`pkgs/id-explorer` build environment first. The Android asset task includes
+`pkgs/id-explorer/built/try/player` automatically. In Fleet, restore this
+directory from the same revision's web build before invoking Gradle.
+The module reads the generated catalog and only enables offline playback
+when both a catalog entry and its compiled module are present. Without
+that directory the smaller APK still opens online editions.
+
 Install `launchpad/build/outputs/apk/debug/launchpad-debug.apk` on Android
 8.0 or later. Open **ID Launchpad** and choose an app. The catalog starts
 with the same generated Roc inventory as Explorer, then refreshes the
@@ -37,8 +45,7 @@ rotation of an offline game, a refresh on Wi-Fi, a shared Chat or Forum
 room, a graph-to-app round trip and returning from browser sign-in. Verify
 the browser retains the same publisher ID when opening a different app.
 
-
-### Android remote-drive PoC (#1831)
+## Android remote-drive PoC (#1831)
 
 ### What this slice does
 

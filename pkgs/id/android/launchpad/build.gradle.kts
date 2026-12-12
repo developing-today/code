@@ -6,6 +6,12 @@ plugins {
 // The web host and Android read the same generated catalog.
 val seedCatalog by tasks.registering(Sync::class) {
     from(rootProject.file("../../id-explorer/src/packaged.json"))
+    // Compile once in the web job and pass the verified tree to the
+    // Android job. A catalog-only build remains possible without Roc.
+    from(rootProject.file("../../id-explorer/built/try/player")) {
+        into("try/player")
+        include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "apps/*-web.wasm")
+    }
     into(layout.buildDirectory.dir("generated/catalogAssets"))
 }
 
