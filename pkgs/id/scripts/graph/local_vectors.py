@@ -1,0 +1,78 @@
+"""On-demand, collection-local Atlas vectors. Never send data to a network service."""
+import hashlib
+from pathlib import Path
+import struct
+import subprocess
+
+from atlas_graph import _sha, _unit_vector
+from collection import decode, encode
+
+MODEL = "Snowflake/snowflake-arctic-embed-m-v2.0@95c2741480856aa9666782eb4afe11959938017f"
+DIM = 768
+VECTOR = struct.Struct("<768f")
+
+
+def _checksum(key, raw):
+    return hashlib.sha256(MODEL.encode() + b"\0" + key.encode() + raw).digest()
+
+
+def _read(db, key):
+    row = db.execute(
+        "SELECT vector,checksum FROM graph_vectors WHERE model=? AND text_sha256=?",
+        (MODEL, key),
+    ).fetchone()
+    if not row:
+        return None
+    raw, checksum = row
+    if not isinstance(raw, bytes) or len(raw) != VECTOR.size or _checksum(key, raw) != checksum:
+        return None
+    return list(VECTOR.unpack(raw))
+
+
+def _invoke(command, request):
+    try:
+        result = subprocess.run(
+            [str(Path(arg).resolve()) for arg in command], input=encode(request),
+            capture_output=True, timeout=300, check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(
+            "Atlas embedding failed. Check the helper, pinned model, runtime and 8192-token limit."
+        ) from error
+    if len(result.stdout) > 32 << 20:
+        raise ValueError("embedding response too large")
+    return decode(result.stdout)
+
+
+def generate(db, command, texts, query):
+    """Load exact matches and generate all remaining vectors with one process."""
+    if len(texts) > 1024 or sum(len(t.encode()) for t in texts.values()) > 8 << 20:
+        raise ValueError("local embedding supports 1024 distinct texts and 8 MiB total")
+    db.execute("""CREATE TABLE IF NOT EXISTS graph_vectors(
+        model TEXT NOT NULL, text_sha256 TEXT NOT NULL, vector BLOB NOT NULL,
+        checksum BLOB NOT NULL, PRIMARY KEY(model, text_sha256))""")
+    documents = {}
+    missing = {}
+    for key, text in sorted(texts.items()):
+        row = _read(db, key)
+        if row is None:
+            missing[key] = text
+        else:
+            documents[key] = row
+    reply = _invoke(command, {"query": query, "documents": list(missing.values())})
+    if (not isinstance(reply, dict) or set(reply) != {"model", "query_sha256", "query", "documents"}
+            or reply["model"] != MODEL or reply["query_sha256"] != _sha(query)
+            or not isinstance(reply["documents"], dict)
+            or reply["documents"].keys() != missing.keys()):
+        raise ValueError("unexpected Atlas model, query or document set")
+    _unit_vector(reply["query"], DIM)
+    writes = []
+    for key, values in reply["documents"].items():
+        _unit_vector(values, DIM)
+        raw = VECTOR.pack(*values)
+        # Use identical f32 values before and after a cache hit.
+        documents[key] = list(VECTOR.unpack(raw))
+        writes.append((MODEL, key, raw, _checksum(key, raw)))
+    with db:
+        db.executemany("INSERT OR REPLACE INTO graph_vectors VALUES (?,?,?,?)", writes)
+    return {**reply, "documents": documents}

@@ -29,7 +29,13 @@ processed. Each close event is processed once; the watermark advances
 past skipped events too. The file also keeps _pending_repairs: issues
 that were reopened but whose label removal or evidence comment failed.
 A reopened issue drops out of the closed-issue scan, so each run
-retries those steps first until they succeed (#21327).
+retries those steps first until they succeed (#21327). Within a repo
+the watermark is also checkpointed to the state file after
+every examined close, so a run killed mid-repo resumes from
+the last examined close instead of the repo's start — the
+2026-12-12 catch-up sweep was killed by a sandbox restart
+25 minutes in and, saving only per repo, lost every close it
+had examined.
 
 The original 2026-11-14 implementation lived only in the Muse sandbox
 (~/workspace/closure-watchdog/) and was lost in the 2026-11-21 sandbox
@@ -524,7 +530,50 @@ def retry_pending_repairs(client, pending):
     return still_owed
 
 
-def process_repo(client, repo, watermark_iso, dry_run=False):
+def _running_watermark(examined, skip_floor, watermark_iso, pending_closes):
+    """The watermark as it stands mid-run, for checkpointing.
+
+    The base is the final-watermark computation (max examined,
+    capped below skip_floor) — but a checkpoint must never advance
+    past a close that has not been examined: the recently-closed
+    list is sorted by updated_at, not closed_at, so an unexamined
+    close later in the list can carry an EARLIER closed_at than one
+    already examined, and the next run drops closes with
+    closed_at <= watermark, so advancing past it would skip it
+    forever. The running watermark is therefore capped one second
+    before the earliest pending (not-yet-examined, in-scope) close,
+    and clamped to never move backward from the incoming watermark.
+    A pending close with no known time blocks advancement entirely.
+    """
+    if skip_floor is not None:
+        before_skip = [c for c in examined if c < skip_floor]
+        candidate = max(before_skip) if before_skip else watermark_iso
+    elif examined:
+        candidate = max(examined)
+    else:
+        candidate = watermark_iso
+    pending = list(pending_closes or [])
+    if any(p is None for p in pending):
+        return watermark_iso
+    if pending:
+        cap = parse_iso(min(pending)) - timedelta(seconds=1)
+        cap_iso = cap.astimezone(timezone.utc).isoformat().replace(
+            "+00:00", "Z"
+        )
+        if candidate is None or cap_iso < candidate:
+            candidate = cap_iso
+    if (
+        candidate is not None
+        and watermark_iso is not None
+        and candidate < watermark_iso
+    ):
+        candidate = watermark_iso
+    return candidate
+
+
+def process_repo(
+    client, repo, watermark_iso, dry_run=False, on_progress=None
+):
     """Process every close newer than the watermark.
 
     Returns (actions, new_watermark_iso). actions is a list of dicts
@@ -540,6 +589,11 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
     the recently-closed list call itself: if it fails, the repo is
     skipped with its watermark untouched and the run continues with
     the remaining repos.
+
+    on_progress, when given, is called after every issue with the
+    running watermark (see _running_watermark); main() wires it
+    to the state file, so a run killed mid-repo resumes from the
+    last examined close instead of the repo's starting watermark.
     """
     if watermark_iso:
         since = parse_iso(watermark_iso) - timedelta(seconds=SCAN_OVERLAP_SECONDS)
@@ -566,99 +620,157 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
         f"issue(s) since {since.isoformat()} (watermark {watermark_iso})",
         flush=True,
     )
-    for issue in issues:
+    # Checkpoint support: suffix minima of the list entries' close
+    # times. pending_min[i] is the earliest in-scope list closed_at
+    # among issues[i:] (None when there is none) and
+    # pending_blocked[i] is True when any of issues[i:] carries no
+    # list closed_at at all. In-scope means newer than the incoming
+    # watermark: an older list entry was processed by an earlier
+    # run and must not hold the checkpoint back.
+    pending_min = [None] * (len(issues) + 1)
+    pending_blocked = [False] * (len(issues) + 1)
+    for i in range(len(issues) - 1, -1, -1):
+        listed = issues[i].get("closed_at")
+        pending_min[i] = pending_min[i + 1]
+        pending_blocked[i] = pending_blocked[i + 1]
+        if listed is None:
+            pending_blocked[i] = True
+        elif not watermark_iso or listed > watermark_iso:
+            if pending_min[i] is None or listed < pending_min[i]:
+                pending_min[i] = listed
+    # Closes whose timeline shows no close event: the close could
+    # not be examined, so its list closed_at stays pending for the
+    # rest of the run and no checkpoint advances past it.
+    unresolved = []
+    for idx, issue in enumerate(issues):
         number = issue["number"]
         closed_at = None
         try:
-            events = _read_with_retry(client.timeline, repo, number)
-            close = latest_close(events)
-            if close is None:
-                continue
-            closed_at, actor, human_before = close
-            if watermark_iso and closed_at <= watermark_iso:
-                continue
-            # Progress as each close is examined (#18151): if the run is
-            # killed later, the output shows exactly where it stalled.
-            print(
-                f"closure-watchdog: {repo}#{number} closed by {actor} at {closed_at}",
-                flush=True,
-            )
-            closing_pr = find_closing_pr(events, parse_iso(closed_at))
-            # Cheapest-first (#18151): the sub_issues call is a per-issue
-            # gh request, and decide_close can only fire for a policed
-            # automation actor with no human close in the guard window —
-            # every other close is left untouched regardless of its open
-            # sub-issues, so only fetch the count when it can matter.
-            if actor in AUTOMATION_ACTORS and not human_before:
-                open_subs = _read_with_retry(client.open_sub_issue_count, repo, number)
-            else:
-                open_subs = 0
-        except RuntimeError as exc:
-            # Non-fatal (#18190): log, skip, and cap the watermark at
-            # this close so it is re-examined next run. The close time
-            # comes from the timeline when it was read, else from the
-            # issue list entry itself.
-            skipped_at = closed_at or issue.get("closed_at")
-            print(
-                f"closure-watchdog: {repo}#{number} SKIPPED — {exc}",
-                flush=True,
-            )
-            if skipped_at and (skip_floor is None or skipped_at < skip_floor):
-                skip_floor = skipped_at
-            continue
-        examined.append(closed_at)
-        rules, _reason = decide_close(
-            actor=actor,
-            human_close_before=human_before,
-            open_sub_issues=open_subs,
-            closing_pr=closing_pr,
-            issue_number=number,
-        )
-        if not rules:
-            continue
-        action = {
-            "repo": repo,
-            "issue": number,
-            "actor": actor,
-            "closed_at": closed_at,
-            "closing_pr": closing_pr["number"] if closing_pr else None,
-            "rules": rules,
-            "dry_run": dry_run,
-        }
-        if not dry_run:
             try:
-                _retry_once(client.reopen, repo, number)
-            except RuntimeError as exc:
-                # Still closed, so treat it like a skipped read: cap the
-                # watermark here and the next run re-examines it.
+                events = _read_with_retry(client.timeline, repo, number)
+                close = latest_close(events)
+                if close is None:
+                    listed = issue.get("closed_at")
+                    if (
+                        listed is None
+                        or not watermark_iso
+                        or listed > watermark_iso
+                    ):
+                        unresolved.append(listed)
+                    continue
+                closed_at, actor, human_before = close
+                if watermark_iso and closed_at <= watermark_iso:
+                    continue
+                # Progress as each close is examined (#18151): if the run is
+                # killed later, the output shows exactly where it stalled.
                 print(
-                    f"closure-watchdog: {repo}#{number} reopen FAILED — {exc}",
+                    f"closure-watchdog: {repo}#{number} closed by {actor} at {closed_at}",
                     flush=True,
                 )
-                examined.pop()
-                if skip_floor is None or closed_at < skip_floor:
-                    skip_floor = closed_at
+                closing_pr = find_closing_pr(events, parse_iso(closed_at))
+                # Cheapest-first (#18151): the sub_issues call is a per-issue
+                # gh request, and decide_close can only fire for a policed
+                # automation actor with no human close in the guard window —
+                # every other close is left untouched regardless of its open
+                # sub-issues, so only fetch the count when it can matter.
+                if actor in AUTOMATION_ACTORS and not human_before:
+                    open_subs = _read_with_retry(
+                        client.open_sub_issue_count, repo, number
+                    )
+                else:
+                    open_subs = 0
+            except RuntimeError as exc:
+                # Non-fatal (#18190): log, skip, and cap the watermark at
+                # this close so it is re-examined next run. The close time
+                # comes from the timeline when it was read, else from the
+                # issue list entry itself.
+                skipped_at = closed_at or issue.get("closed_at")
+                print(
+                    f"closure-watchdog: {repo}#{number} SKIPPED — {exc}",
+                    flush=True,
+                )
+                if skipped_at and (skip_floor is None or skipped_at < skip_floor):
+                    skip_floor = skipped_at
                 continue
-            # Reopened: the issue has left the closed-issue scan, so a
-            # failed label removal or comment must be remembered and
-            # retried on later runs, never dropped (#21327).
-            left = finish_repair(
-                client,
-                {
-                    "repo": repo,
-                    "issue": number,
-                    "body": evidence_comment(
-                        actor=actor,
-                        closed_at=closed_at,
-                        closing_pr=closing_pr,
-                        rules=rules,
-                    ),
-                    "steps": list(REPAIR_STEPS),
-                },
+            examined.append(closed_at)
+            rules, _reason = decide_close(
+                actor=actor,
+                human_close_before=human_before,
+                open_sub_issues=open_subs,
+                closing_pr=closing_pr,
+                issue_number=number,
             )
-            if left is not None:
-                action["pending_repair"] = left
-        actions.append(action)
+            if not rules:
+                continue
+            action = {
+                "repo": repo,
+                "issue": number,
+                "actor": actor,
+                "closed_at": closed_at,
+                "closing_pr": closing_pr["number"] if closing_pr else None,
+                "rules": rules,
+                "dry_run": dry_run,
+            }
+            if not dry_run:
+                try:
+                    _retry_once(client.reopen, repo, number)
+                except RuntimeError as exc:
+                    # Still closed, so treat it like a skipped read: cap the
+                    # watermark here and the next run re-examines it.
+                    print(
+                        f"closure-watchdog: {repo}#{number} reopen FAILED — {exc}",
+                        flush=True,
+                    )
+                    examined.pop()
+                    if skip_floor is None or closed_at < skip_floor:
+                        skip_floor = closed_at
+                    continue
+                # Reopened: the issue has left the closed-issue scan, so a
+                # failed label removal or comment must be remembered and
+                # retried on later runs, never dropped (#21327).
+                left = finish_repair(
+                    client,
+                    {
+                        "repo": repo,
+                        "issue": number,
+                        "body": evidence_comment(
+                            actor=actor,
+                            closed_at=closed_at,
+                            closing_pr=closing_pr,
+                            rules=rules,
+                        ),
+                        "steps": list(REPAIR_STEPS),
+                    },
+                )
+                if left is not None:
+                    action["pending_repair"] = left
+            actions.append(action)
+        finally:
+            # Checkpoint after every issue, on every path — examined,
+            # skipped, no close event, reopen failed, and a kill
+            # (KeyboardInterrupt/SystemExit) mid-iteration — so the
+            # state file always holds the running watermark.
+            if on_progress is not None:
+                pending = list(unresolved)
+                if pending_blocked[idx + 1]:
+                    pending.append(None)
+                elif pending_min[idx + 1] is not None:
+                    pending.append(pending_min[idx + 1])
+                running = _running_watermark(
+                    examined, skip_floor, watermark_iso, pending
+                )
+                if running is not None:
+                    try:
+                        on_progress(running)
+                    except OSError as exc:
+                        # A failed checkpoint must never mask the
+                        # iteration's outcome; the next checkpoint
+                        # (or the per-repo save) retries the write.
+                        print(
+                            f"closure-watchdog: {repo}: checkpoint "
+                            f"save failed — {exc}",
+                            flush=True,
+                        )
     if skip_floor is not None:
         before_skip = [c for c in examined if c < skip_floor]
         new_watermark = max(before_skip) if before_skip else watermark_iso
@@ -724,8 +836,22 @@ def main(argv=None):
         state[PENDING_KEY] = pending
         save_state(args.state, state)
     for repo in args.repos or REPOS:
+        def _checkpoint(wm, repo=repo):
+            # Persist the running watermark as the repo is swept
+            # (see _running_watermark), so a run killed mid-repo
+            # resumes from the last examined close. save_state is
+            # atomic (#19279), so a kill during the save itself is
+            # safe too.
+            if state.get(repo) != wm:
+                state[repo] = wm
+                save_state(args.state, state)
+
         actions, new_watermark = process_repo(
-            client, repo, state.get(repo), dry_run=args.dry_run
+            client,
+            repo,
+            state.get(repo),
+            dry_run=args.dry_run,
+            on_progress=None if args.dry_run else _checkpoint,
         )
         state[repo] = new_watermark
         owed = [a["pending_repair"] for a in actions if a.get("pending_repair")]
