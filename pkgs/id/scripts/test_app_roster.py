@@ -3,6 +3,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -236,6 +237,143 @@ class AppRosterTests(unittest.TestCase):
         with patch("app_roster.subprocess.run", return_value=fake):
             with self.assertRaises(RosterError):
                 tracked_manifest_paths(self.apps)
+
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires FIFO support")
+    def test_fifo_manifest_and_receipts_fail_closed(self):
+        # Boundary (#23667): reading a FIFO blocks forever; a misshapen
+        # manifest/receipts path must refuse with RosterError instead.
+        app = self.apps / "alpha"
+        app.mkdir()
+        os.mkfifo(app / "app.toml")
+        with self.assertRaisesRegex(RosterError, "not a regular file"):
+            scan_apps(self.apps)
+        receipts = Path(self.temporary.name) / "receipts.toml"
+        os.mkfifo(receipts)
+        with self.assertRaisesRegex(RosterError, "not a regular file"):
+            load_receipts(receipts)
+
+
+    def test_render_and_scan_fail_closed_on_injection_and_escape(self):
+        # Oracle (#23567): revision/cell values cannot inject Markdown,
+        # a missing apps root is an error (not an empty roster), a
+        # symlinked manifest cannot escape the apps root, and malformed
+        # module_hash/host declarations are refused.
+        for revision in ("rev\n# injected", "rev`x", "", " rev", 123):
+            with self.assertRaises(RosterError):
+                render_roster([], revision)
+            with self.assertRaises(RosterError):
+                find_apps([], revision, [], [])
+        rendered = render_roster(
+            [{"id": "x`y", "source": "s`rm\r#evil", "hosts": ["h|i`j\rk<l"]}], "rev"
+        )
+        self.assertNotIn("\r", rendered)
+        self.assertIn("x\\`y", rendered)
+        self.assertIn("&lt;l", rendered)
+        with self.assertRaises(RosterError):
+            scan_apps(self.apps / "missing")
+        with self.assertRaises(RosterError):
+            scan_apps(write_app(self.apps, "alpha", "alpha", ()))
+        outside = Path(self.temporary.name) / "outside.toml"
+        outside.write_text('[app]\nid = "beta"\n', encoding="utf-8")
+        beta = self.apps / "beta"
+        beta.mkdir()
+        (beta / "app.toml").symlink_to(outside)
+        with self.assertRaisesRegex(RosterError, "manifest resolves outside"):
+            scan_apps(self.apps)
+        (beta / "app.toml").unlink()
+        beta.rmdir()
+        manifest = self.apps / "alpha" / "app.toml"
+        for body in (
+            '[app]\nid = "alpha"\n[program]\nmodule_hash = "not-a-hash"\n',
+            '[app]\nid = "alpha"\n[program]\nsource = 123\n',
+            '[app]\nid = "alpha"\n[platforms]\nsupported = [" linux ", "linux"]\n',
+            '[app]\nid = "alpha"\n[platforms]\nsupported = ["linux", "linux"]\n',
+        ):
+            manifest.write_text(body, encoding="utf-8")
+            with self.assertRaises(RosterError):
+                scan_apps(self.apps)
+
+    def test_malformed_tables_interfaces_and_manifest_shape_fail_closed(self):
+        # Boundary (#23915): non-table platforms/program must not
+        # silently degrade to no hosts / not declared, interface
+        # names are host-style tokens, and only immediate-child
+        # app.toml manifests are packaged app declarations.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        for body in (
+            'platforms = "linux"\n[app]\nid = "alpha"\n',
+            'program = "x"\n[app]\nid = "alpha"\n',
+            '[app]\nid = "alpha"\n[interfaces."a b"]\n',
+            '[app]\nid = "alpha"\n[interfaces."c\\nd"]\n',
+        ):
+            manifest.write_text(body, encoding="utf-8")
+            with self.assertRaises(RosterError):
+                scan_apps(self.apps)
+        manifest.write_text('[app]\nid = "alpha"\n', encoding="utf-8")
+        nested = self.apps / "a" / "b"
+        nested.mkdir(parents=True)
+        (nested / "app.toml").write_text('[app]\nid = "b"\n', encoding="utf-8")
+        with self.assertRaisesRegex(RosterError, "immediate-child"):
+            scan_manifests([nested / "app.toml"], self.apps)
+        evil = self.apps / "alpha" / "evil.toml"
+        evil.write_text('[app]\nid = "alpha"\n', encoding="utf-8")
+        with self.assertRaisesRegex(RosterError, "immediate-child"):
+            scan_manifests([evil], self.apps)
+        rows, revision = scan_apps(self.apps)
+        with self.assertRaises(RosterError):
+            find_apps(rows, revision, [], ["a b"])
+
+    def test_roster_path_and_git_env_fail_closed(self):
+        # Boundary (#23965): --check/--write on a FIFO, directory, or
+        # invalid-UTF-8 roster returns 1 without blocking or
+        # traceback, and GIT_* env cannot redirect ls-files.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        root = Path(self.temporary.name)
+        roster = root / "roster.md"
+        receipts = root / "receipts.toml"
+        receipts.write_text("receipt = []\n", encoding="utf-8")
+        patches = [
+            patch("app_roster.APPS_ROOT", self.apps),
+            patch("app_roster.ROSTER_PATH", roster),
+            patch("app_roster.RECEIPTS_PATH", receipts),
+            patch("app_roster.REPO_ROOT", root),
+            patch("app_roster.tracked_manifest_paths", return_value=[manifest]),
+        ]
+        for item in patches:
+            item.start()
+        try:
+            roster.write_bytes(b"\xff\xfe")
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["--check"]), 1)
+            roster.unlink()
+            roster.mkdir()
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["--check"]), 1)
+                self.assertEqual(main(["--write"]), 1)
+            roster.rmdir()
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(roster)
+                with redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(main(["--check"]), 1)
+                    self.assertIn("not a regular file", stderr.getvalue())
+                    self.assertEqual(main(["--write"]), 1)
+                roster.unlink()
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["--write"]), 0)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["--check"]), 0)
+        finally:
+            for item in patches:
+                item.stop()
+        fake = unittest.mock.Mock(returncode=0, stdout=b"", stderr=b"")
+        with patch.dict(os.environ, {"GIT_DIR": "/elsewhere/.git",
+                                     "GIT_WORK_TREE": "/elsewhere",
+                                     "GIT_INDEX_FILE": "/elsewhere/index",
+                                     "GIT_CONFIG_COUNT": "1"}), patch(
+                "app_roster.subprocess.run", return_value=fake) as run:
+            self.assertEqual(tracked_manifest_paths(root), [])
+        env = run.call_args.kwargs["env"]
+        self.assertFalse([key for key in env if key.startswith("GIT_")])
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 import argparse
 import csv
 import os
+import stat
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -24,10 +25,31 @@ def validate_catalogue(path: Path | str | os.PathLike[str]) -> int:
     if not isinstance(text, str) or not text or "\x00" in text:
         raise ValueError("catalogue path must be a non-empty filesystem path")
     try:
-        text.encode("utf-8")
+        size = len(text.encode("utf-8"))
     except UnicodeEncodeError:
         raise ValueError("catalogue path must be a non-empty filesystem path") from None
-    with Path(text).open(encoding="utf-8", newline="") as stream:
+    if size > 4096:
+        raise ValueError("catalogue path must be at most 4096 bytes")
+    # Stat before opening (#23640): a FIFO would block indefinitely, and
+    # missing/directory paths must fail closed, never leak OSError.
+    try:
+        mode = Path(text).stat().st_mode
+    except OSError:
+        raise ValueError("catalogue path must be a regular file") from None
+    if not stat.S_ISREG(mode):
+        raise ValueError("catalogue path must be a regular file")
+    try:
+        return _validate_rows(Path(text))
+    except UnicodeDecodeError:
+        raise ValueError("catalogue must be UTF-8 encoded CSV") from None
+    except csv.Error as error:
+        raise ValueError(f"catalogue is not valid CSV: {error}") from None
+    except OSError:
+        raise ValueError("catalogue path must be a readable regular file") from None
+
+
+def _validate_rows(catalogue: Path) -> int:
+    with catalogue.open(encoding="utf-8", newline="") as stream:
         reader = csv.reader(stream, strict=True)
         header = next(reader, [])
         if len(set(header)) != len(header):
@@ -43,17 +65,28 @@ def validate_catalogue(path: Path | str | os.PathLike[str]) -> int:
                 raise ValueError(f"{prefix}: expected {len(header)} columns, found {len(values)}")
             row = dict(zip(header, values, strict=True))
             name = row["name"]
-            if not name or name != name.strip():
-                raise ValueError(f"{prefix}: empty or padded provider name")
-            if name in names:
+            if not name or name != name.strip() or any(
+                ord(char) < 0x20 or ord(char) == 0x7F for char in name
+            ):
+                raise ValueError(
+                    f"{prefix}: empty, padded or control-character provider name"
+                )
+            # Provider names are dotted lowercase identifiers; a
+            # case-variant row is the same provider twice (#23916).
+            if name.casefold() in names:
                 raise ValueError(f"{prefix}: duplicate provider {name}")
-            names.add(name)
+            names.add(name.casefold())
             prefix = f"{prefix} ({name})"
             if row["kind"] not in KINDS:
                 raise ValueError(f"{prefix}: unknown kind {row['kind']!r}")
             for column in SOURCES:
                 value = row[column]
-                url = urlsplit(value)
+                try:
+                    url = urlsplit(value)
+                except ValueError:
+                    raise ValueError(
+                        f"{prefix}: {column} needs a source URL"
+                    ) from None
                 try:
                     port = url.port
                 except ValueError:
@@ -69,7 +102,12 @@ def validate_catalogue(path: Path | str | os.PathLike[str]) -> int:
                 ):
                     raise ValueError(f"{prefix}: {column} needs a source URL")
             for target in TARGETS:
-                if not row[target].strip():
+                disposition = row[target]
+                if (
+                    not disposition
+                    or disposition != disposition.strip()
+                    or not disposition.isprintable()
+                ):
                     raise ValueError(f"{prefix}: {target} needs an explicit disposition")
 
     if not names:
@@ -84,7 +122,7 @@ def main() -> int:
     try:
         count = validate_catalogue(args.catalogue)
     except (OSError, UnicodeError, csv.Error, ValueError) as error:
-        print(f"{args.catalogue}: {error}", file=sys.stderr)
+        print(f"{args.catalogue!r}: {error}", file=sys.stderr)
         return 1
     print(f"validated {count} capability rows; target dispositions remain as recorded")
     return 0

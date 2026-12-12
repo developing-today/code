@@ -37,7 +37,26 @@
 # name per line to compare against instead of evaluating the flake.
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Resolve symlinks before anchoring (#23948): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "check-id-pr-checks: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+repo_root="$(cd "$(dirname "$script_path")/../.." && pwd)"
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [ ! -f "$1" ]; }; }; then
+  echo "usage: check-id-pr-checks.sh [list-file]" >&2
+  exit 2
+fi
+# Set-but-empty is a usage error too (#23843): treating it as unset
+# silently falls through to live flake evaluation and certifies
+# against that instead of the caller's intended fixture.
+if [[ -n ${ID_FLAKE_CHECKS_FILE+set} && ! -f $ID_FLAKE_CHECKS_FILE ]]; then
+  echo "check-id-pr-checks: ID_FLAKE_CHECKS_FILE '$ID_FLAKE_CHECKS_FILE' is not a regular file" >&2
+  exit 2
+fi
 list_file="${1:-$repo_root/.github/scripts/id-pr-checks.txt}"
 
 excluded=(
@@ -64,7 +83,7 @@ normalise_names() {
     grep -v -e '^#' -e '^$' || true
 }
 
-if [[ -n ${ID_FLAKE_CHECKS_FILE:-} ]]; then
+if [[ -n ${ID_FLAKE_CHECKS_FILE+set} ]]; then
   flake_checks="$(normalise_names <"$ID_FLAKE_CHECKS_FILE" | sort -u)"
 else
   flake_checks="$(
@@ -84,6 +103,17 @@ unlisted="$(comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$listed"))"
 stale="$(comm -13 <(printf '%s\n' "$expected") <(printf '%s\n' "$listed"))"
 
 failed=0
+# Vacuous-pass guard (#23747): zero expected or zero listed checks
+# means the enumeration or the list collapsed — certifying that as a
+# match would green a PR gate with no checks in it.
+if [[ -z $expected ]]; then
+  failed=1
+  echo "::error::pkgs/id flake enumeration yielded no non-excluded checks — refusing to certify an empty PR gate."
+fi
+if [[ -z $listed ]]; then
+  failed=1
+  echo "::error::${list_file#"$repo_root"/} lists no checks — refusing to certify an empty PR gate."
+fi
 if [[ -n $duplicates ]]; then
   failed=1
   while IFS= read -r name; do

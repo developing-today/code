@@ -98,7 +98,7 @@
     6178,
     6179
   ],
-  "uncovered_count": 13,
+  "uncovered_count": 15,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -167,6 +167,38 @@
       "venue": null,
       "status": "uncovered",
       "reason": "Boundary tests for the checkers helpers in board-games-two-player.py (#23555); run on demand via Fleet. The full two-player game runs in the id-roc-game board-games job, which needs built wasm modules."
+    },
+    {
+      "id": "id.scripts.parity-generators",
+      "paths": ["pkgs/id/scripts/test_parity_generators.py"],
+      "invocation": "python3 -I pkgs/id/scripts/test_parity_generators.py -v",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for key-parity-generate.py / term-parity-generate.py Roc string escaping (#23559); run on demand via Fleet. The full parity oracles run via key-parity-test.sh / term-parity-test.sh with a Roc toolchain."
+    },
+    {
+      "id": "id.scripts.variant-features",
+      "paths": ["pkgs/id/scripts/variant-features-test.sh"],
+      "invocation": "bash pkgs/id/scripts/variant-features-test.sh",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for variant-features.sh profile-source validation (#23596); run on demand via Fleet."
+    },
+    {
+      "id": "id.scripts.build-midway",
+      "paths": ["pkgs/id/scripts/build-midway-test.sh"],
+      "invocation": "bash pkgs/id/scripts/build-midway-test.sh",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for build-midway.sh path anchoring (#23896); run on demand via Fleet."
+    },
+    {
+      "id": "scripts.update-nixpkgs-inputs-wrapper",
+      "paths": ["scripts/update-nixpkgs-inputs-wrapper-test.sh"],
+      "invocation": "bash scripts/update-nixpkgs-inputs-wrapper-test.sh",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for both update-nixpkgs-inputs.sh wrappers (#23897); run on demand via Fleet."
     },
     {
       "id": "id.scripts.preservation-fixture",
@@ -4569,12 +4601,13 @@
       "id": "id.android-shell.structure",
       "paths": [
         "pkgs/id/android/check-android-shell.sh",
+        ".github/scripts/id-android-guards.test.sh",
         "pkgs/id/android/app/src/main/AndroidManifest.xml",
         "pkgs/id/android/app/src/main/java/org/developingtoday/id/MainActivity.kt",
         "pkgs/id/android/app/src/main/java/org/developingtoday/id/NdefUriDecoder.java",
         "pkgs/id/android/app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java"
       ],
-      "invocation": "bash pkgs/id/android/check-android-shell.sh",
+      "invocation": "bash pkgs/id/android/check-android-shell.sh; bash .github/scripts/id-android-guards.test.sh",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
         "job_step": "Run id Android shell structural tests (#17917)",
@@ -4738,6 +4771,7 @@
         "pkgs/id/crates/id-core/tests/location_ref.rs",
         "pkgs/id/crates/id-core/tests/namespace_definition.rs",
         "pkgs/id/crates/id-core/tests/namespace_binding.rs",
+        "pkgs/id/crates/id-core/tests/namespace_delegation.rs",
         "pkgs/id/crates/id-core/tests/numeric_order_prop.rs",
         "pkgs/id/crates/id-core/tests/numeric_value_prop.rs",
         "pkgs/id/crates/id-core/tests/signed_envelope_identity.rs",
@@ -4953,6 +4987,7 @@
         "pkgs/id/crates/id-store/tests/location_index_model.rs",
         "pkgs/id/crates/id-store/tests/location_privacy.rs",
         "pkgs/id/crates/id-store/tests/name_candidates.rs",
+        "pkgs/id/crates/id-store/tests/namespace_binding_resolution.rs",
         "pkgs/id/crates/id-store/tests/namespace_registry_model.rs",
         "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs",
         "pkgs/id/crates/id-store/tests/native_setup_consumer.rs",
@@ -5571,6 +5606,44 @@
         18031
       ],
       "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.check-design-19585",
+      "paths": [
+        "scripts/check-design-19585.test.sh",
+        "scripts/check-design-19585.sh"
+      ],
+      "invocation": "bash scripts/check-design-19585.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run check-design-19585 contract tests (#23823)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        23823
+      ],
+      "notes": "Registered by lane 0936-R-BE807 with the suite: cited refs must be regular files (#23823). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.check-seat-scripts",
+      "paths": [
+        "scripts/muse/check-seat-scripts.test.sh",
+        "scripts/muse/check-seat-scripts.sh"
+      ],
+      "invocation": "bash scripts/muse/check-seat-scripts.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run check-seat-scripts contract tests (#23821)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        23821
+      ],
+      "notes": "Registered by lane 0936-R-BE807 with the suite: argument/hash boundary (#23821); the #19390 heal oracle inside the script is separately red on main (stale SB_SOCK grep). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "nixos.turso-mesh-snapshots",
@@ -6681,6 +6754,45 @@
         22593
       ],
       "notes": "Synthetic Checklist browser scenario exercises the normal roc-wasm-app entry point. Its oracle reads the per-window Checklist operation log and selected ID before and after narrow to wide to narrow resize; two page sessions and cancel prove isolation and no duplicate write. Physical posture is outside this browser receipt."
+    },
+    {
+      "id": "model-deprecation-watch-sweep.contract",
+      "paths": [
+        "scripts/model-deprecation-watch-sweep.test.sh",
+        "scripts/model-deprecation-watch-sweep.sh"
+      ],
+      "invocation": "bash scripts/model-deprecation-watch-sweep.test.sh (hermetic stub curl; no network)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run model-deprecation sweep contract tests (#23792)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        23792
+      ],
+      "notes": "Added by lane 0936-R-BE803 (#23792): the sweep previously exited 0 when every provider fetch failed, ignored arguments, and defaulted on an explicitly-empty MODEL_DEPRECATION_WATCH_DIR. The contract suite pins fail-closed exits; wired as an explicit scripts-test step in the same change. The registry records configuration, not an automatic coverage claim."
+    }
+,
+    {
+      "id": "check-design-14478.contract",
+      "paths": [
+        "scripts/check-design-14478.test.sh",
+        "scripts/check-design-14478.sh"
+      ],
+      "invocation": "bash scripts/check-design-14478.test.sh (hermetic fixture git repos)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run check-design-14478 contract tests (#23793)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        23793
+      ],
+      "notes": "Added by lane 0936-R-BE803 (#23793): the scope guard previously ignored arguments and certified scope when origin/main did not resolve (the diff failure was masked inside a command substitution). The contract suite pins refusal paths; wired as an explicit scripts-test step in the same change. The registry records configuration, not an automatic coverage claim."
     }
   ],
   "waivers": []

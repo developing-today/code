@@ -5,6 +5,7 @@
 //! access, or persists anything across a restart.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 
 use crate::ManifestEntry;
 
@@ -144,6 +145,37 @@ impl LocalFilingBook {
         chosen.into_values().collect()
     }
 
+    /// Write deterministic version-1 JSON for the caller's explicit selection.
+    ///
+    /// Contains only relative paths, content digests and filing labels, not
+    /// file bytes. The caller chooses the sink and is responsible for both
+    /// authorization and any atomic publication of the bytes.
+    ///
+    /// # Errors
+    /// Returns the serialization or sink error without mutating the book.
+    pub fn write_selected_json(
+        &self,
+        selected: &[ManifestEntry],
+        sink: impl Write,
+    ) -> serde_json::Result<()> {
+        let entries: Vec<_> = self
+            .project_selected(selected)
+            .into_iter()
+            .map(|row| {
+                serde_json::json!({
+                    "path": row.relative_path,
+                    "blake3": crate::hex_digest(&row.blake3_digest),
+                    "title": row.label.title(),
+                    "tag": row.label.tag(),
+                })
+            })
+            .collect();
+        serde_json::to_writer(
+            sink,
+            &serde_json::json!({"format": "id.paperwork-filed-metadata.v1", "entries": entries}),
+        )
+    }
+
     #[must_use]
     pub fn label_for(&self, entry: &ManifestEntry) -> Option<&FilingLabel> {
         self.labels
@@ -230,5 +262,73 @@ mod tests {
         let after_undo = book.project_selected(&selected);
         assert_eq!(after_undo.len(), 1);
         assert_eq!(after_undo[0].relative_path, "a.txt");
+    }
+
+    #[test]
+    fn portable_json_is_versioned_sorted_and_contains_only_selected_metadata() {
+        let a = entry("a-café.txt", b"unexported companion contents");
+        let b = entry("b.txt", b"second companion contents");
+        let hidden = entry("private.txt", b"not selected");
+        let label = FilingLabel::new("Café \"receipts\"", "inbox").unwrap();
+        let mut book = LocalFilingBook::new([4; 16]);
+        for item in [&a, &b, &hidden] {
+            book.confirm(item, label.clone()).unwrap();
+        }
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        book.write_selected_json(&[b.clone(), a.clone(), b.clone()], &mut first)
+            .unwrap();
+        book.write_selected_json(&[a.clone(), b.clone()], &mut second)
+            .unwrap();
+        assert_eq!(first, second);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&first).unwrap(),
+            serde_json::json!({
+                "format": "id.paperwork-filed-metadata.v1",
+                "entries": [
+                    {"path": "a-café.txt", "blake3": crate::hex_digest(&a.blake3_digest), "title": "Café \"receipts\"", "tag": "inbox"},
+                    {"path": "b.txt", "blake3": crate::hex_digest(&b.blake3_digest), "title": "Café \"receipts\"", "tag": "inbox"},
+                ]
+            })
+        );
+    }
+
+    #[test]
+    fn interrupted_metadata_sink_leaves_selection_retryable() {
+        struct LimitedSink(Vec<u8>);
+        impl Write for LimitedSink {
+            fn write(&mut self, input: &[u8]) -> std::io::Result<usize> {
+                let capacity = 10_usize.saturating_sub(self.0.len());
+                if capacity == 0 {
+                    return Err(std::io::Error::other("simulated sink failure"));
+                }
+                let count = input.len().min(capacity);
+                self.0.extend_from_slice(&input[..count]);
+                Ok(count)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let selected = [entry("receipts/synthetic.txt", b"synthetic companion")];
+        let label = FilingLabel::new("Receipt", "test").unwrap();
+        let mut book = LocalFilingBook::new([5; 16]);
+        let receipt = book.confirm(&selected[0], label.clone()).unwrap();
+
+        let mut expected = Vec::new();
+        book.write_selected_json(&selected, &mut expected).unwrap();
+
+        let mut failed = LimitedSink(Vec::new());
+        let error = book.write_selected_json(&selected, &mut failed).unwrap_err();
+        assert!(error.is_io());
+        assert_eq!(failed.0, expected[..10]);
+        assert_eq!(book.label_for(&selected[0]), Some(&label));
+
+        let mut retried = Vec::new();
+        book.write_selected_json(&selected, &mut retried).unwrap();
+        assert_eq!(retried, expected);
+        assert!(book.undo(&receipt));
+        assert!(book.project_selected(&selected).is_empty());
     }
 }

@@ -104,9 +104,19 @@ def _validate_pattern(pattern):
         raise ValueError("expected LIMIT between 1 and 1000")
     if pattern.direction not in ("out", "in", "either", "undirected"):
         raise ValueError(f"unknown MATCH direction: {pattern.direction!r}")
+    def within(value, limit):
+        # Surrogate text refuses like any oversized name (#23564), never
+        # leaking UnicodeEncodeError from the byte-length check.
+        try:
+            return len(value.encode()) <= limit
+        except UnicodeEncodeError:
+            return False
+
     def name(value):
-        return isinstance(value, str) and value.strip() \
-            and len(value.encode()) <= 128
+        # Exact spelling (#23666), mirroring parse(): no padded or
+        # control-character lookalike identifiers in direct Patterns.
+        return isinstance(value, str) and value == value.strip() and value \
+            and value.isprintable() and within(value, 128)
 
     variables = [pattern.left, pattern.edge, pattern.right]
     if not all(name(v) for v in variables) or len(set(variables)) != 3:
@@ -132,7 +142,7 @@ def _validate_pattern(pattern):
             raise ValueError("expected a filter field of at most 128 bytes")
         if not (type(value) is bool
                 or (type(value) is int and abs(value) <= 2**53 - 1)
-                or (isinstance(value, str) and len(value.encode()) <= 4096)):
+                or (isinstance(value, str) and within(value, 4096))):
             raise ValueError(
                 "expected boolean, safe integer or string up to 4096 bytes")
     seen = set()

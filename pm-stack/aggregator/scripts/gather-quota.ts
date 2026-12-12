@@ -1367,17 +1367,6 @@ export async function main(): Promise<number> {
     providers: entries,
     providerAuth,
   };
-  await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n");
-  await writeHeartbeat(heartbeat);
-
-  // #1338: project this tick's readings into the babysitter's
-  // pool-state.json (src/pool-state.ts). Fail-soft, after the file:
-  // quota-current.json is already written, and a missing feed reads
-  // as "unread" on the claimant side, never as a false all-clear.
-  await writeAtomic(poolStatePath, JSON.stringify(projectPoolState(file), null, 2) + "\n").catch((err) =>
-    console.error(`quota-gatherer: pool-state write failed (${err}); babysitter pool state stays unread this tick`),
-  );
-
   // Snapshot records: append only what moved, to the aggregator's
   // store directly (or the writers' outbox when explicitly routed).
   const lastAppended = await readState();
@@ -1391,24 +1380,62 @@ export async function main(): Promise<number> {
     seen.add(k);
     return true;
   });
-  if (fresh.length) {
-    if (outboxPath) {
-      await mkdir(dirname(outboxPath), { recursive: true });
-      await appendFile(outboxPath, fresh.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
-    } else {
-      await new SnapshotStore(snapshotsDir).append(fresh);
+  try {
+    if (fresh.length) {
+      if (outboxPath) {
+        await mkdir(dirname(outboxPath), { recursive: true });
+        await appendFile(outboxPath, fresh.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+      } else {
+        await new SnapshotStore(snapshotsDir).append(fresh);
+      }
+      for (const [k, v] of appended) lastAppended.set(k, v);
+      await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
+        console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
+      );
     }
-    for (const [k, v] of appended) lastAppended.set(k, v);
-    await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
-      console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
+
+    if (!fresh.length && claudeMemoryDirty) {
+      await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
+        console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
+      );
+    }
+  } catch (err) {
+    // Snapshot history is part of a successful tick's observable
+    // result, not a fail-soft side sink. Publish the freshly collected
+    // quota rows with a failed heartbeat and stop before downstream
+    // projections can report this tick as successful.
+    const detail = safeProviderReason(err instanceof Error ? err.message : String(err));
+    const failedHeartbeat: QuotaGatherHeartbeat = {
+      ...heartbeat,
+      ok: false,
+      durationMs: Date.now() - started,
+      error: `snapshot persistence failed: ${detail}`,
+    };
+    file.heartbeat = failedHeartbeat;
+    await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n").catch((writeErr) =>
+      console.error(
+        `quota-gatherer: failed to publish quota-current failure heartbeat: ${safeProviderReason(writeErr instanceof Error ? writeErr.message : String(writeErr))}`,
+      ),
     );
+    await writeHeartbeat(failedHeartbeat).catch((writeErr) =>
+      console.error(
+        `quota-gatherer: failed to publish standalone failure heartbeat: ${safeProviderReason(writeErr instanceof Error ? writeErr.message : String(writeErr))}`,
+      ),
+    );
+    console.error(`quota-gatherer: ${failedHeartbeat.error}`);
+    return 1;
   }
 
-  if (!fresh.length && claudeMemoryDirty) {
-    await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
-      console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
-    );
-  }
+  await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n");
+  await writeHeartbeat(heartbeat);
+
+  // #1338: project this tick's readings into the babysitter's
+  // pool-state.json (src/pool-state.ts). Fail-soft, after the current
+  // and heartbeat files are written; a missing feed reads as "unread"
+  // on the claimant side, never as a false all-clear.
+  await writeAtomic(poolStatePath, JSON.stringify(projectPoolState(file), null, 2) + "\n").catch((err) =>
+    console.error(`quota-gatherer: pool-state write failed (${err}); babysitter pool state stays unread this tick`),
+  );
 
   // Turso: the same readings land in agent_quota_records on the
   // same tick (Drew's regular-basis rule). Fail-soft, after the file.

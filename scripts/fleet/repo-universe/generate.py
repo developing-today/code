@@ -298,6 +298,18 @@ def build(
     census_label: str,
     overrides: dict[str, dict],
 ) -> str:
+    # The label is emitted verbatim into the artifact header; a
+    # newline/control character forges top-level artifact lines
+    # (e.g. a fake `version:`/`repos:`) (#23951).
+    if (
+        not census_label
+        or census_label != census_label.strip()
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in census_label)
+    ):
+        raise ValueError(
+            f"census label is empty, padded, or contains control "
+            f"characters: {census_label!r:.80}"
+        )
     census = parse_census(census_text)
     gh: dict[str, dict] = {}
     # build re-indexes by full_name, so it validates entries itself:
@@ -399,6 +411,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--output", required=True, help="artifact path to write")
     args = ap.parse_args(argv)
 
+    if args.live and (args.org_json or args.forks_org_json or args.user_json):
+        # Ambiguous source of truth: --live fetches via gh, capture
+        # flags name files; silently ignoring either could regenerate
+        # from the wrong enumeration (#23951).
+        ap.error("--live cannot be combined with --org-json/--forks-org-json/--user-json")
+    try:
+        return _run(args, ap)
+    except (OSError, ValueError, subprocess.SubprocessError, KeyError) as exc:
+        # Unreadable capture/census/output or a failed live fetch is
+        # a named, actionable failure, not a traceback (#23951;
+        # extends the #6716 ValueError contract to OSError).
+        print(f"error: {exc}; no artifact written", file=sys.stderr)
+        return 2
+
+
+def _run(args, ap) -> int:
     if args.live:
         require_expected_account()
         # Both orgs (#5615): developing-today-forks holds opencode and
@@ -442,9 +470,19 @@ def main(argv: list[str] | None = None) -> int:
         overrides = parse_overrides(output.read_text())
 
     artifact = build(org_repos, user_repos, census_text, args.census_label, overrides)
+    count = artifact.count("\n  - name: ")
+    if count == 0:
+        # Empty-but-present captures (truncated files, wrong paths
+        # that happen to exist) must not vacuously empty the
+        # maintained inventory (#23951).
+        print(
+            "error: enumeration and census name zero repos; "
+            "refusing to write an empty inventory",
+            file=sys.stderr,
+        )
+        return 2
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(artifact)
-    count = artifact.count("\n  - name: ")
     print(f"wrote {output}: {count} repos, {len(overrides)} overrides applied")
     return 0
 

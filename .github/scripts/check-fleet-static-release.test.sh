@@ -74,6 +74,92 @@ cp "$SCRIPT_DIR/doc/fleet-schedule-registry.md" "$FIX/doc/"
 rm "$FIX/scripts/muse/fleet-binary-keeper.sh"
 expect_leg_failure "keeper missing" "required file missing: scripts/muse/fleet-binary-keeper.sh"
 
+
+# Argument contract: empty/extra/non-directory/option-like ROOT is a
+# usage error (exit 2), never a silent default or an ignored argument.
+expect_usage_error() { # expect_usage_error <label> [args...]
+  local label=$1
+  shift
+  local rc=0
+  bash "$CHECK" "$@" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    echo "ok: $label is a usage error"
+  else
+    note_fail "$label should exit 2 (got $rc)"
+  fi
+}
+expect_usage_error "empty ROOT" ""
+expect_usage_error "extra argument" "$FIX" extra
+expect_usage_error "non-directory ROOT" "$TMP/does-not-exist"
+expect_usage_error "option-like ROOT" --root
+
+cp "$SCRIPT_DIR/scripts/muse/fleet-binary-keeper.sh" "$FIX/scripts/muse/"
+# Registry shape (#23760): duplicate rows and misshapen JSON fail by
+# the named leg, with no Python traceback.
+for variant in duplicate malformed suites-not-list venue-not-object; do
+  python3 - "$FIX/.github/test-suite-registry.json" "$variant" <<'PYEOF'
+import json, sys
+p, variant = sys.argv[1], sys.argv[2]
+if variant == "malformed":
+    open(p, "w").write("{not json")
+else:
+    d = json.load(open(p))
+    if variant == "duplicate":
+        row = [s for s in d["suites"] if s["id"] == "fleet.static-release"][0]
+        stale = dict(row, status="unmapped")
+        d["suites"] = [stale] + d["suites"]
+    elif variant == "suites-not-list":
+        d["suites"] = {"fleet.static-release": {}}
+    elif variant == "venue-not-object":
+        for s in d["suites"]:
+            if s["id"] == "fleet.static-release":
+                s["venue"] = ".github/workflows/fleet-static-release.yml"
+    json.dump(d, open(p, "w"))
+PYEOF
+  out="$TMP/registry-$variant.out"
+  if bash "$CHECK" "$FIX" >"$out" 2>&1; then
+    note_fail "registry $variant should fail"
+  elif grep -q "Traceback" "$out"; then
+    note_fail "registry $variant leaked a traceback"
+  elif ! grep -q "fleet.static-release is missing, unmapped" "$out"; then
+    note_fail "registry $variant did not name the registry leg"
+  else
+    echo "ok: registry $variant fails by name"
+  fi
+  cp "$SCRIPT_DIR/.github/test-suite-registry.json" "$FIX/.github/"
+done
+
+# Exact grant (#23803): permissions beyond contents (id-token,
+# attestations) and scalar write-all fail naming the grant leg; the
+# shipped contents-only block passes (proven above). Restore the
+# keeper first: leg 5 removed it.
+cp "$SCRIPT_DIR/scripts/muse/fleet-binary-keeper.sh" "$FIX/scripts/muse/"
+cp "$FIX/.github/workflows/fleet-static-release.yml" "$TMP/wf2.bak"
+sed -i 's/^  contents: write$/  contents: write\n  id-token: write\n  attestations: write/' \
+  "$FIX/.github/workflows/fleet-static-release.yml"
+expect_leg_failure "extra write permissions" "broader than contents: write"
+cp "$TMP/wf2.bak" "$FIX/.github/workflows/fleet-static-release.yml"
+sed -i 's/^permissions:$/permissions: write-all/' \
+  "$FIX/.github/workflows/fleet-static-release.yml"
+expect_leg_failure "scalar write-all grant" "broader than contents: write"
+cp "$TMP/wf2.bak" "$FIX/.github/workflows/fleet-static-release.yml"
+if bash "$CHECK" "$FIX" >/dev/null 2>&1; then
+  echo "ok: restored contents-only grant passes"
+else
+  note_fail "restored contents-only grant should pass"
+fi
+
+# Symlink anchor (#23967): invoking a symlinked copy with no ROOT must
+# check the script's own fixture tree, not the decoy tree.
+mkdir -p "$FIX/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$CHECK" "$FIX/.github/scripts/check-fleet-static-release.sh"
+ln -s "$FIX/.github/scripts/check-fleet-static-release.sh" "$TMP/decoy/.github/scripts/check-fleet-static-release.sh"
+if bash "$TMP/decoy/.github/scripts/check-fleet-static-release.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation checks the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should check the script tree"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-static-release.test: $failures failure(s)"
   exit 1

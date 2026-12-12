@@ -40,7 +40,9 @@ class CypherTests(unittest.TestCase):
             self.assertIn("$rows", query)
             self.assertEqual((self.path / name).read_text(), query)
             self.assertNotIn("🪶", query)
-        with self.assertRaises(FileExistsError):
+        # Oracle (#23650): no-overwrite refusal is the fail-closed
+        # ValueError, never a leaked FileExistsError.
+        with self.assertRaisesRegex(ValueError, "expected a new bundle directory"):
             cypher_export.export(self.graph, self.path)
 
     def test_read_before_session(self):
@@ -123,7 +125,30 @@ class CypherTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected a non-empty bundle path"):
             cypher_export.read_rows(bad)
 
+    def test_misshapen_bundle_path_fails_closed(self):
+        # Oracle (#23650): existing file, missing parent and
+        # file-as-parent raise ValueError, never OSError subclasses,
+        # and pre-existing content is untouched.
+        blocker = self.path.parent / "blocker"
+        blocker.write_bytes(b"leave alone")
+        for bad in (blocker, self.path.parent / "missing" / "bundle",
+                    blocker / "bundle"):
+            with self.subTest(path=bad), self.assertRaisesRegex(
+                    ValueError, "expected a new bundle directory"):
+                cypher_export.export(self.graph, bad)
+        self.assertEqual(blocker.read_bytes(), b"leave alone")
+        self.assertFalse(self.path.exists())
+
     def test_bounded_private_output(self):
         with patch.object(cypher_export, "MAX_DATA", 80), self.assertRaises(ValueError):
             cypher_export.export(self.graph, self.path)
         self.assertFalse(self.path.exists())
+
+    def test_overlong_bundle_path_fails_closed(self):
+        # Boundary (lane 0936-R-BE775): an overlong bundle path raises
+        # ValueError, never a raw OSError ENAMETOOLONG from mkdir/open.
+        bad = "x" * 5000
+        with self.assertRaisesRegex(ValueError, "expected a non-empty bundle path"):
+            cypher_export.export(self.graph, bad)
+        with self.assertRaisesRegex(ValueError, "expected a non-empty bundle path"):
+            cypher_export.read_rows(bad)

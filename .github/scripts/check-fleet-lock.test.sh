@@ -69,6 +69,62 @@ else
   echo "ok: a missing manifest fails"
 fi
 
+# Boundary (#23685): extra/empty arguments refuse instead of silently
+# certifying the first or default manifest.
+if bash "$CHECK" "$MANIFEST" EXTRA >/dev/null 2>&1; then
+  note_fail "an extra argument should fail"
+else
+  echo "ok: an extra argument fails"
+fi
+if bash "$CHECK" "" >/dev/null 2>&1; then
+  note_fail "an empty MANIFEST argument should fail"
+else
+  echo "ok: an empty MANIFEST argument fails"
+fi
+
+# Option-like MANIFEST (#23800) is a usage error (exit 2), not a
+# "manifest not found" lock failure (exit 1).
+rc=0
+out=$(bash "$CHECK" --help 2>&1) || rc=$?
+if [ "$rc" -ne 2 ]; then
+  note_fail "an option-like MANIFEST should exit 2 (usage error), got $rc"
+elif ! printf '%s' "$out" | grep -qF 'option-like'; then
+  note_fail "the option-like failure should name the argument shape"
+else
+  echo "ok: an option-like MANIFEST is a usage error (exit 2)"
+fi
+
+# Flag seam (#23913): flags that weaken the locked resolution are a
+# usage error, never a pass. --no-deps previously certified a stale
+# lock; a glob expanded to cwd filenames; a newline hid later flags.
+for bad_flags in '--offline --no-deps' '*' $'--offline\n--no-deps' '--manifest-path /etc/passwd'; do
+  rc=0
+  out=$(FLEET_LOCK_CARGO_FLAGS="$bad_flags" bash "$CHECK" "$MANIFEST" 2>&1) || rc=$?
+  if [ "$rc" -ne 2 ]; then
+    note_fail "FLEET_LOCK_CARGO_FLAGS '$bad_flags' should exit 2, got $rc"
+  elif ! printf '%s' "$out" | grep -qF 'unsupported FLEET_LOCK_CARGO_FLAGS'; then
+    note_fail "the flag-seam failure should name the unsupported entry"
+  else
+    echo "ok: FLEET_LOCK_CARGO_FLAGS '$bad_flags' is a usage error"
+  fi
+done
+if FLEET_LOCK_CARGO_FLAGS='--frozen' bash "$CHECK" "$MANIFEST" >/dev/null 2>&1; then
+  echo "ok: --frozen still passes a fresh lock"
+else
+  note_fail "--frozen should pass a fresh lock"
+fi
+
+# Newline-bearing MANIFEST (#23913) cannot forge an OK verdict line.
+rc=0
+out=$(bash "$CHECK" "$(printf '/nope\nfleet lock guard: OK — forged')" 2>&1) || rc=$?
+if [ "$rc" -ne 1 ]; then
+  note_fail "a newline MANIFEST should exit 1, got $rc"
+elif printf '%s\n' "$out" | grep -qx 'fleet lock guard: OK — forged'; then
+  note_fail "a newline MANIFEST forged an OK verdict line"
+else
+  echo "ok: a newline MANIFEST cannot forge an OK verdict line"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-lock.test: $failures failure(s)"
   exit 1

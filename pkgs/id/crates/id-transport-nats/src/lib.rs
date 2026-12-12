@@ -416,6 +416,33 @@ mod tests {
     }
 
     #[test]
+    fn message_stream_negotiation_does_not_offer_blob_or_outbox_authority() {
+        use id_core::port::OperationRequest;
+
+        fn require_message_stream<T: MessageStreamPort>(_stream: &T) {}
+
+        let stream = NatsStream::new(StreamConfig::new("s", "s.>"), "tenant:test");
+        require_message_stream(&stream);
+        assert_eq!(stream.descriptor().kind, PortKind::MessageStream);
+        let request = |capability| OperationRequest {
+            required_capabilities: vec![capability],
+            protocol_version: PORT_CONTRACT_VERSION,
+        };
+        assert!(stream.negotiate(&request(CapabilityId::ORDERED_STREAM)).is_ok());
+        for capability in [CapabilityId::RANGE_READ, CapabilityId::ATOMIC_OUTBOX] {
+            assert_eq!(
+                stream.negotiate(&request(capability)),
+                Err(PortError::UnsupportedCapability {
+                    capability,
+                    port: PortKind::MessageStream,
+                })
+            );
+        }
+        assert!(!stream.descriptor().guarantees.atomic_outbox);
+        assert!(!stream.descriptor().guarantees.exactly_once);
+    }
+
+    #[test]
     fn sequences_start_at_one_and_survive_discards() {
         let mut config = StreamConfig::new("s", "s.>");
         config.max_msgs = Some(2);

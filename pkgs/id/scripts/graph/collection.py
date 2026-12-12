@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import tempfile
 from contextlib import contextmanager
 
@@ -91,11 +92,18 @@ def _utf8_len(value):
         return None
 
 
-def label(value, limit=1024):
+def label(value, limit=1024, *, exact=False):
     if type(limit) is not int or not 1 <= limit <= 1024 * 1024:
         raise ValueError("missing or oversized label")
     size = _utf8_len(value) if isinstance(value, str) else None
     if size is None or not value.strip() or size > limit:
+        raise ValueError("missing or oversized label")
+    # Exact-spelling keys (relation, property key, source locator)
+    # refuse padded spellings (#23661): " cites" would otherwise be a
+    # lookalike key distinct from "cites" in exact-match lookups, the
+    # same class as names.py padded labels (#23646). Display text
+    # (file label, link note) keeps accepting padded prose.
+    if exact and value != value.strip():
         raise ValueError("missing or oversized label")
 
 
@@ -104,7 +112,7 @@ def _sources(sources):
             or not all(isinstance(source, str) for source in sources)):
         raise ValueError("sources must be a list of at most 64 strings")
     for source in sources:
-        label(source)
+        label(source, exact=True)
     return sorted(set(sources))
 
 
@@ -117,10 +125,23 @@ def _require_path(value, name):
     if not isinstance(value, (str, os.PathLike)):
         raise ValueError(name + " must be a path")
     text = os.fspath(value)
-    if (not isinstance(text, str) or not text or "\0" in text
-            or _utf8_len(text) is None):
-        raise ValueError(name + " must be a non-empty path")
+    size = _utf8_len(text) if isinstance(text, str) else None
+    if not isinstance(text, str) or not text or "\0" in text \
+            or size is None or size > 4096:
+        raise ValueError(name + " must be a non-empty path of at most 4096 bytes")
     return Path(text)
+
+
+def _require_regular_file(path, name):
+    # Stat before opening (#23639): opening a FIFO blocks until a writer
+    # appears, and directories/devices/missing paths must fail closed
+    # with ValueError, never leak an OSError subclass.
+    try:
+        mode = path.stat().st_mode
+    except OSError:
+        raise ValueError(name + " must be a regular file") from None
+    if not stat.S_ISREG(mode):
+        raise ValueError(name + " must be a regular file")
 
 
 def validate(obj):
@@ -137,7 +158,7 @@ def validate(obj):
         if not isinstance(obj["sources"], list) or len(obj["sources"]) > 64:
             raise ValueError("bad sources")
         for source in obj["sources"]:
-            label(source)
+            label(source, exact=True)
         if obj["sources"] != sorted(set(obj["sources"])):
             raise ValueError("noncanonical sources")
     elif kind == "link":
@@ -151,12 +172,12 @@ def validate(obj):
             raise ValueError("expected canonical undirected endpoints")
         digest(obj["from"])
         digest(obj["to"])
-        label(obj["relation"], 128)
+        label(obj["relation"], 128, exact=True)
         if obj["note"] != "":
             label(obj["note"], 4096)
     elif kind == "property" and set(obj) == {"kind", "subject", "key", "value"}:
         digest(obj["subject"])
-        label(obj["key"], 128)
+        label(obj["key"], 128, exact=True)
         value = obj["value"]
         if not (type(value) is bool or (type(value) is int and abs(value) < 2**53)
                 or (isinstance(value, str) and _utf8_len(value) is not None
@@ -216,13 +237,25 @@ class Collection:
         self.inline = inline
         # parents=True applies the requested mode only to the last component.
         # SQLite holds annotation text and inline bytes in the collection root.
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.bucket = root / "blobs"
-        self.bucket.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.db = sqlite3.connect(root / "graph.sqlite3")
+        # Filesystem-shape roots (existing file, file parent, bucket or
+        # database replaced by a directory) fail closed (#23639).
+        try:
+            root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self.bucket = root / "blobs"
+            self.bucket.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self.db = sqlite3.connect(root / "graph.sqlite3")
+        except (OSError, sqlite3.Error):
+            raise ValueError("expected a collection directory") from None
         # Expression indexes backfill on first open, including legacy databases.
         # SQLite maintains them transactionally even for older writers. Cast the
         # stored UTF-8 BLOB explicitly rather than relying on JSON BLOB coercion.
+        try:
+            self._create_schema()
+        except sqlite3.Error:
+            self.db.close()
+            raise ValueError("expected a collection directory") from None
+
+    def _create_schema(self):
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS objects(id TEXT PRIMARY KEY, descriptor BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS cache(hash TEXT PRIMARY KEY, data BLOB);
@@ -313,10 +346,18 @@ class Collection:
         if expected is not None:
             digest(expected)
         tmp = _require_path(tmp, "tmp")
-        with tempfile.NamedTemporaryFile(dir=tmp, delete=False) as out:
-            key = copy_exact(stream, out, size)
-        if expected is not None and key != expected:
-            raise ValueError("content digest mismatch")
+        try:
+            out = tempfile.NamedTemporaryFile(dir=tmp, delete=False)
+        except OSError:
+            raise ValueError("tmp must be a directory") from None
+        try:
+            with out:
+                key = copy_exact(stream, out, size)
+            if expected is not None and key != expected:
+                raise ValueError("content digest mismatch")
+        except BaseException:
+            Path(out.name).unlink(missing_ok=True)
+            raise
         return key, Path(out.name)
 
     def publish(self, staged):
@@ -325,17 +366,22 @@ class Collection:
         for key, path in staged.items():
             digest(key)
             path = _require_path(path, "staged path")
+            _require_regular_file(path, "staged path")
             data = None
-            if path.stat().st_size <= self.inline:
-                data = path.read_bytes()
-            else:
-                os.replace(path, self.bucket / digest(key))
+            try:
+                if path.stat().st_size <= self.inline:
+                    data = path.read_bytes()
+                else:
+                    os.replace(path, self.bucket / digest(key))
+            except OSError:
+                raise ValueError("staged path must be a readable regular file") from None
             self.db.execute("INSERT OR REPLACE INTO cache VALUES (?,?)", (key, data))
 
     def add(self, path, name=None, sources=(), fmt="bytes", expected=None):
         """Attach a file, or hydrate an existing reference with exact bytes."""
         sources = _sources(sources)
         path = _require_path(path, "path")
+        _require_regular_file(path, "path")
         with tempfile.TemporaryDirectory(dir=self.bucket) as tmp, path.open("rb") as src:
             size = os.fstat(src.fileno()).st_size
             key, staged = self.stage(src, size, tmp, expected)
@@ -433,7 +479,9 @@ class Collection:
         return len(objects)
 
     def unpack(self, path):
-        with _require_path(path, "path").open("rb") as src, tempfile.TemporaryDirectory(dir=self.bucket) as tmp:
+        path = _require_path(path, "path")
+        _require_regular_file(path, "path")
+        with path.open("rb") as src, tempfile.TemporaryDirectory(dir=self.bucket) as tmp:
             magic = src.read(len(MAGIC))
             if magic not in (MAGIC, MAGIC_V2):
                 raise ValueError("unknown graph pack")
@@ -471,7 +519,15 @@ class Collection:
 def exclusive_output(path):
     """Publish only completed exports, without replacing an existing file."""
     path = _require_path(path, "path")
-    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-        with tempfile.NamedTemporaryFile(dir=tmp, delete=False) as out:
+    try:
+        tmp = tempfile.TemporaryDirectory(dir=path.parent)
+    except OSError:
+        raise ValueError("expected an output path in an existing directory") from None
+    with tmp:
+        with tempfile.NamedTemporaryFile(dir=tmp.name, delete=False) as out:
             yield out
-        os.link(out.name, path)
+        try:
+            os.link(out.name, path)
+        except OSError:
+            raise ValueError(
+                "expected an output path that does not already exist") from None

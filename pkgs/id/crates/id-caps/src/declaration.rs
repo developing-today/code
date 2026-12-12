@@ -771,6 +771,7 @@ pub struct DeclarationRegistry {
     records: BTreeMap<String, FiledRecord>,
     name_owner: HashMap<String, ProviderIdentity>,
     highest: HashMap<(ProviderIdentity, String), (u64, u64)>,
+    highest_live: HashMap<(ProviderIdentity, String, u64), u64>,
     federation_scopes: BTreeSet<String>,
 }
 
@@ -918,9 +919,10 @@ impl DeclarationRegistry {
 
     /// Move an admitted declaration live (D6). Going live supersedes
     /// every lower `manifest_version` of the same (provider, instance,
-    /// epoch) that is admitted or live (D5: the discovery view updates
+    /// epoch) that is admitted, live, or suspended (D5: the discovery view updates
     /// atomically to the new version; superseded versions stay
-    /// fetchable by digest, I4).
+    /// fetchable by digest, I4). A delayed admission cannot publish a version
+    /// below one already activated in this epoch, even after withdrawal.
     pub fn mark_live(&mut self, digest: &str) -> Result<(), DeclarationRefusal> {
         let (provider, instance, epoch, version) = {
             let record = self
@@ -937,6 +939,10 @@ impl DeclarationRegistry {
                 record.declaration.manifest_version,
             )
         };
+        let live_key = (provider, instance.clone(), epoch);
+        if self.highest_live.get(&live_key).is_some_and(|last| version < *last) {
+            return Err(DeclarationRefusal::RollbackVersion);
+        }
         for record in self.records.values_mut() {
             let d = &record.declaration;
             if d.provider == provider
@@ -945,7 +951,7 @@ impl DeclarationRegistry {
                 && d.manifest_version < version
                 && matches!(
                     record.state,
-                    LifecycleState::Admitted | LifecycleState::Live
+                    LifecycleState::Admitted | LifecycleState::Live | LifecycleState::Suspended
                 )
             {
                 record.state = LifecycleState::Superseded;
@@ -956,6 +962,7 @@ impl DeclarationRegistry {
             .get_mut(digest)
             .ok_or(DeclarationRefusal::UnknownManifest)?;
         record.state = LifecycleState::Live;
+        self.highest_live.insert(live_key, version);
         Ok(())
     }
 
@@ -1539,6 +1546,74 @@ mod tests {
             registry.resolve_tuple(&identity, "echo", 2).as_deref(),
             Some(d2.as_str())
         );
+    }
+
+    #[test]
+    fn a_suspended_version_stays_historical_when_its_replacement_goes_live() {
+        let provider = key(15);
+        let mut registry = DeclarationRegistry::new();
+        let v1 = SignedManifest::sign(declaration(&provider, "versioned.provider", 1), &provider);
+        let d1 = registry.file_signed(&v1, 200).expect("v1 files");
+        registry.admit(&d1, "registry-1", 200).expect("v1 admitted");
+        registry.mark_live(&d1).expect("v1 live");
+        registry.suspend(&d1).expect("v1 suspended");
+        assert!(registry.declaration_view().is_empty());
+
+        let v2 = SignedManifest::sign(declaration(&provider, "versioned.provider", 2), &provider);
+        let d2 = registry.file_signed(&v2, 300).expect("v2 files");
+        registry.admit(&d2, "registry-1", 300).expect("v2 admitted");
+        assert_eq!(
+            registry.fetch_by_digest(&d1).expect("v1 retained").state,
+            LifecycleState::Suspended
+        );
+        registry.mark_live(&d2).expect("v2 live");
+
+        assert_eq!(
+            registry.resume(&d1),
+            Err(DeclarationRefusal::WrongLifecycleState)
+        );
+        let old = registry.fetch_by_digest(&d1).expect("v1 retained");
+        assert_eq!(old.state, LifecycleState::Superseded);
+        assert_eq!(old.declaration, v1.declaration);
+        let view = registry.declaration_view();
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0].digest, d2);
+    }
+
+    #[test]
+    fn late_admission_cannot_publish_an_older_version_after_activation() {
+        let provider = key(15);
+        let identity = ProviderIdentity::from_verifying_key(&provider.verifying_key());
+        let mut registry = DeclarationRegistry::new();
+        let v1 = SignedManifest::sign(declaration(&provider, "versioned.provider", 1), &provider);
+        let v2 = SignedManifest::sign(declaration(&provider, "versioned.provider", 2), &provider);
+        let old = registry.file_signed(&v1, 100).expect("v1 filed");
+        let new = registry.file_signed(&v2, 101).expect("v2 filed");
+        registry.admit(&new, "registry-1", 102).expect("v2 admitted");
+        registry.mark_live(&new).expect("v2 activated");
+
+        registry.admit(&old, "registry-1", 103).expect("v1 late admission");
+        assert_eq!(registry.mark_live(&old), Err(DeclarationRefusal::RollbackVersion));
+        assert_eq!(registry.declaration_view().len(), 1);
+        assert_eq!(registry.declaration_view()[0].digest, new);
+        let withdrawal = SignedWithdrawal::sign(identity, "main".to_owned(), 1, 2, &provider);
+        registry.withdraw(&withdrawal).expect("v2 withdrawn");
+        assert_eq!(registry.mark_live(&old), Err(DeclarationRefusal::RollbackVersion));
+        assert!(registry.declaration_view().is_empty());
+        assert_eq!(registry.fetch_by_digest(&old).expect("audit record").declaration, v1.declaration);
+    }
+
+    #[test]
+    fn a_newer_filing_does_not_preempt_an_admission_that_can_go_live() {
+        let provider = key(15);
+        let mut registry = DeclarationRegistry::new();
+        let v1 = SignedManifest::sign(declaration(&provider, "versioned.provider", 1), &provider);
+        let v2 = SignedManifest::sign(declaration(&provider, "versioned.provider", 2), &provider);
+        let old = registry.file_signed(&v1, 100).expect("v1 filed");
+        registry.file_signed(&v2, 101).expect("v2 filed only");
+        registry.admit(&old, "registry-1", 102).expect("v1 admitted");
+        registry.mark_live(&old).expect("v1 may still activate");
+        assert_eq!(registry.declaration_view()[0].digest, old);
     }
 
     /// Oracle: D6 — withdrawal is a signed provider act; a forged

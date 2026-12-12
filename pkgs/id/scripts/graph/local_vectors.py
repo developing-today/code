@@ -11,6 +11,14 @@ from collection import decode, encode
 MODEL = "Snowflake/snowflake-arctic-embed-m-v2.0@95c2741480856aa9666782eb4afe11959938017f"
 DIM = 768
 VECTOR = struct.Struct("<768f")
+# Bounds (#23641) checked before encoding/hashing/resolving, so
+# validation work itself stays bounded. Character length lower-bounds
+# UTF-8 byte length, preserving the existing byte caps below.
+MAX_TEXTS = 1024
+MAX_TEXT_BYTES = 8 << 20
+MAX_QUERY_BYTES = 4096
+MAX_COMMAND_ARGS = 64
+MAX_COMMAND_ARG = 4096
 
 
 def _is_bound(key, text):
@@ -40,7 +48,7 @@ def _read(db, key):
 
 def _invoke(command, request):
     if isinstance(command, (str, bytes)) or not isinstance(command, (list, tuple)) \
-            or not command:
+            or not command or len(command) > MAX_COMMAND_ARGS:
         raise ValueError("expected a non-empty helper command")
     args = []
     for arg in command:
@@ -48,7 +56,8 @@ def _invoke(command, request):
             value = os.fspath(arg)
         except TypeError:
             raise ValueError("expected string helper command arguments") from None
-        if not isinstance(value, str) or not value or "\0" in value:
+        if not isinstance(value, str) or not value or len(value) > MAX_COMMAND_ARG \
+                or "\0" in value:
             raise ValueError("expected string helper command arguments")
         _utf8(value, "expected string helper command arguments")
         args.append(str(Path(value).resolve()))
@@ -71,14 +80,25 @@ def generate(db, command, texts, query):
     if not callable(getattr(db, "execute", None)) \
             or not callable(getattr(db, "executemany", None)):
         raise ValueError("expected a database connection")
-    if not isinstance(query, str) or not query.strip() \
-            or len(_utf8(query, "expected a nonempty query up to 4096 bytes")) > 4096:
+    if not isinstance(query, str) or len(query) > MAX_QUERY_BYTES \
+            or not query.strip() \
+            or len(_utf8(query, "expected a nonempty query up to 4096 bytes")) \
+            > MAX_QUERY_BYTES:
         raise ValueError("expected a nonempty query up to 4096 bytes")
-    if not isinstance(texts, dict) or any(
-            not isinstance(text, str) or not _is_bound(key, text)
-            for key, text in texts.items()):
+    if not isinstance(texts, dict):
         raise ValueError("document keys must be the SHA-256 of their text")
-    if len(texts) > 1024 or sum(len(t.encode()) for t in texts.values()) > 8 << 20:
+    # Count/character-length caps first (#23641): hashing or encoding
+    # an oversized batch to reject it would itself be unbounded work.
+    if len(texts) > MAX_TEXTS or any(
+            isinstance(text, str) and len(text) > MAX_TEXT_BYTES
+            for text in texts.values()) or sum(
+            len(text) for text in texts.values()
+            if isinstance(text, str)) > MAX_TEXT_BYTES:
+        raise ValueError("local embedding supports 1024 distinct texts and 8 MiB total")
+    if any(not isinstance(text, str) or not _is_bound(key, text)
+           for key, text in texts.items()):
+        raise ValueError("document keys must be the SHA-256 of their text")
+    if sum(len(t.encode()) for t in texts.values()) > MAX_TEXT_BYTES:
         raise ValueError("local embedding supports 1024 distinct texts and 8 MiB total")
     db.execute("""CREATE TABLE IF NOT EXISTS graph_vectors(
         model TEXT NOT NULL, text_sha256 TEXT NOT NULL, vector BLOB NOT NULL,

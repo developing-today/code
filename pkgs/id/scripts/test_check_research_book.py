@@ -73,6 +73,114 @@ class CheckTests(unittest.TestCase):
                 ):
                     check(value)
 
+    def test_every_link_destination_form_is_verified(self):
+        # Titled, angle-bracket, spaced, nested-text and empty-text
+        # destinations render as links, so a missing target in any of
+        # those forms must be reported, not skipped (#23660).
+        forms = (
+            '[x](missing.md "Title")',
+            "[x](missing.md 'Title')",
+            "[x](missing.md (Title))",
+            '[x](<missing.md> "Title")',
+            "[x](<my file.md>)",
+            "[x]( missing.md )",
+            "[a [b]](missing.md)",
+            "[](missing.md)",
+            "![](missing.png)",
+            "[x][r]\n\n   [r]: missing.md",
+            "[x][r]\n\n[r]: <my file.md>",
+        )
+        for form in forms:
+            with self.subTest(form=form):
+                (self.book / "research/alpha.md").write_text(
+                    "# Alpha\n\n" + form + "\n"
+                )
+                with self.assertRaisesRegex(SystemExit, "missing or out-of-tree"):
+                    check(None)
+
+    def test_titled_and_angle_links_to_listed_chapters_pass(self):
+        (self.book / "research/alpha.md").write_text(
+            '# Alpha\n\n[beta](beta.md "Beta") [data](<evidence.txt>)\n'
+            "[again]( beta.md ) [ref][r]\n\n   [r]: beta.md 'Beta'\n"
+        )
+        check(None)
+
+    def test_multiline_and_html_link_destinations_are_verified(self):
+        # Line endings inside an inline link, a definition destination
+        # on the next line, and raw HTML href/src all render as links,
+        # so a missing target in any of those forms must be reported,
+        # not skipped (#23688).
+        forms = (
+            "[x](\nmissing.md)",
+            '[x](missing.md\n"Title")',
+            '[x](missing.md "Title\nmore")',
+            "[x](missing.md\n)",
+            "[x][r]\n\n[r]:\n  missing.md",
+            '<a href="missing.md">x</a>',
+            "<a href='missing.md'>x</a>",
+            '<img src="missing.png">',
+            '<A HREF = "missing.md">x</A>',
+        )
+        for form in forms:
+            with self.subTest(form=form):
+                (self.book / "research/alpha.md").write_text(
+                    "# Alpha\n\n" + form + "\n"
+                )
+                with self.assertRaisesRegex(SystemExit, "missing or out-of-tree"):
+                    check(None)
+
+    def test_multiline_and_html_links_to_listed_chapters_pass(self):
+        (self.book / "research/alpha.md").write_text(
+            '# Alpha\n\n[beta](\nbeta.md) [again](beta.md\n"Beta")\n'
+            '<a href="beta.md">beta</a> [ref][r]\n\n[r]:\n  beta.md\n'
+            "```\n[x](\nmissing.md)\n<a href=\"missing.md\">x</a>\n```\n"
+            '[not a link](\n\nmissing.md) <a data-href="missing.md">x</a>\n'
+        )
+        check(None)
+
+    def test_titled_summary_entry_is_recognised(self):
+        (self.book / "SUMMARY.md").write_text(
+            '- [Alpha](research/alpha.md "Alpha")\n'
+            "- [Beta](<research/beta.md>)\n"
+        )
+        check(None)
+
+    def test_rendered_path_cannot_forge_or_break_diagnostic(self):
+        # Boundary (#23992): a newline in --rendered forged extra
+        # diagnostic lines; a lone surrogate made the message
+        # unencodable when __main__ printed it.
+        with self.assertRaises(ValueError) as caught:
+            check("/nope\nFORGED ok")
+        self.assertNotIn("\nFORGED", str(caught.exception))
+        with self.assertRaisesRegex(
+            ValueError, "rendered book path must be a non-empty"
+        ):
+            check("/nope\ud800")
+
+    def test_missing_or_non_utf8_book_files_fail_closed(self):
+        # Boundary (#23992): SUMMARY/chapter read_text OSError leaked
+        # past the ValueError-only handler as a traceback.
+        (self.book / "SUMMARY.md").unlink()
+        with self.assertRaisesRegex(ValueError, "SUMMARY.md must be a readable"):
+            check(None)
+        (self.book / "SUMMARY.md").write_bytes(b"\xff\xfe")
+        with self.assertRaisesRegex(ValueError, "SUMMARY.md must be UTF-8"):
+            check(None)
+        (self.book / "SUMMARY.md").write_text(
+            "- [Alpha](research/alpha.md)\n- [Beta](research/beta.md)\n"
+        )
+        (self.book / "research/beta.md").write_bytes(b"# Beta\n\xff\n")
+        with self.assertRaisesRegex(ValueError, "must be UTF-8 encoded"):
+            check(None)
+
+    def test_html_href_newline_cannot_forge_error_line(self):
+        (self.book / "research/alpha.md").write_text(
+            '# Alpha\n\n<a href="missing\nFORGED.md">x</a>\n'
+        )
+        with self.assertRaises(SystemExit) as caught:
+            check(None)
+        self.assertNotIn("\nFORGED", str(caught.exception))
+
     def test_nonexistent_rendered_directory_fails_closed(self):
         with self.assertRaisesRegex(
             ValueError, "rendered book directory does not exist"

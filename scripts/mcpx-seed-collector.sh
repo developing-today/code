@@ -22,13 +22,83 @@
 # on PATH; see scripts/tests/test_mcpx_seed_collector.py.
 set -euo pipefail
 
+# Fail-closed argument/env contract (#23853): this script checkouts,
+# merges, commits and force-pushes, so the whole command line and the
+# collector env must be accounted for before any mutation. A zero or
+# garbled page cap must never enumerate nothing and report success.
+if [ "$#" -ne 0 ]; then
+  echo "usage: bash scripts/mcpx-seed-collector.sh" >&2
+  exit 2
+fi
+for var in SEED_COLLECTOR_STORE SEED_COLLECTOR_BRANCH \
+  SEED_COLLECTOR_RETENTION_DAYS SEED_COLLECTOR_MAX_PAGES; do
+  if [ "${!var+x}" = x ] && [ -z "${!var}" ]; then
+    echo "$var is set but empty" >&2
+    exit 2
+  fi
+done
 repo="${GITHUB_REPOSITORY:-}"
 [ -n "$repo" ] || { echo "GITHUB_REPOSITORY is not set" >&2; exit 2; }
 store="${SEED_COLLECTOR_STORE:-pkgs/mcpx/testdata/seeds/v1}"
 branch="${SEED_COLLECTOR_BRANCH:-bot/seeds}"
 retention_days="${SEED_COLLECTOR_RETENTION_DAYS:-90}"
 max_pages="${SEED_COLLECTOR_MAX_PAGES:-50}"
+for pair in "SEED_COLLECTOR_RETENTION_DAYS:$retention_days" \
+  "SEED_COLLECTOR_MAX_PAGES:$max_pages"; do
+  value="${pair#*:}"
+  if ! [[ "$value" =~ ^0*[1-9][0-9]*$ ]]; then
+    echo "${pair%%:*} must be a positive integer, got: $value" >&2
+    exit 2
+  fi
+done
+# Bounded ranges (#23952): an arbitrarily long digit string overflows
+# the page-loop arithmetic / wraps the retention cutoff instead of
+# refusing. Normalize leading zeroes, then bound by digit length so
+# the comparison itself cannot overflow.
+bounded_positive() { # value max
+  local v="$1"
+  while [[ ${#v} -gt 1 && ${v:0:1} == 0 ]]; do v="${v#0}"; done
+  [[ ${#v} -le ${#2} ]] && ((10#$v <= $2))
+}
+if ! bounded_positive "$retention_days" 3650; then
+  echo "SEED_COLLECTOR_RETENTION_DAYS must be at most 3650, got: $retention_days" >&2
+  exit 2
+fi
+if ! bounded_positive "$max_pages" 1000; then
+  echo "SEED_COLLECTOR_MAX_PAGES must be at most 1000, got: $max_pages" >&2
+  exit 2
+fi
+# The branch is a git operand, not a refspec (#23952): a colon shape
+# force-pushes onto another ref, a leading dash parses as an option,
+# and the default branch itself must never be the collector branch.
+if ! [[ "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] ||
+  [[ "$branch" == *".."* || "$branch" == *"//"* ||
+     "$branch" == */ || "$branch" == *.lock ||
+     "$branch" == main || "$branch" == master || "$branch" == HEAD ]]; then
+  echo "SEED_COLLECTOR_BRANCH must be a plain non-default branch name, got: $branch" >&2
+  exit 2
+fi
+# The store is a repo-relative path and a git pathspec (#23952):
+# absolute, traversing, option-like, or pathspec-magic values would
+# stage/commit outside the seed store.
+if ! [[ "$store" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] ||
+  [[ "$store" == *".."* || "$store" == *"//"* || "$store" == */ ||
+     "$store" == . || "$store" == ./* ]]; then
+  echo "SEED_COLLECTOR_STORE must be a normalized repo-relative path, got: $store" >&2
+  exit 2
+fi
+# The repository is interpolated into gh api URLs (#23952): only an
+# exact owner/name shape may steer those calls.
+if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
+  [[ "$repo" == ./* || "$repo" == ../* || "$repo" == */. || "$repo" == */.. ]]; then
+  echo "GITHUB_REPOSITORY must be an owner/name pair, got: $repo" >&2
+  exit 2
+fi
 work="$(mktemp -d)"
+if [[ -z "$work" || ! -d "$work" ]]; then
+  echo "mktemp -d failed; refusing to collect" >&2
+  exit 2
+fi
 trap 'rm -rf "$work"' EXIT
 
 git config user.name "github-actions[bot]"
@@ -110,6 +180,34 @@ while read -r run; do
   fi
   date="$(jq -r '.date // empty' "$seedfile")"
   [ -n "$date" ] || date="$(jq -r .createdAt <<<"$run" | cut -c1-10)"
+  # Same reasoning as the seed-id check above: a misshapen date would
+  # land a record under garbage YYYY/MM components with an invalid
+  # date field, breaking the seedstore guard for the whole batch.
+  if ! [[ "$date" =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]]; then
+    echo "run $id: seed date $date is not YYYY-MM-DD; skipping"
+    continue
+  fi
+  # Shape is not validity (#23952): February 30 / April 31 match the
+  # regex but land a record whose date field the seedstore guard
+  # rejects, breaking the whole batch. Require a real calendar date.
+  date_year=$((10#${date:0:4}))
+  date_month=$((10#${date:5:2}))
+  date_day=$((10#${date:8:2}))
+  case "$date_month" in
+    4|6|9|11) date_max_day=30 ;;
+    2)
+      if (( (date_year % 4 == 0 && date_year % 100 != 0) || date_year % 400 == 0 )); then
+        date_max_day=29
+      else
+        date_max_day=28
+      fi
+      ;;
+    *) date_max_day=31 ;;
+  esac
+  if ((date_day > date_max_day)); then
+    echo "run $id: seed date $date is not a real calendar date; skipping"
+    continue
+  fi
   path="$store/${date:0:4}/${date:5:2}/$seed.json"
   if [ -f "$path" ]; then
     echo "run $id: seed $seed already stored; skipping"

@@ -1,8 +1,12 @@
 """Regression tests for the Hydra cache-gate payload boundary."""
 
+import json
+import os
 import runpy
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 gate = runpy.run_path(str(Path(__file__).with_name("update-nixpkgs-inputs.py")))
 parse_latest = gate["parse_latest_finished_eval_id"]
@@ -38,6 +42,70 @@ class ParseLatestFinishedEvalIdTests(unittest.TestCase):
             with self.subTest(status=status):
                 with self.assertRaisesRegex(HydraGateError, "did not succeed"):
                     parse_latest(payload(123, status=status))
+
+
+
+class NonHydraBoundaryTests(unittest.TestCase):
+    """Missing/corrupt lock, missing nix, and pin-write atomicity."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def write_lock(self, text):
+        (self.root / "flake.lock").write_text(text, encoding="utf-8")
+
+    def test_load_flake_lock_fails_closed(self):
+        load = gate["load_flake_lock"]
+        with self.assertRaises(gate["FlakeLockError"]):
+            load(self.root)  # missing
+        self.write_lock("{ truncated")
+        with self.assertRaises(gate["FlakeLockError"]):
+            load(self.root)
+        (self.root / "flake.lock").write_bytes(b"\xff\xfe{}")
+        with self.assertRaises(gate["FlakeLockError"]):
+            load(self.root)
+        self.write_lock('{"nodes": {}, "root": "root"}')
+        self.assertEqual(load(self.root)["root"], "root")
+
+    def test_missing_nix_binary_is_a_failure_not_a_traceback(self):
+        with patch.dict(os.environ, {"PATH": "/nonexistent"}):
+            self.assertFalse(gate["update_input"]("nixpkgs", self.root))
+            self.assertIsNone(gate["fetch_locked_for_rev"]("a" * 40))
+
+    def test_pin_input_never_truncates_lock_on_dump_failure(self):
+        deep = "[" * 3000 + "]" * 3000
+        original = (
+            '{"nodes": {"root": {"inputs": {"nixpkgs": "nixpkgs"}},'
+            ' "nixpkgs": {"locked": {"rev": "' + "a" * 40 + '"},'
+            ' "extra": ' + deep + '}}, "root": "root"}'
+        )
+        self.write_lock(original)
+        self.assertFalse(
+            gate["pin_input"]("nixpkgs", self.root,
+                              {"rev": "b" * 40, "narHash": "sha256-x"})
+        )
+        self.assertEqual((self.root / "flake.lock").read_text(), original)
+
+    def test_pin_input_rejects_revless_locked_and_pins_valid(self):
+        lock = {"nodes": {"root": {"inputs": {"nixpkgs": "nixpkgs"}},
+                          "nixpkgs": {"original": {"ref": "nixos-unstable"},
+                                      "locked": {"rev": "a" * 40}}},
+                "root": "root"}
+        self.write_lock(json.dumps(lock))
+        self.assertFalse(gate["pin_input"]("nixpkgs", self.root, {"narHash": "x"}))
+        self.assertFalse(gate["pin_input"]("nixpkgs", self.root, None))
+        self.assertTrue(
+            gate["pin_input"]("nixpkgs", self.root,
+                              {"rev": "b" * 40, "narHash": "sha256-x"})
+        )
+        after = json.loads((self.root / "flake.lock").read_text())
+        self.assertEqual(after["nodes"]["nixpkgs"]["locked"]["rev"], "b" * 40)
+        self.assertEqual(
+            after["nodes"]["nixpkgs"]["original"], {"ref": "nixos-unstable"})
+        # No temp litter left behind.
+        self.assertEqual([p.name for p in self.root.iterdir()], ["flake.lock"])
 
 
 if __name__ == "__main__":
