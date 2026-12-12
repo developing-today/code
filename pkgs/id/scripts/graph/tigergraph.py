@@ -1,5 +1,6 @@
 """Offline TigerGraph interchange. Schema and queries never contain supplied text."""
 
+import os
 from pathlib import Path
 
 from collection import encode, inventory
@@ -62,9 +63,14 @@ def _row(uid, obj):
 
 def export(collection, path):
     """Write one new private directory of descriptors only and return their count."""
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError("expected a bundle path")
+    text = os.fspath(path)
+    if not isinstance(text, str) or not text or "\0" in text:
+        raise ValueError("expected a non-empty bundle path")
+    root = Path(text)
     objects = collection.objects()
     inventory(objects)
-    root = Path(path)
     root.mkdir(mode=0o700)
     created = []
     try:

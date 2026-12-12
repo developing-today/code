@@ -69,6 +69,20 @@ class CypherTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cypher_export.import_bundle(session, self.path)
 
+    def test_path_argument_types(self):
+        # Oracle (#23427): non-path bundle arguments raise ValueError
+        # before any filesystem or session activity.
+        for bad in (123, None, b"bundle", "", "bad\0path"):
+            with self.assertRaises(ValueError):
+                cypher_export.export(self.graph, bad)
+            with self.assertRaises(ValueError):
+                cypher_export.read_rows(bad)
+            session = Mock()
+            with self.assertRaises(ValueError):
+                cypher_export.import_bundle(session, bad)
+            self.assertEqual(session.mock_calls, [])
+        self.assertFalse(self.path.exists())
+
     def test_bounded_private_output(self):
         with patch.object(cypher_export, "MAX_DATA", 80), self.assertRaises(ValueError):
             cypher_export.export(self.graph, self.path)
