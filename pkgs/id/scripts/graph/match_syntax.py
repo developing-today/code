@@ -167,11 +167,13 @@ def parse(text: str) -> Pattern:
             if len(filters) == 16:
                 r.error("at most 16 filters")
             name, field = r.field(bound)
-            if any((name, field) == (seen_name, seen_field)
-                   for seen_name, seen_field, _ in filters):
-                r.error("duplicate filter field")
             r.expect("=")
-            filters.append((name, field, r.scalar()))
+            value = r.scalar()
+            if any((name, field) == (seen_name, seen_field)
+                   and (type(value) is not type(seen_value) or value != seen_value)
+                   for seen_name, seen_field, seen_value in filters):
+                r.error("contradictory filter field")
+            filters.append((name, field, value))
             if not r.keyword("AND"):
                 break
     if not r.keyword("RETURN"):
