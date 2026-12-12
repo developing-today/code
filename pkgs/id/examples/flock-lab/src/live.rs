@@ -59,10 +59,58 @@ fn label(s: &str, x: f32, y: f32, size: f32, color: Color) {
     draw_text(s, x, y, size, color);
 }
 
+/// Keep the default host and its recorded baselines available without CPU tuning.
+enum Engine {
+    Original(Host),
+    #[cfg(feature = "cpu")]
+    Tuned(crate::hosts::matched::Trial),
+}
+
+impl Engine {
+    fn new(backend: Backend, state: crate::model::State, _workers: Option<usize>) -> Self {
+        let host = Host::new(backend, state);
+        #[cfg(feature = "cpu")]
+        if let Some(n) = _workers {
+            return Self::Tuned(crate::hosts::matched::Trial::prepare(
+                host,
+                n > 1 && backend != Backend::Packed,
+            ));
+        }
+        Self::Original(host)
+    }
+
+    fn host(&mut self) -> &mut Host {
+        match self {
+            Self::Original(h) => h,
+            #[cfg(feature = "cpu")]
+            Self::Tuned(t) => &mut t.host,
+        }
+    }
+
+    fn advance(&mut self, grid: &mut Grid, rule: Rule) -> crate::Result<()> {
+        match self {
+            Self::Original(h) => h.tick(grid, rule),
+            #[cfg(feature = "cpu")]
+            Self::Tuned(t) => {
+                t.tick(grid, rule)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
+    #[cfg(feature = "cpu")]
+    if let Some(n) = opts.workers {
+        crate::hosts::matched::warm(n, Backend::Bevy)?;
+    }
     let mut grid = Grid::new(opts.birds);
     let mut backend = opts.backend.unwrap_or(Backend::Bevy);
-    let mut host = Host::new(backend, initial(opts.birds, opts.seed, grid.side()));
+    let mut engine = Engine::new(
+        backend,
+        initial(opts.birds, opts.seed, grid.side()),
+        opts.workers,
+    );
     let mut tick = 0usize;
     let mut paused = false;
     let mut due = 0.0_f32;
@@ -84,7 +132,11 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
             paused = !paused;
         }
         if is_key_pressed(KeyCode::R) {
-            host = Host::new(backend, initial(opts.birds, opts.seed, grid.side()));
+            engine = Engine::new(
+                backend,
+                initial(opts.birds, opts.seed, grid.side()),
+                opts.workers,
+            );
             #[cfg(feature = "roc")]
             if let Some(pilot) = &mut flight.pilot {
                 pilot.reset()?;
@@ -100,7 +152,7 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
         {
             let next = Backend::ALL[i];
             if (is_key_pressed(*key) || (smoke && frames == i * 3)) && next != backend {
-                host = Host::new(next, host.snapshot());
+                engine = Engine::new(next, engine.host().snapshot(), opts.workers);
                 backend = next;
             }
         }
@@ -131,7 +183,7 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
             if smoke {
                 replay.push(rule);
             }
-            host.tick(&mut grid, rule);
+            engine.advance(&mut grid, rule)?;
             tick += 1;
         }
 
@@ -174,7 +226,7 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
         // Draw a stable subset at large sizes. GPU upload batches remain below
         // the default vertex and index capacities even on small machines.
         let mut drawn = 0usize;
-        host.visit(|id, p, v| {
+        engine.host().visit(|id, p, v| {
             if !id.is_multiple_of(stride) {
                 return;
             }
@@ -296,7 +348,7 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
                 assert_eq!(replay[10].cohesion, 2);
                 println!("roc_window=pass commands=scatter,glide,regroup,migrate");
             }
-            assert_eq!(host.snapshot(), reference.snapshot());
+            assert_eq!(engine.host().snapshot(), reference.snapshot());
             let image = get_screen_data();
             let colored = image
                 .get_image_data()

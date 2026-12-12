@@ -59,6 +59,8 @@ The lab owns a transient projection. One possible durable representation is a se
 
 ## Measurements
 
+For equal CPU budgets and the optional live worker setting see [the matched comparison](MATCHED.md).
+
 ```sh
 cargo build --release --locked
 RAYON_NUM_THREADS=4 python3 -I measure.py
