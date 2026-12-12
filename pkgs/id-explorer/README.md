@@ -254,6 +254,20 @@ account information, saved inputs or links into the private workspace.
 Browser storage for local HTML files varies. Use JSON downloads to
 keep copies across browsers.
 
+To check all eight calculators across hosts, use Fleet with the Explorer
+`starter-tools.nix` shell from `pkgs/id-explorer`. This compares worked
+examples and subsequent edits with the native command-line apps. It also
+requires snapshots to reopen in Plaza and then in a fresh web instance.
+
+```sh
+for app in bill-split recipe-scaler unit-price savings-goal sale-price trip-cost shift-hours paint-plan; do
+  for target in web program stdio; do
+    bash "../id/apps/$app/$target/build.sh"
+  done
+done
+node test/everyday-hosts.mjs
+```
+
 Calculator inputs start in memory. **Save here** keeps one copy per app
 in this browser profile. **Forget saved** removes the saved version, leaving
 the open form alone. **Download file** saves editable inputs as plain JSON.
