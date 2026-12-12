@@ -68,7 +68,7 @@ class TursoExecD1RouteTest(unittest.TestCase):
                 patch.dict(os.environ, env, clear=True),
                 patch.object(sys, "argv", ["turso-exec.py", "fleet-queue", str(sql_file)]),
                 patch.object(TURSO_EXEC, "req", side_effect=fake_req),
-                patch.object(TURSO_EXEC.subprocess, "run") as subprocess_run,
+                patch("subprocess.run") as subprocess_run,
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 TURSO_EXEC.main()
@@ -100,7 +100,7 @@ class TursoExecD1RouteTest(unittest.TestCase):
                         else self.pipeline_reply(),
                     ),
                 ) as request,
-                patch.object(TURSO_EXEC.subprocess, "run") as subprocess_run,
+                patch("subprocess.run") as subprocess_run,
             ):
                 with self.assertRaises(ValueError):
                     TURSO_EXEC.main()
@@ -121,7 +121,7 @@ class TursoExecD1RouteTest(unittest.TestCase):
                 patch("builtins.open", side_effect=AssertionError("opened before parse")),
                 patch.object(Path, "read_text", side_effect=AssertionError("read before parse")),
                 patch.object(TURSO_EXEC, "req") as request,
-                patch.object(TURSO_EXEC.subprocess, "run") as subprocess_run,
+                patch("subprocess.run") as subprocess_run,
                 contextlib.redirect_stderr(io.StringIO()),
             ):
                 with self.assertRaises(SystemExit) as raised:
