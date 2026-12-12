@@ -66,6 +66,49 @@ describe("browser tilt activation", () => {
     provider.stop();
   });
 
+  it("coalesces pending permission and discards a grant received after blur", async () => {
+    const listeners = new Set<(event: BrowserMotionEvent) => void>();
+    const grants: Array<(result: "granted") => void> = [];
+    let deactivate: (() => void) | undefined;
+    let now = 1_000;
+    const samples: unknown[] = [];
+    const provider = createBrowserTiltProvider({
+      addMotionListener: (listener) => listeners.add(listener),
+      removeMotionListener: (listener) => listeners.delete(listener),
+      now: () => now,
+      permission: () => new Promise((resolve) => grants.push(resolve)),
+      addLifecycleListeners: (onDeactivate) => {
+        deactivate = onDeactivate;
+        return () => { deactivate = undefined; };
+      },
+    });
+    provider.subscribe((sample) => samples.push(sample));
+
+    const abandoned = provider.activate();
+    expect(provider.activate()).toBe(abandoned);
+    expect(grants).toHaveLength(1);
+    expect(deactivate).toBeDefined();
+    deactivate!();
+    expect(deactivate).toBeUndefined();
+
+    const resumed = provider.activate();
+    expect(grants).toHaveLength(2);
+    grants[0]("granted");
+    expect(await abandoned).toEqual({ status: "cancelled" });
+    expect(listeners.size).toBe(0);
+    expect(deactivate).toBeDefined();
+
+    grants[1]("granted");
+    expect(await resumed).toEqual({ status: "active" });
+    expect(listeners.size).toBe(1);
+    now += 20;
+    for (const listener of listeners) listener({ rotationRate: { alpha: 0, beta: 0, gamma: 0 } });
+    expect(samples).toEqual([{ xRadS: 0, yRadS: 0, zRadS: 0, elapsedSinceActivationUs: 20_000 }]);
+    provider.stop();
+    expect(listeners.size).toBe(0);
+    expect(deactivate).toBeUndefined();
+  });
+
   it("does not register or emit when activation is denied or support is missing", async () => {
     const listeners = new Set<(event: BrowserMotionEvent) => void>();
     const denied = createBrowserTiltProvider({
