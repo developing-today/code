@@ -387,10 +387,10 @@
     "expected_waiting": [],
     "visible_projection": {
       "chains": [
-        { "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f6", "next_seq": 2, "head": "b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18", "frozen": false }
+        { "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618", "next_seq": 2, "head": "b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18", "frozen": false }
       ],
       "applied": [
-        { "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f6", "ids": ["eb580de2dd2cd00b0c8f08653ddaacd6fed967e5a6cdcace542c1b23d50f835c", "b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18"] }
+        { "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618", "ids": ["eb580de2dd2cd00b0c8f08653ddaacd6fed967e5a6cdcace542c1b23d50f835c", "b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18"] }
       ],
       "waiting": [],
       "proofs": []
