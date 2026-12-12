@@ -1,7 +1,7 @@
-# fleet-queue consumer inventory (2026-12-11)
+# fleet-queue consumer inventory (2026-12-12)
 
-Read-only audit for code#22556. This records the live route evidence observed on
-2026-12-11 and the checked-in consumer wiring. The label `Turso` in the native
+Read-only audit for code#22556. This records live route evidence observed on
+2026-12-11 and 2026-12-12 and the checked-in consumer wiring. The label `Turso` in the native
 client names its libSQL/Hrana protocol; it does not identify the physical
 database. The D1 gateway route below is backed by D1 `fleet-queue`
 (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`).
@@ -15,15 +15,42 @@ database. The D1 gateway route below is backed by D1 `fleet-queue`
 | Event-drain runner                                                                      | Script → configurable libSQL/Hrana pipeline                                               | `scripts/fleet/event-drain/drain_events.py` requires `--turso-url` or `TURSO_QUEUE_URL`; it has no compiled URL default. Its report now exposes a safe configured endpoint identity (scheme/host and the known queue path; other paths are redacted), but the live hook invocation remains unverified until its next report is read back. Do not change the route before that evidence.                                                                                                                                                                                                                                                                                                                  |
 | Queue backup                                                                            | Scheduled D1 export → D1 backup; separate weekly archive copy                             | The active export timer is `fleet-queue-backup-export-d1.timer`; it reads the live D1 source into D1 `fleet-queue-backup`. The separate weekly archive job copies that backup to Turso `d1-backup-fleet-queue-backup`; it is not a live queue reader or a route back to the former Turso `fleet-queue` database.                                                                                                                                                                                                                                                                                                                     |
 
+## D1 lane-share live readback (2026-12-12)
+
+Read-only commands from the native Fleet CLI:
+
+```text
+fleet queue health
+project: d1-gateway.developing-today.workers.dev (resolved via turso)
+
+fleet queue lane-share --from 2026-12-05 --through 2026-12-11
+```
+
+The lane-share JSON returned seven daily rows totaling **761 terminal tasks**:
+**0 OpenCode, 0 direct, 761 excluded**. The exclusions reconcile to **673
+unrecorded, 76 cancelled, and 12 failed**; every day's `executed_share` is
+`null`. This confirms the native CLI read/output path reaches the D1 gateway,
+and also shows that the current seven-day window has no attributed executions.
+It does not establish a usable lane-share percentage or claim/lease atomicity.
+
+The issue's `monitor-digest.py` reference does not name a current file in
+`origin/main`: `rg --files | rg -i 'monitor.?digest'` returned no paths. No
+consumer output is claimed for that reference; the live command verified here
+is `fleet queue lane-share`.
+
 ## Disposition
 
-Native queue CLI reads are on D1 through the configured D1 gateway and passed a
-live health check. The hosted queue door is bound to the same D1 database, with
-its last successful live health response linked above. The claimant's
-lane-ledger helper now uses the D1 gateway and passed a live sentinel-ID read;
-the full claimant timer was not run. The event-drain invocation route remains
-unverified. The separate `turso-exec.py` helper still
-uses Turso for any remaining direct callers. No database contents, services,
-timers, or production endpoint were changed. Follow-up work is to verify the
-event-drain invocation's `TURSO_QUEUE_URL` and check the first live claimant read
-before declaring the reader cutover complete.
+Native queue CLI reads are on D1 through the configured D1 gateway: the fresh
+health read succeeded, and `lane-share` returned the seven-day report above.
+The report has no attributable executions, so its share is `null`; treat that
+as a ledger-coverage gap rather than a zero-percent result. The hosted queue
+door is bound to the same D1 database, with its last successful live health
+response linked above. The claimant's lane-ledger helper now uses the D1
+gateway and passed a live sentinel-ID read; the full claimant timer was not
+run. The event-drain invocation route remains unverified. The separate
+`turso-exec.py` helper still uses Turso for any remaining direct callers. The
+referenced `monitor-digest.py` is absent from this checkout. No database
+contents, services, timers, or production endpoint were changed. Follow-up work
+is to verify the event-drain invocation's `TURSO_QUEUE_URL`, diagnose the
+missing lane-share attribution, and identify the actual monitor-digest
+consumer if one exists before declaring reader cutover complete.

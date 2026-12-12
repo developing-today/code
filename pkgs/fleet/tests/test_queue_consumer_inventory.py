@@ -22,6 +22,7 @@ class QueueConsumerInventoryTest(unittest.TestCase):
         self.assertIn("## D1 lane-share live readback (2026-12-12)", REPORT)
         self.assertIn("`fleet queue lane-share --from 2026-12-05 --through 2026-12-11`", REPORT)
         self.assertIn("761 terminal rows", REPORT)
+        self.assertIn("0 OpenCode, 0 direct, 761 excluded", REPORT)
         self.assertIn("673 unrecorded, 76 cancelled, and 12 failed", REPORT)
         self.assertIn("`monitor-digest.py` is not present in this checkout", REPORT)
 
