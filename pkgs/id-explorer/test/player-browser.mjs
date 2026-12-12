@@ -273,7 +273,7 @@ async function exercise() {
   const viewer="u-"+"a".repeat(64);
   const league={profile:null,following:[],rows:[{...rival,score:140,rank:1}],best:null,viewer,selfReported:true};
   await page.route("**/try/league/api?*",async route=>{
-    const req=route.request(), params=new URL(req.url).searchParams;
+    const req=route.request(), params=new URL(req.url()).searchParams;
     const data=req.postDataJSON();
     leagueCalls.push([params.get("game"),params.get("difficulty"),data]);
     if (data?.action==="profile") league.profile={id:viewer,name:data.name,avatar:data.avatar};
