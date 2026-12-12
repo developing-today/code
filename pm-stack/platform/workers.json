@@ -165,12 +165,24 @@
       "group": "fleet",
       "path": "pkgs/fleet/conductor-hosted",
       "does": "The fleet conductor's hosted control plane (#16851, programme #14866) \u2014 scaffold slice: health and version endpoints, an authenticated /driver read of the conductor_driver lease row in the fleet-conductor D1 store, and a 15-minute heartbeat cron recording the observed lease holder in its own conductor_hosted_meta table. No cycle decisions: the laptop conductor remains the only conductor.",
-      "state": "not deployed",
+      "state": "in service",
       "deploy": "actions",
       "workflow": "cf-worker-versions-release.yml",
-      "address": null,
-      "next": "Stood up in the repository 2026-11-30 (#16851, PR #17635); its CF-1 versions release row (cf-worker-versions-release.yml) is in place but it is not deployed yet. Caller provisioning (the CALLER_TOKEN_SHA256 table) is installed at deploy time by the #14866 coordinator; until then the authenticated door answers 503 by design. Added to this registry by #17664.",
+      "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
+      "next": "Stood up 2026-11-30 (#16851, PR #17635); deployed by CF-1 versions release at 53bd6854f0ba on 2026-12-12: it bootstraps an undeployed Worker with a wrangler deploy at 100% and verifies /version's commit before recording. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
       "lastDeployedCommit": "53bd6854f0ba786d0c45b6a8171ccf37e39315e5"
+    },
+    {
+      "name": "drive-door",
+      "title": "Drive door",
+      "group": "fleet",
+      "path": "pkgs/fleet/drive-door",
+      "does": "The fleet's hosted read door to the Google Drive patch-exchange folders: roots, folder children, file metadata and streamed file bytes, through a dedicated service account.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "cf-worker-versions-release.yml",
+      "address": "https://drive-door.developing-today.workers.dev",
+      "next": "Deploys through the CF-1 versions standard only: versions upload, versions deploy, /health gate, with rollback as a version promotion. Caller provisioning installs the CALLER_TOKEN_SHA256 table; Drive routes answer 503 until the Google service-account key lands from the vault."
     },
     {
       "name": "atlas-search",
@@ -285,6 +297,19 @@
       "workflow": null,
       "address": null,
       "next": "A proof of concept: not for service."
+    },
+    {
+      "name": "id-explorer",
+      "title": "ID Explorer",
+      "group": "id",
+      "path": "pkgs/id-explorer",
+      "does": "The `id` web interface (pkgs/id) in a Cloudflare Container on the fleet account: container image build and Worker release.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "id-explorer-deploy.yml",
+      "address": "https://id-explorer.developing-today.workers.dev",
+      "next": "Image builds run in Actions and the Worker releases through deploy.mjs; the image tag (v1) in the workflow and in wrangler.jsonc must move together. Dispatch the workflow manually to refresh the shipped `id` binary.",
+      "lastDeployedCommit": "0b66db7ff4d284a3729b26c3d2c9bd81c714eebb"
     },
     {
       "name": "lab-ops-hub",
