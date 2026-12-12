@@ -122,3 +122,10 @@ print(json.dumps({'model': 'MODEL_NAME', 'query_sha256': sha(data['query']),
         self.assertTrue(json.loads(subprocess.check_output(cli + args))["boolean"])
         self.collection.pack(after, True)
         self.assertEqual(before.read_bytes(), after.read_bytes())
+
+    def test_malformed_helper_command_is_refused_before_subprocess(self):
+        for command in ([], (), None, "/bin/true", [123], [b"helper"], [""], ["helper", None]):
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                local_vectors.generate(self.db, command, {}, "car")
+        with self.assertRaises(RuntimeError):
+            local_vectors.generate(self.db, ("/nonexistent-atlas-helper",), {}, "car")
