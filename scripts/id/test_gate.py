@@ -72,6 +72,43 @@ class BatchCommandTests(unittest.TestCase):
         self.assertIn("cargo check --workspace", command)
         self.assertNotIn("cargo test", command)
 
+    def test_shell_metacharacter_crate_names_are_refused(self) -> None:
+        # Oracle (#23937): crate names reach a shell string, so anything
+        # outside the cargo package-name charset is refused, never run.
+        for evil in (
+            "id-core; echo pwned #",
+            "id-core && echo pwned",
+            "$(echo pwned)",
+            "`echo pwned`",
+            "id core",
+            " id-core",
+            "id-core ",
+            "id-core\n",
+            "",
+            "id/core",
+            "id.core",
+        ):
+            with self.subTest(crate=evil):
+                with self.assertRaises(ValueError):
+                    gate.batch_command([101], {101: [evil]})
+
+    def test_flag_shaped_and_non_string_crate_names_are_refused(self) -> None:
+        for evil in ("--all", "-p", "--manifest-path=/tmp/x", 42, None, ["id-core"]):
+            with self.subTest(crate=evil):
+                with self.assertRaises(ValueError):
+                    gate.batch_command([101], {101: [evil]})  # type: ignore[list-item]
+
+    def test_bare_string_affected_value_is_refused(self) -> None:
+        # A bare string would iterate per-character into -p i -p d ...
+        with self.assertRaises(ValueError):
+            gate.batch_command([101], {101: "id-core"})  # type: ignore[dict-item]
+
+    def test_batch_command_validates_prs(self) -> None:
+        for prs in ([], [0], [-1], [101, 101], [True]):
+            with self.subTest(prs=prs):
+                with self.assertRaises(ValueError):
+                    gate.batch_command(prs, {})  # type: ignore[arg-type]
+
 
 class BisectTests(unittest.TestCase):
     def culprits(self, batch: list[int], red: set[int]) -> list[int]:
