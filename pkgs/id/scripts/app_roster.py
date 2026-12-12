@@ -15,6 +15,7 @@ import argparse
 import difflib
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -34,8 +35,18 @@ class RosterError(ValueError):
     """A tracked app manifest cannot be represented safely in the roster."""
 
 
+def _path(value: object, name: str) -> Path:
+    if not isinstance(value, (str, os.PathLike)):
+        raise RosterError(f"expected a {name} path")
+    text = os.fspath(value)
+    if not isinstance(text, str) or not text or "\x00" in text:
+        raise RosterError(f"expected a non-empty {name} path")
+    return Path(text)
+
+
 def tracked_manifest_paths(repo_root: Path) -> list[Path]:
     """Return tracked immediate-child app manifests in stable path order."""
+    repo_root = _path(repo_root, "repository root")
     result = subprocess.run(
         ["git", "-C", str(repo_root), "ls-files", "-z", "--", "pkgs/id/apps"],
         check=False,
@@ -61,6 +72,10 @@ def tracked_manifest_paths(repo_root: Path) -> list[Path]:
 
 def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[dict[str, object]], str]:
     """Return the rows and a revision for exactly the manifest inputs read."""
+    apps_root = _path(apps_root, "apps root")
+    if not isinstance(manifest_paths, (list, tuple)):
+        raise RosterError("expected a list of manifest paths")
+    manifest_paths = [_path(path, "manifest") for path in manifest_paths]
     root = apps_root.resolve()
     rows: list[dict[str, object]] = []
     seen: dict[str, Path] = {}
@@ -79,7 +94,11 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
             raise RosterError(f"{manifest_path}: cannot read app.toml: {exc}") from exc
 
         # NUL terminates the path; the following blob digest is always 32 bytes.
-        digest.update(manifest_path.relative_to(apps_root).as_posix().encode("utf-8") + b"\0")
+        try:
+            relative = manifest_path.relative_to(apps_root)
+        except ValueError:
+            relative = resolved_folder.relative_to(root) / manifest_path.name
+        digest.update(relative.as_posix().encode("utf-8") + b"\0")
         digest.update(hashlib.sha256(contents).digest())
 
         app = manifest.get("app")
@@ -131,6 +150,7 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
 
 def scan_apps(apps_root: Path) -> tuple[list[dict[str, object]], str]:
     """Scan immediate child folders; useful for isolated fixture tests."""
+    apps_root = _path(apps_root, "apps root")
     return scan_manifests(list(apps_root.glob("*/app.toml")), apps_root)
 
 
@@ -185,6 +205,8 @@ def render_roster(rows: list[dict[str, object]], revision: str) -> str:
 
 def diff_rosters(expected: str, actual: str) -> str:
     """Return a row-specific unified diff when the checked-in roster is stale."""
+    if not isinstance(expected, str) or not isinstance(actual, str):
+        raise RosterError("expected roster text")
     return "\n".join(
         difflib.unified_diff(
             actual.splitlines(),
@@ -219,6 +241,7 @@ def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> d
 
 def load_receipts(path: Path) -> dict:
     """Load historical observations. Never infer a pass for the current build."""
+    path = _path(path, "receipts")
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
