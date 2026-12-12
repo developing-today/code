@@ -747,6 +747,36 @@ describe("Coding Agent Index points (Coding agents perspective)", () => {
     expect(luna.rate?.bands.map((b) => b.window).sort()).toEqual(["offpeak", "peak"]);
     expect(luna.rate?.bands.find((b) => b.window === "offpeak")?.input).toBe(0.7);
   });
+
+  test("catalog price matching never borrows a rate from another provider or checkpoint", () => {
+    const prices: AaPrice[] = [
+      {
+        modelName: "unrelated-provider/gpt-6-luna",
+        inputPer1M: 0.01,
+        outputPer1M: 0.02,
+        cacheReadPer1M: null,
+        cacheWritePer1M: null,
+        contextMinTokens: null,
+        contextMaxTokens: null,
+        windowKind: "flat",
+      },
+      {
+        modelName: "openai/gpt-6-luna-high",
+        inputPer1M: 0.03,
+        outputPer1M: 0.04,
+        cacheReadPer1M: null,
+        cacheWritePer1M: null,
+        contextMinTokens: null,
+        contextMaxTokens: null,
+        windowKind: "flat",
+      },
+    ];
+    const catalog = aaCatalogFromConfig(CONFIG_SNIPPET, { configs: [], rankings: [] }, prices)!;
+    const luna = catalog.find((entry) => entry.id === "openai/gpt-6-luna")!;
+
+    // Oracle: a matching normalized model part is insufficient; provider and checkpoint identity must match.
+    expect(luna.rate).toBeNull();
+  });
 });
 
 describe("price overlay re-derivation (#8211)", () => {
@@ -889,6 +919,9 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain('id="pj-latency-factor-val">1×</span>');
     expect(html).toContain("measured throughput × throughput factor");
     expect(html).toContain('data-pjpreset="repo"');
+    expect(html).toContain("refreshSelectedCatalogDetail();"); // assumption and preset handlers redraw the selected detail card
+    expect(html).toContain('S.xp === "plan"'); // browser recommendation path ignores prices in Plan perspective
+    expect(html).toContain("fastestPercentileThreshold(timedAll, q)"); // fastest targets use faster-is-better thresholds
     expect(html).toContain("Proj. $/task");
     expect(html).toContain('id="xf-ineq-mode"'); // inequality filters with Pareto gaps
     expect(html).toContain('id="xf-ineq-conds"');
