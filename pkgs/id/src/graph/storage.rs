@@ -21,12 +21,12 @@ const MAX_READ: usize = 64 << 20;
 /// Native host handle. The caller chooses a private collection per authorization scope.
 #[derive(Debug)]
 pub struct GraphStore {
-    db: Connection,
-    bucket: PathBuf,
+    pub(super) db: Connection,
+    pub(super) bucket: PathBuf,
     inline: u64,
 }
 
-fn read_object(id: &str, bytes: &[u8]) -> Result<Value> {
+pub(super) fn read_object(id: &str, bytes: &[u8]) -> Result<Value> {
     let value = parse_json_without_duplicate_keys(std::str::from_utf8(bytes)?)?;
     ensure!(validate(&value)? == id, "descriptor digest mismatch");
     Ok(value)
@@ -423,6 +423,17 @@ impl GraphStore {
     }
 
     pub(super) fn write_content(&self, hash: &str, size: u64, out: &mut dyn Write) -> Result<()> {
+        let mut input = self.content_reader(hash)?;
+        let actual = transfer(&mut input, out, size)?;
+        ensure!(
+            actual == hash && input.read(&mut [0])? == 0,
+            "corrupt content cache"
+        );
+        Ok(())
+    }
+
+    /// Open a cache entry for a bounded transfer. Callers must verify its digest and length.
+    pub(super) fn content_reader(&self, hash: &str) -> Result<Box<dyn Read>> {
         let name = digest(hash)?;
         let cached: Option<Option<Vec<u8>>> = self
             .db
@@ -430,15 +441,10 @@ impl GraphStore {
                 row.get(0)
             })
             .optional()?;
-        let mut input: Box<dyn Read> = match cached.context("missing content")? {
+        let input: Box<dyn Read> = match cached.context("missing content")? {
             Some(bytes) => Box::new(io::Cursor::new(bytes)),
             None => Box::new(regular(&self.bucket.join(name))?),
         };
-        let actual = transfer(&mut input, out, size)?;
-        ensure!(
-            actual == hash && input.read(&mut [0])? == 0,
-            "corrupt content cache"
-        );
-        Ok(())
+        Ok(input)
     }
 }

@@ -33,6 +33,11 @@ struct Manifest {
 fn open_pack(path: &Path) -> Result<(File, Manifest)> {
     ensure!(path.is_file(), "expected a regular graph pack file");
     let mut src = File::open(path)?;
+    let manifest = read_manifest(&mut src)?;
+    Ok((src, manifest))
+}
+
+fn read_manifest(src: &mut impl Read) -> Result<Manifest> {
     let mut magic = [0; MAGIC.len()];
     src.read_exact(&mut magic)?;
     ensure!(
@@ -58,7 +63,17 @@ fn open_pack(path: &Path) -> Result<(File, Manifest)> {
         header(&manifest.objects, manifest.full)? == bytes,
         "noncanonical graph pack or incorrect version"
     );
-    Ok((src, manifest))
+    Ok(manifest)
+}
+
+/// Parse a complete in-memory reference inventory using the file format's checks.
+pub(super) fn reference(mut bytes: &[u8]) -> Result<Objects> {
+    let manifest = read_manifest(&mut bytes)?;
+    ensure!(
+        !manifest.full && bytes.is_empty(),
+        "expected a reference-only inventory"
+    );
+    Ok(manifest.objects)
 }
 
 fn check_end(src: &mut File) -> Result<()> {
