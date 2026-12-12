@@ -5553,6 +5553,25 @@
       "notes": "Stubbed pin-table validator/drift oracle. Runs in a pristine checkout, with an explicit executable-bit assertion so packaging regressions cannot hide behind a local chmod. Registration records configuration, not a completed run."
     },
     {
+      "id": "scripts.muse-publish-fleet",
+      "paths": [
+        "scripts/muse/test-publish-fleet.sh",
+        "scripts/muse/publish-fleet.sh"
+      ],
+      "invocation": "bash scripts/muse/test-publish-fleet.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run Muse publish-fleet contract tests (#24179)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24179
+      ],
+      "notes": "Stubbed git argv oracle plus empty-exit-0 mktemp shim: an empty mktemp -d result must fail by name before any worktree/build step (#24179). Registration records configuration, not a completed run."
+    },
+    {
       "id": "scripts.muse-bootstrap-pins",
       "paths": [
         "scripts/tests/test_muse_bootstrap_pins.py"
