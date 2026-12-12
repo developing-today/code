@@ -361,7 +361,7 @@ function paint(preserve = false) {
       if (!availableArt || !illustrated) highlightBoard(surface,id);
       // Actual monospace advances vary by OS, fallback font and zoom.
       // Fit the unwrapped grid to the content box, including on resize.
-      if (pre) {
+      if (pre?.isConnected) {
         const available = pre.parentElement.clientWidth - 2;
         const width = Math.max(pre.getBoundingClientRect().width,pre.scrollWidth);
         if (width > available && available > 0) {

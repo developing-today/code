@@ -529,8 +529,9 @@ expect {
 }
 expect {
     m = update(init(0), 1, "NNNNNNNNNNNN")
-    cross = update(m, 1, "z")
-    cross.moss.a == 12 and cross.moss.b == 18 and cross.day == 12
+    # B arrives at Iris slot zero after six waits. A is still at home.
+    cross = List.fold([1, 2, 3, 4, 5, 6], m, |state, _| update(state, 1, "x"))
+    cross.moss.a == 6 and cross.moss.b == 12 and cross.day == 6
     and update(cross, 1, "x").moss.food == cross.moss.food + 5
 }
 expect {
