@@ -223,7 +223,7 @@ async function start() {
   if (!meta) throw new Error("Unknown app.");
   document.title = $("title").textContent = meta.title;
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
-  const notes = unsupported.length ? "Unavailable here · "+unsupported.join(", ") : "";
+  const notes = unsupported.length ? "Local demo cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
   app = await WebWasmApp.load("./apps/"+id+"-web.wasm",BigInt(Date.now()));
   if (id === "launchpad") {
@@ -240,7 +240,7 @@ async function start() {
   controls(kind);
   $("status").textContent = ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
   document.body.dataset.state = "ready";
-  surface.focus({preventScroll:true});
+  if (!document.querySelector("[data-public-room][data-primary]")) surface.focus({preventScroll:true});
 }
 $("seat").onchange = () => update(()=>{player = Number($("seat").value);join();});
 $("leave").onclick = () => update(()=>{if (seated.delete(player)) presence("left");});
