@@ -89,12 +89,14 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
   const stop = () => {
     ++epoch;
     pending = undefined;
-    if (active) {
-      active = false;
-      options.removeMotionListener(onMotion);
+    const wasActive = active;
+    active = false;
+    if (wasActive) options.removeMotionListener(onMotion);
+    clearLifecycle();
+    if (wasActive) {
+      // A subscriber can start a new session; the old lifecycle is gone.
       for (const reset of discontinuities) reset();
     }
-    clearLifecycle();
   };
 
   return {
