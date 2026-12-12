@@ -107,6 +107,10 @@ A lower capacity may discard tokens above that capacity immediately. A lower ref
 
 The policy revision and bucket transition must be serialized with admission for the same key. No request may be admitted half under the old policy and half under the new one. If the new terms fail validation, if the revision is stale, or if provenance cannot be verified, keep the old bucket state and refuse the grant/policy update; do not silently reset or substitute defaults. If admission cannot obtain a trusted monotonic time or complete the atomic reservation/commit protocol, fail closed without recording a successful admission.
 
+### 5.5 Refusal coalescing across changes
+
+Keep refusal coalescing independent of grant ID, proof reference, and policy revision; grant rotation must not create another journal slot. A policy change does not clear an already-open coalescing interval. The interval duration is captured when its first refusal is journaled, so a shorter new rate window cannot make a second refusal record appear early. When that interval expires, the next refusal uses the then-current chat window and opens a new interval. If persisting the audit entry fails, preserve the existing reply behavior and do not claim the refusal was durably recorded. This keeps `ChatRefused` version 24 and its one-entry-per-participant-window shape intact.
+
 ## 6. Wire, backward compatibility, and replay
 
 - Do not change the canonical bytes or signature meaning of `role-binding/v1` or `delegation/v1`.
