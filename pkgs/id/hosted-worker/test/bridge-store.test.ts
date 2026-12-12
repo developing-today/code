@@ -300,20 +300,20 @@ test("native/hosted equivalence fixture has the same bounded ingest cut", async 
   // list form — the same record the native test builds from its
   // canonical state and compares against this fixture.
   const canonical = store.canonical();
-  const byAuthor = <T,>(record: Record<string, T>): [string, T][] =>
-    Object.entries(record).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  const byAuthor = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
   assert.deepEqual(
     {
-      chains: byAuthor(canonical.chains).map(([chainAuthor, chain]) => ({
-        author: chainAuthor,
-        next_seq: chain.next_seq,
-        head: chain.head,
-        frozen: chain.frozen,
-      })),
-      applied: byAuthor(canonical.applied).map(([appliedAuthor, ids]) => ({
-        author: appliedAuthor,
-        ids,
-      })),
+      chains: Object.entries(canonical.chains)
+        .sort(([left], [right]) => byAuthor(left, right))
+        .map(([chainAuthor, chain]) => ({
+          author: chainAuthor,
+          next_seq: chain.next_seq,
+          head: chain.head,
+          frozen: chain.frozen,
+        })),
+      applied: Object.entries(canonical.applied)
+        .sort(([left], [right]) => byAuthor(left, right))
+        .map(([appliedAuthor, ids]) => ({ author: appliedAuthor, ids })),
       waiting: canonical.waiting,
       proofs: canonical.proofs,
     },
