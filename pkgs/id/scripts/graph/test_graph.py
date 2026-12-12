@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from collection import Collection, cid, decode
-from projection import project, query, searchable
+from projection import add_hits, project, query, searchable
 
 
 class PortableTests(unittest.TestCase):
@@ -236,6 +236,30 @@ class PortableTests(unittest.TestCase):
         recovered = self.root / "recovered"
         run("receiver", "get", key, recovered)
         self.assertEqual(recovered.read_bytes(), self.data)
+
+    def test_query_and_hits_argument_shapes(self):
+        # Oracle (#23426): malformed sparql/hits raise ValueError and a
+        # malformed later hit leaves no earlier ranks in the store.
+        store = project(self.a)
+        for sparql in (123, None, b"ASK { ?s ?p ?o }"):
+            with self.assertRaises(ValueError):
+                query(store, sparql)
+        good = {"id": "x", "lexical_rank": 1, "vector_rank": None, "score": 0.5}
+        bad_hits = ["x", 123, None, [None], [{"id": "x"}],
+                    [good | {"id": 123}], [good | {"id": ""}],
+                    [good | {"lexical_rank": True}],
+                    [good | {"vector_rank": 0}],
+                    [good | {"score": "0.5"}],
+                    [good | {"score": float("nan")}],
+                    [good | {"score": float("inf")}],
+                    [good | {"extra": 1}],
+                    [good, good | {"score": "bad"}]]
+        for hits in bad_hits:
+            with self.assertRaises(ValueError):
+                add_hits(store, hits)
+        self.assertFalse(query(store, "ASK { ?s id:lexicalRank ?r }"))
+        add_hits(store, [good])
+        self.assertTrue(query(store, "ASK { ?s id:lexicalRank 1 }"))
 
     def test_cli(self):
         # Oracle: exercise actual commands and parse SPARQL JSON and N-Triples.
