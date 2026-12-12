@@ -3,10 +3,22 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 
 if (process.argv.length !== 2) throw new Error("Usage: node test/realms-browser.mjs");
+const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+if (!/^[0-9a-f]{40}$/.test(candidateSha)) throw new Error("could not identify the full candidate commit SHA");
+if (process.env.ID_CANDIDATE_SHA && process.env.ID_CANDIDATE_SHA !== candidateSha) {
+  throw new Error(`ID_CANDIDATE_SHA ${process.env.ID_CANDIDATE_SHA} does not match checkout ${candidateSha}`);
+}
+const packaged = JSON.parse(await readFile("src/packaged.json", "utf8"));
+const coveredApps = packaged.filter(app => app.id === "loomdeep");
+assert.equal(coveredApps.length, 1, "Loomdeep must occur exactly once in the candidate packaged catalog");
+assert.equal(coveredApps[0].title, "Loomdeep");
+const expectedApps = ["loomdeep"];
+assert.deepEqual(coveredApps.map(app => app.id), expectedApps, "behavior coverage set must match its declared denominator");
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 const { outputFiles } = await build({
@@ -175,6 +187,14 @@ try {
   });
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
   await exercise(await context.newPage(), mf);
+  console.log(JSON.stringify({
+    acceptance: "launchpad-browser-behavior",
+    candidateSha,
+    expectedAppIds: expectedApps,
+    coveredAppIds: coveredApps.map(app => app.id),
+    coverage: `${coveredApps.length}/${expectedApps.length}`,
+    surface: "isolated-miniflare-synthetic-user",
+  }));
 } finally {
   await browser?.close();
   await mf.dispose();
