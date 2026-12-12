@@ -80,6 +80,27 @@ Use `--format json` when adding a document and `--json-fields` on queries or exp
 
 For native records, add canonical signed CBOR with `--format record` and supply `--verifier /path/to/id-graph-export` to `triples` or `query`. The Rust executable from `id-core` also works alone with stdin and JSON stdout. It uses native signature and record validation. An envelope links to its content, logical graph, key, claimed signer, context and ordered assertions. The pair of envelope and zero-based assertion index preserves duplicates. Content IRIs, envelope IRIs and typed byte IRIs stay distinct. Filter by trusted keys, context and graph before relying on a claim. A valid signature alone does not grant authority. Local annotations are unsigned.
 
+## Publish signed answers
+
+A signed lookup pins one owner's exact policy version. The caller chooses the public key and signed record. Signed policies use the same layers and daily handler as local lookups. Use one owner per policy file and full descriptor IDs for targets in the collection.
+
+Build `cargo build --locked -p id-core --bin id-graph-sign-names --bin id-graph-export` in `pkgs/id` through Fleet. The signer requires a caller-selected private Unix regular file containing a raw 32-byte Ed25519 seed with mode 0400 or 0600. Use a dedicated publisher identity and keep its key outside the collection. Set `OWNER` to its 64-character lowercase public key, `EXPIRY` to a future Unix time in seconds, and `SIGNER` and `VERIFIER` to the trusted native executable paths.
+
+```sh
+policy=$(python3 graph.py --store laptop add names.json --format json)
+record=$(python3 graph.py --store laptop sign-names "$policy" "$OWNER" \
+  --signer "$SIGNER" --key-file "$KEY_FILE" --expires "$EXPIRY")
+snapshot=$(python3 graph.py --store laptop publish /mnt/shared/apps --full)
+
+# Recipient, using the agreed snapshot, owner and signed record descriptor.
+python3 graph.py --store phone pull /mnt/shared/apps "$snapshot" --full
+python3 graph.py --store phone resolve-signed "$OWNER" "$record" chat --verifier "$VERIFIER"
+```
+
+The snapshot identifies a collection. The record descriptor identifies a signed version of the owner's answers. Share all three public values through a trusted channel. The policy JSON and signed envelope bytes must both be available. The target can be a reference. Reference-only sharing keeps the policy and envelope bytes on the sender until explicitly transferred.
+
+The native graph record uses the owner's key as logical graph, signer and subject, context `id/graph-names/v1`, and a single relation `id/names-until/<seconds>` pointing to the policy descriptor. The signer verifies the key matches the requested owner. The resolver verifies the signature, context, owner, exact expiry, descriptor and contents. A new version needs a new record pin. Earlier records remain usable until expiry if selected. There is no automatic discovery, latest-version service or revocation. Imported claims never change local routing. Test a local installation with `python3 verify_signed_names.py "$SIGNER" "$VERIFIER"`, which uses two synthetic identities in a temporary directory.
+
 ## Names and search
 
 Pass a trusted local file to `resolve names.json OWNER chat`. Replace the example placeholders with a 64-character lowercase hex Iroh ID and full descriptor IDs from `list`.
