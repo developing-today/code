@@ -41,7 +41,10 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (server?.listening) await new Promise<void>((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+  if (server?.listening) {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+  }
 });
 
 async function records(page: import("@playwright/test").Page, sessionId: string) {
