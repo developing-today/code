@@ -1,5 +1,5 @@
 import { graphResponse } from "./graph.mjs";
-import { withTarget } from "../community/target.mjs";
+import { hasOverride, withTarget } from "../community/target.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { starterResponse } from "./starter";
 import { storeResponse } from "./store.mjs";
@@ -53,6 +53,12 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/") return Response.redirect(new URL("/try/store/"+url.search,url),302);
     if (url.pathname === "/version") return Response.json({version:env.VERSION || "local"});
+    if (url.pathname === "/.well-known/id-graph" && request.method === "GET")
+      return Response.json({
+        version:1, visibility:"public", endpoint:new URL("/try/graph/api",url).href,
+        rooms:{chat:"chat",forum:"forum",collections:"connections"},
+        formats:["id.graph-pack/v1","id.graph-pack/v2"], publication:"launchpad-session",
+      },{headers:{"Access-Control-Allow-Origin":"*"}});
     // Anonymous reads bypass the global catalog actor.
     if (url.pathname === "/try/graph/api" && request.method === "GET" && !request.headers.has("cookie"))
       return graphResponse(request,env);
@@ -81,6 +87,14 @@ export default {
       });
       const path=url.pathname.slice(5).split("/").filter(Boolean);
       const room=path[0]==="graph"?"connections":path[0]==="services"?path[1]:path[0];
+      if (room === "store" && !hasOverride(url.searchParams)) rewrite.on("#notice", {
+        element(el) {
+          el.before('<nav class="graph-links" aria-label="Public graph">' +
+            '<strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
+            '<a href="/try/player/?app=phpbb">Forum</a>' +
+            '<a href="/try/graph/">Connections</a></nav>',{html:true});
+        },
+      });
       if (room !== "store") rewrite.on("body", {
         element(el) {
           if (room && room!=="player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room",room);

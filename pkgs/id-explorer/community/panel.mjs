@@ -8,7 +8,8 @@ const validRoom = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 
 export function defaultRoom(url, fallback, online = true) {
   if (!online || !["http:", "https:"].includes(url.protocol) || hasOverride(url.searchParams)) return null;
-  const app = url.searchParams.get("app");
+  const app = url.searchParams.get("app") ??
+    (fallback === "platforms" ? url.searchParams.get("id") : null);
   const name = url.searchParams.get("room") ?? (app === "irc" ? "chat" :
     app === "phpbb" ? "forum" : app ?? fallback ?? "general");
   // Invalid explicit destinations must never silently redirect to the lobby.
@@ -61,7 +62,7 @@ async function request(room, before, post) {
 
 function mount(room) {
   const host = document.querySelector("[data-public-room]") || document.createElement("aside");
-  if (!host.isConnected) document.body.append(host);
+  if (!host.isConnected) (document.querySelector("main") || document.body).append(host);
   const root = host.attachShadow({mode:"open"});
   // Keep example shortcuts from consuming text typed in the composer.
   root.addEventListener("keydown", event => event.stopPropagation());
@@ -72,6 +73,14 @@ function mount(room) {
   const list = element("ol", null, {"aria-label":"Newest posts first"});
   const refresh = button("Latest", () => load());
   const older = button("Older posts", () => load(next));
+  if (room !== "connections") {
+    const links = element("nav",null,{class:"tools","aria-label":"Public rooms"});
+    for (const [name, app] of [["Chat","irc"],["Forum","phpbb"]]) {
+      if (room !== name.toLowerCase()) links.append(element("a",name,{href:"/try/player/?app="+app,target:"_blank",rel:"noopener"}));
+    }
+    links.append(element("a","Connections",{href:"/try/graph/",target:"_blank",rel:"noopener"}));
+    panel.append(summary,links);
+  }
   const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/",target:"_blank",rel:"noopener"});
   const composer = element("form");
   const input = element("textarea", null, {rows:2, required:"", maxlength:32768,
@@ -83,7 +92,8 @@ function mount(room) {
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools"});
   tools.append(refresh, login);
-  panel.append(summary, element("p",room === "connections" ? "Open a collection to review its ID before importing." : "Anyone can read these posts. Only messages you post here are shared."),
+  if (!summary.isConnected) panel.append(summary);
+  panel.append(element("p",room === "connections" ? "Open a collection to review its ID before importing." : "Anyone can read these posts. Only messages you post here are shared."),
     tools, composer, status, list, older);
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
 

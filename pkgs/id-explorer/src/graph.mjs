@@ -5,6 +5,12 @@ import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 const utf8 = new TextEncoder();
 const INLINE = 4096, MAX_PACK = 8 << 20, MAX_OBJECTS = 250;
 const common = {"cache-control":"no-store","x-content-type-options":"nosniff"};
+// Allow cross-origin reads of public data without session credentials.
+// Signed-in requests never get a CORS grant.
+function anonymous(response) {
+  response.headers.set("Access-Control-Allow-Origin","*");
+  return response;
+}
 const json = (body, status=200) => Response.json(body,{status,headers:common});
 const binary = bytes => new Response(bytes,{headers:{...common,
   "content-type":"application/octet-stream","content-disposition":"attachment",
@@ -219,8 +225,9 @@ export async function graphResponse(request,env,actor=null,admit=null) {
     }
     check(env.GRAPH && env.GRAPH_BLOBS,"Public graph unavailable",503);
     await init(env.GRAPH);
-    return write ? await publish(request,env.GRAPH,env.GRAPH_BLOBS,viewer,url)
-      : await read(env.GRAPH,env.GRAPH_BLOBS,url.searchParams,viewer);
+    if (write) return await publish(request,env.GRAPH,env.GRAPH_BLOBS,viewer,url);
+    const result = await read(env.GRAPH,env.GRAPH_BLOBS,url.searchParams,viewer);
+    return actor ? result : anonymous(result);
   } catch (e) {
     if (e instanceof Problem) return json({error:e.message},e.status);
     console.error("Public graph storage operation failed",e.name);

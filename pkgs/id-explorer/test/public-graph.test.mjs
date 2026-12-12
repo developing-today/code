@@ -25,6 +25,8 @@ async function worker(t) {
       compatibilityDate: "2026-10-01",
       compatibilityFlags: ["nodejs_compat"],
       durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
+      serviceBindings: { STARTER: () => new Response('<html><body><div id="notice"></div><a href="/try/player/?app=irc">Chat</a></body></html>',
+        {headers:{"content-type":"text/html"}}) },
       d1Databases: { GRAPH: "graph-test" },
       r2Buckets: ["PACKAGES", "GRAPH_BLOBS"],
     }],
@@ -57,6 +59,15 @@ async function signIn(mf) {
 test("public graph in workerd preserves publisher, reply direction, pages and pack identity", async t => {
   const mf = await worker(t);
   const { actor, cookie } = await signIn(mf);
+  // Oracle: only public hosts acquire the shared reader. Explicit targets
+  // survive site navigation, and personal session responses stay same-origin.
+  const page = async path => (await ok(mf.dispatchFetch(origin+path))).text();
+  assert.match(await page("/try/store/"), /graph-links/);
+  assert.match(await page("/try/player/?app=irc"), /community\/panel.mjs/);
+  assert.match(await page("/try/graph/"), /data-graph-room="connections"/);
+  assert.match(await page("/try/platforms/?dns=here"), /dns=here/);
+  assert.equal((await mf.dispatchFetch(api)).headers.get("access-control-allow-origin"), "*");
+  assert.equal((await mf.dispatchFetch(api,{headers:{cookie}})).headers.has("access-control-allow-origin"), false);
   const get = async (params, headers = {}) =>
     (await ok(mf.dispatchFetch(api + "?" + new URLSearchParams(params), { headers }))).json();
   const post = (message, headers = {}) => mf.dispatchFetch(api, {
@@ -134,5 +145,20 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
   assert.equal((await download(1)).ok, false);
   assert.equal((await (await ok(upload(full))).json()).id, packId);
   assert.deepEqual(await read(1), full);
+  // Oracle: v2 symmetric adjacency and properties are discoverable even
+  // through a second collection sharing an already published blob.
+  const alias={...file,label:"alternate"};
+  const [from,to]=[descriptor(file),descriptor(alias)].sort();
+  const link={kind:"link",from,to,undirected:true,note:"",relation:"alias"};
+  const prop={kind:"property",key:"rank",subject:descriptor(link),value:42};
+  for (const obj of [alias,link,prop]) state.objects.set(descriptor(obj),obj);
+  const more=await (await ok(upload(pack(state)))).json();
+  for (const node of [from,to]) for (const direction of ["in","out"])
+    assert.deepEqual((await get({node,direction})).items.map(x=>x.id),[descriptor(link)]);
+  assert.deepEqual((await get({subject:descriptor(link)})).items[0].object,prop);
+  assert.equal((await get({hash:file.hash})).items.length,2);
+  assert.equal((await get({member:descriptor(file)})).items.length,2);
+  const upgraded=await ok(mf.dispatchFetch(api+"?pack="+encodeURIComponent(more.id)+"&full=1"));
+  assert.deepEqual(new Uint8Array(await upgraded.arrayBuffer()),pack(state,true));
   assert.deepEqual(await read(0), refs);
 });

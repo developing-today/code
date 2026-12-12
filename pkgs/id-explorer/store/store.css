@@ -126,3 +126,6 @@ dialog::backdrop{background:#03070ec9}
 .art.tone6{background:linear-gradient(130deg,#20635c,#75a749)}
 .art.tone7{background:linear-gradient(155deg,#6d1f45,#cc6157)}
 @media(max-width:440px){.bar{flex-wrap:wrap;gap:4px}.logo{font-size:16px}header button{font-size:12px}}
+
+.graph-links{display:flex;gap:.5rem 1rem;flex-wrap:wrap;margin:.75rem 0;font-size:.9rem}
+.graph-links strong{color:var(--muted)}
