@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 
 SCHEMA = "id-preservation-fixture/v1"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -98,7 +99,14 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
             "unmanifested_files": [],
         }
     text = os.fspath(fixture)
-    if not isinstance(text, str) or not text or "\x00" in text:
+    # Boundary (#23669): a lone-surrogate path leaked UnicodeEncodeError
+    # and a byte-overlong path leaked OSError from resolve(); both are
+    # invalid fixture paths and must be reported, not raised.
+    try:
+        encodable = isinstance(text, str) and len(text.encode("utf-8")) <= 4096
+    except UnicodeEncodeError:
+        encodable = False
+    if not isinstance(text, str) or not text or "\x00" in text or not encodable:
         # An empty path would resolve to the caller's cwd and verify
         # whatever manifest happens to live there; a NUL leaks ValueError
         # out of resolve(). Both are invalid fixture paths, reported here.
@@ -110,8 +118,12 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
             "unmanifested_files": [],
         }
     fixture = Path(text)
-    root = fixture.resolve()
-    if not root.is_dir():
+    try:
+        root = fixture.resolve()
+        is_dir = root.is_dir()
+    except (OSError, ValueError):
+        root, is_dir = fixture, False
+    if not is_dir:
         return {
             "ok": False,
             "errors": [f"fixture directory does not exist: {fixture}"],
@@ -125,6 +137,20 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
         return {
             "ok": False,
             "errors": ["manifest.json resolves outside the fixture directory"],
+            "verified_bytes": verified_bytes,
+            "identifier_only": identifier_only,
+            "unmanifested_files": [],
+        }
+    # Boundary (#23669): opening a FIFO manifest blocks forever; the
+    # manifest must be a regular file, like every component file.
+    try:
+        manifest_mode = manifest_path.stat().st_mode
+    except OSError:
+        manifest_mode = None
+    if manifest_mode is not None and not stat.S_ISREG(manifest_mode):
+        return {
+            "ok": False,
+            "errors": ["manifest.json is not a regular file"],
             "verified_bytes": verified_bytes,
             "identifier_only": identifier_only,
             "unmanifested_files": [],
