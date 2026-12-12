@@ -84,6 +84,36 @@ describe("ContentMode helpers", () => {
 // Schema Selection Tests
 // ============================================================================
 
+describe("inline HTML mark provenance", () => {
+  it("preserves known-empty marks through ProseMirror JSON serialization", () => {
+    // Oracle: schema Node.fromJSON/toJSON round trip; PM omits empty marks.
+    const atom = richSchema.nodeFromJSON({
+      type: "html_inline",
+      attrs: { html: "<span>", markdownMarksKnown: true },
+    });
+    expect(atom.toJSON().attrs.markdownMarksKnown).toBe(true);
+    expect(atom.toJSON().marks).toBeUndefined();
+    expect(richSchema.nodeFromJSON(atom.toJSON()).attrs.markdownMarksKnown).toBe(true);
+  });
+
+  it("keeps native Rich-mode mark changes authoritative", () => {
+    // Oracle: native Node.mark replaces membership without stale mark attrs.
+    const atom = richSchema.nodes.html_inline.create({
+      html: "<span>", markdownMarksKnown: true,
+    });
+    const marked = atom.mark([richSchema.marks.em.create()]);
+    expect(marked.toJSON().marks).toEqual([{ type: "em" }]);
+    expect(marked.mark([]).toJSON().marks).toBeUndefined();
+    expect(marked.mark([]).toJSON().attrs.markdownMarksKnown).toBe(true);
+  });
+
+  it("retains the legacy default for pre-provenance documents", () => {
+    // Oracle: schema default distinguishes legacy unknown from known-empty.
+    const atom = richSchema.nodeFromJSON({ type: "html_inline", attrs: { html: "<b>" } });
+    expect(atom.attrs.markdownMarksKnown).toBe(false);
+  });
+});
+
 describe("getSchema", () => {
   it("returns rawSchema for raw mode", () => {
     expect(getSchema("raw")).toBe(rawSchema);
