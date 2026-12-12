@@ -12,6 +12,21 @@ cargo run --locked --release --features live -- --live --birds 10000 --ticks 256
 
 Press **1** for Bevy, **2** for hecs, **3** for packed or **4** for parallel. **Space** pauses. **Right** steps once while paused. **R** returns to the seed. **Esc** closes the window. It aims for 30 logical ticks per second, catches up at most four at a time, and loops the selected policy. Resizing and redraws leave the simulation clock independent. To bound drawing costs the window renders at most 24,000 stable IDs. The simulator moves every bird.
 
+## Steer the flight with the actual Roc guest
+
+For live steering, build the [same browser module](../flock-roc/web/main.roc) with the pinned Roc and Zig tools, then open the window. From this directory on Linux x86-64 with the tools in the [Roc verification script](../flock-roc/verify.sh) available, run
+
+```sh
+bash ../flock-roc/verify.sh
+cargo run --release --locked --features roc -- --live --birds 10000 --wasm ../flock-roc/web/flock.wasm
+```
+
+Press **S** to scatter, **C** to regroup, **G** to glide or **M** to migrate. The guest emits tick zero before it takes input. Later selections replace the pending command until the next logical step. A paused display can queue a command. Use **Right** to consume it on a single step. The new mode persists across storage switches. **R** rebuilds the guest and the flock from their initial state. Use a window at least 720 × 600 for the full key legend.
+
+The optional `roc` feature shares the [Rust guest adapter](../roc-egui/src/guest.rs) with Study Cards and leaves its desktop widgets disabled. Each step calls the module once to update the model and reads one bounded `FLOCK1` view. Rust checks the expected tick and steering bounds before moving any entity. A trapped guest or invalid row stops the flight. The native window owns input, timing and presentation. The same Roc source owns the steering law on the terminal and web. A change of storage preserves the guest, with no serialization of individual birds through Wasm.
+
+Use `--plan` for repeatable offline measurements and `--wasm` for interactive steering. The guest clock runs independently of the playback length, so omit `--ticks` with Wasm. The window does not yet feed observed crowding back to Roc. See [the adaptive policy experiment](https://github.com/developing-today/code/issues/22779).
+
 ## Compare and replay
 
 ```sh

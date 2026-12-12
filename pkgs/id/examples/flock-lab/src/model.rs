@@ -31,38 +31,42 @@ impl Default for Rule {
     }
 }
 
-pub fn parse_row(line: &str, tick: u32) -> Result<Rule,String> {
-        let invalid = || format!("invalid FLOCK1 record at line {}", u64::from(tick) + 1);
-        let mut words = line.split_ascii_whitespace();
-        if words.next() != Some("FLOCK1") {
-            return Err(invalid());
-        }
-        if words.next().and_then(|s| s.parse::<u32>().ok()) != Some(tick) { return Err(invalid()); }
-        let mut number = |min, max| {
-            words
-                .next()
-                .and_then(|s| s.parse::<i32>().ok())
-                .filter(|v| (min..=max).contains(v))
-                .ok_or_else(invalid)
-        };
-        let rule = Rule {
-            cohesion: number(0, 16)?,
-            alignment: number(0, 16)?,
-            separation: number(0, 16)?,
-            wind: Velocity(number(-8, 8)?, number(-8, 8)?),
-        };
-        if words.next().is_some() {
-            return Err(invalid());
-        }
+pub fn parse_row(line: &str, tick: u32) -> Result<Rule, String> {
+    let invalid = || format!("invalid FLOCK1 record at line {}", u64::from(tick) + 1);
+    let mut words = line.split_ascii_whitespace();
+    if words.next() != Some("FLOCK1") {
+        return Err(invalid());
+    }
+    if words.next().and_then(|s| s.parse::<u32>().ok()) != Some(tick) {
+        return Err(invalid());
+    }
+    let mut number = |min, max| {
+        words
+            .next()
+            .and_then(|s| s.parse::<i32>().ok())
+            .filter(|v| (min..=max).contains(v))
+            .ok_or_else(invalid)
+    };
+    let rule = Rule {
+        cohesion: number(0, 16)?,
+        alignment: number(0, 16)?,
+        separation: number(0, 16)?,
+        wind: Velocity(number(-8, 8)?, number(-8, 8)?),
+    };
+    if words.next().is_some() {
+        return Err(invalid());
+    }
 
-Ok(rule)
+    Ok(rule)
 }
 
 pub fn parse_plan(text: &str) -> Result<Vec<Rule>, String> {
     let mut rules = Vec::new();
     for (tick, line) in text.lines().enumerate() {
-if tick >= 65536 { return Err("too many policy rows".into()); }
-rules.push(parse_row(line, tick as u32)?);
+        if tick >= 65536 {
+            return Err("too many policy rows".into());
+        }
+        rules.push(parse_row(line, tick as u32)?);
     }
     if rules.is_empty() {
         return Err("empty policy".into());

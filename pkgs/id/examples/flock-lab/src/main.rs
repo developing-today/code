@@ -76,7 +76,11 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
     if opts.record.is_some() && 20 + 8 * opts.birds as u64 * opts.ticks as u64 > 512 * 1024 * 1024 {
         return Err("recording exceeds 512 MiB".into());
     }
-    if opts.wasm.is_some() && (opts.policy.is_some() || seen.contains("--ticks")) { return Err("a live Wasm policy supplies its own tick stream, omit --ticks and --plan".into()); }
+    if opts.wasm.is_some() && (opts.policy.is_some() || seen.contains("--ticks")) {
+        return Err(
+            "a live Wasm policy supplies its own tick stream, omit --ticks and --plan".into(),
+        );
+    }
     Ok(opts)
 }
 
@@ -185,7 +189,9 @@ fn main() -> Result<()> {
     let mut args = std::env::args().skip(1).peekable();
     let live = args.next_if(|arg| arg == "--live").is_some();
     let opts = parse(args)?;
-    if opts.wasm.is_some() && (!live || !cfg!(feature = "roc")) { return Err("use --features roc and --live with --wasm".into()); }
+    if opts.wasm.is_some() && (!live || !cfg!(feature = "roc")) {
+        return Err("use --features roc and --live with --wasm".into());
+    }
     let rules = policy(&opts)?;
     if live {
         if opts.switch.is_some() || opts.record.is_some() {

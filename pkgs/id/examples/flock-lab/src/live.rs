@@ -10,9 +10,17 @@ const MUTED: Color = color_u8!(128, 161, 185, 255);
 const BUDGET: usize = 24_000;
 
 pub fn open(opts: Options, rules: Vec<Rule>) -> crate::Result<()> {
-    #[cfg(feature="roc")]
-    let pilot = opts.wasm.as_deref().map(crate::pilot::Pilot::open).transpose()?;
-    let flight = Flight { rules, #[cfg(feature="roc")] pilot };
+    #[cfg(feature = "roc")]
+    let pilot = opts
+        .wasm
+        .as_deref()
+        .map(crate::pilot::Pilot::open)
+        .transpose()?;
+    let flight = Flight {
+        rules,
+        #[cfg(feature = "roc")]
+        pilot,
+    };
 
     macroquad::Window::from_config(
         Conf {
@@ -33,14 +41,16 @@ pub fn open(opts: Options, rules: Vec<Rule>) -> crate::Result<()> {
 
 struct Flight {
     rules: Vec<Rule>,
-    #[cfg(feature="roc")]
+    #[cfg(feature = "roc")]
     pilot: Option<crate::pilot::Pilot>,
 }
 
 impl Flight {
     fn step(&mut self, tick: usize) -> crate::Result<Rule> {
-        #[cfg(feature="roc")]
-        if let Some(pilot) = &mut self.pilot { return pilot.step(tick); }
+        #[cfg(feature = "roc")]
+        if let Some(pilot) = &mut self.pilot {
+            return pilot.step(tick);
+        }
         Ok(self.rules[tick % self.rules.len()])
     }
 }
@@ -75,8 +85,10 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
         }
         if is_key_pressed(KeyCode::R) {
             host = Host::new(backend, initial(opts.birds, opts.seed, grid.side()));
-            #[cfg(feature="roc")]
-            if let Some(pilot) = &mut flight.pilot { pilot.reset()?; }
+            #[cfg(feature = "roc")]
+            if let Some(pilot) = &mut flight.pilot {
+                pilot.reset()?;
+            }
             replay.clear();
             rule = Rule::default();
             tick = 0;
@@ -92,10 +104,17 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
                 backend = next;
             }
         }
-        #[cfg(feature="roc")]
+        #[cfg(feature = "roc")]
         if let Some(pilot) = &mut flight.pilot {
-            for (frame, key, command) in [(1,KeyCode::S,"scatter"), (4,KeyCode::G,"glide"), (7,KeyCode::C,"regroup"), (10,KeyCode::M,"migrate")] {
-                if is_key_pressed(key) || (smoke && frames == frame) { pilot.select(command); }
+            for (frame, key, command) in [
+                (1, KeyCode::S, "scatter"),
+                (4, KeyCode::G, "glide"),
+                (7, KeyCode::C, "regroup"),
+                (10, KeyCode::M, "migrate"),
+            ] {
+                if is_key_pressed(key) || (smoke && frames == frame) {
+                    pilot.select(command);
+                }
             }
         }
         let mut steps = 0;
@@ -109,7 +128,9 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
         }
         for _ in 0..steps {
             rule = flight.step(tick)?;
-            if smoke { replay.push(rule); }
+            if smoke {
+                replay.push(rule);
+            }
             host.tick(&mut grid, rule);
             tick += 1;
         }
@@ -188,7 +209,6 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
             mesh.indices.clear();
         }
 
-
         let x = if narrow { 18.0 } else { origin.x + size + 30.0 };
         let y = if narrow {
             origin.y + size + 28.0
@@ -243,13 +263,13 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
                 GOLD,
             );
         }
-        #[cfg(feature="roc")]
+        #[cfg(feature = "roc")]
         if let Some(pilot) = &flight.pilot {
-            let top = if narrow { y+103.0 } else { y+108.0 };
+            let top = if narrow { y + 103.0 } else { y + 108.0 };
             label(&format!("Roc  /  {}", pilot.display()), x, top, 17.0, MINT);
             if !narrow && h > 590.0 {
-                label("S scatter    G glide",x,y+354.0,17.0,INK);
-                label("C regroup    M migrate",x,y+376.0,17.0,INK);
+                label("S scatter    G glide", x, y + 354.0, 17.0, INK);
+                label("C regroup    M migrate", x, y + 376.0, 17.0, INK);
             }
         }
         let keys = if narrow {
@@ -265,13 +285,15 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
         if smoke && frames == 12 {
             let mut reference =
                 Host::new(Backend::Packed, initial(opts.birds, opts.seed, grid.side()));
-            for &row in &replay { reference.tick(&mut grid, row); }
-            #[cfg(feature="roc")]
+            for &row in &replay {
+                reference.tick(&mut grid, row);
+            }
+            #[cfg(feature = "roc")]
             if flight.pilot.is_some() {
-                assert_eq!(replay[1].separation,16);
-                assert_eq!(replay[4].separation,0);
-                assert_eq!(replay[7].cohesion,16);
-                assert_eq!(replay[10].cohesion,2);
+                assert_eq!(replay[1].separation, 16);
+                assert_eq!(replay[4].separation, 0);
+                assert_eq!(replay[7].cohesion, 16);
+                assert_eq!(replay[10].cohesion, 2);
                 println!("roc_window=pass commands=scatter,glide,regroup,migrate");
             }
             assert_eq!(host.snapshot(), reference.snapshot());
