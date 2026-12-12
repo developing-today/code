@@ -1,13 +1,17 @@
 """Regression tests for research-book navigation/rendered checks."""
 
-import runpy
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
-checker = runpy.run_path(str(Path(__file__).with_name("check-research-book.py")))
-prose_lines = checker["prose_lines"]
-check = checker["check"]
+SPEC = importlib.util.spec_from_file_location(
+    "check_research_book", Path(__file__).with_name("check-research-book.py")
+)
+checker = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(checker)
+prose_lines = checker.prose_lines
+check = checker.check
 
 
 class ProseLinesTests(unittest.TestCase):
@@ -45,9 +49,9 @@ class CheckTests(unittest.TestCase):
         (self.rendered / "research").mkdir(parents=True)
         for name in ("alpha.html", "beta.html", "evidence.txt"):
             (self.rendered / "research" / name).write_text("rendered\n")
-        self.original_book = checker["BOOK"]
-        checker["BOOK"] = self.book
-        self.addCleanup(checker.__setitem__, "BOOK", self.original_book)
+        self.original_book = checker.BOOK
+        checker.BOOK = self.book
+        self.addCleanup(setattr, checker, "BOOK", self.original_book)
 
     def test_source_only_and_rendered_books_pass(self):
         check(None)
