@@ -92,11 +92,18 @@ def _utf8_len(value):
         return None
 
 
-def label(value, limit=1024):
+def label(value, limit=1024, *, exact=False):
     if type(limit) is not int or not 1 <= limit <= 1024 * 1024:
         raise ValueError("missing or oversized label")
     size = _utf8_len(value) if isinstance(value, str) else None
     if size is None or not value.strip() or size > limit:
+        raise ValueError("missing or oversized label")
+    # Exact-spelling keys (relation, property key, source locator)
+    # refuse padded spellings (#23661): " cites" would otherwise be a
+    # lookalike key distinct from "cites" in exact-match lookups, the
+    # same class as names.py padded labels (#23646). Display text
+    # (file label, link note) keeps accepting padded prose.
+    if exact and value != value.strip():
         raise ValueError("missing or oversized label")
 
 
@@ -105,7 +112,7 @@ def _sources(sources):
             or not all(isinstance(source, str) for source in sources)):
         raise ValueError("sources must be a list of at most 64 strings")
     for source in sources:
-        label(source)
+        label(source, exact=True)
     return sorted(set(sources))
 
 
@@ -151,7 +158,7 @@ def validate(obj):
         if not isinstance(obj["sources"], list) or len(obj["sources"]) > 64:
             raise ValueError("bad sources")
         for source in obj["sources"]:
-            label(source)
+            label(source, exact=True)
         if obj["sources"] != sorted(set(obj["sources"])):
             raise ValueError("noncanonical sources")
     elif kind == "link":
@@ -165,12 +172,12 @@ def validate(obj):
             raise ValueError("expected canonical undirected endpoints")
         digest(obj["from"])
         digest(obj["to"])
-        label(obj["relation"], 128)
+        label(obj["relation"], 128, exact=True)
         if obj["note"] != "":
             label(obj["note"], 4096)
     elif kind == "property" and set(obj) == {"kind", "subject", "key", "value"}:
         digest(obj["subject"])
-        label(obj["key"], 128)
+        label(obj["key"], 128, exact=True)
         value = obj["value"]
         if not (type(value) is bool or (type(value) is int and abs(value) < 2**53)
                 or (isinstance(value, str) and _utf8_len(value) is not None
