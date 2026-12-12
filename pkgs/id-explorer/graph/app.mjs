@@ -39,7 +39,9 @@ function short(text, max = 18) {
 }
 
 function title(obj) {
-  return obj.kind === "file" ? obj.label : "Link · " + obj.relation;
+  if (obj.kind === "file") return obj.label;
+  if (obj.kind === "property") return obj.key + " = " + short(JSON.stringify(obj.value), 36);
+  return (obj.undirected ? "Shared link · " : "Link · ") + obj.relation;
 }
 
 function available(obj) {
@@ -94,9 +96,10 @@ function inventory() {
   const list = $("list");
   list.replaceChildren();
   for (const [id, obj] of state.objects) {
-    if (term && ![id, obj.label, obj.hash, obj.note, obj.relation, ...(obj.sources || [])]
+    if (term && ![id, obj.label, obj.hash, obj.note, obj.relation, obj.key, obj.value?.toString(), ...(obj.sources || [])]
       .some(s => s?.toLowerCase().includes(term))) continue;
-    const tag = obj.kind === "link" ? "Link" : available(obj) ? "On hand" : "Reference";
+    const tag = obj.kind === "property" ? "Property" : obj.kind === "link" ? "Link" :
+      available(obj) ? "On hand" : "Reference";
     list.append(selectButton(id, title(obj), tag + " · " + id.slice(-8)));
   }
   if (!list.childElementCount) list.append(el("p", term ? "No matches." : "No objects yet."));
@@ -110,25 +113,29 @@ function svg(tag, attrs, text) {
 }
 
 // Up to six unique neighbors. The list below retains every edge and direction.
-function map(links) {
+function map(links, properties) {
   const view = $("view");
   view.replaceChildren();
   const neighbors = new Map();
   const obj = state.objects.get(selected);
   if (obj.kind === "link") {
-    neighbors.set(obj.from, "from");
-    neighbors.set(obj.to, "to");
+    neighbors.set(obj.from, obj.undirected ? "end" : "from");
+    neighbors.set(obj.to, obj.undirected ? "end" : "to");
+  } else if (obj.kind === "property") {
+    neighbors.set(obj.subject, "describes");
   }
   for (const [, edge] of links) {
-    if (edge.from === selected) neighbors.set(edge.to, edge.relation + " →");
-    if (edge.to === selected) neighbors.set(edge.from, "← " + edge.relation);
+    if (edge.from === selected) neighbors.set(edge.to, (edge.undirected ? "↔ " : "→ ") + edge.relation);
+    if (edge.to === selected) neighbors.set(edge.from, (edge.undirected ? "↔ " : "← ") + edge.relation);
   }
+  for (const [id] of properties) if (!neighbors.has(id)) neighbors.set(id, "property");
   neighbors.delete(selected);
   const positions = [[437,150],[83,150],[397,45],[123,255],[123,45],[397,255]];
   function tile(id, x, y) {
     const item = state.objects.get(id);
     const group = svg("g", { role:"button", tabindex:0, "aria-label": title(item) });
-    const fill = id === selected ? "#ffd698" : item.kind === "link" ? "#dbd7ff" : "#c6eed7";
+    const fill = id === selected ? "#ffd698" : item.kind === "link" ? "#dbd7ff" :
+      item.kind === "property" ? "#b8d9fa" : "#c6eed7";
     group.append(svg("rect", { x:x-75, y:y-24, width:150, height:48, rx:15, fill }),
       svg("text", { x, y:y+5, fill:"#133932" }, short(title(item), 14)));
     group.addEventListener("click", () => choose(id));
@@ -149,11 +156,17 @@ function map(links) {
   if (!nearby.length) view.append(svg("text", { x:260, y:214, class:"verb" }, "No neighbors yet"));
 }
 
-function inspect(obj, links) {
-  map(links);
+function inspect(obj, links, properties) {
+  map(links, properties);
   $("name").textContent = title(obj);
   $("get").hidden = !available(obj);
-  $("info").textContent = obj.kind === "link" ? obj.note || "No annotation" :
+  $("subject").hidden = obj.kind !== "property";
+  if (obj.kind === "property") {
+    $("subject").textContent = "View subject · " + title(state.objects.get(obj.subject));
+    $("subject").onclick = () => choose(obj.subject);
+  }
+  $("info").textContent = obj.kind === "property" ? JSON.stringify(obj.value) :
+    obj.kind === "link" ? obj.note || "No annotation" :
     obj.size.toLocaleString() + " bytes · " + (available(obj) ? "Content verified" : "Reference only") +
     (obj.format === "record" ? " · Use the CLI to verify signatures" : "");
   $("preview").hidden = true;
@@ -168,12 +181,25 @@ function inspect(obj, links) {
   ids.replaceChildren("Object ID", el("code", selected));
   if (obj.hash) ids.append("Content ID", el("code", obj.hash));
   for (const source of obj.sources || []) ids.append("Source", el("code", source));
+  $("properties").replaceChildren();
+  for (const [id, property] of properties) {
+    const type = typeof property.value === "number" ? "integer" : typeof property.value;
+    $("properties").append(selectButton(id, title(property), type + " · " + id.slice(-8)));
+  }
+  if ($("attach").dataset.subject !== selected) {
+    resetProperty();
+    $("attach").dataset.subject = selected;
+  }
+  $("target").textContent = "On " + title(obj) + " · " + selected.slice(-8);
 }
 
 function render() {
   inventory();
   const links = [...state.objects].filter(([,obj]) => obj.kind === "link");
-  $("counts").textContent = (state.objects.size - links.length) + " files · " + links.length + " links";
+  const properties = [...state.objects].filter(([,obj]) => obj.kind === "property");
+  const fileCount = state.objects.size - links.length - properties.length;
+  $("counts").textContent = fileCount + " files · " + links.length + " links · " + properties.length + " properties";
+  $("v2").hidden = !properties.length && !links.some(([, edge]) => edge.undirected);
   const count = missing().length;
   $("missing").textContent = count + " missing";
   $("request").disabled = !count;
@@ -185,7 +211,7 @@ function render() {
   $("empty").hidden = Boolean(selected);
   $("view").toggleAttribute("hidden", !selected);
   $("inspector").hidden = !selected;
-  if (selected) inspect(state.objects.get(selected), links);
+  if (selected) inspect(state.objects.get(selected), links, properties.filter(([, p]) => p.subject === selected));
   const previous = $("to").value;
   for (const select of [$("from"), $("to")]) {
     select.replaceChildren();
@@ -203,7 +229,8 @@ function render() {
   for (const [id, edge] of links) {
     const from = title(state.objects.get(edge.from));
     const to = title(state.objects.get(edge.to));
-    relations.append(selectButton(id, from + " → " + edge.relation + " → " + to, edge.note));
+    const mark = edge.undirected ? " ↔ " : " → ";
+    relations.append(selectButton(id, from + mark + edge.relation + mark + to, edge.note));
   }
   if (!links.length) relations.append(el("p","Choose two objects and describe how they connect."));
 }
@@ -270,9 +297,48 @@ $("connect").onsubmit = event => {
     const delta = blank();
     const edge = { kind:"link", from:$("from").value, to:$("to").value,
       relation:$("relation").value.trim(), note:$("note").value.trim() };
+    const origin = edge.from;
+    if ($("direction").value === "undirected") {
+      edge.undirected = true;
+      if (edge.from > edge.to) [edge.from, edge.to] = [edge.to, edge.from];
+    }
     add(delta, edge);
-    commit(delta, edge.from, "Link saved in this tab. Export a pack to keep it.");
+    commit(delta, origin, "Link saved in this tab. Export a pack to keep it.");
     $("note").value = "";
+  });
+};
+function valueType() {
+  const type = $("type").value;
+  $("choice").hidden = type !== "boolean";
+  $("literal").hidden = type === "boolean";
+  $("value").placeholder = type === "integer" ? "Whole number" : "Text, including spaces";
+}
+
+function resetProperty() {
+  $("attach").reset();
+  $("editing").open = false;
+  valueType();
+}
+
+$("type").onchange = valueType;
+$("attach").onsubmit = event => {
+  event.preventDefault();
+  action(() => {
+    const delta = blank();
+    let value = $("value").value;
+    if ($("type").value === "boolean") value = $("boolean").value === "true";
+    if ($("type").value === "integer") {
+      if (!/^-?(0|[1-9][0-9]*)$/.test(value) || !Number.isSafeInteger(Number(value)))
+        throw new Error("Enter an integer between −9007199254740991 and 9007199254740991.");
+      value = Number(value);
+    }
+    const id = add(delta, { kind:"property", subject:selected, key:$("key").value, value });
+    if (state.objects.has(id)) {
+      status("This property already exists. Select it to add a link or a property of its own.");
+      return;
+    }
+    commit(delta, selected, "Property saved. Both types of pack include this value.");
+    resetProperty();
   });
 };
 $("sample").onclick = () => action(() => {

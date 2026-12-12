@@ -1,12 +1,13 @@
-// ID graph pack v1. The canonical bytes are shared with pkgs/id/scripts/graph/collection.py.
+// ID graph packs. The canonical bytes are shared with pkgs/id/scripts/graph/collection.py.
 import { blake3 } from "@noble/hashes/blake3.js";
 
 export const MAX_PACK = 16 << 20;
 const MAX_HEADER = 8 << 20;
 const MAX_OBJECTS = 1000;
 const utf8 = new TextEncoder();
-const magic = utf8.encode("id.graph-pack/v1\n");
-const prefix = magic.length + 4;
+const v1 = utf8.encode("id.graph-pack/v1\n");
+const v2 = utf8.encode("id.graph-pack/v2\n");
+const prefix = v1.length + 4;
 const rawId = /^content\/raw-blake3-256\.[0-9a-f]{64}$/;
 
 function requireValid(condition, message) {
@@ -63,13 +64,29 @@ function canonical(obj) {
     }
     return { format, hash, kind, label: name, size, sources: [...sources] };
   }
+  if (obj?.kind === "property") {
+    fields(obj, ["key", "kind", "subject", "value"]);
+    const { key, kind, subject, value } = obj;
+    checkId(subject);
+    label(key, 128);
+    requireValid(typeof value === "boolean" || Number.isSafeInteger(value) ||
+      (typeof value === "string" && value.length <= 4096 && !/[\ud800-\udfff]/u.test(value) &&
+        utf8.encode(value).length <= 4096), "Expected text up to 4 KiB, a safe integer or a boolean");
+    return { key, kind, subject, value };
+  }
   requireValid(obj?.kind === "link", "Unknown descriptor");
-  fields(obj, ["from", "kind", "note", "relation", "to"]);
+  const keys = ["from", "kind", "note", "relation", "to"];
+  if (Object.hasOwn(obj, "undirected")) keys.push("undirected");
+  fields(obj, keys);
   const { from, kind, note, relation, to } = obj;
   checkId(from);
   checkId(to);
   label(relation, 128);
   if (note !== "") label(note, 4096);
+  if (Object.hasOwn(obj, "undirected")) {
+    requireValid(obj.undirected === true && from <= to, "Expected a canonical undirected link");
+    return { from, kind, note, relation, to, undirected: true };
+  }
   return { from, kind, note, relation, to };
 }
 
@@ -103,16 +120,21 @@ function inventory(inputs, full) {
     }
   }
   const sorted = Object.create(null);
+  let magic = v1;
   for (const id of [...objects.keys()].sort()) {
     const obj = objects.get(id);
     if (obj.kind === "link") {
       requireValid(objects.has(obj.from) && objects.has(obj.to), "Unresolved link");
+      if (obj.undirected) magic = v2;
+    } else if (obj.kind === "property") {
+      requireValid(objects.has(obj.subject), "Unresolved property subject");
+      magic = v2;
     }
     sorted[id] = obj;
   }
   const header = utf8.encode(JSON.stringify({ full, objects: sorted }));
   requireValid(header.length <= MAX_HEADER, "Header exceeds 8 MiB");
-  return { objects, header, sizes };
+  return { objects, header, sizes, magic };
 }
 
 function checkBlob(hash, bytes, size) {
@@ -139,7 +161,7 @@ export function merge(a, b) {
 }
 
 export function pack(state, full = false) {
-  const { header, sizes } = inventory([state.objects], full);
+  const { header, sizes, magic } = inventory([state.objects], full);
   const hashes = full ? [...sizes.keys()].sort() : [];
   const total = hashes.reduce((n, hash) => n + sizes.get(hash), prefix + header.length);
   requireValid(total <= MAX_PACK, "Graph pack exceeds 16 MiB");
@@ -159,8 +181,8 @@ export function pack(state, full = false) {
 
 export function unpack(bytes) {
   requireValid(bytes instanceof Uint8Array && bytes.length >= prefix && bytes.length <= MAX_PACK &&
-    magic.every((byte, i) => bytes[i] === byte), "Invalid graph pack or exceeds 16 MiB");
-  const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(magic.length);
+    [v1, v2].some(m => m.every((byte, i) => bytes[i] === byte)), "Invalid graph pack or exceeds 16 MiB");
+  const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(v1.length);
   let offset = prefix + length;
   requireValid(length > 0 && length <= MAX_HEADER && offset <= bytes.length, "Invalid graph pack header length");
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(prefix, offset));
@@ -168,7 +190,8 @@ export function unpack(bytes) {
   requireValid(parsed?.objects && typeof parsed.objects === "object" && !Array.isArray(parsed.objects),
     "Invalid graph pack header");
   requireValid(Object.keys(parsed.objects).length <= MAX_OBJECTS, "Expected at most 1000 objects");
-  const { objects, sizes, header } = inventory([new Map(Object.entries(parsed.objects))], parsed.full);
+  const { objects, sizes, header, magic } = inventory([new Map(Object.entries(parsed.objects))], parsed.full);
+  requireValid(magic.every((byte, i) => bytes[i] === byte), "Graph pack version does not match its contents");
   // Byte equality rejects duplicate keys, noncanonical escaping, extra fields and whitespace.
   requireValid(header.length === length && header.every((byte, i) => bytes[prefix + i] === byte),
     "Noncanonical graph pack header");

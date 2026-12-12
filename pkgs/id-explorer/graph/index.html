@@ -41,7 +41,7 @@
     <div class="workspace">
       <section class="library">
         <h2>Collection</h2>
-        <input id="filter" type="search" aria-label="Filter objects" placeholder="Find a file, source or link">
+        <input id="filter" type="search" aria-label="Filter objects" placeholder="Find a file, link or property">
         <div id="list"></div>
         <details id="new"><summary>＋ Write a note</summary>
           <form id="compose">
@@ -65,6 +65,25 @@
           <div class="bar"><h3 id="name"></h3><button id="get">Save file</button></div>
           <p id="info"></p>
           <pre id="preview" hidden></pre>
+          <button id="subject" hidden></button>
+          <div id="properties" aria-label="Properties"></div>
+          <details id="editing"><summary>＋ Add a property</summary>
+            <form id="attach">
+              <p id="target"></p>
+              <div class="fields">
+                <label>Key<input id="key" placeholder="confidence" required maxlength="128"></label>
+                <label>Type<select id="type">
+                  <option value="text">Text</option>
+                  <option value="integer">Integer</option>
+                  <option value="boolean">Boolean</option>
+                </select></label>
+              </div>
+              <label id="literal">Value<textarea id="value" maxlength="4096" rows="2"></textarea></label>
+              <label id="choice" hidden>Value<select id="boolean"><option>true</option><option>false</option></select></label>
+              <small>Every distinct value gets an ID. Earlier values stay in the collection.</small>
+              <button id="save-property">Add property</button>
+            </form>
+          </details>
           <details><summary>IDs and sources</summary><div id="ids"></div></details>
         </div>
       </section>
@@ -73,8 +92,12 @@
         <form id="connect">
           <label>From<select id="from" required></select></label>
           <label>Relationship<input id="relation" list="verbs" placeholder="describes" required maxlength="128"></label>
-          <datalist id="verbs"><option>describes</option><option>cites</option><option>derived-from</option><option>reply</option><option>part-of</option></datalist>
+          <datalist id="verbs"><option>describes</option><option>cites</option><option>derived-from</option><option>reply</option><option>part-of</option><option>related</option></datalist>
           <label>To<select id="to" required></select></label>
+          <label>Direction<select id="direction">
+            <option value="directed">→ One way</option>
+            <option value="undirected">↔ One shared link</option>
+          </select></label>
           <label>Annotation <small>optional</small><textarea id="note" rows="3" maxlength="4096"></textarea></label>
           <button id="link" class="solid">Create link</button>
         </form>
@@ -85,7 +108,8 @@
       </section>
       <section class="share">
         <h2>Take a copy</h2>
-        <p>Both packs include labels, sources, links and annotations. Only the complete pack includes your original files and note text.</p>
+        <p>Both packs include labels, sources, links, annotations and all property values. Only the complete pack includes your original files and note text.</p>
+        <p id="v2" hidden>Properties and shared links require a reader that supports graph packs v2.</p>
         <div class="tools"><button id="refs">References only</button><button id="full" class="solid">Complete pack</button></div>
         <details><summary>Fill in missing files</summary>
           <p>Merge a complete pack, or add the original files. Matching bytes fill every reference. For larger collections, send the missing list to the person with the ID graph CLI.</p>

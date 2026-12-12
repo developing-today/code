@@ -39,6 +39,14 @@ textarea { resize:vertical; display:block }
 form { display:grid; gap:.8rem }
 form label { font-size:.86rem; font-weight:650; min-width:0 }
 form label > *:not(small) { margin-top:.25rem }
+.fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(7.6rem,.5fr); gap:.65rem }
+#target,#v2 { font-size:.87rem }
+#v2 { margin-top:.6rem }
+#properties { display:flex; flex-wrap:wrap; gap:.4rem; max-height:12rem; overflow:auto }
+#properties:not(:empty) { padding:.25rem; margin:.65rem -.25rem 0 }
+#properties button { text-align:left; background:#edf4fa; border-color:#bed1e3; overflow-wrap:anywhere }
+#properties button:hover { background:#e2eafb }
+#info,#properties button { white-space:pre-wrap }
 #list,#relations { max-height:24rem; overflow:auto; padding:.25rem; margin: .45rem -.25rem 0 }
 #list button,#relations button { display:block; width:100%; text-align:left; border-color:transparent; overflow-wrap:anywhere; margin:.15rem 0; padding:.55rem .62rem; background:transparent }
 #list button[aria-pressed=true],#relations button[aria-pressed=true] { background:#e3f1e8; border-color:#b4d7c1 }

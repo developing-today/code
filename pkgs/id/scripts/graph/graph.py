@@ -13,7 +13,10 @@ from pyoxigraph import DefaultGraph, QueryBoolean, QuerySolutions, QueryResultsF
 import atlas_graph
 import exchange
 import local_vectors
+import match_syntax
+import patterns
 import signed_names
+import tigergraph
 from collection import Collection, decode, exclusive_output
 from names import resolve
 from projection import add_hits, project, query, searchable
@@ -43,6 +46,11 @@ def parser():
     command("list", "show object IDs and cache placement")
     link = command("link", "annotate a relationship", "subject", "relation", "target")
     link.add_argument("--note", default="")
+    link.add_argument("--undirected", action="store_true", help="one symmetric fact")
+    command("property", "attach a JSON string, boolean or safe integer", "subject", "key", "value")
+    command("show", "inspect a descriptor and its direct properties", "id")
+    command("match", "read one indexed GQL/Cypher-style MATCH pattern", "pattern")
+    command("tigergraph", "export an offline GSQL bundle into a new directory", "path")
     pack = command("pack", "write a new reference pack", "path")
     pack.add_argument("--full", action="store_true", help="require and include all selected payloads")
     command("missing", "print the hashes of missing or corrupt payloads as JSON")
@@ -116,7 +124,15 @@ def run(c, a):
                     row["placement"] = c.placement(obj["hash"])
                 print(json.dumps(row))
         case "link":
-            print(c.link(a.subject, a.relation, a.target, a.note))
+            print(c.link(a.subject, a.relation, a.target, a.note, undirected=a.undirected))
+        case "property":
+            print(c.annotate(a.subject, a.key, a.value))
+        case "show":
+            print(json.dumps(patterns.show(c, a.id)))
+        case "match":
+            print(json.dumps(patterns.match(c, a.pattern), ensure_ascii=False))
+        case "tigergraph":
+            print(tigergraph.export(c, a.path))
         case "pack":
             requested = load(a.requested, 8 << 20) if a.requested else None
             if a.requested is not None and not isinstance(requested, list):
@@ -166,6 +182,10 @@ def main():
     ):
         p.error("--vectors, --embed-local and --atlas-binary require --search")
     try:
+        if args.action == "match":
+            args.pattern = match_syntax.parse(args.pattern)
+        if args.action == "property":
+            args.value = decode(args.value.encode())
         with closing(Collection(args.store, args.inline)) as collection:
             run(collection, args)
     except (OSError, ValueError, KeyError, RuntimeError, SyntaxError, RecursionError,
