@@ -160,6 +160,65 @@ class TranscriptOracleTests(unittest.TestCase):
                 })
         self.assertEqual((position, cleared, phase), (exit_cell, setup["required_clears"], "escaped"))
 
+    def test_sketch_redo_keeps_original_tombstone_and_uses_fresh_id(self):
+        case = next(case for case in self.vectors["scenarios"] if case["id"] == "sketch/redo-as-new-stroke")
+        actor = case["setup"]["actor"]
+        self.assertEqual(case["initial"], {"visible_strokes": [], "tombstones": []})
+        draft = []
+        retained = {}
+        tombstones = set()
+        applied = set()
+        for step in case["steps"]:
+            with self.subTest(step=step["n"]):
+                event = step["input"]
+                kind = event["kind"]
+                if kind == "BeginDraft":
+                    self.assertFalse(draft)
+                    draft = [list(event["at"])]
+                    outcome = "preview-only"
+                elif kind == "AppendDraftVertices":
+                    self.assertTrue(draft)
+                    draft.extend(list(vertex) for vertex in event["points"])
+                    outcome = "preview-only"
+                elif kind == "ConfirmStroke":
+                    self.assertTrue(draft)
+                    self.assertNotIn(event["id"], retained)
+                    retained[event["id"]] = {
+                        "id": event["id"], "author": actor, "points": draft, "copy_of": None,
+                    }
+                    draft = []
+                    outcome = "added"
+                elif kind == "UndoOwnStroke":
+                    identifier = event["id"]
+                    self.assertEqual(retained[identifier]["author"], actor)
+                    self.assertNotIn(identifier, tombstones)
+                    tombstones.add(identifier)
+                    outcome = "tombstoned"
+                elif kind == "CopyOwnStroke":
+                    source = event["copy_of"]
+                    self.assertIn(source, tombstones)
+                    self.assertEqual(retained[source]["author"], actor)
+                    self.assertNotIn(event["id"], retained)
+                    retained[event["id"]] = {
+                        "id": event["id"], "author": actor,
+                        "points": [list(vertex) for vertex in retained[source]["points"]],
+                        "copy_of": source,
+                    }
+                    outcome = "added-with-fresh-id"
+                else:
+                    self.assertEqual(kind, "Redeliver")
+                    self.assertIn(event["ref"], applied)
+                    outcome = "already-folded"
+
+                if "event" in event:
+                    self.assertNotIn(event["event"], applied)
+                    applied.add(event["event"])
+                self.assertEqual(step["outcome"], outcome)
+                self.assertEqual(step["after"], {
+                    "visible_strokes": [row for key, row in retained.items() if key not in tombstones],
+                    "tombstones": sorted(tombstones),
+                })
+
     def test_replay_and_reopen_point_to_earlier_commits(self):
         for case in self.vectors["scenarios"]:
             seen = set()
