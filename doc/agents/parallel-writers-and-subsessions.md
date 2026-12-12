@@ -4,7 +4,7 @@
 
 These apply whenever other agents may share the repository. Reasons and detail: [`planning/workflow/collaboration.md`](../../planning/workflow/collaboration.md).
 
-- **Boot:** `source /home/user/.local/share/plaza-tools/git-env.sh` (commits fail without it), then a fresh worktree from `origin/<base>`. Push the empty branch first; open the PR after the first commit.
+- **Boot:** `source /home/user/.local/share/plaza-tools/git-env.sh` (commits fail without it), then a fresh worktree from `origin/<base>`. Push the empty branch first, with the branch name explicit: `git push -u origin <branch>`; open the PR after the first commit. Never `git push -u origin HEAD`: the remote interprets the destination as a branch literally named `HEAD` and the push fails (`Did you mean to create a new branch by pushing to 'HEAD:refs/heads/HEAD'?` — three sessions hit this on new-worktree bootstrap, #23218).
 - **One writer per file.** Wide files (`AGENTS.md`, `doc/README.md`, indexes, a package's `main.md` and `design.md`) change only by PR from your own branch.
 - **Add-only records are new files** (notes, receipts, decisions), or one line in a union-merged `changes.md`. Never append to a shared file by hand.
 - **Never** `git stash` (all worktrees share it; use a WIP commit), force push, rebase, `git add .` (stage explicit paths), `gc`/`prune` or `sudo`. Merge commits only; merge the base in before opening or landing a PR.
