@@ -144,7 +144,7 @@ jobs:
           node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
           nix-shell starter-tools.nix --run 'bash build-starter.sh'
           npm install --no-save --no-audit --no-fund playwright-core@1.63.0
-          nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/unit-price-browser.mjs'
+          ID_CANDIDATE_SHA="$(git rev-parse HEAD)" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/unit-price-browser.mjs'
           node test/store-worker.mjs
           node ../id/examples/roc-web-wasm/test/portions.mjs
 

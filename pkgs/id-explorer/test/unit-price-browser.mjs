@@ -7,9 +7,12 @@ import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 
 if (process.argv.length !== 2) throw new Error("usage: node test/unit-price-browser.mjs");
+const candidateSha = process.env.ID_CANDIDATE_SHA;
+assert.match(candidateSha || "", /^[0-9a-f]{40}$/, "ID_CANDIDATE_SHA must be the target checkout SHA");
+const appId = "unit-price";
 const base = "https://id.test/try/player/";
 const catalog = JSON.parse(await readFile("built/try/player/catalog.json", "utf8"));
-assert.ok(catalog.some(app => app.id === "unit-price" && app.title === "Unit Price"), "stable packaged app id");
+assert.ok(catalog.some(app => app.id === appId && app.title === "Unit Price"), "stable packaged app id: " + appId);
 const assets = {
   async fetch(req) {
     assert.ok(req.url.startsWith(base), req.url);
@@ -37,19 +40,21 @@ try {
       await route.abort();
     }
   });
-  await page.goto(base + "?app=unit-price");
+  await page.goto(base + "?app=" + encodeURIComponent(appId));
   await page.waitForSelector('body[data-state="ready"]');
   assert.equal(await page.textContent("#title"), "Unit Price");
-  assert.deepEqual(wasm, [base + "apps/unit-price-web.wasm"]);
-  await page.fill("#command", "compare 6 3 8 2");
+  assert.deepEqual(wasm, [base + "apps/" + appId + "-web.wasm"]);
+  await page.fill("#command", "compare 3.75 12 6.50 24");
   await page.press("#command", "Enter");
   const surface = page.locator("#surface");
-  await surface.getByText("A costs less per unit", { exact: true }).waitFor();
-  assert.match(await surface.innerText(), /A costs \$2\.0000 per unit/);
-  assert.match(await surface.innerText(), /B costs \$4\.0000 per unit/);
+  await surface.getByText("B costs less per unit", { exact: true }).waitFor();
+  const visible = await surface.innerText();
+  assert.ok(visible.includes("B costs less per unit"), visible);
+  assert.ok(visible.includes("A costs $0.3125 per unit"), visible);
+  assert.ok(visible.includes("B costs $0.2708 per unit"), visible);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "narrow viewport overflow");
   assert.deepEqual(errors, []);
-  console.log("Verified packaged Unit Price comparison at 360px");
+  console.log("Verified packaged Unit Price comparison at 360px", JSON.stringify({ candidateSha, appId }));
   await page.close();
 } finally {
   await browser.close();
