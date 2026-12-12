@@ -24,7 +24,7 @@ The first bounded slice implements room-to-room movement in the pure game reduce
 
 `OrderStair` creates a bounded-domain work order for `stair_01` or `stair_12`, assigning a monotonically increasing insertion ID and recording numeric priority/readiness. Invalid or duplicate stair orders are refused without changing the links or ledger. `ReadyOrder` marks a pending order ready. Each `Step` advances the manual clock once and completes at most one ready order, selected by lowest numeric priority and then lowest insertion ID. A completed stair costs one basalt block; unready and unaffordable orders do not change links or ledger. Roc expects cover first-insertion ties, priority ordering, one-order-per-step, resource conservation, rejected orders, and unready/unaffordable behavior.
 
-Verification status: implementation and inline expects are committed locally; the pinned Roc baseline is running as Fleet handle `fp_0f01e1d15f0c7fecc8febbede2c0a8c8` (run `48995070071`) against the test-only remote ref. No passing-test claim is made until that exact run reaches terminal, after which the implementation will be pushed and tested.
+Verification status: the red-first baseline is terminal. Fleet run `48995070071` tested the test-only ref `b9366b77c164` and reported 36 passed, 8 expected stair/work-order expect failures, and zero compiler errors. The implementation and inline expects are committed locally; the implementation will now be pushed for the pinned Roc test.
 
 ## Remaining before Basalt Borough is complete
 
