@@ -1,4 +1,4 @@
-//! Optional matched-budget experiment. The normal interactive hosts are unchanged.
+//! Optional matched-budget experiment. Caches stay with the store that created them.
 use super::*;
 use crate::model::{initial,parse_plan};
 type Result<T> = std::result::Result<T,Box<dyn std::error::Error>>;
@@ -13,14 +13,14 @@ struct Cached {
     write: QueryState<(&'static mut Position, &'static mut Velocity)>,
 }
 
-struct Trial {
-    host: Host,
+pub(crate) struct Trial {
+    pub(crate) host: Host,
     cache: Option<Box<Cached>>,
     parallel: bool,
 }
 
 impl Trial {
-    fn prepare(mut host: Host, parallel: bool) -> Self {
+    pub(crate) fn prepare(mut host: Host, parallel: bool) -> Self {
         let cache = match &mut host.store {
             Storage::Bevy(w) => Some(Box::new(Cached {
                 read:w.query(),
@@ -32,7 +32,7 @@ impl Trial {
     }
 
     /// Accumulation, field resolution, movement and the whole tick in nanoseconds.
-    fn tick(&mut self, grid: &mut Grid, rule:Rule) -> Result<[u64;4]> {
+    pub(crate) fn tick(&mut self, grid: &mut Grid, rule:Rule) -> Result<[u64;4]> {
         let start=Instant::now();
         grid.clear();
         match (&mut self.host.store, &mut self.cache) {
@@ -84,7 +84,7 @@ impl Trial {
     }
 }
 
-fn warm(threads:usize, backend:Backend) -> Result<()> {
+pub(crate) fn warm(threads:usize, backend:Backend) -> Result<()> {
     if threads > 1 {
         rayon::ThreadPoolBuilder::new().num_threads(threads).build_global()?;
         rayon::broadcast(|_| ());
@@ -148,4 +148,36 @@ pub fn sample(args: Vec<String>) -> Result<()> {
     println!("{{\"switch_ns\":{},\"cache_ns\":{},\"peak_kib\":{},\"ticks_ns\":{:?}}}",
          (constructed-start).as_nanos(),(prepared-constructed).as_nanos(),peak,times);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rebuild_query_state_for_every_store_transition() -> Result<()> {
+        ComputeTaskPool::get_or_init(||TaskPoolBuilder::new().num_threads(2).build());
+        let plan = parse_plan(include_str!("../../../flock-roc/migration.flock"))?;
+        let mut grid = Grid::new(5099);
+        let input = initial(5099, 7, grid.side());
+        let mut reference = Host::new(Backend::Packed,input.clone());
+        let mut expected = Vec::new();
+        for &step in &plan[..6] {
+            reference.tick(&mut grid,step);
+            expected.push(reference.snapshot());
+        }
+        for a in Backend::ALL {
+            for b in Backend::ALL {
+                let mut active=Trial::prepare(Host::new(a,input.clone()),a!=Backend::Packed);
+                for (i,state) in expected.iter().enumerate() {
+                    if i==3 {
+                        active=Trial::prepare(Host::new(b,active.host.snapshot()),b!=Backend::Packed);
+                    }
+                    active.tick(&mut grid,plan[i])?;
+                    assert!(active.host.snapshot()==*state,"{a:?} -> {b:?} at tick {i}");
+                }
+            }
+        }
+        Ok(())
+    }
 }
