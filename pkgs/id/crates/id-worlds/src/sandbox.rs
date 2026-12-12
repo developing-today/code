@@ -4387,8 +4387,9 @@ mod tests {
 
     #[test]
     fn bytes_per_frame_baseline_for_checked_in_examples() {
-        // F11.9 baseline: the full-screen frame size each checked-in example
-        // produces at rest (seed 7), at the two reference viewports. These
+        // F11.9 baseline: the full-screen frame size each of the eight
+        // checked-in examples produces at rest (seed 7), at the two reference
+        // viewports. These
         // numbers are the baseline Phase 12 delta frames (F12.11) must beat;
         // the committed table lives in
         // doc/2026-10-27T00-00-00Z_baseline_bytes_per_frame.md.
@@ -4414,6 +4415,10 @@ mod tests {
             (
                 "roc-screen",
                 include_bytes!("../../../examples/roc-screen/roc-screen.wasm"),
+            ),
+            (
+                "roc-text-counter",
+                include_bytes!("../../../examples/roc-text-counter/text-counter.wasm"),
             ),
             (
                 "territory",
