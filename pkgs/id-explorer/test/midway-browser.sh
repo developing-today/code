@@ -17,7 +17,7 @@ cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
 node --input-type=module - "$dest" <<'JS'
 import { midway } from "../id/examples/roc-web-wasm/web/midway.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
-const games = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>midway.has(x.id));
+const games = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>midway.has(x.id) || x.id === "copper-current");
 writeFileSync(process.argv[2]+"/player/catalog.json", JSON.stringify(games));
 JS
 mapfile -t ids < <(node -e 'for (const row of require(process.argv[1])) console.log(row.id)' "$dest/player/catalog.json")
