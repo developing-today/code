@@ -34,7 +34,12 @@ root="${2:-}"
 manifest="${3:-}"
 src="${4:-}"
 
-if [ -z "$cmd" ] || [ -z "$root" ] || [ -z "$manifest" ]; then
+case "$cmd" in
+snapshot) [ "$#" -eq 3 ] || { echo "usage: $0 snapshot <repo-root> <manifest-file>" >&2; exit 2; } ;;
+verify) [ "$#" -eq 4 ] || { echo "usage: $0 verify <repo-root> <manifest-file> <flake-source-dir>" >&2; exit 2; } ;;
+*) echo "usage: $0 snapshot|verify <repo-root> <manifest-file> [flake-source-dir]" >&2; exit 2 ;;
+esac
+if [ -z "$root" ] || [ -z "$manifest" ]; then
   echo "usage: $0 snapshot|verify <repo-root> <manifest-file> [flake-source-dir]" >&2
   exit 2
 fi
@@ -65,6 +70,16 @@ digest_tree() {
   local tree="$1"
   (
     cd "$tree"
+    # Non-regular entries (FIFO/socket/device) are divergence too: name
+    # them instead of silently skipping them in the manifest compare.
+    if ! find . ! -type d ! -type l ! -type f -print | grep -q .; then
+      :
+    else
+      find . ! -type d ! -type l ! -type f -print | LC_ALL=C sort | while IFS= read -r p; do
+        echo "source snapshot guard: non-regular entry in $tree: ${p#./}" >&2
+      done
+      return 1
+    fi
     find . -type l -o -type f | LC_ALL=C sort | while IFS= read -r p; do
       rel="${p#./}"
       if [ -L "$p" ]; then

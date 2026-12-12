@@ -295,4 +295,11 @@ if grep -q "vendor/bad" "$TMP/vendored.out"; then
 fi
 echo "pass: a vendored crate under vendor/ is out of scope"
 
+# --- 12. Argument contract (#23723): empty ROOT / empty PACKAGE_DIR.
+for spec in '"" pkgs/demo' '"$TMP/empty" ""' '"/nonexistent-be792" pkgs/demo'; do
+  set +e; eval "bash \"$SCRIPT\" $spec" >/dev/null 2>&1; rc=$?; set -e
+  [ "$rc" -eq 2 ] || { echo "FAIL: bad arguments ($spec): expected exit 2, got $rc"; exit 1; }
+done
+echo "pass: empty ROOT / empty PACKAGE_DIR refused with exit 2"
+
 echo "check-rust-module-reach: all contract tests passed"
