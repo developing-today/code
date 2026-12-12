@@ -112,5 +112,18 @@ class CatalogueTests(unittest.TestCase):
             validate_catalogue(self.path)
 
 
+    def test_padded_control_dispositions_and_case_variant_duplicates_fail(self):
+        # Boundary (#23916): dispositions are unpadded printable
+        # text, and a case-variant provider name is a duplicate.
+        for disposition in ("  padded  ", "garbage\nforged: OK", "\x1b[31mred"):
+            with self.subTest(disposition=repr(disposition)):
+                self.write(self.entry | {"web": disposition})
+                with self.assertRaisesRegex(ValueError, "web needs an explicit disposition"):
+                    validate_catalogue(self.path)
+        self.write(self.entry, self.entry | {"name": "TEST.PROVIDER"})
+        with self.assertRaisesRegex(ValueError, "duplicate provider"):
+            validate_catalogue(self.path)
+
+
 if __name__ == "__main__":
     unittest.main()

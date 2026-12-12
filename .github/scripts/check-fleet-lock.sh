@@ -17,8 +17,9 @@
 #
 # Usage: check-fleet-lock.sh [MANIFEST]
 #   MANIFEST defaults to pkgs/fleet/Cargo.toml in this repo.
-#   Extra cargo flags (for example --offline) can be passed in
-#   FLEET_LOCK_CARGO_FLAGS.
+#   FLEET_LOCK_CARGO_FLAGS may carry --offline/--frozen only; any
+#   other flag is a usage error, because flags such as --no-deps
+#   would skip the resolution this guard exists to check (#23913).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -37,15 +38,37 @@ fi
 if [ "$#" -eq 1 ]; then
   case "$1" in
   -*)
-    echo "::error::fleet lock guard: MANIFEST must be a path, got option-like argument: $1" >&2
+    printf '::error::fleet lock guard: MANIFEST must be a path, got option-like argument: %q\n' "$1" >&2
     exit 2
     ;;
   esac
 fi
 MANIFEST="${1:-$ROOT/pkgs/fleet/Cargo.toml}"
 
+# Flag seam (#23913): tokenize without glob expansion and allowlist
+# only the flags that cannot weaken the locked resolution. Anything
+# else (for example --no-deps, which certifies a stale lock, or a
+# glob that expands to cwd filenames) is a usage error.
+cargo_flags=()
+flags_text="${FLEET_LOCK_CARGO_FLAGS:-}"
+flags_text="${flags_text//$'\n'/ }"
+flags_text="${flags_text//$'\r'/ }"
+flags_text="${flags_text//$'\t'/ }"
+if [ -n "${flags_text// /}" ]; then
+  read -ra cargo_flags <<<"$flags_text"
+  for flag in "${cargo_flags[@]}"; do
+    case "$flag" in
+    --offline | --frozen) ;;
+    *)
+      printf '::error::fleet lock guard: unsupported FLEET_LOCK_CARGO_FLAGS entry: %q (only --offline/--frozen)\n' "$flag" >&2
+      exit 2
+      ;;
+    esac
+  done
+fi
+
 if [ ! -f "$MANIFEST" ]; then
-  echo "::error::fleet lock guard: manifest not found: $MANIFEST"
+  printf '::error::fleet lock guard: manifest not found: %q\n' "$MANIFEST"
   exit 1
 fi
 if ! command -v cargo >/dev/null 2>&1; then
@@ -53,17 +76,16 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
-# shellcheck disable=SC2086 # FLEET_LOCK_CARGO_FLAGS is a flag list.
-if out=$(cargo metadata --locked --format-version 1 ${FLEET_LOCK_CARGO_FLAGS:-} \
+if out=$(cargo metadata --locked --format-version 1 ${cargo_flags[@]+"${cargo_flags[@]}"} \
   --manifest-path "$MANIFEST" 2>&1 >/dev/null); then
-  echo "fleet lock guard: OK — $(dirname "$MANIFEST")/Cargo.lock matches the resolved workspace"
+  printf 'fleet lock guard: OK — %q/Cargo.lock matches the resolved workspace\n' "$(dirname "$MANIFEST")"
   exit 0
 fi
 
 echo "$out" | tail -20
 if printf '%s' "$out" | grep -qE 'lock file .*needs to be updated|cannot update the lock file|--locked was passed'; then
-  echo "::error::fleet lock guard: $(dirname "$MANIFEST")/Cargo.lock is stale against the manifests it resolves (often an atlas-search crate gained a dependency). Fix: cargo update --workspace --manifest-path $MANIFEST, then commit the lock."
+  printf '::error::fleet lock guard: %q/Cargo.lock is stale against the manifests it resolves (often an atlas-search crate gained a dependency). Fix: cargo update --workspace --manifest-path %q, then commit the lock.\n' "$(dirname "$MANIFEST")" "$MANIFEST"
 else
-  echo "::error::fleet lock guard: cargo could not resolve $MANIFEST (see the output above)"
+  printf '::error::fleet lock guard: cargo could not resolve %q (see the output above)\n' "$MANIFEST"
 fi
 exit 1

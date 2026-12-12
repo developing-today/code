@@ -71,9 +71,11 @@ def _validate_rows(catalogue: Path) -> int:
                 raise ValueError(
                     f"{prefix}: empty, padded or control-character provider name"
                 )
-            if name in names:
+            # Provider names are dotted lowercase identifiers; a
+            # case-variant row is the same provider twice (#23916).
+            if name.casefold() in names:
                 raise ValueError(f"{prefix}: duplicate provider {name}")
-            names.add(name)
+            names.add(name.casefold())
             prefix = f"{prefix} ({name})"
             if row["kind"] not in KINDS:
                 raise ValueError(f"{prefix}: unknown kind {row['kind']!r}")
@@ -100,7 +102,12 @@ def _validate_rows(catalogue: Path) -> int:
                 ):
                     raise ValueError(f"{prefix}: {column} needs a source URL")
             for target in TARGETS:
-                if not row[target].strip():
+                disposition = row[target]
+                if (
+                    not disposition
+                    or disposition != disposition.strip()
+                    or not disposition.isprintable()
+                ):
                     raise ValueError(f"{prefix}: {target} needs an explicit disposition")
 
     if not names:
@@ -115,7 +122,7 @@ def main() -> int:
     try:
         count = validate_catalogue(args.catalogue)
     except (OSError, UnicodeError, csv.Error, ValueError) as error:
-        print(f"{args.catalogue}: {error}", file=sys.stderr)
+        print(f"{args.catalogue!r}: {error}", file=sys.stderr)
         return 1
     print(f"validated {count} capability rows; target dispositions remain as recorded")
     return 0
