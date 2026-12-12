@@ -122,4 +122,27 @@ bash "$root/attach-scheduled-issues-to-epic.sh" \
   --repo Developing-Today/Code --bolt 606
 grep -F 'issue edit 606 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
 
+# Token boundary (#23861): whitespace-only/padded GH_TOKEN fails
+# closed naming GH_TOKEN, with no gh calls and without echoing it.
+: >"$GH_CALLS"
+for bad_token in "   " " padded-secret" "padded-secret " "$(printf 'pad\tded-secret')"; do
+  set +e
+  out=$(GH_TOKEN="$bad_token" bash "$root/attach-scheduled-issues-to-epic.sh" \
+    --repo developing-today/code --bolt 707 2>&1)
+  code=$?
+  set -e
+  if [[ $code -eq 0 ]]; then
+    echo "FAIL: malformed GH_TOKEN accepted" >&2; exit 1
+  fi
+  case "$out" in
+  *GH_TOKEN*) ;;
+  *) echo "FAIL: malformed GH_TOKEN error does not name GH_TOKEN: $out" >&2; exit 1 ;;
+  esac
+  case "$out" in
+  *padded-secret* | *ded-secret*)
+    echo "FAIL: malformed GH_TOKEN error echoes the token" >&2; exit 1 ;;
+  esac
+done
+test ! -s "$GH_CALLS"
+
 echo "scheduled issue lineage test: passed (oracle: mocked label and addSubIssue calls plus workflow wiring)"
