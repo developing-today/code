@@ -625,6 +625,54 @@ class WriteGuardTests24105(unittest.TestCase):
 
             with patch.object(Path, "write_text", flaky):
                 self.assertEqual(check_issues.main(argv), 2)
+class InventoryValidationTests24104(unittest.TestCase):
+    """#24104: bogus override/repo class/watch and duplicate
+    overrides are named FetchErrors, never silent last-won."""
+
+    def _inv(self, overrides="", repo_lines="    class: owned\n    watch: issues\n"):
+        return (
+            "version: 1\noverrides:\n" + overrides
+            + "repos:\n  - name: acme/widgets\n" + repo_lines
+        )
+
+    def test_bogus_override_watch_rejected(self):
+        inv = self._inv("  acme/widgets:\n    watch: bogus-watch\n")
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_bogus_override_class_rejected(self):
+        inv = self._inv("  acme/widgets:\n    class: bogus-class\n")
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_duplicate_override_header_rejected(self):
+        inv = self._inv(
+            "  acme/widgets:\n    watch: inventory-only\n"
+            "  acme/widgets:\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_duplicate_override_key_rejected(self):
+        inv = self._inv(
+            "  acme/widgets:\n    watch: issues\n    watch: inventory-only\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_bogus_repo_watch_and_duplicate_repo_key_rejected(self):
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(
+                self._inv(repo_lines="    watch: sometimes\n")
+            )
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(
+                self._inv(repo_lines="    watch: issues\n    watch: issues\n")
+            )
+
+    def test_valid_override_still_wins(self):
+        inv = self._inv("  acme/widgets:\n    watch: inventory-only\n")
+        self.assertEqual(check_issues.parse_inventory(inv), [])
 
 
 if __name__ == "__main__":

@@ -180,6 +180,23 @@ else
   echo "ok: a newline ROOT cannot forge an OK verdict line"
 fi
 
+# Symlink anchor (#24080): invoking a symlinked copy with no ROOT
+# must check the script's own (clean) tree, not the decoy tree
+# beside the symlink (which carries a banned root file).
+ANCHOR_REAL="$TMP/anchor-real"
+mkdir -p "$ANCHOR_REAL/.github/scripts"
+: >"$ANCHOR_REAL/README.md"
+cp "$CHECK" "$ANCHOR_REAL/.github/scripts/check-root-status-files.sh"
+mkdir -p "$TMP/anchor-decoy/.github/scripts"
+: >"$TMP/anchor-decoy/TASK_COMPLETE.md"
+ln -s "$ANCHOR_REAL/.github/scripts/check-root-status-files.sh" \
+  "$TMP/anchor-decoy/.github/scripts/check-root-status-files.sh"
+if bash "$TMP/anchor-decoy/.github/scripts/check-root-status-files.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation checks the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should check the script tree"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-root-status-files.test: $failures failure(s)"
   exit 1

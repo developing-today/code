@@ -246,6 +246,21 @@ expect_usage_error "extra argument" "$GOOD" extra
 expect_usage_error "non-directory ROOT" "$TMP/does-not-exist"
 expect_usage_error "option-like ROOT" --root
 
+# Symlink anchor (#24080): invoking a symlinked copy with no ROOT
+# must check the script's own tree, not the decoy tree beside the
+# symlink (which has none of the contract files).
+ANCHOR_REAL="$TMP/anchor-real"
+make_fixture "$ANCHOR_REAL"
+cp "$CHECK" "$ANCHOR_REAL/.github/scripts/check-fleet-smoke.sh"
+mkdir -p "$TMP/anchor-decoy/.github/scripts"
+ln -s "$ANCHOR_REAL/.github/scripts/check-fleet-smoke.sh" \
+  "$TMP/anchor-decoy/.github/scripts/check-fleet-smoke.sh"
+if bash "$TMP/anchor-decoy/.github/scripts/check-fleet-smoke.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation checks the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should check the script tree"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-smoke.test: $failures failure(s)"
   exit 1

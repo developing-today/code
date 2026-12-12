@@ -33,7 +33,15 @@ build-apk | start-host | drive) ;;
   ;;
 esac
 
-repo=$(cd "$(dirname "$0")/../.." && pwd)
+# Symlink anchor (#24082): resolve the script file before anchoring
+# the repo root, or a symlinked invocation builds/writes in the
+# decoy tree beside the symlink. Fail closed before any side effect.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path || ! -f $script_path ]]; then
+  echo "id-android-tap-demo: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+repo=$(cd "$(dirname "$script_path")/../.." && pwd)
 idroot="$repo/pkgs/id"
 out="${ID_TAP_DEMO_OUT:-$repo/id-android-tap-demo}"
 tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"

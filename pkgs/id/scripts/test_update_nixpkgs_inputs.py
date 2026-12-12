@@ -135,5 +135,72 @@ class DisplayAndDecodeTests(unittest.TestCase):
         self.assertNotIn("\nERROR", str(ctx.exception))
 
 
+class LockedEntryTests(unittest.TestCase):
+    """Non-scalar/unknown/wrong locked fields must never reach flake.lock."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        lock = {"nodes": {"root": {"inputs": {"nixpkgs": "nixpkgs"}},
+                          "nixpkgs": {"locked": {"rev": "a" * 40}}},
+                "root": "root"}
+        (self.root / "flake.lock").write_text(json.dumps(lock))
+        self.original = (self.root / "flake.lock").read_text()
+
+    def valid(self, **over):
+        locked = {"lastModified": 1700000000, "narHash": "sha256-x",
+                  "owner": "NixOS", "repo": "nixpkgs", "rev": "b" * 40,
+                  "type": "github"}
+        locked.update(over)
+        return locked
+
+    def fetch(self, locked):
+        import types
+        done = types.SimpleNamespace(
+            returncode=0, stdout=json.dumps({"locked": locked}))
+        with patch("subprocess.run", return_value=done):
+            return gate["fetch_locked_for_rev"]("b" * 40)
+
+    def test_fetch_accepts_complete_valid_locked(self):
+        locked = dict(self.valid(), __final=True)
+        self.assertEqual(self.fetch(locked), self.valid())
+
+    def test_fetch_and_pin_refuse_bad_locked_fields(self):
+        bad = [
+            self.valid(lastModified={"evil": 1}),
+            self.valid(lastModified=[1700000000]),
+            self.valid(lastModified="1700000000"),
+            self.valid(lastModified=True),
+            self.valid(lastModified=-1),
+            self.valid(type=["github"]),
+            self.valid(type="tarball"),
+            self.valid(owner={"x": 1}),
+            self.valid(owner="evil"),
+            self.valid(repo=None),
+            self.valid(repo="other"),
+            self.valid(extra={"deep": [1]}),
+            {k: v for k, v in self.valid().items() if k != "lastModified"},
+            {k: v for k, v in self.valid().items() if k != "owner"},
+        ]
+        for locked in bad:
+            with self.subTest(locked=locked):
+                self.assertIsNone(self.fetch(locked))
+                # pin refuses the same shapes (except merely-incomplete
+                # ones, covered by the minimal-pin contract) and the
+                # lock stays byte-identical either way it refuses.
+                if set(locked) == set(self.valid()) or "extra" in locked:
+                    self.assertFalse(
+                        gate["pin_input"]("nixpkgs", self.root, locked))
+                    self.assertEqual(
+                        (self.root / "flake.lock").read_text(), self.original)
+
+    def test_pin_accepts_complete_valid_locked(self):
+        self.assertTrue(
+            gate["pin_input"]("nixpkgs", self.root, self.valid()))
+        after = json.loads((self.root / "flake.lock").read_text())
+        self.assertEqual(after["nodes"]["nixpkgs"]["locked"], self.valid())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -178,38 +178,11 @@ def parse_inventory_classes(text: str) -> list[dict]:
     effective `class` alongside its name: the class decides the
     mirror's class label. Returns [{"name": ..., "class": ...}]
     for repos whose effective watch is `issues`, in file order.
+    Parsing/validation is shared with the checker (#24104), so a
+    bogus override class/watch or a duplicate override is a named
+    FetchError here too, never a `universe/<bogus>` label.
     """
-    overrides: dict[str, dict] = {}
-    repos: list[dict] = []
-    section = None
-    current: dict | None = None
-    override_name: str | None = None
-    for raw in text.splitlines():
-        if raw.startswith("overrides:"):
-            section = "overrides"
-            continue
-        if raw.startswith("repos:"):
-            section = "repos"
-            continue
-        if section == "overrides":
-            m = re.match(r"^  ([\w.-]+/[\w.-]+):\s*$", raw)
-            if m:
-                override_name = m.group(1)
-                overrides.setdefault(override_name, {})
-                continue
-            m = re.match(r"^    (class|watch):\s*(\S+)\s*$", raw)
-            if m and override_name:
-                overrides[override_name][m.group(1)] = m.group(2)
-            continue
-        if section == "repos":
-            m = re.match(r"^  - name:\s*(\S+)\s*$", raw)
-            if m:
-                current = {"name": m.group(1)}
-                repos.append(current)
-                continue
-            m = re.match(r"^    (class|watch):\s*(\S+)\s*$", raw)
-            if m and current is not None:
-                current[m.group(1)] = m.group(2)
+    overrides, repos = check_issues.parse_inventory_sections(text)
     watched = []
     for repo in repos:
         over = overrides.get(repo["name"], {})
