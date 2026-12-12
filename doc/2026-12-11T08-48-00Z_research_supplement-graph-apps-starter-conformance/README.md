@@ -38,12 +38,12 @@ Track F §1 proposes new app kinds that read and write graph entities outside th
 
 ## 5. Extracted ideas — mapping to ID
 
-| Precedent mechanism | Track F counterpart | Verdict for ID |
-| --- | --- | --- |
-| Exact decimal/rational math vs. IEEE 754 `libm` | §2.2 5-calculator conformance suite | **Steal** exact decimal/rational math for bit-exact cross-host replay |
-| RFC 5545 / 7986 `RRULE` + IANA TZDB version pin | §2.3 2-calendar conformance suite | **Steal** wall-clock + zone ID + explicit `tzdb_version` dependency pin |
-| PGN canonical move transcripts | §2.4 32-game conformance matrix | **Steal** pure deterministic move reducers with golden transcript vectors |
-| Scoped graph-predicate write manifests | §1 external-graph-manipulating apps | **Adapt** explicit predicate-scoped write caps + dry-run preview |
+| Precedent mechanism                             | Track F counterpart                 | Verdict for ID                                                            |
+| ----------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------- |
+| Exact decimal/rational math vs. IEEE 754 `libm` | §2.2 5-calculator conformance suite | **Steal** exact decimal/rational math for bit-exact cross-host replay     |
+| RFC 5545 / 7986 `RRULE` + IANA TZDB version pin | §2.3 2-calendar conformance suite   | **Steal** wall-clock + zone ID + explicit `tzdb_version` dependency pin   |
+| PGN canonical move transcripts                  | §2.4 32-game conformance matrix     | **Steal** pure deterministic move reducers with golden transcript vectors |
+| Scoped graph-predicate write manifests          | §1 external-graph-manipulating apps | **Adapt** explicit predicate-scoped write caps + dry-run preview          |
 
 ## 6. Annotations on the frozen Track F record
 

@@ -17,7 +17,7 @@ Distributed sync engines and lock-based local daemons fail primarily under parti
 
 ### 2.1 Jepsen Nemeses and Elle Isolation Checking (I28)
 
-Jepsen subjects real clusters to concurrent client workloads while a *nemesis* injects asymmetric network partitions, process pauses (`SIGSTOP`/`SIGCONT`), abrupt kills (`SIGKILL`), and clock skew, then checks the recorded operation history against formal consistency models (see [Jepsen Analyses](https://jepsen.io/analyses)).
+Jepsen subjects real clusters to concurrent client workloads while a _nemesis_ injects asymmetric network partitions, process pauses (`SIGSTOP`/`SIGCONT`), abrupt kills (`SIGKILL`), and clock skew, then checks the recorded operation history against formal consistency models (see [Jepsen Analyses](https://jepsen.io/analyses)).
 
 The Elle checker infers dependency graphs (write-read, write-write, anti-dependency cycles) directly from observed append/list transactions, pinpointing exact isolation violations (such as dirty reads, lost updates, or fractured reads) with minimal counterexample histories (see [jepsen-io/elle Repository](https://github.com/jepsen-io/elle)).
 
@@ -36,10 +36,10 @@ Antithesis generalizes this paradigm to unmodified multi-service Linux workloads
 
 ## 3. Comparative Summary
 
-| Framework | Target Layer | Determinism | Fault Surface | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| Jepsen + Elle | Real multi-node processes | Non-deterministic (real OS) | Partitions, `SIGKILL`, clock skew | Release-gate validation of live relays |
-| `turmoil` | Rust `tokio` services | Exact (seeded event loop) | Virtual network partitions, latency, drops | Fast CI tests for ID sync and relay protocols |
+| Framework                 | Target Layer                | Determinism                     | Fault Surface                              | Best Fit in ID                                   |
+| ------------------------- | --------------------------- | ------------------------------- | ------------------------------------------ | ------------------------------------------------ |
+| Jepsen + Elle             | Real multi-node processes   | Non-deterministic (real OS)     | Partitions, `SIGKILL`, clock skew          | Release-gate validation of live relays           |
+| `turmoil`                 | Rust `tokio` services       | Exact (seeded event loop)       | Virtual network partitions, latency, drops | Fast CI tests for ID sync and relay protocols    |
 | FoundationDB / Antithesis | Full simulated cluster / VM | Exact (seeded sim / hypervisor) | Disk faults, crash-recovery, buggification | Long-running invariant fuzzing of storage + sync |
 
 ## 4. Design Takeaways for ID

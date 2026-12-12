@@ -165,8 +165,7 @@ def ensure_worker_direct(
     # it; none is one of the three the mode stands on.
     riders: dict[str, str] = {}
     app_values = {
-        secret: env(worker.get(key) or "")
-        for secret, key in GITHUB_APP_FIELDS.items()
+        secret: env(worker.get(key) or "") for secret, key in GITHUB_APP_FIELDS.items()
     }
     if all(app_values.values()):
         riders.update(app_values)
@@ -280,14 +279,10 @@ def apply(state: dict, check: bool, refresh_tokens: bool = False) -> list[str]:
     worker = state["worker"]
     if worker["direct"] == "on":
         app_values = [
-            env(worker[key])
-            for key in GITHUB_APP_FIELDS.values()
-            if key in worker
+            env(worker[key]) for key in GITHUB_APP_FIELDS.values() if key in worker
         ]
         if any(app_values) and not all(app_values):
-            raise SystemExit(
-                "the GitHub App credentials need all three values or none"
-            )
+            raise SystemExit("the GitHub App credentials need all three values or none")
         for key in ("github_token_env", "queue_token_env"):
             if not env(worker[key]):
                 raise SystemExit(

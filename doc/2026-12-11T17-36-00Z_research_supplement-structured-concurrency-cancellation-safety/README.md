@@ -38,12 +38,12 @@ Graceful shutdown requires separating "stop accepting new work" from "drain in-f
 
 ## 3. Comparative Summary
 
-| Pattern | Prevents Orphan Tasks | Cancel-Safe in `select!` | Backpressure Behavior | Recommended Role in ID |
-| --- | --- | --- | --- | --- |
-| Detached `tokio::spawn` | No | N/A | None unless channel-bounded | Avoid for subsystem lifecycles |
-| `JoinSet` + `CancellationToken` | Yes (explicit join) | Token wait is cancel-safe | Controlled via bounded channels | Space, relay, and sync supervisors |
-| Inline `read_exact` in `select!` | N/A | No (loses partial bytes) | Blocks loop | Replace with persistent framed codec |
-| `mpsc::Sender::reserve` | N/A | Yes (permit held until send) | Propagates sink pressure | Actor and pipeline handoffs |
+| Pattern                          | Prevents Orphan Tasks | Cancel-Safe in `select!`     | Backpressure Behavior           | Recommended Role in ID               |
+| -------------------------------- | --------------------- | ---------------------------- | ------------------------------- | ------------------------------------ |
+| Detached `tokio::spawn`          | No                    | N/A                          | None unless channel-bounded     | Avoid for subsystem lifecycles       |
+| `JoinSet` + `CancellationToken`  | Yes (explicit join)   | Token wait is cancel-safe    | Controlled via bounded channels | Space, relay, and sync supervisors   |
+| Inline `read_exact` in `select!` | N/A                   | No (loses partial bytes)     | Blocks loop                     | Replace with persistent framed codec |
+| `mpsc::Sender::reserve`          | N/A                   | Yes (permit held until send) | Propagates sink pressure        | Actor and pipeline handoffs          |
 
 ## 4. Design Takeaways for ID
 

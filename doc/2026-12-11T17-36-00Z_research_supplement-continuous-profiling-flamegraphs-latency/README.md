@@ -7,7 +7,7 @@ Status: Additive research supplement (original 2026-12-02 research track records
 
 ## 1. Scope and Questions
 
-Tracing spans show *which* request was slow, but diagnosing why a Rust daemon burns CPU, leaks heap memory over weeks, or exhibits p999 latency spikes requires continuous low-overhead profiling and accurate latency histograms:
+Tracing spans show _which_ request was slow, but diagnosing why a Rust daemon burns CPU, leaks heap memory over weeks, or exhibits p999 latency spikes requires continuous low-overhead profiling and accurate latency histograms:
 
 1. How do sampling CPU profilers and flamegraphs expose hot code paths in production Rust services with negligible overhead?
 2. Why do naive percentile averages and closed-loop benchmarks hide real p99/p999 stalls (coordinated omission), and how does HdrHistogram solve recording accuracy across microsecond-to-second ranges?
@@ -26,7 +26,7 @@ Flamegraphs visualize aggregated stack samples horizontally by inclusive CPU sha
 
 HdrHistogram maintains fixed-precision bucketed latency counts across a wide dynamic range (e.g., 1 microsecond to 1 hour at 3 significant digits) with bounded memory footprint and O(1) recording (see [HdrHistogram Project](https://hdrhistogram.org/) and [hdrhistogram Crate Documentation](https://docs.rs/hdrhistogram/latest/hdrhistogram/)).
 
-- **Coordinated omission**: When a benchmark generator waits for one request to finish before sending the next, a 2-second GC or lock stall records only *one* slow sample instead of all requests that would have queued behind the stall in production. Recording expected-vs-actual service time (`record_correcting_for_coordinated_omission`) or driving open-loop arrival rates exposes true user-visible tail latency.
+- **Coordinated omission**: When a benchmark generator waits for one request to finish before sending the next, a 2-second GC or lock stall records only _one_ slow sample instead of all requests that would have queued behind the stall in production. Recording expected-vs-actual service time (`record_correcting_for_coordinated_omission`) or driving open-loop arrival rates exposes true user-visible tail latency.
 
 ### 2.3 Heap and Allocation Churn Profiling (I33)
 
@@ -36,11 +36,11 @@ Long-lived Rust daemons rarely suffer classic use-after-free bugs, but they freq
 
 ## 3. Comparative Summary
 
-| Diagnostic Tool | Overhead | Primary Signal | Best Environment |
-| --- | --- | --- | --- |
-| `pprof-rs` / Flamegraphs | ~1% when sampling | Hot CPU call stacks | On-demand production / staging admin endpoint |
-| `hdrhistogram` | O(1) ns per sample | Accurate p50/p99/p999 + coordinated-omission correction | Production metrics and open-loop load tests |
-| `dhat-rs` | High (instrumented allocator) | Allocation churn, peak live heap, exact test budgets | CI regression tests and staging soak runs |
+| Diagnostic Tool          | Overhead                      | Primary Signal                                          | Best Environment                              |
+| ------------------------ | ----------------------------- | ------------------------------------------------------- | --------------------------------------------- |
+| `pprof-rs` / Flamegraphs | ~1% when sampling             | Hot CPU call stacks                                     | On-demand production / staging admin endpoint |
+| `hdrhistogram`           | O(1) ns per sample            | Accurate p50/p99/p999 + coordinated-omission correction | Production metrics and open-loop load tests   |
+| `dhat-rs`                | High (instrumented allocator) | Allocation churn, peak live heap, exact test budgets    | CI regression tests and staging soak runs     |
 
 ## 4. Design Takeaways for ID
 

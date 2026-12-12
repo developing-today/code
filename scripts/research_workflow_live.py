@@ -194,9 +194,7 @@ def leases(base, moment=None, package=None):
         for lock in sorted(locks_dir.glob("*.lock")):
             if lock.name.startswith(".") or lock.is_symlink() or not lock.is_dir():
                 continue
-            resource, _, suffix_package = (
-                lock.name.removesuffix(".lock").partition("@")
-            )
+            resource, _, suffix_package = lock.name.removesuffix(".lock").partition("@")
             owner = read_owner(lock)
             found.append(
                 {
@@ -326,10 +324,7 @@ def ready_command(args, root, config, package):
     hint_only = {
         concept
         for concept in hints
-        if all(
-            reason.startswith("type hint:")
-            for reason in excluded.get(concept, [])
-        )
+        if all(reason.startswith("type hint:") for reason in excluded.get(concept, []))
     }
     plan = waves(state, set(excluded) - hint_only, hints)
     result.update(

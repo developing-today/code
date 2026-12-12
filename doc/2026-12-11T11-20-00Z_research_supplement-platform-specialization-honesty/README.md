@@ -24,22 +24,22 @@ Track D §2 (`IDEA-0447`) argues that when an ID world behaves differently on a 
 
 ### Vulkan & WebGPU explicit feature/limit negotiation (sources S3–S4)
 
-- **Zero silent feature emulation (Vulkan, source S3; WebGPU, source S4):** Both Vulkan (`VkPhysicalDeviceFeatures`) and WebGPU (`GPUAdapter.features` / `limits`) require an application to query supported features and numeric limits *before* creating a logical device, and explicitly opt in to optional extensions. Attempting to use an undeclared extension fails fast rather than silently falling back to a broken or 100× slower software path.
-- **ID mapping:** Pre-connect inspection (`Track D §2.4`) should return the exact signed specialization table alongside the four severity tiers so a user sees *"This world runs in `ergonomic` mode on `id-tui` (keyboard grid navigation replaces drag-and-drop)"* **before** joining.
+- **Zero silent feature emulation (Vulkan, source S3; WebGPU, source S4):** Both Vulkan (`VkPhysicalDeviceFeatures`) and WebGPU (`GPUAdapter.features` / `limits`) require an application to query supported features and numeric limits _before_ creating a logical device, and explicitly opt in to optional extensions. Attempting to use an undeclared extension fails fast rather than silently falling back to a broken or 100× slower software path.
+- **ID mapping:** Pre-connect inspection (`Track D §2.4`) should return the exact signed specialization table alongside the four severity tiers so a user sees _"This world runs in `ergonomic` mode on `id-tui` (keyboard grid navigation replaces drag-and-drop)"_ **before** joining.
 
 ## 3. Four-Tier Behavioral-Divergence Rubric
 
-| Severity Tag | Definition | Example | Pre-Connect UX |
-|---|---|---|---|
-| `cosmetic` | Identical actions & state; visual/layout polish only | Flat borders vs. Kitty sprites | Silent join; optional badge |
-| `ergonomic` | Identical capabilities; different input/navigation flow | Keyboard cursor vs. mouse drag | Compact info banner |
-| `functional_degraded` | Subset of non-core features disabled; core loop works | Voice chat disabled; text chat active | Explicit confirmation prompt |
-| `unsupported` | Core loop cannot run without missing capability | 3D VR-only world on plain CLI | Fail-closed refusal tree (`Track D §5.2`) |
+| Severity Tag          | Definition                                              | Example                               | Pre-Connect UX                            |
+| --------------------- | ------------------------------------------------------- | ------------------------------------- | ----------------------------------------- |
+| `cosmetic`            | Identical actions & state; visual/layout polish only    | Flat borders vs. Kitty sprites        | Silent join; optional badge               |
+| `ergonomic`           | Identical capabilities; different input/navigation flow | Keyboard cursor vs. mouse drag        | Compact info banner                       |
+| `functional_degraded` | Subset of non-core features disabled; core loop works   | Voice chat disabled; text chat active | Explicit confirmation prompt              |
+| `unsupported`         | Core loop cannot run without missing capability         | 3D VR-only world on plain CLI         | Fail-closed refusal tree (`Track D §5.2`) |
 
 ## 4. Verified Primary Sources
 
-- **S1:** W3C, *CSS Conditional Rules Module Level 3 (`@supports`)* — <https://www.w3.org/TR/css-conditional-3/>
-- **S2:** W3C, *Accessible Rich Internet Applications (WAI-ARIA) 1.2* — <https://www.w3.org/TR/wai-aria-1.2/>
-- **S3:** Khronos Group, *Vulkan Specification (Device Features & Extensions)* — <https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html>
-- **S4:** W3C, *WebGPU Specification (Adapters, Features, and Limits)* — <https://www.w3.org/TR/webgpu/>
-- **S5:** MDN Web Docs, *Progressive Enhancement* — <https://developer.mozilla.org/en-US/docs/Glossary/Progressive_Enhancement>
+- **S1:** W3C, _CSS Conditional Rules Module Level 3 (`@supports`)_ — <https://www.w3.org/TR/css-conditional-3/>
+- **S2:** W3C, _Accessible Rich Internet Applications (WAI-ARIA) 1.2_ — <https://www.w3.org/TR/wai-aria-1.2/>
+- **S3:** Khronos Group, _Vulkan Specification (Device Features & Extensions)_ — <https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html>
+- **S4:** W3C, _WebGPU Specification (Adapters, Features, and Limits)_ — <https://www.w3.org/TR/webgpu/>
+- **S5:** MDN Web Docs, _Progressive Enhancement_ — <https://developer.mozilla.org/en-US/docs/Glossary/Progressive_Enhancement>

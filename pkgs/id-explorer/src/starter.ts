@@ -15,10 +15,19 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   headers.set("Cache-Control", "private, no-store");
   headers.set("Referrer-Policy", "no-referrer");
   headers.set("X-Content-Type-Options", "nosniff");
-  headers.set("Content-Security-Policy", [
-    "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self'",
-    "connect-src 'self'", "img-src 'self'", "form-action 'none'", "base-uri 'none'", "frame-ancestors 'none'",
-  ].join("; "));
+  headers.set(
+    "Content-Security-Policy",
+    [
+      "default-src 'none'",
+      "script-src 'self' 'wasm-unsafe-eval'",
+      "style-src 'self'",
+      "connect-src 'self'",
+      "img-src 'self'",
+      "form-action 'none'",
+      "base-uri 'none'",
+      "frame-ancestors 'none'",
+    ].join("; "),
+  );
   // Static host MIME tables differ on .mjs across releases.
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
   if (result.ok && url.pathname === "/try/everyday.download") {
@@ -31,9 +40,13 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
 // Keep every original deep link and the normal home page. Inject links
 // only into the hosted shell, never the standalone ID binary.
 export function linkStarter(request: Request, response: Response): Response {
-  if (request.method !== "GET" || response.status !== 200 ||
-      !["/", "/default-home"].includes(new URL(request.url).pathname) ||
-      !response.headers.get("content-type")?.startsWith("text/html")) return response;
+  if (
+    request.method !== "GET" ||
+    response.status !== 200 ||
+    !["/", "/default-home"].includes(new URL(request.url).pathname) ||
+    !response.headers.get("content-type")?.startsWith("text/html")
+  )
+    return response;
   const rewriter = new HTMLRewriter();
   for (const id of ["apps-launcher", "mobile-page-nav", "zero-js-nav"]) {
     rewriter.on("nav#" + id, {

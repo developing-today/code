@@ -346,12 +346,8 @@ class ReadyTests(Fixture):
         self.assertEqual(
             output["excluded"],
             {
-                "C001": [
-                    "lease C001.lock held by worker-a until 2026-10-22T10:20:00Z"
-                ],
-                "C002": [
-                    "lease C002.lock held by worker-b until 2026-10-22T10:20:00Z"
-                ],
+                "C001": ["lease C001.lock held by worker-a until 2026-10-22T10:20:00Z"],
+                "C002": ["lease C002.lock held by worker-b until 2026-10-22T10:20:00Z"],
             },
         )
         self.assertEqual(output["ready"], ["C003", "C004"])

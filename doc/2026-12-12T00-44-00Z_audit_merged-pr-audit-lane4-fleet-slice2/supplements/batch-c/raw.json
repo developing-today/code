@@ -1,14 +1,7 @@
 {
   "capture": {
     "repository": "dezren39/fleet",
-    "packet_prs": [
-      134,
-      135,
-      136,
-      137,
-      138,
-      139
-    ],
+    "packet_prs": [134, 135, 136, 137, 138, 139],
     "captured_via": "fleet gh api; parsed/assembled locally with Python",
     "note": "GitHub API payloads are retained below, including full PR objects, full files endpoint entries with patches, conversation comments, inline review comments, reviews, linked issue, and later-path evidence."
   },
@@ -2608,12 +2601,7 @@
               "statuses": "write",
               "workflows": "write"
             },
-            "events": [
-              "issues",
-              "issue_comment",
-              "pull_request",
-              "push"
-            ]
+            "events": ["issues", "issue_comment", "pull_request", "push"]
           },
           "minimized": null
         }
@@ -2899,12 +2887,7 @@
               "statuses": "write",
               "workflows": "write"
             },
-            "events": [
-              "issues",
-              "issue_comment",
-              "pull_request",
-              "push"
-            ]
+            "events": ["issues", "issue_comment", "pull_request", "push"]
           },
           "minimized": null
         },
@@ -2995,12 +2978,7 @@
               "statuses": "write",
               "workflows": "write"
             },
-            "events": [
-              "issues",
-              "issue_comment",
-              "pull_request",
-              "push"
-            ]
+            "events": ["issues", "issue_comment", "pull_request", "push"]
           },
           "minimized": null
         },
@@ -3091,12 +3069,7 @@
               "statuses": "write",
               "workflows": "write"
             },
-            "events": [
-              "issues",
-              "issue_comment",
-              "pull_request",
-              "push"
-            ]
+            "events": ["issues", "issue_comment", "pull_request", "push"]
           },
           "minimized": null
         },
@@ -3187,12 +3160,7 @@
               "statuses": "write",
               "workflows": "write"
             },
-            "events": [
-              "issues",
-              "issue_comment",
-              "pull_request",
-              "push"
-            ]
+            "events": ["issues", "issue_comment", "pull_request", "push"]
           },
           "minimized": null
         },
@@ -3283,12 +3251,7 @@
               "statuses": "write",
               "workflows": "write"
             },
-            "events": [
-              "issues",
-              "issue_comment",
-              "pull_request",
-              "push"
-            ]
+            "events": ["issues", "issue_comment", "pull_request", "push"]
           },
           "minimized": null
         }
@@ -7179,12 +7142,7 @@
               "statuses": "write",
               "workflows": "write"
             },
-            "events": [
-              "issues",
-              "issue_comment",
-              "pull_request",
-              "push"
-            ]
+            "events": ["issues", "issue_comment", "pull_request", "push"]
           },
           "minimized": null
         }

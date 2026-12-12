@@ -30,7 +30,7 @@ Track A §4 evaluates Sun Microsystems' distributed-systems lineage — NFS (§4
 
 - **Shared-interpreter DoS and crash coupling:** Because NeWS ran client-supplied PostScript in a single cooperative display-server address space, a buggy or malicious remote app could exhaust server memory or lock up the UI thread for every other window.
 - **Proprietary licensing vs. open protocol:** Sun initially kept NeWS proprietary while X11 shipped freely with MIT-licensed reference implementations.
-- **Lesson for ID's semantic UI projections (`Track D §1`):** Shipping *declarative semantic component trees and bounded pure reducers* (ID's model) captures NeWS's local-interaction latency win without exposing the client renderer to arbitrary Turing-complete code execution or shared-heap crashes.
+- **Lesson for ID's semantic UI projections (`Track D §1`):** Shipping _declarative semantic component trees and bounded pure reducers_ (ID's model) captures NeWS's local-interaction latency win without exposing the client renderer to arbitrary Turing-complete code execution or shared-heap crashes.
 
 ## 4. Java `SecurityManager` collapse — ambient stack inspection vs. object capabilities
 

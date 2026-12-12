@@ -41,11 +41,11 @@ Iroh builds peer-to-peer networking over QUIC with public-key node addressing, h
 
 ## 3. Comparative Summary
 
-| Protocol / Stack | Overlay Topology | Duplicate Bandwidth | Abuse Defense | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| HyParView + Plumtree (`iroh-gossip`) | Spanning tree (eager) + backup (lazy) | Low (pruned tree + IHAVE) | Topic membership / app validation | Trusted or invite-scoped collaborative spaces |
-| libp2p GossipSub v1.1 | Degree-bounded mesh (`D`) + gossip | Moderate (mesh degree `D`) | Local peer scoring, IP colocation caps | Large open or semi-open public topics |
-| Iroh QUIC + Relay | Direct UDP with relay fallback | Transport layer | End-to-end TLS / Ed25519 node IDs | Cross-NAT desktop and mobile peer links |
+| Protocol / Stack                     | Overlay Topology                      | Duplicate Bandwidth        | Abuse Defense                          | Best Fit in ID                                |
+| ------------------------------------ | ------------------------------------- | -------------------------- | -------------------------------------- | --------------------------------------------- |
+| HyParView + Plumtree (`iroh-gossip`) | Spanning tree (eager) + backup (lazy) | Low (pruned tree + IHAVE)  | Topic membership / app validation      | Trusted or invite-scoped collaborative spaces |
+| libp2p GossipSub v1.1                | Degree-bounded mesh (`D`) + gossip    | Moderate (mesh degree `D`) | Local peer scoring, IP colocation caps | Large open or semi-open public topics         |
+| Iroh QUIC + Relay                    | Direct UDP with relay fallback        | Transport layer            | End-to-end TLS / Ed25519 node IDs      | Cross-NAT desktop and mobile peer links       |
 
 ## 4. Design Takeaways for ID
 

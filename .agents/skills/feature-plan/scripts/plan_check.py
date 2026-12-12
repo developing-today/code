@@ -55,9 +55,11 @@ def parse(text):
                 "text": "",
             }
             steps.append(step)
-        elif step is not None and (
-            found := re.match(r"(\s+)- ", line)
-        ) and len(found[1]) == step["indent"]:
+        elif (
+            step is not None
+            and (found := re.match(r"(\s+)- ", line))
+            and len(found[1]) == step["indent"]
+        ):
             step["text"] += line + "\n"
     for fields in steps:
         text = fields["text"]

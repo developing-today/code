@@ -41,46 +41,46 @@ The read-only workers wrote disjoint raw captures and summaries on their own pus
 
 ## Results
 
-| Outcome | Count |
-|---|---:|
-| `audit:complete` | 9 |
-| `audit:no-issue` | 10 |
-| `audit:completed-later` | 5 |
-| `audit:partial` | 2 |
-| `audit:gap-filed` | 0 |
-| `audit:bug-filed` | 0 |
-| **Total** | **26** |
+| Outcome                 |  Count |
+| ----------------------- | -----: |
+| `audit:complete`        |      9 |
+| `audit:no-issue`        |     10 |
+| `audit:completed-later` |      5 |
+| `audit:partial`         |      2 |
+| `audit:gap-filed`       |      0 |
+| `audit:bug-filed`       |      0 |
+| **Total**               | **26** |
 
 ## Per-PR ledger
 
-| PR | Spawning issue / relation | Verdict / label | Finding |
-|---:|---|---|---|
-| #1 | None identified | `audit:no-issue` | Renovate setup/configuration change; body and available conversation have no spawning or closing issue. |
-| #114 | code#13774 | `audit:completed-later` | Bootstrap-fetch slice; later #115–#117 address auth/phase failures, and code#14558 records the broader end-to-end acceptance complete. |
-| #115 | code#13774 | `audit:completed-later` | Checkout-token bootstrap slice; subsequent #116/#117 and later code#14558 complete the source issue's broader acceptance. |
-| #116 | code#13774 | `audit:completed-later` | Replaces placeholder token expressions; subsequent #117 and later code#14558 complete the broader issue. |
-| #117 | code#13774 | `audit:completed-later` | Scopes bootstrap phases; later code#14558 records the remaining one-shot/end-to-end issue acceptance. |
-| #120 | fleet#111 | `audit:complete` | Restored build-script units are swept from the Cargo target cache with a focused regression test; issue evidence records successful verification. Later #121/#125/#129 touch the prep script for distinct issues and do not undo this behavior. |
-| #121 | fleet#119 | `audit:complete` | Reconciles the executor with target-repository `rust-toolchain.toml` pins and tests; issue comments record the acceptance proof. Later #125/#129 address distinct fallback/skip-pattern behavior. |
-| #123 | fleet#122 | `audit:complete` | Preserves command logs/artifacts for cancellation and failure paths with a wiring test, as requested by the source issue. Later #141 changes artifact action versions, not this behavior. |
-| #125 | fleet#124 | `audit:complete` | Adds the pin-less-target default-toolchain fallback and two fixtures; source issue's scoped acceptance is evidenced. Later #129 changes the separate prep-skip predicate. |
-| #126 | fleet#88 | `audit:partial` | The cache-export leg is fixed, but the same proof run still fails the subsequent org-package push due to missing GHCR write scope. That end-to-end build-leg remainder is already tracked on open #88. Later workflow action/runner bumps do not resolve it. |
-| #129 | code#13634 | `audit:complete` | Honors `FLEET_PREP_SKIP` patterns and includes a regression test; the source issue's fix and verification are recorded. |
-| #131 | None identified | `audit:no-issue` | Renovate `actions/cache` v4→v6 update; upstream release-note references are not fleet issue links. No later merged replacement/correction was found. |
-| #132 | None identified | `audit:no-issue` | Renovate `actions/checkout` v4→v7 update; upstream release-note references are not fleet issue links. No later merged replacement/correction was found. |
-| #134 | None identified | `audit:no-issue` | Renovate `actions/create-github-app-token` v2→v3 pin update; no spawning/closing issue. Later workflow edits are unrelated. |
-| #135 | None identified | `audit:no-issue` | Renovate macOS 15→26 runner update; no spawning/closing issue. Later fleet-command edits do not change this runner selection. |
-| #136 | None identified | `audit:no-issue` | Renovate Ubuntu 24.04→26.04 runner substitutions across nine workflows; no spawning/closing issue. Later action-version changes are unrelated. |
-| #137 | None identified | `audit:no-issue` | Renovate `docker/build-push-action` v6→v7 pin update; no spawning/closing issue. Later workflow edits change other actions. |
-| #138 | code#16626 | `audit:complete` | Classifies failed forks via compare API and adds regression coverage; issue comments record the later fleet#12 mirror follow-up and the acceptance completion. |
-| #139 | None identified | `audit:no-issue` | Renovate `docker/login-action` v3→v4 update; no spawning/closing issue. Its sole PR comment says it was under a verify-only hold, but the PR is recorded merged and no release of that hold appears in the comment stream. This process discrepancy is recorded, not turned into an implementation gap. |
-| #140 | None identified | `audit:no-issue` | Renovate `docker/setup-buildx-action` v3→v4 pin update; no spawning/closing issue. |
-| #141 | None identified | `audit:no-issue` | Renovate artifact action major-version updates; no spawning/closing issue. Later action updates do not supersede the versions changed here. |
-| #142 | code#16819 | `audit:complete` | Adds `bun.lock`/`bun.lockb` to dependency hashing and removes the OS-wide restore fallback, matching the source issue's cache-key requirements. |
-| #143 | fleet#128 | `audit:completed-later` | Adds T1 bearer provisioning inside dispatched jobs; later #145 installs the pinned Fleet binary needed by the end-to-end call, and #148 advances that pin. The source issue #128 subsequently records the complete end-to-end proof. |
-| #145 | fleet#144 | `audit:complete` | Installs the pinned Fleet binary in tier dispatch jobs with checksum verification, matching the issue's missing-binary failure scope. |
-| #146 | code#18165 | `audit:partial` | Adds the source-scoped Renovate exclusion for passive mirrors. The source issue remains open for a successful publisher/probe cycle; that remainder is already tracked by fleet#26861. |
-| #148 | fleet#147 | `audit:complete` | Updates the pinned Fleet release and test expectation to `fleet-static-226d38c`; source issue comments record the config/deployed-binary verification. It also provides later completion evidence for #128/#143. |
+|   PR | Spawning issue / relation | Verdict / label         | Finding                                                                                                                                                                                                                                                                                                 |
+| ---: | ------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|   #1 | None identified           | `audit:no-issue`        | Renovate setup/configuration change; body and available conversation have no spawning or closing issue.                                                                                                                                                                                                 |
+| #114 | code#13774                | `audit:completed-later` | Bootstrap-fetch slice; later #115–#117 address auth/phase failures, and code#14558 records the broader end-to-end acceptance complete.                                                                                                                                                                  |
+| #115 | code#13774                | `audit:completed-later` | Checkout-token bootstrap slice; subsequent #116/#117 and later code#14558 complete the source issue's broader acceptance.                                                                                                                                                                               |
+| #116 | code#13774                | `audit:completed-later` | Replaces placeholder token expressions; subsequent #117 and later code#14558 complete the broader issue.                                                                                                                                                                                                |
+| #117 | code#13774                | `audit:completed-later` | Scopes bootstrap phases; later code#14558 records the remaining one-shot/end-to-end issue acceptance.                                                                                                                                                                                                   |
+| #120 | fleet#111                 | `audit:complete`        | Restored build-script units are swept from the Cargo target cache with a focused regression test; issue evidence records successful verification. Later #121/#125/#129 touch the prep script for distinct issues and do not undo this behavior.                                                         |
+| #121 | fleet#119                 | `audit:complete`        | Reconciles the executor with target-repository `rust-toolchain.toml` pins and tests; issue comments record the acceptance proof. Later #125/#129 address distinct fallback/skip-pattern behavior.                                                                                                       |
+| #123 | fleet#122                 | `audit:complete`        | Preserves command logs/artifacts for cancellation and failure paths with a wiring test, as requested by the source issue. Later #141 changes artifact action versions, not this behavior.                                                                                                               |
+| #125 | fleet#124                 | `audit:complete`        | Adds the pin-less-target default-toolchain fallback and two fixtures; source issue's scoped acceptance is evidenced. Later #129 changes the separate prep-skip predicate.                                                                                                                               |
+| #126 | fleet#88                  | `audit:partial`         | The cache-export leg is fixed, but the same proof run still fails the subsequent org-package push due to missing GHCR write scope. That end-to-end build-leg remainder is already tracked on open #88. Later workflow action/runner bumps do not resolve it.                                            |
+| #129 | code#13634                | `audit:complete`        | Honors `FLEET_PREP_SKIP` patterns and includes a regression test; the source issue's fix and verification are recorded.                                                                                                                                                                                 |
+| #131 | None identified           | `audit:no-issue`        | Renovate `actions/cache` v4→v6 update; upstream release-note references are not fleet issue links. No later merged replacement/correction was found.                                                                                                                                                    |
+| #132 | None identified           | `audit:no-issue`        | Renovate `actions/checkout` v4→v7 update; upstream release-note references are not fleet issue links. No later merged replacement/correction was found.                                                                                                                                                 |
+| #134 | None identified           | `audit:no-issue`        | Renovate `actions/create-github-app-token` v2→v3 pin update; no spawning/closing issue. Later workflow edits are unrelated.                                                                                                                                                                             |
+| #135 | None identified           | `audit:no-issue`        | Renovate macOS 15→26 runner update; no spawning/closing issue. Later fleet-command edits do not change this runner selection.                                                                                                                                                                           |
+| #136 | None identified           | `audit:no-issue`        | Renovate Ubuntu 24.04→26.04 runner substitutions across nine workflows; no spawning/closing issue. Later action-version changes are unrelated.                                                                                                                                                          |
+| #137 | None identified           | `audit:no-issue`        | Renovate `docker/build-push-action` v6→v7 pin update; no spawning/closing issue. Later workflow edits change other actions.                                                                                                                                                                             |
+| #138 | code#16626                | `audit:complete`        | Classifies failed forks via compare API and adds regression coverage; issue comments record the later fleet#12 mirror follow-up and the acceptance completion.                                                                                                                                          |
+| #139 | None identified           | `audit:no-issue`        | Renovate `docker/login-action` v3→v4 update; no spawning/closing issue. Its sole PR comment says it was under a verify-only hold, but the PR is recorded merged and no release of that hold appears in the comment stream. This process discrepancy is recorded, not turned into an implementation gap. |
+| #140 | None identified           | `audit:no-issue`        | Renovate `docker/setup-buildx-action` v3→v4 pin update; no spawning/closing issue.                                                                                                                                                                                                                      |
+| #141 | None identified           | `audit:no-issue`        | Renovate artifact action major-version updates; no spawning/closing issue. Later action updates do not supersede the versions changed here.                                                                                                                                                             |
+| #142 | code#16819                | `audit:complete`        | Adds `bun.lock`/`bun.lockb` to dependency hashing and removes the OS-wide restore fallback, matching the source issue's cache-key requirements.                                                                                                                                                         |
+| #143 | fleet#128                 | `audit:completed-later` | Adds T1 bearer provisioning inside dispatched jobs; later #145 installs the pinned Fleet binary needed by the end-to-end call, and #148 advances that pin. The source issue #128 subsequently records the complete end-to-end proof.                                                                    |
+| #145 | fleet#144                 | `audit:complete`        | Installs the pinned Fleet binary in tier dispatch jobs with checksum verification, matching the issue's missing-binary failure scope.                                                                                                                                                                   |
+| #146 | code#18165                | `audit:partial`         | Adds the source-scoped Renovate exclusion for passive mirrors. The source issue remains open for a successful publisher/probe cycle; that remainder is already tracked by fleet#26861.                                                                                                                  |
+| #148 | fleet#147                 | `audit:complete`        | Updates the pinned Fleet release and test expectation to `fleet-static-226d38c`; source issue comments record the config/deployed-binary verification. It also provides later completion evidence for #128/#143.                                                                                        |
 
 ## Label readback and follow-ups
 

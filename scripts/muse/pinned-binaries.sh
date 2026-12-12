@@ -153,7 +153,7 @@ validate_header() {
         echo "pinned-binaries: repeated table header" >&2
         return 1
       fi
-    elif [[ "$line" == binary$'\t'* ]]; then
+    elif [[ $line == binary$'\t'* ]]; then
       echo "pinned-binaries: malformed table header" >&2
       return 1
     fi

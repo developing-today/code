@@ -41,7 +41,7 @@ Operational implications:
 
 ### 2.3 Build Systems a la Carte and Nix Content-Addressed Store (G24)
 
-The taxonomy in *Build Systems a la Carte* classifies incremental systems along two orthogonal axes: **scheduling order** (topological, restarting, or suspending) and **rebuilder strategy** (dirty-bit, verifying traces, constructive traces, or deep constructive traces) (see [Build Systems a la Carte](https://www.microsoft.com/en-us/research/publication/build-systems-la-carte/)).
+The taxonomy in _Build Systems a la Carte_ classifies incremental systems along two orthogonal axes: **scheduling order** (topological, restarting, or suspending) and **rebuilder strategy** (dirty-bit, verifying traces, constructive traces, or deep constructive traces) (see [Build Systems a la Carte](https://www.microsoft.com/en-us/research/publication/build-systems-la-carte/)).
 
 - **Verifying traces** (used by Shake and Salsa) store hashes of dependencies and outputs to decide whether a local artifact can be reused without re-running the task.
 - **Constructive traces** (used by Bazel and Buck) store the actual output artifacts keyed by dependency hashes, enabling shared remote caches across developers and CI workers.
@@ -50,12 +50,12 @@ The Nix store complements this model at the package and toolchain level through 
 
 ## 3. Comparative Summary
 
-| System / Model | Primary Keying Mechanism | Early Cutoff Support | Shared Remote Reuse | Primary Failure Mode |
-| --- | --- | --- | --- | --- |
-| Salsa | Query ID + revision timestamps (`changed_at`, `verified_at`) | Yes (value equality backdating) | Local in-process memo table | Non-deterministic query or unmodeled external state |
-| BLAKE3 + Bazel AC/CAS | Canonical action digest -> CAS Merkle tree digests | Partial (downstream sees identical output digest) | Yes (CAS + Action Cache) | Undeclared environment inputs or CAS garbage collection lag |
-| Build Systems a la Carte (Constructive Traces) | Task key + dependency hash vector | Yes (when trace matches output hash) | Yes (shared trace store) | Dynamic dependency discovery ordering bugs |
-| Nix Store | Input-addressed or content-addressed store path hash | Yes (content-addressed derivations) | Yes (binary cache substituters) | Impure sandbox leaks or missing fixed-output hashes |
+| System / Model                                 | Primary Keying Mechanism                                     | Early Cutoff Support                              | Shared Remote Reuse             | Primary Failure Mode                                        |
+| ---------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------- | ------------------------------- | ----------------------------------------------------------- |
+| Salsa                                          | Query ID + revision timestamps (`changed_at`, `verified_at`) | Yes (value equality backdating)                   | Local in-process memo table     | Non-deterministic query or unmodeled external state         |
+| BLAKE3 + Bazel AC/CAS                          | Canonical action digest -> CAS Merkle tree digests           | Partial (downstream sees identical output digest) | Yes (CAS + Action Cache)        | Undeclared environment inputs or CAS garbage collection lag |
+| Build Systems a la Carte (Constructive Traces) | Task key + dependency hash vector                            | Yes (when trace matches output hash)              | Yes (shared trace store)        | Dynamic dependency discovery ordering bugs                  |
+| Nix Store                                      | Input-addressed or content-addressed store path hash         | Yes (content-addressed derivations)               | Yes (binary cache substituters) | Impure sandbox leaks or missing fixed-output hashes         |
 
 ## 4. Design Takeaways for ID Build and Authoring Pipelines
 
