@@ -1,0 +1,63 @@
+"""Synthetic receipt-shape tests; none of these numbers are measurements."""
+import importlib.util
+from pathlib import Path
+import unittest
+
+SPEC = importlib.util.spec_from_file_location(
+    "visible_state_receipt", Path(__file__).with_name("visible_state_receipt.py")
+)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+def fixture():
+    cells = []
+    for shape, digit in [("small", "1"), ("large", "2")]:
+        for history, steps in [("short", 4), ("long", 12)]:
+            cells.append({
+                "shape": shape, "history": history, "history_steps": steps,
+                "processes": [{
+                    "id": f"{shape}:{history}:{process}", "guest_sha256": "0" * 64,
+                    "samples": [{
+                        "view_sha256": digit * 64, "layout_sha256": "3" * 64,
+                        "view_fuel": 1, "layout_fuel": 1, "view_ns": 1, "layout_ns": 1,
+                    } for _ in range(5)],
+                } for process in range(3)],
+            })
+    return {"version": 1, "guest_sha256": "0" * 64, "host": "fixture-host", "cells": cells}
+
+
+class ReceiptTests(unittest.TestCase):
+    def test_accepts_exact_balanced_grid(self):
+        self.assertEqual(MODULE.validate(fixture()), (12, 60))
+
+    def test_rejects_changed_view_or_layout_within_a_shape(self):
+        for key in ["view_sha256", "layout_sha256"]:
+            data = fixture()
+            data["cells"][1]["processes"][0]["samples"][0][key] = "a" * 64
+            with self.subTest(field=key), self.assertRaisesRegex(ValueError, "diverged"):
+                MODULE.validate(data)
+
+    def test_rejects_changed_guest_or_reused_process(self):
+        for field, value, problem in [
+            ("guest_sha256", "a" * 64, "guest changed"),
+            ("id", "small:short:0", "identifier reused"),
+        ]:
+            data = fixture()
+            data["cells"][1]["processes"][0][field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, problem):
+                MODULE.validate(data)
+
+    def test_rejects_an_incomplete_or_mispaired_grid(self):
+        data = fixture()
+        data["cells"][0]["processes"][0]["samples"].pop()
+        with self.assertRaisesRegex(ValueError, "five timed pairs"):
+            MODULE.validate(data)
+        data = fixture()
+        data["cells"][2]["history_steps"] += 1
+        with self.assertRaisesRegex(ValueError, "history length changed"):
+            MODULE.validate(data)
+
+
+if __name__ == "__main__":
+    unittest.main()
