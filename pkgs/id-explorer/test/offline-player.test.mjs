@@ -1,0 +1,14 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { offlinePlayer } from "../offline-player.mjs";
+
+test("the checked-in player can be packaged entirely offline before compiling games",async()=>{
+  const html = await readFile(new URL("../player/index.html",import.meta.url),"utf8");
+  for (const source of [html, html.replace(/<\/a\s*>/g,"</a>"), html.replace(/<\/a\s*>/g,"</a\n  >")]) {
+    const shell = offlinePlayer(source);
+    assert.match(shell,/<span id="offline" hidden>/);
+    assert.doesNotMatch(shell,/data-public-room|\bhref=|\bsrc=/);
+  }
+  assert.throws(()=>offlinePlayer(html+"<img src='extra.png'>"),/External Midway/);
+});

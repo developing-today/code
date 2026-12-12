@@ -184,6 +184,9 @@ pub fn parse_points(raw: &str) -> Option<Vec<f64>> {
 /// values with at most three decimals.
 #[must_use]
 pub fn format_number(v: f64) -> String {
+    if v.is_finite() && v.abs() >= 1e21 {
+        return format!("{v:e}");
+    }
     let rounded = (v * 1000.0).round() / 1000.0;
     let mut s = format!("{rounded:.3}");
     while s.ends_with('0') {
@@ -206,6 +209,17 @@ pub fn meter_values(attrs: &BTreeMap<String, String>) -> Option<(f64, f64, f64)>
     (max > min).then(|| (min, value.clamp(min, max), max))
 }
 
+// Finite endpoints of opposite sign can have an infinite difference.
+// Halve all three inputs only in that case, preserving the normal fast path.
+fn finite_range_fraction(value: f64, min: f64, max: f64) -> f64 {
+    let span = max - min;
+    if span.is_finite() {
+        (value - min) / span
+    } else {
+        (value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5)
+    }
+}
+
 /// Whole percent of `value` between `min` and `max`, rounded down.
 #[must_use]
 #[allow(
@@ -214,7 +228,7 @@ pub fn meter_values(attrs: &BTreeMap<String, String>) -> Option<(f64, f64, f64)>
     reason = "the ratio is clamped to 0..=1 before scaling, so the result fits in 0..=100"
 )]
 pub fn meter_percent(min: f64, value: f64, max: f64) -> u8 {
-    let ratio = ((value - min) / (max - min)).clamp(0.0, 1.0);
+    let ratio = finite_range_fraction(value, min, max).clamp(0.0, 1.0);
     (ratio * 100.0).floor() as u8
 }
 
@@ -225,7 +239,7 @@ pub fn meter_percent(min: f64, value: f64, max: f64) -> u8 {
     reason = "cell counts are tiny and the ratio is clamped to 0..=1"
 )]
 fn meter_bar(min: f64, value: f64, max: f64, charset: Charset) -> String {
-    let ratio = ((value - min) / (max - min)).clamp(0.0, 1.0);
+    let ratio = finite_range_fraction(value, min, max).clamp(0.0, 1.0);
     let filled = ((ratio * METER_BAR_CELLS as f64).round() as usize).min(METER_BAR_CELLS);
     let (on, off) = match charset {
         Charset::Unicode => ('█', '░'),
@@ -295,7 +309,7 @@ fn ramp_char(v: f64, lo: f64, hi: f64, charset: Charset) -> char {
     if hi <= lo {
         return ramp[ramp.len() / 2];
     }
-    let level = (((v - lo) / (hi - lo)) * 7.0).round().clamp(0.0, 7.0) as usize;
+    let level = (finite_range_fraction(v, lo, hi) * 7.0).round().clamp(0.0, 7.0) as usize;
     ramp[level]
 }
 
@@ -447,6 +461,17 @@ mod tests {
         assert_eq!(format_number(1.0 / 3.0), "0.333");
         assert_eq!(format_number(-0.0001), "0");
         assert_eq!(format_number(-12.25), "-12.25");
+    }
+
+    #[test]
+    fn finite_extreme_ranges_keep_meter_and_sparkline_output() {
+        let large = 1e308;
+        assert_eq!(format_number(large), "1e308");
+        assert_eq!(format_number(-large), "-1e308");
+        assert_eq!(meter_percent(-large, 0.0, large), 50);
+        assert_eq!(meter_percent(-large, large, large), 100);
+        assert_eq!(meter_bar(-large, 0.0, large, Charset::Ascii), "[#####-----]");
+        assert_eq!(sparkline_glyphs(&[-large, 0.0, large], Charset::Unicode), "▁▅█");
     }
 
     #[test]

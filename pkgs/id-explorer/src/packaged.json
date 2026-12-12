@@ -1062,6 +1062,24 @@
     "surface": "text"
   },
   {
+    "id": "loomdeep",
+    "title": "Loomdeep",
+    "version": "0.1.0",
+    "description": "Program a colony on a shared memory ring. Outcode a rival in the arena or build a deep settlement through years of winters.",
+    "service": false,
+    "permissions": [
+      "players",
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "lounge",
     "title": "Lounge",
     "version": "0.1.0",
@@ -1482,6 +1500,26 @@
     "surface": "text"
   },
   {
+    "id": "savings-goal",
+    "title": "Savings Goal",
+    "version": "0.1.0",
+    "description": "Plan weekly deposits to reach a savings goal to the cent.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "sheets",
     "title": "Sheets",
     "version": "0.1.0",
@@ -1791,6 +1829,26 @@
       "feed",
       "stream.post"
     ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
+    "id": "unit-price",
+    "title": "Unit Price",
+    "version": "0.1.0",
+    "description": "Compare two package sizes and find the lower price per unit.",
+    "service": false,
+    "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
