@@ -83,4 +83,19 @@ actual=$(bash "$tmp/decoy/.github/scripts/id-shell-release.sh" --plan id-tui-she
 [[ $actual == "$expected" ]]
 echo "pass: symlinked invocation reads the script tree, not the decoy tree"
 
+# Newline-bearing argument/env values must not forge a verdict line
+# in refusal messages (#24163).
+for forge_case in unknown unsupported gradle; do
+  case $forge_case in
+  unknown) output=$(bash "$release" "$(printf -- '--x\nPASS: forged')" 2>&1 || true) ;;
+  unsupported) output=$(bash "$release" --plan "$(printf 'app\nPASS: forged')" linux 2>&1 || true) ;;
+  gradle) output=$(GRADLE_VERSION="$(printf '1\nPASS: forged')" bash "$release" --plan id-tui-shell linux-x86_64 2>&1 || true) ;;
+  esac
+  if grep -q '^PASS: forged' <<<"$output"; then
+    echo "$forge_case refusal lets a newline forge a PASS line" >&2
+    exit 1
+  fi
+done
+echo "pass: newline-bearing values cannot forge a verdict line"
+
 echo "id-shell-release plan oracle passed"
