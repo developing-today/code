@@ -204,5 +204,17 @@ class ExchangeTest(unittest.TestCase):
         self.assertIsNotNone(bucket)
 
 
+    def test_open_bucket_rejects_surrogate_and_overlong_inputs(self):
+        # Boundary: no UnicodeEncodeError/OSError leaks from mkdir,
+        # and no surrogate/unbounded endpoint reaches the S3 client.
+        for bad in ["\ud800bucket", "x" * 4097]:
+            with self.assertRaises(ValueError) as caught:
+                open_bucket(bad)
+            self.assertIs(type(caught.exception), ValueError)
+        for bad_endpoint in ["https://\ud800.example",
+                             "https://example.com/" + "a" * 2048]:
+            with self.assertRaises(ValueError):
+                open_bucket("s3://example", bad_endpoint)
+
 if __name__ == "__main__":
     unittest.main()
