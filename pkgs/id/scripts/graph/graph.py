@@ -52,7 +52,11 @@ def parser():
     link.add_argument("--undirected", action="store_true", help="one symmetric fact")
     command("property", "attach a JSON string, boolean or safe integer", "subject", "key", "value")
     command("show", "inspect a descriptor and its direct properties", "id")
-    command("match", "read one indexed GQL/Cypher-style MATCH pattern", "pattern")
+    path = command("match", "follow up to six indexed relationship patterns", "pattern")
+    path.add_argument("--search", help="rank starting IDs using the collection search")
+    path.add_argument("--seed", help="bind a ranked ID to this variable (default first node)")
+    path.add_argument("--via-property", help="rank this key's assertions and bind their subjects")
+    path.add_argument("--explain", action="store_true", help="show join order and SQLite access paths")
     command("cypher", "export an offline Neo4j Cypher bundle into a new directory", "path")
     command("tigergraph", "export an offline GSQL bundle into a new directory", "path")
     pack = command("pack", "write a new reference pack", "path")
@@ -81,7 +85,7 @@ def parser():
         cmd.add_argument("--json-fields", action="store_true", help="include local JSON values")
         cmd.add_argument("--verifier", help="path to trusted id-graph-export for native records")
     sparql.add_argument("--search", help="join temporary search ranks to this SPARQL query")
-    for target in (search, sparql):
+    for target in (search, sparql, path):
         target.add_argument("--atlas-binary")
         mode = target.add_mutually_exclusive_group()
         mode.add_argument("--vectors", help="trusted local embedding JSON")
@@ -144,7 +148,8 @@ def ranked(c, a, text):
     def embed(texts, query_text):
         return local_vectors.generate(c.db, a.embed_local, texts, query_text)
 
-    return atlas_graph.search(searchable(c), text, binary=a.atlas_binary, vectors=vectors,
+    docs = searchable(c, property_key=getattr(a, "via_property", None))
+    return atlas_graph.search(docs, text, binary=a.atlas_binary, vectors=vectors,
                               embed=embed if a.embed_local else None)
 
 
@@ -175,7 +180,13 @@ def run(c, a):
         case "show":
             print(json.dumps(patterns.show(c, a.id)))
         case "match":
-            print(json.dumps(patterns.match(c, a.pattern), ensure_ascii=False))
+            if a.explain:
+                result = patterns.explain(c, a.pattern, seed=a.seed)
+            else:
+                hits = ranked(c, a, a.search) if a.search is not None else None
+                result = patterns.match(c, a.pattern, seed=a.seed, hits=hits,
+                                        via_property=a.via_property)
+            print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         case "cypher":
             print(cypher_export.export(c, a.path))
         case "tigergraph":
@@ -224,13 +235,23 @@ def run(c, a):
 def main():
     p = parser()
     args = p.parse_args()
-    if args.action == "query" and args.search is None and (
+    if args.action in ("query", "match") and args.search is None and (
         args.vectors is not None or args.atlas_binary is not None or args.embed_local is not None
     ):
         p.error("--vectors, --embed-local and --atlas-binary require --search")
     try:
         if args.action == "match":
             args.pattern = match_syntax.parse(args.pattern)
+            if args.search is None:
+                if args.seed is not None or args.via_property is not None:
+                    p.error("--seed and --via-property require --search")
+            else:
+                if not args.search.strip() or len(args.search.encode()) > 4096 \
+                        or len(set(args.search.casefold().split())) > 32:
+                    p.error("--search requires 1 to 32 terms and at most 4096 UTF-8 bytes")
+                if args.seed is None:
+                    args.seed = args.pattern.left
+                patterns.validate_search(args.pattern, args.seed, args.via_property)
         if args.action == "property":
             args.value = decode(args.value.encode())
         with closing(Collection(args.store, args.inline)) as collection:

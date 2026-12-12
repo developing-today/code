@@ -160,3 +160,24 @@ def search(documents: dict[str, str], query: str, *, binary: str | None = None,
         for key in sorted(fused, key=lambda key: (-fused[key], key))[:100]
         for object_id in sorted(ids[key])
     ]
+
+
+def validate_hits(hits):
+    """Check the common rank evidence shape before joining either graph view."""
+    # Validate the whole atlas_graph.search shape before mutating the store,
+    # so a malformed later hit cannot leave earlier ranks behind.
+    if not isinstance(hits, (list, tuple)) or len(hits) > 10000:
+        raise ValueError("expected a list of search hits")
+    for hit in hits:
+        if not isinstance(hit, dict) or set(hit) != {"id", "lexical_rank",
+                                                     "vector_rank", "score"}:
+            raise ValueError("malformed search hit")
+        if not isinstance(hit["id"], str) or not hit["id"]:
+            raise ValueError("malformed search hit id")
+        for rank in (hit["lexical_rank"], hit["vector_rank"]):
+            if rank is not None and (type(rank) is not int or rank < 1):
+                raise ValueError("malformed search hit rank")
+        score = hit["score"]
+        if score is not None and (type(score) not in (int, float)
+                                  or not -1e308 <= score <= 1e308):
+            raise ValueError("malformed search hit score")

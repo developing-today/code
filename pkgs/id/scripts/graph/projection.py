@@ -1,7 +1,6 @@
 """RDF is a derived view. Only the native verifier can produce signed assertions."""
 import hashlib
 import json
-import math
 import os
 import re
 import subprocess
@@ -9,7 +8,8 @@ from urllib.parse import quote
 
 from pyoxigraph import Literal, NamedNode, Quad, Store
 
-from collection import MAX_INLINE, decode, inventory
+from atlas_graph import validate_hits
+from collection import MAX_INLINE, decode, inventory, label
 
 NS = "urn:id:"
 PREFIXES = {"id": NS, "rel": NS + "relation:", "field": NS + "field:", "prop": NS + "property:"}
@@ -165,11 +165,17 @@ def query(store, sparql):
     return store.query(sparql, prefixes=PREFIXES)
 
 
-def searchable(collection):
+def searchable(collection, *, property_key=None):
     _require_collection(collection)
+    if property_key is not None:
+        label(property_key, 128, exact=True)
     docs = {}
     total = 0
     for key, obj in collection.objects().items():
+        # Filter before loading any other text or sending it to an encoder.
+        if property_key is not None and (
+                obj["kind"] != "property" or obj["key"] != property_key):
+            continue
         if obj["kind"] == "link":
             text = obj["note"] or obj["relation"]
         elif obj["kind"] == "property":
@@ -194,23 +200,7 @@ def searchable(collection):
 
 def add_hits(store, hits):
     """Query-local numeric ranks. Never persist the query, ranks or embeddings."""
-    # Validate the whole atlas_graph.search shape before mutating the store,
-    # so a malformed later hit cannot leave earlier ranks behind.
-    if not isinstance(hits, (list, tuple)):
-        raise ValueError("expected a list of search hits")
-    for hit in hits:
-        if not isinstance(hit, dict) or set(hit) != {"id", "lexical_rank",
-                                                     "vector_rank", "score"}:
-            raise ValueError("malformed search hit")
-        if not isinstance(hit["id"], str) or not hit["id"]:
-            raise ValueError("malformed search hit id")
-        for rank in (hit["lexical_rank"], hit["vector_rank"]):
-            if rank is not None and (type(rank) is not int or rank < 1):
-                raise ValueError("malformed search hit rank")
-        score = hit["score"]
-        if score is not None and (type(score) not in (int, float)
-                                  or not math.isfinite(score)):
-            raise ValueError("malformed search hit score")
+    validate_hits(hits)
     for hit in hits:
         subject = node(hit["id"])
         for key, name in (("lexical_rank", "lexicalRank"), ("vector_rank", "vectorRank"),
