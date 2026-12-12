@@ -579,8 +579,9 @@ mod tests {
         // restore; the same capability/attempt returns the original response,
         // while changed values are refused without adding another receipt.
         let dir = tempfile::tempdir().unwrap();
+        let journal_path = dir.path().join("journal.jsonl");
         let limits = WorldLimits::default();
-        let (journal, _) = FileJournal::open(dir.path(), "lobby").unwrap();
+        let (journal, _) = FileJournal::open(&journal_path, "lobby").unwrap();
         let mut core = WorldCore::new("lobby", limits.clone()).unwrap();
         let form_caps = BTreeSet::from(["form.present".to_owned(), "form.result".to_owned()]);
         core.ledger.set_granted(form_caps.clone());
@@ -640,7 +641,7 @@ mod tests {
 
         // Reopen the same on-disk journal as a new host process. The browser's
         // capability and attempt identity survive; actor-local pending forms do not.
-        let (journal, entries) = FileJournal::open(dir.path(), "lobby").unwrap();
+        let (journal, entries) = FileJournal::open(&journal_path, "lobby").unwrap();
         let mut restored = WorldCore::restore("lobby", limits, entries).unwrap().core;
         restored.ledger.set_granted(form_caps);
         let restarted = WorldHandle::spawn_restored(
