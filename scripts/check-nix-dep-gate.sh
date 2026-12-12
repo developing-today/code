@@ -213,6 +213,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Padded or control-bearing values are usage errors (#23878): a
+# newline in a ref would forge ::error:: lines in the diagnostics
+# below, and padding is never part of a ref or path the caller meant.
+for value in "$base" "$head" "$repo"; do
+  if [[ $value =~ ^[[:space:]] || $value =~ [[:space:]]$ || $value =~ [[:cntrl:]] ]]; then
+    echo "::error::Option values must not be padded or contain control characters." >&2
+    exit 2
+  fi
+done
+
 if [[ $list_only -eq 1 ]]; then
   printf '%-32s | %-32s | %-22s\n' "DERIVATION" "INPUTS" "COMPANION"
   manifest | while IFS='|' read -r dir inputs companions _hint; do
@@ -228,7 +238,13 @@ fi
 
 # Fail closed: an uncomputable diff is never "clean" (same stance as the
 # retirement gate's unreadable-config rule, #5610).
-changed="$(git -C "$repo" diff --name-only "$base" "$head" -- 2>/dev/null)" || {
+# GIT_DIR/GIT_WORK_TREE in the caller's environment would redirect
+# git away from the named --repo tree (#23878); strip redirection
+# variables, and --no-renames so a renamed-away input still lists its
+# old path instead of only the rename destination.
+changed="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+  -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+  git -C "$repo" diff --no-renames --name-only "$base" "$head" -- 2>/dev/null)" || {
   echo "::error::Cannot compute diff $base..$head in $repo; failing closed (exit 2)." >&2
   exit 2
 }
@@ -254,8 +270,23 @@ while IFS='|' read -r dir inputs companions hint; do
     companion="$(echo "$companion" | tr -d '[:space:]')"
     [[ -z $companion ]] && continue
     if printf '%s\n' "$changed" | grep -qxF "$dir/$companion"; then
-      companion_hit="$dir/$companion"
-      break
+      # A comment-only touch of the companion does not refresh the
+      # pinned hash (#23878): the companion diff must change a
+      # hash-bearing line. A lockfile companion (flake.lock) is the
+      # pin itself, so any change to it counts.
+      if [[ $companion == *.lock ]]; then
+        companion_hit="$dir/$companion"
+        break
+      fi
+      companion_diff="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+        -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+        git -C "$repo" diff --no-renames "$base" "$head" -- "$dir/$companion" 2>/dev/null)" || companion_diff=""
+      if printf '%s\n' "$companion_diff" |
+        grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' |
+        grep -qE '[A-Za-z]*[Hh]ash[[:space:]]*[:=]|integrity[[:space:]]*[:=]|sha256-[A-Za-z0-9+/=]{20,}'; then
+        companion_hit="$dir/$companion"
+        break
+      fi
     fi
   done
   if [[ -z $companion_hit ]]; then

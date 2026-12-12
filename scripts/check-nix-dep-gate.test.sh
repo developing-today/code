@@ -24,4 +24,57 @@ expect 'duplicate repo mixed forms' 2 --repo /tmp --repo=/tmp
 expect 'option-like base value' 2 --base --head
 expect 'option-like repo value' 2 --repo=--bogus
 expect 'unknown option' 2 --bogus
+expect 'padded base value' 2 --base=' main'
+expect 'newline base value' 2 --base="$(printf 'x\n::error::FORGED')"
+
+# Fixture repo (#23878): rename evasion, comment-only companion,
+# hash-refresh companion, GIT_DIR redirect.
+tmp="$(mktemp -d)"
+[ -n "$tmp" ] || exit 1
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/repo/pkgs/mcpx"
+git -C "$tmp/repo" init -q
+git -C "$tmp/repo" config user.email test@example.invalid
+git -C "$tmp/repo" config user.name test
+printf 'module x\n' >"$tmp/repo/pkgs/mcpx/go.mod"
+printf '{ vendorHash = "sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa="; }\n' \
+  >"$tmp/repo/pkgs/mcpx/package.nix"
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm base
+base_sha="$(git -C "$tmp/repo" rev-parse HEAD)"
+gate() { bash "$dir/check-nix-dep-gate.sh" --repo "$tmp/repo" --base "$base_sha" --head HEAD >/dev/null 2>&1; }
+check_gate() { # label want
+  gate; got=$?
+  if [[ $got -ne $2 ]]; then echo "FAIL: $1 want $2 got $got" >&2; fail=1; else echo "ok - $1"; fi
+}
+git -C "$tmp/repo" mv pkgs/mcpx/go.mod pkgs/mcpx/go.mod.bak
+git -C "$tmp/repo" commit -qm rename
+check_gate 'renamed-away input is stale' 1
+git -C "$tmp/repo" reset -q --hard "$base_sha"
+printf 'module x // bump\n' >"$tmp/repo/pkgs/mcpx/go.mod"
+printf '# comment only\n{ vendorHash = "sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa="; }\n' \
+  >"$tmp/repo/pkgs/mcpx/package.nix"
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm comment-companion
+check_gate 'comment-only companion is stale' 1
+printf '{ vendorHash = "sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="; }\n' \
+  >"$tmp/repo/pkgs/mcpx/package.nix"
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm hash-refresh
+check_gate 'hash-refresh companion passes' 0
+mkdir -p "$tmp/clean"
+git -C "$tmp/clean" init -q
+git -C "$tmp/clean" config user.email test@example.invalid
+git -C "$tmp/clean" config user.name test
+echo x >"$tmp/clean/f"
+git -C "$tmp/clean" add f
+git -C "$tmp/clean" commit -qm clean
+GIT_DIR="$tmp/repo/.git" bash "$dir/check-nix-dep-gate.sh" \
+  --repo "$tmp/clean" --base HEAD --head HEAD >/dev/null 2>&1
+got=$?
+if [[ $got -ne 0 ]]; then
+  echo "FAIL: GIT_DIR redirect must not change the named repo (got $got)" >&2; fail=1
+else
+  echo "ok - GIT_DIR redirect ignored"
+fi
 exit "$fail"

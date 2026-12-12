@@ -288,4 +288,66 @@ if [ "$RC" -eq 0 ] || ! grep -q "not a regular file" "$TMP/out"; then
 fi
 echo "pass: discovered FIFO workflow refused before linting"
 
+# #23883 legs (PyYAML branch where noted).
+if python3 -c 'import yaml' >/dev/null 2>&1; then
+  mkdir -p "$TMP/dup-key-action"
+  cat >"$TMP/dup-key-action/action.yml" <<'EOF'
+name: demo-action
+description: Duplicate runs key.
+runs:
+  using: bogus-runtime
+runs:
+  using: composite
+  steps:
+    - run: echo hi
+      shell: bash
+EOF
+  run_check "$TMP/dup-key-action/action.yml"
+  expect_fail "action metadata with duplicate runs key"
+  mkdir -p "$TMP/ws-action"
+  cat >"$TMP/ws-action/action.yml" <<'EOF'
+name: "   "
+description: "  "
+runs:
+  using: composite
+  steps:
+    - run: "   "
+      uses: actions/checkout@v4
+      shell: "  "
+EOF
+  run_check "$TMP/ws-action/action.yml"
+  expect_fail "action metadata with whitespace fields"
+  mkdir -p "$TMP/run-uses-action"
+  cat >"$TMP/run-uses-action/action.yml" <<'EOF'
+name: demo-action
+description: Step declares both run and uses.
+runs:
+  using: composite
+  steps:
+    - run: echo hi
+      uses: actions/checkout@v4
+      shell: bash
+EOF
+  run_check "$TMP/run-uses-action/action.yml"
+  expect_fail "composite step with both run and uses"
+  mkdir -p "$TMP/traversal-action"
+  cat >"$TMP/traversal-action/action.yml" <<'EOF'
+name: demo-action
+description: Node main escapes the action directory.
+runs:
+  using: node20
+  main: ../../etc/passwd
+EOF
+  run_check "$TMP/traversal-action/action.yml"
+  expect_fail "node action with traversing runs.main"
+fi
+RC=0
+bash "$CHECK" "$TMP/good-action/action.yml" "$TMP/good-action/action.yml" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -ne 2 ] || ! grep -q "duplicate file argument" "$TMP/out"; then
+  echo "FAIL: duplicate explicit file should be a usage error, got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: duplicate explicit file refused"
+
 echo "check-workflows.test: all contract tests passed"

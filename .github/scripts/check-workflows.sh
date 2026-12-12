@@ -51,6 +51,23 @@ for f in "$@"; do
   fi
 done
 
+# The same file named twice would be linted and counted twice
+# (#23883); refuse duplicate explicit arguments (by resolved path).
+if [ "$#" -gt 0 ]; then
+  declare -A seen_files=()
+  for f in "$@"; do
+    case "$f" in
+    /*) resolved="$f" ;;
+    *) resolved="$CALLER_DIR/$f" ;;
+    esac
+    if [[ -n ${seen_files[$resolved]:-} ]]; then
+      echo "check-workflows: duplicate file argument: $f" >&2
+      exit 2
+    fi
+    seen_files[$resolved]=1
+  done
+fi
+
 ACTIONLINT="${ACTIONLINT_BIN:-actionlint}"
 if ! command -v "$ACTIONLINT" >/dev/null 2>&1; then
   echo "check-workflows: actionlint not found (set ACTIONLINT_BIN or put it on PATH)" >&2
@@ -94,9 +111,27 @@ import sys
 import yaml
 
 path = sys.argv[1]
+
+class UniqueLoader(yaml.SafeLoader):
+    pass
+
+def _unique_mapping(loader, node, deep=False):
+    # Duplicate keys must not last-win (#23883): a second runs: block
+    # would silently replace an invalid first one.
+    mapping = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in mapping:
+            raise ValueError(f"duplicate key {key!r}")
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+UniqueLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping)
+
 try:
     with open(path, encoding="utf-8") as fh:
-        doc = yaml.safe_load(fh)
+        doc = yaml.load(fh, Loader=UniqueLoader)
 except OSError as exc:  # cannot read the file at all: say so, plainly
     print(f"{path}: cannot read action file: {exc}", file=sys.stderr)
     sys.exit(1)
@@ -113,7 +148,7 @@ else:
         if key not in allowed:
             errors.append(f"unexpected top-level key {key!r}")
     for key in ("name", "description"):
-        if not isinstance(doc.get(key), str) or not doc[key]:
+        if not isinstance(doc.get(key), str) or not doc[key].strip():
             errors.append(f"{key!r} must be a non-empty string")
     runs = doc.get("runs")
     if not isinstance(runs, dict):
@@ -131,20 +166,25 @@ else:
                     if not isinstance(step, dict):
                         errors.append(f"runs.steps[{i}] must be a mapping")
                         continue
-                    has_run = isinstance(step.get("run"), str) and bool(step["run"])
-                    has_uses = isinstance(step.get("uses"), str) and bool(step["uses"])
-                    if not has_run and not has_uses:
+                    has_run = isinstance(step.get("run"), str) and bool(step["run"].strip())
+                    has_uses = isinstance(step.get("uses"), str) and bool(step["uses"].strip())
+                    if has_run and has_uses:
+                        errors.append(f"runs.steps[{i}] must declare only one of 'run' or 'uses'")
+                    elif not has_run and not has_uses:
                         errors.append(f"runs.steps[{i}] must declare 'run' or 'uses'")
                     elif has_run and not (
-                        isinstance(step.get("shell"), str) and step["shell"]
+                        isinstance(step.get("shell"), str) and step["shell"].strip()
                     ):
                         errors.append(f"runs.steps[{i}] with 'run' must declare 'shell'")
         elif using == "docker":
-            if not isinstance(runs.get("image"), str) or not runs["image"]:
+            if not isinstance(runs.get("image"), str) or not runs["image"].strip():
                 errors.append("docker action must declare runs.image")
         elif using in ("node16", "node20", "node24"):
-            if not isinstance(runs.get("main"), str) or not runs["main"]:
+            main = runs.get("main")
+            if not isinstance(main, str) or not main.strip():
                 errors.append(f"{using} action must declare runs.main as a non-empty string")
+            elif main.startswith("/") or ".." in main.split("/"):
+                errors.append(f"{using} action runs.main must be a relative path inside the action directory")
 for err in errors:
     print(f"{path}: {err}", file=sys.stderr)
 sys.exit(1 if errors else 0)
@@ -152,7 +192,12 @@ PYEOF
   else
     echo "check-workflows: PyYAML not importable; structural fallback for $file" >&2
     local keys using key
-    keys="$(grep -oE '^[A-Za-z][A-Za-z0-9_-]*:' "$file" | tr -d ':' | sort -u)"
+    raw_keys="$(grep -oE '^[A-Za-z][A-Za-z0-9_-]*:' "$file" | tr -d ':')"
+    keys="$(printf '%s\n' "$raw_keys" | sort -u)"
+    if [ "$(printf '%s\n' "$raw_keys" | grep -c .)" -ne "$(printf '%s\n' "$keys" | grep -c .)" ]; then
+      echo "$file: duplicate top-level key" >&2
+      return 1
+    fi
     local allowed=" name author description inputs outputs runs branding "
     while IFS= read -r key; do
       case "$allowed" in
@@ -169,9 +214,11 @@ PYEOF
         return 1
       fi
     done
-    using="$(awk '/^runs:/{in_runs=1; next} /^[A-Za-z]/{in_runs=0} in_runs && /using:/{print; exit}' "$file")"
+    # Exact value match (#23883): substring matching certified
+    # using: notdocker / composite-evil in the fallback.
+    using="$(awk '/^runs:/{in_runs=1; next} /^[A-Za-z]/{in_runs=0} in_runs && /^[[:space:]]*using:/{sub(/^[[:space:]]*using:[[:space:]]*/,""); gsub(/["'\''[:space:]]/,""); print; exit}' "$file")"
     case "$using" in
-    *composite* | *docker* | *node16* | *node20* | *node24*) ;;
+    composite | docker | node16 | node20 | node24) ;;
     *)
       echo "$file: runs.using is missing or not a supported runtime" >&2
       return 1
