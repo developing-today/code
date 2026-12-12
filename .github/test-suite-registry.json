@@ -98,7 +98,7 @@
     6178,
     6179
   ],
-  "uncovered_count": 12,
+  "uncovered_count": 13,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -159,6 +159,14 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "id.scripts.parity-generators",
+      "paths": ["pkgs/id/scripts/test_parity_generators.py"],
+      "invocation": "python3 -I pkgs/id/scripts/test_parity_generators.py -v",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for key-parity-generate.py / term-parity-generate.py Roc string escaping (#23559); run on demand via Fleet. The full parity oracles run via key-parity-test.sh / term-parity-test.sh with a Roc toolchain."
     },
     {
       "id": "id.scripts.preservation-fixture",
