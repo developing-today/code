@@ -61,8 +61,10 @@ resolve = |m, action_a, action_b|
         spent_b = if action_b == boost { m.b.heat - 2 } else { m.b.heat }
         heat_a = if drafts_a { charge(spent_a) } else { spent_a }
         heat_b = if drafts_b { charge(spent_b) } else { spent_b }
-        speed_a = if is_turn and action_a == boost { 3 } else { 1 }
-        speed_b = if is_turn and action_b == boost { 3 } else { 1 }
+        tied_draft_a = !is_turn and action_a == draft and m.a.distance == m.b.distance
+        tied_draft_b = !is_turn and action_b == draft and m.a.distance == m.b.distance
+        speed_a = if is_turn and action_a == boost { 3 } else if tied_draft_a { 0 } else { 1 }
+        speed_b = if is_turn and action_b == boost { 3 } else if tied_draft_b { 0 } else { 1 }
         distance_a = m.a.distance + speed_a
         distance_b = m.b.distance + speed_b
         crossed_a = distance_a >= finish
@@ -130,7 +132,7 @@ view = |m| {
     a_choice = if m.a.choice == 0 { "waiting" } else { "ready" }
     b_choice = if m.b.choice == 0 { "waiting" } else { "ready" }
     status = if m.outcome == 0 { "${section}: choose together; a trailing draft on straights earns heat" } else if m.outcome == 3 { "Photo finish: tie. Reset / rematch." } else { "${winner(m)} wins. Reset / rematch." }
-    "SLIPSTREAM SLEDS  ROUND ${m.round.to_str()} / 12\nP1  ${m.a.distance.to_str()} m   HEAT ${m.a.heat.to_str()}   ${a_choice}\nP2  ${m.b.distance.to_str()} m   HEAT ${m.b.heat.to_str()}   ${b_choice}\nTRACK  START ---------------- FINISH\n       Draft on straights; spend 2 heat to boost 3 spaces in turns.\nP1 a/s/d Coast/Draft/Boost   P2 j/k/l Coast/Draft/Boost\n${status}"
+    "SLIPSTREAM SLEDS  ROUND ${m.round.to_str()} / 12\nP1  ${m.a.distance.to_str()} m   HEAT ${m.a.heat.to_str()}   ${a_choice}\nP2  ${m.b.distance.to_str()} m   HEAT ${m.b.heat.to_str()}   ${b_choice}\nTRACK  START ---------------- FINISH\n       Tied drafts tuck in; trailing drafts on straights earn heat. Spend 2 to boost 3 in turns.\nP1 a/s/d Coast/Draft/Boost   P2 j/k/l Coast/Draft/Boost\n${status}"
 }
 
 layout : Model, U64, U64 -> Str
