@@ -36,9 +36,15 @@ def _object(pairs):
     return result
 
 
+def _constant(name):
+    raise ValueError(f"invalid receipt constant: {name}")
+
+
 def loads(encoded):
     """Parse receipt JSON, refusing ambiguous duplicate keys at any level."""
-    return json.loads(encoded, object_pairs_hook=_object)
+    require(isinstance(encoded, (str, bytes, bytearray)), "expected receipt JSON")
+    require(len(encoded) <= MAX_BYTES, "receipt is too large")
+    return json.loads(encoded, object_pairs_hook=_object, parse_constant=_constant)
 
 
 def validate(receipt):
