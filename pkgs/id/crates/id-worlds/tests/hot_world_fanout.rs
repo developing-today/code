@@ -4,15 +4,16 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use id_worlds::world::{
     EmptyWorldProgram, JournalAckMode, WorldCore, WorldEventKind, WorldHandle, WorldLimits,
     WorldScopes,
 };
 use id_worlds::world_store::FileJournal;
+use tokio::sync::broadcast::error::RecvError;
 
 const ID: &str = "hot-world-fanout";
-const SECONDS: usize = 5;
+const SECONDS: usize = 10;
 
 fn percentile(samples: &mut [u128], p: usize) -> u128 {
     let rank = (samples.len() * p).div_ceil(100) - 1;
@@ -39,7 +40,12 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
         seats.push(world.issue(format!("seat-{i}"), scopes).await?);
     }
     if members == limits.participants {
-        ensure!(world.issue("overflow", scopes).await.is_err());
+        let refusal = world
+            .issue("overflow", scopes)
+            .await
+            .err()
+            .context("admitted a seat above the participant limit")?;
+        ensure!(format!("{refusal:#}").contains("world participant limit reached"));
     }
     let mut receivers: Vec<_> = (0..members).map(|_| world.subscribe()).collect();
     let before = world.metrics().await?;
@@ -90,6 +96,12 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
     let live = world.snapshot(token.clone()).await?;
     ensure!(live.current_sequence == append.count && !live.events.is_empty());
     world.shutdown().await?;
+    // Shutdown replies before the actor drops its journal. Wait for channel
+    // closure and reject any extra events at the end of a stream.
+    drop(world);
+    for receiver in &mut receivers {
+        ensure!(matches!(receiver.recv().await, Err(RecvError::Closed)));
+    }
     let (_journal, entries) = FileJournal::open_with_ack_mode(&path, ID, mode)?;
     let restored = WorldHandle::spawn(WorldCore::restore(ID, limits, entries)?.core);
     let recovered = restored.snapshot(token).await?;
@@ -100,7 +112,7 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
         concat!(
             "single_world members={} rate={} inputs={} deliveries={} elapsed_us={} ",
             "ack_p99_us={} all_p50_us={} all_p95_us={} all_p99_us={} ",
-            "due_to_all_p99_us={} late={} max_debt={} appends={} ",
+            "due_to_all_p99_us={} late={} max_debt={} appends={} appends_per_s_milli={} ",
             "append_p50_us={:?} append_p99_us={:?} checkpoints={} recovered={}"
         ),
         members,
@@ -116,6 +128,7 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
         late,
         max_debt,
         append.count,
+        u128::from(append.count) * 1_000_000_000 / elapsed.as_micros(),
         append.p50_us(),
         append.p99_us(),
         after.checkpoints_total - before.checkpoints_total,
@@ -125,7 +138,7 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "manual Fleet load curve, 30 seconds plus drain and recovery"]
+#[ignore = "manual Fleet load curve, 60 seconds plus drain and recovery"]
 async fn single_world_batched_fanout() -> Result<()> {
     for members in [64, 128, 256] {
         for rate in [200, 4 * members] {
