@@ -661,6 +661,7 @@ async fn interrupted_remote_commit_keeps_destination_pending() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn interrupted_page_commit_keeps_destination_pending() {
+    // Match the event-count batch bound, then include one event from the next page.
     const RANGE_BATCH_EVENTS: usize = 256;
 
     let client_dir = tempfile::tempdir().unwrap();
@@ -668,7 +669,8 @@ async fn interrupted_page_commit_keeps_destination_pending() {
     let journal =
         ClientJournal::open(client_dir.path(), SigningKey::from_bytes(&[12; 32])).unwrap();
     let remote_store = world(remote_dir.path());
-    // A remote event ensures the acceptor has an outgoing record at which to cut after its first committed batch.
+    // A remote event gives the acceptor an outgoing record at which to cut,
+    // after its first committed batch.
     let remote_event = remote_store
         .lock()
         .await
@@ -720,9 +722,10 @@ async fn interrupted_page_commit_keeps_destination_pending() {
     let server_pending = journal.unsynchronized_for(server.id()).await.unwrap();
     assert_eq!(server_pending.len(), mine.len());
     assert!(
-        server_pending.contains(&committed_id),
-        "the committed event is still pending destination acknowledgement"
+        committed.iter().all(|id| server_pending.contains(id)),
+        "every committed page event is still pending destination acknowledgement"
     );
+    assert!(server_pending.contains(&committed_id));
     assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), mine);
 
     let reconciled = journal
