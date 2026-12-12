@@ -79,6 +79,10 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
   await first.getByRole("textbox", { name: "New task" }).fill("Afternoon plan");
   await first.getByRole("textbox", { name: "Task id" }).fill("task-2");
   await first.getByRole("button", { name: "Add task" }).click();
+  console.log("Checklist after two adds:", await first.locator("roc-wasm-app").evaluate((element: HTMLElement & { shadowRoot: ShadowRoot }) => ({
+    text: element.shadowRoot.textContent,
+    buttons: Array.from(element.shadowRoot.querySelectorAll("button")).map((button) => ({ text: button.textContent, action: button.dataset.action })),
+  })));
   await first.getByRole("button", { name: "Select Morning plan" }).click();
   await expect(first.getByText("Selected: task-1")).toBeVisible();
   await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 2, items: 2 });
