@@ -295,6 +295,43 @@ class RunBatchTests(unittest.TestCase):
             self.assertEqual(record["probe"], False)
             self.assertEqual(record["consecutive_green"], 1)
 
+    def test_selector_runs_from_trusted_repo_not_candidate(self) -> None:
+        # Oracle (#23983): the affected-crates selector is operator
+        # code, never candidate code — its path must be under the
+        # repo (trusted) tree, run isolated, with the repo as cwd,
+        # even though selection happens after candidate assembly.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+
+            def git(args: list[str], **kwargs: object) -> str:
+                if args[:1] == ["diff"]:
+                    return "pkgs/id/crates/id-core/src/lib.rs"
+                return ""
+
+            def gh(args: list[str], **kwargs: object) -> str:
+                return '{"headRefOid":"deadbeef"}' if args[:2] == ["pr", "view"] else ""
+
+            with mock.patch.object(
+                gate.subprocess, "run", return_value=mock.Mock(stdout="id-core\n")
+            ) as run:
+                result = gate.run_batch(
+                    [1],
+                    1,
+                    log_path=Path(tmp) / "gate.jsonl",
+                    repo=repo,
+                    git=git,
+                    shell=lambda command, **kwargs: 0,
+                    gh=gh,
+                )
+            self.assertEqual(result, "green")
+            (argv,), kwargs = run.call_args
+            self.assertEqual(argv[1], "-I")
+            self.assertEqual(
+                Path(argv[2]), repo / "scripts/id/affected-crates.py"
+            )
+            self.assertEqual(kwargs["cwd"], repo)
+
     def test_red_batch_bisects_merges_green_and_logs_all_runs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             shell_calls: list[str] = []
