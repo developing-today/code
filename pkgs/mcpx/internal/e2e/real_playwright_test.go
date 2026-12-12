@@ -74,6 +74,45 @@ console.log("SNAPSHOT " + JSON.stringify(snapshot));`, pages.URL+"/"+marker)
 	}
 }
 
+// TestRealPlaywrightClick observes a real user interaction through the pinned
+// Playwright MCP server, beyond navigation and snapshot coverage. The click
+// target comes from the server's accessibility snapshot, as it would for an
+// MCP client selecting an element.
+func TestRealPlaywrightClick(t *testing.T) {
+	playwright := testsupport.RealServer(t, "playwright-mcp")
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><button id="advance" onclick="document.querySelector('main').textContent='clicked'">Advance</button><main>ready</main>`)
+	}))
+	defer page.Close()
+
+	cfg := fmt.Sprintf(`{
+  "mcpServers": {
+    "browser": {
+      "command": %q,
+      "args": ["--headless"],
+      "mcpx": {"sharing":"exclusive", "scope":"session", "max":1}
+    }
+  }
+}`, playwright)
+	e := newEnv(t, cfg)
+	e.run("ls")
+	script := fmt.Sprintf(`await browser.browser_navigate({ url: %q });
+const before = await browser.browser_snapshot({});
+const snapshot = typeof before === "string" ? before : JSON.stringify(before);
+const target = snapshot.match(/\[ref=(e\d+)\]/);
+if (!target) throw new Error("button missing from accessibility snapshot: " + snapshot);
+await browser.browser_click({ target: target[1] });
+const after = await browser.browser_snapshot({});
+console.log("SNAPSHOT " + JSON.stringify(after));`, page.URL)
+	out, err := e.try("exec", "--session", "browser-click", script)
+	if err != nil {
+		t.Fatalf("click a real page button: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "clicked") {
+		t.Fatalf("browser snapshot did not observe the click result:\n%s", out)
+	}
+}
+
 // TestRealPlaywrightBrowserProcessesDoNotSurviveStop records the real browser
 // descendants owned by the Playwright MCP server, then proves mcpx stop reaps
 // those exact processes. Looking only at the daemon or MCP server PID would
