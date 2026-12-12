@@ -52,10 +52,11 @@ use std::{
 };
 
 use chrono::{DateTime, FixedOffset, Local, SecondsFormat, Utc};
+use tracing::Subscriber;
 use tracing_subscriber::{
-    FmtContext, Subscriber,
     field::RecordFields,
     fmt::{
+        FmtContext,
         format::{DefaultFields, Format, FormatEvent, FormatFields, Json, Writer},
         time::FormatTime,
     },
