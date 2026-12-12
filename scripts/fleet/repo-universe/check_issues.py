@@ -345,7 +345,16 @@ def diff_repo(prior: dict | None, current: list[dict]) -> dict:
     `prior` is the persisted {number-as-str: issue} mapping, or None
     when the repo has never been baselined.
     """
-    current_by_number = {str(i["number"]): i for i in current}
+    current_by_number = {}
+    for i in current:
+        key = str(i["number"])
+        if key in current_by_number:
+            # Duplicate numbers in one fetch (#24224): silently
+            # last-winning made counts disagree with persisted
+            # state and could fabricate/drop a transition. Fail
+            # closed; callers report per-repo and keep prior state.
+            raise FetchError(f"duplicate issue number #{key} in fetch")
+        current_by_number[key] = i
     if prior is None:
         return {
             "baseline": True,
@@ -472,7 +481,14 @@ def run_check(
             lines.append(f"- ERROR: fetch failed: {exc}")
             lines.append("")
             continue
-        result = diff_repo(prior_entry["issues"] if prior_entry else None, issues)
+        try:
+            result = diff_repo(prior_entry["issues"] if prior_entry else None, issues)
+        except FetchError as exc:
+            had_error = True
+            lines.append(f"## {repo}")
+            lines.append(f"- ERROR: {exc}; repo skipped, state left untouched")
+            lines.append("")
+            continue
         entry = {
             "watermark": max((i["updated_at"] or "" for i in issues), default=None),
             "issues": result["state"],

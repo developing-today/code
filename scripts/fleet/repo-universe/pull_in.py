@@ -500,9 +500,16 @@ def run_pull_in(
             lines.append(f"- ERROR: fetch failed: {exc}")
             lines.append("")
             continue
-        result = check_issues.diff_repo(
-            prior_entry["issues"] if prior_entry else None, issues
-        )
+        try:
+            result = check_issues.diff_repo(
+                prior_entry["issues"] if prior_entry else None, issues
+            )
+        except check_issues.FetchError as exc:
+            had_error = True
+            lines.append(f"## {repo}")
+            lines.append(f"- ERROR: {exc}; repo skipped, state left untouched")
+            lines.append("")
+            continue
         entry = {
             "watermark": max((i["updated_at"] or "" for i in issues), default=None),
             "issues": result["state"],
