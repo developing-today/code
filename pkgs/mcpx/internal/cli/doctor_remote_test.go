@@ -217,7 +217,7 @@ func TestResolveDoctorServersAppliesPoolSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := settings.NewSet(sch)
-	if err := sch.ApplyEnv(set, "MCPX_POOL_SCOPE=Session"); err != nil {
+	if err := sch.ApplyEnv(set, []string{"MCPX_POOL_SCOPE=Session"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := set.String("pool.scope"); got != "session" {
