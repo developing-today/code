@@ -94,13 +94,16 @@ class ShareTests(unittest.TestCase):
         report = self.cli(*args, "--pack", self.refs)
         self.reader.unpack(self.refs)
         wanted = self.cli("missing", "--pack", self.refs, device="reader")
-        self.assertEqual(wanted, {"pin": report["pin"], "hashes": [cid(b"hello")]})
+        self.assertEqual(wanted["pin"], report["pin"])
+        self.assertEqual(wanted["hashes"], [cid(b"hello")])
+        self.assertEqual(wanted["reply_pin"], self.cli("share", "--root", self.a)["pin"])
         self.request.write_text(json.dumps(wanted))
         send = [*args, "--requested", self.request, "--pack", self.delta, "--full"]
         receipt = self.cli(*send)
         self.assertEqual(receipt["included_bytes"], 5)
         self.assertEqual(receipt["descriptors"], 1)
-        self.assertEqual(self.reader.unpack(self.delta), 1)
+        self.assertEqual(self.cli("unpack", self.delta, "--requested", self.request,
+                                  device="reader"), 1)
         self.assertEqual(self.reader.placement(cid(b"hello")), "bucket")
         self.assertEqual(self.sender.placement(cid(b"hello")), "inline")
         self.assertEqual(self.reader.read(self.reader.objects()[self.a]), b"hello")
@@ -122,15 +125,34 @@ class ShareTests(unittest.TestCase):
         args = ["share", "--root", self.a, "--aliases"]
         pin = self.cli(*args)["pin"]
         for hashes in [[cid(b"hello"), cid(b"outside")], [cid(b"hello")] * 2, None]:
-            self.request.write_text(json.dumps({"pin": pin, "hashes": hashes}))
+            self.request.write_text(json.dumps({"pin": pin, "hashes": hashes,
+                                                "reply_pin": pin}))
             self.cli(*args, "--requested", self.request, "--pack", self.delta, "--full", ok=False)
             self.assertFalse(self.delta.exists())
-        self.request.write_text(json.dumps({"pin": pin, "hashes": [cid(b"hello")]}))
+        self.request.write_text(json.dumps({"pin": pin, "hashes": [cid(b"hello")],
+                                            "reply_pin": pin}))
         self.sender.reference(cid(b"hello"), 5, "later", [], "bytes")
         self.cli(*args, "--requested", self.request, "--pack", self.delta, "--full", ok=False)
         self.cli(*args, "--expect-pin", pin, "--publish", self.location, ok=False)
         self.assertFalse(self.location.exists())
         self.assertFalse(self.delta.exists())
+
+    def test_receiver_checks_before_import(self):
+        # Oracle: no descriptors or content published for a substituted
+        # response, even when it holds exactly the requested source bytes.
+        pin = self.cli("share", "--root", self.a, "--pack", self.refs)["pin"]
+        wanted = self.cli("missing", "--pack", self.refs, device="reader")
+        self.request.write_text(json.dumps(wanted))
+        self.cli("share", "--root", self.a, "--aliases", "--pack", self.delta, "--full")
+        self.cli("unpack", self.delta, "--requested", self.request, device="reader", ok=False)
+        self.cli("unpack", self.delta, "--expect-pin", pin, device="reader", ok=False)
+        self.cli("unpack", self.refs, "--requested", self.request, device="reader", ok=False)
+        self.assertEqual(self.reader.objects(), {})
+        self.assertEqual(self.reader.placement(cid(b"hello")), "missing")
+        self.assertEqual(self.cli("unpack", self.refs, "--expect-pin", pin, device="reader"), 1)
+        self.cli("share", "--root", self.a, "--pack", self.root / "full", "--full")
+        self.cli("unpack", self.root / "full", "--expect-pin", pin, device="reader")
+        self.assertEqual(self.reader.missing(), [])
 
     def test_link_to_link_and_bucket(self):
         # Oracle: explicitly selected evidence carries two links as endpoints.

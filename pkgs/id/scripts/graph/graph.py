@@ -21,7 +21,7 @@ import patterns
 import selection
 import signed_names
 import tigergraph
-from collection import Collection, cid, decode, digest, exclusive_output, inventory
+from collection import Collection, cid, decode, digest, exclusive_output, inventory, reference_pack
 from names import resolve
 from projection import add_hits, project, query, searchable
 
@@ -80,10 +80,13 @@ def parser():
     pack.add_argument("--full", action="store_true", help="require and include all selected payloads")
     missing = command("missing", "print the hashes of missing or corrupt payloads as JSON")
     missing.add_argument("--pack", help="scope the request to this reference pack")
-    selection = pack.add_mutually_exclusive_group()
-    selection.add_argument("--requested", help="only references to hashes in a missing list")
-    selection.add_argument("--hash", help="only file references to this exact content ID")
-    command("unpack", "verify and merge a pack", "path")
+    subset = pack.add_mutually_exclusive_group()
+    subset.add_argument("--requested", help="only references to hashes in a missing list")
+    subset.add_argument("--hash", help="only file references to this exact content ID")
+    unpack = command("unpack", "verify and merge a pack", "path")
+    check = unpack.add_mutually_exclusive_group()
+    check.add_argument("--expect-pin", help="check the canonical reference pin before import")
+    check.add_argument("--requested", help="require the exact full response to missing --pack")
     publish = command("publish", "publish a snapshot and print its pin", "bucket")
     pull = command("pull", "merge a pinned snapshot", "bucket", "pin")
     for cmd in (publish, pull):
@@ -171,14 +174,14 @@ def ranked(c, a, text):
                               embed=embed if a.embed_local else None)
 
 
-def share(c, a):
+def share_selection(c, a):
     roots = a.root
     if a.pattern is not None:
         hits = ranked(c, a, a.search) if a.search is not None else None
         roots = selection.matched_roots(c, a.pattern, hits=hits, seed=a.seed,
                                         via_property=a.via_property)
     objects = selection.select(c, roots, aliases=a.aliases, properties=a.properties, keys=a.key)
-    pin = cid(exchange.reference_pack(objects))
+    pin = cid(reference_pack(objects))
     if a.expect_pin is not None and pin != a.expect_pin:
         raise ValueError("selection changed since preview")
     if a.requested is not None:
@@ -243,7 +246,7 @@ def run(c, a):
                 raise ValueError("expected requested hashes")
             print(c.pack(a.path, a.full, a.hash, requested))
         case "share":
-            print(json.dumps(share(c, a), sort_keys=True))
+            print(json.dumps(share_selection(c, a), sort_keys=True))
         case "missing":
             if a.pack is None:
                 print(json.dumps(c.missing()))
@@ -252,9 +255,14 @@ def run(c, a):
                     raise ValueError("expected a reference pack file")
                 with Path(a.pack).open("rb") as src:
                     pin, objects = exchange.read_reference(src)
-                print(json.dumps({"pin": pin, "hashes": c.missing_from(objects)}))
+                print(json.dumps(selection.missing_request(c, objects, pin)))
         case "unpack":
-            print(c.unpack(a.path))
+            expected = a.expect_pin
+            if a.requested is not None:
+                request = load(a.requested, 8 << 20)
+                selection.validate_request(request)
+                expected = request["reply_pin"]
+            print(c.unpack(a.path, expect_pin=expected, require_full=a.requested is not None))
         case "publish":
             print(exchange.publish(c, exchange.open_bucket(a.bucket, a.endpoint), a.full))
         case "pull":
@@ -295,6 +303,8 @@ def main():
     ):
         p.error("--vectors, --embed-local and --atlas-binary require --search")
     try:
+        if args.action == "unpack" and args.expect_pin is not None:
+            digest(args.expect_pin)
         if args.action == "share":
             selection.validate_expansion(args.aliases, args.properties, args.key)
             if args.root is not None:

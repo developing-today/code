@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from collection import (
     CHUNK, MAGIC, MAGIC_V2, MAX_HEADER, MAX_PACK, cid, copy_exact, decode, digest, encode, inventory,
-    pack_magic,
+    pack_magic, reference_pack,
 )
 
 
@@ -128,13 +128,6 @@ def open_bucket(location: str, endpoint: str | None = None):
     if not location or "://" in location or endpoint is not None:
         raise ValueError("expected a private directory or s3://bucket/prefix")
     return _Directory(location)
-
-
-def reference_pack(objects):
-    header = encode({"objects": objects, "full": False})
-    if len(header) > MAX_HEADER:
-        raise ValueError("pack header too large")
-    return pack_magic(objects) + len(header).to_bytes(4, "big") + header
 
 
 def _sizes(objects, full):

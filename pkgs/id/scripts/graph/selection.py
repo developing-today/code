@@ -1,7 +1,7 @@
 """Bounded exports of ID descriptors. Selection never follows source locators."""
 from collections import deque
 
-from collection import MAX_HEADER, digest, encode, inventory, label
+from collection import MAX_HEADER, cid, digest, encode, inventory, label, reference_pack
 from patterns import DescriptorReader, match
 
 
@@ -90,20 +90,41 @@ def matched_roots(collection, pattern, *, seed=None, hits=None, via_property=Non
     return sorted(roots)
 
 
-def requested_files(objects, pin, request):
-    """A reader can narrow a pinned selection to hashes, never expand it."""
-    if not isinstance(request, dict) or set(request) != {"pin", "hashes"}:
+def _files(objects, hashes):
+    wanted = set(hashes)
+    if not wanted.issubset(inventory(objects)):
+        raise ValueError("out-of-scope hash")
+    return {i: obj for i, obj in objects.items()
+            if obj["kind"] == "file" and obj["hash"] in wanted}
+
+
+def missing_request(collection, objects, pin):
+    """The receiver commits to the exact response descriptors before sending."""
+    hashes = collection.missing_from(objects)
+    reply = _files(objects, hashes)
+    return {"pin": pin, "hashes": hashes, "reply_pin": cid(reference_pack(reply))}
+
+
+def validate_request(request):
+    if not isinstance(request, dict) or set(request) != {"pin", "hashes", "reply_pin"}:
         raise ValueError("expected a scoped request from missing --pack")
-    digest(pin)
-    if request["pin"] != pin:
-        raise ValueError("request pin does not match this selection")
+    digest(request["pin"])
+    digest(request["reply_pin"])
     hashes = request["hashes"]
     if not isinstance(hashes, list) or len(hashes) > 50000:
         raise ValueError("expected a list of requested hashes")
     for key in hashes:
         digest(key)
-    wanted = set(hashes)
-    if len(wanted) != len(hashes) or not wanted.issubset(inventory(objects)):
-        raise ValueError("duplicate or out-of-scope hash")
-    return {i: obj for i, obj in objects.items()
-            if obj["kind"] == "file" and obj["hash"] in wanted}
+    if len(set(hashes)) != len(hashes):
+        raise ValueError("duplicate requested hash")
+
+
+def requested_files(objects, pin, request):
+    """A reader can narrow a pinned selection to hashes, never expand it."""
+    validate_request(request)
+    if request["pin"] != pin:
+        raise ValueError("request pin does not match this selection")
+    reply = _files(objects, request["hashes"])
+    if cid(reference_pack(reply)) != request["reply_pin"]:
+        raise ValueError("requested response disagrees with selected file IDs")
+    return reply
