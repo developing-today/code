@@ -40,7 +40,8 @@ pub(super) struct Policy {
     pub allow_direct: bool,
     pub callers: BTreeSet<String>,
     pub origins: BTreeSet<String>,
-    relations: BTreeSet<String>,
+    pub relations: BTreeSet<String>,
+    transit: BTreeSet<String>,
     forward: bool,
     serve: Option<bool>,
     max_return: Mode,
@@ -87,6 +88,7 @@ impl Policy {
             .keys()
             .chain(&policy.origins)
             .chain(&policy.callers)
+            .chain(&policy.transit)
         {
             check_id(peer)?;
         }
@@ -119,6 +121,14 @@ impl Policy {
             .context("not on the signed path")?;
         let previous = if i == 0 { origin } else { path[i - 1].as_str() };
         ensure!(previous == caller, "incorrect previous hop");
+        // Every earlier relay can see the query and, in chained mode, the
+        // returned material. Only the immediate predecessor gets to dial.
+        ensure!(
+            path[..i.saturating_sub(1)]
+                .iter()
+                .all(|k| self.transit.contains(k)),
+            "unapproved earlier relay"
+        );
         ensure!(!plan.direct || self.allow_direct, "direct return disabled");
         ensure!(plan.mode <= self.max_return, "return mode not allowed");
         ensure!((1..=6).contains(&plan.query.len()), "bad fragment count");
@@ -127,6 +137,10 @@ impl Policy {
             "only one query may request a pack"
         );
         for q in &plan.query {
+            ensure!(
+                plan.query.len() == 1 || q["match"].as_array().is_some_and(|h| h.len() == 1),
+                "expected single-hop fragments"
+            );
             ensure!(
                 relations(q)?.is_subset(&self.relations),
                 "relation not allowed"
@@ -211,6 +225,33 @@ impl Policy {
             });
         }
         candidates.sort_by(|a, b| b.score.cmp(&a.score).then(a.path.cmp(&b.path)));
+        // Cover as many different split fragments as possible before
+        // spending a limited fanout on replicas of already covered hops.
+        if queries.len() > 1 {
+            let mut covered = BTreeSet::<usize>::new();
+            for i in 0..candidates.len() {
+                let Some(best) = (i..candidates.len()).min_by_key(|&j| {
+                    std::cmp::Reverse(
+                        candidates[j]
+                            .indexes
+                            .iter()
+                            .filter(|idx| !covered.contains(*idx))
+                            .count(),
+                    )
+                }) else {
+                    break;
+                };
+                if candidates[best]
+                    .indexes
+                    .iter()
+                    .all(|idx| covered.contains(idx))
+                {
+                    break;
+                }
+                candidates[i..=best].rotate_right(1);
+                covered.extend(candidates[i].indexes.iter().copied());
+            }
+        }
         Ok(candidates)
     }
 }
@@ -219,7 +260,7 @@ fn history(store: &GraphStore, key: &str) -> Result<(u64, u64, u64)> {
     if !store.db.table_exists(None, "graph_route_history")? {
         return Ok((0, 0, 0));
     }
-    Ok(store
+    let (tries, ok, hits): (i64, i64, i64) = store
         .db
         .query_row(
             "SELECT tries,ok,hits FROM graph_route_history WHERE key=?1",
@@ -227,7 +268,12 @@ fn history(store: &GraphStore, key: &str) -> Result<(u64, u64, u64)> {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?
-        .unwrap_or_default())
+        .unwrap_or_default();
+    ensure!(
+        0 <= hits && hits <= ok && ok <= tries && tries < i64::MAX / 100,
+        "invalid route counters"
+    );
+    Ok((tries.try_into()?, ok.try_into()?, hits.try_into()?))
 }
 
 impl Candidate {
@@ -255,6 +301,49 @@ mod tests {
         )
     }
     #[test]
+    fn test_relay_scope_and_previous_hop() -> Result<()> {
+        // Oracle: the signer and adjacent relay alone cannot authorize a
+        // third reader on a longer chain. A forwarding host is not a leaf.
+        let (origin, a, b, c) = (peer(1), peer(2), peer(3), peer(4));
+        let plan = super::super::Plan {
+            issued: 5,
+            expires: 15,
+            path: vec![a.clone(), b.clone(), c.clone()],
+            query: vec![crate::graph::syntax::parse(
+                "MATCH (a)-[e:likes]->(b) RETURN b",
+            )?],
+            direct: false,
+            callback: None,
+            mode: Mode::Ids,
+        };
+        let mut policy: Policy = serde_json::from_value(
+            json!({"origins":[origin],"callers":[a,b],"relations":["likes"]}),
+        )?;
+        assert!(
+            policy
+                .authorize(&origin, &b, &c, &plan.path, &plan)
+                .is_err()
+        );
+        policy.transit.insert(a.clone());
+        assert!(
+            policy
+                .authorize(&origin, &b, &c, &plan.path, &plan)?
+                .is_none()
+        );
+        assert!(
+            policy
+                .authorize(&origin, &a, &c, &plan.path, &plan)
+                .is_err()
+        );
+        policy.forward = true;
+        assert!(
+            policy
+                .authorize(&origin, &b, &c, &plan.path, &plan)
+                .is_err()
+        );
+        Ok(())
+    }
+    #[test]
     fn test_first_hand_only_affects_eligible_routes() -> Result<()> {
         // Oracle: a verified hit beats an equally trusted, larger but
         // unavailable peer. Neither size nor history supersedes min_trust.
@@ -279,6 +368,11 @@ mod tests {
         let again = policy.rank(&store, &origin, &query)?;
         assert_eq!(again[0].path, [b]);
         assert_eq!(again[0].description["hits"], 1);
+        let mut expanded = policy;
+        expanded.routes[2].trust = 50;
+        expanded.routes[2].relations = BTreeSet::from(["owns".to_owned()]);
+        let expanded = expanded.rank(&store, &origin, &query)?;
+        assert_eq!(expanded[1].indexes, [1]);
         Ok(())
     }
 }

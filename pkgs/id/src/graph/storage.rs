@@ -22,6 +22,36 @@ const RELATION_IDS: &str = "SELECT id FROM objects
     WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'
     AND json_extract(CAST(descriptor AS TEXT), '$.relation')=?1";
 
+// For a single unbound hop every edge in the selected direction is
+// guaranteed to produce a row before the reverse traversal starts. The
+// first k IDs per store therefore contain the union's first k distinct
+// edges even with overlap. Recheck their closure in the pure evaluator.
+fn page(request: &Value) -> Option<(&str, i64, i64)> {
+    if request["match"].as_array()?.len() != 1
+        || request["bind"].as_object().is_some_and(|m| !m.is_empty())
+        || request["where"].as_array().is_some_and(|m| !m.is_empty())
+    {
+        return None;
+    }
+    let hop = &request["match"][0];
+    let shared = match hop["direction"].as_str() {
+        Some("either") => -1,
+        Some("undirected") => 1,
+        _ => 0,
+    };
+    Some((
+        hop["relation"].as_str()?,
+        shared,
+        request["limit"].as_i64().unwrap_or(100),
+    ))
+}
+
+const RELATION_PAGE: &str = "SELECT id FROM objects
+    WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'
+    AND json_extract(CAST(descriptor AS TEXT), '$.relation')=?1
+    AND (?2=-1 OR COALESCE(json_extract(CAST(descriptor AS TEXT), '$.undirected'),0)=?2)
+    ORDER BY id LIMIT ?3";
+
 /// Push a validated, closed candidate set into the union. Shared objects cost
 /// one slot regardless of the number of collections that contain them.
 fn extend_scope(scope: &mut Objects, remaining: &mut usize, candidates: Objects) -> Result<()> {
@@ -151,7 +181,7 @@ impl GraphStore {
     /// Never send this intermediate set as a result or access grant.
     pub fn query_scope(&self, request: &Value) -> Result<Objects> {
         let _ = super::query::neighborhood(request)?;
-        let scope = Self::candidates(&[self], request)?;
+        let scope = Self::candidates(&[self], request, false)?;
         inventory(&scope)?;
         Ok(scope)
     }
@@ -170,11 +200,11 @@ impl GraphStore {
         // Validate, but do not prune to each store's local neighborhood.
         // A later hop may be in a store without the first hop's bound ID.
         let _ = super::query::neighborhood(request)?;
-        super::query::query(&Self::candidates(stores, request)?, request)
+        super::query::query(&Self::candidates(stores, request, true)?, request)
     }
 
     // Only called after the same request has passed the pure query parser.
-    fn candidates(stores: &[&Self], request: &Value) -> Result<Objects> {
+    fn candidates(stores: &[&Self], request: &Value, allow_page: bool) -> Result<Objects> {
         let relations = request["match"]
             .as_array()
             .context("expected graph hops")?
@@ -192,6 +222,22 @@ impl GraphStore {
             }
             return Ok(scope);
         };
+        if allow_page && let Some((relation, kind, limit)) = page(request) {
+            for store in stores {
+                let mut stmt = store.db.prepare_cached(RELATION_PAGE)?;
+                let ids = stmt
+                    .query_map(params![relation, kind, limit], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()?;
+                if !ids.is_empty() {
+                    extend_scope(
+                        &mut scope,
+                        &mut remaining,
+                        store.dependencies(&ids, false, false, &[])?,
+                    )?;
+                }
+            }
+            return Ok(scope);
+        }
         for store in stores {
             let mut stmt = store.db.prepare_cached(RELATION_IDS)?;
             let mut roots = Vec::new();
@@ -255,7 +301,7 @@ impl GraphStore {
     /// Query a bounded snapshot without changing it.
     pub fn query(&self, request: &Value) -> Result<Value> {
         let Some(scope) = super::query::neighborhood(request)? else {
-            return super::query::query(&Self::candidates(&[self], request)?, request);
+            return super::query::query(&Self::candidates(&[self], request, true)?, request);
         };
         // The grammar guarantees a connected pattern. After n expansions
         // every possible binding lies in this neighborhood. Include the
@@ -637,6 +683,45 @@ mod tests {
     }
 
     #[test]
+    fn test_ordered_relation_page() -> Result<()> {
+        use id_core::portable_graph::link;
+        use serde_json::json;
+        // Oracle: a LIMIT on a single hot relation must stop in index
+        // order even when a scan of the relation exceeds the work budget.
+        let dir = tempfile::tempdir()?;
+        let mut db = GraphStore::open(dir.path(), 0)?;
+        let a = db.insert(file(&cid(b"a"), 1, "A", &[], "bytes")?)?;
+        let b = db.insert(file(&cid(b"b"), 1, "B", &[], "bytes")?)?;
+        let mut least = String::from("z");
+        let tx = db.db.transaction()?;
+        {
+            let mut stmt = tx.prepare("INSERT INTO objects VALUES(?1,?2)")?;
+            for i in 0..100_001 {
+                let bytes = canonical(&link(&a, "popular", &b, &i.to_string(), false)?)?;
+                let id = cid(&bytes);
+                if id < least {
+                    least = id.clone();
+                }
+                stmt.execute(params![id, bytes])?;
+            }
+        }
+        tx.commit()?;
+        let explain = format!("EXPLAIN QUERY PLAN {RELATION_PAGE}");
+        let mut stmt = db.db.prepare(&explain)?;
+        let details = stmt
+            .query_map(params!["popular", 0, 1], |r| r.get(3))?
+            .collect::<rusqlite::Result<Vec<String>>>()?
+            .join(" ");
+        assert!(
+            details.contains("graph_relation_ordered") && !details.contains("TEMP B-TREE"),
+            "{details}"
+        );
+        let req = json!({"match":[{"from":"x","edge":"r","to":"y","relation":"popular"}],"return":["r"],"limit":1});
+        assert_eq!(db.query(&req)?, json!([{"r":least}]));
+        Ok(())
+    }
+
+    #[test]
     fn test_union_join_with_third_store_evidence() -> Result<()> {
         use id_core::portable_graph::{link, property};
         use serde_json::json;
@@ -700,6 +785,14 @@ mod tests {
             "where":[{"var":"e","key":"score","value":95}],
             "return":["proof"]
         });
+        for direction in ["out", "in", "undirected", "either"] {
+            let single = json!({"match":[{"from":"x","edge":"e","to":"y","relation":"same","direction":direction}],
+                              "return":["x","e","y"],"limit":1});
+            assert_eq!(
+                db.query(&single)?,
+                super::super::query::query(&db.snapshot()?, &single)?
+            );
+        }
         let scope = db.query_scope(&req)?;
         assert!(scope.contains_key(&score) && !scope.contains_key(&unrelated));
         assert_eq!(

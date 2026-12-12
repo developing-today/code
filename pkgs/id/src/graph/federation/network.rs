@@ -6,7 +6,7 @@ use ed25519_dalek::SigningKey;
 use id_core::json_unique::parse_json_without_duplicate_keys;
 use iroh::{Endpoint, EndpointAddr, TransportAddr, endpoint::Connection};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 use super::{
-    GraphStore, Plan, evaluate, evidence, now,
+    GraphStore, Plan, evidence, now,
     policy::{Mode, Policy},
     proof::{Answer, Request},
 };
@@ -113,20 +113,29 @@ async fn respond(
 }
 
 async fn callback(endpoint: &Endpoint, peer: &str, request: &Request) -> Result<Answer> {
-    let conn = endpoint
-        .accept()
-        .await
-        .context("callback listener closed")?
-        .await?;
-    ensure!(
-        conn.remote_id().to_string() == peer,
-        "unexpected direct responder"
-    );
-    let (send, mut recv) = conn.accept_bi().await?;
-    let answer: Answer = decode(&recv.read_to_end(MAX_RESPONSE).await?)?;
-    request.verify(&answer, now()?)?;
-    respond(&conn, send, &Reply::Delivered).await?;
-    Ok(answer)
+    for _ in 0..8 {
+        let incoming = endpoint
+            .accept()
+            .await
+            .context("callback listener closed")?;
+        let receive = async {
+            let conn = incoming.await?;
+            ensure!(
+                conn.remote_id().to_string() == peer,
+                "unexpected direct responder"
+            );
+            let (send, mut recv) = conn.accept_bi().await?;
+            let answer: Answer = decode(&recv.read_to_end(MAX_RESPONSE).await?)?;
+            request.verify(&answer, now()?)?;
+            respond(&conn, send, &Reply::Delivered).await?;
+            Ok::<_, anyhow::Error>(answer)
+        };
+        // A delayed callback from another route must not occupy this slot.
+        if let Ok(Ok(answer)) = timeout(Duration::from_secs(10), receive).await {
+            return Ok(answer);
+        }
+    }
+    bail!("no valid direct response")
 }
 
 pub(super) async fn ask(
@@ -170,8 +179,12 @@ impl Host<'_> {
     pub async fn handle(&mut self, conn: Connection) -> Result<()> {
         let caller = conn.remote_id().to_string();
         ensure!(self.policy.callers.contains(&caller), "unauthorized caller");
-        let (send, mut recv) = conn.accept_bi().await?;
-        let request: Request = decode(&recv.read_to_end(MAX_REQUEST).await?)?;
+        let (send, request) = timeout(Duration::from_secs(10), async {
+            let (send, mut recv) = conn.accept_bi().await?;
+            let request: Request = decode(&recv.read_to_end(MAX_REQUEST).await?)?;
+            Ok::<_, anyhow::Error>((send, request))
+        })
+        .await??;
         request.check(now()?)?;
         let plan: Plan = serde_json::from_value(request.plan.clone())?;
         let path = request.path()?;
@@ -204,13 +217,36 @@ impl Host<'_> {
             }
             reply
         } else {
-            let rows = evaluate(self.store, &plan.query)?;
+            let mut rows = Vec::new();
+            let mut remaining = MAX_RESPONSE - 1024;
+            for q in &plan.query {
+                ensure!(now()? < plan.expires, "expired query");
+                let part = self.store.query(q)?;
+                remaining -= encode(&part, remaining)?.len();
+                rows.push(part);
+            }
             let pack = match plan.mode {
                 Mode::Ids => Value::Null,
-                mode => evidence::export(self.store, &rows[0], mode == Mode::Content)?,
+                mode => evidence::export_scoped(
+                    self.store,
+                    rows[0].as_array().context("missing projected rows")?,
+                    mode == Mode::Content,
+                    &self.policy.relations,
+                )?,
             };
-            let answer =
-                request.answer(self.signer, json!({"rows":rows,"evidence":pack}), now()?)?;
+            ensure!(
+                pack.as_str().map_or(0, str::len) <= remaining,
+                "result pack and rows exceed limit"
+            );
+            let payload = Value::Object(
+                [
+                    ("rows".to_owned(), Value::Array(rows)),
+                    ("evidence".to_owned(), pack),
+                ]
+                .into_iter()
+                .collect(),
+            );
+            let answer = request.answer(self.signer, payload, now()?)?;
             if let Some(addr) = plan.callback {
                 let addr = pinned(addr, &request.origin, self.relay)?;
                 let ack = rpc(self.endpoint, addr, encode(&answer, MAX_RESPONSE)?, 128).await?;

@@ -50,7 +50,7 @@ Native MATCH supports one through six connected hops, exact filters, four direct
 }
 ```
 
-Use `bind` to map variables to known IDs. The native store can use primary-key and endpoint indexes to restrict a bound query to a connected neighborhood. Unbound queries load a validated snapshot and build in-memory indexes. Full snapshots allow up to 100,000 descriptors and 64 MiB of descriptor bytes. The traversal work budget also limits high-degree neighborhoods. Structured directions are `out`, `in`, `either` and `undirected`. Keep the same link ID out of a trail's later hops.
+Use `bind` to map variables to known IDs. The native store can use primary-key and endpoint indexes to restrict a bound query to a connected neighborhood. Unbound exact relations use the SQLite relation index and load only candidate links, dependencies and relevant assertions. A single unfiltered exact hop can stop at its limit in ID order. Wildcard queries still load a validated snapshot. Full snapshots allow up to 100,000 descriptors and 64 MiB of descriptor bytes. The traversal work budget also limits high-degree neighborhoods. Structured directions are `out`, `in`, `either` and `undirected`. Keep the same link ID out of a trail's later hops.
 
 | Caller | Entry point |
 | --- | --- |
@@ -59,6 +59,85 @@ Use `bind` to map variables to known IDs. The native store can use primary-key a
 | Pure Roc | [Graph.plan](../../packages/id-graph/README.md) emits proposals, including [Core Graph](../../apps/core-graph/README.md) public parent links |
 | Local app or script | JSON on stdin to `id graph eval`, `apply` or `query`. [Atlas Notes](../../apps/atlas-notes/README.md) can save an authorized revision via `graph N`. |
 | Other ID hosts | Transport proposals and authorized snapshots through your existing host boundary. No guest receives an automatic filesystem or subprocess grant. |
+
+### Query across collections
+
+A local union can follow a path from one store into another. Use it only for collections you are authorized to correlate. The additional stores open read-only. No IDs or source bytes are copied. Up to eight stores can participate, including the primary store.
+
+```sh
+pattern='MATCH (o)-[r:owns]->(a), (a)-[e:likes]->(b) RETURN o,b'
+id graph --store laptop match "$pattern" --also archive --also notes
+id graph --store laptop query --also archive < query.json
+```
+
+Edges join on the **descriptor ID** of their shared endpoint. Two labels for the same file hash can identify different descriptors. A third store can contribute assertions used in `WHERE`. The Rust equivalent is `GraphStore::query_union(&[&first, &second], &request)`.
+
+### Query through trusted peers
+
+A phone can ask a neighbor to forward a query to an archive. The phone needs the neighbor's ticket and the public keys of both systems. The archive can return signed rows through the neighbor or directly to the phone. Paths are fixed by the origin. A responder cannot append other peers. The requester also searches its selected local store.
+
+Run the following example with separate ID data directories on each device. Replace `PHONE`, `NEIGHBOR` and `ARCHIVE` in the JSON files with the corresponding lowercase 64-character public keys from `id id`, verified independently. Use absolute paths when passing `--data-dir`. Ticket paths inside policies are relative to the policy file. Use a new ticket file each time a host starts and pass it privately to the previous hop. A ticket supplies addresses and must match the configured key.
+
+**1. On the archive**, select a collection approved for the listed readers. Save this as `archive.json`.
+
+```json
+{
+  "callers":["NEIGHBOR"], "origins":["PHONE"],
+  "relations":["likes"], "max_return":"content", "allow_direct":true
+}
+```
+
+```sh
+id graph --store published query-host --policy archive.json --ticket archive.ticket
+```
+
+**2. On the neighbor**, save this as `neighbor.json` next to the received `archive.ticket`. A forwarding host serves no local rows by default. Only set `"serve":true` if the same callers and origins are approved to read its selected store.
+
+```json
+{
+  "callers":["PHONE"], "origins":["PHONE"], "forward":true,
+  "peers":{"ARCHIVE":"archive.ticket"}, "relations":["likes"],
+  "max_return":"content", "allow_direct":true
+}
+```
+
+```sh
+id graph --store transit query-host --policy neighbor.json --ticket neighbor.ticket
+```
+
+**3. On the phone**, save this as `routes.json` next to `neighbor.ticket`. Configure separate routes for additional destinations. For a one-hop query use just the destination in `path` and install its ticket locally.
+
+```json
+{
+  "peers":{"NEIGHBOR":"neighbor.ticket"}, "min_trust":70, "allow_direct":true,
+  "routes":[{"path":["NEIGHBOR","ARCHIVE"], "trust":90,
+             "relations":["likes"], "objects":500000}]
+}
+```
+
+```sh
+likes='MATCH (a)-[e:likes]->(b) RETURN e'
+id graph --store laptop federate --policy routes.json --match "$likes" --explain
+id graph --store laptop federate --policy routes.json --match "$likes"
+id graph --store laptop federate --policy routes.json --match "$likes" --direct
+id graph --store laptop federate --policy routes.json --match "$pattern" --split
+id graph --store laptop federate --policy routes.json --match "$likes" --replicate refs
+id graph --store laptop federate --policy routes.json --match "$likes" --replicate content
+```
+
+Omit `--match` to pass a structured query on stdin. Each hop requires an exact relation. The default evaluates the whole query separately per collection and combines distinct projections in deterministic order. `--split` compiles single-hop queries. In this example the phone must supply the `owns` edge, while the archive receives only the `likes` fragment. Other routes can supply either or both. The origin joins all shared variables, including link IDs, and disallows reusing a link within a trail. Each participant evaluates the predicates on its own fragment. An assertion on a shared variable must be available on each participating store where it is tested. A local union can resolve more such joins.
+
+**What the operator controls**
+
+- `--explain` shows eligible routes, fragments and local history without dialing. Each path needs a trust score from 1 to 100 and advertised relation coverage. A whole query needs all of its relations. Split routing gives priority to coverage of missing fragments, then redundant paths. Within comparable coverage the score uses configured trust, observed reliability, hit rate, a capped logarithmic object count bonus and a hop penalty. A hit means at least one verified nonempty set, which need not survive the final join. Estimates start with one success and one failure. Counters in the local SQLite store are scoped to origin, path and relation set. History never overrides the trust floor.
+- Hosts require both the transport caller and signed origin. The caller must be the preceding key in the signed path. For longer paths, each host must list all earlier relays preceding its immediate caller in `transit`. For example, in a phone, A, B, archive path, the archive lists B in `callers` and A in `transit`. Only enabled forwarders can dial a next hop listed in their local `peers`. Query grants are independent of group membership, signed names and one-shot file transfer grants.
+- Trust all participating systems with query constants, predicates and any intermediates they see. Chained replies expose results and packs to the relays. `--direct` requires `allow_direct` at every hop and a reachable phone. It exposes the callback address in the signed plan. The archive sends its answer to the origin's authenticated key and acknowledges delivery through the relays. A single-hop response already goes directly to the phone. Public Iroh discovery and N0 relays require explicit `--relay` on the devices that use them.
+- The default `max_return` is `ids`. `refs` also permits projected descriptors and their dependencies. `content` additionally permits source bytes. All hops must permit the requested level. Keep a separate store per disclosure scope. Relation checks restrict traversal and the archive rejects packs containing other link relations, but queries can still test properties, and packs include descriptor metadata. The recipient validates the signature, request, IDs, projection, exact dependency closure and any content hashes. Each verified pack imports independently **before** global deduplication and the final limit. To constrain replication to one peer use a policy with one route. Split queries return intermediate IDs only.
+- The response includes `rows`, `local_counts`, `sources`, `skipped` and `partial`. A timeout, refused route, validation failure, skipped eligible path or reached per-source limit can make it partial. Empty rows with a failed route do not establish absence. Signatures identify the answering key and bind its answer to this request. They do not establish honest execution, completeness, or that all relays participated. Use synchronized clocks. Duplicate request tracking lasts for this host process.
+
+**Resource limits** include 32 configured routes, eight hops per route, four selected routes by default (`--fanout` from 1 through 8), a 30-second network budget (`--timeout` up to 120), 128 KiB requests, 8 MiB responses and a 2 MiB pack per response. Chained requests run concurrently at the origin. Direct requests divide the remaining budget sequentially. Each host processes one connection at a time, with 32 attempts and a 300-second lifetime by default. Single-hop fragments return at most 1,000 rows each. The local join has a 100,000-step work budget. Narrow large searches with ID bindings or exact predicates. Use `graph offer` and `fetch` for larger transfers.
+
+Run `python3 scripts/graph/verify_federation.py "$CARGO_TARGET_DIR/debug/id"` from `pkgs/id` in Fleet to exercise local unions, separate Iroh identities, trust and routing decisions, both return paths, split joins and both replication modes.
 
 ### Rust app example
 

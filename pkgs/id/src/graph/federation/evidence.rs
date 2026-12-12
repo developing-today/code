@@ -50,11 +50,26 @@ fn bounded_size(objects: &Objects, content: bool) -> Result<usize> {
     Ok(size)
 }
 
-pub(super) fn export(store: &GraphStore, rows: &[Value], content: bool) -> Result<Value> {
+pub(super) fn export_scoped(
+    store: &GraphStore,
+    rows: &[Value],
+    content: bool,
+    allowed: &BTreeSet<String>,
+) -> Result<Value> {
     if rows.is_empty() {
         return Ok(Value::Null);
     }
     let objects = store.select(&roots(rows)?, false, false, &[])?;
+    for obj in objects.values() {
+        if obj["kind"] == "link" {
+            ensure!(
+                obj["relation"]
+                    .as_str()
+                    .is_some_and(|r| allowed.contains(r)),
+                "pack contains an unapproved relation"
+            );
+        }
+    }
     let expected = bounded_size(&objects, content)?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("result.idpack");
@@ -112,6 +127,15 @@ mod tests {
     use id_core::portable_graph::{cid, file, link};
     use serde_json::json;
 
+    fn export(store: &GraphStore, rows: &[Value], content: bool) -> Result<Value> {
+        export_scoped(
+            store,
+            rows,
+            content,
+            &BTreeSet::from(["related".to_owned()]),
+        )
+    }
+
     #[test]
     fn test_link_closure_and_verified_hydration() -> Result<()> {
         // Oracle: a link requires both endpoints but no sibling file alias.
@@ -124,6 +148,11 @@ mod tests {
         let b = source.add(&bytes, "b", &[], "text")?;
         let sibling = source.add(&bytes, "private", &[], "text")?;
         let edge = source.insert(link(&a, "related", &b, "", false)?)?;
+        let hidden = source.insert(link(&a, "other", &b, "", false)?)?;
+        let nested = source.insert(link(&a, "related", &hidden, "", false)?)?;
+        for full in [false, true] {
+            assert!(export(&source, &[json!({"edge":nested})], full).is_err());
+        }
         let rows = [json!({"edge":edge})];
         let refs = export(&source, &rows, false)?;
         let full = export(&source, &rows, true)?;

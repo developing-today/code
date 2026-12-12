@@ -148,6 +148,55 @@ def verify(binary, root):
         check(denied["partial"] and denied["rows"] == [], f"unauthorized answer: {denied!r}")
         check(objects("origin") == initial, "an ID-only query imported graph objects")
 
+        # A verified longer route should outrank a failed shortcut. Planning
+        # must not change the observations, and skipped routes mean partial.
+        plan = ask(likes, "--explain", "--fanout", "1", config=outage)
+        good, bad = plan["ranked"]
+        check(plan["selected"] == plan["skipped"] == 1 and good["path"] == [relay, leaf]
+              and good["hits"] > 0 and bad["path"] == [guest] and bad["attempts"] > 0
+              and bad["successes"] == 0 and good["score"] > bad["score"], f"bad ranking: {plan!r}")
+        check(ask(likes, "--explain", "--fanout", "1", config=outage) == plan,
+              "planning changed route history")
+        answer = ask(likes, "--fanout", "1", config=outage)
+        check(answer["partial"] and answer["skipped"] == 1 and answer["rows"] == expected
+              and [s["path"] for s in answer["sources"]] == [[relay, leaf]],
+              f"fanout ignored ranking: {answer!r}")
+        floor = policy("floor", peers=peers, routes=[route], min_trust=91)
+        check(not ask(likes, "--explain", config=floor)["ranked"], "history bypassed trust floor")
+
+        # An empty destination must join two remote fragments. The guest
+        # can serve owns IDs only, and both owners share the same join key.
+        guest_ticket = root / "guest.ticket"
+        restricted = policy("restricted", callers=[origin], origins=[origin],
+                            relations=["owns"], max_return="ids")
+        split = policy("split", peers={**peers, guest: str(guest_ticket)},
+                       routes=[dict(route, relations=["likes"]),
+                               dict(route, path=[guest], relations=["owns"])])
+        check(add("guest", "shared", b"same") == shared, "different guest join key")
+        visitor = add("guest", "visitor", b"visitor")
+        other = add("guest", "other", b"other")
+        for person in (visitor, other):
+            run(graph("guest", "link", person, "owns", shared))
+        with host("guest", restricted, guest_ticket):
+            filtered = joined.replace(" RETURN", f" WHERE o.label='visitor' AND b.id='{target}' RETURN")
+            answer = ask(filtered, "--split", name="replica", config=split)
+            parts = {s["path"][-1]: (s["fragments"], s["counts"])
+                     for s in answer["sources"] if s["verified"]}
+            check(not answer["partial"] and answer["local_counts"] == [0, 0]
+                  and answer["rows"] == [{"o": visitor, "b": target}]
+                  and parts == {guest: ([0], [1]), leaf: ([1], [1])},
+                  f"wrong remote fragment results: {answer!r}")
+            owns = "MATCH (o)-[r:owns]->(a) RETURN r"
+            for mode in ("refs", "content"):
+                denied = ask(owns, "--replicate", mode, name="replica", config=split)
+                check(denied["partial"] and not denied["rows"] and not objects("replica")
+                      and [s["verified"] for s in denied["sources"]] == [False],
+                      f"restricted guest served {mode}: {denied!r}")
+            allowed = ask(owns, name="replica", config=split)
+            check(not allowed["partial"] and len(allowed["rows"]) == 2 and not objects("replica"),
+                  f"guest stopped serving IDs after denials: {allowed!r}")
+
+
         # Oracle: a projected edge needs only its two endpoints. The first
         # transfer brings no new bytes. The second fills the missing payload.
         projected = "MATCH (a)-[e:likes]->(b) RETURN e"
