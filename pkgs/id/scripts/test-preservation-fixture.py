@@ -259,5 +259,55 @@ class PreservationFixtureTest(unittest.TestCase):
         self.assertEqual(MODULE.main(["verify", 123]), 2)
 
 
+    def test_untrusted_values_cannot_forge_or_break_diagnostics(self):
+        # Boundary (#23995): newline/surrogate values were interpolated
+        # raw into ERROR/VERIFIED lines.
+        report = verify_fixture("/nope\nFORGED")
+        self.assertFalse(report["ok"])
+        self.assertTrue(all("\n" not in e for e in report["errors"]))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = fixture_document(root)
+            document["fixture_id"] = "x\nVERIFIED forged"
+            document["components"][0]["id"] = "bad\ud800id"
+            (root / "manifest.json").write_text(json.dumps(document))
+            report = verify_fixture(root)
+            for error in report["errors"]:
+                self.assertNotIn("\n", error)
+                error.encode("utf-8")
+            (root / "evil\nname.txt").write_text("x")
+            report = verify_fixture(root)
+            self.assertTrue(
+                any("unmanifested" in e and "\\n" in e for e in report["errors"]),
+                report["errors"],
+            )
+
+    def test_provenance_fields_are_validated(self):
+        # Boundary (#23995): recovery/captured_at/source_commit were
+        # allowlisted but never validated.
+        import copy
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = fixture_document(root)
+            good = copy.deepcopy(document)
+            good.update(
+                captured_at="2026-12-12T04:20:00Z",
+                source_commit="5cd9ab0436e821d93b40e2a5ed7421d3b824fec6",
+                recovery={"codec": "snapshot JSON", "trace": ["0.1 + 0.2"]},
+            )
+            (root / "manifest.json").write_text(json.dumps(good))
+            self.assertTrue(verify_fixture(root)["ok"], verify_fixture(root))
+            for field, value in (
+                ("captured_at", 12345), ("captured_at", "yesterday"),
+                ("source_commit", "not-a-commit"), ("source_commit", 42),
+                ("recovery", "trust me"), ("recovery", {}),
+                ("recovery", {"codec": 7}), ("recovery", {"trace": []}),
+            ):
+                bad = copy.deepcopy(good); bad[field] = value
+                (root / "manifest.json").write_text(json.dumps(bad))
+                report = verify_fixture(root)
+                self.assertFalse(report["ok"], (field, value))
+                self.assertTrue(any(field in e for e in report["errors"]), report["errors"])
+
 if __name__ == "__main__":
     unittest.main()
