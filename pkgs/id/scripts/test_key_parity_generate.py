@@ -58,6 +58,7 @@ class KeyParityGenerateTests(unittest.TestCase):
         # Roc interpolation is ${...}; fixture text must stay literal.
         self.assertEqual(MODULE.roc_str("a ${evil} b"), '"a \\u(24){evil} b"')
         self.assertEqual(MODULE.roc_str("$x $$"), '"$x $$"')
+        self.assertEqual(MODULE.roc_str("$(evil)"), '"\\u(24)(evil)"')
         self.assertEqual(
             MODULE.event_expr({"unknown": "${evil}"}),
             'EventUnknown("\\u(24){evil}")',
