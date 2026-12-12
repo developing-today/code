@@ -115,14 +115,29 @@ def import_bundle(session, path):
             or not callable(getattr(session, "execute_write", None)):
         raise ValueError("expected a session with run/execute_write")
     rows = read_rows(path)
-    session.run(SCHEMA).consume()
+    schema_result = session.run(SCHEMA)
+    if not callable(getattr(schema_result, "consume", None)):
+        raise ValueError("expected a session result with consume")
+    schema_result.consume()
 
     def apply(tx):
         total = 0
         for statement in STEPS.values():
             for start in range(0, len(rows), 500):
                 batch = rows[start:start+500]
-                count = tx.run(statement, rows=batch).single(strict=True)["applied"]
+                result = tx.run(statement, rows=batch)
+                if not callable(getattr(result, "single", None)):
+                    raise ValueError("expected a transaction result with single")
+                record = result.single(strict=True)
+                # A driver Record is mapping-like, not a dict: accept any
+                # shape exposing exactly the applied key, refuse the rest.
+                try:
+                    keys = set(record.keys())
+                    count = record["applied"]
+                except (AttributeError, TypeError, KeyError, IndexError) as error:
+                    raise ValueError("expected an applied count record") from error
+                if keys != {"applied"} or type(count) is not int or count < 0:
+                    raise ValueError("expected an applied count record")
                 total += count
         expected = len(rows) + sum(row["kind"] != "file" for row in rows)
         if total != expected:
