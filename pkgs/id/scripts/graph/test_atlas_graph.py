@@ -79,6 +79,23 @@ class GraphSearchTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 atlas_graph.search({}, "car", **kwargs)
 
+    def test_surrogates_and_blank_identifiers_refused(self):
+        # Oracle: unencodable or blank identifiers fail closed with
+        # ValueError, never a UnicodeEncodeError leak or a blank hit ID.
+        for documents, query, kwargs in [
+            ({"a": "car"}, "ca\ud800r", {}),
+            ({"a": "ca\ud800r"}, "car", {}),
+            ({"": "car"}, "car", {}),
+            ({"  ": "car"}, "car", {}),
+            ({"a\ud800": "car"}, "car", {}),
+            ({"a": "car"}, "car", {"binary": "  "}),
+            ({}, "car", {"binary": "\ud800"}),
+            ({"a": "car"}, "car",
+             {"vectors": vectors() | {"model": "example\ud800"}}),
+        ]:
+            with self.assertRaises(ValueError):
+                atlas_graph.search(documents, query, **kwargs)
+
     def test_real_atlas_notes_index(self):
         # Oracle: inspect the actual provider's SQLite projection. Fake only
         # the service process. Two identical texts must occupy one chunk.
