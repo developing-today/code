@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { buildAttention } from "../src/derive.ts";
-import { renderAttention } from "../src/render-attention.ts";
+import { renderAttention, renderAttentionShell } from "../src/render-attention.ts";
 import { liveSource } from "../src/sources/live.ts";
 
 const FEED_ENTRY = {
@@ -127,8 +127,16 @@ describe("live attention never serves fixtures (#1116)", () => {
         },
       ],
     });
-    // These are the source reads used to assemble /attention; deliberately do
-    // not call src.registry(), as the page does not consume registry records.
+    // The default /attention request renders this shell before fragment
+    // reads. The feed has registry rows, but neither the shell nor its page
+    // consumes registry records, so a cold fixtures label is misleading.
+    const coldDetail = src.provenanceDetail!();
+    expect(coldDetail.registry.state).toBe("fixtures");
+    const shell = renderAttentionShell(src.provenance(), coldDetail);
+    expect(shell).not.toContain("registry · fixtures");
+
+    // These are the source reads used for the full /attention render; still
+    // do not call src.registry(), because the page does not consume that facet.
     const [attention, orchestration, coverage] = await Promise.all([
       src.attention(),
       src.orchestration(),
