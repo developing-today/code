@@ -142,3 +142,4 @@ class TigerGraphTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             tigergraph.export(self.collection, self.path)
         self.assertEqual(sentinel.read_bytes(), b"leave alone")
+
