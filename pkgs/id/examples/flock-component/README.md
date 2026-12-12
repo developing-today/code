@@ -1,21 +1,11 @@
-# Flock component contract experiment
+# Flock component experiment
 
-This optional, standalone crate compiles the first typed WIT contract for the
-flock experiment. It is deliberately outside the ID Cargo workspace and the
-normal CLI dependency graph.
+This standalone crate stays outside the ID workspace and standard CLI dependency graph.
+The optional replay feature adds Wasmtime's compiler to exercise a local typed component.
+The normal contract tests use the same WIT bindings and need no dynamic compiler.
 
-The `flight.run` export takes a start tick plus integer per-tick observations
-and returns integer steering records in one bulk result. The host-side batch
-validator accepts 1–256 contiguous observations and rejects empty, oversized,
-noncontiguous and overflowing tick ranges before a component call.
-
-Run the contract and validation tests from the repository root:
-
-```sh
-cargo test --manifest-path pkgs/id/examples/flock-component/Cargo.toml
-```
-
-The next slice is the actual host adapter: run this batch through the existing
-core-Wasm Roc guest and the typed component guest using identical inputs, then
-compare the returned tick records and malformed-input behavior. This contract
-slice does not yet instantiate a component or claim runtime parity.
+The experiment embeds the unchanged Roc web module next to an adapter with its own memory.
+One batch of 1–256 observations crosses the component boundary. Compare its steering
+against the normal web runtime without importing any WASI functions. Use trusted
+synthetic data only. See [#22774](https://github.com/developing-today/code/issues/22774)
+for qualification criteria.
