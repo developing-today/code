@@ -38,7 +38,9 @@ esac
 # decoy tree beside the symlink. Fail closed before any side effect.
 script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
 if [[ -z $script_path || ! -f $script_path ]]; then
-  echo "id-android-tap-demo: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  # %q: a newline-bearing invocation path must not forge a verdict
+  # or workflow-command line at column 0 (#24188).
+  printf 'id-android-tap-demo: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
   exit 2
 fi
 repo=$(cd "$(dirname "$script_path")/../.." && pwd)
@@ -92,7 +94,10 @@ extract_one() {
 # a FIFO blocks forever instead of failing closed (#23985).
 require_regular() {
   if [[ -L $1 ]] || { [[ -e $1 ]] && [[ ! -f $1 ]]; }; then
-    echo "id-android-tap-demo: $2 is not a regular file: $1" >&2
+    # %q: $1 is built from $ID_TAP_DEMO_OUT / $RUNNER_TEMP, so a
+    # newline in either env path would forge a PASS/workflow-command
+    # line if echoed raw (#24188).
+    printf 'id-android-tap-demo: %s is not a regular file: %q\n' "$2" "$1" >&2
     exit 2
   fi
 }
@@ -132,7 +137,7 @@ build_apk() {
     sleep $((attempt * 90))
   done
   [[ -s $apk ]] || {
-    echo "id-android-tap-demo: Gradle produced no APK at $apk" >&2
+    printf 'id-android-tap-demo: Gradle produced no APK at %q\n' "$apk" >&2
     exit 1
   }
   bash "$idroot/android/check-android-shell.sh"
