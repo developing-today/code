@@ -308,3 +308,6 @@ expect expired_on_saved_tick.outcome == "stitch-expired"
 expect move_east(expired_on_saved_tick).phase == "fallen"
 expect restore(Str.repeat("x", 257)) == initial
 expect restore("{\"version\":9}") == initial
+
+expect move_east(initial).phase == "fallen"
+expect move_east(move_east(move_east(stitch_placed))).phase == "complete"

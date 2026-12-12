@@ -68,7 +68,7 @@ function artwork(item, small = false) {
     art.append(image);
   }
   if (item.id !== "flight") {
-    const marks = {"bill-split":"÷","recipe-scaler":"½",peers:"⇄","web-wasm":"{ }"};
+    const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢",peers:"⇄","web-wasm":"{ }"};
     art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
     return art;
   }
@@ -109,6 +109,9 @@ function category(x) {
   return sections.get(x.id) || (x.id.endsWith("-viewer") ? "Viewers" : "Tools");
 }
 const keywords = new Map([
+  ["unit-price","shopping store groceries bargain compare packs price per ounce"],
+  ["savings-goal","budget money expenses savings planner"],
+  ["peers","compare merge backups differences p2panda willow signed transfer"],
   ["irc","chat messaging messages channels rooms instant messenger"],
   ["phpbb","forum forums discussions bulletin board threads topics"],
   ["graph","connections graph sharing public collections"],
@@ -139,16 +142,30 @@ function directoryAddress() {
     const group = $("#directory-category").value;
     const query = $("#directory-search").value.trim();
     url.searchParams.set("apps","1");
-    if (group) url.searchParams.set("category",categorySlug(group));
+    if (group && group !== "copies") url.searchParams.set("category",categorySlug(group));
     if (query) url.searchParams.set("q",query);
   }
   if (url.href !== location.href) history.replaceState(null,"",url);
+}
+// Directory discovery looks at key names only. A copy stays in the
+// current browser profile even when the visitor signs out of Launchpad.
+function localCopies() {
+  const copies = new Set();
+  try {
+    for (const key of Object.keys(localStorage)) {
+      const match = /^(?:id\.everyday\.v1\.|id\.player-save\/v1\/)([a-z0-9-]+)$/.exec(key);
+      if (match) copies.add(match[1]);
+    }
+  } catch { /* Storage is optional. */ }
+  return copies;
 }
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
   $("#directory-reset").disabled = !group && !query;
-  const rows = entries().filter(x=>(!group || category(x) === group) && matches(x,query))
+  const copies = localCopies();
+  const hasCopy = x=>x.namespace === "id" && copies.has(x.id);
+  const rows = entries().filter(x=>(group === "copies" ? hasCopy(x) : !group || category(x) === group) && matches(x,query))
     .sort((a,b)=>a.title.localeCompare(b.title));
   const list = $("#directory-list");
   $("#directory-count").textContent = rows.length === 1 ? "1 result" : rows.length+" results";
@@ -167,7 +184,7 @@ function renderDirectory() {
     });
     row.dataset.id = x.id;
     const label = el("span");
-    label.append(el("strong",x.title),el("small",category(x)+" · "+short(x.namespace)));
+    label.append(el("strong",x.title),el("small",category(x)+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
     row.append(artwork(x,true),label,el("span",direct ? "Open" : "Details","directory-action"));
     item.append(row);
     return item;
@@ -181,7 +198,11 @@ function openDirectory(slug = "", query = "") {
   const search = $("#directory-search");
   search.value = query.slice(0,search.maxLength);
   const options = [...new Set(entries().map(category))].sort();
-  $("#directory-category").replaceChildren(new Option("All categories",""),...options.map(x=>new Option(x,x)));
+  const copies = localCopies();
+  const count = entries().filter(x=>x.namespace === "id" && copies.has(x.id)).length;
+  $("#directory-category").replaceChildren(new Option("All categories",""),
+    ...(count ? [new Option("Saved in this browser ("+count+")","copies")] : []),
+    ...options.map(x=>new Option(x,x)));
   $("#directory-category").value = options.find(label=>categorySlug(label)===slug.toLowerCase()) || "";
   renderDirectory();
   directory.showModal();
@@ -293,7 +314,7 @@ function show() {
     actions.append(label);
   }
   if (x.launch && !x.hidden) actions.append(button(x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
-  if (x.filename && !x.hidden) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ Offline pair" : "↓ Download",
+  if (x.filename && !x.hidden) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ All four offline" : "↓ Download",
     ()=>download(x),"download",x.launch ? "" : "primary"));
   if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   actions.append(button(saved.has(x.id) ? "✓ Saved" : "+ Library",()=>{

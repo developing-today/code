@@ -7,6 +7,7 @@ import { formInput, toolbarForm } from "./forms.mjs";
 import { renderBorough } from "./borough.mjs";
 import { commandPad, commands } from "./commands.mjs";
 import { makeTiles } from "./tiles.mjs";
+import { installSaves, portable } from "./saves.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
@@ -48,6 +49,7 @@ const localCaps = new Set(["players","time.tick","layout.self","time.now","sched
 const examples = {
   "calc-basic":"0.1 + 0.2", "calc-graph":"plot x^2 - 2", "calc-prog":"set 0xff",
   "calc-units-fx":"1 mi to km", "calc-sci-rpn":"0.1 0.2 +", "bill-split":"split 42.50 3 18",
+  "unit-price":"compare 3.75 12 6.50 24", "savings-goal":"plan 500 125 8",
   "recipe-scaler":"scale 4 6 1.5 cups flour", "contacts":"add abcdefgh12345678 sky",
   "timers":"start tea 4m", "poll":"ask When should we meet?", "notion":"open p1",
   "lending":"checkout DRILL-01 BORROWER-ALICE", "checklist":"add one Buy milk",
@@ -453,9 +455,29 @@ async function start() {
   const notes = unsupported.length ? "Local demo cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
   const seed = BigInt(Date.now());
-  app = edition
-    ? await WebWasmApp.instantiate(Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0)),seed)
-    : await WebWasmApp.load("./apps/"+id+"-web.wasm",seed);
+  const url = "./apps/"+id+"-web.wasm";
+  if (!edition && portable.has(id)) {
+    // Keep one local copy of this guest so restoring needs no second fetch.
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Could not load the app.");
+    const bytes = await response.arrayBuffer();
+    const instantiate = () => WebWasmApp.instantiate(bytes,seed);
+    app = await instantiate();
+    installSaves(meta,{
+      current:()=>app, instantiate,
+      replace(candidate) {
+        const previous = app;
+        app = candidate;
+        try { paint(); }
+        catch (error) { app = previous; paint(true); throw error; }
+        $("command").value = "";
+      },
+    });
+  } else {
+    app = edition
+      ? await WebWasmApp.instantiate(Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0)),seed)
+      : await WebWasmApp.load(url,seed);
+  }
   if (id === "chip8") {
     for (const event of commands(id,"sample")) app.update(player,event);
     $("keys").className = "keypad";
