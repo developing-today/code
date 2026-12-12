@@ -241,13 +241,18 @@ fi
 # GIT_DIR/GIT_WORK_TREE in the caller's environment would redirect
 # git away from the named --repo tree (#23878); strip redirection
 # variables, and --no-renames so a renamed-away input still lists its
-# old path instead of only the rename destination.
-changed="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+# old path instead of only the rename destination. --name-status, not
+# --name-only: a companion file DELETED in the diff is not a hash
+# refresh (#23920) — its removed hash line would otherwise match the
+# hash-bearing-line grep below, and a deleted .lock companion would
+# count on "any change".
+changed_status="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
   -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
-  git -C "$repo" diff --no-renames --name-only "$base" "$head" -- 2>/dev/null)" || {
+  git -C "$repo" diff --no-renames --name-status "$base" "$head" -- 2>/dev/null)" || {
   echo "::error::Cannot compute diff $base..$head in $repo; failing closed (exit 2)." >&2
   exit 2
 }
+changed="$(printf '%s\n' "$changed_status" | cut -f2-)"
 
 violations=0
 checked=0
@@ -269,6 +274,11 @@ while IFS='|' read -r dir inputs companions hint; do
   for companion in $companions; do
     companion="$(echo "$companion" | tr -d '[:space:]')"
     [[ -z $companion ]] && continue
+    if printf '%s\n' "$changed_status" | grep -qxF "$(printf 'D\t%s' "$dir/$companion")"; then
+      # Deleted companion (#23920): removing the derivation/lockfile
+      # is the opposite of refreshing its pin — never a refresh.
+      continue
+    fi
     if printf '%s\n' "$changed" | grep -qxF "$dir/$companion"; then
       # A comment-only touch of the companion does not refresh the
       # pinned hash (#23878): the companion diff must change a

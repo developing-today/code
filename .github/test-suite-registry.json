@@ -185,6 +185,22 @@
       "reason": "Boundary tests for variant-features.sh profile-source validation (#23596); run on demand via Fleet."
     },
     {
+      "id": "id.scripts.build-midway",
+      "paths": ["pkgs/id/scripts/build-midway-test.sh"],
+      "invocation": "bash pkgs/id/scripts/build-midway-test.sh",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for build-midway.sh path anchoring (#23896); run on demand via Fleet."
+    },
+    {
+      "id": "scripts.update-nixpkgs-inputs-wrapper",
+      "paths": ["scripts/update-nixpkgs-inputs-wrapper-test.sh"],
+      "invocation": "bash scripts/update-nixpkgs-inputs-wrapper-test.sh",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for both update-nixpkgs-inputs.sh wrappers (#23897); run on demand via Fleet."
+    },
+    {
       "id": "id.scripts.preservation-fixture",
       "paths": [
         "pkgs/id/scripts/preservation-fixture.py",
@@ -4585,12 +4601,13 @@
       "id": "id.android-shell.structure",
       "paths": [
         "pkgs/id/android/check-android-shell.sh",
+        ".github/scripts/id-android-guards.test.sh",
         "pkgs/id/android/app/src/main/AndroidManifest.xml",
         "pkgs/id/android/app/src/main/java/org/developingtoday/id/MainActivity.kt",
         "pkgs/id/android/app/src/main/java/org/developingtoday/id/NdefUriDecoder.java",
         "pkgs/id/android/app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java"
       ],
-      "invocation": "bash pkgs/id/android/check-android-shell.sh",
+      "invocation": "bash pkgs/id/android/check-android-shell.sh; bash .github/scripts/id-android-guards.test.sh",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
         "job_step": "Run id Android shell structural tests (#17917)",
@@ -4754,6 +4771,7 @@
         "pkgs/id/crates/id-core/tests/location_ref.rs",
         "pkgs/id/crates/id-core/tests/namespace_definition.rs",
         "pkgs/id/crates/id-core/tests/namespace_binding.rs",
+        "pkgs/id/crates/id-core/tests/namespace_delegation.rs",
         "pkgs/id/crates/id-core/tests/numeric_order_prop.rs",
         "pkgs/id/crates/id-core/tests/numeric_value_prop.rs",
         "pkgs/id/crates/id-core/tests/signed_envelope_identity.rs",
@@ -4969,6 +4987,7 @@
         "pkgs/id/crates/id-store/tests/location_index_model.rs",
         "pkgs/id/crates/id-store/tests/location_privacy.rs",
         "pkgs/id/crates/id-store/tests/name_candidates.rs",
+        "pkgs/id/crates/id-store/tests/namespace_binding_resolution.rs",
         "pkgs/id/crates/id-store/tests/namespace_registry_model.rs",
         "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs",
         "pkgs/id/crates/id-store/tests/native_setup_consumer.rs",
