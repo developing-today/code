@@ -13,10 +13,14 @@ mkdir -p "$dest/flight"
 cp starter/{index.html,app.mjs,model.mjs,style.css} "$dest/"
 cp ../id/examples/roc-web-wasm/web/runtime.mjs "$dest/"
 cp ../id/examples/flock-view/{index.html,flight.css,flight.js} "$dest/flight/"
-for app in bill-split recipe-scaler; do
+mkdir -p "$dest/store"
+cp store/{index.html,store.mjs,store.css,publish.mjs,publish.css} "$dest/store/"
+cp "$dest/runtime.mjs" "$dest/store/"
+for app in bill-split recipe-scaler launchpad; do
   bash "../id/apps/$app/web/build.sh"
   cp "../id/apps/$app/web/$app-web.wasm" "$dest/$app.wasm"
 done
+mv "$dest/launchpad.wasm" "$dest/store/"
 mkdir -p "$dest/peers"
 cp ../id/peer-explorer/public/{index.html,view.css} "$dest/peers/"
 node_modules/.bin/esbuild ../id/peer-explorer/main.ts --bundle --format=esm --outfile="$dest/peers/main.js"
