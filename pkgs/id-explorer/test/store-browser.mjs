@@ -156,6 +156,18 @@ async function exercise(browser, width) {
     await page.locator("#directory[open]").waitFor();
     assert.equal(await rows.count(),catalog.length);
 
+    // Catalog shortcuts must open in the real frame, including its CSP.
+    for (const [id,selector] of [
+      ["sale-price","#sale-price .primary"],["trip-cost","#trip-cost .primary"],
+      ["shift-hours","#shift-hours .primary"],["paint-plan","#paint-plan .primary"],
+      ["table-workshop","#sample"],
+    ]) {
+      await page.locator("#directory[open]").waitFor();
+      await command("ping",'#directory-list button[data-id="'+id+'"]');
+      await page.frameLocator("#session").locator(selector).waitFor();
+      await command("leave","#stop");
+    }
+
     // Oracle: a built-in Roc app opens and computes its known initial split.
     await page.goto(home);
     await page.locator("#title").filter({ hasText: "Flight Recorder" }).waitFor();

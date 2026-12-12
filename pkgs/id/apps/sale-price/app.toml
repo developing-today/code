@@ -1,0 +1,21 @@
+[app]
+id = "sale-price"
+name = "Sale Price"
+version = "0.1.0"
+description = "See how much you save and what you pay after a discount and sales tax."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/sale-price"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/sale-price-web.wasm"
+purity = "pure"
+permissions = []

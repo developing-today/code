@@ -54,6 +54,8 @@ const localCaps = new Set(["players","time.tick","layout.self","time.now","sched
 const examples = {
   "calc-basic":"0.1 + 0.2", "calc-graph":"plot x^2 - 2", "calc-prog":"set 0xff",
   "calc-units-fx":"1 mi to km", "calc-sci-rpn":"0.1 0.2 +", "bill-split":"split 42.50 3 18",
+  "sale-price":"sale 80 25 5.5", "trip-cost":"trip 300 30 3.5 2",
+  "shift-hours":"shift 22:30 06:15 30 4", "paint-plan":"paint 420 2 350 10",
   "unit-price":"compare 3.75 12 6.50 24", "savings-goal":"plan 500 125 8",
   "recipe-scaler":"scale 4 6 1.5 cups flour", "contacts":"add abcdefgh12345678 sky",
   "timers":"start tea 4m", "poll":"ask When should we meet?", "notion":"open p1",

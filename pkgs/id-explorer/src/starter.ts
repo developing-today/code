@@ -7,7 +7,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   const url = new URL(request.url);
 
   if (
-    ["/try", "/try/flight", "/try/peers", "/try/store", "/try/graph", "/try/player", "/try/platforms"].includes(
+    ["/try", "/try/tables", "/try/flight", "/try/peers", "/try/store", "/try/graph", "/try/player", "/try/platforms"].includes(
       url.pathname,
     )
   ) {
@@ -17,7 +17,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
   const embedded =
-    ["/try/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/"].includes(url.pathname) ||
+    ["/try/", "/try/tables/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/"].includes(url.pathname) ||
     url.pathname.startsWith("/try/services/") ||
     url.pathname.startsWith("/try/platforms/");
   const result = await assets.fetch(new Request(url, { method: request.method }));

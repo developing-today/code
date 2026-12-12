@@ -24,8 +24,19 @@ try {
     await page.getByText("B costs less per unit").waitFor({ timeout: 8000 });
     await page.click('a[href="#savings-goal"]');
     await page.getByText("$46.88 a week for 4 weeks").waitFor({ timeout: 8000 });
+    for (const [id,answer] of [
+      ["sale-price","Total: $63.30"],["trip-cost","Fuel cost: $35.00"],
+      ["shift-hours","Total: 29 h 0 min (29.00 hours)"],["paint-plan","Buy 3 cans"],
+    ]) {
+      await page.click('a[href="#'+id+'"]');
+      await page.locator("#result").getByText(answer,{exact:true}).waitFor({timeout:8000});
+    }
+    await page.click("#pin");
+    await page.getByRole("button",{name:"Use inputs from Option 1"}).click();
+    await page.locator("#result").getByText("Buy 3 cans").waitFor();
+    assert.equal(await page.locator("a[href]:not([href^='#'])").count(),0);
     await page.close();
-    console.log("Verified all four calculators in a disconnected file");
+    console.log("Verified all eight calculators in a disconnected file");
   } finally {
     await rm(dir, { recursive: true });
   }
@@ -102,6 +113,57 @@ try {
     await page.click("#load");
     await output.getByText("A costs less per unit").waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    // Oracle: known results from independent worked examples. A pin must
+    // retain the original result and inputs even after switching forms.
+    for (const [id,answer] of [
+      ["sale-price","Total: $63.30"],["paint-plan","Buy 3 cans"],["shift-hours","Overnight shift"],
+    ]) {
+      await page.click('a[href="#'+id+'"]');
+      await output.getByText(answer,{exact:true}).waitFor();
+      await page.click("#save");
+      assert.ok(await page.isEnabled("#load"));
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    }
+    await page.fill('[name="unpaid"]',"465");
+    await page.click("#shift-hours .primary");
+    await output.getByText(/shorter than the shift/).waitFor();
+    assert.ok(await page.isDisabled("#pin"));
+    await page.click("#load");
+    await output.getByText("Total: 29 h 0 min (29.00 hours)").waitFor();
+    await page.click('a[href="#trip-cost"]');
+    await output.getByText("Fuel cost: $35.00").waitFor();
+    await page.click("#pin");
+    assert.ok(await page.isDisabled("#pin"));
+    await page.fill('[name="miles"]',"600");
+    assert.ok(await page.isDisabled("#pin"));
+    await page.click("#trip-cost .primary");
+    await output.getByText("Fuel cost: $70.00").waitFor();
+    await page.click("#pin");
+    assert.equal(await page.locator("#options article").count(),2);
+    if (process.env.STORE_SCREENSHOTS)
+      await page.screenshot({path:process.env.STORE_SCREENSHOTS+"/trip-"+width+".png",fullPage:true});
+    await page.click('a[href="#sale-price"]');
+    assert.ok(await page.isHidden("#comparison"));
+    await page.click('a[href="#trip-cost"]');
+    await page.getByRole("button",{name:"Use inputs from Option 1"}).click();
+    await output.getByText("Fuel cost: $35.00").waitFor();
+    assert.equal(await page.inputValue('[name="miles"]'),"300");
+    const [sheet] = await Promise.all([page.waitForEvent("download"),page.click("#export-options")]);
+    assert.equal(sheet.suggestedFilename(),"trip-cost-comparison.csv");
+    await page.getByRole("button",{name:"Remove Option 2"}).click();
+    assert.equal(await page.locator("#options article").count(),1);
+    await page.click('nav a[href="./tables/"]');
+    await page.setInputFiles("#file",{name:sheet.suggestedFilename(),mimeType:"text/csv",buffer:await readFile(await sheet.path())});
+    await page.click("#apply");
+    const rows = page.locator("#workshop table tbody tr");
+    await rows.first().waitFor();
+    assert.equal(await rows.count(),2);
+    await page.fill("#find","70.00");
+    assert.equal(await rows.count(),1);
+    assert.match(await rows.first().innerText(),/Option 2/);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    console.log("Verified comparison CSV handoff at width",width);
+    await page.goto("https://id.test/try/");
     await page.click('nav a[href="./peers/"]');
     await page.getByText("4 changes", {exact:true}).waitFor();
     await page.selectOption("#kind", "document.put");

@@ -69,7 +69,7 @@ nav,
   gap: 0.8rem;
 }
 nav {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 nav a {
   padding: 0.75rem;
@@ -111,12 +111,12 @@ section {
   min-width: 0;
   padding: clamp(0.7rem, 3vw, 1.7rem);
 }
-aside {
+.desk aside {
   background: #144a40;
   color: #faf9ef;
   border-radius: 0.95rem;
 }
-aside h2 {
+.desk aside h2 {
   color: #bfdfcb;
 }
 #result {
@@ -205,9 +205,7 @@ button:disabled {
   nav {
     grid-template-columns: 1fr 1fr;
   }
-  nav a:last-child:nth-child(odd) {
-    grid-column: 1 / -1;
-  }
+
 }
 @media (max-width: 42rem) {
   .desk {
@@ -236,4 +234,57 @@ button:disabled {
   .primary {
     margin-top: 0.45rem;
   }
+}
+
+.utilities {
+  display: flex;
+  gap: 0.4rem 1.2rem;
+  margin-top: 0.7rem;
+  flex-wrap: wrap;
+}
+.utilities a {
+  color: #075c4f;
+  font-size: 0.92rem;
+  font-weight: 550;
+  border: 0;
+  border-radius: 0.4rem;
+  background: none;
+  text-decoration: underline;
+  padding: 0.55rem 0;
+}
+#pin { background: #ffce98; color: #142f2a; border-color: transparent; }
+#pin:hover:enabled { background: #ffe2c2; }
+#pin-note { color: #d5ece3; margin-bottom: 0; }
+#pin-note:empty { display: none; }
+#options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%, 17rem),1fr));
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+}
+#options article {
+  border: 1px solid #cbd2c8;
+  border-radius: 1rem;
+  padding: 1rem;
+  background: #fffef9;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+#options p { margin: 0 0 0.85rem; }
+#options strong { display: block; font-size: 1.12rem; }
+#options small { display: block; margin-bottom: 0.35rem; color: #326355; }
+#options .tools { margin-top: 0.9rem; }
+input[type="time"] { min-width: 0; max-width: 100%; }
+@media (max-width: 42rem) {
+  header { padding: 0.7rem 0; }
+  h1 { font-size: 2rem; margin-top: 1.1rem; }
+  .intro { font-size: 0.95rem; margin-bottom: 1rem; }
+  nav { gap: 0.42rem; }
+  nav a { border-radius: 0.7rem; font-size: 0.92rem; line-height: 1.2; }
+  nav svg { width: 1.65rem; }
+  .utilities { justify-content: space-between; margin-top: 0.3rem; gap: 0.25rem; }
+  .utilities a { font-size: 0.84rem; min-height: 44px; }
+  .desk { margin-top: 0.4rem; }
+  .desk .tools { gap: 0.4rem; }
+  .desk .tools button { flex: 1; padding-inline: 0.5rem; }
 }

@@ -1503,6 +1503,26 @@
     "surface": "text"
   },
   {
+    "id": "paint-plan",
+    "title": "Paint Plan",
+    "version": "0.1.0",
+    "description": "Estimate paint cans for a surface, multiple coats and extra coverage.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "pairs-parlor",
     "title": "Pairs Parlor",
     "version": "0.1.0",
@@ -1778,6 +1798,26 @@
     "surface": "text"
   },
   {
+    "id": "sale-price",
+    "title": "Sale Price",
+    "version": "0.1.0",
+    "description": "See how much you save and what you pay after a discount and sales tax.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "savings-goal",
     "title": "Savings Goal",
     "version": "0.1.0",
@@ -1806,6 +1846,26 @@
     "permissions": [
       "exec.python"
     ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
+    "id": "shift-hours",
+    "title": "Shift Hours",
+    "version": "0.1.0",
+    "description": "Total repeated work shifts, including unpaid breaks and overnight hours.",
+    "service": false,
+    "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
@@ -2126,6 +2186,26 @@
       "roc-web-wasm"
     ],
     "surface": "text"
+  },
+  {
+    "id": "trip-cost",
+    "title": "Trip Cost",
+    "version": "0.1.0",
+    "description": "Estimate fuel use and split the cost of a drive down to the last cent.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
   },
   {
     "id": "twin-banco",
