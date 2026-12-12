@@ -64,7 +64,9 @@ done
 if ! grep -qE '^    - cron: "[^"]+"' "$WF"; then
   err "workflow schedule declares no cron line — the nightly run would never fire"
 fi
-if ! grep -qF 'basic: fleet Rust workspace tests' "$WF"; then
+# Anchored to the job name line: a comment or echo carrying the
+# basic-tier string must not certify the tier (#23870).
+if ! grep -qE '^[[:space:]]*name: "?basic: fleet Rust workspace tests"?[[:space:]]*$' "$WF"; then
   err "job display name lost its basic-tier prefix ('basic: fleet Rust workspace tests')"
 fi
 
@@ -79,10 +81,13 @@ if [ "$channel_count" -gt 1 ]; then
 elif [ -z "$channel" ]; then
   err "could not read the toolchain channel from pkgs/fleet/rust-toolchain.toml"
 else
-  if ! grep -qF "rustup toolchain install ${channel}" "$WF"; then
+  channel_re="${channel//./\\.}"
+  # Anchored to actual run: step lines (#23870): the command surviving
+  # only in a shell comment (run: echo hi # cargo ...) runs no tests.
+  if ! grep -qE "^[[:space:]]*run: rustup toolchain install ${channel_re}([[:space:]]|$)" "$WF"; then
     err "workflow does not install the pinned toolchain (${channel}) from rust-toolchain.toml"
   fi
-  if ! grep -qF "cargo +${channel} test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked" "$WF"; then
+  if ! grep -qE "^[[:space:]]*run: cargo \\+${channel_re} test --manifest-path pkgs/fleet/Cargo\\.toml --workspace --all-targets --locked[[:space:]]*$" "$WF"; then
     err "workflow test step is not the locked workspace command (cargo +${channel} test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked)"
   fi
 fi
@@ -93,9 +98,22 @@ import json
 import sys
 
 # Misshapen registry = named failure, never a traceback (#23767).
+def no_duplicate_keys(pairs):
+    # Duplicate keys last-win in plain json.load, so a row saying
+    # "status":"unmapped","status":"mapped" would certify a mapping
+    # the file does not unambiguously name (#23870; same class as the
+    # duplicate toolchain channel in #23767).
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in registry JSON")
+        obj[key] = value
+    return obj
+
+
 try:
     with open(sys.argv[1]) as fh:
-        registry = json.load(fh)
+        registry = json.load(fh, object_pairs_hook=no_duplicate_keys)
 except Exception as exc:
     print(f"registry is not readable JSON: {exc}", file=sys.stderr)
     sys.exit(1)
@@ -120,7 +138,9 @@ venue = venue or {}
 if row.get("status") != "mapped" or venue.get("workflow") != ".github/workflows/fleet-rust-tests.yml":
     sys.exit(1)
 PYEOF
-if ! grep -qiF "fleet-rust-tests" "$POLICY"; then
+# Anchored to the tier table row (#23870): a comment or prose mention
+# must not certify a deleted row.
+if ! grep -qE '^\|[[:space:]]*fleet-rust-tests[[:space:]]*\|' "$POLICY"; then
   err "ci-policy.md names no tier row for fleet-rust-tests"
 fi
 
