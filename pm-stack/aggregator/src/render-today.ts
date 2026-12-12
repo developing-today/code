@@ -412,7 +412,9 @@ export function deriveOverview(data: OverviewData): OverviewSummary {
   const suppressed = (objectRef: string): boolean =>
     cardState(data.actionsByObject?.get(objectRef), now).suppressed !== null;
   const drewVisible = data.attention.drew.filter((e) => !suppressed(sessionObjectRef(e.sessionId)));
-  const drewExtraVisible = data.attention.drewExtra.filter((item) => !suppressed(tierItemObjectRef(item)));
+  const drewExtraVisible = data.attention.drewExtra.filter(
+    (item) => cardState(data.actionsByObject?.get(tierItemObjectRef(item)), now, item).suppressed === null,
+  );
   const tierPresent = data.attention.tierSource.present;
   const top: { title: string; detail?: string }[] = tierPresent
     ? [

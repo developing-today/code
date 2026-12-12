@@ -29,7 +29,79 @@
  * store's order) — no I/O, so renderers and tests share one truth.
  */
 import { latestInFamily, type DashAction } from "./actions.ts";
+import type { TierItem } from "./model.ts";
 import { isRecord } from "./validate.ts";
+
+/** #24434: the decision-bearing material facts of a published tier
+ *  item, as a deterministic plain-JSON snapshot. Deliberately EXCLUDES
+ *  `lastSeenAt` (and any other freshness timestamp): routine
+ *  republication must never resurrect a dismissed card. Field order
+ *  is fixed, so JSON.stringify of the snapshot IS the fingerprint. */
+export function materialFactsSnapshot(item: TierItem): Record<string, unknown> {
+  return {
+    kind: item.kind,
+    title: item.title,
+    state: item.state ?? null,
+    reason: item.reason,
+    since: item.since,
+    question: item.question ?? null,
+    horizon: item.horizon ?? null,
+    summary: item.summary ?? null,
+    recommendedAction: item.recommendedAction ?? null,
+    blockedBy: (item.blockedBy ?? []).map((d) => ({
+      task: d.task,
+      ref: d.ref ?? null,
+      status: d.status,
+    })),
+    options: (item.options ?? []).map((o) => ({
+      id: o.id,
+      label: o.label,
+      description: o.description ?? null,
+      effect: o.effect ?? null,
+    })),
+    questions: (item.questions ?? []).map((q) => ({
+      id: q.id,
+      prompt: q.prompt,
+      type: q.type,
+      required: q.required,
+      covers: q.covers,
+      options: (q.options ?? []).map((o) => ({ id: o.id, label: o.label })),
+    })),
+  };
+}
+
+export function materialFingerprint(item: TierItem): string {
+  return JSON.stringify(materialFactsSnapshot(item));
+}
+
+const factText = (v: unknown): string => {
+  const s = typeof v === "string" ? v : JSON.stringify(v);
+  return s.length > 160 ? `${s.slice(0, 157)}…` : s;
+};
+
+/** Human citations for the material facts that changed between the
+ *  dismissal snapshot and the current item — the resurfaced card
+ *  cites these verbatim, so the user sees WHICH fact is new. */
+export function changedMaterialFacts(snapshot: Record<string, unknown>, item: TierItem): string[] {
+  const current = materialFactsSnapshot(item);
+  const out: string[] = [];
+  for (const key of Object.keys(current)) {
+    if (JSON.stringify(snapshot[key]) !== JSON.stringify(current[key])) {
+      out.push(`${key}: ${factText(current[key])}`);
+    }
+  }
+  return out;
+}
+
+/** A dismissal that stopped suppressing because the item's material
+ *  facts moved (#24434). `legacy` marks a pre-snapshot dismissal:
+ *  it resurfaces once with the legacy-baseline explanation, and a
+ *  subsequent dismissal records the new snapshot. */
+export interface CardResurfaced {
+  action: DashAction;
+  changed: string[];
+  legacy: boolean;
+}
 
 export type CardSuppression =
   | { kind: "snoozed"; until: string; action: DashAction }
@@ -54,6 +126,11 @@ export interface CardState {
   /** All effective option actions, including legacy records without a
    *  canonical question pointer, for render-time mapping to current items. */
   answeredOptionActionsById: Map<string, DashAction>;
+  /** #24434: set when a dismissal stopped suppressing because the
+   *  current item's material facts differ from the dismissal
+   *  snapshot (or the dismissal predates snapshots). Only derivable
+   *  when the caller passes the current item to cardState(). */
+  resurfaced?: CardResurfaced;
 }
 
 /** Ids cancelled by a restore: any non-superseded, non-rejected
@@ -84,7 +161,7 @@ export function effectiveActions(actions: DashAction[] | undefined): DashAction[
   return actions.filter((a) => a.state !== "superseded" && !cancelled.has(a.id));
 }
 
-export function cardState(actions: DashAction[] | undefined, now = Date.now()): CardState {
+export function cardState(actions: DashAction[] | undefined, now = Date.now(), item?: TierItem): CardState {
   const eff = effectiveActions(actions);
   const suppressors: CardSuppression[] = [];
   const snooze = latestInFamily(eff, "snooze");
@@ -93,7 +170,30 @@ export function cardState(actions: DashAction[] | undefined, now = Date.now()): 
     suppressors.push({ kind: "snoozed", until: snoozeUntil, action: snooze });
   }
   const dismiss = latestInFamily(eff, "dismiss");
-  if (dismiss && dismiss.state !== "rejected") suppressors.push({ kind: "dismissed", action: dismiss });
+  let resurfaced: CardResurfaced | undefined;
+  if (dismiss && dismiss.state !== "rejected") {
+    // #24434: a dismissal suppresses only while the item's material
+    // facts are the ones the user dismissed. With a current item to
+    // compare: a changed fingerprint (or a legacy dismissal with no
+    // snapshot at all) lifts the suppression and the card resurfaces
+    // citing the new fact; an identical fingerprint — including a
+    // republication that moved only lastSeenAt — stays dismissed.
+    let lift = false;
+    if (item) {
+      const fp = isRecord(dismiss.payload) ? dismiss.payload.dismissedFingerprint : undefined;
+      const facts = isRecord(dismiss.payload) ? dismiss.payload.dismissedFacts : undefined;
+      if (typeof fp === "string" && isRecord(facts)) {
+        if (fp !== materialFingerprint(item)) {
+          lift = true;
+          resurfaced = { action: dismiss, changed: changedMaterialFacts(facts, item), legacy: false };
+        }
+      } else {
+        lift = true;
+        resurfaced = { action: dismiss, changed: [], legacy: true };
+      }
+    }
+    if (!lift) suppressors.push({ kind: "dismissed", action: dismiss });
+  }
   const done = latestInFamily(eff, "done");
   if (done && done.state !== "rejected") suppressors.push({ kind: "done", action: done });
   suppressors.sort((a, b) => a.action.createdAt.localeCompare(b.action.createdAt));
@@ -126,8 +226,12 @@ export function cardState(actions: DashAction[] | undefined, now = Date.now()): 
       }
     }
   }
+  const suppressed = suppressors.at(-1) ?? null;
   return {
-    suppressed: suppressors.at(-1) ?? null,
+    suppressed,
+    // A resurface only counts when the card is actually back: another
+    // suppressor (a later snooze / mark-done) still wins the card.
+    ...(resurfaced && !suppressed ? { resurfaced } : {}),
     acked: ack !== undefined && ack.state !== "rejected",
     pending: eff.filter((a) => a.state === "new"),
     answered,
