@@ -19,11 +19,18 @@ export function clubBoard() {
     if (!pre || !ctx || !Object.hasOwn(renderers,family)) return false;
     if (!enabled) return true;
     const lines = pre.textContent.split("\n");
+    const density=pre.isConnected ? Math.max(1,Math.min(3,window.devicePixelRatio||1)) : Number(pre.dataset.scale||1);
+    if (canvas.width!==Math.round(480*density)) {
+      canvas.width=Math.round(480*density);
+      canvas.height=Math.round(288*density);
+    }
+    canvas.midwayFigures=[];
     ctx.save();
+    ctx.setTransform(canvas.width/480,0,0,canvas.height/288,0,0);
     let region;
     try {
       ctx.fillStyle="#10182b";
-      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.fillRect(0,0,480,288);
       ctx.beginPath();
       region=renderers[family](ctx,id,lines);
     } catch (error) {
