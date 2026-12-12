@@ -560,7 +560,12 @@ STUB
     chmod +x "$stub_dir/mktemp"
     for allow in 0 1 2 3; do
       nested_status=0
-      RELEASE_GATE_MKTEMP_NESTED=1 MKTEMP_ALLOW="$allow" \
+      # Clear ANCHOR_NESTED: when this block runs inside the
+      # anchor-nested child, the anchor mktemp site is skipped
+      # there, so the nested run must re-enable it to reach
+      # site #4.
+      RELEASE_GATE_MKTEMP_NESTED=1 RELEASE_GATE_ANCHOR_NESTED= \
+        MKTEMP_ALLOW="$allow" \
         MKTEMP_COUNT_FILE="$tmp/mktemp-count" \
         REAL_MKTEMP="$(command -v mktemp)" \
         PATH="$stub_dir:$PATH" \
