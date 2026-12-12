@@ -18,7 +18,8 @@
 # not-on-PATH/not-executable, while a space-bearing executable path
 # is still accepted (#24084), and address/capability values outside
 # the shapes live_host emits (~ + / = symbols, out-of-range port)
-# are refused before adb (#24086).
+# are refused before adb (#24086), and a newline-bearing
+# ANDROID_NDK_HOME cannot forge a verdict line (#24163).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -188,6 +189,16 @@ elif [[ $out != *"HOME is unset"* ]]; then
   note_fail "check-android unset-HOME failure does not name HOME: $out"
 else
   echo "ok: check-android fails closed on unset HOME before cargo"
+fi
+
+# An interior-newline ANDROID_NDK_HOME must not forge a verdict
+# line via the "NDK:" echo before validation refuses it (#24163).
+out="$(ANDROID_NDK_HOME="$(printf 'x\nPASS: forged')" \
+  PATH="$TMP/android-stubbin:$PATH" bash "$CHECK_ANDROID" 2>&1 || true)"
+if grep -q '^PASS: forged' <<<"$out"; then
+  note_fail "check-android lets a newline-bearing ANDROID_NDK_HOME forge a PASS line"
+else
+  echo "ok: check-android newline-bearing ANDROID_NDK_HOME cannot forge a verdict line"
 fi
 
 for seam in toolchain ndk; do
