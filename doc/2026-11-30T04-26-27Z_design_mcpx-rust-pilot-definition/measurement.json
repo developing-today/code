@@ -1,0 +1,531 @@
+{
+  "contract_cases": 20,
+  "decision": null,
+  "acceptance_eligible": false,
+  "evidence_status": "archived-exploratory-not-an-acceptance-decision",
+  "exploratory_threshold_outcome": "reject",
+  "ineligibility_reasons": [
+    "Debug Rust build and HTTP-only client workload",
+    "Embedded JSON text was normalized rather than compared exactly",
+    "Warm-up included in throughput timing",
+    "No log-grounded normal-day stdio/HTTP traffic ratio"
+  ],
+  "format": "mcpx-rust-pilot-report/v1",
+  "go_mcpserver_source_commit": "9cee66f0f8138aca02a010ab397cfa7c5ff6ee7e",
+  "go_reference_harness_commit": "020394e81533ce58aa1afc708ef28dae6fb5fdd6",
+  "implementations": {
+    "go": {
+      "binary_bytes": 22103029,
+      "cold_start_ms": 21.737,
+      "cpu_seconds_total": 14.24,
+      "load_points": [
+        {
+          "clients": 1,
+          "cpu_seconds": 6.17,
+          "errors": 0,
+          "latency_ms": {
+            "prompt-get": {
+              "n": 1000,
+              "p50": 41.803237,
+              "p95": 42.814689,
+              "p99": 42.983413
+            },
+            "prompts-list": {
+              "n": 1000,
+              "p50": 0.242708,
+              "p95": 0.368524,
+              "p99": 0.575765
+            },
+            "resource-read": {
+              "n": 1000,
+              "p50": 41.620352,
+              "p95": 42.69046,
+              "p99": 43.317617
+            },
+            "resources-list": {
+              "n": 1000,
+              "p50": 0.288403,
+              "p95": 0.397689,
+              "p99": 0.578599
+            },
+            "tool-echo-large": {
+              "n": 1000,
+              "p50": 41.933179,
+              "p95": 42.957422,
+              "p99": 43.841325
+            },
+            "tool-echo-small": {
+              "n": 1000,
+              "p50": 41.757019,
+              "p95": 42.778445,
+              "p99": 42.990549
+            },
+            "tool-fanout": {
+              "n": 1000,
+              "p50": 1.034748,
+              "p95": 1.363922,
+              "p99": 1.671669
+            },
+            "tool-policy-denied": {
+              "n": 1000,
+              "p50": 0.453073,
+              "p95": 0.611073,
+              "p99": 0.867195
+            },
+            "tool-upstream-error": {
+              "n": 1000,
+              "p50": 41.755796,
+              "p95": 42.820912,
+              "p99": 43.061708
+            },
+            "tools-list": {
+              "n": 1000,
+              "p50": 0.409061,
+              "p95": 0.542293,
+              "p99": 0.733611
+            }
+          },
+          "measured_requests": 10000,
+          "peak_rss_bytes": 22507520,
+          "throughput_rps": 44.802,
+          "wall_seconds": 223.205742,
+          "warmup_requests": 500
+        },
+        {
+          "clients": 10,
+          "cpu_seconds": 4.21,
+          "errors": 0,
+          "latency_ms": {
+            "prompt-get": {
+              "n": 1000,
+              "p50": 41.222701,
+              "p95": 42.573171,
+              "p99": 42.966356
+            },
+            "prompts-list": {
+              "n": 1000,
+              "p50": 0.268596,
+              "p95": 0.703324,
+              "p99": 1.078991
+            },
+            "resource-read": {
+              "n": 1000,
+              "p50": 41.570733,
+              "p95": 42.730023,
+              "p99": 43.349595
+            },
+            "resources-list": {
+              "n": 1000,
+              "p50": 0.311887,
+              "p95": 0.788094,
+              "p99": 1.160314
+            },
+            "tool-echo-large": {
+              "n": 1000,
+              "p50": 41.537221,
+              "p95": 42.72399,
+              "p99": 43.266422
+            },
+            "tool-echo-small": {
+              "n": 1000,
+              "p50": 41.298709,
+              "p95": 42.424061,
+              "p99": 42.982715
+            },
+            "tool-fanout": {
+              "n": 1000,
+              "p50": 2.377665,
+              "p95": 42.89565,
+              "p99": 43.176372
+            },
+            "tool-policy-denied": {
+              "n": 1000,
+              "p50": 0.400013,
+              "p95": 0.933136,
+              "p99": 1.289538
+            },
+            "tool-upstream-error": {
+              "n": 1000,
+              "p50": 41.15639,
+              "p95": 42.681756,
+              "p99": 43.121567
+            },
+            "tools-list": {
+              "n": 1000,
+              "p50": 0.381809,
+              "p95": 0.87118,
+              "p99": 1.215358
+            }
+          },
+          "measured_requests": 10000,
+          "peak_rss_bytes": 24764416,
+          "throughput_rps": 449.936,
+          "wall_seconds": 22.225393,
+          "warmup_requests": 500
+        },
+        {
+          "clients": 50,
+          "cpu_seconds": 3.86,
+          "errors": 0,
+          "latency_ms": {
+            "prompt-get": {
+              "n": 1000,
+              "p50": 41.610106,
+              "p95": 44.348731,
+              "p99": 46.205135
+            },
+            "prompts-list": {
+              "n": 1000,
+              "p50": 0.820745,
+              "p95": 3.370704,
+              "p99": 5.661596
+            },
+            "resource-read": {
+              "n": 1000,
+              "p50": 42.15984,
+              "p95": 44.85786,
+              "p99": 46.973743
+            },
+            "resources-list": {
+              "n": 1000,
+              "p50": 0.821756,
+              "p95": 3.099534,
+              "p99": 4.449605
+            },
+            "tool-echo-large": {
+              "n": 1000,
+              "p50": 42.175641,
+              "p95": 44.71422,
+              "p99": 46.817117
+            },
+            "tool-echo-small": {
+              "n": 1000,
+              "p50": 41.827076,
+              "p95": 44.59785,
+              "p99": 46.39338
+            },
+            "tool-fanout": {
+              "n": 1000,
+              "p50": 42.185829,
+              "p95": 44.869741,
+              "p99": 46.322036
+            },
+            "tool-policy-denied": {
+              "n": 1000,
+              "p50": 0.917958,
+              "p95": 3.096297,
+              "p99": 5.107493
+            },
+            "tool-upstream-error": {
+              "n": 1000,
+              "p50": 41.264507,
+              "p95": 44.608921,
+              "p99": 47.331676
+            },
+            "tools-list": {
+              "n": 1000,
+              "p50": 0.907578,
+              "p95": 3.119682,
+              "p99": 4.716858
+            }
+          },
+          "measured_requests": 10000,
+          "peak_rss_bytes": 33239040,
+          "throughput_rps": 2145.324,
+          "wall_seconds": 4.661301,
+          "warmup_requests": 500
+        }
+      ],
+      "peak_rss_bytes": 33239040
+    },
+    "rust": {
+      "binary_bytes": 60633216,
+      "cold_start_ms": 21.653,
+      "cpu_seconds_total": 18.93,
+      "load_points": [
+        {
+          "clients": 1,
+          "cpu_seconds": 8.45,
+          "errors": 0,
+          "latency_ms": {
+            "prompt-get": {
+              "n": 1000,
+              "p50": 41.804748,
+              "p95": 42.852321,
+              "p99": 43.710897
+            },
+            "prompts-list": {
+              "n": 1000,
+              "p50": 0.304082,
+              "p95": 0.418607,
+              "p99": 0.599988
+            },
+            "resource-read": {
+              "n": 1000,
+              "p50": 42.400048,
+              "p95": 43.493755,
+              "p99": 44.251152
+            },
+            "resources-list": {
+              "n": 1000,
+              "p50": 0.331503,
+              "p95": 0.455417,
+              "p99": 0.623623
+            },
+            "tool-echo-large": {
+              "n": 1000,
+              "p50": 41.991965,
+              "p95": 43.057159,
+              "p99": 44.807683
+            },
+            "tool-echo-small": {
+              "n": 1000,
+              "p50": 41.807974,
+              "p95": 42.95302,
+              "p99": 43.591449
+            },
+            "tool-fanout": {
+              "n": 1000,
+              "p50": 1.411715,
+              "p95": 1.814485,
+              "p99": 2.820184
+            },
+            "tool-policy-denied": {
+              "n": 1000,
+              "p50": 0.508426,
+              "p95": 0.651856,
+              "p99": 0.852043
+            },
+            "tool-upstream-error": {
+              "n": 1000,
+              "p50": 41.676195,
+              "p95": 43.083434,
+              "p99": 43.621971
+            },
+            "tools-list": {
+              "n": 1000,
+              "p50": 0.5159,
+              "p95": 0.650813,
+              "p99": 0.790427
+            }
+          },
+          "measured_requests": 10000,
+          "peak_rss_bytes": 12079104,
+          "throughput_rps": 44.438,
+          "wall_seconds": 225.031032,
+          "warmup_requests": 500
+        },
+        {
+          "clients": 10,
+          "cpu_seconds": 5.5,
+          "errors": 0,
+          "latency_ms": {
+            "prompt-get": {
+              "n": 1000,
+              "p50": 41.802554,
+              "p95": 43.332045,
+              "p99": 44.155538
+            },
+            "prompts-list": {
+              "n": 1000,
+              "p50": 0.358875,
+              "p95": 0.970434,
+              "p99": 1.487265
+            },
+            "resource-read": {
+              "n": 1000,
+              "p50": 42.024617,
+              "p95": 43.486301,
+              "p99": 44.49102
+            },
+            "resources-list": {
+              "n": 1000,
+              "p50": 0.43114,
+              "p95": 1.039294,
+              "p99": 1.575822
+            },
+            "tool-echo-large": {
+              "n": 1000,
+              "p50": 42.056465,
+              "p95": 43.361241,
+              "p99": 44.328478
+            },
+            "tool-echo-small": {
+              "n": 1000,
+              "p50": 41.74064,
+              "p95": 43.079949,
+              "p99": 44.100499
+            },
+            "tool-fanout": {
+              "n": 1000,
+              "p50": 2.437541,
+              "p95": 43.296885,
+              "p99": 44.164238
+            },
+            "tool-policy-denied": {
+              "n": 1000,
+              "p50": 0.511662,
+              "p95": 1.383771,
+              "p99": 2.052367
+            },
+            "tool-upstream-error": {
+              "n": 1000,
+              "p50": 41.647156,
+              "p95": 43.21475,
+              "p99": 44.029977
+            },
+            "tools-list": {
+              "n": 1000,
+              "p50": 0.532722,
+              "p95": 1.280236,
+              "p99": 2.083526
+            }
+          },
+          "measured_requests": 10000,
+          "peak_rss_bytes": 15192064,
+          "throughput_rps": 413.692,
+          "wall_seconds": 24.172563,
+          "warmup_requests": 500
+        },
+        {
+          "clients": 50,
+          "cpu_seconds": 4.98,
+          "errors": 0,
+          "latency_ms": {
+            "prompt-get": {
+              "n": 1000,
+              "p50": 41.729214,
+              "p95": 43.370921,
+              "p99": 44.706561
+            },
+            "prompts-list": {
+              "n": 1000,
+              "p50": 0.458181,
+              "p95": 1.525537,
+              "p99": 3.296535
+            },
+            "resource-read": {
+              "n": 1000,
+              "p50": 42.049877,
+              "p95": 43.931975,
+              "p99": 45.625618
+            },
+            "resources-list": {
+              "n": 1000,
+              "p50": 0.490211,
+              "p95": 1.52725,
+              "p99": 2.840578
+            },
+            "tool-echo-large": {
+              "n": 1000,
+              "p50": 42.043436,
+              "p95": 43.899915,
+              "p99": 45.226949
+            },
+            "tool-echo-small": {
+              "n": 1000,
+              "p50": 41.850853,
+              "p95": 43.638964,
+              "p99": 44.879145
+            },
+            "tool-fanout": {
+              "n": 1000,
+              "p50": 41.999072,
+              "p95": 43.719344,
+              "p99": 44.834561
+            },
+            "tool-policy-denied": {
+              "n": 1000,
+              "p50": 0.562367,
+              "p95": 1.689245,
+              "p99": 2.674887
+            },
+            "tool-upstream-error": {
+              "n": 1000,
+              "p50": 41.761896,
+              "p95": 43.417378,
+              "p99": 44.789597
+            },
+            "tools-list": {
+              "n": 1000,
+              "p50": 0.573898,
+              "p95": 1.759196,
+              "p99": 3.300092
+            }
+          },
+          "measured_requests": 10000,
+          "peak_rss_bytes": 22519808,
+          "throughput_rps": 1844.741,
+          "wall_seconds": 5.420816,
+          "warmup_requests": 500
+        }
+      ],
+      "peak_rss_bytes": 22519808
+    }
+  },
+  "peak_rss_ratio_at_50": 0.678,
+  "response_equivalence": "byte-identical after canonical JSON sorting",
+  "rust_pilot_commit": "020394e81533ce58aa1afc708ef28dae6fb5fdd6",
+  "thresholds": {
+    "adopt_p99_improvement": 0.4,
+    "adopt_throughput_ratio_50": 2.0,
+    "max_rss_ratio": 1.25,
+    "reject_p99_improvement": 0.15,
+    "reject_throughput_ratio": 1.25
+  },
+  "throughput_ratio_at_50": 0.86,
+  "tool_call_p99_improvement_at_50": 0.0326,
+  "workload": {
+    "client_policies": {
+      "full": [
+        "echo",
+        "fanout",
+        "upstream-error",
+        "resource",
+        "prompt"
+      ],
+      "limited": [
+        "echo",
+        "resource"
+      ]
+    },
+    "format": "mcpx-rust-pilot-workload/v1",
+    "load_points": [
+      1,
+      10,
+      50
+    ],
+    "measured_requests_per_load_point": 10000,
+    "policy": "The `limited` client may echo and read; fanout and upstream-error calls require `full`.",
+    "protocol_version": "2026-07-28",
+    "request_classes": [
+      "tools-list",
+      "resources-list",
+      "prompts-list",
+      "tool-echo-small",
+      "tool-echo-large",
+      "tool-fanout",
+      "tool-upstream-error",
+      "tool-policy-denied",
+      "resource-read",
+      "prompt-get"
+    ],
+    "upstream": {
+      "fanout_servers": [
+        "alpha",
+        "beta"
+      ],
+      "prompt_name": "summary",
+      "resource_bytes": 4096,
+      "resource_uri": "stub://doc/1",
+      "tool_payload_bytes": 1024
+    },
+    "warmup_requests": 500
+  },
+  "workload_response_sha256_by_clients": {
+    "1": "5bb94f21b9731a9c7ccbe4853f1e7db92f07f88dc304900a0ab0a91b57ab3ec3",
+    "10": "3dcf575cda4e7f22470ca283df4bf6da168a08ce2e556cb546eb130848aa21e0",
+    "50": "34a452d241ce731af3283b26b7fa9938a1a50ce1fa81cce330d0566f1d58097e"
+  },
+  "workload_sha256": "ebdb59e9beb347ad5cb1ec4a22e748f61e10ab7de6ea6f7f0e1236a79061bdab"
+}
