@@ -398,6 +398,8 @@ jobs:
         run: |
           test -f pkgs/id/android/check-android-shell.sh
           bash pkgs/id/android/check-android-shell.sh
+          test -f .github/scripts/id-android-guards.test.sh
+          bash .github/scripts/id-android-guards.test.sh
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
