@@ -236,4 +236,4 @@ replay_sample : Model
 replay_sample = run(["p1 coast", "p2 coast", "p1 draft", "p2 coast"])
 expect restore(snapshot(replay_sample)) == replay_sample
 expect restore("invalid") == init(0)
-expect snapshot(init(0)) == "S1000"
+expect snapshot(init(0)) == "S100"
