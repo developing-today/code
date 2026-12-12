@@ -3,10 +3,13 @@ import { makeTiles } from "../tiles.mjs";
 import { drawLoom } from "../loomdeep.mjs";
 import { clubBoard } from "./view.mjs";
 
+import { canPair } from "./pair.mjs";
+import { hasOverride } from "../../community/target.mjs";
 import { classics, gardenListing } from "./classics.mjs";
 import { atlas } from "./atlas.mjs";
 import { gardenPreview } from "./garden.mjs";
 
+export const hasInvite = id=>canPair(id,midway.get(id));
 const groups = new Map([
   ["boards","Board games"],["cards","Cards"],["dice","Dice"],
   ["casino","Casino"],["arcade","Arcade"],["console","16-bit adventures"],
@@ -124,11 +127,12 @@ export async function gallery(host,{choose,current,close,download}) {
   top.append(title,elem("span","shelf-mark",(library.size+(download?1:0))+" GAMES"));
   if (close) top.append(button("shelf-return","Back to game",close));
   if (download) {
-    const link=elem("a","shelf-download","Download collection ↓");
+    const link=elem("a","shelf-download",library.size+" games offline ↓");
     link.href="/try/midway.download";
     link.download="ID-Midway.html";
     top.append(link);
   }
+  const publicLinks=download && !hasOverride(new URL(location.href).searchParams);
   const search=elem("input","shelf-search");
   search.type="search";
   search.setAttribute("aria-label","Search games");
@@ -138,8 +142,14 @@ export async function gallery(host,{choose,current,close,download}) {
     filter();
   });
   duo.setAttribute("aria-pressed","false");
+  const invites=button("shelf-invites","Friend links",()=>{
+    invites.setAttribute("aria-pressed",String(invites.getAttribute("aria-pressed")!=="true"));
+    filter();
+  });
+  invites.setAttribute("aria-pressed","false");
+  invites.hidden=!publicLinks;
   const tools=elem("div","shelf-tools");
-  tools.append(search,duo);
+  tools.append(search,duo,invites);
   const tabs=elem("nav","shelf-tabs");
   tabs.setAttribute("aria-label","Game categories");
   let selected="";
@@ -157,17 +167,18 @@ export async function gallery(host,{choose,current,close,download}) {
   const entries=[];
   function filter() {
     const term=search.value.trim().toLowerCase();
+    const friends=invites.getAttribute("aria-pressed")==="true";
     const multiplayer=duo.getAttribute("aria-pressed")==="true";
     for(const tab of tabs.children) tab.setAttribute("aria-pressed",String(tab.dataset.family===selected));
     let found=0;
     for (const row of entries) {
-      const match=(!selected || selected===row.key) &&
+      const match=(!selected || selected===row.key) && (!friends || row.invite) &&
         (!multiplayer || !["Solo","Sandbox"].includes(row.mode)) && row.index.includes(term);
       row.btn.hidden=!match;
       if(match) found++;
     }
     count.textContent=found
-      ? found+(found===1?" game":" games")+(selected==="casino"?" · Fictional chips only. No cash value.":" · Play on this device")
+      ? found+(found===1?" game":" games")+(selected==="casino"?" · Fictional chips only. No cash value.":friends?" · Open a game, then choose Play with a friend.":" · Choose a game to play")
       : "No games match. Try a shorter search or a different category.";
   }
   search.oninput=filter;
@@ -178,6 +189,7 @@ export async function gallery(host,{choose,current,close,download}) {
   for(const [key,label,games] of grouped) {
     for(const [id,game] of (download && key==="strategy" ? [["garden",gardenListing],...games] : games)) {
       const mode=modeOf(id,game);
+      const invite=publicLinks && hasInvite(id);
       const btn=button("shelf-card","",()=>choose(id));
       btn.dataset.game=id;
       btn.dataset.family=key;
@@ -185,10 +197,10 @@ export async function gallery(host,{choose,current,close,download}) {
       if(id===current) btn.setAttribute("aria-current","true");
       const names=elem("span","shelf-label");
       names.append(elem("span","shelf-family",rules[id] || label),elem("strong","",game.name),
-        elem("span","shelf-mode",mode+(game.caps?.includes("time.tick")?" · Live":"")));
+        elem("span","shelf-mode",mode+(game.caps?.includes("time.tick")?" · Live":"")+(invite?" · Invite":"")));
       btn.append(thumbnail(id,game,openings[id]),names);
       grid.append(btn);
-      entries.push({key,btn,mode,index:[id,game.name,label,rules[id],game.description,game.hint,mode].join(" ").toLowerCase()});
+      entries.push({key,btn,mode,invite,index:[id,game.name,label,rules[id],game.description,game.hint,mode].join(" ").toLowerCase()});
     }
   }
   filter();

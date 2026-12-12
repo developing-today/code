@@ -10,6 +10,7 @@ import { starterResponse } from "../src/starter.ts";
 import {classics} from "../player/club/classics.mjs";
 import {checkGarden} from "./garden-browser.mjs";
 import {checkMotion} from "./motion-browser.mjs";
+import {checkTap} from "./tap-browser.mjs";
 import {checkChecker} from "./checker-browser.mjs";
 import {checkParlor} from "./parlor-browser.mjs";
 import {checkRetro} from "./retro-browser.mjs";
@@ -106,6 +107,9 @@ async function exercise() {
   assert.deepEqual(errors,[]);
   assert.equal(await page.locator(".shelf-card canvas").count(),midway.size+classics.size+1);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.tap(".shelf-invites");
+  assert.equal(await page.locator(".shelf-card:visible").count(),47);
+  await page.tap(".shelf-invites");
   await page.tap('.shelf-tabs [data-family="boards"]');
   await page.tap(".shelf-duo");
   assert.ok(await page.locator(".shelf-card:visible").count()>=4);
@@ -326,6 +330,7 @@ async function exercise() {
   await checkMotion(page,base);
   console.log("Checking board controls");
   await checkChecker(page,base);
+  await checkTap(page,base);
   console.log("Checking card and dice controls");
   await checkParlor(page,base);
   await checkRetro(page,base);

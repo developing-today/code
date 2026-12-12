@@ -22,14 +22,14 @@ function sample(id) {
     import("../player/midway.mjs"),
     import("../player/club/classics.mjs"),
   ]);
-  return collection.then(([{thumbnail,modeOf},{scenes,default:opening},{midway},{classics}])=>{
+  return collection.then(([{thumbnail,modeOf,hasInvite},{scenes,default:opening},{midway},{classics}])=>{
     const game = midway.get(id);
     const info = game || classics.get(id);
     const frames = scenes?.[id] ?? [opening?.[id]];
     if (!info || !frames.length) return null;
     return {
       count:frames.length, hint:info.hint,
-      mode:modeOf(id,info), label:"Gameplay",
+      mode:modeOf(id,info)+(hasInvite(id)?" · Friend links":""), label:"Gameplay",
       draw(index,width) {
         return thumbnail(id,game,frames[index],width).querySelector("canvas");
       },

@@ -44,16 +44,17 @@ const playable = game || classic;
 const motion = playable ? createMotion(id) : null;
 const drawClassic = classic ? atlas(id,input) : null;
 let pair, profile;
-const drawClub = game?.family ? clubBoard() : null;
 let browsing = false;
-const drawTiles = game && makeTiles(keys=>{
+function sendKeys(keys) {
   if (!keys || pair?.input([...keys])) return;
   update(()=>{
     join();
     for (const key of keys) app.update(player,key);
   });
   surface.focus({preventScroll:true});
-});
+}
+const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
+const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);

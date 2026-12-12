@@ -23,6 +23,31 @@ test("oracle: links fail closed for other games or transports before a worker ca
   }
 });
 
+test("oracle: a worker awaiting its WASM receives one start only after listener registration", async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis,"Worker");
+  let worker;
+  const posts = [];
+  globalThis.Worker = class {
+    constructor() { worker=this; }
+    postMessage(message) { posts.push(message.type); }
+    terminate() {}
+  };
+  t.after(()=>{
+    if (descriptor) Object.defineProperty(globalThis,"Worker",descriptor);
+    else delete globalThis.Worker;
+  });
+  const link = peerLink({game,mode:"iroh"});
+  t.after(()=>link.close());
+  await Promise.resolve();
+  assert.deepEqual(posts,[]);
+  worker.onmessage({data:{type:"ready"}});
+  worker.onmessage({data:{type:"ready"}});
+  assert.deepEqual(posts,["start"]);
+  link.close();
+  worker.onmessage({data:{type:"ready"}});
+  assert.deepEqual(posts,["start","close"]);
+});
+
 function localSeat(t,invite) {
   const offered = Promise.withResolvers(), opened = Promise.withResolvers(), closed = Promise.withResolvers();
   const messages = [];

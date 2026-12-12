@@ -1,4 +1,5 @@
 // Painting a guest view must never send an order or advance a clock.
+import { wireBoard } from "./tap.mjs";
 import { draw as boards } from "./boards.mjs";
 import { draw as cards } from "./cards.mjs";
 import { draw as dice } from "./dice.mjs";
@@ -8,12 +9,13 @@ import { draw as consoleGames } from "./console.mjs";
 
 const renderers = { boards, cards, dice, casino, arcade, console: consoleGames };
 
-export function clubBoard() {
+export function clubBoard(gameId,send) {
   const canvas = document.createElement("canvas");
   canvas.width = 480;
   canvas.height = 288;
   canvas.className = "midway-scene club-art";
   canvas.setAttribute("aria-hidden","true");
+  if (send) wireBoard(canvas,gameId,()=>canvas.closest(".plain-pre")?.textContent || "",send);
   const ctx = canvas.getContext("2d", {alpha:false});
   return (pre,id,family,enabled)=>{
     if (!pre || !ctx || !Object.hasOwn(renderers,family)) return false;

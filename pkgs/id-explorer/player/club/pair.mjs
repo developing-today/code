@@ -50,8 +50,10 @@ function turn(id,app,last) {
   return 0;
 }
 
+export const canPair = (id,game)=>Boolean(game) || extra.has(id);
+
 export function installPair({id,game,version,name,instantiate,paint,busy,swap,canJoin=true}) {
-  if (!canJoin || (!game && !extra.has(id))) return null;
+  if (!canJoin || !canPair(id,game)) return null;
   const root = document.createElement("details");
   root.id = "pair-box";
   const summary = document.createElement("summary");
