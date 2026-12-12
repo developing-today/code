@@ -1,4 +1,4 @@
-import { withTarget } from "../community/target.mjs";
+import { hasOverride, withTarget } from "../community/target.mjs";
 import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, signOut } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
@@ -45,11 +45,75 @@ async function api(command) {
 }
 let app, data, visible, tab = "all", session;
 let saved = new Set();
-const key = () => "launchpad/" + data.actor.id;
+const key = () => "launchpad/" + data.actor.id + (community ? "/community" : "");
+let pins = new Map(), localSaves = new Set(), shelf = "saved", generation = 0;
+let memoryOnly = false;
+const rooms = new Map();
+let directoryState;
+function libraryState() {
+  pins = new Map((data.library || []).map(row=>[row.id,row]));
+  if (!memoryOnly) {
+    try { localSaves = new Set(JSON.parse(localStorage.getItem(key()) || "[]")); }
+    catch { memoryOnly = true; }
+  }
+  saved = new Set([...pins.keys(),...localSaves]);
+}
+function updated(x) {
+  const pin = pins.get(x.id);
+  return pin && (pin.version !== x.version || pin.digest !== x.sha256);
+}
+function onShelf(x) {
+  if (shelf === "published") return data.namespaces.includes(x.namespace);
+  return shelf === "updates" ? updated(x) : saved.has(x.id);
+}
+async function bookmark(x, keep) {
+  const owner = data.actor.id;
+  const localOnly = localSaves.has(x.id) && !pins.has(x.id);
+  if (!data.actor.guest && (keep || !localOnly)) {
+    const result = await api({op:"bookmark", owner, id:x.id, saved:keep, version:x.version, digest:x.sha256});
+    if (data.actor.id !== owner) return;
+    if (keep) pins.set(x.id,{id:x.id,version:result.version,digest:result.digest});
+    else pins.delete(x.id);
+    data.library = [...pins.values()].sort((a,b)=>a.id<b.id?-1:1);
+  }
+  // Never upload old browser-only saves or a guest's choices implicitly.
+  if (data.actor.guest && keep) localSaves.add(x.id);
+  else localSaves.delete(x.id);
+  generation++;
+  saved = new Set([...pins.keys(),...localSaves]);
+  try { localStorage.setItem(key(),JSON.stringify([...localSaves])); }
+  catch {
+    memoryOnly = true;
+    if (data.actor.guest || localOnly) report(new Error("Device storage unavailable. This change lasts for this tab."));
+  }
+  browse(x.id);
+}
+function roomLink(href, id) {
+  const url = new URL(withTarget(href),location.href);
+  if (rooms.has(id)) url.searchParams.set("room",rooms.get(id));
+  return url.href;
+}
 const aliases = item => Object.keys(data.aliases).filter(k=>data.aliases[k] === item.id);
 const short = id => id.startsWith("u-") ? id.slice(0,10) + "…" : id;
 const selected = () => visible.find(x=>x.id === app.snapshot());
 const send = command => app.update(1,command);
+
+// Draw common catalog symbols at both card and banner scale. These
+// paths are bundled UI assets. Publisher text never becomes SVG markup.
+const symbols = {
+  irc:"M12 10h24q4 0 4 4v14q0 4-4 4H23l-10 7v-7h-1q-4 0-4-4V14q0-4 4-4Z M16 21h1m7 0h1m7 0h1",
+  phpbb:"M8 10h26v18H19l-7 5v-5H8z M15 16h12m-12 6h7 M40 19v16h-4v5l-8-5h-5",
+  chess:"M12 39h25l-2-5H14z M17 30l8-10-9 4-5-5 10-9V6l7 3q9 4 6 21 M21 15h1",
+  graph:"M9 21a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M26 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M29 34a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M17 19l9-5m5 2 2 14m-4 2-13-9",
+  timers:"M11 26a13 13 0 1 0 26 0a13 13 0 1 0-26 0 M20 7h8m-4 0v6m0 6v7l5 3m4-13 4-4",
+  "cal-personal":"M9 12h30v26H9z M9 19h30 M16 9v6m16-6v6 M17 26h1m6 0h1m6 0h1m-15 6h1m6 0h1",
+  checklist:"M10 13l3 3 6-7m4 4h15 M10 24l3 3 6-7m4 4h15 M10 35l3 3 6-7m4 4h15",
+  notebook:"M12 8h25v32H12z M9 15h6m-6 9h6m-6 9h6 M21 15h10m-10 6h6",
+  "tic-tac-toe":"M19 9v30m10-30v30M9 19h30M9 29h30 M11 11l5 5m-5 0 5-5 M31 34a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
+  "calc-graph":"M9 24h30M24 9v30 M9 35q4 0 9-14t12 5 10-14",
+  "file-explorer":"M8 13h12l4 5h16v18H8zM9 23h30",
+  sketch:"M11 37l2-8 19-19 6 6-19 19z M28 14l6 6M24 37h14",
+};
 
 function artwork(item, small = false) {
   const art = el("div",null,"art " + (item.namespace === "id" ? item.id : "release"));
@@ -67,7 +131,7 @@ function artwork(item, small = false) {
     image.onerror = () => image.remove();
     art.append(image);
   }
-  if (item.id !== "flight") {
+  if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {
     const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢",peers:"⇄","web-wasm":"{ }"};
     art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
     return art;
@@ -79,17 +143,36 @@ function artwork(item, small = false) {
     return n;
   };
   const view = svg("svg",{viewBox:small ? "340 0 320 320" : "0 0 900 320",preserveAspectRatio:"xMidYMid slice"});
-  view.append(svg("circle",{cx:550,cy:148,r:104,fill:"#fff0af"}));
-  for (const [fill,d] of [
-    ["#ba7979","M0 160 120 122 260 189 402 144 540 216 690 174 900 214"],
-    ["#645479","M0 184 170 232 278 195 422 241 625 197 830 105 900 125"],
-    ["#313756","M0 179 170 212 290 253 482 265 710 230 900 168"],
-    ["#182538","M0 209 260 287 590 308 900 220"]
-  ]) view.append(svg("path",{fill,d:d+" V320 H0Z"}));
-  for (let i=0;i<52;i++) {
-    const x=102+((i*137)%700), y=130+Math.sin(x/115)*48+Math.cos(i*21)*37;
-    view.append(svg("path",{fill:"#182233",d:"M-14 -5 Q-5 -6 0 -1 Q5 -8 15 -6 Q5 -4 0 3 Q-6 -3 -14 -5",
-      transform:"translate("+x+" "+y+") rotate("+Math.sin(i)*28+") scale("+(0.25+(i%8)*0.11)+")"}));
+  if (item.id === "cloud-cobbler") {
+    view.setAttribute("viewBox",small ? "290 0 320 320" : "0 0 900 320");
+    art.classList.add("sky");
+    view.append(svg("circle",{cx:475,cy:132,r:93,fill:"#ffdf9f"}));
+    for (const [x,y,s,fill] of [[55,83,1,"#c3bbee"],[225,146,0.5,"#ddd6ff"],[690,94,0.82,"#ebd7ff"],
+      [312,214,1.5,"#fff9e3"],[615,214,1.5,"#fff9e3"],[166,263,1.7,"#cdc0fc"],[770,250,1.4,"#cdc0fc"]]) {
+      view.append(svg("path",{fill,d:"M-78 0 A26 26 0 0 1-46-37 A41 41 0 0 1 30-48 A33 33 0 0 1 77 0Z",
+        transform:"translate("+x+" "+y+") scale("+s+")"}));
+    }
+    view.append(svg("path",{d:"M372 134 Q460 251 557 134",stroke:"#ffe36a","stroke-width":10,
+      "stroke-dasharray":"10 15","stroke-linecap":"round",fill:"none"}));
+    view.append(svg("path",{d:"M346 109v-46m0 0 38 13-38 13",stroke:"#552d58","stroke-width":7,fill:"#f4745c","stroke-linejoin":"round"}));
+  } else if (Object.hasOwn(symbols,item.id)) {
+    view.setAttribute("viewBox","0 0 48 48");
+    view.setAttribute("preserveAspectRatio","xMidYMid meet");
+    view.append(svg("path",{d:symbols[item.id],fill:"none",stroke:"#fff","stroke-width":2.3,
+      "stroke-linecap":"round","stroke-linejoin":"round"}));
+  } else {
+    view.append(svg("circle",{cx:550,cy:148,r:104,fill:"#fff0af"}));
+    for (const [fill,d] of [
+      ["#ba7979","M0 160 120 122 260 189 402 144 540 216 690 174 900 214"],
+      ["#645479","M0 184 170 232 278 195 422 241 625 197 830 105 900 125"],
+      ["#313756","M0 179 170 212 290 253 482 265 710 230 900 168"],
+      ["#182538","M0 209 260 287 590 308 900 220"]
+    ]) view.append(svg("path",{fill,d:d+" V320 H0Z"}));
+    for (let i=0;i<52;i++) {
+      const x=102+((i*137)%700), y=130+Math.sin(x/115)*48+Math.cos(i*21)*37;
+      view.append(svg("path",{fill:"#182233",d:"M-14 -5 Q-5 -6 0 -1 Q5 -8 15 -6 Q5 -4 0 3 Q-6 -3 -14 -5",
+        transform:"translate("+x+" "+y+") rotate("+Math.sin(i)*28+") scale("+(0.25+(i%8)*0.11)+")"}));
+    }
   }
   art.append(view);
   return art;
@@ -155,6 +238,11 @@ function localCopies() {
     for (const key of Object.keys(localStorage)) {
       const match = /^(?:id\.everyday\.v1\.|id\.player-save\/v1\/)([a-z0-9-]+)$/.exec(key);
       if (match) copies.add(match[1]);
+      if (key.startsWith("id-progress/v1/")) {
+        const [, , appId, version] = key.split("/");
+        if (data.listings.some(x=>x.id===appId && x.namespace==="id" && x.version===version))
+          copies.add(appId);
+      }
     }
   } catch { /* Storage is optional. */ }
   return copies;
@@ -175,6 +263,10 @@ function renderDirectory() {
     const direct = x.namespace === "id" && x.shards === 1 && !!x.launch;
     const item = el("li");
     const row = button("",async ()=>{
+      if (direct) directoryState = {
+        tab, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
+        scroll:list.scrollTop, selected:x.id
+      };
       directory.close();
       tab = "all";
       $("#search").value = $("#platform").value = "";
@@ -194,18 +286,24 @@ function renderDirectory() {
   clearTimeout(addressTimer);
   addressTimer = setTimeout(directoryAddress,180);
 }
-function openDirectory(slug = "", query = "") {
+function openDirectory(slug = "", query = "", state) {
+  if (state) slug = categorySlug($("#directory-category").value);
   const search = $("#directory-search");
-  search.value = query.slice(0,search.maxLength);
+  if (!state) search.value = query.slice(0,search.maxLength);
   const options = [...new Set(entries().map(category))].sort();
   const copies = localCopies();
   const count = entries().filter(x=>x.namespace === "id" && copies.has(x.id)).length;
   $("#directory-category").replaceChildren(new Option("All categories",""),
     ...(count ? [new Option("Saved in this browser ("+count+")","copies")] : []),
     ...options.map(x=>new Option(x,x)));
-  $("#directory-category").value = options.find(label=>categorySlug(label)===slug.toLowerCase()) || "";
+  $("#directory-category").value = state && count && slug === "copies" ? "copies" : options.find(label=>categorySlug(label)===slug.toLowerCase()) || "";
   renderDirectory();
   directory.showModal();
+  if (state) {
+    const list = $("#directory-list");
+    list.scrollTop = state.scroll;
+    [...list.querySelectorAll("button")].find(b=>b.dataset.id===state.selected)?.focus({preventScroll:true});
+  }
   directoryAddress();
 }
 $("#all-apps").onclick = ()=>openDirectory();
@@ -225,9 +323,21 @@ $("#directory-close").onclick = ()=>directory.close();
 
 function browse(prefer = app.snapshot()) {
   const query = $("#search").value.trim().toLowerCase();
+  const library = $("#shelf");
+  library.hidden = tab !== "saved";
+  const signedIn = !data.actor.guest;
+  for (const b of library.querySelectorAll("button")) {
+    b.hidden = !signedIn && b.dataset.shelf !== "saved";
+    b.setAttribute("aria-pressed",String(b.dataset.shelf===shelf));
+    if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
+  }
+  $("#sync-label").textContent = !signedIn ? "Guest saves stay on this device." :
+    shelf === "published" ? "Releases you can update under your ID or a group." :
+    shelf === "updates" ? "Saved releases whose version or package changed." :
+    "New saves sync to this ID. App data stays on this device.";
   visible = data.listings.filter(x=>
     (tab === "all" || (tab === "featured" && x.featured) || (tab === "platform" && x.kind === "platform") ||
-       (tab === "saved" && saved.has(x.id))) &&
+       (tab === "saved" && onShelf(x))) &&
     (!$("#platform").value || x.platforms.includes($("#platform").value)) &&
     matches(x,query)
   ).sort((a,b)=>Number(b.featured)-Number(a.featured));
@@ -244,12 +354,19 @@ function browse(prefer = app.snapshot()) {
     const label = el("span");
     label.append(el("strong",x.title),el("small",short(x.namespace)+" / "+x.name));
     b.append(artwork(x,true), label);
-    if (x.featured) b.append(el("span","★","star"));
+    if (updated(x)) b.append(el("span","New","star"));
+    else if (x.featured) b.append(el("span","★","star"));
     return b;
   }));
   for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed",String(tab === b.dataset.tab));
   $("#prev").disabled = $("#next").disabled = visible.length < 2;
   show();
+  const cards = $("#cards"), current = cards.querySelector("[aria-current=true]");
+  if (current) {
+    const parent = cards.getBoundingClientRect(), rect = current.getBoundingClientRect();
+    if (rect.left < parent.left || rect.right > parent.right) cards.scrollLeft += rect.left - parent.left;
+    if (rect.top < parent.top || rect.bottom > parent.bottom) cards.scrollTop += rect.top - parent.top;
+  }
 }
 
 function choose(command) {
@@ -290,13 +407,18 @@ function show() {
   for (const b of $("#cards").children) b.setAttribute("aria-current",String(b.dataset.id === x?.id));
   root.replaceChildren();
   if (!x) {
-    root.append(el("p",tab === "saved" && !saved.size ? "Save a release to see it here on this device." : "No releases match these filters.","empty"));
+    let message = "No releases match these filters.";
+    if (tab === "saved" && !data.listings.some(onShelf)) {
+      message = shelf === "published" ? "Choose Publish to share your first release." :
+        shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
+    }
+    root.append(el("p",message,"empty"));
     return;
   }
   const url = new URL(location.href);
   url.search = new URLSearchParams({id:x.id});
   if (community) url.searchParams.set("community","1");
-  if (!directory.open) history.replaceState(null,"",withTarget(url.href));
+  if (!directory.open) history.replaceState(null,"",roomLink(url.href,x.id));
   const title = el("h1",x.title);
   title.id = "title";
   const body = el("div",null,"body");
@@ -317,20 +439,61 @@ function show() {
   if (x.filename && !x.hidden) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ All four offline" : "↓ Download",
     ()=>download(x),"download",x.launch ? "" : "primary"));
   if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
-  actions.append(button(saved.has(x.id) ? "✓ Saved" : "+ Library",()=>{
-    if (saved.has(x.id)) saved.delete(x.id); else saved.add(x.id);
-    browse();
-    try { localStorage.setItem(key(),JSON.stringify([...saved])); } catch { throw new Error("Saved for this tab only."); }
-  }));
+  if (!x.hidden) {
+    const keep = !saved.has(x.id);
+    const save = button(keep ? "+ Library" : "✓ Saved",()=>bookmark(x,keep),"bookmark");
+    save.setAttribute("aria-pressed",String(!keep));
+    save.title = keep ? (data.actor.guest ? "Save on this device" : "Save to your ID") : "Remove from your library";
+    actions.append(save);
+    if (!data.actor.guest && !keep && !pins.has(x.id))
+      actions.append(button("Sync this save",()=>bookmark(x,true),"sync-save"));
+    if (updated(x)) {
+      body.append(el("p","Updated since you saved version "+pins.get(x.id).version+". Review the current release before downloading.","update"));
+      actions.append(button("Mark reviewed",()=>bookmark(x,true),"review"));
+    }
+  }
   body.append(actions);
   if (x.namespace !== "id") {
     body.append(el("small","Publisher upload · Check the file before running it." +
-      (x.launch ? " Opens "+new URL(x.launch).host : " Check in while using the downloaded app.")));
+      (x.launch ? " Opens "+new URL(x.launch).host : data.actor.guest ? " Sign in to check in." : " Check in while using the downloaded app.")));
   }
   if (x.video && !x.hidden) body.append(link("Watch video ↗",x.video));
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
+  for (const a of names.querySelectorAll("a")) a.href = roomLink(a.href,x.id);
+  if (accounts && (x.id === "irc" || x.id === "phpbb") && !hasOverride(new URL(location.href).searchParams)) {
+    const fallback = x.id === "irc" ? "chat" : "forum";
+    const form = el("form",null,"room");
+    const input = el("input");
+    input.id = "room";
+    input.value = rooms.get(x.id) ?? fallback;
+    input.placeholder = fallback;
+    input.pattern = "[a-z0-9][a-z0-9_\\-]{0,47}";
+    input.required = true;
+    input.autocapitalize = "none";
+    input.title = "Use 1–48 lowercase letters, digits, hyphens or underscores. Start with a letter or digit.";
+    const label = el("label","Public room");
+    label.htmlFor = input.id;
+    const join = el("button","Join room");
+    form.append(label,input,join);
+    form.onsubmit = e=>{
+      e.preventDefault();
+      rooms.set(x.id,input.value);
+      show();
+      launch(x,1).catch(report);
+    };
+    input.oninput = ()=>{
+      $("#launch").disabled = true;
+      names.hidden = true;
+    };
+    body.append(form);
+    const share = button("Copy room link",async ()=>{
+      await navigator.clipboard.writeText(location.href);
+      share.textContent = "Copied";
+    },"share-room");
+    names.append(share);
+  }
   body.append(names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
   body.append(el("h2","Compatibility"),facts([
     ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
@@ -360,7 +523,15 @@ function show() {
 }
 
 async function refresh(id = app.snapshot()) {
-  data = await api();
+  const request = ++generation;
+  const latest = await api();
+  if (generation !== request) return;
+  if (latest.actor.id !== data.actor.id || latest.actor.admin !== data.actor.admin) {
+    location.reload();
+    return;
+  }
+  data = latest;
+  libraryState();
   const p = $("#platform"), before = p.value;
   p.replaceChildren(new Option("All platforms",""));
   for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) p.add(new Option(host,host));
@@ -443,43 +614,61 @@ async function launch(x,shard) {
   $("#playing").textContent = x.title + (x.shards > 1 ? " · Shard "+shard : "");
   frame.hidden = !local;
   external.hidden = local;
-  if (local) frame.src = withTarget(x.launch);
+  if (local) frame.src = roomLink(x.launch,x.id);
   else {
-    external.replaceChildren("You are opening a publisher’s site. End this launcher session when you finish.");
+    external.replaceChildren(x.launch ? "You are opening a publisher’s site. End this launcher session when you finish." :
+      "Checked in. Run the downloaded app on your device, then end this session when you finish.");
     if (x.launch) {
       const destination = link("Continue to "+new URL(x.launch).host+" ↗",x.launch);
       external.append(el("br"),destination);
     }
   }
-  session = data.actor.guest ? null : {id:x.id,shard};
+  session = data.actor.guest ? null : {id:x.id,shard,owner:data.actor.id};
   $("#player").showModal();
   if (session) await api({op:"ping",...session});
 }
 function leave() {
   $("#session").removeAttribute("src");
   $("#session").hidden = true;
-  if (!session) return;
+  const previous = directoryState;
+  directoryState = undefined;
+  if (previous) {
+    tab = previous.tab;
+    $("#search").value = previous.search;
+    $("#platform").value = previous.platform;
+    browse(previous.id);
+    openDirectory("", "", previous);
+  }
   const s = session;
   session = null;
-  api({op:"leave",...s}).then(()=>refresh()).catch(report);
+  const done = s ? api({op:"leave",...s}) : Promise.resolve();
+  done.catch(report).then(()=>refresh()).catch(report);
 }
 $("#player").onclose = leave;
 $("#stop").onclick = ()=>$("#player").close();
 $("#close").onclick = ()=>$("#modal").close();
 window.addEventListener("pagehide",()=>{ if (session) { $("#player").close(); leave(); } });
 setInterval(()=>{
-  if (session) api({op:"ping",...session}).catch(report);
+  if (session) api({op:"ping",...session}).catch(e=>{ session = null; report(e); });
 },30000);
 
 async function start() {
   const params = new URLSearchParams(location.search);
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
-  try { saved = new Set(JSON.parse(localStorage.getItem(key()) || "[]")); } catch {}
+  libraryState();
+  for (const button of $("#shelf").querySelectorAll("button")) {
+    button.onclick = ()=>{
+      shelf = button.dataset.shelf;
+      $("#search").value = $("#platform").value = "";
+      browse();
+    };
+  }
   $("#notice").textContent = "";
   const alias = params.get("alias")?.normalize("NFC");
   const byName = data.listings.find(x=>x.namespace === params.get("namespace") &&
     x.name === params.get("name")?.normalize("NFC"));
   const id = byName?.id ?? (alias ? (Object.hasOwn(data.aliases,alias) ? data.aliases[alias] : "") : params.get("id"));
+  if ((id === "irc" || id === "phpbb") && params.has("room")) rooms.set(id,params.get("room"));
   if ((alias || id || params.has("namespace")) && !data.listings.some(x=>x.id === id)) {
     $("#notice").textContent = "Listing not found. Choose a release from the catalog.";
   }
@@ -514,7 +703,14 @@ async function start() {
   $("#search").oninput = $("#platform").onchange = ()=>browse();
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
-  for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{ tab = b.dataset.tab; browse(); };
+  for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{
+    tab = b.dataset.tab;
+    if (tab === "saved") {
+      shelf = "saved";
+      $("#search").value = $("#platform").value = "";
+    }
+    browse();
+  };
   window.addEventListener("keydown",e=>{
     if ($("dialog[open]") || e.target.closest("input,select,textarea,button,a") || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -534,9 +730,22 @@ async function start() {
   setInterval(async ()=>{
     if (document.hidden || $("dialog[open]")) return;
     const x = selected();
-    if (!x) return;
     try {
-      const latest = (await api()).listings.find(row=>row.id === x.id);
+      const request = generation;
+      const snapshot = await api();
+      if (request !== generation || $("dialog[open]")) return;
+      if (snapshot.actor.id !== data.actor.id || snapshot.actor.admin !== data.actor.admin) return location.reload();
+      const revisions = catalog => catalog.listings
+        .filter(item=>pins.has(item.id)).map(item=>[item.id,item.version,item.sha256]);
+      if (JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
+          JSON.stringify(revisions(snapshot)) !== JSON.stringify(revisions(data))) {
+        data = snapshot;
+        libraryState();
+        browse();
+        return;
+      }
+      if (!x) return;
+      const latest = snapshot.listings.find(row=>row.id === x.id);
       if (latest && selected() === x) {
         for (const k of ["active","users","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
         $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));
