@@ -99,11 +99,20 @@ base="origin/main"
 head="HEAD"
 repo="$default_repo"
 list_only=0
+seen_base=0
+seen_head=0
+seen_repo=0
+arg_count=$#
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
   --base)
-    if [[ $# -lt 2 || -z ${2:-} ]]; then
+    if [[ $seen_base -eq 1 ]]; then
+      echo "::error::Duplicate --base option." >&2
+      exit 2
+    fi
+    seen_base=1
+    if [[ $# -lt 2 || -z ${2:-} || $2 == -* ]]; then
       echo "::error::--base requires a non-empty ref." >&2
       exit 2
     fi
@@ -111,7 +120,12 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --base=*)
-    if [[ -z ${1#--base=} ]]; then
+    if [[ $seen_base -eq 1 ]]; then
+      echo "::error::Duplicate --base option." >&2
+      exit 2
+    fi
+    seen_base=1
+    if [[ -z ${1#--base=} || ${1#--base=} == -* ]]; then
       echo "::error::--base requires a non-empty ref." >&2
       exit 2
     fi
@@ -119,7 +133,12 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   --head)
-    if [[ $# -lt 2 || -z ${2:-} ]]; then
+    if [[ $seen_head -eq 1 ]]; then
+      echo "::error::Duplicate --head option." >&2
+      exit 2
+    fi
+    seen_head=1
+    if [[ $# -lt 2 || -z ${2:-} || $2 == -* ]]; then
       echo "::error::--head requires a non-empty ref." >&2
       exit 2
     fi
@@ -127,7 +146,12 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --head=*)
-    if [[ -z ${1#--head=} ]]; then
+    if [[ $seen_head -eq 1 ]]; then
+      echo "::error::Duplicate --head option." >&2
+      exit 2
+    fi
+    seen_head=1
+    if [[ -z ${1#--head=} || ${1#--head=} == -* ]]; then
       echo "::error::--head requires a non-empty ref." >&2
       exit 2
     fi
@@ -135,7 +159,12 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   --repo)
-    if [[ $# -lt 2 || -z ${2:-} ]]; then
+    if [[ $seen_repo -eq 1 ]]; then
+      echo "::error::Duplicate --repo option." >&2
+      exit 2
+    fi
+    seen_repo=1
+    if [[ $# -lt 2 || -z ${2:-} || $2 == -* ]]; then
       echo "::error::--repo requires a non-empty directory." >&2
       exit 2
     fi
@@ -143,7 +172,12 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --repo=*)
-    if [[ -z ${1#--repo=} ]]; then
+    if [[ $seen_repo -eq 1 ]]; then
+      echo "::error::Duplicate --repo option." >&2
+      exit 2
+    fi
+    seen_repo=1
+    if [[ -z ${1#--repo=} || ${1#--repo=} == -* ]]; then
       echo "::error::--repo requires a non-empty directory." >&2
       exit 2
     fi
@@ -151,10 +185,18 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   --list)
+    if [[ $arg_count -ne 1 ]]; then
+      echo "::error::--list must be the only argument." >&2
+      exit 2
+    fi
     list_only=1
     shift
     ;;
   -h | --help)
+    if [[ $arg_count -ne 1 ]]; then
+      echo "::error::--help must be the only argument." >&2
+      exit 2
+    fi
     usage
     exit 0
     ;;
