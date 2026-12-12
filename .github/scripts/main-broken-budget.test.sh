@@ -193,4 +193,28 @@ if grep -Fq 'github.event_name }}-${{ github.event.workflow_run.id || github.run
   fail "the old per-run concurrency group must be gone"
 fi
 
+# --- Scenario 8 (#23738): misshapen DRY_RUN / extra arguments are -
+# --- usage errors and mutate nothing -------------------------------
+{
+  mkissue 17 "main-broken,queue/queued"
+} | jq -s '.' >"$TMP/s8.json"
+set +e
+PATH="$TMP/bin:$PATH" FAKE_STATE="$TMP/s8.json" \
+  GH_REPO=developing-today/code DRY_RUN=True \
+  bash "$SCRIPT" >/dev/null 2>&1
+code=$?
+set -e
+[ "$code" -eq 2 ] || fail "s8: DRY_RUN=True should exit 2 (got $code)"
+[ "$(labelled "$TMP/s8.json")" = "" ] || fail "s8: DRY_RUN=True must not label"
+count=$(jq '[.[] | .comments | length] | add' "$TMP/s8.json")
+[ "$count" = "0" ] || fail "s8: DRY_RUN=True must not comment"
+set +e
+PATH="$TMP/bin:$PATH" FAKE_STATE="$TMP/s8.json" \
+  GH_REPO=developing-today/code DRY_RUN=false \
+  bash "$SCRIPT" extra-arg >/dev/null 2>&1
+code=$?
+set -e
+[ "$code" -eq 2 ] || fail "s8: an extra argument should exit 2 (got $code)"
+[ "$(labelled "$TMP/s8.json")" = "" ] || fail "s8: an extra argument must not label"
+
 echo "main-broken-budget.test: all tests passed"

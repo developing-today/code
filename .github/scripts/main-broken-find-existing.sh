@@ -23,15 +23,49 @@
 # Env in:  GH_REPO, BID (Breakage-ID), RUN_ID
 # Stdout:  "<number>\t<state>" (state lower-case) or nothing.
 set -euo pipefail
+# Argument contract (#3352, #23737): no positional arguments;
+# RUN_ID is all digits and BID is one whole token. Matching below
+# is token-bounded, never raw substring: a prefix RUN_ID or a
+# substring BID must not match another run's issue and suppress
+# filing for the new run.
+if [ "$#" -ne 0 ]; then
+  echo "usage: main-broken-find-existing.sh (no arguments; env: GH_REPO, BID, RUN_ID)" >&2
+  echo "main-broken-find-existing: usage error: unexpected argument(s): $*" >&2
+  exit 2
+fi
 : "${GH_REPO:?GH_REPO required}" "${BID:?BID required}" "${RUN_ID:?RUN_ID required}"
+case "$RUN_ID" in
+*[!0-9]*)
+  echo "main-broken-find-existing: usage error: RUN_ID must be all digits, got: $RUN_ID" >&2
+  exit 2
+  ;;
+esac
+case "$BID" in
+*[!A-Za-z0-9_-]*)
+  echo "main-broken-find-existing: usage error: BID must be a single token, got: $BID" >&2
+  exit 2
+  ;;
+esac
 
 issues=$(gh issue list --repo "$GH_REPO" --state all --label main-broken \
   --limit 200 --json number,state,body)
 printf '%s' "$issues" | jq -r --arg bid "$BID" --arg run "/actions/runs/$RUN_ID" '
+  # Whole-token match: the needle must not be flanked by a token
+  # character (for the run URL, a following digit would make it a
+  # longer run id; the BID likewise must not be part of a longer
+  # token). Regex metacharacters in the needle are escaped first.
+  def esc: gsub("(?<c>[\\.\\+\\*\\?\\(\\)\\|\\[\\]\\{\\}\\$\\^])"; "\\\(.c)");
+  def token_contains($needle):
+    test("(^|[^A-Za-z0-9_-])" + ($needle | esc) + "($|[^A-Za-z0-9_-])");
+  # The run needle already starts with "/actions/runs/", so only
+  # the trailing boundary matters: a following digit would make
+  # this a longer run id than the one being looked up.
+  def run_contains($needle):
+    test(($needle | esc) + "($|[^0-9])");
   def rank:
-    if .state == "OPEN" and ((.body // "") | contains($bid)) then 0
-    elif .state == "OPEN" and ((.body // "") | contains($run)) then 1
-    elif .state == "CLOSED" and ((.body // "") | contains($run)) then 2
+    if .state == "OPEN" and ((.body // "") | token_contains($bid)) then 0
+    elif .state == "OPEN" and ((.body // "") | run_contains($run)) then 1
+    elif .state == "CLOSED" and ((.body // "") | run_contains($run)) then 2
     else empty end;
   [ .[] | {number, state, r: rank} ]
   | sort_by(.r) | .[0] // empty

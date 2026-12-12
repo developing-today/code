@@ -43,6 +43,23 @@
 #          and mutates nothing)
 # Deps:    gh, jq.
 set -euo pipefail
+# Argument contract (#3352, #23738): no positional arguments, and
+# DRY_RUN is exactly "true" or "false" (unset = false). Any other
+# spelling (True, 1, yes, empty) is a usage error before any gh
+# call: silently treating it as live would mutate labels/comments
+# on an invocation the caller meant as a dry run.
+if [ "$#" -ne 0 ]; then
+  echo "usage: main-broken-budget.sh (no arguments; env: GH_REPO, DRY_RUN=true|false)" >&2
+  echo "main-broken-budget: usage error: unexpected argument(s): $*" >&2
+  exit 2
+fi
+case "${DRY_RUN-false}" in
+true | false) ;;
+*)
+  echo "main-broken-budget: usage error: DRY_RUN must be true or false, got: ${DRY_RUN}" >&2
+  exit 2
+  ;;
+esac
 : "${GH_REPO:?GH_REPO required}"
 DRY_RUN="${DRY_RUN:-false}"
 BUDGET=3

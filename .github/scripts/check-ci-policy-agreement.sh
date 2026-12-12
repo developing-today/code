@@ -8,8 +8,21 @@ set -euo pipefail
   echo "Usage: check-ci-policy-agreement.sh [ROOT]" >&2
   exit 2
 }
+# Argument contract (#3352): an explicitly empty or option-like ROOT
+# is unaccounted for, not a request for the default root: silently
+# substituting the script's own tree would certify a tree the caller
+# never named (#23734).
+if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+  echo "Usage: check-ci-policy-agreement.sh [ROOT]" >&2
+  echo "check-ci-policy-agreement: usage error: ROOT must be a non-empty directory path, got: $1" >&2
+  exit 2
+fi
 
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+if [[ ! -d $ROOT ]]; then
+  echo "check-ci-policy-agreement: usage error: ROOT is not a directory: $ROOT" >&2
+  exit 2
+fi
 POLICY="$ROOT/.github/ci-policy.md"
 WF_DIR="$ROOT/.github/workflows"
 

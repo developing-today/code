@@ -92,4 +92,17 @@ printf 'on:\n  push:\n    branches:\n      - |-\n        main\njobs: {}\n' >"$TM
 expect_parser yes 'block scalar branches entry decodes to main (construct 7 control 2)'
 printf 'on:\n  push:\n    branches-ignore:\n      - >-\n        develop\njobs: {}\n' >"$TMP/.github/workflows/fixture.yml"
 expect_parser yes 'folded block scalar entry is decoded too (construct 7 control 3)'
-echo 'PASS main-only CI trigger policy fixtures'
+# Argument contract (#23734): empty, option-like, and non-directory
+# ROOT are usage errors (exit 2), never a silent default to the
+# script's own tree or a missing-policy disagreement.
+for bad_root in "" "--help" "$TMP/.github/ci-policy.md" "$TMP/no-such-dir"; do
+  set +e
+  out=$(bash "$SCRIPT" "$bad_root" 2>&1)
+  code=$?
+  set -e
+  if [[ $code -ne 2 ]]; then
+    echo "FAIL: ROOT '$bad_root' should exit 2 (got $code): $out"
+    exit 1
+  fi
+done
+echo 'PASS main-only CI trigger policy fixtures' 

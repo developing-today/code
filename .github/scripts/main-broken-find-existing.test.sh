@@ -90,4 +90,38 @@ grep -Fq 'dedupe_key: main-broken-run-${{ steps.identify.outputs.run_id }}-dispa
 grep -Fq "steps.identify.outputs.action == 'comment'" "$WATCHER_YML" ||
   fail "watcher has no comment-only path for closed run matches"
 
+# Case 7 (#23737): a prefix RUN_ID must not match a longer run id,
+# and a substring BID must not match a longer Breakage-ID: either
+# would append to another run's issue and suppress filing.
+find_existing_env() { # $1 = json, $2 = BID, $3 = RUN_ID, rest = args
+  local json="$1" bid="$2" run="$3"
+  shift 3
+  PATH="$TMP/bin:$PATH" FAKE_ISSUES_JSON="$json" \
+    GH_REPO=developing-today/code BID="$bid" RUN_ID="$run" \
+    bash "$SCRIPT" "$@"
+}
+[ -z "$(find_existing_env "$TMP/open-run.json" 111111111111 4339226720)" ] ||
+  fail "prefix RUN_ID must not match a longer run id"
+[ -z "$(find_existing_env "$TMP/open-bid.json" f846e618 43392267205)" ] ||
+  fail "substring BID must not match a longer Breakage-ID"
+# Positive controls: the exact identifiers still match.
+[ "$(find_existing_env "$TMP/open-run.json" 111111111111 43392267205)" = "$(printf '9531\topen')" ] ||
+  fail "exact RUN_ID must still match"
+[ "$(find_existing_env "$TMP/open-bid.json" f846e6189265 43399999999)" = "$(printf '9528\topen')" ] ||
+  fail "exact BID must still match"
+
+# Case 8 (#23737): extra arguments and a non-numeric RUN_ID are
+# usage errors (exit 2), not silently ignored.
+for spec in "extra-arg" "nonnumeric-run"; do
+  set +e
+  if [ "$spec" = "extra-arg" ]; then
+    find_existing_env "$TMP/none.json" f846e6189265 43392267205 extra >/dev/null 2>&1
+  else
+    find_existing_env "$TMP/none.json" f846e6189265 abc >/dev/null 2>&1
+  fi
+  code=$?
+  set -e
+  [ "$code" -eq 2 ] || fail "$spec should exit 2 (got $code)"
+done
+
 echo "main-broken-find-existing.test: all tests passed"
