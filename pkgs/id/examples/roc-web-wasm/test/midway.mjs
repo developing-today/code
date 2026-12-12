@@ -14,6 +14,28 @@ const bends = Array.from({length:32}, (_, i) =>
 ).join("");
 import { midway } from "../web/midway.mjs";
 const routes = [
+  ["morris-mill","xsxwdxssdxwxsaaxwddxwx","A",{"turns":7,"a_stones":3,"b_stones":3}],
+  ["pebble-sow","xaxdxdxaxxdx","A",{"turns":7,"a_score":9,"b_score":3}],
+  ["lantern-boxes","xxxdxxxxxxxxx","B",{"turns":12,"a_score":0,"b_score":4}],
+  ["crown-crossing","xwwdddxaaasxdddxwaaaf","A",{"turns":5,"a_pawns":4,"b_pawns":3}],
+  ["orchard-eights","xxxxx","won",{"turn":5,"hand":0,"rival":1,"score":123}],
+  ["pyramid-sun","xdxdxdxaaaaxaxazaxaxax","cleared",{"turn":6,"cleared":10,"score":130}],
+  ["pairs-parlor","xdssxwwxsaxddwxssxwwdxsaxaxddsxwxdsx","rose",{"turn":6,"rose":6,"teal":0}],
+  ["crest-tricks","xxxxxxxx","won",{"turn":8,"score":6,"rival":2}],
+  ["shutter-nine","aaaxzaaxzdxdddxzdddxddxzaxzddxz","blocked",{"score":44,"turns":6,"remaining":1}],
+  ["pig-picnic","xxxxzxxxzxxxx","p1",{"score":31,"p1":31,"p2":13,"rolls":11}],
+  ["summit-dice","xdxdadaadd","summited",{"score":30,"peaks":3,"pitches":10,"steps":11}],
+  ["fleet-five","dxzbxzzddxzaxz","delivered",{"score":14,"voyages":3,"ships":3}],
+  ["velvet-twenty-one","xxzxzxzxzxz","draw",{"chips":10,"rounds":5}],
+  ["moon-wheel","dxxxaxxax","won",{"chips":22,"rounds":6,"pocket":1}],
+  ["twin-banco","dxaxdxaxdxax","won",{"chips":12,"rounds":6}],
+  ["gilded-draw","xdzaazxxxxxxxxzdzdzx","won",{"chips":7,"rounds":5}],
+  ["honey-run","w.d.d.w.w.a.a.w.w....","harvested",{"honey":10,"ticks":12,"score":136}],
+  ["pinwheel-pier","s......x................x.","jackpot",{"rounds":3,"ticks":23,"score":16}],
+  ["rain-diver","s.s.s.x.s.s.s.x.s.s.x.s.s.s.","landed",{"depth":30,"gusts":1,"ticks":14,"score":415}],
+  ["paper-comet","dddddwddddwddsdddwddddwddddwddsdwddd","won",{"passes":3,"folds":0,"stars":3,"perches":4}],
+  ["crank-castle","a.x.dl.m.m.dl.x.aj.x.dl.dl.m.d.x.aj.j.m.dl.m.aj.j.x.","won",{"floors":5,"hooks":10,"beats":22}],
+  ["glimmer-otter","dddsddwddwwaawwxaadssdddwwdddd","won",{"pearls":3,"air":7,"steps":29}],
   ["loomdeep", "tfzzzz", "draw", {day:48}],
   ["night-ferryman", "xxwwwwwwdddddxssssssaaa.xxwwawwwwddddxss.ssssaaaaaaxwwwwwwdddx".replace(/[a-z]/g,(letter)=>letter+"."), "rescued", {ticks:62, rescued:5, trips:1}],
   ["dockyard-dash", "wx"+".".repeat(17), "A", {ticks:17, a:14, b:13, a_hits:4, b_hits:4}],
@@ -64,9 +86,9 @@ async function verify([id, tape, expected, fields]) {
       lines.push(key);
     }
     assert.equal(web.snapshot(),world.snapshot(), id+" diverged after "+lines.join(" "));
-    if (id==="night-ferryman" && key===".") {
-      // Compare the same logical half-second beat rendered once vs three
-      // times. A view call must never consume pending orders or move a dock.
+    if ((id==="night-ferryman" || midway.get(id).family==="arcade" || id==="crank-castle") && key===".") {
+      // Compare the same logical beat rendered once vs three
+      // times. A view call must never consume pending orders or advance the game.
       const frame = world.view();
       for (let draw=0;draw<3;draw++) assert.equal(web.view(),frame);
       assert.equal(web.snapshot(),world.snapshot());
@@ -123,6 +145,7 @@ async function verify([id, tape, expected, fields]) {
   let rng = 8128;
   web.reset(37n);
   const keys = ["a","w","d","s","x","z","i","l","b","f","?","tick","tick","tick"];
+  if (midway.get(id).family) keys.push(...midway.get(id).keys.map(([key])=>key));
   const samples = [];
   let maxSave = 0;
   for (let i=0;i<256;i++) {

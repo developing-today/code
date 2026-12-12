@@ -1,0 +1,21 @@
+[app]
+id = "summit-dice"
+name = "Summit Dice"
+version = "0.1.0"
+description = "Choose a numbered trail on each roll and climb three summits in twelve pitches."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/summit-dice"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/summit-dice-web.wasm"
+purity = "pure"
+permissions = []
