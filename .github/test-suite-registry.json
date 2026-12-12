@@ -4585,12 +4585,13 @@
       "id": "id.android-shell.structure",
       "paths": [
         "pkgs/id/android/check-android-shell.sh",
+        ".github/scripts/id-android-guards.test.sh",
         "pkgs/id/android/app/src/main/AndroidManifest.xml",
         "pkgs/id/android/app/src/main/java/org/developingtoday/id/MainActivity.kt",
         "pkgs/id/android/app/src/main/java/org/developingtoday/id/NdefUriDecoder.java",
         "pkgs/id/android/app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java"
       ],
-      "invocation": "bash pkgs/id/android/check-android-shell.sh",
+      "invocation": "bash pkgs/id/android/check-android-shell.sh; bash .github/scripts/id-android-guards.test.sh",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
         "job_step": "Run id Android shell structural tests (#17917)",

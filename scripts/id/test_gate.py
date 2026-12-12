@@ -538,5 +538,67 @@ class StatusCommandTests(unittest.TestCase):
         self.assertEqual(record["probe"], False)
 
 
+class StrictInputTests(unittest.TestCase):
+    """Oracle: #23862 — vacuous/duplicate batches never count."""
+
+    def test_empty_batch_cannot_advance_the_streak(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "gate.jsonl"
+            rc = gate.main(
+                ["log", "--file", str(path), "--batch", "1", "--prs", "",
+                 "--command", "cmd", "--result", "green"]
+            )
+            self.assertEqual(rc, 2)
+            self.assertFalse(path.exists())
+        with self.assertRaises(ValueError):
+            gate.log_record(1, [], "cmd", "green", consecutive_green=1)
+
+    def test_plan_rejects_noncanonical_and_duplicate_prs(self) -> None:
+        for text in ("101,101", "-5", "0", "+102", "1_03", "101,,102", "0101"):
+            with self.subTest(text=text):
+                self.assertEqual(gate.main(["plan", "--prs", text]), 2)
+        with self.assertRaises(ValueError):
+            gate.plan_batches([101, 101])
+        with self.assertRaises(ValueError):
+            gate.plan_batches([True])  # type: ignore[list-item]
+
+    def test_negative_batch_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "gate.jsonl"
+            rc = gate.main(
+                ["log", "--file", str(path), "--batch", "-1", "--prs", "101",
+                 "--command", "cmd", "--result", "green"]
+            )
+            self.assertEqual(rc, 2)
+            self.assertFalse(path.exists())
+
+    def test_string_probe_does_not_hide_a_red_batch(self) -> None:
+        records = [
+            {"batch": 1, "prs": [101], "result": "green", "probe": False},
+            {"batch": 2, "prs": [102], "result": "red", "probe": "false"},
+        ]
+        with self.assertRaises(ValueError):
+            gate.consecutive_green(records)  # type: ignore[arg-type]
+
+    def test_read_log_rejects_corrupt_and_non_object_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "gate.jsonl"
+            for payload in ("not json\n", "[1, 2]\n", '{"result": "blue"}\n'):
+                path.write_text(payload, encoding="utf-8")
+                with self.subTest(payload=payload):
+                    with self.assertRaises(ValueError):
+                        gate.read_log(path)
+                    self.assertEqual(gate.main(["status", "--file", str(path)]), 2)
+
+    def test_read_log_refuses_fifo_instead_of_hanging(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "gate.jsonl"
+            os.mkfifo(path)
+            with self.assertRaises(ValueError):
+                gate.read_log(path)
+            with self.assertRaises(ValueError):
+                gate.append_batch_record(path, 1, [101], "cmd", "green")
+
+
 if __name__ == "__main__":
     unittest.main()
