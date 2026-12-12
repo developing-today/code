@@ -253,6 +253,16 @@ class PortableTests(unittest.TestCase):
         key = call("add", str(self.path), "--format", "json").decode().strip()
         self.assertEqual(json.loads(call("search", "orchard"))[0]["id"], key)
         self.assertEqual(searchable(self.device("cli", 1)), {key: "orchard"})
+        # Malformed atlas-note oracle: missing/non-string text is a
+        # ValueError("malformed note"), never a KeyError leak.
+        for note in ({"format": "id.atlas-note.v1"},
+                     {"format": "id.atlas-note.v1", "text": 123}):
+            device = self.device("bad-note-" + str(len(note)), 4096)
+            bad = self.root / ("bad-note-" + str(len(note)) + ".json")
+            bad.write_text(json.dumps(note))
+            device.add(bad, fmt="json")
+            with self.assertRaises(ValueError):
+                searchable(device)
         self.assertTrue(json.loads(call("query", "ASK { ?s id:label ?l }"))["boolean"])
         self.assertTrue(list(parse(call("triples"), format=RdfFormat.N_TRIPLES)))
         ask = "ASK { ?s id:lexicalRank 1 ; id:content ?hash }"
