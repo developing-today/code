@@ -3333,7 +3333,7 @@ test("Cloudflare Workers AI transcription maps native request and normalizes res
       headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
       body: form,
     });
-    assert.equal(res.status, 200, await res.text());
+    assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { text: "transcribed-by-LEAF-A" });
     assert.deepEqual(p.leafA.last.body, {
       audio: audio.toString("base64"),
@@ -3358,7 +3358,7 @@ test("Cloudflare Workers AI MeloTTS maps prompt and returns MP3 bytes", async ()
       voice: "alloy",
       response_format: "mp3",
     });
-    assert.equal(res.status, 200, await res.text());
+    assert.equal(res.status, 200);
     assert.equal(res.headers.get("content-type"), "audio/mpeg");
     assert.equal(Buffer.from(await res.arrayBuffer()).toString(), "audio-by-LEAF-A");
     assert.deepEqual(p.leafA.last.body, { prompt: "hello from the route" });
@@ -3387,7 +3387,7 @@ test("Cloudflare Workers AI retryable failure advances with audio preserved", as
       headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
       body: form,
     });
-    assert.equal(res.status, 200, await res.text());
+    assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { text: "transcribed-by-LEAF-B" });
     assert.equal(p.leafA.last.body.audio, audio.toString("base64"));
     assert.equal(p.leafB.last.body.audio, audio.toString("base64"));
