@@ -46,6 +46,17 @@ expect_fail() { # expect_fail <label> [args...]
 expect_pass "a clean config passes"
 expect_fail "an unexpected argument is refused" extra-arg
 
+# Newline-forging (#24235): a newline-bearing argument must be
+# %q-quoted, never echoed raw where it would forge a ::error::
+# workflow-command line.
+forge_status=0
+forge_output="$(bash "$CHECK" $'x\n::error::FORGED' 2>&1)" || forge_status=$?
+if [ "$forge_status" -eq 2 ] && ! printf '%s\n' "$forge_output" | grep -qx '::error::FORGED'; then
+  echo "ok: a newline-bearing argument cannot forge log lines"
+else
+  note_fail "a newline-bearing argument forged a log line (status $forge_status, output: $forge_output)"
+fi
+
 rm "$TMP/.opencode/opencode.jsonc"
 expect_fail "a missing opencode.jsonc fails instead of passing vacuously"
 mkdir "$TMP/.opencode/opencode.jsonc"
