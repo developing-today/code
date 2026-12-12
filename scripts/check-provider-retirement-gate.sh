@@ -174,8 +174,9 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   -h | --help)
-    # Help must be the whole command line (#23808).
-    if [[ $# -ne 1 ]]; then
+    # Help must be the whole command line (#23808, #23807): remaining
+    # $# alone misses `provider --help`, where help is last.
+    if [[ $# -ne 1 || ${#providers[@]} -ne 0 || ${#configs[@]} -ne 0 || $allow_empty -ne 0 ]]; then
       echo "::error::--help takes no other arguments." >&2
       usage >&2
       exit 2
@@ -259,6 +260,13 @@ else
     "$HOME/.local/state/opencode/opencode-runtime.jsonc"
   )
   for candidate in "${default_candidates[@]}"; do
+    # A candidate that exists but is not a regular file (FIFO,
+    # directory, dangling symlink) is an unchecked config, never a
+    # silent skip (#23807).
+    if [[ (-e $candidate || -L $candidate) && ! -f $candidate ]]; then
+      echo "::error::Default config candidate exists but is not a regular file: $candidate" >&2
+      exit 2
+    fi
     if [[ -f $candidate ]]; then
       already=0
       for existing in "${resolved_configs[@]}"; do

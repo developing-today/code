@@ -56,6 +56,17 @@ err() {
   fail=1
 }
 
+# Evidence must be live workflow text (#23805): a commented-out line
+# certifies nothing, and a trigger key counts only under `on:` -- a
+# `push:` key under some other mapping is not a trigger.
+wf_live() { grep -v '^[[:space:]]*#' "$WF"; }
+wf_has() { wf_live | grep -qF "$1"; }
+on_block="$(awk '/^on:/{inon=1; print; next} inon && /^[^[:space:]#]/{inon=0} inon{print}' "$WF" | grep -v '^[[:space:]]*#' || true)"
+has_trigger() {
+  printf '%s\n' "$on_block" | grep -qE "^[[:space:]]+$1:" ||
+    printf '%s\n' "$on_block" | grep -qE "^on:[[:space:]]*(\[[^]]*\b$1\b|$1[[:space:]]*$)"
+}
+
 for f in "$WF" "$POLICY" "$REGISTRY" "$SUITE"; do
   if [ ! -f "$f" ]; then
     err "required file missing: ${f#"$ROOT"/}"
@@ -69,38 +80,38 @@ fi
 # workflow runs on push to main and workflow_dispatch only; a
 # pull_request trigger is a contract violation, not a requirement.
 for trigger in push workflow_dispatch; do
-  if ! grep -qE "^  ${trigger}:" "$WF"; then
+  if ! has_trigger "$trigger"; then
     err "workflow does not declare the ${trigger} trigger"
   fi
 done
 for trigger in pull_request pull_request_target merge_group; do
-  if grep -qE "^  ${trigger}:" "$WF"; then
+  if has_trigger "$trigger"; then
     err "workflow declares the ${trigger} trigger - main-only CI policy forbids PR triggers"
   fi
 done
-if ! grep -qF '"pkgs/fleet/**"' "$WF"; then
+if ! wf_has '"pkgs/fleet/**"'; then
   err "workflow path filter does not cover pkgs/fleet/** — a Fleet change could silently skip the suite"
 fi
-if ! grep -qF 'basic: fleet per-variant smoke suite' "$WF"; then
+if ! wf_has 'basic: fleet per-variant smoke suite'; then
   err "job display name lost its basic-tier prefix ('basic: fleet per-variant smoke suite')"
 fi
 
 # 2. The four outputs, the suite invocation, and the summary assertion.
-if ! grep -qF '.#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static' "$WF"; then
+if ! wf_has '.#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static'; then
   err "workflow build step does not build exactly the four flake outputs (.#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static)"
 fi
-if ! grep -qF 'bash pkgs/fleet/smoke.sh' "$WF"; then
+if ! wf_has 'bash pkgs/fleet/smoke.sh'; then
   err "workflow run step does not invoke pkgs/fleet/smoke.sh"
 fi
-if ! grep -qF 'passed, 0 failed' "$WF"; then
+if ! wf_has 'passed, 0 failed'; then
   err "workflow does not assert the suite's 'passed, 0 failed' summary — a skipped suite could report green"
 fi
 
 # 5. The lock guard and the atlas path filter (#10363).
-if ! grep -qF 'bash .github/scripts/check-fleet-lock.sh' "$WF"; then
+if ! wf_has 'bash .github/scripts/check-fleet-lock.sh'; then
   err "workflow does not run check-fleet-lock.sh — a stale fleet lock would only fail inside the nix build"
 fi
-if ! grep -qF '"pkgs/atlas-search/crates/**"' "$WF"; then
+if ! wf_has '"pkgs/atlas-search/crates/**"'; then
   err "workflow path filter does not cover pkgs/atlas-search/crates/** — an atlas dependency change could skip the lock guard"
 fi
 

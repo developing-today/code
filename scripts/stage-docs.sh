@@ -32,6 +32,7 @@ DEFAULT_PATHS=("doc/hardware" "ai-crawler-site-access-table.md")
 dry_run=0
 scope=""
 explicit_path=""
+argc=$#
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -40,7 +41,7 @@ while [ $# -gt 0 ]; do
   -h | --help)
     # Help must be the whole command line (#23802): --help with junk
     # is a usage error, not a successful no-op.
-    if [ $# -ne 1 ]; then
+    if [ "$argc" -ne 1 ]; then
       printf 'error: --help takes no other arguments\n\n' >&2
       printf 'usage: %s [--dry-run] [--all] [PATH]\n' "${0##*/}" >&2
       exit 1
@@ -78,6 +79,14 @@ cd "$repo_root"
 
 # A nonexistent explicit PATH is a caller error, not a clean
 # "nothing to stage" (#23802).
+# Pathspec magic/glob PATH is not a literal path (#23809): an
+# exclude-magic scope used to read as empty and exit 0.
+case "$explicit_path" in
+:* | *'*'* | *'?'* | *'['*)
+  printf 'error: PATH must be a literal path, not pathspec magic/glob syntax: %s\n' "$explicit_path" >&2
+  exit 1
+  ;;
+esac
 if [ -n "$explicit_path" ] && [ ! -e "$explicit_path" ]; then
   printf 'error: PATH does not exist: %s\n' "$explicit_path" >&2
   exit 1
