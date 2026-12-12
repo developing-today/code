@@ -337,10 +337,16 @@ class TestRefreshNixDepPins(unittest.TestCase):
 
     def test_fetcher_version_passed(self):
         """A companion pinning npmDepsFetcherVersion gets the matching
-        --fetcher-version flag (the pkgs/cf case)."""
+        environment variable (the pkgs/cf case)."""
         tmp, repo = make_repo(BASE_FILES)
         try:
-            shim = fake_prefetch(repo)
+            shim = write_shim(
+                repo,
+                "fake-prefetch-version",
+                'printf "args:%%s\\nversion:%%s\\n" "$*" "${NPM_FETCHER_VERSION:-unset}" '
+                '>> "$FAKE_ARGS_FILE"\n'
+                "printf '%%s\\n' '%s'\n" % FAKE_HASH,
+            )
             args_file = repo / "prefetch-args.txt"
             args_file.write_text("")
             env = dict(os.environ, FAKE_ARGS_FILE=str(args_file))
@@ -359,9 +365,8 @@ class TestRefreshNixDepPins(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             recorded = args_file.read_text()
-            self.assertIn("--fetcher-version", recorded)
-            self.assertIn("2", recorded)
-            self.assertIn("package-lock.json", recorded)
+            self.assertIn(f"args:{repo}/pkgs/cf/package-lock.json", recorded)
+            self.assertIn("version:2", recorded)
         finally:
             tmp.cleanup()
 

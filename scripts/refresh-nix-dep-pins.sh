@@ -372,13 +372,17 @@ refresh_npm() {
   local -a cmd=($prefetch_cmd)
   local fver
   fver="$(grep -oE 'npmDepsFetcherVersion[[:space:]]*=[[:space:]]*[0-9]+' "$cfile" | grep -oE '[0-9]+$' | head -1 || true)"
+  local -a prefetch_env=()
   if [[ -n $fver ]]; then
-    cmd+=(--fetcher-version "$fver")
+    # prefetch-npm-deps reads the fetcher version from its environment;
+    # treating it as a CLI flag makes the binary try to open that flag as
+    # the lockfile path and fail with ENOENT.
+    prefetch_env+=("NPM_FETCHER_VERSION=$fver")
   fi
   local computed prefetch_status prefetch_stdout prefetch_stderr prefetch_detail
   prefetch_stdout="$(mktemp)"
   prefetch_stderr="$(mktemp)"
-  if "${cmd[@]}" "$lockfile" >"$prefetch_stdout" 2>"$prefetch_stderr"; then
+  if env "${prefetch_env[@]}" "${cmd[@]}" "$lockfile" >"$prefetch_stdout" 2>"$prefetch_stderr"; then
     prefetch_status=0
   else
     prefetch_status=$?
