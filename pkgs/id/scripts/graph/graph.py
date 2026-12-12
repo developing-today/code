@@ -8,12 +8,12 @@ import sqlite3
 import subprocess
 import sys
 
-from pyoxigraph import QuerySolutions, QueryResultsFormat, RdfFormat
+from pyoxigraph import DefaultGraph, QueryBoolean, QuerySolutions, QueryResultsFormat, RdfFormat
 
 import atlas_graph
 from collection import Collection, decode, exclusive_output
 from names import resolve
-from projection import project, query, searchable
+from projection import add_hits, project, query, searchable
 
 
 def parser():
@@ -42,16 +42,22 @@ def parser():
     link.add_argument("--note", default="")
     pack = command("pack", "write a new reference pack", "path")
     pack.add_argument("--full", action="store_true", help="require and include all selected payloads")
-    pack.add_argument("--hash", help="only file references to this exact content ID")
+    command("missing", "print the hashes of missing or corrupt payloads as JSON")
+    selection = pack.add_mutually_exclusive_group()
+    selection.add_argument("--requested", help="only references to hashes in a missing list")
+    selection.add_argument("--hash", help="only file references to this exact content ID")
     command("unpack", "verify and merge a pack", "path")
     command("resolve", "look up a local per-owner name", "policy", "owner", "name")
     search = command("search", "rank local text and annotations", "query")
-    search.add_argument("--atlas-binary")
-    search.add_argument("--vectors", help="trusted local embedding JSON")
-    for cmd in (command("triples", "export N-Triples to stdout"),
-                command("query", "run a local SPARQL query", "sparql")):
+
+    sparql = command("query", "run a local SPARQL query", "sparql")
+    for cmd in (command("triples", "export N-Triples to stdout"), sparql):
         cmd.add_argument("--json-fields", action="store_true", help="include local JSON values")
         cmd.add_argument("--verifier", help="path to trusted id-graph-export for native records")
+    sparql.add_argument("--search", help="join temporary search ranks to this SPARQL query")
+    for target in (search, sparql):
+        target.add_argument("--atlas-binary")
+        target.add_argument("--vectors", help="trusted local embedding JSON")
     return p
 
 
@@ -61,6 +67,11 @@ def load(path, limit):
     if len(data) > limit:
         raise ValueError("file too large")
     return decode(data)
+
+
+def ranked(c, a, text):
+    vectors = load(a.vectors, 96 << 20) if a.vectors is not None else None
+    return atlas_graph.search(searchable(c), text, binary=a.atlas_binary, vectors=vectors)
 
 
 def run(c, a):
@@ -86,7 +97,12 @@ def run(c, a):
         case "link":
             print(c.link(a.subject, a.relation, a.target, a.note))
         case "pack":
-            print(c.pack(a.path, a.full, a.hash))
+            requested = load(a.requested, 8 << 20) if a.requested else None
+            if a.requested is not None and not isinstance(requested, list):
+                raise ValueError("expected requested hashes")
+            print(c.pack(a.path, a.full, a.hash, requested))
+        case "missing":
+            print(json.dumps(c.missing()))
         case "unpack":
             print(c.unpack(a.path))
         case "resolve":
@@ -95,16 +111,14 @@ def run(c, a):
                 raise ValueError("no available answer")
             print(answer)
         case "search":
-            vectors = load(a.vectors, 96 << 20) if a.vectors else None
-            print(json.dumps(atlas_graph.search(searchable(c), a.query,
-                                                binary=a.atlas_binary, vectors=vectors)))
+            print(json.dumps(ranked(c, a, a.query)))
         case "query" | "triples":
             store = project(c, expand=a.json_fields, verifier=a.verifier)
             if a.action == "triples":
-                from pyoxigraph import DefaultGraph
                 data = store.dump(format=RdfFormat.N_TRIPLES, from_graph=DefaultGraph())
             else:
-                from pyoxigraph import QueryBoolean
+                if a.search is not None:
+                    add_hits(store, ranked(c, a, a.search))
                 result = query(store, a.sparql)
                 fmt = (QueryResultsFormat.JSON if isinstance(result, (QuerySolutions, QueryBoolean))
                        else RdfFormat.N_TRIPLES)
@@ -115,6 +129,10 @@ def run(c, a):
 def main():
     p = parser()
     args = p.parse_args()
+    if args.action == "query" and args.search is None and (
+        args.vectors is not None or args.atlas_binary is not None
+    ):
+        p.error("--vectors and --atlas-binary require --search")
     try:
         with closing(Collection(args.store, args.inline)) as collection:
             run(collection, args)

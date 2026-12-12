@@ -133,6 +133,7 @@ class Collection:
         obj = dict(kind="file", hash=key, size=size, label=name,
                    sources=sorted(set(sources)), format=fmt)
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             validate(obj)
             self.check_sizes({key: size})
             return self.insert(obj)
@@ -212,14 +213,29 @@ class Collection:
         self.write_content(obj, data)
         return data.getvalue()
 
-    def pack(self, path, full=False, only=None):
+    def missing(self):
+        """Ask for only absent or damaged hashes, never paths or private labels."""
+        result = []
+        for key, size in inventory(self.objects()).items():
+            try:
+                self.write_content(dict(hash=key, size=size), None)
+            except (FileNotFoundError, ValueError):
+                result.append(key)
+        return result
+
+    def pack(self, path, full=False, only=None, requested=None):
         """One canonical header, followed by unique raw payloads in hash order."""
         objects = self.objects()
-        if only is not None:
-            digest(only)
-            objects = {i: o for i, o in objects.items() if o.get("hash") == only}
-            if not objects:
-                raise ValueError("no references for this hash")
+        if only is not None or requested is not None:
+            hashes = [only] if only is not None else requested
+            if not isinstance(hashes, list) or len(hashes) > 50000:
+                raise ValueError("expected a list of requested hashes")
+            for key in hashes:
+                digest(key)
+            wanted = set(hashes)
+            objects = {i: o for i, o in objects.items() if o.get("hash") in wanted}
+            if set(inventory(objects)) != wanted:
+                raise ValueError("unknown requested hash")
         sizes = inventory(objects)
         header = encode({"objects": objects, "full": full})
         if len(header) > MAX_HEADER or (full and sum(sizes.values()) > MAX_PACK):

@@ -118,6 +118,29 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.b.read(obj)
 
+    def test_selective_repair(self):
+        # Oracle: build a fresh device from references, reuse its cached file,
+        # then request and repair a damaged bucket entry without fetching both.
+        self.a.add(self.path)
+        self.b.add(self.path)
+        self.path.write_bytes(b"another")
+        self.a.add(self.path)
+        self.a.pack(self.pack)
+        self.b.unpack(self.pack)
+        missing = self.b.missing()
+        self.assertEqual(missing, [cid(b"another")])
+        delta = self.root / "delta"
+        self.a.pack(delta, full=True, requested=missing)
+        self.assertNotIn(self.data, delta.read_bytes())
+        self.b.unpack(delta)
+        self.assertFalse(self.b.missing())
+        (self.b.bucket / missing[0].split(".")[-1]).write_bytes(b"bad")
+        self.assertEqual(self.b.missing(), missing)
+        self.b.unpack(delta)
+        self.assertFalse(self.b.missing())
+        with self.assertRaises(ValueError):
+            self.a.pack(self.root / "wrong", full=True, requested=[cid(b"unknown")])
+
     def test_native_projection(self):
         # Oracle: content and envelope references remain distinct, even at equal digest.
         key = self.a.add(self.path, fmt="record")
@@ -156,6 +179,9 @@ class PortableTests(unittest.TestCase):
         self.assertEqual(searchable(self.device("cli", 1)), {key: "orchard"})
         self.assertTrue(json.loads(call("query", "ASK { ?s id:label ?l }"))["boolean"])
         self.assertTrue(list(parse(call("triples"), format=RdfFormat.N_TRIPLES)))
+        ask = "ASK { ?s id:lexicalRank 1 ; id:content ?hash }"
+        self.assertTrue(json.loads(call("query", ask, "--search", "orchard"))["boolean"])
+        self.assertFalse(json.loads(call("query", ask))["boolean"])
         result = self.root / "saved"
         call("get", key, str(result))
         self.assertEqual(self.path.read_bytes(), result.read_bytes())

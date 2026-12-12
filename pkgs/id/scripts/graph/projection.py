@@ -154,3 +154,13 @@ def searchable(collection):
             raise ValueError("search scope too large")
         docs[key] = text
     return docs
+
+
+def add_hits(store, hits):
+    """Query-local numeric ranks. Never persist the query, ranks or embeddings."""
+    for hit in hits:
+        subject = node(hit["id"])
+        for key, name in (("lexical_rank", "lexicalRank"), ("vector_rank", "vectorRank"),
+                          ("score", "score")):
+            if hit[key] is not None:
+                store.add(Quad(subject, node(name), Literal(hit[key])))
