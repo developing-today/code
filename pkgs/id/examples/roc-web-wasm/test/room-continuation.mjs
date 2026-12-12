@@ -1,4 +1,4 @@
-// Usage: node room-continuation.mjs (no arguments). Node 24, Linux.
+// Usage: node room-continuation.mjs [--endurance]. Node 24, Linux.
 // Oracle: uninterrupted web guests here, durable Plaza guests in a child.
 // Every restart occurs *after* SQLite commit and before a TCP reply.
 import assert from "node:assert/strict";
@@ -12,13 +12,12 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { board, checkExpedition, expedition, open, spectator } from "./continuation-fixtures.mjs";
 
-if (process.argv.length !== 2) {
-  console.error("Unexpected argument: " + process.argv[2]);
+const endurance = process.argv.length === 3 && process.argv[2] === "--endurance";
+if (!endurance && process.argv.length !== 2) {
+  console.error("Usage: node room-continuation.mjs [--endurance]");
   process.exit(2);
 }
-const cuts = [3, 255, 256, 257];
-const events = 320;
-const limits = { levelMs: 120_000, roundMs: 5_000, rssKiB: 1536 * 1024 };
+const bounds = { roundMs: 5_000, rssKiB: 1536 * 1024, consecutiveLateRounds: 3 };
 const now = () => performance.now();
 const elapsed = start => +(now() - start).toFixed(3);
 
@@ -101,11 +100,16 @@ function advance(room) {
 }
 
 async function trial(population) {
+  const extended = endurance && population === 128;
+  const events = extended ? 4096 : 320;
+  const cuts = [3, 255, 256, 257];
+  if (extended) cuts.push(events - 1);
+  const limits = { ...bounds, levelMs: extended ? 360_000 : 120_000 };
   const start = now();
   const directory = await mkdtemp(join(tmpdir(), "id-duels-"));
   const database = join(directory, "rooms.sqlite");
   const rooms = [];
-  const times = { inputCommitMs: [], playerAckMs: [], clockAckMs: [], lostCommitMs: [], reconnectMs: [] };
+  const times = { roundMs: [], inputCommitMs: [], playerAckMs: [], clockAckMs: [], lostCommitMs: [], reconnectMs: [] };
   const sockets = [];
   const metrics = { population, rooms: population / 2, eventsPerRoom: events, crashes: 0,
     playerCommands: 0, ticks: 0, durableUpdates: 0, idleUpdates: 0,
@@ -205,7 +209,7 @@ async function trial(population) {
       distinctPlayerConnections: population,
     });
     await startHost();
-    let previous = 0;
+    let previous = 0, late = 0;
     for (n = 1; n <= events; n++) {
       const cut = cuts.includes(n);
       const round = now();
@@ -235,7 +239,12 @@ async function trial(population) {
         assert.ok(ms >= 0 && ms <= now() - sent);
         if (!clock) times.inputCommitMs.push(+ms.toFixed(3));
       }));
-      assert.ok(now() - round < limits.roundMs, "round latency budget");
+      const duration = elapsed(round);
+      times.roundMs.push(duration);
+      // Do not accumulate work behind the one-second Loomdeep clock.
+      late = duration >= 1000 ? late + 1 : 0;
+      assert.ok(late < limits.consecutiveLateRounds, "three missed clock periods");
+      assert.ok(duration < limits.roundMs, "round latency budget");
       if (cut || n === events) {
         assert.equal(dropped.size, 0);
         const writes = await inspect(true);
@@ -266,8 +275,8 @@ async function trial(population) {
       }
     }
     for (const room of rooms) {
-      if (room.title === "tide-lines") assert.ok(room.wins >= 15);
-      else assert.ok(room.game.records().day >= 288);
+      if (room.title === "tide-lines") assert.equal(room.wins, Math.floor(events / 20));
+      else assert.ok(room.game.records().day >= (extended ? 3840 : 288));
     }
     assert.equal(times.inputCommitMs.length, metrics.playerCommands);
     assert.equal(metrics.durableUpdates, rooms.length * events);
@@ -279,7 +288,7 @@ async function trial(population) {
     assert.equal(metrics.idleUpdates, 0);
     await stop();
     budget();
-    return { ...metrics, elapsedMs: elapsed(start),
+    return { ...metrics, cuts, limits, elapsedMs: elapsed(start),
       ...Object.fromEntries(Object.entries(times).map(([name, values]) => [name, stats(values)])) };
   } catch (error) {
     console.error("Failed replay", { population, event: n,
@@ -292,7 +301,7 @@ async function trial(population) {
   }
 }
 
-console.log(JSON.stringify({ node: process.version, cuts, limits, seed: 0, restoreSeed: 91 }));
+console.log(JSON.stringify({ node: process.version, endurance, seed: 0, restoreSeed: 91 }));
 let lastPass = 0;
 for (const population of [2, 8, 32, 64, 128]) {
   try {
