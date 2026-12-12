@@ -12,9 +12,9 @@
 //! restarts exactly as [`crate::recommendation_store::MemoryBackend`]'s
 //! counter does.
 //!
-//! Conditional writes are compare-and-swap: a `put` or `delete`
-//! re-reads the key's current generation and compares it with the
-//! caller's expectation before writing. A standalone mutation opens
+//! Conditional writes are compare-and-swap: a `put` checks the
+//! current generation before writing. A `delete` checks the expected
+//! generation in the SQL predicate. A standalone mutation opens
 //! its own transaction; inside a [`RecordBackend::transaction`]
 //! callback, mutations and the generation counter share the outer
 //! transaction with the idempotency receipt. Callback errors roll
@@ -243,17 +243,16 @@ impl<T: PipelineTransport> RecordBackend for TursoRecordBackend<T> {
         if self.state != TransactionState::Active {
             return self.transaction(|backend| backend.delete(key, expected));
         }
-        let mut conn = self.conn.borrow_mut();
-        let current = Self::current_on(&mut conn, key)?;
-        if current.map(|record| record.generation) != Some(expected) {
-            return Err(StoreError::Stale);
+        let generation=i64::try_from(expected).map_err(|_|StoreError::Stale)?;
+        let result=self.conn.borrow_mut().execute(&Statement::with_args(
+            "DELETE FROM recommendation_records WHERE key = ? AND generation = ?",
+            vec![arg_text(key),arg_int(generation)],
+        )).map_err(|_|unavailable())?;
+        match result.affected_rows {
+            1=>Ok(()),
+            0=>Err(StoreError::Stale),
+            _=>Err(StoreError::Corrupt("non-unique recommendation key")),
         }
-        conn.execute(&Statement::with_args(
-            "DELETE FROM recommendation_records WHERE key = ?",
-            vec![arg_text(key)],
-        ))
-        .map_err(|_| unavailable())?;
-        Ok(())
     }
 
     fn remove_pages(&mut self,tenant:&str,digest:&[u8;DIGEST_BYTES])->Result<usize,StoreError>{

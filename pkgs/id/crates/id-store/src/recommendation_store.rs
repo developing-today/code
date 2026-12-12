@@ -390,6 +390,19 @@ impl RecordBackend for MemoryBackend {
         }
     }
 
+    fn retention_window(&self,prefix:&str,after:Option<&str>)->Result<Vec<(String,Versioned)>,StoreError>{
+        self.reachable()?;
+        use std::ops::Bound::{Excluded,Included,Unbounded};
+        if after.is_some_and(|key|!key.starts_with(prefix)){return Err(StoreError::Corrupt("retention cursor"));}
+        let lower=after.map_or(Included(prefix),Excluded);
+        Ok(self.records.range::<str,_>((lower,Unbounded))
+            .take_while(|(key,_)|key.starts_with(prefix))
+            .filter(|(key,_)|prefix!=SNAPSHOT_SPACE || key[prefix.len()..].split_once('/').is_none_or(|(_,rest)|rest.starts_with("s/")))
+            .take(WINDOW_ROWS)
+            .map(|(key,value)|(key.clone(),value.clone()))
+            .collect())
+    }
+
     fn scan(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError> {
         self.reachable()?;
         Ok(self

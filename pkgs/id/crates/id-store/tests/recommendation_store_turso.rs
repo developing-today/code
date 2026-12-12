@@ -798,3 +798,41 @@ fn retention_reopens_after_a_lost_commit_and_reports_an_oversize_record(){
     *t.stats.lock().unwrap()=[usize::MAX,0,0,0,0];
     assert_eq!(history.sweep(1000).unwrap().history,1);
 }
+
+#[test]
+fn history_only_restarts_after_a_second_window_interruption() {
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("rec.db");
+    let t=SqliteTransport::file(&path);
+    let mut store=RecommendationStore::open(TursoRecordBackend::open(t.clone()).unwrap(),policy());
+    let p=user("history");
+    for i in 0..70 {
+        store.record_history(&p,&format!("{i:03}"),&id_store::recommendation_object::HistoryRecord{
+            tenant:p.tenant.clone(),input_ref:format!("history {i}"),created_at:1,
+        }).unwrap();
+    }
+    let broken=store.backend().scan("hist/v1/").unwrap()[41].0.clone();
+    t.db.lock().unwrap().execute_batch(&format!("CREATE TRIGGER pause BEFORE DELETE ON recommendation_records WHEN OLD.key='{broken}' BEGIN SELECT RAISE(ABORT,'pause'); END;")).unwrap();
+    assert!(store.sweep(1000).is_err());
+    assert_eq!(store.backend().scan("hist/v1/").unwrap().len(),38);
+    t.db.lock().unwrap().execute_batch("DROP TRIGGER pause").unwrap();
+    drop(store);
+    let mut reopened=RecommendationStore::open(open_backend(&path),policy());
+    assert_eq!(reopened.sweep(1000).unwrap().history,38);
+    assert!(reopened.backend().scan("hist/v1/").unwrap().is_empty());
+}
+
+#[test]
+fn parent_stored_under_the_wrong_tenant_never_causes_a_delete(){
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("rec.db");
+    let mut store=RecommendationStore::open(open_backend(&path),policy());
+    let snap=sign(spec("alpha",1,RetentionClass::HotIntermediate));
+    store.admit_parent(&user("alpha"),snap.envelope.clone()).unwrap();
+    let (key,parent)=store.backend().scan("rec/v1/").unwrap().remove(0);
+    let wrong=key.replace(&hex::encode("alpha"),&hex::encode("beta"));
+    store.backend_mut().put(&wrong,None,parent.bytes).unwrap();
+    let before=store.backend().scan("").unwrap();
+    assert!(matches!(store.sweep(1000),Err(StoreError::Corrupt(_))));
+    assert_eq!(store.backend().scan("").unwrap(),before);
+}
