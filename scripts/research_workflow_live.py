@@ -167,12 +167,28 @@ def read_owner(lock):
     }
 
 
+def guard_age(lock):
+    """Seconds since the freshest evidence the lock is alive.
+
+    Renewal rewrites the `owner` file in place, which does not touch the lock
+    directory's mtime, so the owner's mtime counts too; a lock with no owner
+    file at all is judged by the directory alone.
+    """
+    owner = lock / "owner"
+    if owner.exists():
+        return min(age(owner), age(lock))
+    return age(lock)
+
+
 def leases(base, moment=None, package=None):
     """Every lock under base/locks, expired ones included and flagged.
 
     A lock is `<resource>.lock`, or `<resource>@<package>.lock` when scoped to
     one package. A lock whose owner file is not written yet counts as live for
-    GUARD_STALE seconds: its holder is still writing it.
+    GUARD_STALE seconds: its holder is still writing it. When an owner file
+    exists but cannot be parsed — a renewal caught mid-rewrite — its own
+    mtime decides liveness, because renewal rewrites the owner in place
+    without touching the lock directory.
 
     When `package` names a research package, that package's own directories
     count too: `base/<package>/locks/` and `base/<package>-<stage>/locks/`
@@ -206,7 +222,7 @@ def leases(base, moment=None, package=None):
                     "purpose": owner["purpose"] if owner else None,
                     "expired": owner["expires"] <= moment
                     if owner
-                    else age(lock) >= GUARD_STALE,
+                    else guard_age(lock) >= GUARD_STALE,
                     "lock": lock.name,
                 }
             )
