@@ -118,4 +118,11 @@ RC=0; ID_FLAKE_CHECKS_FILE="$TMP/only-excluded.txt" bash "$GUARD" "$TMP/empty.tx
 [ "$RC" -ne 0 ] || { echo "FAIL: only-excluded/empty passed vacuously" >&2; exit 1; }
 echo "pass: vacuous empty gate refused"
 
+# 9. Empty seam env (#23843): set-but-empty ID_FLAKE_CHECKS_FILE is a
+# usage error (exit 2), never a fallthrough to live flake evaluation.
+RC=0; ID_FLAKE_CHECKS_FILE='' bash "$GUARD" "$TMP/control.txt" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -eq 2 ] || { echo "FAIL: empty ID_FLAKE_CHECKS_FILE exit $RC" >&2; cat "$TMP/out" >&2; exit 1; }
+grep -q "ID_FLAKE_CHECKS_FILE '' is not a regular file" "$TMP/out"
+echo "pass: empty ID_FLAKE_CHECKS_FILE refused with exit 2"
+
 echo "check-id-pr-checks.test.sh: all contract tests passed"

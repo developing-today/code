@@ -12,6 +12,31 @@ fi
 schedule="$1"
 tasks_input="$2"
 
+# A schedule is one cron expression token sequence (#23837): an
+# option-like or newline/CR-bearing value is malformed, never the
+# unknown-schedule all-tasks fallback, and surrounding/repeated
+# whitespace must not make a known slot miss its mapping and widen
+# dispatch to every task. Normalize whitespace runs before matching.
+case "$schedule" in
+*$'\n'* | *$'\r'*)
+  printf 'resolve-pm-scheduled-tasks: schedule must be a single line\n' >&2
+  exit 1
+  ;;
+esac
+schedule_normalized=""
+read -ra schedule_fields <<<"$schedule"
+if ((${#schedule_fields[@]})); then
+  schedule_normalized="${schedule_fields[*]}"
+fi
+case "$schedule_normalized" in
+-*)
+  printf "resolve-pm-scheduled-tasks: option-like schedule '%s' is not a cron expression\n" \
+    "$schedule_normalized" >&2
+  exit 1
+  ;;
+esac
+schedule="$schedule_normalized"
+
 # Whitespace-only input means no explicit task selection. Per-token
 # trimming below also handles surrounding whitespace on individual names.
 tasks_input_trimmed="${tasks_input#"${tasks_input%%[![:space:]]*}"}"
