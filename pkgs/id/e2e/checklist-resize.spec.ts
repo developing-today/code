@@ -48,9 +48,12 @@ test.afterAll(async () => {
 });
 
 async function records(page: import("@playwright/test").Page, sessionId: string) {
-  return page.evaluate((id) => (window as Window & {
-    checklistRecords: (sessionId: string) => { ops: number; items: number };
-  }).checklistRecords(id), sessionId);
+  return page.evaluate((id) => {
+    const result = (window as Window & {
+      checklistRecords: (sessionId: string) => { ops: number; items: number; last_msg: string };
+    }).checklistRecords(id);
+    return { ops: result.ops, items: result.items, last_msg: result.last_msg };
+  }, sessionId);
 }
 
 async function expectWasmReady(page: import("@playwright/test").Page) {
@@ -112,8 +115,13 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
   await expect(first.getByText("Selected: task-1")).toBeVisible();
   await expect.poll(() => edit.evaluate((element: HTMLInputElement) => element.selectionStart)).toBe(13);
   await edit.pressSequentially(" weekly plan");
+  await expect(edit).toHaveValue("Reconcile the weekly plan");
   await first.getByRole("button", { name: "Save edit" }).click();
-  await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 3, items: 2 });
+  await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({
+    ops: 3,
+    items: 2,
+    last_msg: "EDITED task-1 superseded=0",
+  });
   await expect(first.getByText("Selected: task-1")).toBeVisible();
   await expect(first.getByRole("table")).toContainText("Reconcile the weekly plan");
 
