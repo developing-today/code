@@ -502,7 +502,7 @@ node deploy.mjs --dry-run
 
 For the optional end-to-end test, install the Playwright version used by
 `pkgs/id/e2e` with `npm install --no-save playwright-core@1.63.0`, then run
-`nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/browser.mjs'`. Run `node test/store-browser.mjs` in the same environment for the two Launchpad viewport sizes.
+`nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/browser.mjs'`. Run `node test/store-browser.mjs` in the same environment for the two Launchpad viewport sizes. `node test/realms-browser.mjs` exercises Loomdeep with an isolated synthetic-user store and prints the exact checkout SHA and covered-app denominator; it never writes production data. That acceptance currently covers Loomdeep only, not the full packaged catalog.
 It drives the compiled apps with a simulated static binding at phone and
 desktop widths, with no account or production traffic.
 
