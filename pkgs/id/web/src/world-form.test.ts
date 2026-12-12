@@ -295,6 +295,18 @@ describe("form presenter", () => {
       action: "submit",
       values: { name: "Ada", plan: null, terms: true },
     });
+
+    const changed = mounted(false);
+    expect(changed.presenter.present(signupForm({ revision: 5, presentation_token: TOKEN }))).toBe(false);
+    expect(changed.root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain("revision 4");
+    expect(changed.sent).toHaveLength(0);
+    changed.root.querySelector<HTMLButtonElement>("[data-world-form-restart]")!.click();
+    changed.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada";
+    changed.root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.value = "true";
+    changed.root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    const restarted = changed.sent[0] as unknown as Record<string, unknown>;
+    expect(restarted.revision).toBe(5);
+    expect(restarted.attempt_id).not.toBe(original.attempt_id);
   });
 
   it("requires an explicit discard when a saved draft belongs to another revision", () => {
