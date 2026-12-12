@@ -114,6 +114,15 @@ class CypherTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cypher_export.import_bundle(session, self.path)
 
+    def test_surrogate_bundle_path_fails_closed(self):
+        # Boundary (#23540): a lone-surrogate path must raise the module
+        # ValueError, never leak UnicodeEncodeError from mkdir/open.
+        bad = "bad\ud800path"
+        with self.assertRaisesRegex(ValueError, "expected a non-empty bundle path"):
+            cypher_export.export(self.graph, bad)
+        with self.assertRaisesRegex(ValueError, "expected a non-empty bundle path"):
+            cypher_export.read_rows(bad)
+
     def test_bounded_private_output(self):
         with patch.object(cypher_export, "MAX_DATA", 80), self.assertRaises(ValueError):
             cypher_export.export(self.graph, self.path)
