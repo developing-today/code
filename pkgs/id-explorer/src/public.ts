@@ -1,3 +1,4 @@
+import { leagueResponse } from "./league.mjs";
 import { graphResponse } from "./graph.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { PublisherAccounts } from "./identity.mjs";
@@ -45,6 +46,11 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     if (new URL(request.url).pathname === "/try/store/auth") return this.accounts.handle(request);
+    if (new URL(request.url).pathname === "/try/league/api") {
+      return leagueResponse(request, this.state.storage, await this.accounts.actor(request), (id: string) =>
+        this.admitGraph("league:" + id),
+      );
+    }
     if (new URL(request.url).pathname === "/try/graph/api") {
       return graphResponse(request, this.env, await this.accounts.actor(request), (id: string) => this.admitGraph(id));
     }
@@ -79,7 +85,7 @@ export default {
     // Anonymous reads bypass the global catalog actor.
     if (url.pathname === "/try/graph/api" && request.method === "GET" && !request.headers.has("cookie"))
       return graphResponse(request, env);
-    if (["/try/store/api", "/try/store/auth", "/try/graph/api"].includes(url.pathname)) {
+    if (["/try/store/api", "/try/store/auth", "/try/graph/api", "/try/league/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
@@ -146,6 +152,7 @@ export default {
       if (room !== "store")
         rewrite.on("body", {
           element(el) {
+            if (room === "player" && !hasOverride(url.searchParams)) el.setAttribute("data-league", "1");
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);
             el.append('<script type="module" src="/try/community/panel.mjs"></script>', { html: true });
           },
