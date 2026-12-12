@@ -61,6 +61,7 @@ import { createDashboardResponseDeadline } from "./assembly-deadline.ts";
 import { dispatchStateFor, fetchRfaState, RFA_NOT_PICKED_UP } from "./sources/ready-for-agent.ts";
 import { TodayCache, TODAY_CACHE_TTL_MS } from "./today-cache.ts";
 import { ItemHistoryStore } from "./item-history.ts";
+import { persistWeeklyItemHistory } from "./weekly-item-history.ts";
 import { SloJournal } from "./slo-journal.ts";
 import { fireOpenCodeWorkingHook } from "./health-hook-fire.ts";
 import { defaultReportRecordsFile } from "./report-records.ts";
@@ -90,6 +91,9 @@ export const promptEnqueuer = cfg.promptQueue
   : null;
 export const coverageStore = new CoverageSnapshotStore(cfg.coverageSnapshotFile);
 export const itemHistoryStore = new ItemHistoryStore(cfg.itemHistoryFile);
+// Avoid rereading the append-only history file on every coverage request;
+// only re-enter the store when the weekly anchor changes or a write failed.
+let lastPersistedItemHistoryAnchor: string | null = null;
 export const sloJournal = new SloJournal(cfg.sloJournalFile);
 export const spendRollupStore = new SpendRollupStore(cfg.snapshotsDir);
 /** #4824: the Projects/Roadmap spend-beside-progress view over the
@@ -196,8 +200,34 @@ export async function coverageSnapshot(
           current: { ...s.current, generatedAt: "" },
         })
       : "";
+  let snapshotDurable = true;
   if (strip(next) !== strip(stored)) {
-    await coverageStore.write(next).catch(() => {});
+    try {
+      await coverageStore.write(next);
+    } catch (error) {
+      snapshotDurable = false;
+      console.error(
+        `[item-history] WARNING: coverage anchor write failed; weekly capture will retry: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  const anchorAt = next.anchorAt ?? next.current.generatedAt;
+  if (snapshotDurable && anchorAt !== lastPersistedItemHistoryAnchor) {
+    try {
+      await persistWeeklyItemHistory(itemHistoryStore, {
+        pool,
+        poolAvailable,
+        anchorAt,
+        fetchedAt: next.current.generatedAt,
+      });
+      // `false` means the same anchor was already durably recorded (e.g.
+      // before this process restarted), so it is safe to memoize as well.
+      lastPersistedItemHistoryAnchor = anchorAt;
+    } catch (error) {
+      console.error(
+        `[item-history] WARNING: weekly capture append failed; it will retry on the next coverage pass: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
   return next;
 }
