@@ -77,6 +77,7 @@ pub mod numeric_value;
 pub mod oidc_login;
 pub mod opaque_login;
 pub mod port;
+pub mod portable_graph;
 pub mod presentation_asset;
 pub mod presentation_fallback;
 pub mod presentation_filter;
