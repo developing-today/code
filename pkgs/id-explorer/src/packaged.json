@@ -33,6 +33,26 @@
     "surface": "html"
   },
   {
+    "id": "aurora-reach",
+    "title": "Aurora Reach",
+    "version": "0.1.0",
+    "description": "Sail a continuous ocean, chart lighthouse routes and chain perfect crossings with other crews.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "backgammon",
     "title": "Backgammon",
     "version": "0.1.0",
