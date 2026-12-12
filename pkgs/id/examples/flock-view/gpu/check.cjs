@@ -9,7 +9,7 @@ async function check() {
     fetch(request) {
       const path = new URL(request.url).pathname;
       if (path === "/") return new Response("<title>Flight test</title>", { headers: { "Content-Type": "text/html" } });
-      if (!/^\/(flock-view\/(gpu\/(probe|kernel)\.mjs|flock\.mjs)|flock-roc\/migration\.flock)$/.test(path))
+      if (!/^\/(flock-view\/(gpu\/((probe|kernel|bench)\.mjs|index\.html)|flock\.mjs)|flock-roc\/migration\.flock)$/.test(path))
         return new Response(null, { status: 404 });
       return new Response(Bun.file(join(__dirname, "../..", path)));
     },
@@ -48,6 +48,18 @@ async function check() {
           p.disconnect();
         }
       }
+      // Deliberately crowded seams, extreme legal forces and signed velocities.
+      const seam = new Probe(50000);
+      for (let i = 0; i < seam.flock.positions.length; i += 2) {
+        seam.flock.positions[i] = i % 10 ? 0 : seam.flock.side - 1;
+        seam.flock.positions[i + 1] = i % 6 ? 0 : seam.flock.side - 1;
+      }
+      await seam.resume(options);
+      for (let i = 0; i < 5; i++) {
+        const result = await seam.step("FLOCK1 " + i + " 16 16 16 -8 8");
+        assert(result.matched, result.reason);
+      }
+      seam.disconnect();
       const p = new Probe(513, 64, 999n);
       const oracle = new Flock(513, 999n);
       const checkStep = async expected => {
@@ -67,9 +79,11 @@ async function check() {
         assert(p.backend, p.reason);
         await checkStep(true);
         const lost = p.backend.lost;
+        // First remove the device before the next step. Then interrupt a queued upload.
+        const interrupted = i ? checkStep(false) : null;
         p.backend.close();
         await lost;
-        await checkStep(false);
+        await (interrupted ?? checkStep(false));
       }
       await p.resume(options);
       assert(p.backend, p.reason);
@@ -92,6 +106,31 @@ async function check() {
       p.disconnect();
       console.log("GPU_REPLAY_OK reduced cap, device loss twice, wrong velocity, duplicate, gap, concurrent request");
     });
+    for (const cpuOnly of [false, true]) {
+      const ui = await browser.newPage(cpuOnly ? {
+        viewport: { width: 360, height: 780 }, hasTouch: true,
+      } : {});
+      if (cpuOnly) await ui.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
+      await ui.goto("http://127.0.0.1:" + server.port + "/flock-view/gpu/index.html");
+      await ui.selectOption("#ticks", "8");
+      await ui.selectOption("#birds", "1000");
+      if (cpuOnly) await ui.tap("button");
+      else await ui.click("button");
+      await ui.waitForSelector("#download:visible");
+      const [result, report] = await ui.evaluate(async () => [
+        [document.querySelector("#done").textContent,
+          document.querySelector("#match").textContent,
+          document.querySelector("#cpu").textContent,
+          document.documentElement.scrollWidth <= window.innerWidth],
+        await (await fetch(document.querySelector("#download").href)).json(),
+      ]);
+      const expected = cpuOnly ? ["8", "0", "8", true] : ["8", "8", "0", true];
+      if (JSON.stringify(result) !== JSON.stringify(expected) ||
+          report.count !== 1000 || report.rows.length !== 8 || report.rows.some((r, i) => r.tick !== i))
+        throw new Error(JSON.stringify({ result, report }));
+      console.log("GPU_UI_OK", cpuOnly ? "touch CPU fallback" : "desktop WebGPU");
+      await ui.close();
+    }
   } finally {
     await browser.close();
     server.stop(true);

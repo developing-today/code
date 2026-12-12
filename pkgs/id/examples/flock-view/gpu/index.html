@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flight bench · ID</title>
+<style>
+  :root { color-scheme:dark; font: 16px/1.5 system-ui,sans-serif; color:#e6f1f4; background:#081729 }
+  * { box-sizing:border-box }
+  main { margin:4vh auto; max-width:46rem; padding:1.4rem }
+  h1 { font-size:clamp(2.5rem,8vw,4.5rem); letter-spacing:-.06em; margin:0; line-height:1.1 }
+  small,dt,label { color:#a8c6d3 }
+  strong,small { letter-spacing:.06em; text-transform:uppercase; font-size:.8rem }
+  strong,a { color:#90f5d9 }
+  form,dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.7rem; padding:1.2rem 0 }
+  button,select { font:inherit; width:100%; border-radius:.6rem; padding:.7rem; border:1px solid #376072; background:#123044 }
+  select { display:block; margin-top:.4rem }
+  button { grid-column:1/-1; border:none; font-weight:700; background:#90f5d9; color:#082738; cursor:pointer }
+  button:disabled { opacity:.55 }
+  dd { margin:0; font:600 clamp(1.25rem,5vw,2rem) system-ui; font-variant-numeric:tabular-nums }
+  p,output { overflow-wrap:anywhere }
+  output { display:block; color:#90f5d9; min-height:3rem }
+  dl { border-block:1px solid #376072; margin:.6rem 0 1.6rem }
+  table { border-collapse:collapse; width:100% }
+  caption { text-align:left; color:#a8c6d3; padding-bottom:.6rem }
+  td,th { padding:.5rem 0; text-align:left; border-bottom:1px solid #163950; font-weight:400 }
+  td { text-align:right; font-variant-numeric:tabular-nums }
+  @media(max-width:440px) { main { padding:.5rem } form { grid-template-columns:repeat(2,minmax(0,1fr)) } label:first-child { grid-column:1/-1 } }
+</style>
+<main>
+  <strong>ID / Roc migration · seed 7</strong>
+  <h1>Flight bench</h1>
+  <p>Check two WebGPU passes against the CPU. Every bird must match in position and velocity after each tick. The CPU keeps the flight going if the device drops out.</p>
+  <form>
+    <label>Birds<select id="birds"><option value="1000">1,000</option><option value="10000" selected>10,000</option><option value="50000">50,000</option></select></label>
+    <label>Workgroup<select id="lanes"><option>64</option><option>128</option></select></label>
+    <label>Ticks<select id="ticks"><option>8</option><option selected>32</option><option>120</option></select></label>
+    <button disabled>Run comparison</button>
+  </form>
+  <output role="status">Loading the Roc plan…</output>
+  <dl>
+    <div><dt>Completed</dt><dd id="done">—</dd></div>
+    <div><dt>Matched</dt><dd id="match">—</dd></div>
+    <div><dt>CPU only</dt><dd id="cpu">—</dd></div>
+  </dl>
+  <table>
+    <caption>Mean milliseconds per tick · drawing excluded</caption>
+    <tbody></tbody>
+  </table>
+  <p>The GPU timer overlaps the queue wait. A dash means no sample. Full readback and CPU verification are included in elapsed time.</p>
+  <a id="download" hidden download="id-flight-bench.json">Save measurements</a>
+</main>
+<script type="module" src="./bench.mjs"></script>
+</html>

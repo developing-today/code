@@ -36,3 +36,37 @@ state or a hardware advantage from a software adapter.
 
 Design references for [#22772](https://github.com/developing-today/code/issues/22772)
 include [WebGPU](https://www.w3.org/TR/webgpu/) and [WGSL](https://www.w3.org/TR/WGSL/).
+
+## Reproduce on Fleet
+
+From a clean checkout on an x86-64 Linux runner with Bun, run the existing
+Playwright Chromium toolchain. Only the test browser requests a software
+adapter and enables the Chromium testing flags. Do not change your daily
+browser configuration.
+
+```sh
+cd pkgs/id/e2e
+bun install --frozen-lockfile
+bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
+cd ../examples/flock-view/gpu
+bun check.cjs
+```
+
+The runner must produce eight `GPU_SAMPLE` lines, a `GPU_REPLAY_OK` line
+and two `GPU_UI_OK` lines. Each sample averages eight ticks with seed 7.
+It includes the first tick and excludes adapter and pipeline setup.
+`uploadWait` includes the wait after both queue writes. `queueWait` can
+overlap the optional `gpu` timer, which spans the first pass start to the
+second pass end. `readback` includes validation, the copy, mapping and the
+snapshot. `cpu` measures just the reference step. `total` also includes
+packing and comparison. The report uses milliseconds and records an
+unavailable device timer as null. Save measurements on the probe page for
+per-tick results. Include the adapter, browser version and commit with any
+hardware report.
+
+The cases include nonmultiples of both workgroup sizes, a crowded wrapped
+boundary, a 4 KiB simulated buffer limit, explicit device destruction before a
+tick and during upload, a corrupted velocity and rejection of gaps, duplicates
+and overlapping requests. The last two browser runs exercise a desktop and an
+emulated touch screen with WebGPU absent. The latter must still finish and
+produce an all-CPU report.

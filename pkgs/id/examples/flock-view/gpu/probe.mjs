@@ -73,7 +73,10 @@ export async function openGPU(flock, lanes, { software = false, cap = Infinity }
     const invalid = await device.popErrorScope();
     if (invalid) throw new Error(invalid.message);
 
+    let lost = false;
+    device.lost.then(() => { lost = true; });
     async function predict(flock, rule) {
+      if (lost) throw new Error("WebGPU device lost");
       const start = now();
       const input = pack(flock);
       const values = new Int32Array([flock.width, rule.cohesion, rule.alignment, rule.separation,
@@ -83,6 +86,7 @@ export async function openGPU(flock, lanes, { software = false, cap = Infinity }
       device.queue.writeBuffer(birds, 0, input);
       device.queue.writeBuffer(params, 0, values);
       await device.queue.onSubmittedWorkDone();
+      if (lost) throw new Error("WebGPU device lost during upload");
       const uploaded = now();
       const encoder = device.createCommandEncoder();
       encoder.clearBuffer(grid);
