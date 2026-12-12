@@ -31,7 +31,14 @@ git -C "$root" fetch -q origin main
 rev=$(git -C "$root" rev-parse "${1:-origin/main}")
 short=${rev:0:7}
 tag="fleet-static-$short"
-work=$(mktemp -d)
+# || work="" keeps the guard reachable under set -e when mktemp fails.
+# An empty result must fail by name here (#24179): every derived path
+# would otherwise anchor at the filesystem root (/src, /result).
+work=$(mktemp -d) || work=""
+if [ -z "$work" ] || [ ! -d "$work" ]; then
+  echo "publish-fleet: mktemp -d failed creating the work directory; refusing to build through an empty path" >&2
+  exit 1
+fi
 trap 'git -C "$root" worktree remove --force "$work/src" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 git -C "$root" worktree add -q --detach "$work/src" "$rev"
 nix build "$work/src#fleet-static" -o "$work/result"
