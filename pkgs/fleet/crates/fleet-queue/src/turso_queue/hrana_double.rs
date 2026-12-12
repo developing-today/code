@@ -126,7 +126,7 @@ fn handle(
                 .expect("reclaim the task inside the heartbeat race window");
             reclaim
                 .execute(
-                    "INSERT INTO leases (task_id, worker_id, lease_until, heartbeat_at) VALUES (?1, 'claim-lease-worker', '2099-01-01T00:00:00Z', '2099-01-01T00:00:00Z') ON CONFLICT(task_id) DO UPDATE SET worker_id = excluded.worker_id, lease_until = excluded.lease_until, heartbeat_at = excluded.heartbeat_at",
+                    "INSERT INTO leases (task_id, worker_id, lease_until, heartbeat_at) VALUES (?1, 'repo-worker-code', '2099-01-01T00:00:00Z', '2099-01-01T00:00:00Z') ON CONFLICT(task_id) DO UPDATE SET worker_id = excluded.worker_id, lease_until = excluded.lease_until, heartbeat_at = excluded.heartbeat_at",
                     [id],
                 )
                 .expect("write the new holder's lease in the race window");
@@ -761,7 +761,7 @@ fn d1_claim_and_lease_mirror_land_together_22556() {
     let out = verb_claim(
         &b,
         &json!({
-            "worker": "claim-lease-worker",
+            "worker": "repo-worker-code",
             "queue": "repo",
             "lane": "any-a",
             "lease_seconds": 2700,
@@ -772,7 +772,7 @@ fn d1_claim_and_lease_mirror_land_together_22556() {
     assert_eq!(out["row"]["id"], id);
     assert_eq!(out["row"]["status"], "claimed");
     let lease = lease_row(&d, id).expect("claim installs its lease mirror");
-    assert_eq!(lease.0, "claim-lease-worker");
+    assert_eq!(lease.0, "repo-worker-code");
     assert_eq!(out["row"]["worker_id"], lease.0);
     assert_eq!(out["row"]["lease_until"], lease.1);
     assert_eq!(claimed_event_count(&d, id), 1, "one claimed event");
@@ -797,7 +797,7 @@ fn d1_claim_lease_mirror_failure_leaves_task_unclaimed_22556() {
     let out = verb_claim(
         &b,
         &json!({
-            "worker": "claim-lease-worker",
+            "worker": "repo-worker-code",
             "queue": "repo",
             "lane": "any-a",
             "lease_seconds": 2700,
@@ -842,7 +842,7 @@ fn d1_heartbeat_cannot_extend_a_reclaimed_lease_22556() {
     let claimed = verb_claim(
         &b,
         &json!({
-            "worker": "claim-lease-worker",
+            "worker": "repo-worker-code",
             "queue": "repo",
             "lane": "any-a",
             "lease_seconds": 2700,
@@ -856,7 +856,7 @@ fn d1_heartbeat_cannot_extend_a_reclaimed_lease_22556() {
         &b,
         &json!({
             "task_id": id,
-            "worker": "claim-lease-worker",
+            "worker": "repo-worker-code",
             "lane": "any-a",
             "extend_seconds": 7200,
             "progress": {"heartbeat": "must-not-land"},
@@ -880,7 +880,7 @@ fn d1_heartbeat_cannot_extend_a_reclaimed_lease_22556() {
         )
         .expect("read new holder after stale heartbeat");
     assert_eq!(rows[0]["status"], "claimed");
-    assert_eq!(rows[0]["worker_id"], "claim-lease-worker");
+    assert_eq!(rows[0]["worker_id"], "repo-worker-code");
     assert_eq!(rows[0]["claimed_at"], "2099-01-01T00:00:00Z");
     assert_eq!(rows[0]["lease_until"], "2099-01-01T00:00:00Z");
     assert_eq!(rows[0]["lane_id"], "any-b");
@@ -889,7 +889,7 @@ fn d1_heartbeat_cannot_extend_a_reclaimed_lease_22556() {
     assert_eq!(
         lease_row(&d, id),
         Some((
-            "claim-lease-worker".to_string(),
+            "repo-worker-code".to_string(),
             "2099-01-01T00:00:00Z".to_string(),
             "2099-01-01T00:00:00Z".to_string(),
         ))
