@@ -749,8 +749,14 @@ mod tests {
 
     use super::*;
     use crate::{
-        world::WorldLimits, world_hub::WorldHub, world_limits::RuntimeLimits,
-        world_session::WorldService, world_store::open_world,
+        world::{
+            JournalEntry, WorldCore, WorldEventKind, WorldLimits, WorldScopes,
+            parse_replica_journal,
+        },
+        world_hub::WorldHub,
+        world_limits::RuntimeLimits,
+        world_session::WorldService,
+        world_store::open_world,
     };
 
     async fn endpoint() -> Endpoint {
@@ -1076,6 +1082,108 @@ mod tests {
         .unwrap();
         assert_eq!(resynced, cursor);
         assert_eq!(receiver.read_journal().unwrap(), journal);
+
+        drop(receiver);
+        stop_writer(writer).await;
+        client_endpoint.close().await;
+    }
+
+    // Oracle: #24393's durable recovery oracle — when a writer restarts with
+    // an open participant session, its synthetic leave must advance the
+    // replicated journal before the restarted writer can be synced. The
+    // replica restore then sees the same no-participant presence state.
+    #[tokio::test]
+    async fn writer_restart_journals_open_presence_before_replica_resync() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_replication_net::tests::writer_restart_journals_open_presence_before_replica_resync",
+        ) {
+            return;
+        }
+        let writer_dir = TempDir::new().unwrap();
+        let writer = start_writer(writer_dir.path()).await;
+        let (participant, _) = writer.world.issue("ann", WorldScopes::GUEST).await.unwrap();
+        let mut events = writer.world.subscribe();
+        writer.world.presence(participant.id, true).await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if matches!(
+                    event.kind,
+                    WorldEventKind::System { ref event }
+                        if event == &crate::world::presence_event(participant.id, "ann", true)
+                ) {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("the participant join must be committed before the initial sync");
+
+        let signing_key = SigningKey::from_bytes(&[7; 32]);
+        let source = *signing_key.verifying_key().as_bytes();
+        let client_endpoint = endpoint().await;
+        let replica_dir = TempDir::new().unwrap();
+        let mut receiver = DurableReceiver::open(replica_dir.path(), "lobby", source).unwrap();
+        let initial_cursor = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        let initial_journal = receiver.read_journal().unwrap();
+        let initial_entries = parse_replica_journal(&initial_journal, "lobby").unwrap();
+        assert!(initial_entries.iter().any(|entry| matches!(
+            entry,
+            JournalEntry::System { event }
+                if matches!(
+                    &event.kind,
+                    WorldEventKind::System { event }
+                        if event == &crate::world::presence_event(participant.id, "ann", true)
+                )
+        )));
+
+        stop_writer(writer).await;
+
+        // Reopening the writer must durably record the synthetic process-leave
+        // before replication can serve a snapshot at the recovered state.
+        let writer = start_writer(writer_dir.path()).await;
+        let recovered_cursor = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        assert_ne!(
+            recovered_cursor, initial_cursor,
+            "writer recovery must advance the verified replication cursor"
+        );
+        let recovered_journal = receiver.read_journal().unwrap();
+        assert_ne!(
+            recovered_journal, initial_journal,
+            "writer recovery must be present in the replica's durable bytes"
+        );
+        let recovered_entries = parse_replica_journal(&recovered_journal, "lobby").unwrap();
+        assert!(recovered_entries.iter().any(|entry| matches!(
+            entry,
+            JournalEntry::System { event }
+                if matches!(
+                    &event.kind,
+                    WorldEventKind::System { event }
+                        if event == &crate::world::presence_event(participant.id, "ann", false)
+                )
+        )));
+        let replica =
+            WorldCore::restore_replica("lobby", WorldLimits::default(), recovered_entries).unwrap();
+        assert!(
+            replica.presence.is_empty(),
+            "replica presence at the verified recovery cursor must match the restarted writer"
+        );
 
         drop(receiver);
         stop_writer(writer).await;
