@@ -293,8 +293,8 @@ expect priority_step.stair_01 == Bool.True and priority_step.stair_12 == Bool.Fa
 # Unready orders wait without spending; readiness then permits one manual step.
 unready_order = update(initial, 1, "{\"kind\":\"OrderStair\",\"stair\":\"stair_01\",\"priority\":1,\"ready\":false}")
 unready_step = update(unready_order, 1, "{\"kind\":\"Step\"}")
-ready_order = update(unready_step, 1, "{\"kind\":\"ReadyOrder\",\"order_id\":0}")
-ready_step = update(ready_order, 1, "{\"kind\":\"Step\"}")
+readied_order = update(unready_step, 1, "{\"kind\":\"ReadyOrder\",\"order_id\":0}")
+ready_step = update(readied_order, 1, "{\"kind\":\"Step\"}")
 expect unready_step.stair_01 == Bool.False and unready_step.basalt_available == 2 and unready_step.basalt_spent == 0 and unready_step.clock == 1
 expect ready_step.stair_01 == Bool.True and ready_step.basalt_available + ready_step.basalt_spent == ready_step.basalt_initial
 
@@ -308,3 +308,29 @@ expect rejected_order.stair_01 == Bool.False and rejected_order.stair_12 == Bool
 expect rejected_order.basalt_available == 2 and rejected_order.basalt_spent == 0
 expect unaffordable_step.outcome == "unaffordable" and unaffordable_step.stair_01 == Bool.False
 expect unaffordable_step.basalt_available == 0 and unaffordable_step.basalt_spent == 2 and unaffordable_step.basalt_available + unaffordable_step.basalt_spent == unaffordable_step.basalt_initial
+
+# Property oracle: every prefix of a generated priority/readiness scenario
+# preserves the fixed supply, and each Step spends zero or one block.
+expect List.all([0, 1, 2, 9, 255], |priority| {
+    List.all([Bool.False, Bool.True], |is_ready| {
+        first = {
+            ..initial,
+            work_orders: [
+                { id: 0, stair: "stair_12", priority: priority, ready: is_ready, completed: Bool.False },
+                { id: 1, stair: "stair_01", priority: 2, ready: Bool.True, completed: Bool.False },
+            ],
+            next_order_id: 2,
+        }
+        final = List.fold([0, 1, 2, 3], { state: first, valid: Bool.True }, |acc, _index| {
+            next = manual_step(acc.state)
+            {
+                state: next,
+                valid: acc.valid
+                    and next.basalt_available + next.basalt_spent == initial.basalt_initial
+                    and next.basalt_spent >= acc.state.basalt_spent
+                    and next.basalt_spent <= acc.state.basalt_spent + 1,
+            }
+        })
+        final.valid
+    })
+})
