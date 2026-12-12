@@ -857,8 +857,30 @@ body:has(#game-dialog[open]) {overflow:hidden}
 #player-card:empty,[data-focus] #player-card {display:none}
 #surface .atlas-art {max-height:none;max-width:min(100%,78dvh);margin:.3rem auto .6rem;image-rendering:auto}
 [data-midway] #surface:has(.atlas-art) {display:block;max-width:100%}
-[data-midway] #surface:has(.atlas-art) .plain-pre {font-size:clamp(11px,3vw,15px)}
-[data-midway] #surface:has(.atlas-art) .screen-grid {font-size:clamp(9px,2.4vw,14px)}
+/* Keep one playfield above the controls. The same guest text is still
+   available to assistive tech and becomes visible in Text mode. Native
+   buttons, focus targets, seat controls and semantic forms stay intact. */
+[data-midway] #surface:has(.atlas-art) :is(.plain-pre,.screen-grid):not(:focus-within) {
+  position:absolute;
+  width:1px;
+  height:1px;
+  margin:0;
+  overflow:hidden;
+  clip-path:inset(50%);
+}
+[data-midway] #surface .game-notice {
+  margin:.35rem auto;
+  font-size:.9rem;
+  color:#ffdc91;
+  overflow-wrap:anywhere;
+}
+[data-midway] #surface:has(.atlas-art) .plain-view:not(:has(.ttt-grid)) {padding:0;margin:0}
+@media (max-width:520px) {
+  [data-midway] #games {flex:1 1 8rem;max-width:none}
+  [data-midway] #slot {order:3;margin-right:auto}
+  [data-midway] #save,[data-midway] #resume {order:4}
+  [data-midway] #offline {order:5}
+}
 [data-midway] #keys:empty{display:none}
 [data-midway="territory"] .atlas-art {touch-action:manipulation}
 [data-midway="asteroids"] #keys,[data-midway="paddle-ball"] #keys {grid-template-columns:repeat(3,minmax(0,1fr))}

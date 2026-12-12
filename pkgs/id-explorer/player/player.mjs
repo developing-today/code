@@ -445,6 +445,15 @@ function paint(preserve = false) {
       // Preserve native buttons, accessible text and guest-provided forms.
       // A full-size alternative view remains available via the Text switch.
       surface.prepend(art);
+      // Preserve action feedback when the original text board is collapsed.
+      const message=kind==="text" && view.match(/^ERROR: (.+)$/m)?.[1];
+      if(message) {
+        const note=document.createElement("p");
+        note.className="game-notice";
+        note.setAttribute("role","status");
+        note.textContent=message.replaceAll("_"," ");
+        surface.append(note);
+      }
     }
     $("graphics").hidden=illustrated && !art;
   }
@@ -797,9 +806,10 @@ async function start() {
       surface.focus({preventScroll:true});
     };
   }
-  $("status").textContent = game?.family
-    ? [modeOf(id,game),game.caps.includes("time.tick") ? "Live" : "Turn-based",
-       game.family==="casino" ? "Fictional chips only" : "Local play",challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : ""].filter(Boolean).join(" · ")
+  $("status").textContent = playable
+    ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
+       (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
+       challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
   document.body.dataset.state = "ready";
   if (playable && !edition) {
