@@ -102,12 +102,25 @@ GH_TIMEOUT_SECONDS = 30
 # own bounded call, so no single call can time out on volume.
 LIST_CHUNK_DAYS = 1
 
-# Hard cap on pages fetched for one chunk. A day on the code repo
-# is ~2 pages; 50 is 5,000 issues in a day, far past anything real.
-# The cap exists so a pathological Link cycle (a next URL that
-# keeps pointing at the same page) fails loudly as a skipped repo
-# instead of paging forever inside the run.
+# Hard cap on pages fetched for one chunk walk. The busiest
+# measured day on the code repo is 24 pages; 50 is 5,000 issues
+# in a window, far past anything real. The cap exists so a pathological Link cycle (a
+# next URL that keeps pointing at the same page) cannot page
+# forever inside the run. Hitting the cap no longer fails the
+# chunk, though: it subdivides the window and walks each half
+# (see _recently_closed_chunk). Only a window already at the
+# minimum width still fails loudly — as a skipped repo — when it
+# overflows, because there a Link cycle is the plausible cause.
 LIST_MAX_PAGES_PER_CHUNK = 50
+
+# Smallest window a chunk may subdivide into. Subdivision halves
+# the window each level, so from a 1-day chunk the depth is at
+# most ~5 (24h → 12h → 6h → 3h → 1.5h → 45m): termination is
+# guaranteed by the strictly shrinking width, and a window this
+# small overflowing the 50-page cap means >5,000 closed issues
+# updated inside an hour — ~50x the code repo's busiest measured
+# hour — which is a wedged Link cycle, not real volume.
+LIST_MIN_CHUNK = timedelta(hours=1)
 
 CLOSING_KEYWORD = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.IGNORECASE
@@ -200,6 +213,16 @@ def evidence_comment(*, actor, closed_at, closing_pr, rules):
     return "\n".join(lines)
 
 
+class _ChunkOverflow(RuntimeError):
+    """One chunk walk hit LIST_MAX_PAGES_PER_CHUNK.
+
+    A RuntimeError so a minimum-width window that still overflows
+    propagates exactly like any other list failure (process_repo
+    skips the repo, watermark untouched); wider windows catch it
+    in _recently_closed_chunk and subdivide instead of failing.
+    """
+
+
 class GhClient:
     """The gh boundary. Tests replace this with an in-memory fake."""
 
@@ -255,7 +278,7 @@ class GhClient:
         except ValueError:
             blank = len(lines)
         head = lines[:blank]
-        body = "\n".join(lines[blank + 1:]) if blank < len(lines) else ""
+        body = "\n".join(lines[blank + 1 :]) if blank < len(lines) else ""
         next_path = None
         for line in head:
             if line.lower().startswith("link:"):
@@ -267,6 +290,45 @@ class GhClient:
 
     def _recently_closed_chunk(self, repo, chunk_start, chunk_end):
         """Closed issues updated in [chunk_start, chunk_end).
+
+        Walks the window page by page (see _walk_chunk_pages). If
+        the walk hits the page cap, the window is split in half
+        and each half is walked instead, recursively: a shifted
+        chunk grid can put two busy half-days inside one 1-day
+        chunk (>5,000 updated closes), and the 2026-12-12 sweep
+        proved that window can never pass a hard cap — the
+        watermark checkpointed into the middle of it, the chunk
+        failed, and every rerun rebuilt the identical grid and
+        failed identically. Subdivision terminates because each
+        level strictly halves the window width and a window at
+        LIST_MIN_CHUNK that still overflows re-raises, so the repo
+        skips cleanly with its watermark untouched (the skip
+        guard). Halves merge in order, deduped by issue number
+        with the first occurrence kept — the same merge the
+        caller applies across chunks — because the second half's
+        `since` re-offers the boundary-exact close the first half
+        already kept.
+        """
+        try:
+            return self._walk_chunk_pages(repo, chunk_start, chunk_end)
+        except _ChunkOverflow:
+            if chunk_end - chunk_start <= LIST_MIN_CHUNK:
+                raise
+            mid = chunk_start + (chunk_end - chunk_start) / 2
+            merged = []
+            seen = set()
+            for item in self._recently_closed_chunk(
+                repo, chunk_start, mid
+            ) + self._recently_closed_chunk(repo, mid, chunk_end):
+                number = item.get("number")
+                if number in seen:
+                    continue
+                seen.add(number)
+                merged.append(item)
+            return merged
+
+    def _walk_chunk_pages(self, repo, chunk_start, chunk_end):
+        """One window's page walk. Raises _ChunkOverflow at the cap.
 
         Fetches page by page with one gh call per page — each with
         its own 30s budget — and stops at the first item updated
@@ -294,7 +356,7 @@ class GhClient:
         while path is not None:
             pages += 1
             if pages > LIST_MAX_PAGES_PER_CHUNK:
-                raise RuntimeError(
+                raise _ChunkOverflow(
                     f"recently-closed chunk for {repo} exceeded "
                     f"{LIST_MAX_PAGES_PER_CHUNK} pages"
                 )
@@ -344,18 +406,22 @@ class GhClient:
         # call per page, early stop at the chunk end), so no single
         # call's volume can time out; the chunks are merged and
         # deduped by issue number below.
+        # Adaptive subdivision (this fix): even a 1-day chunk can
+        # overflow the per-chunk page cap when the checkpointed
+        # watermark shifts the grid so two busy half-days land in
+        # one chunk — the 2026-12-12 sweep checkpointed the code
+        # watermark to 19:07Z, rebuilt that grid on every rerun,
+        # and skipped the repo at the same chunk forever. A chunk
+        # that hits the cap now splits in half and walks each half
+        # instead of failing (see _recently_closed_chunk).
         start = parse_iso(since_iso)
         end = datetime.now(timezone.utc)
         issues = []
         seen = set()
         chunk_start = start
         while chunk_start < end:
-            chunk_end = min(
-                chunk_start + timedelta(days=LIST_CHUNK_DAYS), end
-            )
-            for item in self._recently_closed_chunk(
-                repo, chunk_start, chunk_end
-            ):
+            chunk_end = min(chunk_start + timedelta(days=LIST_CHUNK_DAYS), end)
+            for item in self._recently_closed_chunk(repo, chunk_start, chunk_end):
                 if "pull_request" in item:
                     continue
                 number = item.get("number")
@@ -385,9 +451,7 @@ class GhClient:
         # follows the Link rel="next" cursor, so no `page`
         # parameter is sent.
         return (
-            self.api_paginated(
-                f"repos/{repo}/issues/{number}/timeline?per_page=100"
-            )
+            self.api_paginated(f"repos/{repo}/issues/{number}/timeline?per_page=100")
             or []
         )
 
@@ -398,9 +462,7 @@ class GhClient:
         # api_paginated follows the Link rel="next" cursor, so no
         # `page` parameter is sent (same fix as #23224/#23235).
         subs = (
-            self.api_paginated(
-                f"repos/{repo}/issues/{number}/sub_issues?per_page=100"
-            )
+            self.api_paginated(f"repos/{repo}/issues/{number}/sub_issues?per_page=100")
             or []
         )
         return sum(1 for s in subs if s.get("state") == "open")
@@ -557,9 +619,7 @@ def _running_watermark(examined, skip_floor, watermark_iso, pending_closes):
         return watermark_iso
     if pending:
         cap = parse_iso(min(pending)) - timedelta(seconds=1)
-        cap_iso = cap.astimezone(timezone.utc).isoformat().replace(
-            "+00:00", "Z"
-        )
+        cap_iso = cap.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
         if candidate is None or cap_iso < candidate:
             candidate = cap_iso
     if (
@@ -571,9 +631,7 @@ def _running_watermark(examined, skip_floor, watermark_iso, pending_closes):
     return candidate
 
 
-def process_repo(
-    client, repo, watermark_iso, dry_run=False, on_progress=None
-):
+def process_repo(client, repo, watermark_iso, dry_run=False, on_progress=None):
     """Process every close newer than the watermark.
 
     Returns (actions, new_watermark_iso). actions is a list of dicts
@@ -651,11 +709,7 @@ def process_repo(
                 close = latest_close(events)
                 if close is None:
                     listed = issue.get("closed_at")
-                    if (
-                        listed is None
-                        or not watermark_iso
-                        or listed > watermark_iso
-                    ):
+                    if listed is None or not watermark_iso or listed > watermark_iso:
                         unresolved.append(listed)
                     continue
                 closed_at, actor, human_before = close
@@ -767,8 +821,7 @@ def process_repo(
                         # iteration's outcome; the next checkpoint
                         # (or the per-repo save) retries the write.
                         print(
-                            f"closure-watchdog: {repo}: checkpoint "
-                            f"save failed — {exc}",
+                            f"closure-watchdog: {repo}: checkpoint save failed — {exc}",
                             flush=True,
                         )
     if skip_floor is not None:
@@ -836,6 +889,7 @@ def main(argv=None):
         state[PENDING_KEY] = pending
         save_state(args.state, state)
     for repo in args.repos or REPOS:
+
         def _checkpoint(wm, repo=repo):
             # Persist the running watermark as the repo is swept
             # (see _running_watermark), so a run killed mid-repo

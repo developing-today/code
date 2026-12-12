@@ -3,13 +3,15 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
 
 from unittest.mock import patch
 
-from app_roster import RosterError, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps
+from app_roster import RosterError, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps, scan_manifests, tracked_manifest_paths
 
 
 def write_app(root: Path, folder: str, app_id: str, hosts: tuple[str, ...]) -> Path:
@@ -128,6 +130,20 @@ class AppRosterTests(unittest.TestCase):
         self.assertEqual(find_apps(rows, rev, [], []), find_apps(rows[::-1], rev, [], []))
         self.assertEqual(find_apps(rows, rev, ["unknown"], [])["manifest_sha256"], rev)
 
+    def test_string_requirements_are_not_character_sets(self):
+        rows = [{"id": "alpha", "hosts": ["web"], "interfaces": ["chat"], "source": "x"}]
+        for hosts, interfaces in (("web", []), ([], "chat"), ([1], []), (None, [])):
+            with self.assertRaises(RosterError):
+                find_apps(rows, "rev", hosts, interfaces)
+        for bad_rows in ({"id": "alpha"}, [{"id": "alpha", "hosts": "web", "interfaces": []}],
+                         [{"id": 1, "hosts": [], "interfaces": []}]):
+            with self.assertRaises(RosterError):
+                find_apps(bad_rows, "rev", [], [])
+        with self.assertRaises(RosterError):
+            render_roster([{"id": "a", "hosts": "web", "source": "x"}], "rev")
+        with self.assertRaises(RosterError):
+            execution_matrix({"apps": [{"id": "a", "hosts": "web", "interfaces": []}]}, {})
+
     def test_filters_fail_before_access_unless_valid_for_find(self):
         with patch("app_roster.tracked_manifest_paths") as tracked, redirect_stderr(io.StringIO()):
             for args in [["--write", "--host", "a"], ["--check", "--interface", "web"],
@@ -166,6 +182,205 @@ class AppRosterTests(unittest.TestCase):
             path.write_text(invalid)
             with self.assertRaises(RosterError):
                 load_receipts(path)
+
+
+    def test_path_arguments_accept_strings_and_refuse_malformed(self):
+        # Oracle (#23460): string paths work like Path paths; malformed
+        # path arguments raise RosterError, never AttributeError/TypeError.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        self.assertEqual(scan_apps(str(self.apps)), scan_apps(self.apps))
+        self.assertEqual(
+            scan_manifests([str(manifest)], str(self.apps)),
+            scan_manifests([manifest], self.apps),
+        )
+        receipts = Path(self.temporary.name) / "receipts.toml"
+        receipts.write_text("receipt = []\n", encoding="utf-8")
+        self.assertEqual(load_receipts(str(receipts)), {})
+        for call in (
+            lambda: scan_apps(123),
+            lambda: scan_apps(""),
+            lambda: scan_manifests(None, self.apps),
+            lambda: scan_manifests("alpha/app.toml", self.apps),
+            lambda: scan_manifests([123], self.apps),
+            lambda: scan_manifests([], 123),
+            lambda: load_receipts(123),
+            lambda: load_receipts(""),
+            lambda: tracked_manifest_paths(123),
+            lambda: diff_rosters(123, "text"),
+            lambda: diff_rosters("text", None),
+        ):
+            with self.assertRaises(RosterError):
+                call()
+
+    def test_surrogate_paths_and_malformed_evidence_fail_closed(self):
+        # Oracle: malformed shapes raise RosterError (the only error main
+        # catches), never UnicodeEncode/DecodeError, and non-list receipts
+        # never mark a surface historical-receipt.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        for call in (
+            lambda: scan_manifests([manifest], str(self.apps) + "\ud800"),
+            lambda: scan_apps(str(self.apps) + "\ud800"),
+            lambda: load_receipts("receipts\ud800.toml"),
+            lambda: render_roster(
+                [{"id": "a", "source": "s", "hosts": []},
+                 {"id": "a", "source": "s", "hosts": []}], "rev"),
+            lambda: render_roster([{"id": "", "source": "s", "hosts": []}], "rev"),
+            lambda: execution_matrix(
+                {"apps": [{"id": "a", "hosts": ["h"], "interfaces": []}]},
+                {("a", "host:h"): "notalist"}),
+            lambda: execution_matrix(
+                {"apps": [{"id": "a", "hosts": ["h"], "interfaces": []}]},
+                {("a", "host:h"): ["notadict"]}),
+        ):
+            with self.assertRaises(RosterError):
+                call()
+        fake = unittest.mock.Mock(returncode=0, stdout=b"pkgs/id/apps/\xff/app.toml\0", stderr=b"")
+        with patch("app_roster.subprocess.run", return_value=fake):
+            with self.assertRaises(RosterError):
+                tracked_manifest_paths(self.apps)
+
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires FIFO support")
+    def test_fifo_manifest_and_receipts_fail_closed(self):
+        # Boundary (#23667): reading a FIFO blocks forever; a misshapen
+        # manifest/receipts path must refuse with RosterError instead.
+        app = self.apps / "alpha"
+        app.mkdir()
+        os.mkfifo(app / "app.toml")
+        with self.assertRaisesRegex(RosterError, "not a regular file"):
+            scan_apps(self.apps)
+        receipts = Path(self.temporary.name) / "receipts.toml"
+        os.mkfifo(receipts)
+        with self.assertRaisesRegex(RosterError, "not a regular file"):
+            load_receipts(receipts)
+
+
+    def test_render_and_scan_fail_closed_on_injection_and_escape(self):
+        # Oracle (#23567): revision/cell values cannot inject Markdown,
+        # a missing apps root is an error (not an empty roster), a
+        # symlinked manifest cannot escape the apps root, and malformed
+        # module_hash/host declarations are refused.
+        for revision in ("rev\n# injected", "rev`x", "", " rev", 123):
+            with self.assertRaises(RosterError):
+                render_roster([], revision)
+            with self.assertRaises(RosterError):
+                find_apps([], revision, [], [])
+        rendered = render_roster(
+            [{"id": "x`y", "source": "s`rm\r#evil", "hosts": ["h|i`j\rk<l"]}], "rev"
+        )
+        self.assertNotIn("\r", rendered)
+        self.assertIn("x\\`y", rendered)
+        self.assertIn("&lt;l", rendered)
+        with self.assertRaises(RosterError):
+            scan_apps(self.apps / "missing")
+        with self.assertRaises(RosterError):
+            scan_apps(write_app(self.apps, "alpha", "alpha", ()))
+        outside = Path(self.temporary.name) / "outside.toml"
+        outside.write_text('[app]\nid = "beta"\n', encoding="utf-8")
+        beta = self.apps / "beta"
+        beta.mkdir()
+        (beta / "app.toml").symlink_to(outside)
+        with self.assertRaisesRegex(RosterError, "manifest resolves outside"):
+            scan_apps(self.apps)
+        (beta / "app.toml").unlink()
+        beta.rmdir()
+        manifest = self.apps / "alpha" / "app.toml"
+        for body in (
+            '[app]\nid = "alpha"\n[program]\nmodule_hash = "not-a-hash"\n',
+            '[app]\nid = "alpha"\n[program]\nsource = 123\n',
+            '[app]\nid = "alpha"\n[platforms]\nsupported = [" linux ", "linux"]\n',
+            '[app]\nid = "alpha"\n[platforms]\nsupported = ["linux", "linux"]\n',
+        ):
+            manifest.write_text(body, encoding="utf-8")
+            with self.assertRaises(RosterError):
+                scan_apps(self.apps)
+
+    def test_malformed_tables_interfaces_and_manifest_shape_fail_closed(self):
+        # Boundary (#23915): non-table platforms/program must not
+        # silently degrade to no hosts / not declared, interface
+        # names are host-style tokens, and only immediate-child
+        # app.toml manifests are packaged app declarations.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        for body in (
+            'platforms = "linux"\n[app]\nid = "alpha"\n',
+            'program = "x"\n[app]\nid = "alpha"\n',
+            '[app]\nid = "alpha"\n[interfaces."a b"]\n',
+            '[app]\nid = "alpha"\n[interfaces."c\\nd"]\n',
+        ):
+            manifest.write_text(body, encoding="utf-8")
+            with self.assertRaises(RosterError):
+                scan_apps(self.apps)
+        manifest.write_text('[app]\nid = "alpha"\n', encoding="utf-8")
+        nested = self.apps / "a" / "b"
+        nested.mkdir(parents=True)
+        (nested / "app.toml").write_text('[app]\nid = "b"\n', encoding="utf-8")
+        with self.assertRaisesRegex(RosterError, "immediate-child"):
+            scan_manifests([nested / "app.toml"], self.apps)
+        evil = self.apps / "alpha" / "evil.toml"
+        evil.write_text('[app]\nid = "alpha"\n', encoding="utf-8")
+        with self.assertRaisesRegex(RosterError, "immediate-child"):
+            scan_manifests([evil], self.apps)
+        rows, revision = scan_apps(self.apps)
+        with self.assertRaises(RosterError):
+            find_apps(rows, revision, [], ["a b"])
+
+    def test_roster_path_and_git_env_fail_closed(self):
+        # Boundary (#23965): --check/--write on a FIFO, directory, or
+        # invalid-UTF-8 roster returns 1 without blocking or
+        # traceback, and GIT_* env cannot redirect ls-files.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        root = Path(self.temporary.name)
+        roster = root / "roster.md"
+        receipts = root / "receipts.toml"
+        receipts.write_text("receipt = []\n", encoding="utf-8")
+        patches = [
+            patch("app_roster.APPS_ROOT", self.apps),
+            patch("app_roster.ROSTER_PATH", roster),
+            patch("app_roster.RECEIPTS_PATH", receipts),
+            patch("app_roster.REPO_ROOT", root),
+            patch("app_roster.tracked_manifest_paths", return_value=[manifest]),
+        ]
+        for item in patches:
+            item.start()
+        try:
+            roster.write_bytes(b"\xff\xfe")
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["--check"]), 1)
+            roster.unlink()
+            roster.mkdir()
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["--check"]), 1)
+                self.assertEqual(main(["--write"]), 1)
+            roster.rmdir()
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(roster)
+                with redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(main(["--check"]), 1)
+                    self.assertIn("not a regular file", stderr.getvalue())
+                    self.assertEqual(main(["--write"]), 1)
+                roster.unlink()
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["--write"]), 0)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["--check"]), 0)
+        finally:
+            for item in patches:
+                item.stop()
+        fake = unittest.mock.Mock(returncode=0, stdout=b"", stderr=b"")
+        with patch.dict(os.environ, {"GIT_DIR": "/elsewhere/.git",
+                                     "GIT_WORK_TREE": "/elsewhere",
+                                     "GIT_INDEX_FILE": "/elsewhere/index",
+                                     "GIT_CONFIG_COUNT": "1"}), patch(
+                "app_roster.subprocess.run", return_value=fake) as run:
+            self.assertEqual(tracked_manifest_paths(root), [])
+        env = run.call_args.kwargs["env"]
+        self.assertFalse([key for key in env if key.startswith("GIT_")])
+        self.assertEqual(run.call_args.kwargs["timeout"], 60)
+        # Boundary (#24153): hung git fails closed as RosterError.
+        with patch("app_roster.subprocess.run",
+                   side_effect=subprocess.TimeoutExpired("git", 60)):
+            with self.assertRaisesRegex(RosterError, "timed out"):
+                tracked_manifest_paths(root)
 
 
 if __name__ == "__main__":

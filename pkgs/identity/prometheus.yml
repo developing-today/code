@@ -21,6 +21,8 @@ rule_files:
 scrape_configs:
   # The job name is added as a label `job=<job_name>` to any timeseries scraped from this config.
   - job_name: "prometheus"
+    sample_limit: 10000 # bounded per code#24133 lint (check_prometheus_limits.py)
+    label_limit: 50 # bounded per code#24133 lint (check_prometheus_limits.py)
 
     # metrics_path defaults to '/metrics'
     # scheme defaults to 'http'.
@@ -28,6 +30,8 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9090"]
 
-  - job_name: 'identity' # Define a unique job name for your service
+  - job_name: "identity" # Define a unique job name for your service
+    sample_limit: 10000 # bounded per code#24133 lint (check_prometheus_limits.py)
+    label_limit: 50 # bounded per code#24133 lint (check_prometheus_limits.py)
     static_configs:
-      - targets: ['localhost:9222'] # The target endpoint for your service metrics
+      - targets: ["localhost:9222"] # The target endpoint for your service metrics

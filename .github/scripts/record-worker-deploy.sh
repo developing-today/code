@@ -37,6 +37,11 @@
 # record commit: a retry performs `git reset --hard` onto the fetched
 # target branch.
 set -euo pipefail
+# Caller-set git redirection variables would make every git call below
+# operate on some other tree than the intended checkout (#24094, the
+# #24071 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 usage() {
   echo "usage: record-worker-deploy.sh (no arguments; configure via WORKER and DEPLOYED_COMMIT env)" >&2
@@ -50,15 +55,44 @@ fi
 
 WORKER="${WORKER:-}"
 DEPLOYED_COMMIT="${DEPLOYED_COMMIT:-}"
-WORKFLOW="${WORKFLOW:-cf-worker-versions-release.yml}"
-WORKERS_JSON="${WORKERS_JSON:-pm-stack/platform/workers.json}"
-REMOTE="${REMOTE:-origin}"
-TARGET_BRANCH="${TARGET_BRANCH:-main}"
-MAX_ATTEMPTS="${MAX_ATTEMPTS:-8}"
-RETRY_BASE_SECONDS="${RETRY_BASE_SECONDS:-2}"
+# Defaults apply only when unset: an explicitly empty value is a
+# configuration error, never a silent default.
+WORKFLOW="${WORKFLOW-cf-worker-versions-release.yml}"
+WORKERS_JSON="${WORKERS_JSON-pm-stack/platform/workers.json}"
+REMOTE="${REMOTE-origin}"
+TARGET_BRANCH="${TARGET_BRANCH-main}"
+MAX_ATTEMPTS="${MAX_ATTEMPTS-8}"
+RETRY_BASE_SECONDS="${RETRY_BASE_SECONDS-2}"
+for env_name in WORKFLOW WORKERS_JSON REMOTE TARGET_BRANCH MAX_ATTEMPTS RETRY_BASE_SECONDS; do
+  if [ -z "${!env_name}" ]; then
+    echo "record-worker-deploy: $env_name must not be empty" >&2
+    usage
+    exit 2
+  fi
+done
 
 if [ -z "$WORKER" ]; then
   echo "record-worker-deploy: WORKER is required" >&2
+  usage
+  exit 2
+fi
+# WORKER / REMOTE / TARGET_BRANCH are interpolated into git argv and
+# refspecs (#23784): an option-like REMOTE reaches `git push` as an
+# option (--receive-pack/--exec are command-execution spellings), and
+# a misshapen branch corrupts the fetch/push refspecs. Validate all
+# three before any git or file operation, like WORKFLOW above.
+if ! [[ $WORKER =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "record-worker-deploy: WORKER must be a worker name (got '${WORKER}')" >&2
+  usage
+  exit 2
+fi
+if ! [[ $REMOTE =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [[ $REMOTE == *".."* ]]; then
+  echo "record-worker-deploy: REMOTE must be a remote name (got '${REMOTE}')" >&2
+  usage
+  exit 2
+fi
+if ! [[ $TARGET_BRANCH =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [[ $TARGET_BRANCH == *".."* || $TARGET_BRANCH == */ || $TARGET_BRANCH == *.lock ]]; then
+  echo "record-worker-deploy: TARGET_BRANCH must be a branch name (got '${TARGET_BRANCH}')" >&2
   usage
   exit 2
 fi
@@ -72,13 +106,58 @@ if ! [[ $WORKFLOW =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml$ ]]; then
   usage
   exit 2
 fi
-if ! [[ $MAX_ATTEMPTS =~ ^[0-9]+$ ]] || [ "$MAX_ATTEMPTS" -lt 1 ]; then
-  echo "record-worker-deploy: MAX_ATTEMPTS must be an integer >= 1 (got '${MAX_ATTEMPTS}')" >&2
+if ! [[ $MAX_ATTEMPTS =~ ^[0-9]{1,3}$ ]] || [ "$((10#$MAX_ATTEMPTS))" -lt 1 ]; then
+  echo "record-worker-deploy: MAX_ATTEMPTS must be an integer between 1 and 999 (got '${MAX_ATTEMPTS}')" >&2
   usage
   exit 2
 fi
-if ! [[ $RETRY_BASE_SECONDS =~ ^[0-9]+$ ]]; then
-  echo "record-worker-deploy: RETRY_BASE_SECONDS must be an integer >= 0 (got '${RETRY_BASE_SECONDS}')" >&2
+MAX_ATTEMPTS="$((10#$MAX_ATTEMPTS))"
+if ! [[ $RETRY_BASE_SECONDS =~ ^[0-9]{1,4}$ ]]; then
+  echo "record-worker-deploy: RETRY_BASE_SECONDS must be an integer between 0 and 9999 (got '${RETRY_BASE_SECONDS}')" >&2
+  usage
+  exit 2
+fi
+RETRY_BASE_SECONDS="$((10#$RETRY_BASE_SECONDS))"
+# WORKERS_JSON must name the tracked registry inside this checkout
+# (#24042): a symlinked path (or a symlinked parent component) is
+# followed by the write, so the record lands outside the repo while
+# `git diff` on the symlink blob stays quiet and the script exits 0
+# claiming the deploy is already recorded. Absolute and `..` paths
+# write outside the checkout the same way, before `git add` can
+# refuse them. Refuse all of these before any git or file operation.
+case "$WORKERS_JSON" in
+/* | .. | ../* | */.. | */../*)
+  echo "record-worker-deploy: WORKERS_JSON must be a repo-relative path without '..': $WORKERS_JSON" >&2
+  usage
+  exit 2
+  ;;
+esac
+workers_json_prefix=""
+workers_json_rest="$WORKERS_JSON"
+while [ -n "$workers_json_rest" ]; do
+  case "$workers_json_rest" in
+  */*)
+    workers_json_part="${workers_json_rest%%/*}"
+    workers_json_rest="${workers_json_rest#*/}"
+    ;;
+  *)
+    workers_json_part="$workers_json_rest"
+    workers_json_rest=""
+    ;;
+  esac
+  if [ -n "$workers_json_prefix" ]; then
+    workers_json_prefix="$workers_json_prefix/$workers_json_part"
+  else
+    workers_json_prefix="$workers_json_part"
+  fi
+  if [ -L "$workers_json_prefix" ]; then
+    echo "record-worker-deploy: WORKERS_JSON must not traverse a symlink: $workers_json_prefix" >&2
+    usage
+    exit 2
+  fi
+done
+if [ ! -f "$WORKERS_JSON" ] || [ ! -r "$WORKERS_JSON" ]; then
+  echo "record-worker-deploy: WORKERS_JSON is not a readable regular file: $WORKERS_JSON" >&2
   usage
   exit 2
 fi
@@ -89,18 +168,35 @@ fi
 write_record() {
   WORKER="$WORKER" DEPLOYED_COMMIT="$DEPLOYED_COMMIT" WORKFLOW="$WORKFLOW" WORKERS_JSON="$WORKERS_JSON" \
     python3 - <<'PY'
-import json, os
+import json, os, sys
 path = os.environ["WORKERS_JSON"]
-with open(path) as fh:
-    data = json.load(fh)
-for entry in data["workers"]:
-    if entry["name"] == os.environ["WORKER"]:
-        entry["deploy"] = "actions"
-        entry["workflow"] = os.environ["WORKFLOW"]
-        entry["lastDeployedCommit"] = os.environ["DEPLOYED_COMMIT"]
-        break
-else:
+try:
+    with open(path) as fh:
+        data = json.load(fh)
+    workers = data["workers"]
+    if not isinstance(workers, list):
+        raise ValueError("workers is not a list")
+except Exception as exc:
+    print(f"record-worker-deploy: cannot parse {path}: {exc}", file=sys.stderr)
+    sys.exit(1)
+matches = [
+    entry
+    for entry in workers
+    if isinstance(entry, dict) and entry.get("name") == os.environ["WORKER"]
+]
+if not matches:
     raise SystemExit(f"worker not in workers.json: {os.environ['WORKER']}")
+if len(matches) > 1:
+    # Duplicate entries (#23784): updating only the first would leave
+    # a stale second copy certifying a different deploy. Refuse
+    # before any write so the registry disagreement is fixed first.
+    raise SystemExit(
+        f"duplicate entries for worker {os.environ['WORKER']} in {path}: "
+        f"{len(matches)} entries share the name; refusing to record"
+    )
+matches[0]["deploy"] = "actions"
+matches[0]["workflow"] = os.environ["WORKFLOW"]
+matches[0]["lastDeployedCommit"] = os.environ["DEPLOYED_COMMIT"]
 with open(path, "w") as fh:
     json.dump(data, fh, indent=2)
     fh.write("\n")
@@ -130,7 +226,11 @@ while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
   fi
   git add "$WORKERS_JSON"
   git commit -q -m "cf-worker release: record $WORKER at ${DEPLOYED_COMMIT:0:12} (#14941)"
-  push_log="$(mktemp)"
+  push_log="$(mktemp)" || push_log=""
+  if [ -z "$push_log" ] || [ ! -f "$push_log" ]; then
+    echo "record-worker-deploy: mktemp failed for push log" >&2
+    exit 1
+  fi
   if git push "$REMOTE" "HEAD:${TARGET_BRANCH}" 2>"$push_log"; then
     cat "$push_log" >&2 || true
     rm -f "$push_log"

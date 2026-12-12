@@ -6,10 +6,16 @@ import { readFile, readdir } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 
+import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
+
+// Optional --midway runs the same tests against the focused staging tree.
+const focused = process.argv[2] === "--midway";
+if (process.argv.length !== (focused ? 3 : 2)) throw new Error("usage: player-browser.mjs [--midway]");
+const root = focused ? process.env.MIDWAY_STAGE : "built";
 const base = "https://id.test/try/player/";
-const dir = "built/try/player";
+const dir = root+"/try/player";
 const catalog = JSON.parse(await readFile(dir+"/catalog.json","utf8"));
-const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service);
+const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)));
 assert.ok(expected.length);
 assert.deepEqual(catalog.map(x=>x.id).sort(), expected.map(x=>x.id).sort());
 assert.deepEqual((await readdir(dir+"/apps")).filter(x=>x.endsWith(".wasm")).sort(),
@@ -18,7 +24,7 @@ const assets = {
   async fetch(req) {
     assert.ok(req.url.startsWith(base),req.url);
     const path = new URL(req.url).pathname;
-    const file = "built" + (path.endsWith("/") ? path+"index.html" : path);
+    const file = root + (path.endsWith("/") ? path+"index.html" : path);
     const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};
     return new Response(await readFile(file),{headers:{"content-type":mime[file.split(".").pop()]}});
   },
@@ -26,8 +32,8 @@ const assets = {
 
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
-try {
-  const page = await browser.newPage({viewport:{width:360,height:820}});
+async function exercise() {
+  const page = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
   page.setDefaultTimeout(8000);
   const requests = [], errors = [];
   page.on("pageerror",err=>errors.push(err.message));
@@ -63,6 +69,75 @@ try {
     await open(id);
     console.log("Ready",id,await page.getAttribute("#surface","data-kind"));
   }
+  // Oracle: the actual 360px touch pad must change the guest's view.
+  // No wall-clock assumptions about how far a timed game has progressed.
+  for (const [id,key] of Object.entries({
+    "cairn":"z","tide-lines":"x","prism-quay":"x","faultline":"d",
+    "emberhold":"d","bellhop-peak":"a","switchback":"w",
+    "lantern-karts":"w","drift-salvage":"d",
+  })) {
+    await open(id);
+    const surface = page.locator("#surface");
+    const before = await surface.textContent();
+    assert.ok(await surface.locator(".midway-title").count(),id+" title");
+    await page.tap('#keys [data-key="'+key+'"]');
+    await page.waitForFunction(text=>document.querySelector("#surface").textContent !== text,before);
+    assert.equal((await records()).app_result.app_id,id);
+    assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
+    assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
+    console.log("Midway touch OK",id);
+  }
+  await open("tide-lines");
+  await page.tap('#keys [data-key=p]');
+  await page.selectOption("#seat","2");
+  await page.tap('#keys [data-key=p]');
+  await page.tap('#keys [data-key=x]');
+  assert.equal((await records()).plays,0);
+  await page.selectOption("#seat","1");
+  await page.tap('#keys [data-key=x]');
+  assert.equal((await records()).plays,1);
+
+  // Oracle: a single static document plays without fetching any module,
+  // supports all nine selections and restores a checkpoint on demand.
+  const offline = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
+  offline.setDefaultTimeout(7000);
+  const documentUrl = "https://offline.test/ID-Midway.html";
+  const extra = [];
+  const file = await readFile(root+"/try/midway.download");
+  offline.on("pageerror", err=>extra.push(err.message));
+  await offline.route("**/*",async route=>{
+    if (route.request().url().split("#")[0] === documentUrl) {
+      await route.fulfill({contentType:"text/html",body:file});
+    } else {
+      extra.push(route.request().url());
+      await route.abort();
+    }
+  });
+  await offline.goto(documentUrl);
+  await offline.waitForSelector('body[data-state="ready"]');
+  const choices = await offline.locator("#games option").evaluateAll(nodes=>nodes.map(n=>n.value));
+  assert.equal(choices.length,9);
+  for (const choice of choices) {
+    await offline.selectOption("#games",choice);
+    await offline.waitForSelector('body[data-state="ready"][data-midway="'+choice+'"]');
+    assert.equal(JSON.parse(await offline.textContent("#records")).app_result.app_id,choice);
+  }
+  await offline.selectOption("#games","faultline");
+  await offline.waitForSelector('body[data-midway="faultline"]');
+  await offline.tap('[data-key="d"]');
+  await offline.tap("#save");
+  await offline.tap('[data-key="d"]');
+  await offline.tap("#resume");
+  assert.equal(JSON.parse(await offline.textContent("#records")).turns,1);
+  assert.deepEqual(extra,[]);
+  console.log("Offline anthology OK",file.length,"bytes");
+  await offline.close();
+
+  if (focused) {
+    assert.deepEqual(errors,[]);
+    return;
+  }
+
   // Unknown IDs must not trigger any module fetch, including valid-looking names.
   for (const bad of ["unknown-package", "../store/launchpad"]) {
     requests.length = 0;
@@ -92,6 +167,54 @@ try {
   await add.locator("button").click();
   assert.match(await page.textContent("#surface"),/Return library books/);
 
+  // Check the actual guest records, not just the view or sent JSON.
+  for (const [id,form,values,check] of [
+    ["irc","send_chat",{text:"Local hello"},r=>r.messages.at(-1)?.text==="Local hello"],
+    ["phpbb","create_topic",{title:"Weekend",body:"Let's meet"},r=>r.topics.at(-1)?.body==="Let's meet" && r.topics.at(-1).title==="Weekend"],
+    ["instagram","add_caption",{caption:"Garden"},r=>r.media.at(-1)?.caption==="Garden"],
+    ["twitter","compose_post",{body:"Good day"},r=>r.posts.at(-1)?.body==="Good day"],
+    ["obsidian","save_note",{name:"Plan",content:"Shopping"},r=>r.active_note==="Plan"],
+    ["sheets","set_cell",{cell:"A2",expr:"40"},r=>r.last_reply==="SET_OK A2=40"],
+  ]) {
+    await open(id);
+    const entry = page.locator('form[data-form-id="'+form+'"]');
+    for (const [key,value] of Object.entries(values)) await entry.locator('[name="'+key+'"]').fill(value);
+    await entry.locator("button").first().tap();
+    assert.ok(check(await records()),id+" form · "+await page.textContent("#records"));
+    if (id === "irc") {
+      await page.tap(".local-channels button:nth-child(2)");
+      assert.equal((await records()).active_channel,"#general");
+      await page.tap(".local-channels button:first-child");
+      assert.match(await page.textContent("#surface"),/Local hello/);
+    }
+    if (id === "phpbb") {
+      assert.match(await page.textContent("#surface"),/Let's meet/);
+      await page.getByText("Reply locally").tap();
+      assert.equal(await page.inputValue("#command"),"reply t1 ");
+      await command("reply t1 Count me in");
+      assert.equal((await records()).posts.at(-1).body,"Count me in");
+    }
+    console.log("Verified form",id);
+  }
+  for (const [id,keys,check] of [
+    ["cells",["step"],r=>r.generation===1],
+    ["burrow",["dig-e","dig-e","dig-s","walk-e"],r=>r.cleared_count===3],
+    ["colony",["mine-e","walk-w","deposit"],r=>r.stored_ore===1],
+    ["orbit",["right-fire"],r=>r.tick===1 && r.score===10],
+    ["chip8",["frame"],r=>r.cycles===9 && r.v[0]===5],
+  ]) {
+    await open(id);
+    for (const key of keys) await page.tap('[data-key="'+key+'"]');
+    assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
+    console.log("Verified touch",id);
+  }
+  await open("jira");
+  await page.tap('[data-action="create_issue"]');
+  await command("create Plan trip");
+  assert.equal((await records()).issues.at(-1).title,"Plan trip");
+  await open("notes-wall");
+  await command("add Lunch");
+  assert.equal((await records()).count,1);
   await open("timers");
   await command("start tea 1s");
   await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).rang===1);
@@ -107,6 +230,9 @@ try {
   assert.equal(after,before+1);
   assert.deepEqual(errors,[]);
   console.log("Verified",expected.length,"Roc launches plus touch, keyboard, seat, clock and form input");
+}
+try {
+  await exercise();
 } finally {
   await browser.close();
 }

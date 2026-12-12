@@ -33,11 +33,14 @@
 //! valid journal recoverable and visibly reports unsynchronized work).
 //! A journal opened with [`ClientJournal::open_with_storage_budget`]
 //! refuses a save *before* writing when the journal directory already
-//! holds at least the budgeted bytes, and a measurement that cannot
-//! inspect every path refuses the save the same way instead of
-//! trusting a partial count, so a refused save changes
-//! nothing: every earlier event stays readable, in this process and
-//! after a reopen. [`ClientJournal::unsynchronized`] is the visible
+//! holds at least the budgeted bytes, or when the save's own projected
+//! post-save size — the bytes already held plus the signed event the
+//! save would record, overhead and content counted by
+//! [`LocalEvents::publish_projected_bytes`] — would cross the budget,
+//! and a measurement that cannot inspect every path refuses the save
+//! the same way instead of trusting a partial count, so a refused save
+//! changes nothing: every earlier event stays readable, in this
+//! process and after a reopen. [`ClientJournal::unsynchronized`] is the visible
 //! report: the events this journal authored that no clean session has
 //! confirmed yet, derived from the store itself, so the report is the
 //! same after a reopen as it was before it.
@@ -141,11 +144,11 @@ fn dir_bytes(dir: &Path) -> Result<u64> {
     let mut total = 0u64;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(path) = stack.pop() {
-        let entries = std::fs::read_dir(&path)
-            .with_context(|| format!("cannot list {}", path.display()))?;
+        let entries =
+            std::fs::read_dir(&path).with_context(|| format!("cannot list {}", path.display()))?;
         for entry in entries {
-            let entry = entry
-                .with_context(|| format!("cannot inspect an entry of {}", path.display()))?;
+            let entry =
+                entry.with_context(|| format!("cannot inspect an entry of {}", path.display()))?;
             let file_type = entry
                 .file_type()
                 .with_context(|| format!("cannot inspect {}", entry.path().display()))?;
@@ -157,9 +160,9 @@ fn dir_bytes(dir: &Path) -> Result<u64> {
             if file_type.is_dir() {
                 stack.push(entry.path());
             } else {
-                let metadata = entry
-                    .metadata()
-                    .with_context(|| format!("cannot read metadata of {}", entry.path().display()))?;
+                let metadata = entry.metadata().with_context(|| {
+                    format!("cannot read metadata of {}", entry.path().display())
+                })?;
                 total = total.saturating_add(metadata.len());
             }
         }
@@ -185,7 +188,11 @@ mod tests {
         std::fs::write(external.path().join("large"), [0; 4096]).unwrap();
         symlink(external.path(), journal.path().join("outside")).unwrap();
         symlink(journal.path(), nested.join("ancestor")).unwrap();
-        symlink(external.path().join("large"), journal.path().join("external-file")).unwrap();
+        symlink(
+            external.path().join("large"),
+            journal.path().join("external-file"),
+        )
+        .unwrap();
 
         assert_eq!(
             dir_bytes(journal.path()).unwrap(),
@@ -251,7 +258,9 @@ impl ClientJournal {
     }
 
     /// Opens (or creates) the journal in `dir`, refusing saves once the
-    /// journal directory holds at least `budget_bytes`.
+    /// journal directory holds at least `budget_bytes`, and refusing
+    /// any single save whose projected post-save size would cross
+    /// `budget_bytes` even while the directory is still below it.
     ///
     /// The budget models the storage the OS makes available to the
     /// app-private journal directory: when it is exhausted, the next
@@ -298,7 +307,8 @@ impl ClientJournal {
     ///
     /// Fails if the store refuses the write (for example on a full disk),
     /// or if the journal was opened with a storage budget and the
-    /// journal directory already holds at least the budgeted bytes.
+    /// journal directory already holds at least the budgeted bytes, or
+    /// this save's projected post-save size would cross the budget.
     /// A budget measurement that cannot inspect every path also fails
     /// here, rather than acting on a partial count. Either way the
     /// refusal happens before anything is written, so the journal
@@ -323,6 +333,23 @@ impl ClientJournal {
                 bail!(
                     "the journal storage is full: {used} of {budget} budgeted bytes \
                      are already held by {}; the save was refused before writing, \
+                     and the journal is unchanged",
+                    self.dir.display()
+                );
+            }
+            // The budget binds the post-save size, not just the bytes
+            // already held: a save whose own event would carry the
+            // journal across the budget is refused here, before
+            // anything is written, exactly like a save that arrives
+            // after the budget is exhausted (#23571). The projection
+            // counts the signed event's encoded envelope plus the
+            // content it names, never the content alone.
+            let projected = events.publish_projected_bytes(media_type, content, &[])?;
+            if used.saturating_add(projected) > budget {
+                bail!(
+                    "the journal storage is full: {used} of {budget} budgeted bytes \
+                     are already held by {}; this save would add {projected} bytes \
+                     and cross the budget, so the save was refused before writing, \
                      and the journal is unchanged",
                     self.dir.display()
                 );

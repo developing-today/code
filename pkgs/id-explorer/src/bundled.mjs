@@ -12,6 +12,7 @@ export const bundled = [
       topology:"local", shards:1, capacity:null, audience:"", image:"", video:"",
       required:x.service ? [] : ["WebAssembly"], optional:x.permissions, pages:[],
       degraded:x.service ? "Local browser edition. No private service connection." :
+        ["phpbb","irc"].includes(x.id) ? "The public room and local demo have separate forms. Local messages stay in this tab." :
         x.permissions.length ? "Local session. Network, execution and private workspace capabilities are unavailable." : "",
     };
   }),

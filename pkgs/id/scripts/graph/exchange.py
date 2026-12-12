@@ -18,7 +18,14 @@ from collection import (
 class _Directory:
     def __init__(self, root):
         self.root = Path(root)
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            # Existing file/FIFO/dangling symlink (FileExistsError) and
+            # file-parent paths (NotADirectoryError) fail closed with the
+            # same ValueError as a symlink-to-directory below, never a
+            # raw OSError leak from mkdir.
+            raise ValueError("expected a private bucket directory") from None
         if self.root.is_symlink() or not self.root.is_dir():
             raise ValueError("expected a private bucket directory")
 
@@ -72,7 +79,30 @@ class _S3:
 
 def open_bucket(location: str, endpoint: str | None = None):
     """Open a caller-selected private POSIX directory or S3 bucket and prefix."""
-    location = os.fspath(location)
+    try:
+        location = os.fspath(location)
+    except TypeError:
+        raise ValueError("expected a private directory or s3://bucket/prefix") from None
+    if not isinstance(location, str):
+        raise ValueError("expected a private directory or s3://bucket/prefix")
+    # Boundary: surrogate/overlong locations leaked UnicodeEncodeError
+    # or OSError from mkdir, and a surrogate/unbounded endpoint passed
+    # validation through to the S3 client.
+    try:
+        location.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("expected a private directory or s3://bucket/prefix") from None
+    if len(location) > 4096:
+        raise ValueError("expected a private directory or s3://bucket/prefix")
+    if endpoint is not None and not isinstance(endpoint, str):
+        raise ValueError("expected an HTTPS S3 endpoint")
+    if endpoint is not None:
+        try:
+            endpoint.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("expected an HTTPS S3 endpoint") from None
+        if len(endpoint) > 2048:
+            raise ValueError("expected an HTTPS S3 endpoint")
     if location.startswith("s3://"):
         match = re.fullmatch(
             r"s3://([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])((?:/[a-zA-Z0-9_.-]+)*)/?", location
@@ -84,9 +114,15 @@ def open_bucket(location: str, endpoint: str | None = None):
         if ".." in bucket or len(path) > 880 or any(part in (".", "..") for part in parts):
             raise ValueError("invalid S3 bucket or prefix")
         if endpoint is not None:
-            url = urlsplit(endpoint)
-            if (url.scheme != "https" or not url.hostname or url.username is not None
-                    or url.query or url.fragment):
+            try:
+                url = urlsplit(endpoint)
+                port = url.port
+            except ValueError:
+                raise ValueError("expected an HTTPS S3 endpoint") from None
+            if (any(ord(char) <= 0x20 or ord(char) == 0x7f for char in endpoint)
+                    or url.scheme != "https" or not url.hostname
+                    or url.username is not None or url.query or url.fragment
+                    or port == 0):
                 raise ValueError("expected an HTTPS S3 endpoint")
         return _S3(bucket, "".join(part + "/" for part in parts), endpoint)
     if not location or "://" in location or endpoint is not None:
@@ -108,11 +144,23 @@ def _sizes(objects, full):
     return sizes
 
 
+def _require(obj, methods, what):
+    if any(not callable(getattr(obj, method, None)) for method in methods):
+        raise ValueError(f"expected {what}")
+
+
 def publish(collection, bucket, full=False) -> str:
     """Upload one verified copy per hash when requested, then publish the pin."""
     if type(full) is not bool:
         raise ValueError("full must be a boolean")
+    _require(collection, ("objects", "write_content") if full else ("objects",),
+             "a collection")
+    if full and not hasattr(collection, "bucket"):
+        raise ValueError("expected a collection")
+    _require(bucket, ("put",), "a bucket with put")
     objects = collection.objects()
+    if not isinstance(objects, dict):
+        raise ValueError("expected a mapping of collection objects")
     manifest = _manifest(objects)
     pin = cid(manifest)
     scope = digest(pin)
@@ -158,6 +206,14 @@ def pull(collection, bucket, pin, full=False) -> int:
     """Merge only the pinned snapshot. Stage all missing bytes before committing."""
     if type(full) is not bool:
         raise ValueError("full must be a boolean")
+    methods = ("check_sizes", "insert", "publish")
+    if full:
+        methods += ("write_content", "stage")
+    _require(collection, methods, "a collection")
+    if not hasattr(collection, "db") or not hasattr(collection, "bucket"):
+        raise ValueError("expected a collection")
+    _require(bucket, ("get",), "a bucket with get")
+    digest(pin)
     objects = _fetch_manifest(bucket, pin)
     sizes = _sizes(objects, full)
     collection.check_sizes(sizes)

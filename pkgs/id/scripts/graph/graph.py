@@ -3,8 +3,10 @@
 import argparse
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
+import stat
 import subprocess
 import sys
 
@@ -89,14 +91,55 @@ def parser():
 
 
 def load(path, limit):
-    with Path(path).open("rb") as src:
-        data = src.read(limit + 1)
+    if type(limit) is not int or not 0 <= limit <= 1 << 30:
+        raise ValueError("expected a non-negative integer limit")
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError("expected a file path")
+    path = os.fspath(path)
+    # Boundary: surrogate/overlong paths leaked UnicodeEncodeError or
+    # OSError from open instead of failing closed. The cap is on UTF-8
+    # bytes, not characters, so a 4096-character multibyte path cannot
+    # pass validation and then leak ENAMETOOLONG from open (#23659).
+    if not isinstance(path, str) or not path or "\x00" in path:
+        raise ValueError("expected a non-empty file path")
+    try:
+        size = len(path.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise ValueError("expected a non-empty file path") from None
+    if size > 4096:
+        raise ValueError("expected a non-empty file path")
+    # Stat before opening (#23659): opening a FIFO blocks until a writer
+    # appears, and missing/directory/file-parent paths must fail closed
+    # with ValueError, never leak an OSError subclass. Mirrors
+    # collection._require_regular_file (#23639).
+    try:
+        mode = Path(path).stat().st_mode
+    except OSError:
+        raise ValueError("expected a non-empty file path") from None
+    if not stat.S_ISREG(mode):
+        raise ValueError("expected a non-empty file path")
+    try:
+        with Path(path).open("rb") as src:
+            data = src.read(limit + 1)
+    except OSError:
+        raise ValueError("expected a non-empty file path") from None
     if len(data) > limit:
         raise ValueError("file too large")
     return decode(data)
 
 
 def ranked(c, a, text):
+    if not callable(getattr(c, "objects", None)) or not hasattr(c, "db"):
+        raise ValueError("expected a collection")
+    if not all(hasattr(a, name) for name in ("vectors", "embed_local", "atlas_binary")):
+        raise ValueError("expected search arguments")
+    if a.embed_local is not None and (
+            not isinstance(a.embed_local, (list, tuple)) or len(a.embed_local) != 3
+            or not all(isinstance(part, str) and part and "\x00" not in part
+                       for part in a.embed_local)):
+        raise ValueError("expected --embed-local HELPER MODEL_DIR ORT_LIB")
+    if a.vectors is not None and a.embed_local is not None:
+        raise ValueError("choose either generated or precomputed embeddings")
     vectors = load(a.vectors, 96 << 20) if a.vectors is not None else None
     def embed(texts, query_text):
         return local_vectors.generate(c.db, a.embed_local, texts, query_text)

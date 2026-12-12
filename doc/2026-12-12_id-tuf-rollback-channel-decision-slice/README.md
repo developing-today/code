@@ -11,7 +11,7 @@ Update channels accept newer signed metadata and refuse older — that is
 what makes rollback attacks hard, and deliberate rollbacks impossible. But
 sometimes the newest release is the bad one, and the operator's correct
 move is to return the channel to an older, verified state. This slice fixes
-the shape of that move: a deliberate rollback is a *new* channel decision,
+the shape of that move: a deliberate rollback is a _new_ channel decision,
 not a replay of old metadata.
 
 ## The contract this slice fixes
@@ -38,7 +38,7 @@ not a replay of old metadata.
 5. **Accepting a rollback moves the channel forward.** Once accepted, the
    rollback decision is the channel's newest accepted metadata: subsequent
    forward decisions sequence from it, and the pre-rollback newer metadata
-   is superseded *by the decision*, not rehabilitated or erased.
+   is superseded _by the decision_, not rehabilitated or erased.
 
 ## Implementation steps
 

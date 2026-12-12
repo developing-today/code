@@ -12,6 +12,13 @@ def _sha(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _utf8(text, message):
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(message) from None
+
+
 def _atlas_provider():
     path = Path(__file__).resolve().parents[2] / "apps" / "atlas-notes" / "provider.py"
     spec = importlib.util.spec_from_file_location("id_atlas_notes_provider", path)
@@ -61,6 +68,7 @@ def _semantic_ranking(vectors, query, texts):
     model, values, rows = vectors["model"], vectors["query"], vectors["documents"]
     if not isinstance(model, str) or not model.strip() or len(model) > 256:
         raise ValueError("missing or invalid embedding model identifier")
+    _utf8(model, "missing or invalid embedding model identifier")
     if vectors["query_sha256"] != _sha(query):
         raise ValueError("embeddings belong to a different query")
     if not isinstance(values, list) or not 1 <= len(values) <= 4096:
@@ -88,7 +96,16 @@ def search(documents: dict[str, str], query: str, *, binary: str | None = None,
     Supply only current, readable revisions. The SHA-256 keys are temporary
     join keys for text, never replacements for the IDs in the return value.
     """
-    if not isinstance(query, str) or not query.strip() or len(query.encode()) > 4096:
+    if binary is not None and (not isinstance(binary, str) or not binary.strip()
+                               or "\0" in binary):
+        raise ValueError("expected a nonempty Atlas binary path")
+    if binary is not None and len(_utf8(
+            binary, "expected a nonempty Atlas binary path")) > 4096:
+        raise ValueError("expected a nonempty Atlas binary path")
+    if embed is not None and not callable(embed):
+        raise ValueError("expected a callable embedding function")
+    if not isinstance(query, str) or not query.strip() \
+            or len(_utf8(query, "expected a nonempty query up to 4096 bytes")) > 4096:
         raise ValueError("expected a nonempty query up to 4096 bytes")
     terms = set(query.casefold().split())
     if not isinstance(documents, dict):
@@ -98,10 +115,14 @@ def search(documents: dict[str, str], query: str, *, binary: str | None = None,
     texts, ids = {}, {}
     size = 0
     for object_id, text in documents.items():
-        if not isinstance(object_id, str) or not isinstance(text, str):
+        if not isinstance(object_id, str) or not object_id.strip() \
+                or not isinstance(text, str):
             raise ValueError("expected string object IDs and text")
-        data = text.encode("utf-8")
-        size += len(data)
+        if "\0" in object_id or len(_utf8(
+                object_id, "expected string object IDs and text")) > 4096:
+            raise ValueError("expected string object IDs and text")
+        data = _utf8(text, "expected string object IDs and text")
+        size += len(data) + len(object_id.encode("utf-8"))
         if len(data) > 1024**2 or size > 32 * 1024**2:
             raise ValueError("search text exceeds 1 MiB per object or 32 MiB total")
         key = hashlib.sha256(data).hexdigest()

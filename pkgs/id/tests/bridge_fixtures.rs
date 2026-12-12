@@ -180,7 +180,10 @@ fn shared_bridge_ingest_cut_matches_native_decisions_and_projection() {
         .map(|outcome| outcome.as_str().expect("outcome label"))
         .collect();
     assert_eq!(labels, expected_outcomes);
-    assert_eq!(store.waiting_ids().expect("read waiting IDs"), [] as [Hash; 0]);
+    assert_eq!(
+        store.waiting_ids().expect("read waiting IDs"),
+        [] as [Hash; 0]
+    );
 
     let authors = common::ingest::authors_of(&[a.clone(), b.clone()]);
     let canonical =
@@ -349,4 +352,189 @@ fn rust_signed_events_for_the_hosted_bridge() {
             .all(|o| matches!(o, Ingest::Accepted { .. })),
         "all three accepted: {outcomes:?}"
     );
+}
+
+/// The native fixture pin for the fork/frozen limb (#22076): the
+/// shared fixture carries the same TypeScript-signed fork bytes the
+/// hosted fork/frozen suite signs at runtime, and the native store
+/// must decide them the way the hosted stores decide their runtime
+/// pair — first header accepted, second forms the fork, the proof
+/// keeps the two lowest ids, the chain freezes at seq 0 with nothing
+/// applied, proof-header re-deliveries are duplicates, and a third
+/// rival that displaces neither proof header is refused frozen.
+///
+/// Oracle: the native decision procedure itself (`EventStore`), held
+/// to the outcomes the shared fixture pins; the hosted half is
+/// `hosted-worker/test/fork-frozen-equivalence.test.ts`.
+#[test]
+fn shared_fork_bytes_freeze_the_native_chain() {
+    let fixture = shared_vectors();
+    let fork = &fixture["bridge_fork"];
+    let events = fork["events"].as_array().expect("shared fork events");
+    assert_eq!(events.len(), 4, "shared fork fixture retains every event");
+    let bytes: Vec<Vec<u8>> = events
+        .iter()
+        .map(|event| unhex(event["bytes_hex"].as_str().expect("fork event bytes")))
+        .collect();
+    let ids: Vec<String> = events
+        .iter()
+        .map(|event| {
+            event["id_hex"]
+                .as_str()
+                .expect("fork event id")
+                .to_owned()
+        })
+        .collect();
+    for (raw, id) in bytes.iter().zip(&ids) {
+        let decoded = id::chain::decode(raw).expect("fork event decodes natively");
+        assert_eq!(hex(decoded.id.as_bytes()), *id);
+    }
+    let author_hex = fork["author_hex"].as_str().expect("fork author");
+    let first_hex = fork["proof_first_hex"]
+        .as_str()
+        .expect("proof first id")
+        .to_owned();
+    let second_hex = fork["proof_second_hex"]
+        .as_str()
+        .expect("proof second id")
+        .to_owned();
+    // The fixture pins the proof pair as the two lowest of the three
+    // seq-0 ids, in order — the third rival displaces neither header.
+    let mut seq0: Vec<&String> = ids[..3].iter().collect();
+    seq0.sort();
+    assert_eq!(*seq0[0], first_hex);
+    assert_eq!(*seq0[1], second_hex);
+    assert_ne!(*seq0[2], first_hex);
+    assert_ne!(*seq0[2], second_hex);
+
+    let storage = MemStorage::default();
+    let mut store = EventStore::open_with(&storage, WaitingLimits::default(), NOW_MS)
+        .expect("open store");
+    let outcomes = store
+        .ingest_batch(&[bytes[0].clone(), bytes[1].clone()], NOW_MS)
+        .expect("ingest the fork pair");
+    assert!(
+        matches!(&outcomes[0], Ingest::Accepted { id, .. } if hex(id.as_bytes()) == ids[0]),
+        "first header accepted: {:?}",
+        outcomes[0]
+    );
+    assert!(
+        matches!(&outcomes[1], Ingest::Fork { seq, .. } if *seq == 0),
+        "second header forms the fork at seq 0: {:?}",
+        outcomes[1]
+    );
+
+    let authors = common::ingest::authors_of(&bytes[..2]);
+    assert_eq!(authors.len(), 1);
+    assert_eq!(hex(&authors[0]), author_hex);
+    let canonical =
+        common::ingest::canonical(&store, &authors).expect("native canonical projection");
+    assert!(canonical.applied.is_empty(), "nothing at seq 0 is applied");
+    assert_eq!(canonical.chains.len(), 1);
+    let chain = canonical.chains.get(&authors[0]).expect("author chain");
+    assert_eq!(chain.next_seq, 0);
+    assert_eq!(chain.head, None);
+    assert!(chain.frozen, "the chain freezes at the fork point");
+    let (proof_seq, proof_first, proof_second) =
+        canonical.proofs.get(&authors[0]).expect("a fork proof is stored");
+    assert_eq!(*proof_seq, 0);
+    assert_eq!(hex(proof_first.as_bytes()), first_hex);
+    assert_eq!(hex(proof_second.as_bytes()), second_hex);
+
+    // The visible projection pins the same canonical record in
+    // author-neutral list form, as in the bounded ingest cut.
+    let mut projection_chains = Vec::new();
+    let mut projection_applied = Vec::new();
+    for (author, chain) in &canonical.chains {
+        let mut applied_ids = Vec::new();
+        for seq in 0..chain.next_seq {
+            let event = store
+                .event(author, seq)
+                .expect("read applied event")
+                .expect("applied event is stored");
+            applied_ids.push(hex(event.id.as_bytes()));
+        }
+        projection_chains.push(serde_json::json!({
+            "author": hex(author),
+            "next_seq": chain.next_seq,
+            "head": chain.head.map(|id| hex(id.as_bytes())),
+            "frozen": chain.frozen,
+        }));
+        projection_applied.push(serde_json::json!({
+            "author": hex(author),
+            "ids": applied_ids,
+        }));
+    }
+    let projection_proofs: Vec<String> = canonical
+        .proofs
+        .iter()
+        .map(|(author, (seq, first, second))| {
+            format!(
+                "{}:{}:{}:{}",
+                hex(author),
+                seq,
+                hex(first.as_bytes()),
+                hex(second.as_bytes())
+            )
+        })
+        .collect();
+    let projection_waiting: Vec<String> = store
+        .waiting_ids()
+        .expect("read waiting IDs")
+        .iter()
+        .map(|id| hex(id.as_bytes()))
+        .collect();
+    assert_eq!(
+        serde_json::json!({
+            "chains": projection_chains,
+            "applied": projection_applied,
+            "waiting": projection_waiting,
+            "proofs": projection_proofs,
+        }),
+        fork["visible_projection"],
+        "the visible projection pins the frozen canonical record in list form"
+    );
+
+    // Re-delivery of either proof header is a duplicate, never a
+    // second decision, and the canonical state does not move.
+    let before = common::ingest::canonical(&store, &authors).expect("canonical before");
+    for raw in &bytes[..2] {
+        let outcome = store
+            .ingest_batch(std::slice::from_ref(raw), NOW_MS)
+            .expect("re-deliver a proof header");
+        assert!(
+            matches!(&outcome[0], Ingest::Duplicate { .. }),
+            "proof header re-delivery is a duplicate: {:?}",
+            outcome[0]
+        );
+    }
+    // The third rival displaces neither proof header: refused frozen,
+    // and the recorded proof stands.
+    let third = store
+        .ingest_batch(&[bytes[2].clone()], NOW_MS)
+        .expect("ingest the third rival");
+    assert!(
+        matches!(
+            &third[0],
+            Ingest::Refused(id::event_store::Refusal::Frozen)
+        ),
+        "third rival is refused as frozen: {:?}",
+        third[0]
+    );
+    assert_eq!(
+        common::ingest::canonical(&store, &authors).expect("canonical after"),
+        before,
+        "duplicates and the frozen refusal move nothing"
+    );
+
+    // The seq-1 successor builds on a proof header: whatever label it
+    // receives, it is never applied — the frozen canonical record is
+    // unchanged after its delivery.
+    let _ = store
+        .ingest_batch(&[bytes[3].clone()], NOW_MS)
+        .expect("ingest the successor");
+    let after = common::ingest::canonical(&store, &authors).expect("canonical after successor");
+    assert_eq!(after.chains, before.chains);
+    assert_eq!(after.applied, before.applied);
+    assert_eq!(after.proofs, before.proofs);
 }

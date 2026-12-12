@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use wasmtime::{
-    Config, Engine, Instance, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
+    Config, Engine, Instance, InstancePre, Linker, Memory, Module, Store, StoreLimits,
+    StoreLimitsBuilder, TypedFunc,
 };
 
 /// Resource bounds applied to each guest invocation.
@@ -372,12 +373,26 @@ fn compiled_module(
 }
 
 /// Validated, compiled, import-free Wasm module.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Sandbox {
     engine: Engine,
     module: Module,
+    pooled_pre: Option<std::sync::Arc<InstancePre<StoreLimits>>>,
     limits: SandboxLimits,
     profile: RuntimeProfile,
+}
+
+impl std::fmt::Debug for Sandbox {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Sandbox")
+            .field("engine", &self.engine)
+            .field("module", &self.module)
+            .field("has_pooled_pre", &self.pooled_pre.is_some())
+            .field("limits", &self.limits)
+            .field("profile", &self.profile)
+            .finish()
+    }
 }
 
 /// Environment variable naming the guest-module compilation cache
@@ -699,12 +714,30 @@ impl Sandbox {
             exports.contains("plaza_snapshot") == exports.contains("plaza_restore"),
             "guest must export both `plaza_snapshot` and `plaza_restore`, or neither"
         );
+        let pooled_pre = if profile == RuntimeProfile::PooledHubV1 {
+            Some(Self::prepare_pooled(&engine, &module)?)
+        } else {
+            None
+        };
         Ok(Self {
             engine,
             module,
+            pooled_pre,
             limits,
             profile,
         })
+    }
+
+    fn prepare_pooled(
+        engine: &Engine,
+        module: &Module,
+    ) -> Result<std::sync::Arc<InstancePre<StoreLimits>>> {
+        // Keep the linker empty: it must not close over host imports or
+        // anything tied to one world's store.
+        Linker::<StoreLimits>::new(engine)
+            .instantiate_pre(module)
+            .map(std::sync::Arc::new)
+            .map_err(|e| anyhow::anyhow!("prepare import-free pooled guest: {e}"))
     }
 
     /// Create an isolated, long-lived guest instance for one world.
@@ -725,7 +758,11 @@ impl Sandbox {
         let turn = GuestTurn::default();
         arm_quanta(&mut store, std::sync::Arc::clone(&turn), self.limits.fuel);
 
-        let instance = Instance::new(&mut store, &self.module, &[]).map_err(|e| {
+        let instance = match &self.pooled_pre {
+            Some(prepared) => prepared.instantiate(&mut store),
+            None => Instance::new(&mut store, &self.module, &[]),
+        }
+        .map_err(|e| {
             anyhow::anyhow!("instantiate guest (start functions are fuel-limited): {e}")
         })?;
         // Missing getter means legacy v1. Check export presence, not just
@@ -1846,21 +1883,22 @@ mod tests {
         // Oracle: ABI.md admits only explicit v1 with exactly () -> i32;
         // each rejected benign fixture must expose its reason by type.
         let error = compile(
-            &abi_guest(
-                r#"(func (export "plaza_abi_version") (result i32) (i32.const 2))"#,
-            ),
+            &abi_guest(r#"(func (export "plaza_abi_version") (result i32) (i32.const 2))"#),
             SandboxLimits::default(),
         )
         .unwrap()
         .instantiate(7)
         .unwrap_err();
-        assert!(matches!(
-            error.downcast_ref::<AbiRefusal>(),
-            Some(AbiRefusal::UnsupportedVersion {
-                version: 2,
-                supported: 1,
-            })
-        ), "{error:#}");
+        assert!(
+            matches!(
+                error.downcast_ref::<AbiRefusal>(),
+                Some(AbiRefusal::UnsupportedVersion {
+                    version: 2,
+                    supported: 1,
+                })
+            ),
+            "{error:#}"
+        );
 
         for export in [
             r#"(global (export "plaza_abi_version") i32 (i32.const 1))"#,
@@ -1871,10 +1909,13 @@ mod tests {
                 .unwrap()
                 .instantiate(7)
                 .unwrap_err();
-            assert!(matches!(
-                error.downcast_ref::<AbiRefusal>(),
-                Some(AbiRefusal::MalformedGetter(_))
-            ), "{error:#}");
+            assert!(
+                matches!(
+                    error.downcast_ref::<AbiRefusal>(),
+                    Some(AbiRefusal::MalformedGetter(_))
+                ),
+                "{error:#}"
+            );
         }
 
         let error = compile(
@@ -1884,10 +1925,13 @@ mod tests {
         .unwrap()
         .instantiate(7)
         .unwrap_err();
-        assert!(matches!(
-            error.downcast_ref::<AbiRefusal>(),
-            Some(AbiRefusal::GetterFailed(_))
-        ), "{error:#}");
+        assert!(
+            matches!(
+                error.downcast_ref::<AbiRefusal>(),
+                Some(AbiRefusal::GetterFailed(_))
+            ),
+            "{error:#}"
+        );
     }
 
     #[test]
@@ -2039,8 +2083,10 @@ mod tests {
         // dropping one releases admission and its bytes do not survive.
         let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 2).unwrap();
         let wasm = wat::parse_str(ECHO).unwrap();
+        let module = Module::new(&engine, &wasm).unwrap();
         let runner = Sandbox {
-            module: Module::new(&engine, &wasm).unwrap(),
+            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
+            module,
             engine,
             limits: SandboxLimits::default(),
             profile: RuntimeProfile::PooledHubV1,
@@ -2072,10 +2118,12 @@ mod tests {
         let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 2).unwrap();
         let wasm = wat::parse_str(ECHO.replace("1 1)", "1 512)")).unwrap();
         let module = Module::new(&engine, &wasm).unwrap();
+        let pooled_pre = Sandbox::prepare_pooled(&engine, &module).unwrap();
         for ceiling in [8 * 1024 * 1024, 32 * 1024 * 1024] {
             let runner = Sandbox {
                 engine: engine.clone(),
                 module: module.clone(),
+                pooled_pre: Some(pooled_pre.clone()),
                 limits: SandboxLimits {
                     memory_bytes: ceiling,
                     ..SandboxLimits::default()
@@ -2088,6 +2136,32 @@ mod tests {
             assert!(world.memory.grow(&mut world.store, 1).is_err());
             assert_eq!(world.memory.size(&world.store), pages);
         }
+    }
+
+    #[test]
+    fn pooled_handle_reuses_preparation_but_world_stores_remain_distinct() {
+        let wasm = wat::parse_str(ECHO).unwrap();
+        let legacy = Sandbox::compile(&wasm, SandboxLimits::default()).unwrap();
+        assert!(legacy.pooled_pre.is_none());
+
+        let pooled = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::PooledHubV1,
+        )
+        .unwrap();
+        let clone = pooled.clone();
+        assert!(std::sync::Arc::ptr_eq(
+            pooled.pooled_pre.as_ref().unwrap(),
+            clone.pooled_pre.as_ref().unwrap(),
+        ));
+
+        let mut first = pooled.instantiate(7).unwrap();
+        let second = clone.instantiate(9).unwrap();
+        first.memory.write(&mut first.store, 60_000, &[0xa5; 32]).unwrap();
+        let mut tail = [0xff; 32];
+        second.memory.read(&second.store, 60_000, &mut tail).unwrap();
+        assert_eq!(tail, [0; 32]);
     }
 
     #[test]
@@ -2831,6 +2905,7 @@ mod tests {
                 let runner = Sandbox {
                     engine: base.engine.clone(),
                     module: base.module.clone(),
+                    pooled_pre: base.pooled_pre.clone(),
                     limits,
                     profile: base.profile,
                 };

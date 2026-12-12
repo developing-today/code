@@ -1,10 +1,18 @@
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
 import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
+import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
+import { formInput, toolbarForm } from "./forms.mjs";
+import { commandPad, commands } from "./commands.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
-const id = new URL(location.href).searchParams.get("app");
+// Only the offline build embeds this constant. Its modules are the same
+// nine repository-built files shipped in the player, with no user content.
+const edition = typeof MIDWAY_EDITION === "undefined" ? null : MIDWAY_EDITION;
+const selected = location.hash.slice(1);
+const id = edition ? (midway.has(selected) ? selected : "switchback") :
+  new URL(location.href).searchParams.get("app");
 // Keep explicit destinations on same-page app switches, including an
 // empty or unusable peer selection. Never fall back to public by accident.
 function appLink(appId) {
@@ -13,6 +21,8 @@ function appLink(appId) {
   return url.href;
 }
 const surface = $("surface");
+const game = midway.get(id);
+const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta;
 let player = 1;
@@ -29,9 +39,17 @@ const examples = {
   "recipe-scaler":"scale 4 6 1.5 cups flour", "contacts":"add abcdefgh12345678 sky",
   "timers":"start tea 4m", "poll":"ask When should we meet?", "notion":"open p1",
   "lending":"checkout DRILL-01 BORROWER-ALICE", "checklist":"add one Buy milk",
-  "irc":"/join lobby", "launchpad":"next", "light-trails":"players 3",
+  "phpbb":"topic general Weekend plans", "bridge":"bid 1C", "codenames":"as red-spymaster",
+  "notebook":"add_md intro My notebook", "core-graph":"object project Summer plans",
+  "mind-map":"add trip R Plan a trip", "sticky-didit":"note home Water the plants",
+  "cal-personal":"add 2026-12-15 09:00 30 Planning", "cal-shared":"add team 2026-12-15 09:00 30 Stand-up",
+  "sketch":"rect box 20 30", "file-explorer":"open readme.md", "jira":"create Plan a trip",
+  "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join #general", "launchpad":"next", "light-trails":"players 3",
 };
 const hints = {
+  "bridge":"Start with bid 1C, then switch seats with as e and enter bid pass.",
+  "codenames":"Choose as red-spymaster and give a clue such as clue river 2. Switch to as red-agent and enter guess 1.",
+  "lounge":"Change seats to join as another player. The local clock updates every five seconds.",
   "backgammon":"Move with 24/18, bar/22 or 3/off.",
   "farkle":"Enter k15 to keep dice 1 and 5.",
   "go":"Enter row then column, for example 44.",
@@ -49,7 +67,7 @@ const buttons = {
   "connect-four":[..."0123456"], "mancala":[..."123456"], "backgammon":["roll"],
   "reversi":["23","32","45","54"], "farkle":["roll","bank"], "go":["pass"],
   "patience":["draw","auto"], "yacht":["roll",..."12345","chance"],
-  "chip8":[..."0123456789abcdef"," "],
+
 };
 const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
 const touchLabels = {
@@ -69,14 +87,14 @@ function encode(key) {
   return encodeKeyEvent({key});
 }
 function controls(kind) {
-  const keys = Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
+  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
   $("keys").replaceChildren(...keys.map((key,i)=>{
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = touchLabels[id]?.[i] || controlLabels[key] || key;
+    b.textContent = pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key;
     b.title = key === " " ? "Space" : key;
     b.onclick = () => {
-      input(screenKeys.includes(key) ? encode(key) : key);
+      input(!pad && screenKeys.includes(key) ? encode(key) : key);
       surface.focus({preventScroll:true});
     };
     return b;
@@ -84,7 +102,7 @@ function controls(kind) {
   const note = Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
-  $("hint").textContent = note;
+  if (id !== "chip8") $("hint").textContent = pad?.hint || note;
   $("command").placeholder = Object.hasOwn(examples,id) ? examples[id] : "Enter a command";
   $("controls").hidden = false;
 }
@@ -109,7 +127,12 @@ function input(text) {
   if (typeof text !== "string") return;
   update(()=>{
     join();
-    app.update(player,text);
+    if (game) {
+      const key = gameKey(text);
+      if (key) app.update(player,key);
+    } else if (pad) {
+      for (const event of commands(id,text,app.records())) app.update(player,event);
+    } else app.update(player,text);
     if (id === "launchpad" && text === "launch") {
       const next = app.records()?.launch;
       if (next && next !== id && catalog.some(item=>item.id === next)) {
@@ -181,8 +204,105 @@ function settle() {
   }
 }
 
-function submit({form_id,action_id,values,kind,presentation_token}) {
-  input(JSON.stringify({form_id,action_id,values,kind,presentation_token}));
+function submit(payload) {
+  input(formInput(id,payload));
+}
+
+// Some document actions name a form or a view, not a raw text command.
+// Never let a toolbar label become a chat message or replace the open note.
+const commandPrompts = new Map([
+  ["mind-map/add_node",["add ","Enter add <new ID> <parent ID> <name>. The root is R."]],
+  ["mind-map/add_link",["link ","Enter link <source ID> <target ID>."]],
+  ["core-graph/object",["object ","Enter object <ID> <body>."]],
+  ["core-graph/transclude",["transclude live ","Enter transclude live <target ID> or transclude snapshot <target ID>."]],
+  ["sticky-didit/add_note",["note ","Enter note <ID> <text>."]],
+  ["sticky-didit/record_didit",["didit ","Enter didit <expectation ID> [author]."]],
+]);
+function action(name) {
+  const form = toolbarForm(id,name);
+  if (form) {
+    const target = surface.querySelector('form[data-form-id="'+form+'"]');
+    if (target) target.requestSubmit();
+    return;
+  }
+  if (id === "obsidian" && name === "toggle_graph") {
+    const graph = [...surface.querySelectorAll(".sem-panel")].find(p=>p.textContent.includes("Backlinks & Graph"));
+    if (graph) {
+      graph.tabIndex = -1;
+      graph.focus();
+      graph.scrollIntoView({block:"nearest"});
+    }
+    return;
+  }
+  if (id === "irc" && name === "list_channels") {
+    surface.querySelector(".local-channels button")?.focus();
+    return;
+  }
+  if (id === "instagram" && name === "upload_media") {
+    surface.querySelector('[name="caption"]')?.focus();
+    return;
+  }
+  const prompt = commandPrompts.get(id+"/"+name);
+  if (prompt) {
+    $("command").value = prompt[0];
+    $("hint").textContent = prompt[1];
+    $("command").focus();
+    return;
+  }
+  if ((id === "notion" && ["page","row"].includes(name)) || (id === "jira" && name === "create_issue")) {
+    const entry = $("command");
+    entry.value = id === "jira" ? "create " : name+" ";
+    entry.focus();
+    $("hint").textContent = name === "row" ? "Enter row <title> <status> <points>." : "Add a title and press Send.";
+    return;
+  }
+  input(name);
+}
+function navigate(href) {
+  if (id === "phpbb" && href.startsWith("/phpbb/board/")) {
+    const board = href.slice("/phpbb/board/".length);
+    for (const row of surface.querySelectorAll("tr")) {
+      if (row.querySelector("td")) row.hidden = row.cells[1]?.textContent !== board;
+    }
+    surface.querySelector("table")?.scrollIntoView({block:"nearest"});
+    return;
+  }
+  if (id === "obsidian") return;
+  input(href);
+}
+// Local navigation never calls the public composer or changes its room.
+function socialControls() {
+  if (id === "irc") {
+    const state = app.records();
+    const channels = document.createElement("div");
+    channels.className = "row local-channels";
+    for (const {name} of state.channels) {
+      const button = document.createElement("button");
+      button.textContent = name;
+      button.setAttribute("aria-pressed",String(name === state.active_channel));
+      button.onclick = ()=>input("/join "+name);
+      channels.append(button);
+    }
+    surface.prepend(channels);
+  } else if (id === "phpbb") {
+    // The guest's summary table only shows titles. Include the full local
+    // body and an entry point to its existing reply command under each title.
+    const topics = new Map(app.records().topics.map(topic=>[topic.id,topic]));
+    for (const row of surface.querySelectorAll("tr")) {
+      const topic = topics.get(row.cells[0]?.textContent);
+      if (!topic || !row.cells[2]) continue;
+      const body = document.createElement("p");
+      body.textContent = topic.body;
+      const reply = document.createElement("button");
+      reply.textContent = "Reply locally";
+      reply.onclick = ()=>{
+        $("command").value = "reply "+topic.id+" ";
+        $("hint").textContent = "Type your reply after the topic ID and press Send.";
+        $("command").focus();
+      };
+      row.cells[2].append(body,reply);
+    }
+  }
 }
 function paint(preserve = false) {
   settle();
@@ -190,13 +310,42 @@ function paint(preserve = false) {
   if (!view) throw new Error("Empty view");
   const parsed = parseView(view);
   const kind = renderSurface(surface,parsed,{
-    onInput:input,onAction:input,onNavigate:input,onFormResult:submit,onFormSubmit:submit,
+    onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
   });
   surface.dataset.kind = kind;
+  surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
+  socialControls();
+  if (id === "sheets" && !preserve) {
+    const expr = surface.querySelector('[name="expr"]');
+    // The original A1 example sums A1:A3, which includes itself.
+    if (expr && expr.value === "=sum(A1:A3)") expr.value = "40";
+  }
+  if (id === "instagram") {
+    const upload = surface.querySelector('[data-action="upload_media"]');
+    if (upload) upload.textContent = "Write a local caption";
+  }
+  if (id === "chip8") {
+    const state = app.records();
+    $("hint").textContent = (state.error || "Cycle "+state.cycles+" · PC 0x"+state.pc.toString(16))+" · "+pad.hint;
+  }
   if (kind === "screen" || kind === "text") {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
+    if (game) {
+      highlightBoard(surface,id);
+      // Actual monospace advances vary by OS, fallback font and zoom.
+      // Fit the unwrapped grid to the content box, including on resize.
+      const pre = surface.querySelector(".plain-pre");
+      if (pre) {
+        const available = pre.parentElement.clientWidth - 2;
+        const width = pre.getBoundingClientRect().width;
+        if (width > available && available > 0) {
+          const size = parseFloat(getComputedStyle(pre).fontSize);
+          pre.style.fontSize = Math.floor(100 * size * available / width) / 100 + "px";
+        }
+      }
+    }
   }
   // Composition slots may navigate to another bundled app. Never fetch
   // a guest-supplied module URL or grant it additional capabilities.
@@ -214,18 +363,68 @@ function paint(preserve = false) {
   return kind;
 }
 
+function gameShelf() {
+  const picker = $("games");
+  for (const [key,entry] of midway) picker.add(new Option(entry.name,key));
+  picker.value = id;
+  picker.onchange = ()=>{
+    if (edition) location.hash = picker.value;
+    else location.assign(appLink(picker.value));
+  };
+  $("offline").hidden = Boolean(edition);
+  $("midway").hidden = false;
+  // A browser may deny storage in an embedded or file:// context. Keep
+  // one in-memory checkpoint usable even in that case.
+  const slot = "id-midway/v1/"+id;
+  let checkpoint;
+  try { checkpoint = localStorage.getItem(slot); } catch {}
+  const load = $("resume");
+  load.disabled = !checkpoint || checkpoint.length > 2048;
+  $("save").onclick = ()=>{
+    checkpoint = app.snapshot();
+    load.disabled = false;
+    try {
+      localStorage.setItem(slot,checkpoint);
+      $("status").textContent = "Checkpoint saved in this browser.";
+    } catch {
+      $("status").textContent = "Checkpoint available until you leave this page.";
+    }
+    surface.focus({preventScroll:true});
+  };
+  load.onclick = ()=>{
+    update(()=>{
+      app.restore(checkpoint);
+      paused = parseTickIntervals(app.wants()).length > 0;
+      $("status").textContent = paused ? "Loaded · Resume when ready." : "Checkpoint loaded.";
+    });
+    surface.focus({preventScroll:true});
+  };
+}
+
 async function start() {
   if (!knownId(id)) throw new Error("Choose an app in Launchpad.");
-  const response = await fetch("./catalog.json");
-  if (!response.ok) throw new Error("Could not read the bundled catalog.");
-  catalog = (await response.json()).filter(entry=>knownId(entry.id));
+  if (edition) {
+    catalog = edition.catalog;
+    window.addEventListener("hashchange",()=>location.reload());
+  } else {
+    const response = await fetch("./catalog.json");
+    if (!response.ok) throw new Error("Could not read the bundled catalog.");
+    catalog = (await response.json()).filter(entry=>knownId(entry.id));
+  }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
   document.title = $("title").textContent = meta.title;
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
   const notes = unsupported.length ? "Local demo cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
-  app = await WebWasmApp.load("./apps/"+id+"-web.wasm",BigInt(Date.now()));
+  const seed = BigInt(Date.now());
+  app = edition
+    ? await WebWasmApp.instantiate(Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0)),seed)
+    : await WebWasmApp.load("./apps/"+id+"-web.wasm",seed);
+  if (id === "chip8") {
+    for (const event of commands(id,"sample")) app.update(player,event);
+    $("keys").className = "keypad";
+  }
   if (id === "launchpad") {
     for (const item of catalog) app.update(1,"add\t"+item.id+"\t"+item.title.replace(/[\t\n\r]/g," "));
   }
@@ -235,6 +434,11 @@ async function start() {
     $("seats").hidden = false;
     for (let i=1;i<=4;i++) $("seat").add(new Option("P"+i,i));
     join();
+  }
+  if (game) {
+    document.body.dataset.midway = id;
+    watchControllers(surface,id,input);
+    gameShelf();
   }
   const kind = paint();
   controls(kind);
@@ -246,14 +450,20 @@ $("seat").onchange = () => update(()=>{player = Number($("seat").value);join();}
 $("leave").onclick = () => update(()=>{if (seated.delete(player)) presence("left");});
 $("line").onsubmit = e=>{
   e.preventDefault();
-  input($("command").value);
+  const text = $("command").value;
+  if (id === "jira" && /^create\s+\S/i.test(text)) {
+    const issues = app.records().issues;
+    const next = issues.reduce((n,issue)=>Math.max(n,Number(issue.id)||0),0)+1;
+    input(JSON.stringify({kind:"Create",id:next,title:text.replace(/^create\s+/i,"")}));
+  } else input(text);
   $("command").select();
 };
 $("pause").onclick = () => { paused = !paused; syncClocks(); };
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
-  const text = encode(e.key);
+  if (game && !gameKey(e.key)) return;
+  const text = pad ? e.key : encode(e.key);
   if (text === null) return;
   e.preventDefault();
   input(text);

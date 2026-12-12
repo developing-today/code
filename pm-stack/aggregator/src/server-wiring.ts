@@ -218,9 +218,7 @@ export async function coverageSnapshot(
       fetchedAt: new Date().toISOString(),
     });
     if (result.error) {
-      console.error(
-        `[item-history-writer] weekly capture failed for cutoff ${cutoffAt}: ${result.error}`,
-      );
+      console.error(`[item-history-writer] weekly capture failed for cutoff ${cutoffAt}: ${result.error}`);
       return stored ?? next;
     }
   }

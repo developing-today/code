@@ -11,9 +11,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -119,19 +119,23 @@ fn durable_world_journal_admission_persists_across_restart() {
 
     let (first_receipt, expected_len) = {
         let (mut journal, initial) = FileJournal::open(&jpath, "world-dur").unwrap();
-        let admission = WorldJournalAdmission::durable(dir.path(), gate_with_alice_bob(), FlexReauth::new(3));
+        let admission =
+            WorldJournalAdmission::durable(dir.path(), gate_with_alice_bob(), FlexReauth::new(3));
         let out = admission
             .admit_append(&mut journal, op("op-wj-1"), &env1, &ctx("alice", TENANT_A))
             .unwrap();
         match out {
             WorldJournalAdmissionOutcome::Committed { receipt, .. } => (receipt, initial.len() + 1),
-            WorldJournalAdmissionOutcome::AlreadyCommitted { .. } => panic!("expected fresh commit"),
+            WorldJournalAdmissionOutcome::AlreadyCommitted { .. } => {
+                panic!("expected fresh commit")
+            }
         }
     };
 
     let (mut journal, entries_after_restart) = FileJournal::open(&jpath, "world-dur").unwrap();
     assert_eq!(entries_after_restart.len(), expected_len);
-    let restarted = WorldJournalAdmission::durable(dir.path(), gate_with_alice_bob(), FlexReauth::new(4));
+    let restarted =
+        WorldJournalAdmission::durable(dir.path(), gate_with_alice_bob(), FlexReauth::new(4));
 
     let replay = restarted
         .admit_append(&mut journal, op("op-wj-1"), &env1, &ctx("alice", TENANT_A))

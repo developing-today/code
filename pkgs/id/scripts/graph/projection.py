@@ -1,6 +1,8 @@
 """RDF is a derived view. Only the native verifier can produce signed assertions."""
 import hashlib
 import json
+import math
+import os
 import re
 import subprocess
 from urllib.parse import quote
@@ -78,7 +80,22 @@ def fields(add, root, data):
     visit(root, data, 0)
 
 
+def _require_collection(collection):
+    if not all(callable(getattr(collection, m, None))
+               for m in ("objects", "placement", "read")):
+        raise ValueError("expected a collection with objects/placement/read")
+
+
 def project(collection, *, verifier=None, expand=False):
+    _require_collection(collection)
+    if type(expand) is not bool:
+        raise ValueError("expand must be a boolean")
+    if verifier is not None:
+        if not isinstance(verifier, (str, os.PathLike)) \
+                or not isinstance(os.fspath(verifier), str) \
+                or not os.fspath(verifier) or "\0" in os.fspath(verifier):
+            raise ValueError("expected a non-empty verifier path")
+        verifier = os.fspath(verifier)
     objects = collection.objects()
     inventory(objects)
     store = Store()
@@ -141,12 +158,15 @@ def project(collection, *, verifier=None, expand=False):
 
 def query(store, sparql):
     # Conservative local-only profile. Refuse escapes that might hide a keyword.
+    if not isinstance(sparql, str):
+        raise ValueError("expected a SPARQL string")
     if len(sparql.encode()) > 65536 or re.search(r"service|\\[uU]", sparql, re.I):
         raise ValueError("federation and Unicode escapes disabled")
     return store.query(sparql, prefixes=PREFIXES)
 
 
 def searchable(collection):
+    _require_collection(collection)
     docs = {}
     total = 0
     for key, obj in collection.objects().items():
@@ -160,7 +180,7 @@ def searchable(collection):
             if obj["format"] == "json":
                 parsed = decode(text.encode())
                 if isinstance(parsed, dict) and parsed.get("format") == "id.atlas-note.v1":
-                    text = parsed["text"]
+                    text = parsed.get("text")
                     if not isinstance(text, str):
                         raise ValueError("malformed note")
         else:
@@ -174,6 +194,23 @@ def searchable(collection):
 
 def add_hits(store, hits):
     """Query-local numeric ranks. Never persist the query, ranks or embeddings."""
+    # Validate the whole atlas_graph.search shape before mutating the store,
+    # so a malformed later hit cannot leave earlier ranks behind.
+    if not isinstance(hits, (list, tuple)):
+        raise ValueError("expected a list of search hits")
+    for hit in hits:
+        if not isinstance(hit, dict) or set(hit) != {"id", "lexical_rank",
+                                                     "vector_rank", "score"}:
+            raise ValueError("malformed search hit")
+        if not isinstance(hit["id"], str) or not hit["id"]:
+            raise ValueError("malformed search hit id")
+        for rank in (hit["lexical_rank"], hit["vector_rank"]):
+            if rank is not None and (type(rank) is not int or rank < 1):
+                raise ValueError("malformed search hit rank")
+        score = hit["score"]
+        if score is not None and (type(score) not in (int, float)
+                                  or not math.isfinite(score)):
+            raise ValueError("malformed search hit score")
     for hit in hits:
         subject = node(hit["id"])
         for key, name in (("lexical_rank", "lexicalRank"), ("vector_rank", "vectorRank"),

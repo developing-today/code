@@ -49,6 +49,16 @@ class GraphSearchTest(unittest.TestCase):
         self.assertIsNone(hits[0]["vector_rank"])
         self.assertEqual(atlas_graph.search({"a": "car"}, "bus"), [])
 
+    def test_unbounded_binary_and_object_ids_fail_closed(self):
+        # Boundary (BE774): binary paths and object IDs are bounded,
+        # NUL-free labels, like every sibling boundary in this package.
+        with self.assertRaises(ValueError):
+            atlas_graph.search({"a": "car"}, "car", binary="x" * 4097)
+        for object_id in ("x" * 4097, "a\x00b"):
+            with self.subTest(object_id=object_id[:8]):
+                with self.assertRaises(ValueError):
+                    atlas_graph.search({object_id: "car"}, "car")
+
     def test_exact_binding_and_limits(self):
         # Oracle: stale query, invalid dimension, NaN and zero norm must fail.
         for override in [
@@ -69,6 +79,32 @@ class GraphSearchTest(unittest.TestCase):
                           {None: "car"}, {"a": b"car"}]:
             with self.assertRaises(ValueError):
                 atlas_graph.search(documents, "car")
+        # Oracle (#23444): binary/embed are validated up front like every
+        # other boundary — ValueError, never a TypeError leak from calling
+        # a non-callable embed, and never silently ignored on empty input.
+        for kwargs in [{"binary": 123}, {"binary": b"atlas"}, {"binary": ""},
+                       {"binary": "a\0b"}, {"embed": 123}, {"embed": "x"}]:
+            with self.assertRaises(ValueError):
+                atlas_graph.search({"a": "car"}, "car", **kwargs)
+            with self.assertRaises(ValueError):
+                atlas_graph.search({}, "car", **kwargs)
+
+    def test_surrogates_and_blank_identifiers_refused(self):
+        # Oracle: unencodable or blank identifiers fail closed with
+        # ValueError, never a UnicodeEncodeError leak or a blank hit ID.
+        for documents, query, kwargs in [
+            ({"a": "car"}, "ca\ud800r", {}),
+            ({"a": "ca\ud800r"}, "car", {}),
+            ({"": "car"}, "car", {}),
+            ({"  ": "car"}, "car", {}),
+            ({"a\ud800": "car"}, "car", {}),
+            ({"a": "car"}, "car", {"binary": "  "}),
+            ({}, "car", {"binary": "\ud800"}),
+            ({"a": "car"}, "car",
+             {"vectors": vectors() | {"model": "example\ud800"}}),
+        ]:
+            with self.assertRaises(ValueError):
+                atlas_graph.search(documents, query, **kwargs)
 
     def test_real_atlas_notes_index(self):
         # Oracle: inspect the actual provider's SQLite projection. Fake only
@@ -106,6 +142,14 @@ class GraphSearchTest(unittest.TestCase):
             replies.append(digest("hidden"))
             with self.assertRaises(ValueError):
                 atlas_graph.search(docs, "red", binary="atlas-search")
+
+    def test_object_id_bytes_count_toward_total_budget(self):
+        # Boundary (lane 0936-R-BE775, #23627): the 32 MiB total budget
+        # counts object-ID bytes, not only text; 8193 max-length IDs
+        # with tiny text exceed it.
+        documents = {f"{i:05d}" + "x" * 4091: "car" for i in range(8193)}
+        with self.assertRaisesRegex(ValueError, "32 MiB total"):
+            atlas_graph.search(documents, "car")
 
 
 if __name__ == "__main__":

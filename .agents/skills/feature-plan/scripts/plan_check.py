@@ -46,7 +46,7 @@ def parse(text):
             wave, step = int(found[1]), None
         elif line.startswith("## "):
             wave, step = None, None
-        elif wave and (found := re.match(r"(\d+)\. \*\*(\[P\] )?", line)):
+        elif wave is not None and (found := re.match(r"(\d+)\. \*\*(\[P\] )?", line)):
             step = {
                 "number": int(found[1]),
                 "wave": wave,
@@ -118,6 +118,11 @@ def problems(steps, package):
             if len(ns) > 1
         ]
     if package:
+        if not Path(package, "decisions").is_dir():
+            # A mistyped package path would otherwise make the
+            # citation check pass having examined nothing (#23676).
+            found.append(f"package {package} has no decisions/ directory to check")
+            return found
         cited = "\n".join(
             match[1]
             for step in steps

@@ -24,9 +24,12 @@ cp "$dest/runtime.mjs" "$dest/store/"
 python3 catalog.py --write
 web=../id/examples/roc-web-wasm
 bash "$web/build-apps.sh"
+wall=../id/examples/tutorials/notes-wall/web
+bash "$wall/build.sh"
+cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps"
-cp player/{index.html,player.mjs,player.css} "$dest/player/"
-cp "$web/web/"{renderer.mjs,runtime.mjs,styles.css} "$dest/player/"
+cp player/{index.html,player.mjs,forms.mjs,commands.mjs,player.css} "$dest/player/"
+cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
 const target = process.argv[2];

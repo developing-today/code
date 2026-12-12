@@ -67,7 +67,10 @@ size = "L"
 tier = 1
 # #22048 slice: declaration.rs property test proves suspended declarations
 # expire absolutely, retain immutable audit records, and cannot resume after
-# tick marks them stale. Heartbeat/session TTL and persistent deployment remain.
+# tick marks them stale. A live replacement also supersedes its suspended
+# predecessor without changing the filed audit record. Same-epoch activation
+# also remembers the latest live version after withdrawal. Heartbeat/session TTL
+# and persistent deployment remain.
 status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "capability model, provider security model (#5905)"
@@ -318,9 +321,9 @@ kind = "proposal"
 size = "L"
 tier = 1
 status = "partially-landed"
-sources = ["pkgs/id/book/research/charter.md", "pkgs/id/tests/bridge_fixtures.rs", "pkgs/id/hosted-worker/test/bridge-store.test.ts"]
+sources = ["pkgs/id/book/research/charter.md", "pkgs/id/tests/bridge_fixtures.rs", "pkgs/id/hosted-worker/test/bridge-store.test.ts", "pkgs/id/hosted-worker/test/three-store-equivalence.test.ts", "pkgs/id/hosted-worker/test/three-store-remainder.test.ts"]
 depends_on = "signed inputs, bounded waiting policy, fixed clock and finite causal cut"
-evidence = "#22076 adds one byte-exact native/hosted ingest cut covering out-of-order wait/release, duplicate delivery, invalid signature refusal and canonical chain projection. This is partial: no full authorization policy snapshot, visible application projection, fork/frozen equivalence, or broad policy matrix."
+evidence = "#22076 adds one byte-exact native/hosted ingest cut covering out-of-order wait/release, duplicate delivery, invalid signature refusal and canonical chain projection. Continued on #22076: PR #23217 pinned the policy snapshot and visible projection in the shared fixture (cargo bridge_fixtures and node bridge-store suites pass); PR #23561 added the D1 store as third oracle over the identical signed bytes plus the loopback trace (interrupted batch, reordered note, duplicate reply, repeated transfer); the remainder suite pins the sync-layer limbs — a resume watermark never implies a server receipt, an unauthenticated pull is denied, and unsupported envelope formats (header version other than 1, foreign domain tag) are explicitly flagged as malformed refusals on both hosted stores. This is partial: no full authorization policy snapshot, visible application projection, fork/frozen equivalence, or broad policy matrix."
 unblocks = "cross-backend conformance, operations parity scripts; IDEA-0630"
 issues = [22076]
 
@@ -3873,8 +3876,8 @@ area = "worlds-and-runtime"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/research/research-playbook.md", "pkgs/id/scripts/test_app_transcript_oracles.py"]
+status = "landed"
+sources = ["pkgs/id/book/research/research-playbook.md", "pkgs/id/scripts/test_app_transcript_oracles.py", "https://github.com/dezren39/fleet/actions/runs/48954494973/job/150569210008"]
 depends_on = "evidence/app-vectors.json"
 unblocks = "app implementation acceptance"
 issues = [22332]
@@ -4041,8 +4044,8 @@ area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/research/graph.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/research/graph.md#verified-crdt-fixtures"]
 depends_on = "B14 matrix, conflict artifacts"
 unblocks = "shared text, mind-map tree merge policy"
 issues = [22345]
@@ -4321,7 +4324,7 @@ area = "platform-and-language"
 kind = "todo"
 size = "M"
 tier = 3
-status = "partially-landed"
+status = "landed"
 sources = ["pkgs/id/crates/id-events/src/idset.rs:61", "pkgs/id/crates/id-events/src/idset/project.rs"]
 depends_on = "idset expansion (landed)"
 unblocks = "set-size queries for routing decisions"
@@ -4806,13 +4809,13 @@ issues = [22396]
 [[idea]]
 id = "IDEA-0342"
 title = "Use the Roc platform ABI version to negotiate versions"
-statement = "The runner accepts and allowlists plaza_abi_version() for backward compatibility but does not yet use the returned value to negotiate versions."
+statement = "The runner admits explicit ABI v1 and legacy guests without plaza_abi_version(); it refuses a different explicit version before plaza_init with a diagnostic naming the guest and supported versions. This does not activate binary v2."
 area = "platform-and-language"
 kind = "proposal"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/examples/roc-world/ABI.md:14"]
+status = "landed"
+sources = ["pkgs/id/examples/roc-world/ABI.md", "pkgs/id/crates/id-worlds/src/sandbox.rs", "https://github.com/developing-today/code/pull/22474", "https://github.com/developing-today/code/pull/22491"]
 depends_on = "ABI specification (landed)"
 unblocks = "safe evolution of the Roc guest ABI; IDEA-0609, IDEA-0613, IDEA-0650"
 issues = [22397]

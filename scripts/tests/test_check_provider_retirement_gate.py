@@ -325,6 +325,72 @@ class TestCheckProviderRetirementGate(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("failing closed", result.stderr)
 
+    def test_help_with_junk_is_usage_error(self):
+        # #23807: --help anywhere but alone swallows the malformed
+        # command line and exits 0.
+        for args in (
+            ["--help", "--bogus"],
+            ["--help", "extra"],
+            ["provider", "--help"],
+        ):
+            result = run_gate(args)
+            self.assertEqual(result.returncode, 2, (args, result.stdout, result.stderr))
+
+    def _isolated_default_env(self, tmp):
+        root = Path(tmp) / "repo"
+        (root / "scripts").mkdir(parents=True)
+        isolated = root / "scripts" / SCRIPT.name
+        isolated.write_text(SCRIPT.read_text())
+        home = Path(tmp) / "home"
+        home.mkdir()
+        env = os.environ.copy()
+        env["HOME"] = str(home)
+        env["XDG_CONFIG_HOME"] = str(home / "config")
+        env["XDG_DATA_HOME"] = str(home / "data")
+        env["XDG_STATE_HOME"] = str(home / "state")
+        return isolated, home, env
+
+    def test_empty_xdg_is_usage_error(self):
+        # #23807: explicitly-empty XDG_CONFIG_HOME must not silently
+        # default to $HOME/.config.
+        with tempfile.TemporaryDirectory(prefix="retirement-gate-") as tmp:
+            isolated, home, env = self._isolated_default_env(tmp)
+            cfg_dir = home / ".config" / "opencode"
+            cfg_dir.mkdir(parents=True)
+            (cfg_dir / "opencode.jsonc").write_text("{}\n")
+            env["XDG_CONFIG_HOME"] = ""
+            result = subprocess.run(
+                ["bash", str(isolated), "opencode-route"],
+                text=True,
+                capture_output=True,
+                check=False,
+                env=env,
+            )
+            self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+            self.assertIn("XDG_CONFIG_HOME is explicitly empty", result.stderr)
+
+    def test_fifo_default_candidate_fails_closed(self):
+        # #23807: a default candidate that exists as a FIFO is an
+        # unchecked config, not a silent skip beside a clean one.
+        with tempfile.TemporaryDirectory(prefix="retirement-gate-") as tmp:
+            isolated, home, env = self._isolated_default_env(tmp)
+            fifo_dir = home / "config" / "opencode"
+            fifo_dir.mkdir(parents=True)
+            os.mkfifo(fifo_dir / "opencode.jsonc")
+            clean_dir = home / ".local" / "state" / "opencode"
+            clean_dir.mkdir(parents=True)
+            (clean_dir / "opencode-runtime.jsonc").write_text("{}\n")
+            result = subprocess.run(
+                ["bash", str(isolated), "opencode-route"],
+                text=True,
+                capture_output=True,
+                check=False,
+                env=env,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+            self.assertIn("not a regular file", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

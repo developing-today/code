@@ -73,3 +73,11 @@ test("oracle: external text is read on demand, same origin and byte exact", asyn
   await assert.rejects(readMessage(item,async()=>new Response("short")),/Incomplete/);
   await assert.rejects(readMessage(item,async()=>new Response(null,{status:404})),/unavailable/);
 });
+
+test("topic titles round-trip as text and cannot leak into replies or other rooms", async () => {
+  const { postText } = await import("../community/panel.mjs");
+  assert.equal(postText("forum"," Travel ","Day one"), "Travel\n\nDay one");
+  assert.equal(postText("forum","Travel","  "), "  ");
+  assert.equal(postText("forum","Travel","Yes","parent"), "Yes");
+  assert.equal(postText("chat","Travel","Hello"), "Hello");
+});

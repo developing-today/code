@@ -496,18 +496,22 @@ class WrongShapeTests(unittest.TestCase):
             self.assertEqual((state_dir / "state.json").read_text(), "[1, 2, 3]")
 
 
-
 class FetchIssuesGhPagination(unittest.TestCase):
     """#23346: multi-page gh output must retain every page's issues."""
 
     def _issue(self, n):
-        return {"number": n, "state": "open", "title": f"t{n}",
-                "updated_at": NOW1,
-                "html_url": f"https://github.com/o/r/issues/{n}"}
+        return {
+            "number": n,
+            "state": "open",
+            "title": f"t{n}",
+            "updated_at": NOW1,
+            "html_url": f"https://github.com/o/r/issues/{n}",
+        }
 
     def _fetch(self, stdout):
         from unittest.mock import patch
         import subprocess as sp
+
         done = sp.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr="")
         with patch.object(check_issues.subprocess, "run", return_value=done) as run:
             issues = check_issues.fetch_issues_gh("o/r")
@@ -518,22 +522,320 @@ class FetchIssuesGhPagination(unittest.TestCase):
 
     def test_multiple_pages_all_retained(self):
         # --slurp shape: one outer array wrapping each page array.
-        stdout = json.dumps([[self._issue(1), self._issue(2)],
-                             [self._issue(3)],
-                             [{**self._issue(4), "pull_request": {}}]])
+        stdout = json.dumps(
+            [
+                [self._issue(1), self._issue(2)],
+                [self._issue(3)],
+                [{**self._issue(4), "pull_request": {}}],
+            ]
+        )
         self.assertEqual([i["number"] for i in self._fetch(stdout)], [1, 2, 3])
 
     def test_single_page_and_empty(self):
-        self.assertEqual([i["number"] for i in self._fetch(json.dumps([[self._issue(1)]]))], [1])
+        self.assertEqual(
+            [i["number"] for i in self._fetch(json.dumps([[self._issue(1)]]))], [1]
+        )
         self.assertEqual(self._fetch(json.dumps([[]])), [])
 
     def test_unparseable_still_fetch_error(self):
         from unittest.mock import patch
         import subprocess as sp
+
         done = sp.CompletedProcess(args=[], returncode=0, stdout="[][]", stderr="")
         with patch.object(check_issues.subprocess, "run", return_value=done):
             with self.assertRaises(check_issues.FetchError):
                 check_issues.fetch_issues_gh("o/r")
+
+
+class BoundaryTests23925(unittest.TestCase):
+    """#23925: --now validation, unreadable inputs, vacuous inventory."""
+
+    def _argv(self, td, inventory_text=INVENTORY, now=NOW1, fixture=None):
+        td = Path(td)
+        inventory = td / "inv.yaml"
+        inventory.write_text(inventory_text)
+        fixture_path = td / "fixture.json"
+        fixture_path.write_text(
+            json.dumps(
+                fixture
+                if fixture is not None
+                else {"dezren39/hatch-personal": [], "developing-today/code": []}
+            )
+        )
+        return [
+            "--inventory",
+            str(inventory),
+            "--state-dir",
+            str(td / "state"),
+            "--fixture",
+            str(fixture_path),
+            "--now",
+            now,
+        ]
+
+    def test_garbage_and_future_now_exit_2_without_writes(self):
+        import tempfile
+
+        for bad in (
+            "garbage",
+            "2999-01-01T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-11-01 00:00:00",
+            "",
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(check_issues.main(self._argv(td, now=bad)), 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+    def test_missing_inventory_and_fixture_exit_2_not_traceback(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td)
+            argv[1] = str(Path(td) / "missing.yaml")
+            self.assertEqual(check_issues.main(argv), 2)
+            argv = self._argv(td)
+            argv[5] = str(Path(td) / "missing.json")
+            self.assertEqual(check_issues.main(argv), 2)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_empty_inventory_refuses_vacuous_pass(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td, inventory_text="", fixture={})
+            self.assertEqual(check_issues.main(argv), 2)
+            self.assertFalse(list((Path(td) / "state").glob("report-*.md")))
+
+
+class BoundaryTests23976(unittest.TestCase):
+    """#23976: duplicate options are usage errors, not last-won."""
+
+    def test_duplicate_options_exit_2_without_writes(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23925()._argv(td)
+            for dup in (
+                ["--inventory", argv[1]],
+                ["--now", NOW1],
+                ["--state-dir", str(Path(td) / "other")],
+                ["--fixture", argv[5]],
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    check_issues.main(argv + dup)
+                self.assertEqual(ctx.exception.code, 2, dup)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_abbreviated_option_is_usage_error(self):
+        with self.assertRaises(SystemExit) as ctx:
+            check_issues.main(["--invent", "x.yaml"])
+        self.assertEqual(ctx.exception.code, 2)
+
+
+class WriteGuardTests24105(unittest.TestCase):
+    """#24105: state-dir mkdir and report/state writes are named
+    exit-2 errors, never tracebacks."""
+
+    def test_state_dir_under_a_file_exits_2(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23925()._argv(td)
+            blocker = Path(td) / "blocker"
+            blocker.write_text("not a dir")
+            argv[3] = str(blocker / "state")
+            self.assertEqual(check_issues.main(argv), 2)
+
+    def test_unwritable_state_write_exits_2(self):
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23925()._argv(td)
+            real_write = Path.write_text
+
+            def flaky(self, *a, **kw):
+                if self.name == "state.json":
+                    raise OSError("disk full (test)")
+                return real_write(self, *a, **kw)
+
+            with patch.object(Path, "write_text", flaky):
+                self.assertEqual(check_issues.main(argv), 2)
+
+
+class InventoryValidationTests24104(unittest.TestCase):
+    """#24104: bogus override/repo class/watch and duplicate
+    overrides are named FetchErrors, never silent last-won."""
+
+    def _inv(self, overrides="", repo_lines="    class: owned\n    watch: issues\n"):
+        return (
+            "version: 1\noverrides:\n"
+            + overrides
+            + "repos:\n  - name: acme/widgets\n"
+            + repo_lines
+        )
+
+    def test_bogus_override_watch_rejected(self):
+        inv = self._inv("  acme/widgets:\n    watch: bogus-watch\n")
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_bogus_override_class_rejected(self):
+        inv = self._inv("  acme/widgets:\n    class: bogus-class\n")
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_duplicate_override_header_rejected(self):
+        inv = self._inv(
+            "  acme/widgets:\n    watch: inventory-only\n"
+            "  acme/widgets:\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_duplicate_override_key_rejected(self):
+        inv = self._inv(
+            "  acme/widgets:\n    watch: issues\n    watch: inventory-only\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_bogus_repo_watch_and_duplicate_repo_key_rejected(self):
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(self._inv(repo_lines="    watch: sometimes\n"))
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(
+                self._inv(repo_lines="    watch: issues\n    watch: issues\n")
+            )
+
+    def test_duplicate_repo_entry_rejected(self):
+        # #24140: duplicate repos: entries double-watched silently.
+        for second in ("acme/widgets", "Acme/Widgets"):
+            inv = self._inv() + (
+                f"  - name: {second}\n    class: fork\n    watch: issues\n"
+            )
+            with self.assertRaises(check_issues.FetchError, msg=second):
+                check_issues.parse_inventory(inv)
+
+    def test_valid_override_still_wins(self):
+        inv = self._inv("  acme/widgets:\n    watch: inventory-only\n")
+        self.assertEqual(check_issues.parse_inventory(inv), [])
+
+
+class OverrideCaseTests24174(unittest.TestCase):
+    """#24174: case-mismatched override wins; case-variant
+    duplicate overrides rejected."""
+
+    def test_case_mismatched_override_unwatches(self):
+        inv = (
+            "overrides:\n  Acme/Widgets:\n    watch: inventory-only\n"
+            "repos:\n  - name: acme/widgets\n"
+            "    class: owned\n    watch: issues\n"
+        )
+        self.assertEqual(check_issues.parse_inventory(inv), [])
+
+    def test_case_variant_duplicate_override_rejected(self):
+        inv = (
+            "overrides:\n  a/b:\n    watch: issues\n"
+            "  A/B:\n    watch: inventory-only\n"
+            "repos:\n  - name: a/b\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+
+class PriorStateCaseTests24195(unittest.TestCase):
+    """#24195: persisted-state lookup is case-insensitive; an
+    inventory case change must not re-baseline and drop the delta,
+    and state must not accumulate case-variant duplicate keys."""
+
+    INV = "repos:\n  - name: Owner/Repo\n    class: owned\n    watch: issues\n"
+
+    def _prior(self, key="owner/repo"):
+        entry = {
+            "watermark": None,
+            "issues": {"1": check_issues.normalize_issue(issue(1, repo="Owner/Repo"))},
+        }
+        return {"version": 1, "repos": {key: entry}}
+
+    def test_case_changed_spelling_reports_delta_not_baseline(self):
+        fetch = fetch_from(
+            {
+                "Owner/Repo": [
+                    issue(1, repo="Owner/Repo"),
+                    issue(2, "new", repo="Owner/Repo"),
+                ]
+            }
+        )
+        state, lines, had_error = check_issues.run_check(
+            self.INV, self._prior(), fetch, NOW2
+        )
+        self.assertFalse(had_error)
+        report = "\n".join(lines)
+        self.assertIn("- new: #2 new", report)
+        self.assertNotIn("baseline:", report)
+        # Migrated to the current spelling; no stale duplicate key.
+        self.assertEqual(list(state["repos"]), ["Owner/Repo"])
+
+    def test_case_variant_duplicate_state_keys_fail_closed(self):
+        prior = self._prior()
+        prior["repos"]["Owner/Repo"] = dict(prior["repos"]["owner/repo"])
+        fetch = fetch_from({"Owner/Repo": [issue(1, repo="Owner/Repo")]})
+        state, lines, had_error = check_issues.run_check(self.INV, prior, fetch, NOW2)
+        self.assertTrue(had_error)
+        self.assertIn("case-variant duplicate", "\n".join(lines))
+        self.assertEqual(sorted(state["repos"]), ["Owner/Repo", "owner/repo"])
+
+
+class FixtureCaseTests24221(unittest.TestCase):
+    """#24221: fixture lookup is case-insensitive; case-variant
+    duplicate fixture keys fail closed."""
+
+    def test_case_variant_inventory_spelling_finds_fixture(self):
+        got = check_issues.fetch_issues_fixture(
+            "Owner/Repo", {"owner/repo": [issue(1, repo="owner/repo")]}
+        )
+        self.assertEqual([i["number"] for i in got], [1])
+
+    def test_case_variant_duplicate_fixture_keys_rejected(self):
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.fetch_issues_fixture(
+                "owner/repo", {"owner/repo": [], "Owner/Repo": []}
+            )
+
+    def test_absent_repo_still_fetch_error(self):
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.fetch_issues_fixture("a/b", {"c/d": []})
+
+
+class DuplicateNumberTests24224(unittest.TestCase):
+    """#24224: duplicate issue numbers in one fetch fail closed
+    instead of silently last-winning."""
+
+    def test_diff_repo_rejects_duplicates(self):
+        cur = [
+            check_issues.normalize_issue(issue(1)),
+            check_issues.normalize_issue(issue(1, state="closed")),
+        ]
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.diff_repo(None, cur)
+
+    def test_run_check_reports_error_and_preserves_prior(self):
+        inv = "repos:\n  - name: a/b\n    class: owned\n    watch: issues\n"
+        prior_entry = {
+            "watermark": None,
+            "issues": {"1": check_issues.normalize_issue(issue(1, repo="a/b"))},
+        }
+        prior = {"version": 1, "repos": {"a/b": prior_entry}}
+        fetch = fetch_from(
+            {"a/b": [issue(1, repo="a/b"), issue(1, state="closed", repo="a/b")]}
+        )
+        state, lines, had_error = check_issues.run_check(inv, prior, fetch, NOW2)
+        self.assertTrue(had_error)
+        self.assertIn("duplicate issue number #1", "\n".join(lines))
+        self.assertEqual(state["repos"]["a/b"], prior_entry)
+
 
 if __name__ == "__main__":
     unittest.main()

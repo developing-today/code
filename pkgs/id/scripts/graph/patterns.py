@@ -13,7 +13,10 @@ STRUCTURAL = frozenset({
 
 class _Reader:
     def __init__(self, collection):
-        self.db = collection.db
+        db = getattr(collection, "db", None)
+        if db is None or not callable(getattr(db, "execute", None)):
+            raise ValueError("expected a collection with a database")
+        self.db = db
         self.remaining = 100000
         self.bytes = 64 << 20
 
@@ -62,6 +65,9 @@ def show(collection, key):
 
 def candidates(pattern, reverse):
     """Only structural keys vary the fixed SQL. Every user value is bound."""
+    _validate_pattern(pattern)
+    if type(reverse) is not bool:
+        raise ValueError("reverse must be a boolean")
     sql = """SELECT id,descriptor FROM objects
              WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'"""
     params = []
@@ -89,14 +95,28 @@ def _validate_pattern(pattern):
     limit>1000 exceeds the documented bound, and an unknown direction
     silently widens to either-orientation matching.
     """
+    if not all(hasattr(pattern, field) for field in (
+            "left", "edge", "right", "relation", "direction",
+            "filters", "returns", "limit")):
+        raise ValueError("expected a MATCH pattern")
     if isinstance(pattern.limit, bool) or not isinstance(pattern.limit, int) \
             or not 1 <= pattern.limit <= 1000:
         raise ValueError("expected LIMIT between 1 and 1000")
     if pattern.direction not in ("out", "in", "either", "undirected"):
         raise ValueError(f"unknown MATCH direction: {pattern.direction!r}")
+    def within(value, limit):
+        # Surrogate text refuses like any oversized name (#23564), never
+        # leaking UnicodeEncodeError from the byte-length check.
+        try:
+            return len(value.encode()) <= limit
+        except UnicodeEncodeError:
+            return False
+
     def name(value):
-        return isinstance(value, str) and value.strip() \
-            and len(value.encode()) <= 128
+        # Exact spelling (#23666), mirroring parse(): no padded or
+        # control-character lookalike identifiers in direct Patterns.
+        return isinstance(value, str) and value == value.strip() and value \
+            and value.isprintable() and within(value, 128)
 
     variables = [pattern.left, pattern.edge, pattern.right]
     if not all(name(v) for v in variables) or len(set(variables)) != 3:
@@ -109,8 +129,8 @@ def _validate_pattern(pattern):
         raise ValueError("at most 16 filters")
     if not isinstance(pattern.returns, (list, tuple)):
         raise ValueError("expected a list of return fields")
-    if len(pattern.returns) > 32:
-        raise ValueError("at most 32 return fields")
+    if not 1 <= len(pattern.returns) <= 32:
+        raise ValueError("expected 1 to 32 return fields")
     bound = set(variables)
     for entry in pattern.filters:
         if not isinstance(entry, (list, tuple)) or len(entry) != 3:
@@ -122,7 +142,7 @@ def _validate_pattern(pattern):
             raise ValueError("expected a filter field of at most 128 bytes")
         if not (type(value) is bool
                 or (type(value) is int and abs(value) <= 2**53 - 1)
-                or (isinstance(value, str) and len(value.encode()) <= 4096)):
+                or (isinstance(value, str) and within(value, 4096))):
             raise ValueError(
                 "expected boolean, safe integer or string up to 4096 bytes")
     seen = set()
