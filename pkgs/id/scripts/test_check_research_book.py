@@ -105,6 +105,39 @@ class CheckTests(unittest.TestCase):
         )
         check(None)
 
+    def test_multiline_and_html_link_destinations_are_verified(self):
+        # Line endings inside an inline link, a definition destination
+        # on the next line, and raw HTML href/src all render as links,
+        # so a missing target in any of those forms must be reported,
+        # not skipped (#23688).
+        forms = (
+            "[x](\nmissing.md)",
+            '[x](missing.md\n"Title")',
+            '[x](missing.md "Title\nmore")',
+            "[x](missing.md\n)",
+            "[x][r]\n\n[r]:\n  missing.md",
+            '<a href="missing.md">x</a>',
+            "<a href='missing.md'>x</a>",
+            '<img src="missing.png">',
+            '<A HREF = "missing.md">x</A>',
+        )
+        for form in forms:
+            with self.subTest(form=form):
+                (self.book / "research/alpha.md").write_text(
+                    "# Alpha\n\n" + form + "\n"
+                )
+                with self.assertRaisesRegex(SystemExit, "missing or out-of-tree"):
+                    check(None)
+
+    def test_multiline_and_html_links_to_listed_chapters_pass(self):
+        (self.book / "research/alpha.md").write_text(
+            '# Alpha\n\n[beta](\nbeta.md) [again](beta.md\n"Beta")\n'
+            '<a href="beta.md">beta</a> [ref][r]\n\n[r]:\n  beta.md\n'
+            "```\n[x](\nmissing.md)\n<a href=\"missing.md\">x</a>\n```\n"
+            '[not a link](\n\nmissing.md) <a data-href="missing.md">x</a>\n'
+        )
+        check(None)
+
     def test_titled_summary_entry_is_recognised(self):
         (self.book / "SUMMARY.md").write_text(
             '- [Alpha](research/alpha.md "Alpha")\n'

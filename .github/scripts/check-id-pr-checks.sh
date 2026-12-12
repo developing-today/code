@@ -38,6 +38,14 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [ ! -f "$1" ]; }; }; then
+  echo "usage: check-id-pr-checks.sh [list-file]" >&2
+  exit 2
+fi
+if [[ -n ${ID_FLAKE_CHECKS_FILE:-} && ! -f $ID_FLAKE_CHECKS_FILE ]]; then
+  echo "check-id-pr-checks: ID_FLAKE_CHECKS_FILE '$ID_FLAKE_CHECKS_FILE' is not a regular file" >&2
+  exit 2
+fi
 list_file="${1:-$repo_root/.github/scripts/id-pr-checks.txt}"
 
 excluded=(

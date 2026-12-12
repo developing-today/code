@@ -37,8 +37,18 @@
 #       root (named on stdout); 2 = a package directory holds no crate.
 set -euo pipefail
 
+if [ "$#" -ge 1 ] && { [ -z "$1" ] || [ ! -d "$1" ]; }; then
+  echo "usage: check-rust-module-reach.sh [REPO_ROOT [PACKAGE_DIR...]]" >&2
+  exit 2
+fi
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 shift || true
+for pkg in "$@"; do
+  if [ -z "$pkg" ]; then
+    echo "usage: check-rust-module-reach.sh [REPO_ROOT [PACKAGE_DIR...]]" >&2
+    exit 2
+  fi
+done
 
 exec python3 -I - "$ROOT" "$@" <<'PYEOF'
 import re
