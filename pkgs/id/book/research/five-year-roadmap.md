@@ -37,6 +37,34 @@ Give the owners of [#24341](https://github.com/developing-today/code/issues/2434
 3. Export the reference-only deck. Inspect the saved data and diagnostics for quoted text and context. The question may remain visible. Check a retained copy separately with explicit consent. Reopen an old v1 deck to catch accidental migration loss.
 4. Revoke permission while a result is warm. Reopen from the shelf and from a graph explanation. Preserve the reader’s grade and question, report the source unavailable and never substitute the identical public passage. Repeat after replacing the source revision, switching readers and going offline without verified local content.
 
+### A larger trial after the first handoff
+
+Make the next two comparisons independently. The first changes the software release while keeping the saved work fixed. The second changes the number of simultaneous clients while keeping the guest code and input tape fixed. Changing both at once makes a failed continuation hard to explain.
+
+| Trial | Hold fixed | Change | Evidence that decides the next implementation |
+| --- | --- | --- | --- |
+| Move a save through an update | A real edit, an exported file, the next user action and the original result | Old to new, new to old, then a damaged file on a clean profile | Compare the model and visible result. A refusal keeps the current document editable. Record unsupported directions explicitly before recommending an upgrade. |
+| Carry a grade to another shell | The selected revision, opaque card ID, reader and prior grade | Web to terminal to egui, then remove the grant | Present one due date after retry. A stale answer must never be substituted from a different publication. A manually retained answer stays visibly marked as a copy. |
+| Size the world host | Same seed, rules, clock, seat IDs and interruption points | 2 to 128 players across two-seat rooms, then 64, 128 and 256 members in one room as a separate experiment | Measure end-to-end commit, recovery and slow-reader delay. Stop growth on any state divergence. If only fan-out suffers, compare batched delivery with per-reader delivery before replacing the simulation engine. |
+
+For each trial publish the exact tested revision, user commands, state comparison, observed ceiling and next unmeasured condition. Keep [the pickup sequence](ordered-pickup.md#changes-after-the-december-12-census) current as evidence arrives.
+
+### What the two-seat trial established
+
+The [endurance run](https://github.com/developing-today-forks/fleet/actions/runs/49032829388/job/150820668618) used [the same two compiled Roc games](https://github.com/developing-today/code/blob/ab23c112768cb5b8328b088262c6054340ec23dc/pkgs/id/examples/roc-web-wasm/test/room-continuation.md) in a separate local test service. Each level waited for every room to finish a round before starting another. The smallest level ran only Loomdeep. Larger levels split rooms equally between Loomdeep and Tide Lines.
+
+| Players | Rooms | Committed updates | Player commands | Input to commit p95 | Reconnect p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 1 | 320 | 16 | 2.68 ms | 55.12 ms |
+| 8 | 4 | 1,280 | 672 | 1.70 ms | 63.59 ms |
+| 32 | 16 | 5,120 | 2,688 | 4.39 ms | 79.63 ms |
+| 64 | 32 | 10,240 | 5,376 | 6.53 ms | 109.95 ms |
+| 128 | 64 | 262,144 | 136,384 | 7.73 ms | 149.50 ms |
+
+Each of the first four levels ran 320 events per room. The last ran 4,096, including 125,760 clock ticks across all rooms. It killed and restarted the host five times, recovered 320 lost acknowledgements, and measured 640 player reconnects. No game diverged, the idle samples showed no further game updates and the host peaked at 103,792 KiB RSS. The two-player input sample contains only 16 player commands. Its p95 is the maximum.
+
+Repeat before setting a latency target. The [shorter 128-player trial](https://github.com/developing-today-forks/fleet/actions/runs/49032223604/job/150818697416) observed 12.48 ms to commit and 204.89 ms to reconnect at p95. Different runners and durations can change those results. The 128-player step is the highest tested. The failure threshold, a single shared world and players on a wide-area network remain unmeasured.
+
 ## Five decisions, one per year
 
 | By December | User outcome | Evidence required to continue | If the experiment falls short |

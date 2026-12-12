@@ -7,6 +7,7 @@ import { formInput, toolbarForm } from "./forms.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
 import { commandPad, commands } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
+import { mountScorebook } from "./club/scores.mjs";
 import { clubBoard } from "./club/view.mjs";
 import { installHold } from "./hold.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
@@ -44,7 +45,7 @@ const drawTiles = game && makeTiles(keys=>{
 let illustrated = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
-let app, catalog, meta;
+let app, catalog, meta, scorebook, cpuTimer;
 let player = 1;
 let paused = false;
 let cancelHold = () => {};
@@ -139,10 +140,15 @@ function controls(kind) {
     $("command").setAttribute("aria-label","12 instruction program");
     $("line").after(loomGuide());
   }
+  if (game?.playhouse) {
+    $("hint").textContent+=" Before your first move, tap Level to choose difficulty"+
+      (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats. B auto is for practice in the terminal.");
+  }
   $("controls").hidden = false;
 }
 
 function clearTimers() {
+  clearTimeout(cpuTimer);
   for (const handle of clocks.values()) clearInterval(handle);
   for (const handle of alarms.values()) clearTimeout(handle);
   clocks.clear();
@@ -167,7 +173,8 @@ function input(text) {
         ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : gameKey(text);
-      if (key) app.update(player,key);
+      // The practice shortcut for replay tests never drives a ranked human seat.
+      if (key && !(game.playhouse && key==="b")) app.update(player,key);
     } else if (pad) {
       for (const event of commands(id,text,app.records())) app.update(player,event);
     } else app.update(player,text);
@@ -191,7 +198,23 @@ function join() {
 function tick(ms) {
   update(()=>app.sendHostEvent({cap:"time.tick",interval:ms,now:Date.now()}));
 }
+// One visible turn per timer lets players watch each opponent. Resume
+// from guest records after a load, tab switch, or return from the shelf.
+function syncComputer() {
+  clearTimeout(cpuTimer);
+  if (!game?.playhouse || restoring || browsing || document.hidden || !app.records().cpu) return;
+  cpuTimer=setTimeout(()=>{
+    if (document.hidden || browsing || !app.records().cpu) return;
+    const before=app.snapshot();
+    input("c");
+    if (app.snapshot()===before) {
+      clearTimeout(cpuTimer);
+      $("status").textContent="Computer turn stopped. Load a checkpoint or restart.";
+    }
+  },480);
+}
 function syncClocks() {
+  syncComputer();
   intervals = [...new Set(parseTickIntervals(app.wants()))].slice(0,8);
   if (id === "loomdeep" && !intervals.length) paused = false;
   $("pause").hidden = $("step").hidden = intervals.length === 0;
@@ -353,6 +376,7 @@ function paint(preserve = false) {
     preserveFormState:preserve,
   });
   surface.dataset.kind = kind;
+  if (scorebook) scorebook.sync(app.records());
   if (id === "basalt-borough") {
     const state = app.records();
     renderBorough(surface,state,input);
@@ -378,7 +402,7 @@ function paint(preserve = false) {
     surface.style.setProperty("--columns",String(columns));
     if (game) {
       const pre = surface.querySelector(".plain-pre");
-      const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated)
+      const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated,scorebook?.style())
         : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
       $("graphics").hidden = !availableArt;
@@ -479,21 +503,23 @@ function gameShelf(instantiate) {
     try {
       if (writing) {
         const seed = $("deal").hidden ? undefined : new URL($("deal-url").value).searchParams.get("seed");
-        const durable = await bank.save(name,app.snapshot(),seed,instantiate);
+        const durable = await bank.save(name,app.snapshot(),seed,instantiate,scorebook.seats());
         status.textContent = durable ? "Saved to "+name+" in this browser." :
           "Storage unavailable. "+name+" is saved only until you leave this page.";
       } else {
         restoring = true;
         syncClocks();
         const restored = await bank.load(name,instantiate);
-        const previous = app, wasPaused = paused;
+        const previous = app, wasPaused = paused, order=scorebook.seats();
         try {
           app = restored.app;
+          scorebook.restoreSeats(restored.order);
           paused = parseTickIntervals(app.wants()).length > 0;
           paint();
         } catch (error) {
           app = previous;
           paused = wasPaused;
+          scorebook.restoreSeats(order);
           paint();
           throw error;
         }
@@ -682,6 +708,10 @@ async function start() {
     document.body.dataset.midway = id;
     watchControllers(surface,id,input);
     gameShelf(instantiate);
+    scorebook=mountScorebook({
+      id, game, host:$("scorebook"), redraw:()=>paint(true),
+      online:!edition && document.body.dataset.league==="1",
+    });
     if (game.family) {
       document.body.dataset.family=game.family;
       $("keys").classList.add("club-keys");
