@@ -60,6 +60,22 @@ for bad_pin in ' nightly-2026-10-04 ' '' 'garbage'; do
   fi
 done
 
+# Inherited git redirection must not retarget repo_root (#24108):
+# the real repo's pin is malformed, the decoy's is valid; with
+# GIT_DIR/GIT_WORK_TREE leaked at the decoy, the run must still read
+# the real repo's pin and fail with the named pin error.
+decoy="$work/decoy"
+mkdir -p "$decoy/pkgs/id/nix"
+git -C "$decoy" init -q
+printf 'nightly-2026-10-04-130536d\n' >"$decoy/pkgs/id/nix/roc-version"
+printf 'garbage\n' >"$repo/pkgs/id/nix/roc-version"
+out="$(cd "$repo" && PATH="$work/stubs:$PATH" TMPDIR="$work" GIT_DIR="$decoy/.git" GIT_WORK_TREE="$decoy" "${BASH:-bash}" scripts/godot-sketch-host-smoke.sh 2>&1)"
+code=$?
+if [[ $code -ne 1 || $out != *"malformed roc-version pin"* ]]; then
+  echo "FAIL: GIT_DIR-redirected run exit=$code out=$out" >&2
+  fail=1
+fi
+
 if [[ $fail -eq 0 ]]; then
   echo "godot-sketch-host-smoke.test.sh: all checks passed"
 fi
