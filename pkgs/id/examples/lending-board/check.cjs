@@ -58,6 +58,9 @@ async function run() {
     await input.setInputFiles({
       name:"saved.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(saved)),
     });
+    await page.getByText("Cordless drill: Loan added").waitFor();
+    assert.equal(await page.innerText("#summary"),"3 of 3 available");
+    await click("#apply-desk");
     await page.getByText("Private desk restored.").waitFor();
     assert.equal(await page.innerText("#summary"),"2 of 3 available");
     assert.equal(await page.innerText(row),"Return");
@@ -67,8 +70,21 @@ async function run() {
     });
     await page.getByText("Could not load that desk file. Current loans were kept.").waitFor();
     assert.equal(await page.innerText("#summary"),"2 of 3 available");
+    const other = {...saved, loans:[{equipment:"DRILL-01", borrower:"BORROWER-BOB"}]};
+    const conflict = {name:"conflict.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(other))};
+    await input.setInputFiles(conflict);
+    await page.getByText("Cordless drill: Different borrower").waitFor();
+    assert.equal(await page.innerText(row),"Return");
+    assert.doesNotMatch(await page.innerText("#desk-review"), /BORROWER-|Alice|Bob/);
+    await click("#cancel-desk");
+    await page.getByText("Replacement canceled. Current loans were kept.").waitFor();
+    assert.equal(await page.innerText(row),"Return");
+    await input.setInputFiles(conflict);
+    await page.getByText("Cordless drill: Different borrower").waitFor();
     page.once("dialog", dlg=>dlg.accept());
     await click(row);
+    await click("#apply-desk");
+    await page.getByText("Desk changed during review. Choose the file again.").waitFor();
     assert.equal(await page.innerText("#summary"),"3 of 3 available");
     assert.deepEqual(bad,[]);
     console.log("TOOLROOM_OK", mobile?"touch":"desktop", JSON.stringify(rows));

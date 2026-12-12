@@ -124,6 +124,10 @@ export default {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
       }
+      if (url.pathname === "/try/realms/api" && request.method === "GET") {
+        const tag = request.headers.get("if-none-match");
+        if (tag && tag.length <= 128) headers.set("if-none-match", tag);
+      }
       return env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request, { headers }));
     }
     if (url.pathname.startsWith("/try/") || url.pathname === "/try") {

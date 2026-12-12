@@ -235,7 +235,7 @@ footer {
   border-radius: 8px;
   font-size: 32px;
 }
-.art b {
+.art > b {
   font:
     750 1em / 1 ui-monospace,
     monospace;
@@ -258,7 +258,7 @@ footer {
   width: 84%;
   transform: rotate(58deg);
 }
-.art svg,
+.art > svg,
 .art img {
   position: absolute;
   width: 100%;
@@ -772,6 +772,56 @@ dialog::backdrop {
   display: none;
 }
 
+.launch-guide {
+  border: 1px solid #34495e;
+  border-radius: 14px;
+  padding: 14px;
+  background: #101c2d;
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+}
+.edition {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink);
+  font-size: 16px;
+}
+.edition::before {
+  content: "";
+  width: 17px;
+  height: 12px;
+  border: 2px solid var(--accent);
+  border-radius: 4px;
+  box-shadow: 0 7px 0 -5px var(--accent);
+}
+.run-options { display: grid; gap: 7px; }
+.run-options div {
+  display: grid;
+  grid-template-columns: 5rem minmax(0,1fr);
+  gap: 6px;
+}
+.run-options dt { font-weight: 600; color: var(--muted); }
+.launch-guide summary { min-height: 44px; line-height: 44px; }
+.launch-guide details { border-top: 1px solid var(--border); }
+.game-bindings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 13px;
+  padding: 0;
+  margin: 10px 0 0;
+}
+.game-bindings li { display: flex; align-items: center; gap: 5px; }
+.game-bindings kbd {
+  padding: 1px 6px;
+  border: 1px solid #47617e;
+  border-bottom-width: 3px;
+  border-radius: 5px;
+  background: #192f45;
+}
+.runtimes span:first-letter { text-transform: none; }
+
 /* Midway: the same stage color, mint selection and gold type as the
    player. A complete board always fits, even for tall game views. */
 .art.game-cover {
@@ -883,6 +933,8 @@ dialog::backdrop {
   }
   .game-reel + .body .actions button {
     min-height: 44px;
+  }
+}
 
 #publisher,
 .sharing,

@@ -1,4 +1,9 @@
 import { hasOverride, withTarget } from "../community/target.mjs";
+import { midway } from "../player/midway.mjs";
+import { portable } from "../player/saves.mjs";
+import { commandPad } from "../player/commands.mjs";
+import { boardGames, boardHints } from "../player/boards.mjs";
+import { classics } from "../player/club/classics.mjs";
 import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, manageIDs, signOut } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
@@ -229,10 +234,21 @@ const keywords = new Map([
   ["crank-castle","co-op multiplayer platformer"],
   ["cal-personal","calendar"], ["cal-shared","calendar"],
 ]);
+// Only the reviewed built-in releases have known controls and downloads.
+// A publisher-supplied platform name never promises a hosted edition.
+function offlineFile(x) {
+  if (x.namespace !== "id") return "";
+  if (midway.has(x.id) || classics.has(x.id)) return "ID-Midway.html";
+  return ["ID-Everyday.html","ID-Tables.html"].includes(x.filename) ? x.filename : "";
+}
+
 function matches(x, query) {
   if (!query) return true;
   const extra = x.namespace === "id" ? keywords.get(x.id) : "";
+  const offline = offlineFile(x);
+  const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
   const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
+    offline && "offline "+offline, game ? "Midway touch keyboard "+(game.mode || "") : "",
     ...x.required,...x.optional,...x.platforms,...aliases(x)].join(" ").toLowerCase();
   return query.split(/\s+/).every(word=>index.includes(word));
 }
@@ -545,6 +561,67 @@ function facts(rows,cls="facts") {
   return dl;
 }
 const statRows = x=>[["Downloads",x.downloads],["Users",x.users],["Active now",x.active],["Peak active",x.peak],["Peak in one shard",x.shardPeak]];
+const otherHosts = {
+  "roc-world":"Plaza world", "roc-stdio":"Terminal", "roc-html":"HTML",
+  "roc-gemini":"Gemini", "roc-gopher":"Gopher", "roc-telnet":"Telnet", "roc-ssh":"SSH",
+};
+
+function launchGuide(x) {
+  const panel = el("section",null,"launch-guide");
+  panel.setAttribute("aria-label","How to run");
+  const builtIn = x.namespace==="id";
+  const game = builtIn && midway.get(x.id);
+  const board = builtIn && boardGames.has(x.id);
+  const pad = builtIn && (game || commandPad(x.id));
+  const offline = offlineFile(x);
+  const presenter = builtIn && x.kind==="platform";
+  const edition = !builtIn ? (x.launch ? "Publisher website" : "Download only") :
+    presenter ? "Browser example" : "Runs in this browser";
+  panel.append(el("strong",edition,"edition"));
+  if (!builtIn) {
+    panel.append(el("p",x.launch ? "Continue to "+new URL(x.launch).host+" to run this release." :
+      "Download and run the package on a compatible device. Checking in only records a session."));
+    return panel;
+  }
+  if (presenter && x.degraded) panel.append(el("p",x.degraded));
+  const rows = [];
+  if (x.id==="garden") rows.push(["Play","Online only · changes are shared with other gardeners."]);
+  if (board) rows.push(["Controls","Tap the board"+(["chess","checkers","reversi","connect-four"].includes(x.id)
+    ? " · computer opponent available" : "")]);
+  if (board) rows.push(["First move",boardHints[x.id]]);
+  if (builtIn && x.id==="obsidian") rows.push(["Notes","Follow [[links]], search text or export a note as Markdown."]);
+  if (builtIn && x.id==="checklist") rows.push(["Tasks","Switch lists, edit, reorder and track what’s left."]);
+  if (builtIn && x.id==="cloud-cobbler") rows.push(["Campaign","12 skies · 36 stars · undo and retry"]);
+  if (pad?.keys.length) rows.push(["Controls","Touch buttons or keyboard"]);
+  if (game) rows.push(["Progress","Three local save slots · A, B and C"]);
+  else if (portable.has(x.id)) rows.push(["Progress","Save & move · this browser or a file"]);
+  else if (offline==="ID-Everyday.html") rows.push(["Progress","This browser or a JSON file"]);
+  else if (offline==="ID-Tables.html") rows.push(["Export","CSV or JSON file"]);
+  else if (x.id!=="garden" && x.launch?.startsWith("/try/player/") && !x.optional.includes("schedule.at") &&
+           !["launchpad","lending"].includes(x.id)) {
+    rows.push(["Progress","Save here checks whether this session can be restored."]);
+  }
+  if (offline) rows.push(["Offline","Open "+offline+" in a browser after downloading."]);
+  else if (x.filename?.endsWith(".wasm")) rows.push(["Download","A module for a compatible host. Use Launch to run it here."]);
+  if (rows.length) panel.append(facts(rows,"run-options"));
+  if (pad) {
+    const how = el("details");
+    how.append(el("summary",game ? "Keyboard and touch controls" : "Controls"));
+    if (!game) how.append(el("p",pad.hint));
+    if (game) {
+      const keys = el("ul",null,"game-bindings");
+      for (const [key,label] of game.keys) {
+        const row = el("li");
+        row.append(el("kbd",key.toUpperCase()),el("span",label));
+        keys.append(row);
+      }
+      how.append(keys);
+    }
+    panel.append(how);
+  }
+  return panel;
+}
+
 function show() {
   const x = selected(), root = $("#detail");
   for (const b of $("#cards").children) b.setAttribute("aria-current",String(b.dataset.id === x?.id));
@@ -570,7 +647,7 @@ function show() {
   const meta = el("div",null,"tags");
   if (x.hidden) meta.append(el("b","Hidden by admin"));
   if (x.featured) meta.append(el("b","★ Featured"));
-  for (const tag of [x.kind,...x.platforms,x.version]) meta.append(el("span",tag));
+  for (const tag of [x.namespace === "id" ? category(x) : x.kind,x.version]) meta.append(el("span",tag));
   body.append(meta,title,el("small",x.namespace+" / "+x.name,"path"),el("p",x.description,"desc"));
   const actions = el("div",null,"actions");
   const shard = el("input");
@@ -581,13 +658,15 @@ function show() {
     actions.append(label);
   }
   if (x.launch && !x.hidden) actions.append(button(isGame(x) ? "▶ Play" : x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
-  if (isGame(x) && !["garden","sky-courier","signal-loom"].includes(x.id)) {
-    const offline = el("a","↓ Offline collection","game-download");
-    offline.href = "/try/midway.download";
-    offline.download = "ID-Midway.html";
-    actions.append(offline);
+  if (!x.hidden && offlineFile(x)==="ID-Midway.html") {
+    const collection = el("a","↓ Offline collection","game-download offline-file");
+    collection.href = "/try/midway.download";
+    collection.download = "ID-Midway.html";
+    actions.append(collection);
   }
-  if (x.filename && !x.hidden) actions.append(button(isGame(x) ? "↓ WASM" : x.filename === "ID-Everyday.html" ? "↓ Offline calculators" : "↓ Download",
+  const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
+    x.namespace==="id" && x.filename?.endsWith(".wasm") ? "↓ WASM module" : "↓ Download";
+  if (x.filename && !x.hidden) actions.append(button(fileLabel,
     ()=>download(x),"download",x.launch ? "" : "primary"));
   if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
@@ -611,7 +690,7 @@ function show() {
   }
   if (x.namespace !== "id") {
     body.append(el("small","Publisher upload · Check the file before running it." +
-      (x.launch ? " Opens "+new URL(x.launch).host : data.actor.guest ? " Sign in to check in." : " Check in while using the downloaded app.")));
+      (data.actor.guest && !x.launch ? " Sign in to check in." : "")));
   }
   if (x.video && !x.hidden) body.append(link("Watch video ↗",x.video));
   const names = el("div",null,"tags");
@@ -669,8 +748,21 @@ function show() {
     };
     body.append(form);
   }
+  if (!x.hidden) body.append(launchGuide(x));
   body.append(social,names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
-  body.append(el("h2","Compatibility"),facts([
+  body.append(el("h2","Compatibility"));
+  const declared = x.namespace==="id" ? x.platforms.filter(name=>!["Web","roc-web-wasm"].includes(name)) : x.platforms;
+  if (declared.length) {
+    const list = el("div",null,"tags runtimes");
+    for (const name of declared) {
+      const label = x.namespace==="id" && Object.hasOwn(otherHosts,name) ? otherHosts[name]+" · "+name : name;
+      list.append(el("span",label));
+    }
+    const caption = x.namespace!=="id" ? "Platforms listed by the publisher" :
+      x.kind==="platform" ? "Target of this browser example" : "Additional targets listed by the app. The web edition opens here.";
+    body.append(el("p",caption),list);
+  }
+  body.append(facts([
     ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
   ]));
@@ -684,7 +776,7 @@ function show() {
     const missing = needs.filter(k=>features.get(k.toLowerCase()) === false);
     if (missing.length) body.append(el("p",reason+" · "+missing.join(", "),"warning"));
   }
-  if (x.degraded) body.append(el("p",x.degraded));
+  if (x.degraded && !(x.namespace==="id" && x.kind==="platform")) body.append(el("p",x.degraded));
   body.append(el("h2","Session profile"),facts([
     ["Intended for",x.audience],["Target users",x.capacity],["Mode",x.topology],["Shards",x.shards],
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],
@@ -899,7 +991,7 @@ async function start() {
     browse();
   };
   window.addEventListener("keydown",e=>{
-    if ($("dialog[open]") || e.target.closest("input,select,textarea,button,a") || e.altKey || e.ctrlKey || e.metaKey) return;
+    if ($("dialog[open]") || e.target.closest("input,select,textarea,button,a,summary") || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
       choose(e.key === "ArrowUp" ? "prev" : "next");

@@ -1,4 +1,4 @@
-# Verify a proposal before assigning its issue
+# Verify proposal sources before pickup
 
 The [December 12 census](ordered-pickup.md#reconcile-source-before-pickup) flagged 64 issues for [#24373](https://github.com/developing-today/code/issues/24373). A second review compared the 64 open issues and 39 additional linked issues with the original 36 source documents, including the six that had been inaccessible. All 36 showed revision 1. Each candidate title matched its proposed source item. All 103 filed proposals matched their recorded source after NFC normalization, ignoring whitespace, list bullets and the added 20788-b10 ordinal. This comparison preserves case and other punctuation. The two sources often differ.
 

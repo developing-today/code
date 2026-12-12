@@ -272,6 +272,22 @@ class Shelf:
         ))
         return {"citation_ids": page[:limit], "next_after": page[limit - 1] if len(page) > limit else None}
 
+    def browse_collections(self, *, after=None, limit=25):
+        """List names and IDs in this private shelf, never citation contents."""
+        if type(limit) is not int or not (1 <= limit <= 100):
+            raise ValueError("limit must be between 1 and 100")
+        if after is not None:
+            self._name(after)
+        collections = self._read()["collections"]
+        page = heapq.nsmallest(limit + 1, (
+            identifier for identifier in collections if after is None or identifier > after
+        ))
+        return {
+            "collections": [{"id": identifier, "name": collections[identifier]["name"]}
+                            for identifier in page[:limit]],
+            "next_after": page[limit - 1] if len(page) > limit else None,
+        }
+
     def citation(self, citation_id):
         try:
             return self._read()["citations"][citation_id]
@@ -282,6 +298,8 @@ class Shelf:
 def main():
     parser = argparse.ArgumentParser(description="Browse an existing private Atlas shelf by local IDs.")
     parser.add_argument("file", type=Path)
+    parser.add_argument("--collections", action="store_true",
+                        help="list local collection names and IDs instead of citations")
     parser.add_argument("--collection")
     parser.add_argument("--tag")
     parser.add_argument("--after")
@@ -291,10 +309,16 @@ def main():
     args = parser.parse_args()
     if not args.file.is_file():
         parser.error("expected an existing local shelf file")
+    if args.collections and (args.collection is not None or args.tag is not None):
+        parser.error("--collections cannot be combined with citation filters")
     try:
-        page = Shelf(args.file, max_file_bytes=args.max_file_bytes).browse_ids(
-            collection=args.collection, tag=args.tag, after=args.after, limit=args.limit,
-        )
+        shelf = Shelf(args.file, max_file_bytes=args.max_file_bytes)
+        if args.collections:
+            page = shelf.browse_collections(after=args.after, limit=args.limit)
+        else:
+            page = shelf.browse_ids(
+                collection=args.collection, tag=args.tag, after=args.after, limit=args.limit,
+            )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     print(json.dumps(page, ensure_ascii=False, separators=(",", ":")))
