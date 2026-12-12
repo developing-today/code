@@ -787,17 +787,18 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             runtime.block_on(async {
                 let span = tracing::info_span!("probe_span", probe_id = 42);
-                let _entered = span.enter();
-                tracing::info!(answer = 42, "structured logging root probe");
                 let nested = tracing::info_span!("nested_probe");
-                let _nested_entered = nested.enter();
-                tracing::info!(answer = 43, "structured logging nested probe");
-                let inherited = tracing::Span::current();
+                {
+                    let _entered = span.enter();
+                    tracing::info!(answer = 42, "structured logging root probe");
+                    let _nested_entered = nested.enter();
+                    tracing::info!(answer = 43, "structured logging nested probe");
+                }
                 tokio::spawn(
                     async {
                         tracing::info!(answer = 44, "structured logging async probe");
                     }
-                    .instrument(inherited),
+                    .instrument(nested),
                 )
                 .await
                 .expect("async task");
