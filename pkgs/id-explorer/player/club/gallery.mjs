@@ -8,6 +8,30 @@ const groups = new Map([
   ["casino","Casino"],["arcade","Arcade"],["console","16-bit adventures"],
   ["strategy","Strategy"],["puzzles","Puzzles"],
 ]);
+const rules = {
+  "morris-mill": "Three men's morris",
+  "pebble-sow": "Sowing & capture",
+  "lantern-boxes": "Dots and boxes",
+  "crown-crossing": "Pawn race",
+  "orchard-eights": "Crazy eights",
+  "pyramid-sun": "Pyramid solitaire",
+  "pairs-parlor": "Memory pairs",
+  "crest-tricks": "Trick-taking",
+  "shutter-nine": "Shut the box",
+  "pig-picnic": "Pig",
+  "summit-dice": "Route climbing",
+  "fleet-five": "Ship, captain & crew",
+  "velvet-twenty-one": "Blackjack",
+  "moon-wheel": "Roulette",
+  "twin-banco": "Baccarat",
+  "gilded-draw": "Draw poker",
+  "honey-run": "Pollen chase",
+  "pinwheel-pier": "Twin-ball pinball",
+  "rain-diver": "Vertical dive",
+  "paper-comet": "Thermal gliding",
+  "crank-castle": "Co-op platformer",
+  "glimmer-otter": "River exploration"
+};
 const original = {
   "night-ferryman":"arcade", "dockyard-dash":"arcade", "lantern-karts":"arcade",
   switchback:"arcade", "drift-salvage":"arcade", faultline:"arcade",
@@ -146,11 +170,11 @@ export async function gallery(host,{choose,current,close,download}) {
       btn.title=game.hint;
       if(id===current) btn.setAttribute("aria-current","true");
       const names=elem("span","shelf-label");
-      names.append(elem("span","shelf-family",label),elem("strong","",game.name),
+      names.append(elem("span","shelf-family",rules[id] || label),elem("strong","",game.name),
         elem("span","shelf-mode",mode+(game.caps.includes("time.tick")?" · Live":"")));
       btn.append(thumbnail(id,game,openings[id]),names);
       grid.append(btn);
-      entries.push({key,btn,mode,index:[id,game.name,label,game.hint,mode].join(" ").toLowerCase()});
+      entries.push({key,btn,mode,index:[id,game.name,label,rules[id],game.hint,mode].join(" ").toLowerCase()});
     }
   }
   filter();

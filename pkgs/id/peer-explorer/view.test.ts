@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import sample from "../hosted-worker/test/fixtures/hosted-export-sets.json" with { type: "json" };
-import { compare, inspect, readView, saveView } from "./view.ts";
+import { compare, inspect, readView, saveView, transfer } from "./view.ts";
 
 test("oracle: the Rust and hosted Worker fixture has four signed events and two cited files", async () => {
   const snapshot = await inspect(sample);
@@ -59,8 +59,53 @@ test("oracle: exhaustive set union and difference over every pair of sample subs
     const rows = compare(subset(i), subset(j), []);
     assert.equal(rows.length, subset(i | j).size);
     for (const [mask, label] of [[i & j, "Both"], [i & ~j, "A only"], [j & ~i, "B only"]] as const) {
-      assert.deepEqual(new Set(rows.filter(row => row.location === label).map(row => row.id)),
+      assert.deepEqual(new Set(compare(subset(i), subset(j), [], label).map(row => row.id)),
         new Set(subset(mask).keys()));
     }
   }
+});
+
+
+test("oracle: every non-empty selection reopens with exactly the selected signed bytes and only cited files", async () => {
+  const all = [...await inspect({ ...sample, state: { private: "never copy" } })];
+  for (let mask = 1; mask < (1 << all.length); mask++) {
+    const selection = new Map(all.filter((_, i) => mask & (1 << i)));
+    const rows = compare(selection, null, []);
+    const payload = await transfer(rows);
+    const wire = JSON.parse(new TextDecoder().decode(payload));
+    assert.deepEqual(Object.keys(wire).sort(), Object.keys(sample).sort());
+    const restored = await inspect(wire);
+    assert.deepEqual(restored, selection);
+    const hashes = [...new Set(rows.flatMap(row => row.fileHash ? [row.fileHash] : []))];
+    assert.deepEqual(wire.blobs, sample.blobs.filter(blob => hashes.includes(blob.hash)));
+    assert.deepEqual(await transfer([...rows].reverse()), payload);
+  }
+});
+
+test("oracle: missing-only transfer closes the difference without modifying either input", async () => {
+  const b = await inspect(sample);
+  const a = new Map([...b].slice(0, 2));
+  const incoming = await transfer(compare(a, b, [], "B only"));
+  const added = await inspect(JSON.parse(new TextDecoder().decode(incoming)));
+  const combined = await transfer(compare(a, added, []));
+  const merged = await inspect(JSON.parse(new TextDecoder().decode(combined)));
+  assert.deepEqual(merged, b);
+  assert.deepEqual(compare(merged, b, [], "B only"), []);
+  assert.equal(a.size, 2);
+  assert.equal(b.size, 4);
+  const [wanted] = [...added.values()];
+  const area = readView(saveView([wanted.kind, wanted.author, wanted.id]));
+  assert.deepEqual(compare(a, b, area, "B only").map(x => x.id), [wanted.id]);
+  assert.deepEqual(compare(a, b, area, "A only"), []);
+});
+
+test("oracle: no download from an empty, oversized, conflicting or damaged selection", async () => {
+  const [row] = [...(await inspect(sample)).values()];
+  await assert.rejects(transfer([]), /2,000/);
+  await assert.rejects(transfer(Array(2001).fill(row)), /2,000/);
+  await assert.rejects(transfer([row, { ...row, id: "0".repeat(64) }]), /conflicting/);
+  await assert.rejects(transfer([{ ...row, file: undefined }]));
+  const broken = row.bytes.slice();
+  broken[40] ^= 1;
+  await assert.rejects(transfer([{ ...row, bytes: broken }]));
 });

@@ -424,6 +424,39 @@ main:has(.keypad) #surface .screen-grid {
   cursor: pointer;
   touch-action: manipulation;
 }
+#copies {
+  margin: 0.75rem 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0 12px;
+  background: var(--surface);
+}
+#copies summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 1rem;
+  font-weight: 650;
+  line-height: 44px;
+}
+#copy-actions {
+  border: 0;
+  padding: 0;
+  margin: 0 0 12px;
+  min-inline-size: 0;
+}
+#copy-actions legend {
+  padding: 8px 0;
+  font-weight: bold;
+  color: var(--text);
+}
+#copy-actions button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  font-size: 0.94rem;
+}
+#copy-status {
+  color: var(--accent);
+}
 
 /* Loomdeep's inspector uses the entire board width at phone sizes. */
 [data-midway="loomdeep"] #surface {

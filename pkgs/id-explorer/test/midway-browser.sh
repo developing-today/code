@@ -19,6 +19,7 @@ cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs
 mkdir -p "$dest/player/club"
 cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console}.mjs "$dest/player/club/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
+cp player/saves.mjs "$dest/player/"
 node --input-type=module - "$dest" <<'JS'
 import { midway } from "../id/examples/roc-web-wasm/web/midway.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -26,11 +27,12 @@ const games = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>mid
 writeFileSync(process.argv[2]+"/player/catalog.json", JSON.stringify(games));
 JS
 mapfile -t ids < <(node -e 'for (const row of require(process.argv[1])) console.log(row.id)' "$dest/player/catalog.json")
-bash "$web/build-apps.sh" "${ids[@]}" bill-split recipe-scaler
+mapfile -t everyday < <(node --input-type=module -e 'import { everyday } from "./src/everyday.mjs"; for (const id of everyday) console.log(id)')
+bash "$web/build-apps.sh" "${ids[@]}" "${everyday[@]}"
 for id in "${ids[@]}"; do
   cp "$web/web/apps/$id-web.wasm" "$dest/player/apps/"
 done
-for id in bill-split recipe-scaler; do
+for id in "${everyday[@]}"; do
   cp "$web/web/apps/$id-web.wasm" "$dest/$id.wasm"
 done
 node portable.mjs "$dest"

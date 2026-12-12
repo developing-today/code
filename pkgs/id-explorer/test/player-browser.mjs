@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { chromium } from "playwright-core";
+import { portable } from "../player/saves.mjs";
 import { starterResponse } from "../src/starter.ts";
 
 import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
@@ -67,6 +68,17 @@ async function exercise() {
   }
   for (const {id} of expected) {
     await open(id);
+    assert.equal(await page.isVisible("#copies"),portable.has(id),id+" save controls");
+    if (portable.has(id)) {
+      await page.tap("#copies summary");
+      await page.tap("#copy-save");
+      await page.waitForFunction(()=>document.querySelector("#copy-status").textContent);
+      assert.match(await page.textContent("#copy-status"),/Saved in this browser/,id+" save");
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),id+" save overflow");
+      page.once("dialog",dialog=>dialog.accept());
+      await page.tap("#copy-clear");
+      await page.waitForSelector("#copy-load:disabled",{state:"attached"});
+    }
     console.log("Ready",id,await page.getAttribute("#surface","data-kind"));
   }
   // The gallery is a catalog of opening views. Changing categories must
@@ -308,6 +320,44 @@ async function exercise() {
   await add.locator("button").click();
   assert.match(await page.textContent("#surface"),/Return library books/);
 
+  await page.tap("#copies summary");
+  await page.tap("#copy-save");
+  await page.waitForSelector("#copy-load:enabled");
+  const saved = await records();
+  const [download] = await Promise.all([page.waitForEvent("download"),page.tap("#copy-download")]);
+  assert.equal(download.suggestedFilename(),"checklist.id-save.json");
+  const copy = await readFile(await download.path());
+  await open("checklist");
+  await page.tap("#copies summary");
+  const load = async () => {
+    page.once("dialog",dialog=>dialog.accept());
+    await page.tap("#copy-load");
+    await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("Opened in"));
+  };
+  await load();
+  assert.deepEqual(await records(),saved);
+  page.once("dialog",dialog=>dialog.accept());
+  await page.tap("#copy-clear");
+  await open("checklist");
+  await page.tap("#copies summary");
+  assert.equal(await page.isEnabled("#copy-load"),false);
+  const fresh = await records();
+  assert.notDeepEqual(fresh,saved);
+  const upload = buffer=>page.setInputFiles("#copy-file",{name:"demo.json",mimeType:"application/json",buffer});
+  await upload(Buffer.from(copy.toString().replace("library","garden")));
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("damaged"));
+  assert.deepEqual(await records(),fresh);
+  page.once("dialog",dialog=>dialog.dismiss());
+  await upload(copy);
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("cancelled"));
+  assert.deepEqual(await records(),fresh);
+  page.once("dialog",dialog=>dialog.accept());
+  await upload(copy);
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("Opened in"));
+  assert.deepEqual(await records(),saved);
+  assert.equal(requests.length,1);
+  console.log("Verified checklist recovery across tab reloads, corruption and file transfer");
+
   // Check the actual guest records, not just the view or sent JSON.
   for (const [id,form,values,check] of [
     ["irc","send_chat",{text:"Local hello"},r=>r.messages.at(-1)?.text==="Local hello"],
@@ -322,6 +372,15 @@ async function exercise() {
     for (const [key,value] of Object.entries(values)) await entry.locator('[name="'+key+'"]').fill(value);
     await entry.locator("button").first().tap();
     assert.ok(check(await records()),id+" form · "+await page.textContent("#records"));
+    if (portable.has(id)) {
+      await page.tap("#copies summary");
+      await page.tap("#copy-save");
+      await page.waitForSelector("#copy-load:enabled");
+      await open(id);
+      await page.tap("#copies summary");
+      await load();
+      assert.ok(check(await records()),id+" restored form · "+await page.textContent("#records"));
+    }
     if (id === "irc") {
       await page.tap(".local-channels button:nth-child(2)");
       assert.equal((await records()).active_channel,"#general");
