@@ -8743,12 +8743,12 @@ unblocks = "IDEA-0637, IDEA-0644, IDEA-0646, IDEA-0649"
 [[idea]]
 id = "IDEA-0640"
 title = "WCAG 2.2 AA lowering, UAX #9 BiDi isolation + Trojan-Source stripping, and UAX #29/#11 cell widths"
-statement = "Fix `id-render/src/lower_semantic.rs` and `id-tui-shell` to emit dynamic `<html lang dir>`, WCAG 2.2 AA focus/target/reduced-motion/forced-colors/ARIA widgets (`dialog`, `tabs`, `menu`, required `alt`/decorative), UAX #9 FSI/PDI isolation stripping unbalanced BiDi overrides (`RLO`/`LRO`), screen-reader text mode, and UAX #29/#11 grapheme terminal cell widths."
+statement = "Fix `id-render/src/lower_semantic.rs` and `id-tui-shell` to emit dynamic `<html lang dir>`, WCAG 2.2 AA focus/target/reduced-motion/forced-colors/ARIA widgets (`dialog`, `tabs`, `menu`, required `alt`/decorative), UAX #9 FSI/PDI isolation stripping unbalanced BiDi overrides (`RLO`/`LRO`), screen-reader text mode, and UAX #29/#11 grapheme terminal cell widths. Native full-document keyboard focus, generated button sizing, reduced motion and forced-colors CSS are covered; the rest remains open."
 area = "clients-and-shells"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "recorded"
+status = "partially-landed"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#51-verified-main-audit-of-id-rendersrclower_semanticrs--research-clientsmd", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
 depends_on = "IDEA-0511; IDEA-0357"
 unblocks = "IDEA-0641"
