@@ -655,5 +655,44 @@ class DuplicateFullNameTests24141(unittest.TestCase):
         self.assertIn("- name: acme/gadgets", artifact)
 
 
+class CensusCaseVariantTests24173(unittest.TestCase):
+    """#24173: census/GitHub case-variant names are one repo."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_census_case_variant_merges_into_github_entry(self):
+        artifact = self.gen.build(
+            [repo("acme/widgets")], [],
+            "see https://github.com/Acme/Widgets end\n", "lbl", {},
+        )
+        self.assertEqual(artifact.count("- name: "), 1)
+        self.assertIn("- name: acme/widgets", artifact)
+        self.assertIn("sources: [github, census]", artifact)
+
+    def test_parse_census_merges_case_variants(self):
+        found = self.gen.parse_census(
+            "https://github.com/Acme/Widgets \n"
+            "| /x/repo-archive/y | https://github.com/acme/widgets \n"
+        )
+        self.assertEqual(list(found), ["Acme/Widgets"])
+        self.assertTrue(found["Acme/Widgets"]["nested"])
+
+    def test_merge_repos_dedupes_case_variants(self):
+        merged = self.gen.merge_repos(
+            [repo("acme/widgets")], [repo("Acme/Widgets", fork=True)]
+        )
+        self.assertEqual([r["full_name"] for r in merged], ["acme/widgets"])
+        self.assertFalse(merged[0]["fork"])
+
+    def test_classify_owned_owner_case_insensitive(self):
+        self.assertEqual(
+            self.gen.classify("Developing-Today/Foo", None, {"nested": False}),
+            "owned",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
