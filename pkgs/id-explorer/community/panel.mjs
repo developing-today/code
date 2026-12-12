@@ -60,9 +60,33 @@ async function request(room, before, post) {
   return data;
 }
 
+// The public room is the primary interface for social examples. Keep
+// local Roc inputs separate even if the guest finishes loading first.
+export function primaryRoom(url) {
+  return ["irc","phpbb"].includes(url.searchParams.get("app")) && defaultRoom(url) !== null;
+}
+
+export async function readMessage(item, send = fetch) {
+  if (item.object.kind !== "file" || item.object.format !== "text" ||
+      !(item.object.size > 0 && item.object.size <= 32768)) throw new Error("Invalid message.");
+  const response = await send(contentURL(item), {
+    credentials:"omit", redirect:"error", mode:"same-origin", referrerPolicy:"no-referrer",
+  });
+  if (!response.ok) throw new Error("Message unavailable.");
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength !== item.object.size) throw new Error("Incomplete message.");
+  return new TextDecoder("utf-8", {fatal:true,ignoreBOM:true}).decode(bytes);
+}
+
 function mount(room) {
   const host = document.querySelector("[data-public-room]") || document.createElement("aside");
   if (!host.isConnected) (document.querySelector("main") || document.body).append(host);
+  const primary = host.hasAttribute("data-public-room") && primaryRoom(new URL(location.href));
+  if (primary) {
+    const local = document.getElementById("status");
+    local.before(host, element("h2","Local demo"));
+    host.dataset.primary = "true";
+  }
   const root = host.attachShadow({mode:"open"});
   // Keep example shortcuts from consuming text typed in the composer.
   root.addEventListener("keydown", event => event.stopPropagation());
@@ -115,7 +139,15 @@ function mount(room) {
     if (item.replyTo) stamp.append(element("small", "↳ " + item.replyTo.slice(-9), {title:item.replyTo}));
     row.append(stamp);
     if (typeof item.text === "string") row.append(element("p", item.text, {dir:"auto"}));
-    else if (item.object.kind === "file" || item.object.kind === "pack") {
+    else if (item.object.kind === "file" && item.object.format === "text") {
+      const view = button("Read full message", async () => {
+        if (room !== defaultRoom(new URL(location.href),document.body.dataset.graphRoom,navigator.onLine)) return;
+        view.disabled = true;
+        try { view.replaceWith(element("p",await readMessage(item),{dir:"auto"})); }
+        catch (error) { status.textContent = error.message; view.disabled = false; }
+      });
+      row.append(view);
+    } else if (item.object.kind === "file" || item.object.kind === "pack") {
       const pack = item.object.kind === "pack";
       const link = element("a",(pack ? "Open graph · " : "Download · ") + item.object.label +
         " (" + item.object.size.toLocaleString() + " bytes)",{href:contentURL(item)});
@@ -171,7 +203,16 @@ function mount(room) {
     load(undefined, true);
   };
   panel.ontoggle = () => { if (panel.open) load(); };
-  panel.open = room === "chat" || room === "forum";
+  panel.open = primary || room === "chat" || room === "forum";
+  // Refresh the session on return from Launchpad sign-in in another tab.
+  let signingIn = false;
+  login.onclick = () => { signingIn = true; };
+  window.addEventListener("focus", () => {
+    if (signingIn && panel.open && !busy) {
+      signingIn = false;
+      load();
+    }
+  });
   // Only follow an active chat at the latest page. Never interrupt composition,
   // a selected reply, retries or someone reading the history.
   if (room === "chat") setInterval(() => {
