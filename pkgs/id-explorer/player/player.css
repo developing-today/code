@@ -457,3 +457,82 @@ main:has(.keypad) #surface .screen-grid {
 #copy-status {
   color: var(--accent);
 }
+
+/* Loomdeep's inspector uses the entire board width at phone sizes. */
+[data-midway="loomdeep"] #surface {
+  padding: clamp(8px, 1.5vw, 14px);
+  background: #101528;
+  border-color: #434762;
+  max-height: none;
+}
+.ld {
+  display: grid;
+  gap: 7px;
+  font: 600 clamp(12px, 3vw, 15px) / 1.3 ui-monospace, monospace;
+  color: #f6f4ec;
+  overflow-wrap: anywhere;
+}
+.ld-top, .ld-stock {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ld-cave {
+  width: 100%;
+  display: block;
+  image-rendering: pixelated;
+}
+.ld-stock section {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 8px;
+  background: #1c253d;
+  border-radius: 5px;
+}
+.ld-left { color: #66f0bd; }
+.ld-right { color: #ffbe71; }
+.ld-hp, .ld-food, .ld-plan { color: #dae2fa; }
+.ld-health {
+  line-height: 1.15;
+  font-size: clamp(11px, 3.2vw, 16px);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.ld-strip {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 2px;
+  margin-top: 3px;
+}
+.ld .ld-cell {
+  display: grid;
+  place-items: center;
+  color: inherit;
+  border: 1px solid #34425b;
+  background: #1a2237;
+  border-radius: 4px;
+  font: 700 clamp(16px, 4vw, 22px) / 1 ui-monospace, monospace;
+  padding: 4px 0;
+  min-height: 44px;
+  overflow: hidden;
+}
+.ld-cell small {
+  font-size: 10px;
+  letter-spacing: -0.5px;
+}
+.ld .ld-pc { background: #3c4462; }
+.ld .ld-bad { color: #ff988b; background: #4d2030; }
+.ld .ld-selected { box-shadow: inset 0 0 0 2px #fff3c2; }
+.ld-tip { color: #ffefbe; }
+.ld-next { font: 13px/1.3 system-ui; color: #b2bfd7; }
+.ld-manual { padding: 8px 0; }
+.ld-manual b { color: var(--accent); font: bold 16px monospace; }
+[data-midway="loomdeep"] #command {
+  text-transform: uppercase;
+  font-family: ui-monospace, monospace;
+}
+[data-midway="loomdeep"] #keys :is([data-key="b"],[data-key="h"],[data-key="f"],[data-key="g"]) {
+  background: #282941;
+  border-color: #515571;
+}
