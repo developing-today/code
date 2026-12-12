@@ -1082,9 +1082,16 @@ mod tests {
         #[tokio::test]
         async fn bundle_routes_answer_archives_and_one_page() {
             let dir = tempfile::tempdir().unwrap();
-            let manifest = demo_app(dir.path());
-            let (status, _, body) = get(&manifest, "/v1/apps/demo/bundle?format=zip", LOCAL).await;
+            let mut manifest = demo_app(dir.path());
+            manifest.version = "1.2.3-é".to_owned();
+            let (status, headers, body) =
+                get(&manifest, "/v1/apps/demo/bundle?format=zip", LOCAL).await;
             assert_eq!(status, StatusCode::OK);
+            assert_eq!(
+                headers[header::CONTENT_DISPOSITION],
+                "attachment; filename=\"demo-1.2.3-_.zip\"; filename*=UTF-8''demo-1.2.3-%C3%A9.zip"
+            );
+            assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
             assert_eq!(&body[..4], b"PK\x03\x04");
             let (status, _, body) = get(&manifest, "/v1/apps/demo/bundle", LOCAL).await;
             assert_eq!(status, StatusCode::OK);
