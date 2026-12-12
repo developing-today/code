@@ -12,7 +12,7 @@ pub struct Velocity(pub i32, pub i32);
 
 pub type State = Vec<(Position, Velocity)>;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub cohesion: i32,
     pub alignment: i32,
@@ -31,32 +31,42 @@ impl Default for Rule {
     }
 }
 
+pub fn parse_row(line: &str, tick: u32) -> Result<Rule, String> {
+    let invalid = || format!("invalid FLOCK1 record at line {}", u64::from(tick) + 1);
+    let mut words = line.split_ascii_whitespace();
+    if words.next() != Some("FLOCK1") {
+        return Err(invalid());
+    }
+    if words.next().and_then(|s| s.parse::<u32>().ok()) != Some(tick) {
+        return Err(invalid());
+    }
+    let mut number = |min, max| {
+        words
+            .next()
+            .and_then(|s| s.parse::<i32>().ok())
+            .filter(|v| (min..=max).contains(v))
+            .ok_or_else(invalid)
+    };
+    let rule = Rule {
+        cohesion: number(0, 16)?,
+        alignment: number(0, 16)?,
+        separation: number(0, 16)?,
+        wind: Velocity(number(-8, 8)?, number(-8, 8)?),
+    };
+    if words.next().is_some() {
+        return Err(invalid());
+    }
+
+    Ok(rule)
+}
+
 pub fn parse_plan(text: &str) -> Result<Vec<Rule>, String> {
     let mut rules = Vec::new();
     for (tick, line) in text.lines().enumerate() {
-        let invalid = || format!("invalid FLOCK1 record at line {}", tick + 1);
-        let mut words = line.split_ascii_whitespace();
-        if words.next() != Some("FLOCK1") || tick >= 65536 {
-            return Err(invalid());
+        if tick >= 65536 {
+            return Err("too many policy rows".into());
         }
-        let mut number = |min, max| {
-            words
-                .next()
-                .and_then(|s| s.parse::<i32>().ok())
-                .filter(|v| (min..=max).contains(v))
-                .ok_or_else(invalid)
-        };
-        number(tick as i32, tick as i32)?;
-        let rule = Rule {
-            cohesion: number(0, 16)?,
-            alignment: number(0, 16)?,
-            separation: number(0, 16)?,
-            wind: Velocity(number(-8, 8)?, number(-8, 8)?),
-        };
-        if words.next().is_some() {
-            return Err(invalid());
-        }
-        rules.push(rule);
+        rules.push(parse_row(line, tick as u32)?);
     }
     if rules.is_empty() {
         return Err("empty policy".into());
