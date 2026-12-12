@@ -100,15 +100,48 @@ fn main() -> wasmtime::Result<()> {
     let mut bad_geometry = observation(2);
     bad_geometry.same_cell_pairs = 2;
     assert!(flight.call_run(&mut store, 2, &[bad_geometry])?.is_err());
-    // Failed requests did not consume tick 1. Check a nonzero cold start.
-    assert!(flight.call_run(&mut store, 2, &[observation(2)])?.is_ok());
+    // A bad second item did not consume the valid first observation.
+    assert!(flight.call_run(&mut store, 1, &inputs[..2])?.is_ok());
     assert!(flight.call_run(&mut store, 2, &[observation(2)])?.is_err());
     store.set_fuel(0)?;
     let trapped = run_checked(3, &[observation(3)], |first, records| {
         flight.call_run(&mut store, first, records)
     });
     assert!(matches!(trapped, Err(FlightCallError::Backend(_))));
-    println!("PASS atomic refusal, replayed tick and fuel trap");
+    // Never reuse a store after a trap. Observe the fresh session at tick 0.
+    let (mut fresh, start) = session(&engine, &component)?;
+    let mut zero = observation(1);
+    zero.tick = 0;
+    let first = start
+        .call_run(&mut fresh, 0, &[zero])?
+        .map_err(wasmtime::Error::msg)?;
+    assert_eq!(first.len(), 1);
+    let initial = &first[0];
+    assert_eq!(
+        (
+            initial.tick,
+            initial.cohesion,
+            initial.alignment,
+            initial.separation,
+            initial.wind_x,
+            initial.wind_y
+        ),
+        (0, 0, 8, 16, -8, 0)
+    );
+    // Restore at 31 and apply the six-bird observation before reading row 32.
+    let (mut fresh, start) = session(&engine, &component)?;
+    let mut sample = observation(2);
+    sample.tick = 32;
+    let rows = start
+        .call_run(&mut fresh, 32, &[sample])?
+        .map_err(wasmtime::Error::msg)?;
+    assert_eq!(rows.len(), 1);
+    let r = &rows[0];
+    assert_eq!(
+        (r.tick, r.cohesion, r.alignment, r.separation, r.wind_x, r.wind_y),
+        (32, 8, 16, 10, -5, 5)
+    );
+    println!("PASS atomic refusal, replayed tick, fuel trap, initial and resumed rows");
     if let Ok(status) = fs::read_to_string("/proc/self/status") {
         for line in status.lines().filter(|s| s.starts_with("VmHWM:")) {
             println!("{line}");

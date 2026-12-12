@@ -31,5 +31,5 @@
     (param "inputs" (list $ti))
     (result (result (list $to) (error string)))
     (canon lift (core func $adapter "run")
-      (memory $mem) (realloc (func $allocate))))
+      (memory $mem) (realloc (core func $allocate))))
 )
