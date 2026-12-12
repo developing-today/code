@@ -106,6 +106,14 @@ jobs:
         run: |
           test -f scripts/tests/test_hardware_doc_init.py
           python3 -m unittest discover -s scripts/tests -p 'test_hardware_doc_init.py' -v
+      - name: Run check-design-19585 contract tests (#23823)
+        run: |
+          test -f scripts/check-design-19585.test.sh
+          bash scripts/check-design-19585.test.sh
+      - name: Run check-seat-scripts contract tests (#23821)
+        run: |
+          test -f scripts/muse/check-seat-scripts.test.sh
+          bash scripts/muse/check-seat-scripts.test.sh
       - name: Run provider retirement gate contract tests (#5610)
         run: python3 -m unittest discover -s scripts/tests -p 'test_check_provider_retirement_gate.py' -v
       - name: Run restore row-count diff contract tests (#12788)

@@ -19,6 +19,31 @@ fi
 # missing CWD-relative file or - worse - certifies whatever
 # just-recipes.json the CWD happens to hold (#6957).
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# Refuse a non-regular committed registry before reading it: a FIFO
+# would hang the projection, a symlink could certify another tree's
+# file (#23824).
+if [[ ! -f just-recipes.json || -L just-recipes.json ]]; then
+  echo "error: just-recipes.json is missing or not a regular file" >&2
+  exit 1
+fi
+# Duplicate JSON keys silently last-win in jq; reject them so a second
+# "recipes" object cannot discard the first (#23824).
+if ! python3 -I -c '
+import json, sys
+def hook(pairs):
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+try:
+    with open("just-recipes.json") as fh:
+        json.load(fh, object_pairs_hook=hook)
+except Exception as exc:
+    print(f"error: just-recipes.json: {exc}", file=sys.stderr)
+    sys.exit(1)
+'; then
+  exit 1
+fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 just --dump --dump-format json >"$tmp/fresh.json"
@@ -35,6 +60,16 @@ project() {
 # by diff's exit status and can incorrectly report a match.
 project just-recipes.json >"$tmp/committed.json"
 project "$tmp/fresh.json" >"$tmp/projected.json"
+# An empty recipe set on either side is vacuous, not a match (#23824).
+for side in committed projected; do
+  count="$(jq '.recipes | length' "$tmp/$side.json")"
+  if [[ $count -eq 0 ]]; then
+    label=committed
+    [[ $side == projected ]] && label=fresh
+    echo "error: $label just-recipes projection has zero recipes — refusing to certify an empty recipe set" >&2
+    exit 1
+  fi
+done
 if ! diff "$tmp/committed.json" "$tmp/projected.json"; then
   echo "error: just-recipes.json has drifted from the justfile — run 'just lockfiles' and commit the result" >&2
   exit 1

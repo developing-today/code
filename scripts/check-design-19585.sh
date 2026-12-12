@@ -18,7 +18,11 @@ fail() {
 }
 pass() { printf 'PASS: %s\n' "$1"; }
 
-test -f "$DOC" || fail 'provider/disclosure design note is missing'
+# Cited paths must be regular files, not directories/FIFOs/devices or
+# symlinks to unrelated files (#23823): test -e certifies any node.
+if [ ! -f "$DOC" ] || [ -L "$DOC" ]; then
+  fail 'provider/disclosure design note is missing or not a regular file'
+fi
 
 for phrase in \
   'GO: future inference uses the ID-managed, local-only Ollama route' \
@@ -42,7 +46,9 @@ for ref in \
   'pkgs/id/crates/id-caps/src/world_caps.rs' \
   'pkgs/id/crates/id-store/src/tags.rs' \
   'doc/2026-11-24_design_id14478_ai-tag-suggestions-v1.md'; do
-  test -e "$REPO/$ref" || fail "referenced repository path does not resolve: $ref"
+  if [ ! -f "$REPO/$ref" ] || [ -L "$REPO/$ref" ]; then
+    fail "referenced repository path is not a regular file: $ref"
+  fi
 done
 
 for source in \
