@@ -3329,6 +3329,7 @@
         ".github/scripts/pm-console-edge-deploy-secrets.test.sh",
         ".github/scripts/worker-deploy-secrets.test.sh",
         ".github/scripts/kv-nonprod-decision-release-secrets.test.sh",
+        ".github/scripts/deploy-ready-gate-secrets.test.sh",
         ".github/scripts/check-workflows.sh",
         ".github/scripts/pm-dispatch-queue-post.test.sh",
         ".github/scripts/check-ci-policy-agreement.test.sh",
