@@ -91,11 +91,15 @@ def search(documents: dict[str, str], query: str, *, binary: str | None = None,
     if not isinstance(query, str) or not query.strip() or len(query.encode()) > 4096:
         raise ValueError("expected a nonempty query up to 4096 bytes")
     terms = set(query.casefold().split())
+    if not isinstance(documents, dict):
+        raise ValueError("expected a mapping of object IDs to text")
     if len(terms) > 32 or len(documents) > 10000:
         raise ValueError("maximum 32 terms and 10000 objects")
     texts, ids = {}, {}
     size = 0
     for object_id, text in documents.items():
+        if not isinstance(object_id, str) or not isinstance(text, str):
+            raise ValueError("expected string object IDs and text")
         data = text.encode("utf-8")
         size += len(data)
         if len(data) > 1024**2 or size > 32 * 1024**2:
