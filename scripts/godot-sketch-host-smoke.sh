@@ -109,12 +109,16 @@ test -s "$sketch_wasm" || {
   exit 1
 }
 
-id_expression="let flake = builtins.getFlake \"path:$repo_root?dir=pkgs/id\"; in flake.packages.x86_64-linux.id-web.overrideAttrs (_: { doCheck = false; })"
-if ! id_package="$(nix build --impure --expr "$id_expression" --no-link --print-out-paths)"; then
-  echo "godot-sketch-host-smoke: pinned ID runtime build failed; package tests are disabled for this smoke" >&2
-  exit 1
+if [[ -n "${ID_GODOT_HOST_BIN:-}" ]]; then
+  id_bin="$ID_GODOT_HOST_BIN"
+else
+  id_expression="let flake = builtins.getFlake \"path:$repo_root?dir=pkgs/id\"; in flake.packages.x86_64-linux.id-web.overrideAttrs (_: { doCheck = false; })"
+  if ! id_package="$(nix build --impure --expr "$id_expression" --no-link --print-out-paths)"; then
+    echo "godot-sketch-host-smoke: pinned ID runtime build failed; package tests are disabled for this smoke" >&2
+    exit 1
+  fi
+  id_bin="$id_package/bin/id"
 fi
-id_bin="$id_package/bin/id"
 test -x "$id_bin" || {
   echo "godot-sketch-host-smoke: pinned ID runtime output has no executable id binary" >&2
   exit 1
@@ -264,6 +268,16 @@ report_json="$(ID_WORLD_WS_URL="ws://127.0.0.1:$web_port/ws/world" \
   ID_WORLD_CAPABILITY="$capability" \
   ID_WORLD_NAME="$world" \
   bun "$tmp/ws-smoke.mjs")"
+
+# Opt-in actual Godot export/GUI verification while this same fixture is live.
+# The callback receives credentials only in its environment, never its argv.
+if [[ "${ID_GODOT_PRESENTER_SMOKE:-0}" == 1 ]]; then
+  ID_GODOT_PRESENTER_CALLBACK=1 \
+  ID_WORLD_WS_URL="ws://127.0.0.1:$web_port/ws/world" \
+  ID_WORLD_CAPABILITY="$capability" ID_WORLD_NAME="$world" \
+  ID_GODOT_HOST_REPORT="$report_json" \
+    bash "$repo_root/scripts/godot-sketch-presenter-smoke.sh"
+fi
 
 output_dir="$repo_root/fleet-output/godot-sketch-host-smoke"
 mkdir -p "$output_dir"
