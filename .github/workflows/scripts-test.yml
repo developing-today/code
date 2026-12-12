@@ -32,6 +32,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
+      - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
+        run: |
+          test -f pkgs/id/scripts/test_update_nixpkgs_inputs.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run fleet per-seat bootstrap contract tests (#12236)
         run: |
           test -f scripts/tests/test_fleet_bootstrap.py
