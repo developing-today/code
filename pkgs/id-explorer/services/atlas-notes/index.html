@@ -1,66 +1,92 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Atlas Notes · ID</title>
-  <link rel="stylesheet" href="./theme.css">
-  <script type="module" src="./notes.mjs"></script>
-</head>
-<body>
-<main>
-  <header>
-    <small>ID · Browser edition</small>
-    <h1>Atlas Notes</h1>
-    <p>Try sharing a single revision with a second reader. Anyone here can switch between both demo readers. Notes stay in this tab until you close or reload the app.</p>
-  </header>
-  <section>
-    <div class="row">
-      <label>View as
-        <select id="reader">
-          <option value="reader-a">Reader A · author</option>
-          <option value="reader-b">Reader B · guest</option>
-        </select>
-      </label>
-      <button type="button" id="publish">Create sample notes</button>
-    </div>
-    <div id="author" class="stack">
-      <form id="editor">
-        <label>Write a revision
-          <select id="source">
-            <option value="note-a">Note A · shareable</option>
-            <option value="note-b">Note B · author only</option>
-          </select>
-        </label>
-        <label>Note text
-          <textarea rows="3" id="draft" required maxlength="1024" placeholder="Record a thought…"></textarea>
-        </label>
-        <small>Up to 1,024 UTF-8 bytes. Replacing a note removes the previous revision and its grant.</small>
-        <button class="primary">Publish revision</button>
-      </form>
-      <div class="row">
-        <button type="button" id="grant" hidden>Share Note A with Reader B</button>
-        <button type="button" id="revoke" hidden>Revoke Reader B grant</button>
-      </div>
-    </div>
-    <small id="scope"></small>
-  </section>
-  <section>
-    <form id="search" class="row">
-      <label>Words from the note<input type="search" id="query" required value="orchard"></label>
-      <button class="primary">Search</button>
-    </form>
-  </section>
-  <p role="status" id="status"></p>
-  <section id="results" hidden>
-    <h2>Ranked results</h2>
-    <div id="hits" class="stack"></div>
-  </section>
-  <section id="opened" hidden>
-    <h2 id="identity" tabindex="-1"></h2>
-    <small id="provenance"></small>
-    <pre id="text"></pre>
-  </section>
-</main>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Atlas Notes · ID</title>
+    <link rel="stylesheet" href="./theme.css" />
+    <script type="module" src="./notes.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <small>ID · Browser edition</small>
+        <h1>Atlas Notes</h1>
+        <p>
+          Try sharing a single revision with a second reader. Anyone here can
+          switch between both demo readers. Notes stay in this tab until you
+          close or reload the app.
+        </p>
+      </header>
+      <section>
+        <div class="row">
+          <label
+            >View as
+            <select id="reader">
+              <option value="reader-a">Reader A · author</option>
+              <option value="reader-b">Reader B · guest</option>
+            </select>
+          </label>
+          <button type="button" id="publish">Create sample notes</button>
+        </div>
+        <div id="author" class="stack">
+          <form id="editor">
+            <label
+              >Write a revision
+              <select id="source">
+                <option value="note-a">Note A · shareable</option>
+                <option value="note-b">Note B · author only</option>
+              </select>
+            </label>
+            <label
+              >Note text
+              <textarea
+                rows="3"
+                id="draft"
+                required
+                maxlength="1024"
+                placeholder="Record a thought…"
+              ></textarea>
+            </label>
+            <small
+              >Up to 1,024 UTF-8 bytes. Replacing a note removes the previous
+              revision and its grant.</small
+            >
+            <button class="primary">Publish revision</button>
+          </form>
+          <div class="row">
+            <button type="button" id="grant" hidden>
+              Share Note A with Reader B
+            </button>
+            <button type="button" id="revoke" hidden>
+              Revoke Reader B grant
+            </button>
+          </div>
+        </div>
+        <small id="scope"></small>
+      </section>
+      <section>
+        <form id="search" class="row">
+          <label
+            >Words from the note<input
+              type="search"
+              id="query"
+              required
+              value="orchard"
+          /></label>
+          <button class="primary">Search</button>
+        </form>
+      </section>
+      <p role="status" id="status"></p>
+      <section id="results" hidden>
+        <h2>Ranked results</h2>
+        <div id="hits" class="stack"></div>
+      </section>
+      <section id="opened" hidden>
+        <h2 id="identity" tabindex="-1"></h2>
+        <small id="provenance"></small>
+        <pre id="text"></pre>
+      </section>
+    </main>
+  </body>
 </html>

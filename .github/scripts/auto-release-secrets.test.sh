@@ -20,8 +20,8 @@ for wf in desktop-commander-auto-release.yml mcpx-auto-release.yml; do
   for var in CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN \
     ACCESS_CLIENT_ID_VALUE ACCESS_CLIENT_SECRET_VALUE \
     MACHINE_BEARER_VALUE; do
-    grep -qF "[[ \$$var =~ ^[!-~]+\$ ]]" "$file" \
-      || fail "printable-ASCII guard for $var missing in $wf"
+    grep -qF "[[ \$$var =~ ^[!-~]+\$ ]]" "$file" ||
+      fail "printable-ASCII guard for $var missing in $wf"
     if grep -qF -e "test -n \"\$$var\"" "$file"; then
       fail "empty-only test -n check for $var remains in $wf"
     fi

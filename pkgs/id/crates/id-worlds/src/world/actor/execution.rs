@@ -165,7 +165,7 @@ impl WorldActor {
             if let Some(header_version) = journal.replication_header_version() {
                 if version_before != Some(header_version) {
                     let update = journal
-                        .replication_snapshot()
+                        .replication_snapshot_source()
                         .map(ReplicationUpdate::Reset)
                         .unwrap_or_else(|error| {
                             tracing::error!(
@@ -223,7 +223,7 @@ impl WorldActor {
             if let Some(header_version) = journal.replication_header_version() {
                 if version_before != Some(header_version) {
                     let update = journal
-                        .replication_snapshot()
+                        .replication_snapshot_source()
                         .map(ReplicationUpdate::Reset)
                         .unwrap_or_else(|error| {
                             tracing::error!(

@@ -11,7 +11,10 @@ TMP="$(mktemp -d)"
 [ -n "$TMP" ] || exit 1
 trap 'rm -rf "$TMP"' EXIT
 failures=0
-note_fail() { echo "FAIL: $1" >&2; failures=$((failures + 1)); }
+note_fail() {
+  echo "FAIL: $1" >&2
+  failures=$((failures + 1))
+}
 
 mkdir -p "$TMP/repo/pm-stack/platform" "$TMP/outside"
 cd "$TMP/repo" || exit 1
@@ -91,9 +94,9 @@ git -C "$TMP/decoy" add -A
 git -C "$TMP/decoy" commit -qm decoy
 decoy_head="$(git -C "$TMP/decoy" rev-parse HEAD)"
 if (cd "$TMP/real" && env WORKER=w1 DEPLOYED_COMMIT=abcdef1234567 \
-      GIT_DIR="$TMP/decoy/.git" GIT_WORK_TREE="$TMP/decoy" \
-      GIT_COMMON_DIR="$TMP/decoy/.git" \
-      bash "$SCRIPT_DIR/record-worker-deploy.sh" >/dev/null 2>&1); then
+  GIT_DIR="$TMP/decoy/.git" GIT_WORK_TREE="$TMP/decoy" \
+  GIT_COMMON_DIR="$TMP/decoy/.git" \
+  bash "$SCRIPT_DIR/record-worker-deploy.sh" >/dev/null 2>&1); then
   echo "ok - redirected GIT_DIR ignored, record succeeds in cwd checkout"
 else
   note_fail "redirected GIT_DIR should be ignored, record in cwd checkout"
@@ -103,8 +106,8 @@ if grep -q 'abcdef1234567' "$TMP/real/pm-stack/platform/workers.json"; then
 else
   note_fail "cwd registry should record the deploy under redirected env"
 fi
-if [ "$(git -C "$TMP/decoy" rev-parse HEAD)" != "$decoy_head" ] || \
-   [ -e "$TMP/decoy/pm-stack/platform/workers.json" ]; then
+if [ "$(git -C "$TMP/decoy" rev-parse HEAD)" != "$decoy_head" ] ||
+  [ -e "$TMP/decoy/pm-stack/platform/workers.json" ]; then
   note_fail "decoy repo must stay untouched under redirected env"
 else
   echo "ok - decoy repo untouched"

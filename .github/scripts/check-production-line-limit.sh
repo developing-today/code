@@ -46,7 +46,7 @@ usage_error() {
 # An explicitly empty or option-like ROOT is unaccounted for, not a
 # request for the default root: silently substituting the repo root
 # would certify a tree the caller never named (#23696).
-if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+if [[ $# -eq 1 && (-z $1 || $1 == -*) ]]; then
   usage_error
 fi
 

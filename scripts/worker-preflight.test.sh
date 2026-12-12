@@ -18,8 +18,11 @@ cd "$tmp/repo" || exit 1
 git init -q
 git config user.email test@example.invalid
 git config user.name test
-{ printf '// routed models\n{\n  "provider": {\n'; \
-  printf '    "p%s": {},\n' $(seq 1 100); printf '  },\n}\n'; } >.opencode/opencode.jsonc
+{
+  printf '// routed models\n{\n  "provider": {\n'
+  printf '    "p%s": {},\n' $(seq 1 100)
+  printf '  },\n}\n'
+} >.opencode/opencode.jsonc
 git add .opencode/opencode.jsonc
 git commit -qm init
 fail=0
@@ -56,7 +59,10 @@ rm .opencode/opencode.jsonc
 ln -s "$tmp/outside.txt" .opencode/opencode.jsonc
 expect 'symlinked config refuses' 1
 rm .opencode/opencode.jsonc
-{ printf '||||||| base\n'; git show HEAD:.opencode/opencode.jsonc; } >.opencode/opencode.jsonc
+{
+  printf '||||||| base\n'
+  git show HEAD:.opencode/opencode.jsonc
+} >.opencode/opencode.jsonc
 expect 'diff3 conflict marker refuses' 1
 git checkout -q HEAD -- .opencode/opencode.jsonc
 mkdir -p "$tmp/elsewhere"
@@ -64,14 +70,16 @@ mkdir -p "$tmp/elsewhere"
   bash "$dir/worker-preflight.sh" >"$tmp/out" 2>&1)
 got=$?
 if [[ $got -eq 0 ]]; then
-  echo "FAIL: GIT_DIR redirect certified another tree" >&2; fail=1
+  echo "FAIL: GIT_DIR redirect certified another tree" >&2
+  fail=1
 else
   echo "ok - GIT_DIR redirect refuses"
 fi
 bash "$dir/worker-preflight.sh" "$(printf 'x\nworker-preflight: clean (FORGED)')" >"$tmp/out" 2>&1
 got=$?
 if [[ $got -ne 2 ]] || grep -q FORGED "$tmp/out"; then
-  echo "FAIL: newline argument forged output (exit $got)" >&2; fail=1
+  echo "FAIL: newline argument forged output (exit $got)" >&2
+  fail=1
 else
   echo "ok - newline argument does not forge"
 fi

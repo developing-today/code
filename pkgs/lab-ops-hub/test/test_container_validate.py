@@ -1954,14 +1954,24 @@ class TestValidateCrawlUrl(unittest.TestCase):
         self.assertEqual(req.full_url, "http://example.com/start")
 
         followed = handler.redirect_request(
-            req, None, 302, "Found", {"location": "/landing"}, "http://example.com/landing"
+            req,
+            None,
+            302,
+            "Found",
+            {"location": "/landing"},
+            "http://example.com/landing",
         )
         self.assertEqual(followed.full_url, "http://example.com/landing")
         self.assertEqual(followed.get_header("Authorization"), basic(b"first:secret"))
 
         # A second relative hop inherits again (chain state is kept).
         followed2 = handler.redirect_request(
-            followed, None, 302, "Found", {"location": "/next"}, "http://example.com/next"
+            followed,
+            None,
+            302,
+            "Found",
+            {"location": "/next"},
+            "http://example.com/next",
         )
         self.assertEqual(followed2.get_header("Authorization"), basic(b"first:secret"))
 

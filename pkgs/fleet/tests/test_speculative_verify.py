@@ -272,8 +272,15 @@ class SpeculativeVerifyTests(unittest.TestCase):
         }
         for verb, flags in abbrevs.items():
             for flag in flags:
-                argv = [verb, flag, "x", "--worktree", self.repo.path,
-                        "--check", "true"]
+                argv = [
+                    verb,
+                    flag,
+                    "x",
+                    "--worktree",
+                    self.repo.path,
+                    "--check",
+                    "true",
+                ]
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
                     with self.assertRaises(SystemExit) as cm:

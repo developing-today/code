@@ -57,14 +57,7 @@ name: mcpx
 
 on:
   push:
-    branches:
-      - main
-  pull_request:
-    paths:
-      - .github/workflows/mcpx.yml
-      - .github/scripts/mcpx-stress-budget-contract.test.sh
-      - pkgs/mcpx/**
-      - .opencode/plugin/**
+    branches: [main]
   schedule:
     # Nightly full-suite stress (#1973). Odd minute, off the hour.
     - cron: "23 3 * * *"

@@ -152,8 +152,15 @@ class ProjectorSelection(unittest.TestCase):
 class BoundaryCases(unittest.TestCase):
     def run_script(self, *args, **kwargs):
         return subprocess.run(
-            ["python3", str(ROOT / ".github/scripts/pmo-contract-conformance.py"), *args],
-            capture_output=True, text=True, timeout=10, **kwargs,
+            [
+                "python3",
+                str(ROOT / ".github/scripts/pmo-contract-conformance.py"),
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            **kwargs,
         )
 
     def test_vacuous_fifo_and_bad_rc_refuse(self):
@@ -166,10 +173,21 @@ class BoundaryCases(unittest.TestCase):
             listing.write_text("x: test\n")
             fifo = root / "fifo"
             os.mkfifo(fifo)
-            self.assertEqual(self.run_script("check-list", str(manifest), str(listing)).returncode, 1)
-            self.assertEqual(self.run_script("check-list", str(fifo), str(listing)).returncode, 2)
-            self.assertEqual(self.run_script("summary", str(manifest), str(listing), "0", "0").returncode, 1)
-            bad = self.run_script("summary", str(manifest), str(listing), "notanint", "0")
+            self.assertEqual(
+                self.run_script("check-list", str(manifest), str(listing)).returncode, 1
+            )
+            self.assertEqual(
+                self.run_script("check-list", str(fifo), str(listing)).returncode, 2
+            )
+            self.assertEqual(
+                self.run_script(
+                    "summary", str(manifest), str(listing), "0", "0"
+                ).returncode,
+                1,
+            )
+            bad = self.run_script(
+                "summary", str(manifest), str(listing), "notanint", "0"
+            )
             self.assertEqual(bad.returncode, 2)
             self.assertNotIn("Traceback", bad.stderr)
 
@@ -191,9 +209,7 @@ class BoundaryCases(unittest.TestCase):
                 '"gating_issue":1,"tests":["missing_test"]}]}',
             ]:
                 manifest.write_text(text)
-                result = self.run_script(
-                    "check-list", str(manifest), str(listing)
-                )
+                result = self.run_script("check-list", str(manifest), str(listing))
                 self.assertEqual(result.returncode, 2, result.stdout)
                 self.assertIn("duplicate key", result.stderr)
                 self.assertNotIn("Traceback", result.stderr)

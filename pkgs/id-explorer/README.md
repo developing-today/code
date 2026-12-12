@@ -58,16 +58,16 @@ signed-in `viewer`. Pass the cursor as `before` with the same query. The
 default page has 25 items, up to 50 with `limit`. IDs include the entire
 `content/raw-blake3-256.` prefix and 64 lowercase hex digits.
 
-| Query | Result |
-| --- | --- |
-| `?room=chat`, `?room=forum`, `?room=connections` | Public posts or collection cards with publisher ID and time |
-| `?id=ID` | Single descriptor or collection card |
-| `?blob=FILE_ID` | Verified content download using the file descriptor ID |
-| `?hash=CONTENT_ID` | File descriptors naming the same bytes |
-| `?node=ID&direction=both` | Adjacent links, optionally just `in` or `out`. Symmetric links appear in both directions |
-| `?subject=ID` | Typed properties, including properties of links |
-| `?member=ID` | Collections containing the object |
-| `?pack=ROOT&full=0` | Canonical references. Use `full=1` to require all source bytes |
+| Query                                            | Result                                                                                   |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `?room=chat`, `?room=forum`, `?room=connections` | Public posts or collection cards with publisher ID and time                              |
+| `?id=ID`                                         | Single descriptor or collection card                                                     |
+| `?blob=FILE_ID`                                  | Verified content download using the file descriptor ID                                   |
+| `?hash=CONTENT_ID`                               | File descriptors naming the same bytes                                                   |
+| `?node=ID&direction=both`                        | Adjacent links, optionally just `in` or `out`. Symmetric links appear in both directions |
+| `?subject=ID`                                    | Typed properties, including properties of links                                          |
+| `?member=ID`                                     | Collections containing the object                                                        |
+| `?pack=ROOT&full=0`                              | Canonical references. Use `full=1` to require all source bytes                           |
 
 ### Publishing and operations
 

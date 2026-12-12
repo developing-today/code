@@ -147,7 +147,6 @@ if ! grep -Fq 'expected exactly one #5640 HOME diagnostic' "$TMP/out"; then
 fi
 echo "pass: duplicate HOME diagnostic rejected by exact-count guard"
 
-
 # Argument contract (#23713): empty/extra/non-directory/option-like
 # REPO_ROOT is a usage error (exit 2), never a silent default.
 expect_usage_error() { # expect_usage_error <label> [args...]

@@ -20,15 +20,15 @@ notifications).
 GitHub code search over `developing-today/code` at audit time
 (2026-12-12T15:36–15:50Z), via `fleet gh api search/code`:
 
-| Query | Total | Interpretation |
-|---|---|---|
-| `pg_notify` | 2 | Both hits are reference text in `.agents/skills/neon-functions/references/sse.md` and `.agents/skills/neon-functions/SKILL.md` — vendor skill docs, not consumers. |
-| `NOTIFY` (language:sql) | 0 | No SQL NOTIFY anywhere. |
-| `PgListener` | 0 | No sqlx PostgreSQL listener anywhere. |
-| `pg_notification_queue_usage` | 0 | No queue-usage alert exists. |
-| `pgbouncer` | 3 | `.agents/skills/neon-postgres/SKILL.md` plus two 2026-11-23 research records under `doc/` — no PgBouncer configuration, service, or pool-mode setting exists in this repo. |
-| `LISTEN` (language:rust) | 160 | All inspected hits are network listeners (`TcpListener` / server bind paths in fleet-proxy, fleet-search, atlas-search, id-*); none is a PostgreSQL LISTEN. |
-| `LISTEN` (all) | 1012 | Dominated by mcpx MCP "listen" protocol surface and docs; no PostgreSQL consumer surfaced. |
+| Query                         | Total | Interpretation                                                                                                                                                             |
+| ----------------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pg_notify`                   | 2     | Both hits are reference text in `.agents/skills/neon-functions/references/sse.md` and `.agents/skills/neon-functions/SKILL.md` — vendor skill docs, not consumers.         |
+| `NOTIFY` (language:sql)       | 0     | No SQL NOTIFY anywhere.                                                                                                                                                    |
+| `PgListener`                  | 0     | No sqlx PostgreSQL listener anywhere.                                                                                                                                      |
+| `pg_notification_queue_usage` | 0     | No queue-usage alert exists.                                                                                                                                               |
+| `pgbouncer`                   | 3     | `.agents/skills/neon-postgres/SKILL.md` plus two 2026-11-23 research records under `doc/` — no PgBouncer configuration, service, or pool-mode setting exists in this repo. |
+| `LISTEN` (language:rust)      | 160   | All inspected hits are network listeners (`TcpListener` / server bind paths in fleet-proxy, fleet-search, atlas-search, id-*); none is a PostgreSQL LISTEN.                |
+| `LISTEN` (all)                | 1012  | Dominated by mcpx MCP "listen" protocol surface and docs; no PostgreSQL consumer surfaced.                                                                                 |
 
 Two supplementary searches (`NOTIFY` language:go; `sqlx postgres notify`)
 errored at the search API during the audit (rc=1) and are recorded as

@@ -391,9 +391,7 @@ def has_unproven_merge(primary, tip):
         return True
     # Exclude commits reachable from any origin ref in one rev-list walk;
     # per-merge ancestry subprocesses would be expensive for long histories.
-    rc, out, _ = run_git(
-        primary, "rev-list", "--merges", tip, "--not", *origin_refs
-    )
+    rc, out, _ = run_git(primary, "rev-list", "--merges", tip, "--not", *origin_refs)
     if rc != 0:
         return True
     return bool(out.strip())

@@ -140,7 +140,6 @@ expect_reject run-in-both-inputs 1 "appears in both" \
   --queued-json "$TMP/both-q.json" --in-progress-json "$TMP/both-p.json" \
   --now "2026-11-23T04:35:00Z"
 
-
 # #23988: oldest_queued is by instant, not lexical string: a run at
 # 12:00+05:00 (07:00Z) is older than one at 08:00Z; equal instants
 # tie-break by smallest id regardless of input order.

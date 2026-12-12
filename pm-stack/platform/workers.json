@@ -92,7 +92,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "2867d80654b161456729b20030aa2785883fbb96"
+      "lastDeployedCommit": "6dbf9fb887cccea2152fb40f0baedcc84a2b1aa0"
     },
     {
       "name": "github-ci",
@@ -144,7 +144,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "2867d80654b161456729b20030aa2785883fbb96"
+      "lastDeployedCommit": "6dbf9fb887cccea2152fb40f0baedcc84a2b1aa0"
     },
     {
       "name": "fleet-hosted",
@@ -157,7 +157,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "48636cf69954b8eda92a2614f9b0494c47c58dae"
+      "lastDeployedCommit": "6a5c8bf473d1e4fcf8e25a896dc67b73c4481576"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -322,7 +322,7 @@
       "workflow": "lab-ops-hub-deploy.yml",
       "address": "https://lab-ops-hub.developing-today.workers.dev",
       "next": "Worker source changes deploy through the U6 staged version gate. Container image inputs stay on the separate image publication and rollout path until that gate is verified for the image change.",
-      "lastDeployedCommit": "aaedf7c0eeb56fa53ddd8fb488d9a39ac4217034"
+      "lastDeployedCommit": "895fc6692d755ccccd2730bb3ee5c41701f685a4"
     },
     {
       "name": "cf-container-hello",

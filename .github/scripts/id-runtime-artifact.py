@@ -21,6 +21,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
+
 def _clean_path_text(value, what):
     if (
         not value
@@ -61,7 +62,6 @@ def validate_closure(closure, store):
     if store not in closure:
         raise ValueError("runtime closure does not contain its package root")
     return closure
-
 
 
 def capture(*command):

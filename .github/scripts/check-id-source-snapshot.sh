@@ -40,9 +40,18 @@ manifest="${3:-}"
 src="${4:-}"
 
 case "$cmd" in
-snapshot) [ "$#" -eq 3 ] || { printf 'usage: %q snapshot <repo-root> <manifest-file>\n' "$0" >&2; exit 2; } ;;
-verify) [ "$#" -eq 4 ] || { printf 'usage: %q verify <repo-root> <manifest-file> <flake-source-dir>\n' "$0" >&2; exit 2; } ;;
-*) printf 'usage: %q snapshot|verify <repo-root> <manifest-file> [flake-source-dir]\n' "$0" >&2; exit 2 ;;
+snapshot) [ "$#" -eq 3 ] || {
+  printf 'usage: %q snapshot <repo-root> <manifest-file>\n' "$0" >&2
+  exit 2
+} ;;
+verify) [ "$#" -eq 4 ] || {
+  printf 'usage: %q verify <repo-root> <manifest-file> <flake-source-dir>\n' "$0" >&2
+  exit 2
+} ;;
+*)
+  printf 'usage: %q snapshot|verify <repo-root> <manifest-file> [flake-source-dir]\n' "$0" >&2
+  exit 2
+  ;;
 esac
 if [ -z "$root" ] || [ -z "$manifest" ]; then
   printf 'usage: %q snapshot|verify <repo-root> <manifest-file> [flake-source-dir]\n' "$0" >&2

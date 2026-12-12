@@ -345,9 +345,7 @@ class RunBatchTests(unittest.TestCase):
             )
             argv = seen["argv"]  # type: ignore[assignment]
             self.assertEqual(argv[1], "-I")
-            self.assertNotEqual(
-                Path(argv[2]), repo / "scripts/id/affected-crates.py"
-            )
+            self.assertNotEqual(Path(argv[2]), repo / "scripts/id/affected-crates.py")
             self.assertEqual(seen["selector_text"], "print('id-core')\n")
             self.assertEqual(seen["kwargs"]["cwd"], repo)  # type: ignore[index]
 
@@ -681,8 +679,19 @@ class StrictInputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "gate.jsonl"
             rc = gate.main(
-                ["log", "--file", str(path), "--batch", "1", "--prs", "",
-                 "--command", "cmd", "--result", "green"]
+                [
+                    "log",
+                    "--file",
+                    str(path),
+                    "--batch",
+                    "1",
+                    "--prs",
+                    "",
+                    "--command",
+                    "cmd",
+                    "--result",
+                    "green",
+                ]
             )
             self.assertEqual(rc, 2)
             self.assertFalse(path.exists())
@@ -702,8 +711,19 @@ class StrictInputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "gate.jsonl"
             rc = gate.main(
-                ["log", "--file", str(path), "--batch", "-1", "--prs", "101",
-                 "--command", "cmd", "--result", "green"]
+                [
+                    "log",
+                    "--file",
+                    str(path),
+                    "--batch",
+                    "-1",
+                    "--prs",
+                    "101",
+                    "--command",
+                    "cmd",
+                    "--result",
+                    "green",
+                ]
             )
             self.assertEqual(rc, 2)
             self.assertFalse(path.exists())

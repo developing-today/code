@@ -15,7 +15,10 @@ CHECK="$SCRIPT_DIR/stage-docs.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 failures=0
-note_fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
+note_fail() {
+  echo "FAIL: $1"
+  failures=$((failures + 1))
+}
 
 repo="$TMP/repo"
 mkdir -p "$repo/doc/hardware"
@@ -35,7 +38,8 @@ expect_rc() { # expect_rc <rc> <label> [args...]
   local rc=0
   bash "$CHECK" "$@" >"$TMP/out" 2>&1 || rc=$?
   if [ "$rc" -eq "$want" ]; then echo "ok: $label (exit $rc)"; else
-    note_fail "$label should exit $want (got $rc)"; cat "$TMP/out"
+    note_fail "$label should exit $want (got $rc)"
+    cat "$TMP/out"
   fi
 }
 
@@ -69,11 +73,14 @@ echo other >"$other/doc/hardware/other.md"
 rc=0
 GIT_DIR="$other/.git" GIT_WORK_TREE="$other" bash "$CHECK" --dry-run >"$TMP/out" 2>&1 || rc=$?
 if [ "$rc" -ne 0 ]; then
-  note_fail "GIT_DIR-redirected dry-run should exit 0 (got $rc)"; cat "$TMP/out"
+  note_fail "GIT_DIR-redirected dry-run should exit 0 (got $rc)"
+  cat "$TMP/out"
 elif ! grep -q 'doc/hardware/new.md' "$TMP/out"; then
-  note_fail "GIT_DIR-redirected dry-run should list this repo's new doc"; cat "$TMP/out"
+  note_fail "GIT_DIR-redirected dry-run should list this repo's new doc"
+  cat "$TMP/out"
 elif grep -q 'other.md' "$TMP/out"; then
-  note_fail "GIT_DIR-redirected dry-run must not list the other repo's files"; cat "$TMP/out"
+  note_fail "GIT_DIR-redirected dry-run must not list the other repo's files"
+  cat "$TMP/out"
 else
   echo "ok: GIT_DIR/GIT_WORK_TREE redirect ignored"
 fi
@@ -82,9 +89,11 @@ fi
 rc=0
 GIT_INDEX_FILE="$TMP/alt-index" bash "$CHECK" >"$TMP/out" 2>&1 || rc=$?
 if [ "$rc" -ne 0 ]; then
-  note_fail "GIT_INDEX_FILE run should exit 0 (got $rc)"; cat "$TMP/out"
+  note_fail "GIT_INDEX_FILE run should exit 0 (got $rc)"
+  cat "$TMP/out"
 elif ! git diff --cached --name-only | grep -qx 'doc/hardware/new.md'; then
-  note_fail "GIT_INDEX_FILE run should stage into the real index"; cat "$TMP/out"
+  note_fail "GIT_INDEX_FILE run should stage into the real index"
+  cat "$TMP/out"
 else
   echo "ok: GIT_INDEX_FILE redirect ignored"
 fi
@@ -97,9 +106,11 @@ chmod +x "$TMP/shims/mktemp"
 rc=0
 PATH="$TMP/shims:$PATH" bash "$CHECK" --dry-run >"$TMP/out" 2>&1 || rc=$?
 if [ "$rc" -ne 1 ]; then
-  note_fail "empty mktemp dry-run should exit 1 (got $rc)"; cat "$TMP/out"
+  note_fail "empty mktemp dry-run should exit 1 (got $rc)"
+  cat "$TMP/out"
 elif ! grep -q 'mktemp -d failed' "$TMP/out"; then
-  note_fail "empty mktemp dry-run should fail by name"; cat "$TMP/out"
+  note_fail "empty mktemp dry-run should fail by name"
+  cat "$TMP/out"
 else
   echo "ok: empty mktemp fails by name"
 fi

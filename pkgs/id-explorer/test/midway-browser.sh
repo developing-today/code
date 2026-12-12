@@ -2,7 +2,10 @@
 # Usage: bash test/midway-browser.sh (no arguments), after installing
 # the Explorer dependencies and playwright-core, in starter-tools.nix.
 set -euo pipefail
-if (($#)); then echo "Unexpected argument: $1" >&2; exit 2; fi
+if (($#)); then
+  echo "Unexpected argument: $1" >&2
+  exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export MIDWAY_STAGE
 MIDWAY_STAGE=$(mktemp -d ./starter-stage.XXXXXXXX)
