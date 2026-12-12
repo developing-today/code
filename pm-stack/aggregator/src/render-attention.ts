@@ -640,6 +640,7 @@ export function attentionSections(
         identities: act.identities,
         commentsByObject: act.commentsByObject,
         commentOpts: act.commentOpts,
+        publishedTierDisabledReason: sectionDisabledReason,
       }
     : undefined;
 

@@ -4,6 +4,7 @@
 // POST-boundary checks that need the published item, proposal identity
 // and expiry, and cross-surface count consistency.
 import { describe, expect, test } from "bun:test";
+import { Script } from "node:vm";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,9 +12,10 @@ import { validateNewAction, type DashAction, type NewAction } from "../src/actio
 import { loadConfig } from "../src/config.ts";
 import { buildAttention } from "../src/derive.ts";
 import { isOrchestrationSection } from "../src/feed.ts";
-import type { OrchestrationSection, TierItem } from "../src/model.ts";
+import type { OrchestrationSection, SessionFeedEntry, TierItem } from "../src/model.ts";
 import { STANDING_IDENTITIES } from "../src/registry.ts";
 import { renderAttention } from "../src/render.ts";
+import { ACTION_SCRIPT } from "../src/render-core.ts";
 import { fixtureSource } from "../src/sources/fixtures.ts";
 import { liveSource } from "../src/sources/live.ts";
 import {
@@ -25,6 +27,88 @@ import {
   sanitizeTierItemExtensions,
   withUserFallbacks,
 } from "../src/tier-items.ts";
+
+test("the browser action submit handles a sanitized constructor question id", async () => {
+  const item = sanitizeTierItemExtensions({
+    id: "constructor-question",
+    kind: "decision",
+    title: "Constructor question",
+    source: "backlog",
+    reason: "A valid question id must not collide with the browser's object prototype.",
+    since: "2026-10-26T10:00:00.000Z",
+    lastSeenAt: "2026-10-27T03:00:00.000Z",
+    questions: [
+      {
+        id: "constructor",
+        prompt: "Which choices apply?",
+        type: "multi",
+        options: [
+          { id: "first", label: "First" },
+          { id: "second", label: "Second" },
+        ],
+        required: true,
+        covers: "the requested choices",
+      },
+    ],
+  });
+  expect(item.questions?.[0]?.id).toBe("constructor");
+
+  const submitHandlers: Array<(event: unknown) => Promise<void>> = [];
+  const submitted: Array<Record<string, unknown>> = [];
+  const inputs = [
+    { name: "answers:constructor", type: "checkbox", checked: true, value: "first", disabled: false },
+    { name: "answers:constructor", type: "checkbox", checked: true, value: "second", disabled: false },
+  ];
+  const submitButton = { disabled: false };
+  class FakeForm {
+    dataset = { kind: "triage", verb: "answer", object: "orch:constructor-question", token: "ct-test" };
+    classList = { contains: (name: string) => name === "aform" };
+    querySelector(selector: string) {
+      return selector === "button[type=submit]" ? submitButton : null;
+    }
+    querySelectorAll(selector: string) {
+      if (selector === "[name^='answers:']" || selector === "button, input, select, textarea") return inputs;
+      return [];
+    }
+    closest() {
+      return null;
+    }
+  }
+  class FakeFormData {
+    constructor(_form: FakeForm) {}
+    get(_name: string) {
+      return null;
+    }
+  }
+  const script = ACTION_SCRIPT.match(/^<script>([\s\S]*)<\/script>$/)?.[1];
+  expect(script).toBeDefined();
+  new Script(script!).runInNewContext({
+    document: {
+      addEventListener(type: string, handler: (event: unknown) => Promise<void>) {
+        if (type === "submit") submitHandlers.push(handler);
+      },
+      querySelector: () => null,
+    },
+    window: { dispatchEvent() {} },
+    CustomEvent: class {},
+    HTMLFormElement: FakeForm,
+    FormData: FakeFormData,
+    CSS: { escape: (value: string) => value },
+    location: { reload() {} },
+    fetch: async (_url: string, request: { body: string }) => {
+      submitted.push(JSON.parse(request.body) as Record<string, unknown>);
+      return { ok: true, status: 200 };
+    },
+  });
+
+  await submitHandlers[0]!({
+    target: new FakeForm(),
+    preventDefault() {},
+  });
+  expect(submitted[0]?.payload).toEqual({
+    answers: [{ questionId: "constructor", value: ["first", "second"] }],
+  });
+});
 
 const BASE: TierItem = {
   id: "developing-today/code#2001",
@@ -658,6 +742,7 @@ describe("needs-user card rendering (#1291/#1293)", () => {
     items: TierItem[],
     actionsByObject: Map<string, DashAction[]> = new Map(),
     stale = false,
+    sessions: SessionFeedEntry[] = [],
   ): Promise<string> {
     const src = fixtureSource();
     const section: OrchestrationSection = {
@@ -671,7 +756,7 @@ describe("needs-user card rendering (#1291/#1293)", () => {
       actions: [],
     };
     const view = buildAttention(
-      [],
+      sessions,
       section,
       Date.now(),
       stale ? { state: "stale", runId: section.runId, generatedAt: section.generatedAt } : undefined,
@@ -717,6 +802,65 @@ describe("needs-user card rendering (#1291/#1293)", () => {
     expect(html).toContain('data-verb="dismiss"');
     // no free-text answer box when the item offers options/survey
     expect(html).not.toContain("Your answer / decision");
+  });
+
+  test("a pending delegation leaves corrective mode controls enabled (#23899)", async () => {
+    const objectRef = "gh:developing-today/code#2001";
+    const item: TierItem = {
+      ...BASE,
+      whyUser: "decision",
+      delegation: { mode: "user", status: "idle", updatedAt: recent() },
+    };
+    const pendingAuto: DashAction = {
+      id: "da-pending-auto",
+      clientToken: "ct-pending-auto-0001",
+      kind: "triage",
+      verb: "delegate",
+      objectRef,
+      payload: { mode: "auto" },
+      author: { kind: "drew", id: "drew", label: "Drew" },
+      createdAt: recent(),
+      state: "new",
+    };
+    const html = await page([item], new Map([[objectRef, [pendingAuto]]]));
+    const modeForm = (mode: string) => {
+      const start = html.indexOf(`name="mode" value="${mode}"`);
+      expect(start).toBeGreaterThanOrEqual(0);
+      return html.slice(start, html.indexOf("</form>", start));
+    };
+
+    expect(modeForm("user")).toContain("Bring Back to Me");
+    expect(modeForm("user")).not.toContain("disabled");
+    expect(modeForm("auto")).toContain("disabled");
+  });
+
+  test("a session-backed Needs User card retains its published survey and proposal controls (#23899)", async () => {
+    const item: TierItem = {
+      ...proposalItem(recent()),
+      id: "session-backed-needs-user",
+      kind: "session",
+      sessionId: "session-backed-needs-user",
+      ref: undefined,
+    };
+    const html = await page([item], new Map(), false, [
+      {
+        sessionId: "session-backed-needs-user",
+        source: "opencode-laptop",
+        title: "Session waiting on the export decision",
+        lastActivityAt: recent(),
+        activeToolCalls: 0,
+        awaitingQuestion: "Which export format should I use?",
+      },
+    ]);
+
+    expect(html).toContain("Needs User (1)");
+    expect(html).toContain('data-object="orch:session-backed-needs-user"');
+    expect(html).toContain("Who consumes the export?");
+    expect(html).toContain('name="answers:audience"');
+    expect(html).toContain("Submit answers");
+    expect(html).toContain("Recommend CSV");
+    expect(html).toContain('data-verb="approve-proposal"');
+    expect(html).toContain('data-verb="reject-proposal"');
   });
 
   test("option and survey controls share answered state without blocking other partial-survey questions", async () => {
