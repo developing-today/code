@@ -4394,7 +4394,7 @@ mod tests {
         // doc/2026-10-27T00-00-00Z_baseline_bytes_per_frame.md.
         // Rerun with:
         //   cd pkgs/id && cargo test --lib bytes_per_frame_baseline -- --nocapture
-        const EXAMPLES: [(&str, &[u8]); 7] = [
+        const EXAMPLES: &[(&str, &[u8])] = &[
             (
                 "lounge",
                 include_bytes!("../../../examples/lounge/lounge.wasm"),
@@ -4424,6 +4424,11 @@ mod tests {
                 include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm"),
             ),
         ];
+        assert_eq!(
+            EXAMPLES.len(),
+            8,
+            "baseline must measure all eight checked-in examples"
+        );
         println!("| example | plaza_layout | bytes @ 80x24 | bytes @ 200x60 |");
         for (name, wasm) in EXAMPLES {
             let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
