@@ -1,4 +1,5 @@
 """Offline Neo4j exchange. Only the explicit session adapter performs writes."""
+import os
 from pathlib import Path
 
 from collection import decode, encode, inventory
@@ -41,11 +42,20 @@ STEPS = {"vertices.cypher": VERTICES, "directed.cypher": DIRECTED,
          "shared.cypher": SHARED, "properties.cypher": PROPERTIES}
 
 
+def _bundle_path(path):
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError("expected a bundle path")
+    text = os.fspath(path)
+    if not isinstance(text, str) or not text or "\0" in text:
+        raise ValueError("expected a non-empty bundle path")
+    return Path(text)
+
+
 def export(collection, path):
     """Create a new private bundle. User data never appears in query text."""
+    root = _bundle_path(path)
     objects = collection.objects()
     inventory(objects)
-    root = Path(path)
     root.mkdir(mode=0o700)
     written = []
     try:
@@ -74,7 +84,7 @@ def export(collection, path):
 
 def read_rows(path):
     """Check a complete snapshot, including IDs and references, before import."""
-    with (Path(path) / "objects.json").open("rb") as src:
+    with (_bundle_path(path) / "objects.json").open("rb") as src:
         data = src.read(MAX_DATA + 1)
     if len(data) > MAX_DATA:
         raise ValueError("Cypher parameters exceed 32 MiB")

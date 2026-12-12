@@ -72,10 +72,11 @@ pub struct CommunityOverlay {
     pub source: String,
 }
 
-/// Overlay data after the catalog has checked its release, format, IDs, and
-/// allowed variables.
+/// Overlay data bound to the validating app after checking its release, format,
+/// message IDs, and allowed variables.
 #[derive(Clone, Debug)]
 pub struct ValidatedOverlay {
+    app_id: String,
     overlay: CommunityOverlay,
     locale: LanguageIdentifier,
     message_ids: BTreeSet<String>,
@@ -290,6 +291,7 @@ impl MessageCatalog {
             }
         }
         Ok(ValidatedOverlay {
+            app_id: self.app_id.clone(),
             overlay,
             locale,
             message_ids: message_variables.keys().cloned().collect(),
@@ -308,10 +310,18 @@ impl MessageCatalog {
         if !self.variables_by_id.contains_key(message_id) {
             return Err(LocalizationError::UnknownMessage(message_id.to_owned()));
         }
-        // ValidatedOverlay is transferable between catalogs. Recheck it under
-        // this catalog's release and trust policy before serving any text.
+        // Revalidate policy if another catalog instance for this same app
+        // accepts the selection. Never apply an already validated selection
+        // to a different app just because the release strings match.
         let selected_overlay = selected_overlay
-            .map(|overlay| self.validate_overlay(overlay.overlay.clone()))
+            .map(|overlay| {
+                if overlay.app_id != self.app_id {
+                    return Err(LocalizationError::InvalidOverlay(
+                        "selected overlay belongs to a different application".to_owned(),
+                    ));
+                }
+                self.validate_overlay(overlay.overlay.clone())
+            })
             .transpose()?;
         let requested = LanguageIdentifier::from_str(requested_locale).ok();
         let overlay_matches = selected_overlay.as_ref().filter(|overlay| {
@@ -780,6 +790,30 @@ long-label = عنوان عربي طويل { $value }
             fewer_variables.resolve("ar", Some(&overlay), "checklist-title", &arguments),
             Err(LocalizationError::UndeclaredVariable { .. })
         ));
+    }
+
+    #[test]
+    fn selected_overlay_is_bound_to_its_app_at_the_same_release() {
+        let original = catalog();
+        let overlay = original.validate_overlay(arabic_overlay()).expect("valid selection");
+        let arguments = MessageArguments::from([(
+            "name".to_owned(), MessageArgument::Text("Nadia".to_owned()),
+        )]);
+        let mut other_app = original.clone();
+        other_app.app_id = "separate-checklist".to_owned();
+        assert!(matches!(
+            other_app.resolve("ar", Some(&overlay), "checklist-title", &arguments),
+            Err(LocalizationError::InvalidOverlay(_))
+        ));
+
+        let selected = original
+            .resolve("ar", Some(&overlay), "checklist-title", &arguments)
+            .expect("matching app uses the selected locale");
+        assert_eq!(selected.status, ResolutionStatus::CommunityOverlay);
+        let unselected = original
+            .resolve("ar", None, "checklist-title", &arguments)
+            .expect("packaged fallback if no overlay was selected");
+        assert_eq!(unselected.status, ResolutionStatus::UnsupportedLocaleFallback);
     }
 
     #[test]

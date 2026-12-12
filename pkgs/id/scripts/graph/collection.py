@@ -1,6 +1,7 @@
 """A portable, single-reader ID collection. Object identity never includes placement."""
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -35,8 +36,20 @@ def unique(pairs):
     return result
 
 
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number")
+    return value
+
+
+def _reject_constant(name):
+    raise ValueError("non-finite JSON number")
+
+
 def decode(data):
-    return json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique,
+                      parse_constant=_reject_constant, parse_float=_finite_float)
 
 
 def encode(value):
@@ -57,6 +70,27 @@ def digest(key):
 def label(value, limit=1024):
     if not isinstance(value, str) or not value.strip() or len(value.encode()) > limit:
         raise ValueError("missing or oversized label")
+
+
+def _sources(sources):
+    if (not isinstance(sources, (list, tuple))
+            or not all(isinstance(source, str) for source in sources)):
+        raise ValueError("sources must be a list of strings")
+    return sorted(set(sources))
+
+
+def _require_bool(value, name):
+    if type(value) is not bool:
+        raise ValueError(name + " must be a boolean")
+
+
+def _require_path(value, name):
+    if not isinstance(value, (str, os.PathLike)):
+        raise ValueError(name + " must be a path")
+    text = os.fspath(value)
+    if not isinstance(text, str) or not text or "\0" in text:
+        raise ValueError(name + " must be a non-empty path")
+    return Path(text)
 
 
 def validate(obj):
@@ -119,6 +153,8 @@ def inventory(objects):
 
 
 def copy_exact(src, dst, size):
+    if type(size) is not int or size < 0:
+        raise ValueError("bad size")
     hasher = blake3()
     while size:
         block = src.read(min(size, CHUNK))
@@ -133,15 +169,16 @@ def copy_exact(src, dst, size):
 
 class Collection:
     def __init__(self, root, inline=4096):
-        if not 0 <= inline <= MAX_INLINE:
+        if type(inline) is not int or not 0 <= inline <= MAX_INLINE:
             raise ValueError("inline threshold must be 0..1048576 bytes")
+        root = _require_path(root, "root")
         self.inline = inline
         # parents=True applies the requested mode only to the last component.
         # SQLite holds annotation text and inline bytes in the collection root.
-        Path(root).mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.bucket = Path(root) / "blobs"
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.bucket = root / "blobs"
         self.bucket.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.db = sqlite3.connect(Path(root) / "graph.sqlite3")
+        self.db = sqlite3.connect(root / "graph.sqlite3")
         # Expression indexes backfill on first open, including legacy databases.
         # SQLite maintains them transactionally even for older writers. Cast the
         # stored UTF-8 BLOB explicitly rather than relying on JSON BLOB coercion.
@@ -182,7 +219,7 @@ class Collection:
 
     def reference(self, key, size, name, sources, fmt):
         obj = dict(kind="file", hash=key, size=size, label=name,
-                   sources=sorted(set(sources)), format=fmt)
+                   sources=_sources(sources), format=fmt)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             validate(obj)
@@ -208,6 +245,7 @@ class Collection:
             return self.insert(dict(kind="property", subject=subject, key=key, value=value))
 
     def link(self, subject, relation, target, note="", *, undirected=False):
+        _require_bool(undirected, "undirected")
         with self.db:
             for key in (subject, target):
                 if not self.db.execute("SELECT 1 FROM objects WHERE id=?", (key,)).fetchone():
@@ -220,8 +258,9 @@ class Collection:
             return self.insert(obj)
 
     def stage(self, stream, size, tmp, expected=None):
-        if not 0 <= size <= MAX_PAYLOAD:
+        if type(size) is not int or not 0 <= size <= MAX_PAYLOAD:
             raise ValueError("payload too large")
+        tmp = _require_path(tmp, "tmp")
         with tempfile.NamedTemporaryFile(dir=tmp, delete=False) as out:
             key = copy_exact(stream, out, size)
         if expected is not None and key != expected:
@@ -239,6 +278,7 @@ class Collection:
 
     def add(self, path, name=None, sources=(), fmt="bytes", expected=None):
         """Attach a file, or hydrate an existing reference with exact bytes."""
+        sources = _sources(sources)
         path = Path(path)
         with tempfile.TemporaryDirectory(dir=self.bucket) as tmp, path.open("rb") as src:
             size = os.fstat(src.fileno()).st_size
@@ -254,11 +294,18 @@ class Collection:
                 """, (expected,)).fetchone():
                     raise ValueError("unknown reference")
                 self.check_sizes({key: size})
+                obj = None
+                if expected is None:
+                    obj = dict(kind="file", hash=key, size=size,
+                               label=name or path.name, sources=sources, format=fmt)
+                    # Validate before publish: the bucket replace does not
+                    # roll back with the transaction, so a rejected add
+                    # would otherwise leave an orphan payload (#23408).
+                    validate(obj)
                 self.publish({key: staged})
                 if expected is not None:
                     return key
-                return self.insert(dict(kind="file", hash=key, size=size, label=name or path.name,
-                                        sources=sorted(set(sources)), format=fmt))
+                return self.insert(obj)
 
     def placement(self, key):
         row = self.db.execute("SELECT data IS NULL FROM cache WHERE hash=?", (key,)).fetchone()
@@ -295,6 +342,7 @@ class Collection:
 
     def pack(self, path, full=False, only=None, requested=None):
         """One canonical header, followed by unique raw payloads in hash order."""
+        _require_bool(full, "full")
         objects = self.objects()
         if only is not None or requested is not None:
             hashes = [only] if only is not None else requested

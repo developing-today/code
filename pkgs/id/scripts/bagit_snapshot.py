@@ -3,14 +3,26 @@
 
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import shutil
 
 PAYLOAD_PATH = "data/snapshot"
 
 
+def _path(value: object, name: str) -> Path:
+    if not isinstance(value, (str, os.PathLike)):
+        raise ValueError(f"expected a {name} path")
+    text = os.fspath(value)
+    if not isinstance(text, str) or not text or "\x00" in text:
+        raise ValueError(f"expected a non-empty {name} path")
+    return Path(text)
+
+
 def write_bag(snapshot: Path, destination: Path) -> None:
     """Stream the exact input bytes into a new bag with both fixity manifests."""
+    snapshot = _path(snapshot, "snapshot")
+    destination = _path(destination, "destination")
     if not snapshot.is_file():
         raise ValueError(f"expected a snapshot file: {snapshot}")
 

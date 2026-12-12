@@ -97,6 +97,14 @@ class TigerGraphTest(unittest.TestCase):
             tigergraph.export(self.collection, self.path)
         self.assertFalse(self.path.exists())
 
+    def test_path_argument_types(self):
+        # Oracle (#23427): non-path bundle arguments raise ValueError
+        # and leave no output directory behind.
+        for bad in (123, None, b"bundle", "", "bad\0path"):
+            with self.assertRaises(ValueError):
+                tigergraph.export(self.collection, bad)
+        self.assertFalse(self.path.exists())
+
     def test_no_overwrite(self):
         # Oracle: even a valid empty collection cannot replace existing output.
         self.assertEqual(tigergraph.export(self.collection, self.path), 0)

@@ -1,5 +1,6 @@
 """Use one explicitly selected, unexpired signed graph record as a name policy."""
 import io
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -27,13 +28,26 @@ def _policy(collection, objects, key, owner):
 
 
 def _owner(owner):
-    if not re.fullmatch("[0-9a-f]{64}", owner):
+    if not isinstance(owner, str) or not re.fullmatch("[0-9a-f]{64}", owner):
         raise ValueError("expected a lowercase owner public key")
 
 
 def _expiry(value, now):
-    if not re.fullmatch("[1-9][0-9]{0,19}", value) or not now < int(value) < 2**64:
+    if (not isinstance(value, str) or isinstance(now, bool)
+            or not isinstance(now, (int, float))
+            or not re.fullmatch("[1-9][0-9]{0,19}", value)
+            or not now < int(value) < 2**64):
         raise ValueError("expected an unexpired Unix timestamp in seconds")
+
+
+def _path(value, label):
+    try:
+        value = os.fspath(value)
+    except TypeError:
+        raise ValueError(f"expected a {label} path") from None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"expected a {label} path")
+    return Path(value)
 
 
 def _run(command, data):
@@ -48,8 +62,9 @@ def sign(collection, key, owner, expires, signer, key_file):
     """The Rust signer checks the key and signs the verified descriptor address."""
     _owner(owner)
     _expiry(expires, time.time())
+    signer, key_file = _path(signer, "signer"), _path(key_file, "key file")
     _policy(collection, collection.objects(), key, owner)
-    raw = _run([str(Path(signer).resolve()), str(Path(key_file).absolute()), owner, key, expires], b"")
+    raw = _run([str(signer.resolve()), str(key_file.absolute()), owner, key, expires], b"")
     if not 0 < len(raw) <= MAX_INLINE:
         raise ValueError("unexpected envelope size")
     with tempfile.TemporaryDirectory(dir=collection.bucket) as tmp:
@@ -96,9 +111,10 @@ def _binding(record, content, owner, now):
 def lookup(collection, owner, pin, name, verifier):
     """Never search for a replacement pin or fall back to another owner."""
     _owner(owner)
+    verifier = _path(verifier, "verifier")
     objects = collection.objects()
     raw = collection.read(_object(objects, pin, "record"))
-    record = decode(_run([str(Path(verifier).resolve())], raw))
+    record = decode(_run([str(verifier.resolve())], raw))
     key = _binding(record, cid(raw), owner, time.time())
     policy = _policy(collection, objects, key, owner)
     return resolve(policy, owner, name, set(objects))

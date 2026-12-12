@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from collection import Collection, cid, decode
-from projection import project, query, searchable
+from collection import Collection, cid, copy_exact, decode
+from projection import add_hits, project, query, searchable
 
 
 class PortableTests(unittest.TestCase):
@@ -78,6 +78,49 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             query(expanded, "ASK { SERVICE <https://example.org/> { ?s ?p ?o } }")
 
+    def test_argument_types_are_not_coerced(self):
+        # Oracle: a string source is one locator, never per-character
+        # provenance; truthy non-bools never mint packs unpack() rejects
+        # or symmetric links the caller did not ask for.
+        with self.assertRaises(ValueError):
+            self.a.reference(cid(b"absent"), 6, "other", "https://example.org", "bytes")
+        with self.assertRaises(ValueError):
+            self.a.add(self.path, sources="peer:one")
+        self.assertEqual(self.a.objects(), {})
+        # Oracle (#23408): a rejected add publishes nothing — with inline=0
+        # the bucket replace cannot roll back, so validation must precede it.
+        for kwargs in ({"fmt": "bogus"}, {"name": "x" * 2000}):
+            with self.assertRaises(ValueError):
+                self.b.add(self.path, **kwargs)
+            self.assertEqual(self.b.objects(), {})
+            self.assertEqual(list(self.b.bucket.iterdir()), [])
+            self.assertEqual(self.b.placement(cid(self.data)), "missing")
+        x = self.a.add(self.path, "a", ("peer:one",))
+        y = self.a.add(self.path, "b")
+        with self.assertRaises(ValueError):
+            self.a.pack(self.pack, full="false")
+        self.assertFalse(self.pack.exists())
+        with self.assertRaises(ValueError):
+            self.a.link(x, "next", y, undirected="false")
+        self.assertEqual(len(self.a.objects()), 2)
+        # Oracle (#23425): bool/float sizes are not byte counts, and
+        # non-int/non-path boundary arguments raise ValueError, never
+        # TypeError or a silently coerced threshold.
+        import io
+        for inline in (True, 1.5, "4096", None):
+            with self.assertRaises(ValueError):
+                Collection(self.root / "bad-inline", inline)
+        for root in (123, None, b"store", ""):
+            with self.assertRaises(ValueError):
+                Collection(root)
+        for size in (True, 1.5, "3", None, -1):
+            with self.assertRaises(ValueError):
+                self.a.stage(io.BytesIO(b"abc"), size, self.root)
+            with self.assertRaises(ValueError):
+                copy_exact(io.BytesIO(b"abc"), None, size)
+        with self.assertRaises(ValueError):
+            self.a.stage(io.BytesIO(b"abc"), 3, 123)
+
     def test_hash_selection_and_content_dedup(self):
         # Oracle: one exact payload for both labels, no unrelated rows or dangling links.
         x = self.a.add(self.path, "a")
@@ -112,6 +155,13 @@ class PortableTests(unittest.TestCase):
             self.assertEqual(list(self.b.bucket.iterdir()), [])
         with self.assertRaises(ValueError):
             decode(b'{"x":1,"x":2}')
+        # Oracle: non-JSON constants and overflowing floats never decode to
+        # non-finite values encode() would refuse; finite floats still work.
+        for damaged in (b'{"x":NaN}', b'[Infinity]', b'[-Infinity]',
+                        b'{"x":[1e999]}', b'-1e999'):
+            with self.assertRaises(ValueError):
+                decode(damaged)
+        self.assertEqual(decode(b'{"x":1.5e3}'), {"x": 1500.0})
 
     def test_generated_roundtrips_and_damaged_cache(self):
         # Model: a map of descriptor -> original bytes across threshold boundaries.
@@ -203,6 +253,30 @@ class PortableTests(unittest.TestCase):
         recovered = self.root / "recovered"
         run("receiver", "get", key, recovered)
         self.assertEqual(recovered.read_bytes(), self.data)
+
+    def test_query_and_hits_argument_shapes(self):
+        # Oracle (#23426): malformed sparql/hits raise ValueError and a
+        # malformed later hit leaves no earlier ranks in the store.
+        store = project(self.a)
+        for sparql in (123, None, b"ASK { ?s ?p ?o }"):
+            with self.assertRaises(ValueError):
+                query(store, sparql)
+        good = {"id": "x", "lexical_rank": 1, "vector_rank": None, "score": 0.5}
+        bad_hits = ["x", 123, None, [None], [{"id": "x"}],
+                    [good | {"id": 123}], [good | {"id": ""}],
+                    [good | {"lexical_rank": True}],
+                    [good | {"vector_rank": 0}],
+                    [good | {"score": "0.5"}],
+                    [good | {"score": float("nan")}],
+                    [good | {"score": float("inf")}],
+                    [good | {"extra": 1}],
+                    [good, good | {"score": "bad"}]]
+        for hits in bad_hits:
+            with self.assertRaises(ValueError):
+                add_hits(store, hits)
+        self.assertFalse(query(store, "ASK { ?s id:lexicalRank ?r }"))
+        add_hits(store, [good])
+        self.assertTrue(query(store, "ASK { ?s id:lexicalRank 1 }"))
 
     def test_cli(self):
         # Oracle: exercise actual commands and parse SPARQL JSON and N-Triples.

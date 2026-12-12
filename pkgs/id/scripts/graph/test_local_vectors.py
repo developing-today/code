@@ -81,6 +81,17 @@ class LocalEmbeddingTest(unittest.TestCase):
             atlas_graph.search({str(i): str(i) for i in range(1025)}, "three", embed=self.embed)
         run.assert_not_called()
 
+    def test_reject_document_key_not_bound_to_text(self):
+        # Cache-poisoning oracle: a vector cached under sha("other") must
+        # never be served for "stone"; reject before invoking the helper.
+        with patch("local_vectors._invoke") as run:
+            for texts, query in (({sha("other"): "stone"}, "car"),
+                                 ({sha("stone"): 123}, "car"),
+                                 ({sha("stone"): "stone"}, 123)):
+                with self.subTest(texts=texts, query=query), self.assertRaises(ValueError):
+                    local_vectors.generate(self.db, [], texts, query)
+            run.assert_not_called()
+
     def test_cli_search_and_sparql(self):
         # Oracle: a local helper receives JSON on stdin and the second process
         # uses only cache hits. No vectors or query terms appear in either pack.
@@ -111,3 +122,10 @@ print(json.dumps({'model': 'MODEL_NAME', 'query_sha256': sha(data['query']),
         self.assertTrue(json.loads(subprocess.check_output(cli + args))["boolean"])
         self.collection.pack(after, True)
         self.assertEqual(before.read_bytes(), after.read_bytes())
+
+    def test_malformed_helper_command_is_refused_before_subprocess(self):
+        for command in ([], (), None, "/bin/true", [123], [b"helper"], [""], ["helper", None]):
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                local_vectors.generate(self.db, command, {}, "car")
+        with self.assertRaises(RuntimeError):
+            local_vectors.generate(self.db, ("/nonexistent-atlas-helper",), {}, "car")

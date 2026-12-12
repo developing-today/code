@@ -13,12 +13,16 @@ mode.add_argument("--check", action="store_true")
 args = parser.parse_args()
 
 rows = []
-for path in sorted((root.parent / "id/apps").glob("*/app.toml")):
+manifests = list((root.parent / "id/apps").glob("*/app.toml"))
+manifests.append(root.parent / "id/examples/tutorials/notes-wall/app.toml")
+for path in sorted(manifests, key=lambda p: p.parent.name):
     manifest = tomllib.loads(path.read_text())
     app = manifest["app"]
     key = app["id"]
     if key != path.parent.name or not re.fullmatch(r"[a-z0-9-]+", key):
         raise ValueError(f"unexpected app ID in {path}")
+    if any(row["id"] == key for row in rows):
+        raise ValueError(f"duplicate app ID {key}")
     service = manifest["program"]["kind"] == "local-service"
     target = root / "services" / key / "index.html" if service else path.parent / "web/build.sh"
     if not target.is_file():

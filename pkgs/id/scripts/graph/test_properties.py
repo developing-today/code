@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from collection import Collection, MAGIC, MAGIC_V2, cid, encode, inventory, validate
 import exchange
-from match_syntax import parse
+from match_syntax import Pattern, parse
 from patterns import candidates, match, show
 from projection import project, query, searchable
 
@@ -186,6 +186,45 @@ class PropertyGraph(unittest.TestCase):
                     expected.extend((u, edge, v) for u, v in pairs if not focus or u == focus)
                 actual = [(row["a.id"], row["e.id"], row["b.id"]) for row in match(self.c, p)]
                 self.assertCountEqual(actual, expected)
+
+
+    def test_direct_pattern_invariants_enforced(self):
+        # #23344: Pattern is public; match() must refuse invariants parse()
+        # would never produce, before any DB read.
+        self.c.link(self.a, "knows", self.b)
+        base = dict(left="a", edge="e", right="b", relation="knows",
+                    direction="out", filters=[], returns=[("a", "id")], limit=10)
+        self.assertEqual(len(match(self.c, Pattern(**base))), 1)
+        bad = [
+            {**base, "limit": 0}, {**base, "limit": -1},
+            {**base, "limit": 1001}, {**base, "limit": True},
+            {**base, "limit": 1.5}, {**base, "direction": "sideways"},
+            {**base, "direction": ""}, {**base, "right": "a"},
+            {**base, "edge": "a"}, {**base, "left": " "},
+            {**base, "filters": [("a", "id", self.a)] * 17},
+            {**base, "returns": [("a", f"f{i}") for i in range(33)]},
+            {**base, "filters": [("z", "id", self.a)]},
+            {**base, "returns": [("z", "id")]},
+            {**base, "returns": [("a", "id"), ("a", "id")]},
+            # #23407: relation/field/value shapes parse() never produces
+            # must refuse with ValueError, not crash later with TypeError.
+            {**base, "relation": 123}, {**base, "relation": " "},
+            {**base, "relation": "r" * 129}, {**base, "left": ["a"]},
+            {**base, "filters": "abc"}, {**base, "returns": "a.id"},
+            {**base, "filters": [("a", 123, "x")]},
+            {**base, "filters": [("a", "id", ["x"])]},
+            {**base, "filters": [("a", "id", 1.5)]},
+            {**base, "filters": [("a", "id", 2**53)]},
+            {**base, "filters": [("a", "id", "x" * 4097)]},
+            {**base, "filters": [("a", "id")]},
+            {**base, "returns": [("a", 123)]},
+            {**base, "returns": [("a", "f" * 129)]},
+            {**base, "returns": [("a",)]},
+        ]
+        for kwargs in bad:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    match(self.c, Pattern(**kwargs))
 
     def test_cli(self):
         # Oracle: no store creation for invalid syntax, then a full CLI read.
