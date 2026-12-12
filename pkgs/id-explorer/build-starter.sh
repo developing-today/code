@@ -28,7 +28,7 @@ wall=../id/examples/tutorials/notes-wall/web
 bash "$wall/build.sh"
 cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps"
-cp player/{index.html,player.mjs,saves.mjs,forms.mjs,commands.mjs,player.css} "$dest/player/"
+cp player/{index.html,player.mjs,saves.mjs,forms.mjs,commands.mjs,tiles.mjs,player.css} "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
@@ -40,7 +40,7 @@ for (const {id} of entries) {
 }
 writeFileSync(target+"/catalog.json", JSON.stringify(entries));
 JS
-for app in bill-split recipe-scaler unit-price savings-goal; do
+for app in bill-split recipe-scaler; do
   cp "$dest/player/apps/$app-web.wasm" "$dest/$app.wasm"
 done
 cp "$dest/player/apps/launchpad-web.wasm" "$dest/store/launchpad.wasm"

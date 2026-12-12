@@ -341,7 +341,7 @@ main:has(.keypad) #surface .screen-grid {
   border-color: #268873;
   background: #153737;
 }
-[data-midway="lantern-karts"] #keys button:nth-child(n + 6) {
+:is([data-midway="lantern-karts"], [data-midway="dockyard-dash"]) #keys button:nth-child(n + 6) {
   color: #dfbdff;
   border-color: #845aa6;
   background: #2f2046;
@@ -389,6 +389,40 @@ main:has(.keypad) #surface .screen-grid {
   [data-midway] header h1 {
     font-size: 1rem;
   }
+}
+
+[data-midway] #surface .illustrated {
+  width: 100%;
+  text-align: center;
+}
+.midway-scene {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 40vh;
+  object-fit: contain;
+  margin: 0.5rem auto;
+  image-rendering: pixelated;
+}
+.midway-source {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 560px) {
+  #midway button {
+    padding-inline: 7px;
+    min-height: 44px;
+  }
+  #midway select {
+    flex-basis: 7rem;
+  }
+}
+.midway-scene.selectable {
+  cursor: pointer;
+  touch-action: manipulation;
 }
 #copies {
   margin: 0.75rem 0;
