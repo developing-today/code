@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """speculative-verify.py: advisory pre-warmed checks for a claimed task (#21057).
 
+Command-line contract: long options must be spelled in full. Abbreviated
+options are rejected before checks run or files and locks are created.
+
 A prototype of the speculative verification stage designed in code#21057.
 Once a lane has a worktree at a known HEAD, it can start the task's
 deterministic, read-only checks in parallel with the agent's own work.
@@ -21,6 +24,11 @@ and `lookup` can only answer "likely green", "likely red" or "absent". A
 final gate must always rerun the checks on the exact final tree, and `gate`
 does exactly that while ignoring the cache. This script never closes an
 issue, merges, deploys, writes to the queue or touches the network.
+
+Option parsing is strict: abbreviated long options are refused
+(`allow_abbrev=False` on the root parser and every subparser), so a
+typoed or unaccounted flag fails as a usage error before any
+subprocess, file write or lock action.
 
 Verbs
     run     --worktree DIR --check CMD [--check CMD ...] [--toolchain CMD ...]
@@ -296,10 +304,10 @@ def cmd_gate(a: argparse.Namespace) -> int:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     sub = p.add_subparsers(dest="verb", required=True)
     for name, fn in (("run", cmd_run), ("lookup", cmd_lookup), ("gate", cmd_gate)):
-        s = sub.add_parser(name)
+        s = sub.add_parser(name, allow_abbrev=False)
         s.set_defaults(fn=fn)
         s.add_argument("--worktree", required=True)
         s.add_argument("--check", action="append", required=True)

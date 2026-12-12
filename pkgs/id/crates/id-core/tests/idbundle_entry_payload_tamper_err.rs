@@ -11,15 +11,27 @@ fn single_bit_payload_tamper_reports_entry_digest_mismatch() {
         "b-tamper",
         "alice",
         vec![
-            (String::from("a.txt"), String::from("text/plain"), b"clean".to_vec()),
-            (String::from("b.bin"), String::from("application/octet-stream"), vec![10, 20, 30]),
+            (
+                String::from("a.txt"),
+                String::from("text/plain"),
+                b"clean".to_vec(),
+            ),
+            (
+                String::from("b.bin"),
+                String::from("application/octet-stream"),
+                vec![10, 20, 30],
+            ),
         ],
     )
     .expect("pack");
     bundle.entries[1].bytes[2] ^= 0x01;
 
     match bundle.verify() {
-        Err(IdBundleError::EntryDigestMismatch { name, expected, actual }) => {
+        Err(IdBundleError::EntryDigestMismatch {
+            name,
+            expected,
+            actual,
+        }) => {
             assert_eq!(name, "b.bin");
             assert_ne!(expected, actual);
         }

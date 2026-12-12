@@ -10,7 +10,7 @@ name: id-explorer deploy
 # places that must move together: IMAGE_TAG below and the `image` in
 # pkgs/id-explorer/wrangler.jsonc.
 #
-# Changes under pkgs/id do NOT rebuild the image by themselves: the
+# Changes outside the selected starter paths under pkgs/id do NOT rebuild the image by themselves: the
 # explorer ships the `id` binary as of the last run of this workflow.
 # Dispatch it manually to refresh the binary, and bump the tag when
 # the old image should stay addressable.
@@ -32,6 +32,15 @@ on:
     branches: [main]
     paths:
       - "pkgs/id-explorer/**"
+      - "pkgs/id/apps/**"
+      - "pkgs/id/packages/id-portions/**"
+      - "pkgs/id/peer-explorer/**"
+      - "pkgs/id/examples/flock-view/**"
+      - "pkgs/id/examples/roc-*/**"
+      - "pkgs/id/examples/tutorials/notes-wall/**"
+      - "pkgs/id/examples/flock-roc/**"
+      - "pkgs/id/examples/*-counter/**"
+      - "pkgs/id/scripts/graph/**"
       - ".github/workflows/id-explorer-deploy.yml"
 
 permissions:
@@ -107,25 +116,11 @@ jobs:
           docker tag "id-explorer:$IMAGE_TAG" "$image"
           docker push "$image"
 
-  deploy:
-    name: "deploy: release the id-explorer Worker"
-    needs: image
-    if: needs.image.outputs.cloudflare-ready == 'true'
+  apps:
+    name: "apps: build the catalog and release the public Launchpad"
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
-      - name: Select the Cloudflare token
-        env:
-          CONTAINERS_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINERS_TOKEN }}
-          SHARED_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          token="${CONTAINERS_TOKEN:-$SHARED_TOKEN}"
-          echo "::add-mask::$token"
-          echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
-          echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
-
       - name: Checkout
         uses: actions/checkout@v7
 
@@ -137,6 +132,92 @@ jobs:
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
         run: npm install --no-audit --no-fund
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Build and check browser apps before releasing the Worker
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          python3 catalog.py --write
+          for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
+          node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
+          nix-shell starter-tools.nix --run 'bash build-starter.sh'
+          node test/store-worker.mjs
+          node ../id/examples/roc-web-wasm/test/portions.mjs
+
+      - name: Share the verified browser assets with Explorer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: id-browser-apps
+          path: pkgs/id-explorer/built
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Select the Cloudflare token
+        env:
+          CONTAINERS_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINERS_TOKEN }}
+          SHARED_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          token="${CONTAINERS_TOKEN:-$SHARED_TOKEN}"
+          if [ -z "$token" ] || [ -z "$ACCOUNT_ID" ]; then
+            echo "Cloudflare deployment credentials unavailable, skipping public release" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::add-mask::$token"
+          echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
+
+      - name: Enable the community store and private package storage
+        if: env.CLOUDFLARE_ACCOUNT_ID != ''
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          wrangler=node_modules/.bin/wrangler
+          "$wrangler" r2 bucket info id-launchpad-releases || "$wrangler" r2 bucket create id-launchpad-releases
+          "$wrangler" deploy -c wrangler.launchpad.jsonc --var "VERSION:${GITHUB_SHA:0:12}"
+
+  deploy:
+    name: "deploy: release the id-explorer Worker"
+    needs: [image, apps]
+    if: needs.image.outputs.cloudflare-ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install the Worker dependencies
+        working-directory: pkgs/id-explorer
+        run: npm install --no-audit --no-fund
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: id-browser-apps
+          path: pkgs/id-explorer/built
+
+      - name: Refresh the packaged app metadata
+        working-directory: pkgs/id-explorer
+        run: python3 catalog.py --write
+
+      - name: Select the Cloudflare token
+        env:
+          CONTAINERS_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINERS_TOKEN }}
+          SHARED_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          token="${CONTAINERS_TOKEN:-$SHARED_TOKEN}"
+          echo "::add-mask::$token"
+          echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
 
       - name: Release the Worker
         working-directory: pkgs/id-explorer

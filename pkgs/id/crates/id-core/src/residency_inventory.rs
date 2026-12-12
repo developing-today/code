@@ -145,6 +145,18 @@ impl Inventory {
         self.resources.iter().find(|r| &r.id == id)
     }
 
+    /// Resource classes both present and declared absent contradict the deployment.
+    fn declaration_conflicts(&self) -> Vec<DenyReason> {
+        ResourceKind::ALL
+            .into_iter()
+            .filter(|kind| {
+                self.declared_absent.contains(kind)
+                    && self.resources.iter().any(|r| r.kind == *kind)
+            })
+            .map(|kind| DenyReason::OutOfPolicy(kind.plane()))
+            .collect()
+    }
+
     /// Resource classes whose placement cannot be established: neither recorded nor
     /// declared absent. Each maps to a `PlaneUnknown` denial for its plane — from the
     /// policy's point of view that plane's placement is unknown.
@@ -222,12 +234,13 @@ fn admit_world(
     now: u64,
     verifier: &dyn EvidenceVerifier,
 ) -> Decision {
-    let unsupported = inventory.unsupported();
+    let mut inventory_issues = inventory.unsupported();
+    inventory_issues.extend(inventory.declaration_conflicts());
     admit(
         scope,
         &WORLD_PLANES,
         &inventory.hops(),
-        unsupported,
+        inventory_issues,
         now,
         verifier,
     )
@@ -279,7 +292,7 @@ pub fn admit_work_submission(
     if matches!(scope, Scope::Unscoped) {
         return Decision::Allow;
     }
-    let mut extra = Vec::new();
+    let mut extra = inventory.declaration_conflicts();
     let mut hops: Vec<Hop<'_>> = Vec::new();
     match inventory.record(host) {
         Some(record) if record.kind == ResourceKind::ExecutionHost => {
@@ -335,7 +348,10 @@ mod tests {
     fn policy() -> Policy {
         let mut p = Policy::new(["root".to_string()]);
         for (plane, resources) in [
-            (Plane::Storage, &["journal", "blobs", "backup"][..]),
+            (
+                Plane::Storage,
+                &["journal", "blobs", "backup", "replica", "cache", "outbox"][..],
+            ),
             (Plane::Processing, &["host"][..]),
             (Plane::Metadata, &["telemetry"][..]),
         ] {
@@ -399,6 +415,60 @@ mod tests {
             )
             .is_allow()
         );
+    }
+
+    // Oracle: a resource kind cannot be both recorded and declared absent.
+    // All evidence and policy inputs are otherwise valid, isolating that invariant.
+    fn assert_declaration_model(kind_index: usize, operation: usize, unscoped: bool) {
+        let mut inv = inventory();
+        let kind = ResourceKind::ALL[kind_index];
+        let id = match kind {
+            ResourceKind::Journal => "journal",
+            ResourceKind::BlobStore => "blobs",
+            ResourceKind::Replica => "replica",
+            ResourceKind::Backup => "backup",
+            ResourceKind::Cache => "cache",
+            ResourceKind::Outbox => "outbox",
+            ResourceKind::Telemetry => "telemetry",
+            ResourceKind::ExecutionHost => "host",
+        };
+        if !inv.resources.iter().any(|record| record.kind == kind) {
+            inv = inv
+                .add_resource(id, kind)
+                .add_evidence(ev(kind.plane(), id));
+        }
+        inv.declared_absent.insert(kind);
+        let scope = if unscoped { Scope::Unscoped } else { scoped() };
+        let decision = match operation {
+            0 => admit_world_create(&inv, &scope, NOW, &OK),
+            1 => admit_world_open(&inv, &scope, NOW, &OK),
+            2 => admit_world_restore(&inv, &scope, NOW, &OK),
+            _ => admit_work_submission(&inv, &scope, &ResourceId("host".into()), NOW, &OK),
+        };
+        assert_eq!(decision.is_allow(), unscoped);
+        if !unscoped {
+            assert!(
+                matches!(decision, Decision::Deny(reasons) if reasons.contains(&DenyReason::OutOfPolicy(kind.plane())))
+            );
+        }
+    }
+
+    #[test]
+    fn test_declaration_consistency_finite_model() {
+        for kind_index in 0..ResourceKind::ALL.len() {
+            for operation in 0..4 {
+                for unscoped in [false, true] {
+                    assert_declaration_model(kind_index, operation, unscoped);
+                }
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn test_declaration_consistency_property(kind_index in 0usize..ResourceKind::ALL.len(), operation in 0usize..4, unscoped in proptest::prelude::any::<bool>()) {
+            assert_declaration_model(kind_index, operation, unscoped);
+        }
     }
 
     #[test]

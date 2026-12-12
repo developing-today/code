@@ -1,0 +1,76 @@
+{
+  "body": "AUDIT-7 Lane 4 (MERGED-PR-AUDIT) follow-on. Audit each PR number in this packet one by one: read the full PR body and file patch, identify the spawning issue (especially Closes/Fixes), read the issue and comments, check later merged PRs before filing, apply exactly one Lane 4 outcome label, and post a per-PR ledger on code#13879. Use fleet gh for reads and the documented GitHub App write path; do not reopen issues (Lane 2 owns closure corrections). Do not redo earlier batch audits.\n\nRepository: developing-today/code\nTracking issue: https://github.com/developing-today/code/issues/13879\nChecked through: 2026-12-11T23:58:12Z\nExact PR numbers are in payload.slice.pr_numbers (155 IDs).",
+  "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-46",
+  "payload": {
+    "acceptance": [
+      "Ledger comment on code#13879 covers all 155 exact PR IDs in payload.slice.pr_numbers with verdicts, outcome labels, and linked follow-ups."
+    ],
+    "context_refs": [
+      "https://github.com/developing-today/code/issues/13879",
+      "https://github.com/developing-today/code/issues/13871"
+    ],
+    "dedupe": {
+      "basis": "Exact set subtraction against all frozen Lane 4 packet IDs, using the live merged-PR census at main be4985d6dd928891828083b64a484d5b963d2523; prior queued task census checked with task 28188.",
+      "checked_at": "2026-12-11T23:58:12Z"
+    },
+    "evidence": [
+      "Frozen batch snapshot at 2026-11-24T00:39:00Z does not cover these IDs; source: doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/frontier-summary.json.",
+      "Current merged-PR census checked through 2026-12-11T23:58:12Z; main SHA be4985d6dd928891828083b64a484d5b963d2523.",
+      "The parent tracker is developing-today/code#13879; both it and umbrella #13871 were read live before dispatch."
+    ],
+    "issue": {
+      "number": 13879,
+      "title": "AUDIT-7 Lane 4 merged-PR audit",
+      "url": "https://github.com/developing-today/code/issues/13879"
+    },
+    "kind": "feature_slice",
+    "priority_reason": "Completes exhaustive AUDIT-7 Lane 4 scope without duplicating the frozen batches; the exact IDs were found by a repeat-read merged-PR census.",
+    "problem": "155 merged PRs in developing-today/code were absent from the frozen 2026-11-24 census or merged after it, through 2026-12-11T23:58:12Z. Audit exactly these PRs; do not repeat the original frozen batches.",
+    "repo": "developing-today/code",
+    "risk": {
+      "flags": [],
+      "level": "low"
+    },
+    "schema": "repo-task/v1",
+    "scope": {
+      "exclude": [
+        "Reopening or correcting closed issues (Lane 2 owns that)",
+        "Auditing PRs outside payload.slice.pr_numbers",
+        "Repeating an earlier frozen batch audit"
+      ],
+      "include": [
+        "AUDIT-7 Lane 4 (MERGED-PR-AUDIT) follow-on. Audit each PR number in this packet one by one: read the full PR body and file patch, identify the spawning issue (especially Closes/Fixes), read the issue and comments, check later merged PRs before filing, apply exactly one Lane 4 outcome label, and post a per-PR ledger on code#13879. Use fleet gh for reads and the documented GitHub App write path; do not reopen issues (Lane 2 owns closure corrections). Do not redo earlier batch audits."
+      ]
+    },
+    "slice": {
+      "batch": 46,
+      "batches": 46,
+      "criterion": "Every PR number in this exact developing-today/code slice has one source-backed PR-vs-spawning-issue verdict and exactly one current audit:* label.",
+      "done_check": "Read back the batch ledger comment on code#13879 and verify every number in payload.slice.pr_numbers occurs exactly once with a verdict, label, and any follow-up links.",
+      "lane": "AUDIT-7 Lane 4",
+      "number": 46,
+      "owned_paths": ["audit-7/lane-4"],
+      "parent_issue": 13879,
+      "pr_numbers": [
+        22524, 22525, 22526, 22527, 22528, 22529, 22530, 22532, 22534, 22535, 22536, 22537, 22538, 22540, 22541, 22544,
+        22546, 22548, 22549, 22550, 22551, 22554, 22555, 22558, 22559, 22562, 22564, 22565, 22573, 22578, 22579, 22580,
+        22581, 22582, 22583, 22584, 22597, 22599, 22600, 22601, 22602, 22603, 22605, 22606, 22607, 22608, 22610, 22612,
+        22613, 22614, 22615, 22616, 22617, 22618, 22619, 22620, 22621, 22622, 22623, 22624, 22625, 22626, 22628, 22629,
+        22630, 22631, 22632, 22633, 22638, 22640, 22641, 22642, 22643, 22645, 22646, 22647, 22648, 22649, 22650, 22651,
+        22652, 22654, 22655, 22657, 22658, 22659, 22660, 22661, 22662, 22663, 22664, 22665, 22666, 22667, 22668, 22669,
+        22670, 22672, 22673, 22674, 22675, 22676, 22677, 22678, 22679, 22680, 22681, 22682, 22683, 22684, 22685, 22686,
+        22687, 22688, 22689, 22690, 22691, 22692, 22693, 22694, 22695, 22696, 22697, 22698, 22699, 22700, 22701, 22702,
+        22703, 22704, 22706, 22707, 22709, 22710, 22711, 22712, 22713, 22714, 22715, 22716, 22717, 22718, 22719, 22720,
+        22721, 22722, 22723, 22725, 22726, 22727, 22728, 22729, 22730, 22732, 22733
+      ],
+      "repo": "developing-today/code"
+    },
+    "tests": [
+      "Oracle: the tracker ledger PR-number set equals this packet's unique pr_numbers set; missing, extra, and duplicate IDs are empty.",
+      "Oracle: every row has exactly one audit:* label and its label equals the ledger verdict."
+    ],
+    "timebox_minutes": 45
+  },
+  "priority": 40,
+  "title": "AUDIT-7 Lane 4 merged-PR frontier: developing-today/code slice 46 (155 PRs)"
+}

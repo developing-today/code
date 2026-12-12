@@ -79,8 +79,11 @@ impl CarArchive {
             let section = bytes
                 .get(pos..section_end)
                 .ok_or_else(|| Error::Car("truncated CAR section".to_string()))?;
-            let (cid, cid_len) =
-                Cid::read_from(section).map_err(|e| Error::Car(format!("bad section CID: {e}")))?;
+            // CAR sections address repository blocks, which are always
+            // dag-cbor: the repo reader rejects a raw blob CID here
+            // instead of letting it pose as a block address.
+            let (cid, cid_len) = Cid::read_from_repo(section)
+                .map_err(|e| Error::Car(format!("bad section CID: {e}")))?;
             let block = section
                 .get(cid_len..)
                 .ok_or_else(|| Error::Car("section shorter than its CID".to_string()))?;

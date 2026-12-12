@@ -194,6 +194,32 @@ describe("PM worker browser OAuth (H3)", () => {
     expect(response.headers.get("location")).not.toContain("secret");
   });
 
+  test("logout revokes the session server-side and emits quoted Clear-Site-Data (cache, storage only)", async () => {
+    const config = deps();
+    config.sessions.values.set("session-1", {
+      id: "session-1",
+      principal: PRINCIPAL,
+      createdAt: NOW,
+      lastSeenAt: NOW,
+    });
+    const response = await handlePmServiceFetch(
+      new Request("https://pm.example.test/logout", {
+        method: "POST",
+        headers: { cookie: "__Host-pm_session=session-1" },
+      }),
+      { BROWSER_OAUTH: config },
+    );
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/login");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    // Oracle (#24036): properly quoted directives, and no "cookies"
+    // directive while sibling apps may share the registrable domain.
+    expect(response.headers.get("clear-site-data")).toBe('"cache", "storage"');
+    expect(response.headers.get("set-cookie")).toContain("__Host-pm_session=");
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(config.sessions.values.size).toBe(0);
+  });
+
   test("worker rejects unauthenticated requests when browser auth is configured", async () => {
     const config = deps();
     const response = await handlePmServiceFetch(new Request("https://pm.example.test/"), { BROWSER_OAUTH: config });

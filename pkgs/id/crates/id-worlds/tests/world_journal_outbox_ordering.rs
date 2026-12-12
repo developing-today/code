@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -128,7 +128,15 @@ fn world_journal_delivers_four_outbox_hooks_in_registration_order() {
         }));
     }
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(5)).unwrap());
-    let _ = admission.admit_append(&mut journal, op("wj-oord-1"), &env, &ctx("alice", TENANT_A)).unwrap();
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(5)).unwrap(),
+    );
+    let _ = admission
+        .admit_append(&mut journal, op("wj-oord-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
     assert_eq!(*log.lock().unwrap(), vec!["o1", "o2", "o3", "o4"]);
 }

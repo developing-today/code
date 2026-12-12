@@ -5,7 +5,7 @@ under the
 [`shell-listing.v1.schema.json`](../../../shell-listing.v1.schema.json) profile.
 `report.json` is the strict-profile report that
 `id world contract --check-suite ../suite.json --json` produced for that suite
-at commit `706dfaa32e`. The listing cites the report by the BLAKE3 digest of
+at contract revision 27. The listing cites the report by the BLAKE3 digest of
 its exact bytes, so the report is kept byte for byte and the formatter skips
 it.
 

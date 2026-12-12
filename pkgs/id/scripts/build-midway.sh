@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Usage: build-midway.sh <path to an app's web, program or stdio directory>
+# The path must resolve inside this script's own tree
+# (<pkgs/id>/apps/<id>/{web,program,stdio}); traversal or foreign
+# apps/ paths are refused before anything is sourced (#23896).
+set -euo pipefail
+if [[ $# != 1 ]]; then
+  printf 'Expected one apps/<id>/{web,program,stdio} path, got %s\n' "$*" >&2
+  exit 2
+fi
+# Resolve the script file itself first (#24011): pwd -P resolves
+# symlinked directories but not a symlinked script file, so a
+# symlinked invocation anchored id_root (and the sourced
+# roc-toolchain.sh) to a decoy tree beside the link.
+self="$(readlink -f -- "${BASH_SOURCE[0]}")" || self=""
+if [[ -z $self || ! -f $self ]]; then
+  printf 'Cannot resolve script path %s\n' "${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+script_dir="$(dirname "$self")"
+id_root="$(cd "$script_dir/.." && pwd -P)"
+if [[ ! -d $1 ]]; then
+  printf 'Expected one apps/<id>/{web,program,stdio} path, got %s\n' "$1" >&2
+  exit 2
+fi
+# Canonicalize (resolving .. and symlinks) and require the result to
+# be exactly $id_root/apps/<id>/<host>: a bare regex accepted
+# ../apps/foo/web and /tmp/evil/apps/foo/web, after which the
+# relative source below executed another tree's roc-toolchain.sh.
+app_dir="$(cd "$1" && pwd -P)"
+if [[ $app_dir != "$id_root"/apps/* ]]; then
+  printf 'Refusing path outside %s/apps: %s\n' "$id_root" "$1" >&2
+  exit 2
+fi
+rel="${app_dir#"$id_root"/apps/}"
+if [[ ! $rel =~ ^([a-z0-9-]+)/(web|program|stdio)$ ]]; then
+  printf 'Expected one apps/<id>/{web,program,stdio} path, got %s\n' "$1" >&2
+  exit 2
+fi
+id=${BASH_REMATCH[1]}
+target=${BASH_REMATCH[2]}
+cd "$app_dir"
+export ROC="${ROC:-roc}"
+source "$id_root/examples/roc-toolchain.sh"
+case "$target" in
+  web) platform=roc-web-wasm; out="$id-web.wasm" ;;
+  program) platform=roc-world; out="$id.wasm" ;;
+  stdio)
+    if [[ ! -f $id_root/examples/roc-stdio/targets/x64musl/libhost.a ]]; then
+      bash "$id_root/examples/roc-stdio/build-host.sh"
+    fi
+    exec "$ROC" build main.roc --target=x64musl --output="$id-stdio"
+    ;;
+esac
+if [[ ! -f $id_root/examples/$platform/targets/wasm32/host.wasm ]]; then
+  bash "$id_root/examples/$platform/build-host.sh"
+fi
+"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output="$out"
+"${WASM_OPT:-wasm-opt}" -Os --all-features "$out" -o "$out.opt"
+"${WASM_TOOLS:-wasm-tools}" strip "$out.opt" -o "$out"
+rm -f "$out.opt"
+"${WASM_TOOLS:-wasm-tools}" validate "$out"

@@ -42,6 +42,7 @@ def main():
         try:
             output.append(read_prompt(master))
             for command, checks in [
+                ("publish", ["Created note-a@r2 and note-b@r1"]),
                 ("search orchard", ["1. note-a @ r2 (score ", "Reader:", "Generation:"]),
                 ("inspect 1", ["Source: note-a @ r2", "Publication: pub-a2",
                                "Matched terms: orchard", "Permitted one-hop links:"]),

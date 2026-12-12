@@ -1,0 +1,326 @@
+# Portable ID graph collections
+
+A collection is a private directory for one reader. Add a document under two labels, attach a note explaining the relationship, then carry the links to a second device. Both labels point to the same BLAKE3 content ID. The receiving device chooses where to keep the bytes.
+
+This companion uses Python 3.11+, SQLite and two optional packages for this tool only. From `pkgs/id/scripts/graph`, use a virtual environment with `python3 -m pip install -r requirements.txt`. Use a new private directory per sharing scope. New collections and exported files are owner-only on POSIX. Existing directories keep their permissions. **Only include material approved for export together.** Reference packs include file names, source labels, sizes, hashes, links, annotation text and property values. Avoid credentials or private paths in these fields. A recipient can keep and redistribute a copy. There is no encryption, sender authentication or remote revocation in the pack format.
+
+## Move a collection
+
+Run these examples in a new directory with `graph.py` and its sibling modules available. The commands use two local directories to stand in for devices.
+
+```sh
+printf '%s' '{"title":"Orchard","tags":["spring","fruit"]}' > note.json
+a=$(python3 graph.py --store laptop add note.json --format json --source 'peer-A:notes')
+b=$(python3 graph.py --store laptop add note.json --format json --label copy --source 'peer-B:archive')
+python3 graph.py --store laptop link "$b" copy-of "$a" --note 'Second copy for the library'
+python3 graph.py --store laptop pack refs.idpack
+python3 graph.py --store phone unpack refs.idpack
+python3 graph.py --store phone list
+python3 graph.py --store phone missing > wanted.json
+python3 graph.py --store laptop pack delta.idpack --requested wanted.json --full
+python3 graph.py --store phone --inline 0 unpack delta.idpack
+python3 graph.py --store phone get "$a" recovered.json
+```
+
+Transfer packs and requests with your approved file transport. With a configured ID peer, the pack is an ordinary file for `id put <node_id> refs.idpack` and `id get refs.idpack` on the receiving end. Review requests before fulfilling them. The sender includes **all** file descriptors and source hints for each requested hash in that collection. Hashes can disclose what someone has or wants.
+
+- For one transfer use `pack everything.idpack --full`. Without `--full`, the pack has zero source bytes. Use `--hash content/raw-blake3-256.<hex>` to select all file descriptors for one hash. Filtered packs omit links. Send an unfiltered reference pack first to carry annotations.
+- For an existing hash use `ref HASH LABEL --size BYTES --source LOCATOR`. Repeat `--source` for alternatives. Locators are inert. Supply an independently obtained file with `hydrate HASH PATH`. This fills every local reference after checking byte length and hash.
+- `list` shows current placement. `missing` reads and verifies each unique payload and requests absent or damaged bytes once. Reimporting a reference pack preserves already cached content. A full import stages bytes on disk and checks the complete stream before publishing database rows.
+- The default inline threshold is 4096 bytes. Larger files use a local bucket at `blobs/<digest>`. The threshold applies on write. Zero still permits an empty blob inline. Repacking the same collection on another device preserves IDs. An abandoned bucket file after interruption or a change to inline placement can consume space until removed. Keep the directory private and avoid concurrent maintenance.
+
+## Exchange through a directory or a private bucket
+
+Use `publish` and `pull` to move a snapshot through a shared POSIX directory or an S3-compatible bucket. A pin is the raw content ID of the canonical **reference pack**. Pass it to a recipient through a trusted channel. It verifies the metadata received but grants no access and proves no publisher identity.
+
+```sh
+# On the sender, choose a directory visible to both devices.
+pin=$(python3 graph.py --store laptop publish /mnt/shared/field-notes --full)
+printf '%s\n' "$pin"
+
+# On the other device, use the printed value for $pin.
+python3 graph.py --store phone pull /mnt/shared/field-notes "$pin"
+python3 graph.py --store phone list
+python3 graph.py --store phone --inline 0 pull /mnt/shared/field-notes "$pin" --full
+```
+
+Omit `--full` on the sender to publish metadata only. Publish again with `--full` to supply bytes for the same pin if the collection has not changed. The recipient can repeat a full pull to repair damage. It checks the local cache first and requests each missing or corrupt payload once. Every incoming byte is staged and checked before the database merge. New descriptors require a new pin. Pulling merges into the local collection and never deletes local objects.
+
+For [Cloudflare R2](https://developers.cloudflare.com/r2/examples/aws/boto3/), install `requirements-s3.txt` in place of `requirements.txt`. Use an already configured boto3 profile for the intended account, region `auto`, and your own trusted HTTPS S3 endpoint. Never take endpoint settings from an untrusted sender.
+
+```sh
+pin=$(python3 graph.py --store laptop publish s3://my-bucket/field-notes --endpoint "$R2_ENDPOINT" --full)
+python3 graph.py --store phone pull s3://my-bucket/field-notes "$pin" --endpoint "$R2_ENDPOINT" --full
+```
+
+Use a separate private bucket or access-controlled prefix per sharing scope. Readers need object reads and publishers need writes. Neither operation lists the bucket. The transport stores `pack-<pin digest>` and, for complete snapshots, one `blob-<pin digest>-<content digest>` per distinct payload. Different pins may therefore store identical bytes separately. Uploading references cannot revoke earlier access to bytes. Interrupted uploads can leave unused blobs. The CLI never provisions storage or removes remote objects.
+
+## Read Launchpad from a terminal or a platform host
+
+From this directory, a stdio, SSH or other host can request one JSON page when the user opens a public room. Use `chat` for IRC, `forum` for phpBB and `connections` for shared collections. Pass the page's non-null `next` value as `--before` for older results. The endpoint sees each query. This reader never publishes, imports automatically or resolves source hints.
+
+```sh
+python3 public_graph.py room chat
+python3 public_graph.py room forum --before 100
+python3 public_graph.py get "$object_id"
+python3 public_graph.py blob "$object_id" message.txt
+python3 public_graph.py room connections
+python3 public_graph.py pack "$pin" refs.idpack
+python3 public_graph.py pack "$pin" full.idpack --full
+python3 graph.py --store public-copy --inline 0 unpack full.idpack
+```
+
+Use a file descriptor's `id` for `blob`, including when a message omits inline text. A collection card's `id` is its pack pin. Check that pin through a trusted channel before relying on the contents. Both pack modes verify the canonical reference digest. Full downloads also verify every payload. The reader refuses to replace files and limits each response to 16 MiB. Discovery cards, actor names, times and room membership are server claims. Render all returned text as data.
+
+The default API is [Launchpad](https://id-launchpad.developing-today.workers.dev/try/graph/api?room=chat). Pass `--endpoint https://your-host.example/try/graph/api` before the command or set `ID_GRAPH_ENDPOINT` to use another trusted HTTPS server. A host with an explicit destination must use its native transport. Forward `--peer`, `--iroh` or `--dns` (or set `ID_PEER`, `ID_IROH_ID` or `ID_DNS`) to prevent HTTP lookup even if the destination is empty. The reader rejects redirects and never retries a failed request against another server.
+
+## Use the browser editor
+
+Open [Connections](https://id-explorer.developing-today.workers.dev/try/graph/) in Explorer. Merge a reference or complete `.idpack`, add notes and links, then export a new pack. For selective transfer, send **Download missing list** to the CLI user, who can review it and run `pack delta.idpack --requested wanted.json --full`. Merge the result in the same tab. Browser imports check the pack structure and BLAKE3 IDs. Use the native verifier for signatures. The browser accepts up to 1,000 descriptors and 16 MiB total. Export your work before closing the tab. The editor never connects to your S3 account.
+
+## What is a node?
+
+Every descriptor has an ID derived from its canonical bytes. **Any descriptor can play the role of a vertex** in a relationship. A link has a second role as an edge, addressed by that same ID. You can point from a link to a link, attach evidence to that connection, then annotate the evidence. Create endpoints first. Immutable hash references cannot directly encode cycles of still-uncreated descriptors, but directed cycles between existing vertices and self-links work.
+
+| Kind | Structural fields besides `id` and `kind` | Example |
+| --- | --- | --- |
+| File, including a note | `label`, `format`, `hash`, `size`, `sources` | Two labels can describe the same bytes. Placement stays local. |
+| Link | `from`, `relation`, `to`, `note`, optional `undirected` | A directed citation, or a single symmetric connection. |
+| Property assertion | `subject`, `key`, `value` | An integer confidence rating on a citation. |
+
+**Choose the meaning before the direction.** A citation is one directed link. A mutual friendship confirmed independently by each person can use two directed links with separate IDs and provenance. One shared fact such as “same location” uses `--undirected`. It sorts the endpoint IDs, so reversing the inputs creates the same ID. The stored order carries no meaning. Querying a directed link backwards requires no additional storage.
+
+All three kinds accept additional properties. Each assertion is a separate object, so annotations preserve their subject's ID. A different built-in note or endpoint changes a link's ID. Use properties or a linked note to add detail later. An exact duplicate coalesces. Distinct assertions sharing a key coexist, including after a merge. There is no last-writer-wins rule or implicit endorsement by the subject's owner. One collection can hold many assertions per subject within the usual pack and reader limits.
+
+Use the two file IDs from the first example or select objects in Connections.
+
+```sh
+edge=$(python3 graph.py --store laptop link "$a" related "$b" --undirected)
+claim=$(python3 graph.py --store laptop property "$edge" confidence 95)
+python3 graph.py --store laptop property "$claim" reviewed true
+python3 graph.py --store laptop property "$a" category '"field note"'
+citation=$(python3 graph.py --store laptop link "$a" cites "$b")
+python3 graph.py --store laptop link "$citation" supports "$edge"
+python3 graph.py --store laptop show "$edge"
+```
+
+Values are JSON strings up to 4096 UTF-8 bytes, booleans or integers from −9007199254740991 to 9007199254740991. Keys are nonblank and up to 128 UTF-8 bytes. For richer values, attach a JSON file and link to its ID. **Reference packs include all properties**, including values and annotation text. Keep private data in a separate collection.
+
+## Indexed MATCH queries
+
+`match` reads one to six connected relationship patterns using syntax shared with [GQL](https://www.iso.org/standard/76120.html) and [Cypher](https://neo4j.com/docs/cypher-manual/current/clauses/match/). ID implements the limited profile below. It does not claim full dialect compatibility. Use SPARQL for longer paths and joins over RDF predicates. This command operates on a local collection.
+
+```sh
+python3 graph.py --store laptop match \
+  "MATCH (a)~[e:related]~(b) WHERE a.id='$a' AND e.confidence=95 RETURN e.id, b.label"
+python3 graph.py --store laptop match \
+  'MATCH (x)-[s:supports]->(y) WHERE x.kind="link" RETURN x.relation, y.confidence'
+python3 graph.py --store laptop query 'SELECT ?edge ?claim ?score WHERE {
+  ?edge id:property ?claim ; prop:confidence ?score .
+  ?claim prop:reviewed true
+}'
+```
+
+| Pattern | Matches |
+| --- | --- |
+| `(a)-[e]->(b)` | Directed from a to b |
+| `(a)<-[e]-(b)` | Directed from b to a |
+| `(a)-[e]-(b)` | Either orientation of any link |
+| `(a)~[e]~(b)` | Either orientation of shared undirected links only |
+
+For either-orientation queries both ordered bindings appear, except that self-loops appear once. Bind one endpoint by ID for a neighborhood. The optional `:relation` is case-sensitive. Each hop requires three distinct variable names. Backticks quote identifiers such as `copy-of`. Filters are typed equality comparisons joined with AND. A multi-valued field matches if any value matches. RETURN yields JSON rows with `variable.field` keys. A bare variable returns its ID. Absent fields produce null, a single property produces its scalar and multiple values produce a sorted array. Structural names always win. To request a custom property named id, write ``e.`prop:id` `` with the field enclosed in backticks. The prefix can also escape keys beginning with `prop:`.
+
+### Follow paths and search for evidence
+
+Chain hops at a shared endpoint or use a comma to join on an earlier variable. The first query returns to the original file via a different link. The second uses the citation itself as the source of a `supports` link, then searches the confidence assertions on the target.
+
+```sh
+python3 graph.py --store laptop match \
+  'MATCH (a)-[e:cites]->(b)~[r:related]~(a) RETURN a.label,b.label,e.id,r.id'
+pattern='MATCH (a)-[e:cites]->(b), (e)-[s:supports]->(r) RETURN a.label,e.id,r.relation,r.confidence'
+python3 graph.py --store laptop match "$pattern" --search 95 --seed r --via-property confidence
+python3 graph.py --store laptop match "$pattern" --search 95 --seed r --via-property confidence --explain
+```
+
+Give every relationship a fresh variable. A vertex can recur, but a path cannot use the same link ID twice, even in reverse. Parallel facts and different paths can produce identical rows. Return link IDs to distinguish them. Independent patterns without a shared variable are rejected.
+
+`--search TEXT` binds ranked IDs to the first node by default. Use `--seed VARIABLE` to start at any endpoint or link. With `--via-property KEY`, only that exact key's assertions enter ranking. Each text contains the key, a space and the JSON value. The query binds the subject of each matching assertion. For exact numeric comparisons use `WHERE r.confidence=95`. The search text `95` can also match `195`.
+
+Rows follow search rank, with unspecified order within a hit. Each ranked row carries `@search` with the original hit ID, lexical and vector ranks, score, variable and bound ID. Multiple matching assertions can support the same path. No hits produce an empty result. Search evidence stays out of the stored graph. See [Names and search](#names-and-search) for Atlas and vector options.
+
+`--explain` shows the join order, bound variables and SQLite access plans without invoking search or following links. The planner prefers a known link ID, then known endpoints, then an exact relation. It can start at the last hop and work backwards. Property search scans the existing subject-first property index. General search still reads the collection before traversal.
+
+The default row limit is 100. LIMIT accepts 1 through 1000 across all hits. Without search, ordering is unspecified. Queries allow 16 KiB of UTF-8, 16 filters and 32 result fields. Traversal shares a budget of 100,000 SQL lookups including misses, 100,000 descriptor visits, 64 MiB of visited descriptors and 8 MiB of output across all paths and hits. Exceeding a budget fails the query without emitting partial rows. No evaluation, writes, procedure calls or remote queries are supported.
+
+SQLite with JSON functions is required. The first open indexes existing descriptors. Indexes on both endpoints plus relation, relation alone, subject plus property key and file hash trade disk space and write cost for faster lookups. ID-based patterns avoid materializing the whole collection. An unanchored filter on a custom value can still visit all candidate links. The RDF view is generated separately. Run `python3 benchmark_patterns.py` through Fleet for a reproducible warm comparison with identical results on 2,000 files and 10,000 links. The benchmark also checks 125 three-hop paths against the known input graph.
+
+RDF predicates under `prop:` (`urn:id:property:`) use percent-encoded keys. Each subject also has `id:property` links to the assertion IDs. Each symmetric fact projects both directions with a single `id:undirected true` link descriptor. A direct RDF triple can collapse multiple facts. Query their IDs for provenance. Property keys and values are searchable under the assertion ID. Join that ID back to its subject to combine Atlas results with graph traversal.
+
+## Ask questions and export
+
+```sh
+python3 graph.py --store phone query 'SELECT ?copy ?original ?hash WHERE {
+  ?copy rel:copy-of ?original ; id:content ?hash . ?original id:content ?hash
+}'
+python3 graph.py --store phone query --json-fields 'SELECT ?name WHERE {
+  ?s id:content/id:document/field:title/id:text ?name
+}'
+python3 graph.py --store phone query --search orchard 'SELECT ?s ?score ?other WHERE {
+  ?s id:score ?score . OPTIONAL { ?s rel:copy-of ?other }
+} ORDER BY DESC(?score)'
+python3 graph.py --store phone triples > graph.nt
+```
+
+The in-memory Oxigraph view supports local [SPARQL 1.1](https://www.w3.org/TR/sparql11-query/) queries. Use trusted local queries only. SERVICE and Unicode escape sequences are conservatively refused, including inside strings. No update API is exposed. SELECT and ASK return SPARQL JSON. Graph output uses N-Triples. Prefixes are `id:` = `urn:id:`, `rel:` = `urn:id:relation:` and `field:` = `urn:id:field:`. Each link is both an edge and a separately addressable annotation with subject, predicate and object. An annotation can itself be a link endpoint.
+
+Use `--format json` when adding a document and `--json-fields` on queries or exports to reveal available values. Field names are UTF-8 percent encoded. Arrays have indexed child edges and numeric `id:index`. Scalars carry JSON spelling under `id:json` and strings also have `id:text`. This view does not infer typed references from strings. Missing payloads contribute metadata only. Refer to original bytes for exact numeric spelling. JSON field projection can reveal the entire source.
+
+For native records, add canonical signed CBOR with `--format record` and supply `--verifier /path/to/id-graph-export` to `triples` or `query`. The Rust executable from `id-core` also works alone with stdin and JSON stdout. It uses native signature and record validation. An envelope links to its content, logical graph, key, claimed signer, context and ordered assertions. The pair of envelope and zero-based assertion index preserves duplicates. Content IRIs, envelope IRIs and typed byte IRIs stay distinct. Filter by trusted keys, context and graph before relying on a claim. A valid signature alone does not grant authority. Local annotations are unsigned.
+
+## Publish signed answers
+
+A signed lookup pins one owner's exact policy version. The caller chooses the public key and signed record. Signed policies use the same layers and daily handler as local lookups. Use one owner per policy file and full descriptor IDs for targets in the collection.
+
+Build `cargo build --locked -p id-core --bin id-graph-sign-names --bin id-graph-export` in `pkgs/id` through Fleet. The signer requires a caller-selected private Unix regular file containing a raw 32-byte Ed25519 seed with mode 0400 or 0600. Use a dedicated publisher identity and keep its key outside the collection. Set `OWNER` to its 64-character lowercase public key, `EXPIRY` to a future Unix time in seconds, and `SIGNER` and `VERIFIER` to the trusted native executable paths.
+
+```sh
+policy=$(python3 graph.py --store laptop add names.json --format json)
+record=$(python3 graph.py --store laptop sign-names "$policy" "$OWNER" \
+  --signer "$SIGNER" --key-file "$KEY_FILE" --expires "$EXPIRY")
+snapshot=$(python3 graph.py --store laptop publish /mnt/shared/apps --full)
+
+# Recipient, using the agreed snapshot, owner and signed record descriptor.
+python3 graph.py --store phone pull /mnt/shared/apps "$snapshot" --full
+python3 graph.py --store phone resolve-signed "$OWNER" "$record" chat --verifier "$VERIFIER"
+```
+
+The snapshot identifies a collection. The record descriptor identifies a signed version of the owner's answers. Share all three public values through a trusted channel. The policy JSON and signed envelope bytes must both be available. The target can be a reference. Reference-only sharing keeps the policy and envelope bytes on the sender until explicitly transferred.
+
+The native graph record uses the owner's key as logical graph, signer and subject, context `id/graph-names/v1`, and a single relation `id/names-until/<seconds>` pointing to the policy descriptor. The signer verifies the key matches the requested owner. The resolver verifies the signature, context, owner, exact expiry, descriptor and contents. A new version needs a new record pin. Earlier records remain usable until expiry if selected. There is no automatic discovery, latest-version service or revocation. Imported claims never change local routing. Test a local installation with `python3 verify_signed_names.py "$SIGNER" "$VERIFIER"`, which uses two synthetic identities in a temporary directory.
+
+## Names and search
+
+Pass a trusted local file to `resolve names.json OWNER chat`. Replace the example placeholders with a 64-character lowercase hex Iroh ID and full descriptor IDs from `list`.
+
+```json
+{
+  "<owner>": [
+    {"layer":"personal","bindings":{"chat":"<id-a>","quote-of-the-day":{"app":"daily","ids":["<id-a>","<id-b>"]}}},
+    {"layer":"defaults","bindings":{"featured-app":"<id-b>","checkers":"<id-c>"}}
+  ]
+}
+```
+
+Each owner has an independent, ordered list. Only an absent exact name falls through. An unavailable selected object stops resolution. The built-in daily handler cycles by UTC days since 1970-01-01. A policy is a local preference, no proof of remote ownership. Policies and programs never load from a pack.
+
+`search TEXT` uses local keyword matching. Add `--atlas-binary /path/to/atlas-search` to run the existing [Atlas Notes provider](../../apps/atlas-notes/provider.py) over a temporary index of this collection. Search indexes verified UTF-8 text, JSON (the original text field for Atlas Notes exports), annotation notes or relations, and labels for other objects. Equal text shares one transient session and expands back to every matching ID. Atlas Notes returns up to ten text hits.
+
+`search`, `match --search TEXT` and `query --search TEXT` accept `--vectors FILE` for local cosine ranking with precomputed embeddings. Supply a trusted JSON object with `model` (one model and revision), `query_sha256` (lowercase SHA-256 of exact UTF-8 query), `query` (numeric vector), and `documents` (map from lowercase SHA-256 of exact UTF-8 text to vectors from the same model). No embedding service runs automatically. Text hashes are join keys, never raw ID replacements. Reciprocal rank fusion sums 1/(60 + rank) across available lexical and positive cosine matches. The best 100 text groups expand to all their IDs. Temporary `id:score`, `id:lexicalRank` and `id:vectorRank` allow graph filters and joins without adding derived facts to the collection.
+
+## Generate vectors locally with Atlas
+
+Use `--embed-local HELPER MODEL_DIR ORT_LIB` to run the existing Atlas encoder without preparing a vector JSON file. Choose either this option or `--vectors`. You can combine either with the separate `--atlas-binary` keyword provider.
+
+Build `cargo build --locked --release -p atlas-core --bin atlas-graph-embed` in `pkgs/atlas-search` through Fleet. Use a trusted local executable, the [pinned Atlas snapshot and ONNX runtime](../../../atlas-search/book/library/atlas-embed.md) already installed on that device, and a private collection directory. Set the three paths in your environment, then run the following commands from the graph directory.
+
+```sh
+python3 graph.py --store laptop search "river bird" --embed-local "$HELPER" "$MODEL_DIR" "$ORT_LIB"
+python3 graph.py --store laptop query --search "river bird" \
+  --embed-local "$HELPER" "$MODEL_DIR" "$ORT_LIB" \
+  'SELECT ?object ?neighbor ?score WHERE {
+     ?object id:vectorRank ?rank ; id:score ?score .
+     OPTIONAL { ?object rel:seen-on ?neighbor }
+   } ORDER BY DESC(?score)'
+```
+
+One process per search verifies the pinned files and loads the model. It receives only the query and distinct uncached text from this collection. The first run can be slow. Later runs reuse document vectors in the collection SQLite database. Cache keys combine the model revision with SHA-256 of the exact text. A changed document receives a different key. Corrupt rows are recomputed. Neither packs nor bucket transfers include vectors. Protect the database as you would the original files. Query text and query vectors are not written to this cache.
+
+This mode supports up to 1,024 distinct texts and 8 MiB combined per collection search. Each input must fit the model's 8,192 tokens, including the query prompt. Use smaller documents if needed. The helper times out after five minutes. A failed request reports an error and leaves existing cache entries intact. To search with keywords alone, omit the embedding options.
+
+Check a local installation with `python3 verify_local_model.py "$HELPER" "$MODEL_DIR" "$ORT_LIB"`. It compares document bits and query direction against the Atlas Gate A fixtures in this checkout, then asks a second query using the cached document. It performs no downloads.
+
+## Full Cypher queries with Neo4j
+
+For multi-hop Cypher, create an offline projection for a dedicated Neo4j database.
+The CLI writes a new private directory. It never connects to a server.
+
+```sh
+python3 graph.py --store laptop cypher bundle
+```
+
+`objects.json` contains all descriptors, labels, source hints, annotations and typed
+properties. File bytes, embedding vectors and cache placement are excluded. Treat the
+bundle as private. The JSON limit is 32 MiB. Hash checks cannot authenticate a sender.
+
+Choose a **new database** or a dedicated existing projection that only receives these
+imports. Keep a single writer. Imports are additive. Replaying an identical ID leaves
+it unchanged. Previously imported objects remain even when absent from a later bundle.
+Use new databases for different readers or snapshots. An import creates a uniqueness
+constraint on `IdObject.id`. Apply only bundles approved for that database.
+
+The optional Python adapter takes an already configured Neo4j driver session. Run
+from this directory with the driver and database name supplied by your application.
+
+```python
+from cypher_export import import_bundle
+
+with driver.session(database=database_name) as session:
+    count = import_bundle(session, "bundle")
+```
+
+The adapter verifies the complete descriptor set before writing. It uses fixed statements
+from the module, ignoring any scripts in the supplied directory. Schema creation commits
+separately. Data statements run in one managed transaction in batches of 500 rows.
+For another client, review the generated statements, run `schema.cypher` first and
+supply the JSON array as the [parameter](https://neo4j.com/docs/cypher-manual/current/syntax/parameters/)
+`$rows` to `vertices.cypher`, `directed.cypher`, `shared.cypher`, and `properties.cypher`
+in that order. Use scripts you produced yourself.
+
+Every descriptor is an `IdObject` node with its ID and original fields. The matching
+`ID_LINK` or `ID_PEER` relationship carries the link ID, relation and note. Use a
+directionless pattern for `ID_PEER` because endpoint order is canonical. Each property
+has its own node connected by `ID_PROPERTY`, so a numeric score and a text score can
+coexist. Join a relationship back to its node by ID to explore evidence about it.
+
+```cypher
+MATCH (source:IdObject)-[citation:ID_LINK {relation:'cites'}]->(target:IdObject)
+MATCH (fact:IdObject)-[:ID_PROPERTY]->(score:IdObject {key:'score'})
+      -[:ID_PROPERTY]->(review:IdObject {key:'reviewed',value:true})
+WHERE fact.id = citation.id
+RETURN source.label, target.label, citation.id, score.value, review.id
+LIMIT 25
+```
+
+The embedded integration fixture in `fixtures/CheckGraph.java` takes a trusted
+bundle generated from `test_cypher_export.example`. It executes the statements
+twice on a disposable database, checking nine IDs, seven relationships, parallel
+citations, a link between two link nodes and typed metadata on metadata. Test
+dependencies are Neo4j Community 5.26.0 and Jackson Databind 2.18.2 with JDK 21.
+The Python CLI needs none of these.
+
+## Export to TigerGraph for GSQL
+
+Run `python3 graph.py --store phone tigergraph bundle` to create a new directory. It contains a headerless `objects.csv` (32 MiB maximum), `schema.gsql` and `queries.gsql`. This offline export includes all descriptors, including private names, sources, annotations and property values. It excludes file payloads, cache data and embedding vectors. Hex encoding provides no confidentiality.
+
+On an isolated TigerGraph instance with unused schema names, review and apply `schema.gsql` once. Make the CSV available to the loader. From the GSQL shell, use a server-readable path.
+
+```gsql
+USE GRAPH IdCollection
+RUN LOADING JOB loadIdCollection USING idFile="/data/bundle/objects.csv"
+```
+
+Check the loader report for rejected rows and compare the vertex count to the exported count. Then run `queries.gsql` for three bounded examples. Loading into a populated graph can merge snapshots. There is no live synchronization or GSQL interpreter in the ID CLI.
+
+- Every descriptor gets an `IdObject` vertex keyed by the original ID. A directed fact traverses source → `IdTail` → link vertex → `IdHead` → target. This keeps parallel links and links to links distinct.
+- Each symmetric link vertex has an outgoing `IdPeer` to each distinct endpoint. Both endpoints have the same role. The direction identifies which link owns that incidence even if the endpoint itself is a symmetric link.
+- `IdHasProperty` connects a subject to each property vertex. `nameHex` holds the UTF-8 hex of the label, relation or property key. `valueJsonHex` holds the hex of the JSON property value, preserving scalar types. `descriptorHex` holds canonical descriptor bytes. Decode with `json.loads(bytes.fromhex(row["descriptorHex"]))`. Inapplicable fields use `none`. Only the loader uses the last two CSV columns for endpoint IDs.
+
+The generated templates follow TigerGraph’s [schema](https://jp.docs.tigergraph.com/gsql-ref/current/ddl-and-loading/defining-a-graph-schema), [loading job](https://jp.docs.tigergraph.com/gsql-ref/current/ddl-and-loading/creating-a-loading-job) and [query](https://jp.docs.tigergraph.com/gsql-ref/current/querying/query-operations) references. Tests validate the export and its mapping. Verify the templates on your target server version before operational use.
+
+## Wire limits and verification
+
+Collections containing properties or undirected links require v2 readers and use `id.graph-pack/v2`. All other packs retain `id.graph-pack/v1` byte for byte. Older readers reject v2, so upgrade them before sharing or opening an extended collection. Both formats start with the ASCII version marker and LF, a four-byte big-endian header length, then compact UTF-8 JSON with sorted keys and no duplicate keys. The header contains `objects` keyed by BLAKE3 content ID of the encoded descriptor and a Boolean `full`. Full packs append exact payloads in sorted hash order once each. This detects corruption, including trailing bytes, but does not prevent deliberate replacement of an unsigned collection.
+
+Limits are 8 MiB of header, 1 GiB per payload and 4 GiB total payload per full transfer. JSON and native record projection allow 1 MiB per input, 100,000 base triples per view, 32 JSON levels and 10,000 values per document. Larger files still transfer within pack limits. Search allows 10,000 documents and 32 MiB of text.
+
+Remote verification commands are `python3 -m unittest discover -v` in this directory after installing requirements and `cargo test --locked -p id-core --bin id-graph-export` from `pkgs/id`. The tests use temporary collections, a real Atlas Notes SQLite projection with a stand-in service, and separate Rust signature and Python projection oracles.

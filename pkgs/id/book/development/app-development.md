@@ -4,6 +4,16 @@ Source: `pkgs/id/examples/roc-text-counter/`, `pkgs/id/examples/roc-gemini/demo.
 
 Start with a guest that owns its state, describes its view, and does not assume which surface presents it. The host runs the guest; a shell presents the result and sends participant input. [Add a Roc guest app](add-a-guest.md) explains the ABI and build steps. [Platform development](platform-development.md) explains the other side: what an execution environment offers and how to check it before joining.
 
+## Package the baseline without requesting a provider
+
+A packaged app's manifest declares identity and at least one interface. Start
+with a portable view and input path. If that first flow has no external
+provider, omit `[capabilities]` or write `request = []` in it. The parser
+accepts both forms without adding requests. An interface declaration describes
+how the app can be opened; it is not authority to read files, make network
+requests, or use hardware. If a later feature needs a provider, declare the
+request and handle refusal separately. A manifest request is not a grant.
+
 ## Write down what a replay needs
 
 The level is a set of input classes, not a ladder. Add a class when a rerun needs that input, and record outward effects separately. In a world manifest that supports this declaration, the optional `[level]` table records `classes` and `outward`. A declaration is not a capability grant or proof of reproducibility. The bundle install gate compares it against the used-capability scan and refuses declarations that omit a required class or outward effects, or whose derivation cannot be certified. See [Capabilities, ceilings and providers](../concepts/capabilities.md) and #18744.

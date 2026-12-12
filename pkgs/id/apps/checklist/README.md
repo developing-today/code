@@ -12,6 +12,12 @@ Offline shared checklists for `roc-world`, `roc-web-wasm` and `roc-stdio`, and t
 - Several named lists share one log. `filter open` hides done items without changing the list.
 - Pure and deterministic (`purity = "pure"`, no permissions). Snapshot and restore carry every replica's log.
 
+In the web view, add a task with an ID and title, select a task, and choose
+**Edit selected task** to change its title. The unfinished edit stays in that
+window's form while the app pane resizes; **Save edit** writes one operation
+and **Cancel edit** drops the draft without writing. Separate browser windows
+keep their own selection and draft.
+
 ## Limits of this slice
 
 All replicas live in one app instance, and `sync` stands in for the network. There are no per-list permissions: everyone who syncs a list can edit it.
@@ -45,3 +51,37 @@ omits list ordering, unresolved conflict heads, writer identities and private
 replica operations; conflicting fields use the same deterministic value the
 checklist currently displays. The same command runs through the shared core
 from both the stdio and web hosts.
+
+## Host localization catalog
+
+`locales/catalogue.json` pins the Fluent messages to the Checklist release.
+English is the base catalog. `ar.example.ftl` is a demonstration Arabic overlay
+that must be selected explicitly by a host; its missing empty-state string
+illustrates the packaged fallback. The fixture uses a demonstration publisher,
+not a signed community identity. Only display strings are translatable. Protocol
+help stays protected, and item text, event IDs and action commands are not
+translated.
+
+This packages the inputs for both presenters. The browser and stdio hosts do not
+yet load these files or switch locale at runtime. Verify the package via Fleet
+with `cargo test --locked -p id-core --test checklist_catalogue` from `pkgs/id`.
+
+To preview the same packaged messages in a terminal, open `pkgs/id` and run:
+
+```sh
+cargo run --locked -p id-core --example checklist_locale -- ar --demo-overlay
+```
+
+Omit `--demo-overlay` to see the packaged fallback, even when asking for Arabic.
+The preview shows the source of each message, including the demonstration
+publisher. It uses a fixed example list and does not open or edit your checklist.
+
+### Wearable shortcut policy (host model only)
+
+A phone-side adapter can validate a device-local pin before opening the exact
+selected item. The reusable display model keeps ambient and locked faces
+generic, even when no pin exists. A disconnected, expired, removed, or
+wrong-seat pin cannot open anything on its own. An available shortcut
+requests a fresh phone-side authorization check, never a checklist edit.
+This is not a Wear OS tile or watchOS complication. Both need native lifecycle,
+accessibility and on-device verification under #22596.

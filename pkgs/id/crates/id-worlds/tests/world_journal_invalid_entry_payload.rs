@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -104,8 +104,19 @@ fn world_journal_refuses_malformed_entry_payloads_before_append() {
 
     let bad_payloads: [&[u8]; 4] = [b"", b"{", b"not-json", br#"{"UnknownVariant":true}"#];
     for (idx, raw) in bad_payloads.iter().enumerate() {
-        let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, raw.to_vec());
-        let res = admission.admit_append(&mut journal, op(&format!("wj-bad-payload-{idx}")), &env, &ctx("alice", TENANT_A));
+        let env = carrier(
+            WORLD_JOURNAL_DOMAIN,
+            "alice",
+            &key(21),
+            TENANT_A,
+            raw.to_vec(),
+        );
+        let res = admission.admit_append(
+            &mut journal,
+            op(&format!("wj-bad-payload-{idx}")),
+            &env,
+            &ctx("alice", TENANT_A),
+        );
         assert!(res.is_err(), "malformed payload {idx} must be rejected");
     }
     drop(journal);

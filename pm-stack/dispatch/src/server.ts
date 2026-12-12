@@ -594,7 +594,7 @@ async function handleSessions(req: Request, caller: CallerIdentity): Promise<Res
   try {
     const receipt = await sessionIdempotency.run(key, body.repo, requestDigest(body.repo, body), async () => {
       const response = await dispatchSessionBody(caller, body, directory, title);
-      return { status: response.status, body: await response.json() as unknown };
+      return { status: response.status, body: (await response.json()) as unknown };
     });
     return json(receipt.status, receipt.body);
   } catch (error) {

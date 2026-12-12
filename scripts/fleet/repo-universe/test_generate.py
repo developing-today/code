@@ -452,5 +452,351 @@ class GenerateTest(unittest.TestCase):
         )
 
 
+class BoundaryTests23951(unittest.TestCase):
+    """#23951: census-label forging, vacuous empty inventory,
+    unreadable inputs, --live/capture-flag ambiguity."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        for name in ("org.json", "forks-org.json", "user.json"):
+            (self.dir / name).write_text(json.dumps([repo("developing-today/code")]))
+        (self.dir / "census.md").write_text(CENSUS)
+        self.out = self.dir / "out.yaml"
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def _argv(self, **over):
+        argv = [
+            "--org-json",
+            str(self.dir / "org.json"),
+            "--forks-org-json",
+            str(self.dir / "forks-org.json"),
+            "--user-json",
+            str(self.dir / "user.json"),
+            "--census",
+            str(self.dir / "census.md"),
+            "--census-label",
+            "fixture census",
+            "--output",
+            str(self.out),
+        ]
+        for flag, value in over.items():
+            argv[argv.index(flag) + 1] = value
+        return argv
+
+    def test_newline_census_label_refused_no_write(self):
+        for bad in ("x\nversion: 999\nrepos: []", "", " padded ", "a\tb"):
+            rc = self.gen.main(self._argv(**{"--census-label": bad}))
+            self.assertEqual(rc, 2, bad)
+            self.assertFalse(self.out.exists(), bad)
+
+    def test_empty_captures_refuse_vacuous_inventory(self):
+        for name in ("org.json", "forks-org.json", "user.json"):
+            (self.dir / name).write_text("[]")
+        (self.dir / "census.md").write_text("# no repos here\n")
+        self.out.write_text("previous artifact\n")
+        self.assertEqual(self.gen.main(self._argv()), 2)
+        self.assertEqual(self.out.read_text(), "previous artifact\n")
+
+    def test_missing_inputs_exit_2_not_traceback(self):
+        for flag in ("--org-json", "--census"):
+            rc = self.gen.main(self._argv(**{flag: str(self.dir / "missing")}))
+            self.assertEqual(rc, 2, flag)
+            self.assertFalse(self.out.exists(), flag)
+
+    def test_output_is_directory_exit_2(self):
+        outdir = self.dir / "outdir"
+        outdir.mkdir()
+        rc = self.gen.main(self._argv(**{"--output": str(outdir)}))
+        self.assertEqual(rc, 2)
+
+    def test_live_with_capture_flags_is_usage_error(self):
+        with self.assertRaises(SystemExit) as ctx:
+            self.gen.main(["--live"] + self._argv())
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertFalse(self.out.exists())
+
+    def test_valid_run_still_writes(self):
+        self.assertEqual(self.gen.main(self._argv()), 0)
+        self.assertIn("- name: developing-today/code", self.out.read_text())
+
+
+class BoundaryTests23976(unittest.TestCase):
+    """#23976: duplicate options last-won; build() emitted overrides
+    names/values verbatim."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        for name in ("org.json", "forks-org.json", "user.json"):
+            (self.dir / name).write_text(json.dumps([repo("developing-today/code")]))
+        (self.dir / "census.md").write_text(CENSUS)
+        self.out = self.dir / "out.yaml"
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def _argv(self):
+        return BoundaryTests23951._argv(self)
+
+    def test_duplicate_options_and_flag_exit_2_no_write(self):
+        for dup in (
+            ["--output", str(self.dir / "other.yaml")],
+            ["--census", str(self.dir / "census.md")],
+            ["--live", "--live"],
+        ):
+            with self.assertRaises(SystemExit) as ctx:
+                self.gen.main(self._argv() + dup)
+            self.assertEqual(ctx.exception.code, 2, dup)
+            self.assertFalse(self.out.exists(), dup)
+
+    def test_build_rejects_forged_or_bogus_overrides(self):
+        org = [repo("developing-today/code")]
+        for overrides in (
+            {"evil\nversion: 999": {"class": "owned"}},
+            {"developing-today/code": {"class": "owned\nrepos: []"}},
+            {"developing-today/code": {"class": "bogus"}},
+            {"developing-today/code": {"watch": "everything"}},
+            {"developing-today/code": {"owner": "evil"}},
+            {"not a repo": {"watch": "issues"}},
+            {"developing-today/code": "owned"},
+        ):
+            with self.assertRaises(ValueError, msg=repr(overrides)):
+                self.gen.build(org, [], CENSUS, "fixture census", overrides)
+
+    def test_build_still_emits_valid_overrides(self):
+        artifact = self.gen.build(
+            [repo("developing-today/code")],
+            [],
+            CENSUS,
+            "fixture census",
+            {"developing-today/code": {"class": "fork", "watch": "issues"}},
+        )
+        self.assertIn("  developing-today/code:\n    class: fork", artifact)
+
+    def test_parse_overrides_rejects_duplicates(self):
+        text = (
+            "overrides:\n  a/b:\n    class: owned\n  a/b:\n    watch: issues\nrepos:\n"
+        )
+        with self.assertRaises(ValueError):
+            self.gen.parse_overrides(text)
+        text = "overrides:\n  a/b:\n    class: owned\n    class: fork\nrepos:\n"
+        with self.assertRaises(ValueError):
+            self.gen.parse_overrides(text)
+
+
+class CensusNameValidationTests24107(unittest.TestCase):
+    """#24107: malformed census owner/name fails closed instead of
+    being emitted verbatim into the artifact name/url."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_malformed_census_names_rejected(self):
+        for text in (
+            "https://github.com/-bad-/.. x",
+            "https://github.com/foo/.. x",
+            "https://github.com/-foo/bar x",
+            "https://github.com/foo-/bar x",
+        ):
+            with self.assertRaises(ValueError, msg=text):
+                self.gen.parse_census(text)
+
+    def test_build_rejects_malformed_census_name(self):
+        with self.assertRaises(ValueError):
+            self.gen.build([], [], "https://github.com/-bad-/.. x", "lbl", {})
+
+    def test_well_formed_census_name_still_parses(self):
+        found = self.gen.parse_census(
+            "| /x | https://github.com/acme/widgets.git | main |"
+        )
+        self.assertEqual(
+            found,
+            {
+                "acme/widgets": {
+                    "url": "https://github.com/acme/widgets",
+                    "nested": False,
+                }
+            },
+        )
+
+
+class DuplicateFullNameTests24141(unittest.TestCase):
+    """#24141: build() silently last-won duplicate full_name
+    entries, flipping fork/class/watch."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_duplicate_full_name_rejected(self):
+        owned = repo("acme/widgets")
+        fork = repo("acme/widgets", fork=True)
+        case_variant = repo("Acme/Widgets", fork=True)
+        for org, user in (
+            ([owned, fork], []),
+            ([], [owned, fork]),
+            ([owned, case_variant], []),
+        ):
+            with self.assertRaises(ValueError, msg=repr((org, user))):
+                self.gen.build(org, user, CENSUS, "lbl", {})
+
+    def test_cross_list_overlap_is_org_first_wins(self):
+        # Same repo in both captures: org entry wins, the user
+        # duplicate cannot flip fork/class (old behaviour: last-won).
+        artifact = self.gen.build(
+            [repo("acme/widgets")],
+            [repo("acme/widgets", fork=True)],
+            CENSUS,
+            "lbl",
+            {},
+        )
+        self.assertIn(
+            "- name: acme/widgets\n    url: https://github.com/acme/widgets"
+            "\n    class: owned",
+            artifact,
+        )
+
+    def test_distinct_repos_still_build(self):
+        artifact = self.gen.build(
+            [repo("acme/widgets")],
+            [repo("acme/gadgets")],
+            CENSUS,
+            "lbl",
+            {},
+        )
+        self.assertIn("- name: acme/widgets", artifact)
+        self.assertIn("- name: acme/gadgets", artifact)
+
+
+class CensusCaseVariantTests24173(unittest.TestCase):
+    """#24173: census/GitHub case-variant names are one repo."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_census_case_variant_merges_into_github_entry(self):
+        artifact = self.gen.build(
+            [repo("acme/widgets")],
+            [],
+            "see https://github.com/Acme/Widgets end\n",
+            "lbl",
+            {},
+        )
+        self.assertEqual(artifact.count("- name: "), 1)
+        self.assertIn("- name: acme/widgets", artifact)
+        self.assertIn("sources: [github, census]", artifact)
+
+    def test_parse_census_merges_case_variants(self):
+        found = self.gen.parse_census(
+            "https://github.com/Acme/Widgets \n"
+            "| /x/repo-archive/y | https://github.com/acme/widgets \n"
+        )
+        self.assertEqual(list(found), ["Acme/Widgets"])
+        self.assertTrue(found["Acme/Widgets"]["nested"])
+
+    def test_merge_repos_dedupes_case_variants(self):
+        merged = self.gen.merge_repos(
+            [repo("acme/widgets")], [repo("Acme/Widgets", fork=True)]
+        )
+        self.assertEqual([r["full_name"] for r in merged], ["acme/widgets"])
+        self.assertFalse(merged[0]["fork"])
+
+    def test_classify_owned_owner_case_insensitive(self):
+        self.assertEqual(
+            self.gen.classify("Developing-Today/Foo", None, {"nested": False}),
+            "owned",
+        )
+
+
+class OverrideCaseTests24174(unittest.TestCase):
+    """#24174: case-mismatched overrides apply; case-variant
+    duplicate overrides are rejected."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_case_mismatched_override_applies_in_build(self):
+        artifact = self.gen.build(
+            [repo("acme/widgets")],
+            [],
+            "",
+            "lbl",
+            {"Acme/Widgets": {"watch": "inventory-only"}},
+        )
+        self.assertIn("- name: acme/widgets", artifact)
+        self.assertIn("    watch: inventory-only\n    sources:", artifact)
+
+    def test_parse_overrides_rejects_case_variant_duplicate(self):
+        with self.assertRaises(ValueError):
+            self.gen.parse_overrides(
+                "overrides:\n  a/b:\n    watch: issues\n"
+                "  A/B:\n    watch: inventory-only\n"
+            )
+
+    def test_build_rejects_case_variant_duplicate_overrides(self):
+        with self.assertRaises(ValueError):
+            self.gen.build(
+                [repo("a/b")],
+                [],
+                "",
+                "lbl",
+                {"a/b": {"watch": "issues"}, "A/B": {"watch": "inventory-only"}},
+            )
+
+
+class GhTimeoutTests24192(unittest.TestCase):
+    """#24192: generate.py's gh calls are timeout-bounded like the
+    checker/pull-in siblings, so a hung gh fails instead of hanging
+    --live regeneration forever."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_authenticated_login_passes_timeout(self):
+        done = subprocess.CompletedProcess([], 0, stdout='{"login": "dezren39"}')
+        with mock.patch.object(self.gen.subprocess, "run", return_value=done) as run:
+            self.assertEqual(self.gen.authenticated_login(), "dezren39")
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 300)
+
+    def test_fetch_live_passes_timeout(self):
+        done = subprocess.CompletedProcess([], 0, stdout="[]")
+        with mock.patch.object(self.gen.subprocess, "run", return_value=done) as run:
+            self.assertEqual(self.gen.fetch_live("orgs/x/repos"), [])
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 300)
+
+
+class ExpectedAccountCaseTests24222(unittest.TestCase):
+    """#24222: require_expected_account compares logins
+    case-insensitively; a different account still refuses."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_case_variant_login_passes(self):
+        with mock.patch.object(
+            self.gen, "authenticated_login", return_value="DezRen39"
+        ):
+            self.gen.require_expected_account()  # must not raise
+
+    def test_different_account_still_refused(self):
+        with mock.patch.object(
+            self.gen, "authenticated_login", return_value="someone-else"
+        ):
+            with self.assertRaises(SystemExit):
+                self.gen.require_expected_account()
+
+
 if __name__ == "__main__":
     unittest.main()

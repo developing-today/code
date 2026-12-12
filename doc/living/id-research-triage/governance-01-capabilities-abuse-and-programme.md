@@ -9,19 +9,20 @@
 
 ## 1. Entry Accounting Table (7 Entries)
 
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0477` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Governance as declared capabilities is marked `status = "open-issue"` without an `issue` number (related to `#21495`); backfill TOML. |
-| `IDEA-0478` | 3 | **Clustered -> Packet G0-A** | Operator-as-participant tooling (Habitat Oracle model: bounded, visible in-world powers distinct from host administration). |
-| `IDEA-0488` | 2 | **Deduped -> open `#21550`** | Moderation apps with a declared mandate are covered by `#21550` (`id.label/1` moderation labeler protocol and composable Level 4 Roc moderation apps). |
-| `IDEA-0508` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | Account governance surface (who can sign, deny, help) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
-| `IDEA-0509` | 2 | **Flagged: `status=open-issue` (backfill TOML link)** | World governance as chain events is marked `status = "open-issue"` without an `issue` number (related to `#21495`); backfill TOML. |
-| `IDEA-0510` | 1 | **Flagged: `status=open-issue` (backfill TOML link)** | Abuse controls at the grant (`abuse`) is marked `status = "open-issue"` without an `issue` number; backfill TOML. |
-| `IDEA-0523` | 2 | **Clustered -> Packet G0-B** | Institutionalise the reflection loop (`programme`): recurring 3m/1y/2y/5y user-expectation memo folded into each aggregation pass. |
+| Entry ID    | Tier | Disposition                                           | Target Packet / Existing Issue / Reason                                                                                                                |
+| ----------- | ---- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `IDEA-0477` | 2    | **Flagged: `status=open-issue` (backfill TOML link)** | Governance as declared capabilities is marked `status = "open-issue"` without an `issue` number (related to `#21495`); backfill TOML.                  |
+| `IDEA-0478` | 3    | **Clustered -> Packet G0-A**                          | Operator-as-participant tooling (Habitat Oracle model: bounded, visible in-world powers distinct from host administration).                            |
+| `IDEA-0488` | 2    | **Deduped -> open `#21550`**                          | Moderation apps with a declared mandate are covered by `#21550` (`id.label/1` moderation labeler protocol and composable Level 4 Roc moderation apps). |
+| `IDEA-0508` | 2    | **Flagged: `status=open-issue` (backfill TOML link)** | Account governance surface (who can sign, deny, help) is marked `status = "open-issue"` without an `issue` number; backfill TOML.                      |
+| `IDEA-0509` | 2    | **Flagged: `status=open-issue` (backfill TOML link)** | World governance as chain events is marked `status = "open-issue"` without an `issue` number (related to `#21495`); backfill TOML.                     |
+| `IDEA-0510` | 1    | **Flagged: `status=open-issue` (backfill TOML link)** | Abuse controls at the grant (`abuse`) is marked `status = "open-issue"` without an `issue` number; backfill TOML.                                      |
+| `IDEA-0523` | 2    | **Clustered -> Packet G0-B**                          | Institutionalise the reflection loop (`programme`): recurring 3m/1y/2y/5y user-expectation memo folded into each aggregation pass.                     |
 
 ## 2. Issue-Ready Packets
 
 ### Packet G0-A: Habitat Oracle-style operator-as-participant tooling
+
 - **Proposed title**: `feat(id-worlds): build Habitat Oracle-style operator-as-participant tooling with visible, bounded in-world powers`
 - **Covers**: `IDEA-0478`
 - **Problem statement**: World operators need a visible in-world participant identity with bounded, journaled intervention powers rather than invisible host-level wizard omnipotence.
@@ -30,6 +31,7 @@
   1. Define the operator-participant capability profile distinct from host admin and verify that all operator interventions appear visibly in the world journal for members.
 
 ### Packet G0-B: Institutionalised reflection-loop practice for aggregation passes
+
 - **Proposed title**: `docs(id-programme): institutionalise recurring 3m/1y/2y/5y user-expectation reflection memo in aggregation cadence`
 - **Covers**: `IDEA-0523`
 - **Problem statement**: Programme priority ordering risks drifting away from routine user expectations unless each aggregation pass produces and folds in a structured horizon reflection memo.

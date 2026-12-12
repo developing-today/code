@@ -1,0 +1,215 @@
+// Run on Fleet after build-starter.sh using the same Chromium and
+// Playwright as test/browser.mjs. No production writes or live users.
+import assert from "node:assert/strict";
+import { mkdir, readFile } from "node:fs/promises";
+import { chromium } from "playwright-core";
+import { starterResponse } from "../src/starter.ts";
+import { storeResponse } from "../src/store.mjs";
+import { catalogDb } from "./catalog-db.mjs";
+
+const origin = "https://id.test";
+const home = origin + "/try/store/";
+const api = home + "api";
+const actor = { id: "u-" + "a".repeat(64), admin: true };
+const group = "g-artists";
+const name = "Ink / 墨 🎨";
+const packageBytes = Buffer.from([0, 255, 10, 9, 8, 0, 212]);
+const assets = {
+  async fetch(request) {
+    let path = new URL(request.url).pathname;
+    assert.ok(path.startsWith("/try/"));
+    if (path.endsWith("/")) path += "index.html";
+    const mime = {
+      html: "text/html", js: "text/javascript", mjs: "text/javascript", css: "text/css",
+      wasm: "application/wasm", svg: "image/svg+xml", png: "image/png",
+    }[path.split(".").pop()];
+    return new Response(await readFile("built" + path), {
+      headers: { "content-type": mime ?? "application/octet-stream" },
+    });
+  },
+};
+
+async function exercise(browser, width) {
+  const storage = catalogDb();
+  const read = async () => (await storeResponse(new Request(api), storage, actor, assets)).json();
+  const errors = [];
+  const page = await browser.newPage({ viewport: { width, height: 860 } });
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", err => errors.push(err.message));
+  page.on("console", message => {
+    if (message.type() === "error") console.warn(message.text());
+  });
+  await page.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    try {
+      assert.equal(url.origin, origin);
+      const request = new Request(url, {
+        method: req.method(), headers: await req.allHeaders(), body: req.postDataBuffer(),
+      });
+      const response = url.pathname === "/try/store/api"
+        ? await storeResponse(request, storage, actor, assets)
+        : await starterResponse(request, assets);
+      const body = Buffer.from(await response.arrayBuffer());
+      if (!response.ok) errors.push(url.pathname + " " + response.status + " " + body.toString());
+      await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body });
+    } catch (error) {
+      errors.push(String(error));
+      await route.abort();
+    }
+  });
+
+  // Wait for the actual command to commit. Automatic presence refreshes
+  // and background catalog reads cannot satisfy a different action.
+  async function command(op, selector) {
+    const [res] = await Promise.all([
+      page.waitForResponse(r => r.url().startsWith(api) && r.request().method() === "POST" &&
+        r.request().postDataJSON()?.op === op),
+      page.click(selector),
+    ]);
+    assert.ok(res.ok(), op + " returned " + res.status());
+    await res.finished();
+  }
+
+  async function checkView(label) {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      "Horizontal overflow at " + width + " in " + label);
+    const dir = process.env.STORE_SCREENSHOTS;
+    if (dir) {
+      await mkdir(dir, { recursive: true });
+      await page.screenshot({ path: dir + "/launchpad-" + label + "-" + width + ".png", fullPage: true });
+    }
+  }
+
+  try {
+    // All releases remain reachable even from an empty personal library.
+    await page.goto(home+"?dns=target.example");
+    await page.locator("#title").waitFor();
+    await page.click('[data-tab="saved"]');
+    await page.click("#all-apps");
+    const rows = page.locator("#directory-list button");
+    const catalog = (await read()).listings.filter(x=>!x.hidden);
+    assert.equal(await rows.count(),catalog.length);
+    assert.ok(await page.locator("#directory").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await checkView("directory");
+    await page.selectOption("#directory-category","Social");
+    await page.fill("#directory-search","discussion forum");
+    await page.locator('#directory-list button[data-id="phpbb"]').waitFor();
+    await page.fill("#directory-search","messaging");
+    await command("ping",'#directory-list button[data-id="irc"]');
+    assert.equal(await page.locator("#directory").isVisible(),false);
+    const launched = new URL(await page.locator("#session").getAttribute("src"),home);
+    assert.equal(launched.searchParams.get("dns"),"target.example");
+    assert.equal(launched.searchParams.get("app"),"irc");
+    await page.frameLocator("#session").locator("body[data-state=ready]").waitFor();
+    await command("leave","#stop");
+    await page.click("#all-apps");
+    await page.keyboard.press("Escape");
+    await page.locator("#directory").waitFor({state:"hidden"});
+
+    // Oracle: a built-in Roc app opens and computes its known initial split.
+    await page.goto(home);
+    await page.locator("#title").filter({ hasText: "Flight Recorder" }).waitFor();
+    await checkView("home");
+    await page.click("#next");
+    await page.waitForFunction(() => document.querySelector("#title")?.textContent &&
+      !document.querySelector("#title").textContent.includes("Flight Recorder"));
+    await page.click("#prev");
+    await page.locator("#title").filter({ hasText: "Flight Recorder" }).waitFor();
+    await page.click('[data-tab="platform"]');
+    await page.locator("#title").filter({ hasText: "Roc Web Platform" }).waitFor();
+    await page.click('[data-tab="all"]');
+    await page.fill("#search", "Bill Split");
+    await page.locator("#cards button").filter({ hasText: "Bill Split" }).first().click();
+    await page.locator("#title").filter({ hasText: "Bill Split" }).waitFor();
+    await command("ping", "#launch");
+    await page.frameLocator("iframe#session").locator("#result").getByText("2 people pay $16.72").waitFor();
+    await command("leave", "#stop");
+    await page.locator("iframe#session").waitFor({ state: "hidden" });
+    const bill = (await read()).listings.find(item => item.id === "bill-split");
+    assert.deepEqual([bill.active, bill.users, bill.peak, bill.shardPeak], [0, 1, 1, 1]);
+
+    // Oracle: group membership persists across navigation and confers
+    // publication rights. The published artifact must round-trip exactly.
+    await page.click("#manage");
+    await page.fill("#group", group);
+    await page.fill("#member", actor.id);
+    await command("grant", "#grant");
+    assert.ok((await read()).namespaces.includes(group));
+    await page.goto("about:blank");
+    await page.goto(home);
+    await page.click("#publish");
+    const form = page.locator(".pub-form");
+    const field = key => form.locator("[name=" + key + "]");
+    await field("namespace").selectOption(group);
+    await field("kind").selectOption("platform");
+    await field("name").fill(name);
+    await field("version").fill("1.0");
+    await field("description").fill("An art platform for drawing together.");
+    await field("platforms").fill("Web, Terminal");
+    await field("optional").fill("Audio");
+    await field("degraded").fill("Silent drawing");
+    await field("release").setInputFiles({
+      name: "ink.bin", buffer: packageBytes, mimeType: "application/octet-stream",
+    });
+    await form.locator("summary").first().click();
+    await field("topology").selectOption("sharded");
+    await field("shards").fill("5");
+    await field("minFps").fill("30");
+    await field("recommendedFps").fill("60");
+    await form.locator("summary").last().click();
+    await form.locator(".pub-add").click();
+    await field("pageTitle").fill("Guide");
+    await field("markdown").fill("## Getting started\nDraw a line.");
+    await command("publish", ".pub-form button[type=submit]");
+    await page.locator("#title").filter({ hasText: name }).waitFor();
+    await checkView("published");
+    const [download] = await Promise.all([
+      page.waitForEvent("download"), page.click("#download"),
+    ]);
+    assert.deepEqual(await readFile(await download.path()), packageBytes);
+    const item = (await read()).listings.find(entry => entry.namespace === group && entry.name === name);
+    assert.deepEqual([item.downloads, item.kind, item.shards, item.minFps, item.recommendedFps],
+      [1, "platform", 5, 30, 60]);
+    assert.equal(item.pages[0].title, "Guide");
+    assert.deepEqual(item.platforms, ["Web", "Terminal"]);
+
+    // Community releases open their details for review and shard selection.
+    await page.click("#all-apps");
+    await page.selectOption("#directory-category","Community");
+    const communityRow = rows.filter({hasText:name});
+    assert.match(await communityRow.innerText(),/Details/);
+    await communityRow.click();
+    assert.equal(await page.locator("#player").isVisible(),false);
+    await page.locator("#title").filter({hasText:name}).waitFor();
+
+    // Oracle: both curation controls persist against the selected opaque ID.
+    await command("feature", "#feature");
+    assert.equal((await read()).listings.find(entry => entry.id === item.id).featured, true);
+    await page.fill("#alias", "daily");
+    await command("alias", "#assign");
+    assert.equal((await read()).aliases.daily, item.id);
+    for (const query of ["alias=daily", new URLSearchParams({ namespace:group, name }).toString()]) {
+      await page.goto(home+"?"+query);
+      await page.locator("#title").filter({ hasText: name }).waitFor();
+    }
+    await page.click('[data-tab="featured"]');
+    await page.locator("#cards button").filter({ hasText: name }).first().waitFor();
+    assert.deepEqual(errors, []);
+    console.log("Verified Launchpad at width", width);
+  } catch (error) {
+    console.error("Launchpad browser failed", width, errors, (await page.locator("body").innerText()).slice(-1800));
+    throw error;
+  } finally {
+    await page.close();
+    storage.close();
+  }
+}
+
+if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+try {
+  for (const width of [360, 1200]) await exercise(browser, width);
+} finally {
+  await browser.close();
+}

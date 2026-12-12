@@ -47,9 +47,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "../crates/id-store/src/port_adapter.rs"]
-mod port_adapter;
-
 use std::collections::{BTreeMap, HashSet};
 
 use id_core::namespace_definition::{
@@ -57,7 +54,9 @@ use id_core::namespace_definition::{
     NamespaceId, RegistryId, Token,
 };
 use id_core::port::{Port, PortError};
-use port_adapter::{CommitAmbiguity, CommitOutcome, StoreProfile, redb_profile, turso_profile};
+use id_store::port_adapter::{
+    self, CommitAmbiguity, CommitOutcome, StoreProfile, redb_profile, turso_profile,
+};
 
 /// FNV-1a 64-bit digest of `bytes`, hex-encoded. The content
 /// address of a blob in this harness: deterministic, and any

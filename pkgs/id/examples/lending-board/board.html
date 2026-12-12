@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Toolroom · Lending Desk</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:clamp(16px,5vw,72px);background:#f3f1e9;color:#1d332e;font:16px/1.45 system-ui,sans-serif}
+main{max-width:930px;margin:auto}
+header,footer,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:2px solid #1d332e;padding-bottom:18px}
+.mark{background:#d4fb65;border:2px solid;border-radius:9px;width:39px;height:39px;display:grid;place-items:center;transform:rotate(-7deg)}
+.small,code{font:700 12px ui-monospace,monospace;letter-spacing:.07em}
+h1{font-size:clamp(40px,8vw,86px);line-height:1;margin:30px 0 14px;letter-spacing:-.064em}
+h2{font-size:23px;letter-spacing:-.03em;margin:8px 0}
+p{margin:0}
+.bar{margin:28px 0 18px}
+button,select{font:inherit;font-weight:640;border-radius:9px;padding:11px 16px;border:1px solid #375349;background:transparent;color:inherit;min-height:48px;cursor:pointer}
+select{margin-left:8px;background:#fffef9}
+button:focus-visible,select:focus-visible{outline:3px solid #0868ce;outline-offset:3px}
+button:hover{background:#e4efcc}
+#list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(232px,100%),1fr));gap:14px}
+article{padding:19px;background:#fffef9;border:1px solid #d5d5c9;border-radius:17px;display:flex;flex-direction:column;gap:10px}
+article button{width:100%;margin-top:auto;background:#1d4035;color:white}
+article button:hover{background:#305f48}
+article button:disabled{background:#e2e2da;color:#4c574e;cursor:default}
+.badge{font-size:13px;font-weight:670;border-radius:24px;padding:5px 10px;background:#dff5cf;color:#214b30}
+.out{background:#ffe4c5;color:#763908}
+#status{margin:18px 0 26px;min-height:26px;overflow-wrap:anywhere;font-size:15px}
+footer{border-top:1px solid #a3aa9f;padding-top:20px;color:#536359;font-size:14px}
+@media(max-width:560px){article{padding:16px;gap:6px}h2{margin:2px 0}.bar{margin-top:18px}header{padding-bottom:12px}article p{font-size:14px}}
+</style>
+<main>
+<header><div class="bar" style="margin:0"><b class="mark">ID</b><b>Workshop</b></div><span class="small">LOCAL DEMO</span></header>
+<h1>Toolroom</h1>
+<p id="summary" aria-live="polite">Opening the lending desk…</p>
+<div class="bar"><label>Member<select id="person"><option value="BORROWER-ALICE">Alice</option><option value="BORROWER-BOB">Bob</option></select></label>
+<button id="save" disabled>Save availability ↓</button></div>
+<section id="list" aria-label="Equipment"></section>
+<p id="status" role="status"></p>
+<footer><p>Sample loans clear on reload.</p><p>Saved cards show availability only.</p></footer>
+</main>
+<script id="module" type="application/octet-stream">WASM_DATA</script>
+<script type="module">/* APP */</script></html>

@@ -90,4 +90,101 @@ grep -Fq 'dedupe_key: main-broken-run-${{ steps.identify.outputs.run_id }}-dispa
 grep -Fq "steps.identify.outputs.action == 'comment'" "$WATCHER_YML" ||
   fail "watcher has no comment-only path for closed run matches"
 
+# Case 7 (#23737): a prefix RUN_ID must not match a longer run id,
+# and a substring BID must not match a longer Breakage-ID: either
+# would append to another run's issue and suppress filing.
+find_existing_env() { # $1 = json, $2 = BID, $3 = RUN_ID, rest = args
+  local json="$1" bid="$2" run="$3"
+  shift 3
+  PATH="$TMP/bin:$PATH" FAKE_ISSUES_JSON="$json" \
+    GH_REPO=developing-today/code BID="$bid" RUN_ID="$run" \
+    bash "$SCRIPT" "$@"
+}
+[ -z "$(find_existing_env "$TMP/open-run.json" 111111111111 4339226720)" ] ||
+  fail "prefix RUN_ID must not match a longer run id"
+[ -z "$(find_existing_env "$TMP/open-bid.json" f846e618 43392267205)" ] ||
+  fail "substring BID must not match a longer Breakage-ID"
+# Positive controls: the exact identifiers still match.
+[ "$(find_existing_env "$TMP/open-run.json" 111111111111 43392267205)" = "$(printf '9531\topen')" ] ||
+  fail "exact RUN_ID must still match"
+[ "$(find_existing_env "$TMP/open-bid.json" f846e6189265 43399999999)" = "$(printf '9528\topen')" ] ||
+  fail "exact BID must still match"
+
+# Case 8 (#23737): extra arguments and a non-numeric RUN_ID are
+# usage errors (exit 2), not silently ignored.
+for spec in "extra-arg" "nonnumeric-run"; do
+  set +e
+  if [ "$spec" = "extra-arg" ]; then
+    find_existing_env "$TMP/none.json" f846e6189265 43392267205 extra >/dev/null 2>&1
+  else
+    find_existing_env "$TMP/none.json" f846e6189265 abc >/dev/null 2>&1
+  fi
+  code=$?
+  set -e
+  [ "$code" -eq 2 ] || fail "$spec should exit 2 (got $code)"
+done
+
+# Case 9 (#23828): a full 200-entry page (possible truncation), a
+# misshapen entry, and a misshapen GH_REPO are exit 2, never
+# "no existing issue".
+jq -n '[range(200) | {number: (1000 + .), state: "CLOSED", body: "unrelated"}]' >"$TMP/full.json"
+echo '[{"number": 9528, "state": "open", "body": "Breakage-ID: f846e6189265"}]' >"$TMP/lower.json"
+for spec in full lower badrepo; do
+  set +e
+  if [ "$spec" = "badrepo" ]; then
+    PATH="$TMP/bin:$PATH" FAKE_ISSUES_JSON="$TMP/none.json" \
+      GH_REPO="not-a-repo" BID=f846e6189265 RUN_ID=43392267205 \
+      bash "$SCRIPT" >/dev/null 2>&1
+  else
+    find_existing_env "$TMP/$spec.json" f846e6189265 43392267205 >/dev/null 2>&1
+  fi
+  code=$?
+  set -e
+  [ "$code" -eq 2 ] || fail "$spec should exit 2 (got $code)"
+done
+
+# Case 10 (#23987): a zero-padded RUN_ID canonicalizes and still
+# matches the canonical run URL (never a duplicate filing); all-zero
+# and over-long RUN_IDs and an over-long BID are usage errors.
+[ "$(find_existing_env "$TMP/open-run.json" 111111111111 043392267205)" = "$(printf '9531\topen')" ] ||
+  fail "zero-padded RUN_ID must match the canonical run URL"
+long_bid=$(printf 'a%.0s' $(seq 129))
+for spec in zero-run long-run long-bid; do
+  set +e
+  case "$spec" in
+  zero-run) find_existing_env "$TMP/none.json" f846e6189265 000 >/dev/null 2>&1 ;;
+  long-run) find_existing_env "$TMP/none.json" f846e6189265 123456789012345678901 >/dev/null 2>&1 ;;
+  long-bid) find_existing_env "$TMP/none.json" "$long_bid" 43392267205 >/dev/null 2>&1 ;;
+  esac
+  code=$?
+  set -e
+  [ "$code" -eq 2 ] || fail "$spec should exit 2 (got $code)"
+done
+
+# Case 11 (#23987): float/negative/zero .number, duplicate numbers,
+# and body:false are misshapen (exit 2), never an append target or
+# "no existing issue"; equal-rank ties pick the smallest number
+# regardless of list order.
+echo '[{"number": 1.5, "state": "OPEN", "body": "Breakage-ID: f846e6189265"}]' >"$TMP/float.json"
+echo '[{"number": -3, "state": "OPEN", "body": "Breakage-ID: f846e6189265"}]' >"$TMP/neg.json"
+echo '[{"number": 0, "state": "OPEN", "body": "Breakage-ID: f846e6189265"}]' >"$TMP/zero.json"
+echo '[{"number": 9528, "state": "OPEN", "body": "Breakage-ID: f846e6189265"},{"number": 9528, "state": "CLOSED", "body": "x"}]' >"$TMP/dup.json"
+echo '[{"number": 9528, "state": "OPEN", "body": false}]' >"$TMP/bodyfalse.json"
+for spec in float neg zero dup bodyfalse; do
+  set +e
+  find_existing_env "$TMP/$spec.json" f846e6189265 43392267205 >/dev/null 2>&1
+  code=$?
+  set -e
+  [ "$code" -eq 2 ] || fail "$spec should exit 2 (got $code)"
+done
+cat >"$TMP/tie.json" <<'JSON'
+[{"number": 9600, "state": "OPEN", "body": "- Breakage-ID: f846e6189265\n"},
+ {"number": 9528, "state": "OPEN", "body": "- Breakage-ID: f846e6189265\n"}]
+JSON
+[ "$(find_existing "$TMP/tie.json")" = "$(printf '9528\topen')" ] ||
+  fail "equal-rank tie must pick the smallest issue number"
+# Positive control: body:null (empty body) stays accepted.
+echo '[{"number": 9528, "state": "OPEN", "body": null}]' >"$TMP/bodynull.json"
+[ -z "$(find_existing "$TMP/bodynull.json")" ] || fail "body:null must be accepted as empty"
+
 echo "main-broken-find-existing.test: all tests passed"

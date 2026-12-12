@@ -295,4 +295,123 @@ if grep -q "vendor/bad" "$TMP/vendored.out"; then
 fi
 echo "pass: a vendored crate under vendor/ is out of scope"
 
+# --- 12. Argument contract (#23723): empty ROOT / empty PACKAGE_DIR.
+for spec in '"" pkgs/demo' '"$TMP/empty" ""' '"/nonexistent-be792" pkgs/demo'; do
+  set +e
+  eval "bash \"$SCRIPT\" $spec" >/dev/null 2>&1
+  rc=$?
+  set -e
+  [ "$rc" -eq 2 ] || {
+    echo "FAIL: bad arguments ($spec): expected exit 2, got $rc"
+    exit 1
+  }
+done
+echo "pass: empty ROOT / empty PACKAGE_DIR refused with exit 2"
+
+# --- 13. Boundary (#23758): FIFO source, absolute/escaping package
+# dir, and a symlinked-directory cycle are refused by name, never
+# hung on, certified, or counted repeatedly.
+T="$TMP/fifo"
+crate "$T" a
+mkfifo "$T/pkgs/demo/a/src/lib.rs"
+set +e
+timeout 10 bash "$SCRIPT" "$T" pkgs/demo >"$TMP/fifo.out" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || {
+  echo "FAIL: FIFO lib.rs: expected exit 1, got $rc"
+  cat "$TMP/fifo.out"
+  exit 1
+}
+grep -q "NONREGULAR" "$TMP/fifo.out" || {
+  echo "FAIL: FIFO lib.rs not named"
+  cat "$TMP/fifo.out"
+  exit 1
+}
+echo "pass: FIFO source file refused by name"
+for pkg in "$T/pkgs/demo" "../demo" "--help"; do
+  set +e
+  bash "$SCRIPT" "$T" "$pkg" >"$TMP/escape.out" 2>&1
+  rc=$?
+  set -e
+  [ "$rc" -eq 2 ] || {
+    echo "FAIL: package '$pkg': expected exit 2, got $rc"
+    cat "$TMP/escape.out"
+    exit 1
+  }
+done
+echo "pass: absolute/escaping/option-like PACKAGE_DIR refused with exit 2"
+T="$TMP/cycle"
+crate "$T" a
+put "$T/pkgs/demo/a/src/lib.rs" <<<"// root"
+ln -s ../.. "$T/pkgs/demo/a/loop"
+bash "$SCRIPT" "$T" pkgs/demo >"$TMP/cycle.out" || {
+  echo "FAIL: symlink cycle should pass once"
+  cat "$TMP/cycle.out"
+  exit 1
+}
+grep -q "OK (1 files in 1 crates" "$TMP/cycle.out" || {
+  echo "FAIL: symlink cycle inflated counts"
+  cat "$TMP/cycle.out"
+  exit 1
+}
+echo "pass: symlinked-directory cycle not followed"
+
+# --- 14. Boundary (#23825): a malformed Cargo.toml and an unreadable
+# source file fail by name instead of being certified unread.
+T="$TMP/badmanifest"
+crate "$T" a
+put "$T/pkgs/demo/a/Cargo.toml" <<<'this is [not valid toml'
+put "$T/pkgs/demo/a/src/lib.rs" <<<'// root'
+set +e
+bash "$SCRIPT" "$T" pkgs/demo >"$TMP/badmanifest.out" 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || {
+  echo "FAIL: malformed Cargo.toml: expected exit 1, got $rc"
+  cat "$TMP/badmanifest.out"
+  exit 1
+}
+grep -q "^BADMANIFEST .*Cargo.toml:" "$TMP/badmanifest.out" || {
+  echo "FAIL: malformed Cargo.toml not named"
+  cat "$TMP/badmanifest.out"
+  exit 1
+}
+echo "pass: malformed Cargo.toml refused by name"
+if [ "$(id -u)" -ne 0 ]; then
+  T="$TMP/unreadable"
+  crate "$T" a
+  put "$T/pkgs/demo/a/src/lib.rs" <<<'// root'
+  chmod 000 "$T/pkgs/demo/a/src/lib.rs"
+  set +e
+  bash "$SCRIPT" "$T" pkgs/demo >"$TMP/unreadable.out" 2>&1
+  rc=$?
+  set -e
+  chmod 644 "$T/pkgs/demo/a/src/lib.rs"
+  [ "$rc" -eq 1 ] || {
+    echo "FAIL: unreadable lib.rs: expected exit 1, got $rc"
+    cat "$TMP/unreadable.out"
+    exit 1
+  }
+  grep -q "^UNREADABLE .*lib.rs:" "$TMP/unreadable.out" || {
+    echo "FAIL: unreadable lib.rs not named"
+    cat "$TMP/unreadable.out"
+    exit 1
+  }
+  echo "pass: unreadable source file refused by name"
+fi
+
+# Symlink anchor (#23967): invoking a symlinked copy with no REPO_ROOT
+# must scan the script's own tree (pkgs/id + pkgs/fleet defaults), not
+# the decoy tree.
+mkdir -p "$TMP/real/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$SCRIPT" "$TMP/real/.github/scripts/check-rust-module-reach.sh"
+for pkg in id fleet; do
+  put "$TMP/real/pkgs/$pkg/a/Cargo.toml" <<<"[package]"
+  put "$TMP/real/pkgs/$pkg/a/src/lib.rs" <<<"pub fn f() {}"
+done
+ln -s "$TMP/real/.github/scripts/check-rust-module-reach.sh" "$TMP/decoy/.github/scripts/check-rust-module-reach.sh"
+bash "$TMP/decoy/.github/scripts/check-rust-module-reach.sh" >/dev/null
+echo "pass: symlinked invocation scans the script tree, not the decoy tree"
+
 echo "check-rust-module-reach: all contract tests passed"

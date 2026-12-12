@@ -1,6 +1,13 @@
-//! CIDv1 handling, restricted to the one shape the AT Protocol uses:
-//! dag-cbor codec (0x71) with a sha2-256 multihash. Restricting the shape
-//! keeps parsing total — every other CID form is rejected, never guessed.
+//! CIDv1 handling, restricted to the shapes the AT Protocol uses:
+//! dag-cbor codec (0x71) for repository blocks (commits, MST nodes,
+//! records) and raw codec (0x55) for blob references — the AT Protocol
+//! blob specification mandates CIDv1 / raw / sha2-256 for blobs. Both
+//! carry a sha2-256 multihash. The codec is part of the CID's identity:
+//! it is preserved through parsing, equality, ordering, and both
+//! serializations, so a raw blob CID never silently becomes a dag-cbor
+//! CID. Repository boundaries that must only see dag-cbor CIDs use
+//! [`Cid::read_from_repo`] / check the codec explicitly. Every other CID
+//! form is rejected, never guessed.
 
 use std::fmt;
 
@@ -11,6 +18,8 @@ use crate::error::{Error, Result};
 
 /// The dag-cbor multicodec code.
 pub const DAG_CBOR_CODEC: u64 = 0x71;
+/// The raw multicodec code (the AT Protocol blob CID codec).
+pub const RAW_CODEC: u64 = 0x55;
 /// The sha2-256 multihash code.
 pub const SHA2_256_CODE: u64 = 0x12;
 /// The byte length of a sha2-256 digest.
@@ -18,25 +27,64 @@ pub const SHA2_256_LEN: usize = 32;
 
 const BASE32_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
-/// A CIDv1 with dag-cbor codec and a sha2-256 digest — the only CID form
-/// that appears in atproto repositories, commits, MST nodes, and PLC logs.
+/// A CIDv1 with a sha2-256 digest and one of the two supported codecs:
+/// dag-cbor (repository blocks, commits, MST nodes, PLC logs) or raw
+/// (blob references). Codec-distinct CIDs over the same digest are
+/// different CIDs and never alias.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Cid {
+    codec: u64,
     digest: [u8; SHA2_256_LEN],
 }
 
 impl Cid {
-    /// Compute the CID of a block of bytes (sha2-256 over the raw bytes).
+    /// Compute the dag-cbor CID of a repository block (sha2-256 over the
+    /// raw bytes) — the form commits, MST nodes, and records carry.
     #[must_use]
     pub fn for_bytes(bytes: &[u8]) -> Self {
-        let digest: [u8; SHA2_256_LEN] = Sha256::digest(bytes).into();
-        Self { digest }
+        Self::for_bytes_as(DAG_CBOR_CODEC, bytes)
     }
 
-    /// Wrap a raw sha2-256 digest.
+    /// Compute the raw CID of blob bytes — the form the AT Protocol blob
+    /// specification mandates for blob references.
+    #[must_use]
+    pub fn for_blob_bytes(bytes: &[u8]) -> Self {
+        Self::for_bytes_as(RAW_CODEC, bytes)
+    }
+
+    /// Compute the CID of `bytes` under an explicit supported codec.
+    /// Callers pass either [`DAG_CBOR_CODEC`] / [`RAW_CODEC`] directly or
+    /// a parsed CID's own [`Cid::codec`] (see [`Cid::verify_bytes`]);
+    /// parsing rejects any other codec, so a CID obtained by parsing can
+    /// only ever carry a supported one.
+    #[must_use]
+    pub fn for_bytes_as(codec: u64, bytes: &[u8]) -> Self {
+        let digest: [u8; SHA2_256_LEN] = Sha256::digest(bytes).into();
+        Self { codec, digest }
+    }
+
+    /// Wrap a raw sha2-256 digest as a dag-cbor CID.
     #[must_use]
     pub const fn from_digest(digest: [u8; SHA2_256_LEN]) -> Self {
-        Self { digest }
+        Self {
+            codec: DAG_CBOR_CODEC,
+            digest,
+        }
+    }
+
+    /// The multicodec code: [`DAG_CBOR_CODEC`] or [`RAW_CODEC`].
+    #[must_use]
+    pub const fn codec(&self) -> u64 {
+        self.codec
+    }
+
+    /// True when these bytes hash to this CID under this CID's own
+    /// codec — the blob verification rule: a raw blob CID is checked
+    /// against the raw hash of the served bytes, never reinterpreted as
+    /// dag-cbor.
+    #[must_use]
+    pub fn verify_bytes(&self, bytes: &[u8]) -> bool {
+        Self::for_bytes_as(self.codec, bytes) == *self
     }
 
     /// The raw sha2-256 digest bytes.
@@ -45,13 +93,13 @@ impl Cid {
         &self.digest
     }
 
-    /// The binary CID form: `0x01 || varint(0x71) || varint(0x12) ||
-    /// 0x20 || digest`.
+    /// The binary CID form: `0x01 || varint(codec) || varint(0x12) ||
+    /// 0x20 || digest`, with this CID's own codec.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(2 + 1 + 1 + 1 + SHA2_256_LEN);
         out.push(0x01);
-        write_varint(&mut out, DAG_CBOR_CODEC);
+        write_varint(&mut out, self.codec);
         write_varint(&mut out, SHA2_256_CODE);
         write_varint(&mut out, SHA2_256_LEN as u64);
         out.extend_from_slice(&self.digest);
@@ -60,10 +108,12 @@ impl Cid {
 
     /// Parse the binary CID form at the start of `bytes`, returning the CID
     /// and the number of bytes consumed (CAR sections carry CIDs inline).
+    /// Accepts both supported codecs (dag-cbor 0x71, raw 0x55) and
+    /// preserves the codec in the returned CID.
     ///
     /// # Errors
-    /// Returns [`Error::InvalidCid`] if the bytes are not a CIDv1 dag-cbor
-    /// sha2-256 CID.
+    /// Returns [`Error::InvalidCid`] if the bytes are not a CIDv1
+    /// dag-cbor or raw sha2-256 CID.
     pub fn read_from(bytes: &[u8]) -> Result<(Self, usize)> {
         let mut pos = 0usize;
         let version = read_varint(bytes, &mut pos)?;
@@ -73,9 +123,9 @@ impl Cid {
             )));
         }
         let codec = read_varint(bytes, &mut pos)?;
-        if codec != DAG_CBOR_CODEC {
+        if codec != DAG_CBOR_CODEC && codec != RAW_CODEC {
             return Err(Error::InvalidCid(format!(
-                "unsupported CID codec 0x{codec:x} (only dag-cbor 0x71)"
+                "unsupported CID codec 0x{codec:x} (only dag-cbor 0x71 or raw 0x55)"
             )));
         }
         let hash_code = read_varint(bytes, &mut pos)?;
@@ -98,7 +148,26 @@ impl Cid {
             .ok_or_else(|| Error::InvalidCid("truncated CID digest".to_string()))?;
         let mut digest = [0u8; SHA2_256_LEN];
         digest.copy_from_slice(slice);
-        Ok((Self { digest }, end))
+        Ok((Self { codec, digest }, end))
+    }
+
+    /// Parse like [`Cid::read_from`], but for a repository boundary:
+    /// only a dag-cbor CID is accepted. Repository blocks (CAR sections,
+    /// commits, MST nodes) are always dag-cbor; a raw blob CID appearing
+    /// at one of these boundaries is an error, never a block address.
+    ///
+    /// # Errors
+    /// Returns [`Error::InvalidCid`] on any malformed CID, and on a
+    /// well-formed CID whose codec is not dag-cbor.
+    pub fn read_from_repo(bytes: &[u8]) -> Result<(Self, usize)> {
+        let (cid, used) = Self::read_from(bytes)?;
+        if cid.codec != DAG_CBOR_CODEC {
+            return Err(Error::InvalidCid(format!(
+                "repository CID must be dag-cbor 0x71, got codec 0x{:x}",
+                cid.codec
+            )));
+        }
+        Ok((cid, used))
     }
 
     /// Parse the binary CID form, requiring it to consume all of `bytes`.
@@ -277,17 +346,73 @@ mod tests {
         assert_eq!(cid.digest()[31], 0x55);
     }
 
-    /// Oracle: non-dag-cbor and non-CIDv1 byte forms are rejected, never
-    /// reinterpreted.
+    /// Oracle: unsupported codecs and non-CIDv1 byte forms are rejected,
+    /// never reinterpreted.
     #[test]
     fn cid_rejects_other_codecs_and_versions() {
-        let mut raw = Cid::for_bytes(b"x").to_bytes();
-        raw[1] = 0x70; // raw codec instead of dag-cbor
-        assert!(Cid::from_bytes(&raw).is_err());
+        let mut dag_pb = Cid::for_bytes(b"x").to_bytes();
+        dag_pb[1] = 0x70; // dag-pb codec: not a supported atproto form
+        assert!(Cid::from_bytes(&dag_pb).is_err());
         let mut v0 = Cid::for_bytes(b"x").to_bytes();
         v0[0] = 0x00;
         assert!(Cid::from_bytes(&v0).is_err());
         assert!(Cid::parse("zQmWrongMultibase").is_err());
+    }
+
+    /// Oracle: the official AT Protocol blob specification
+    /// (https://atproto.com/specs/blob) — blob references are CIDv1 /
+    /// raw (0x55) / sha2-256, and its worked example CID must parse,
+    /// keep the raw codec, and round-trip byte-for-byte in both forms.
+    #[test]
+    fn spec_example_raw_blob_cid_parses_and_roundtrips() {
+        let cid =
+            Cid::parse("bafkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4").unwrap();
+        assert_eq!(cid.codec(), RAW_CODEC);
+        assert_eq!(
+            cid.to_string(),
+            "bafkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4"
+        );
+        let bytes = cid.to_bytes();
+        assert_eq!(&bytes[..4], &[0x01, 0x55, 0x12, 0x20]);
+        assert_eq!(Cid::from_bytes(&bytes).unwrap(), cid);
+    }
+
+    /// Oracle: the AT Protocol blob specification — the codec is part of
+    /// a CID's identity. Invariant: for any bytes, the dag-cbor and raw
+    /// CIDs over them are distinct and never alias, each round-trips
+    /// through string and binary forms with codec and digest intact,
+    /// and each verifies exactly its own bytes.
+    #[test]
+    fn codec_is_identity_and_roundtrips_for_both_codecs() {
+        for sample in [&b""[..], b"hello atproto", b"blob bytes \x00\xff"] {
+            let repo = Cid::for_bytes(sample);
+            let blob = Cid::for_blob_bytes(sample);
+            assert_eq!(repo.codec(), DAG_CBOR_CODEC);
+            assert_eq!(blob.codec(), RAW_CODEC);
+            assert_eq!(repo.digest(), blob.digest());
+            assert_ne!(repo, blob);
+            for cid in [repo, blob] {
+                assert_eq!(Cid::parse(&cid.to_string()).unwrap(), cid);
+                assert_eq!(Cid::from_bytes(&cid.to_bytes()).unwrap(), cid);
+                assert!(cid.verify_bytes(sample));
+                assert!(!cid.verify_bytes(b"different bytes"));
+            }
+        }
+    }
+
+    /// Oracle: repository boundaries stay dag-cbor-only — the raw blob
+    /// form is rejected by the repo reader even though the general
+    /// parser accepts it, and malformed raw forms are rejected by both.
+    #[test]
+    fn repo_reader_rejects_raw_and_malformed_cids() {
+        let blob = Cid::for_blob_bytes(b"blob");
+        assert!(Cid::read_from_repo(&blob.to_bytes()).is_err());
+        let repo = Cid::for_bytes(b"block");
+        let (read, used) = Cid::read_from_repo(&repo.to_bytes()).unwrap();
+        assert_eq!(read, repo);
+        assert_eq!(used, repo.to_bytes().len());
+        let truncated = &blob.to_bytes()[..10];
+        assert!(Cid::from_bytes(truncated).is_err());
     }
 
     /// Oracle: base32 encode/decode are exact inverses over all byte

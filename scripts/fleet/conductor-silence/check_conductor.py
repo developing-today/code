@@ -50,7 +50,11 @@ token's plaintext lives in Bitwarden Secrets by the name
 fleet.conductor-hosted-token). The fixture is shaped
 {"cycles": [<ISO8601>, ...], "tracking": <issue number or null>},
 or {"door_cycles": [<GET /cycles row>, ...], "tracking": ...} to
-exercise the door-row parsing offline.
+exercise the door-row parsing offline. The printed document also
+carries `dispatch_evidence` (code#16840), a read-only summary of the
+bounded door window's completed cycles and newest measured dispatch
+count; it never changes the silence verdict or exit code, and it is
+`unavailable` for legacy/log/error reads and for unverified identity.
 """
 
 from __future__ import annotations
@@ -58,6 +62,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import math
 import os
 import re
 import subprocess
@@ -167,6 +172,106 @@ def evaluate(cycles: list[datetime], now: datetime, threshold_hours: float) -> d
         "threshold_hours": threshold_hours,
         "last_cycle": last.isoformat(),
         "reason": None,
+    }
+
+
+IDENTITY_UNAVAILABLE_REASON = (
+    "the conductor cycle API carries no verified enrolled-identity evidence; "
+    "driver labels and notes are not identity proof"
+)
+
+
+def is_nonnegative_int(value: object) -> bool:
+    """An exact count: a nonnegative int, never a bool (bool is an int in Python)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def count_or_none(value: object) -> int | None:
+    return value if is_nonnegative_int(value) else None
+
+
+def completed_cycle_entries(rows: list, now: datetime) -> list[tuple[datetime, dict]]:
+    """(completion, row) for rows completed at or before `now`.
+
+    Only a parseable `finished_at` counts: an incomplete row (no
+    finished_at) and a future, non-string or unparseable completion are
+    not evidence of a completed cycle. Non-object rows are skipped.
+    """
+    entries: list[tuple[datetime, dict]] = []
+    for row in rows[:DOOR_CYCLES_LIMIT]:
+        if not isinstance(row, dict):
+            continue
+        raw = row.get("finished_at")
+        if not isinstance(raw, str):
+            continue
+        try:
+            finished = parse_ts(raw)
+        except ValueError:
+            continue
+        if finished <= now:
+            entries.append((finished, row))
+    return entries
+
+
+def cycle_summary(row: dict) -> dict:
+    return {
+        "cycle_id": row.get("cycle_id"),
+        "driver": row.get("driver"),
+        "finished_at": row.get("finished_at"),
+        "swept": count_or_none(row.get("swept")),
+        "dispatched": count_or_none(row.get("dispatched")),
+        "nudged": count_or_none(row.get("nudged")),
+    }
+
+
+def dispatch_evidence(rows: list, now: datetime) -> dict:
+    """Read-only dispatch evidence from the bounded door window (code#16840).
+
+    This is not a health verdict: the heartbeat's evaluation stays
+    independent. The window is the first DOOR_CYCLES_LIMIT rows of the
+    same door read, so `window.rows` and the absence of an older row
+    say nothing about history outside it. `latest_cycle` is the newest
+    completed row (which may carry a null count); `newest_measured` is
+    the newest completed row whose `dispatched` is an exact nonnegative
+    integer, so a measured cycle survives a newer hosted null row.
+    Identity is always unavailable: driver and notes never prove it.
+    """
+    entries = completed_cycle_entries(rows, now)
+    latest = max(entries, key=lambda entry: entry[0])[1] if entries else None
+    measured = [
+        entry for entry in entries if is_nonnegative_int(entry[1].get("dispatched"))
+    ]
+    newest_measured = max(measured, key=lambda entry: entry[0])[1] if measured else None
+    return {
+        "status": "measured" if newest_measured is not None else "unobserved",
+        "reason": None,
+        "window": {
+            "limit": DOOR_CYCLES_LIMIT,
+            "rows": len(rows[:DOOR_CYCLES_LIMIT]) if isinstance(rows, list) else 0,
+        },
+        "latest_cycle": cycle_summary(latest) if latest is not None else None,
+        "newest_measured": (
+            cycle_summary(newest_measured) if newest_measured is not None else None
+        ),
+        "identity": {
+            "status": "unavailable",
+            "reason": IDENTITY_UNAVAILABLE_REASON,
+        },
+    }
+
+
+def unavailable_dispatch_evidence(reason: str) -> dict:
+    """Input that cannot supply dispatch evidence — never "unobserved"."""
+    return {
+        "status": "unavailable",
+        "reason": reason,
+        "window": None,
+        "latest_cycle": None,
+        "newest_measured": None,
+        "identity": {
+            "status": "unavailable",
+            "reason": IDENTITY_UNAVAILABLE_REASON,
+        },
     }
 
 
@@ -414,25 +519,66 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fixture", help="offline fixture JSON (see module docstring)")
     args = parser.parse_args(argv)
 
-    now = parse_ts(args.now) if args.now else datetime.now(timezone.utc)
+    # Argument contract (#3352/#23851): nan/inf thresholds make
+    # `age > threshold` always false and emit invalid JSON; empty
+    # explicit values must not silently select another source.
+    if not math.isfinite(args.threshold_hours) or args.threshold_hours <= 0:
+        parser.error("--threshold-hours must be a finite number > 0")
+    for flag, value in (
+        ("--door-url", args.door_url),
+        ("--token-file", args.token_file),
+        ("--log-file", args.log_file),
+        ("--fixture", args.fixture),
+    ):
+        if value is not None and not value.strip():
+            parser.error(f"{flag} must not be empty")
+    if args.now is not None:
+        try:
+            now = parse_ts(args.now)
+        except ValueError:
+            parser.error(f"--now must be ISO8601, got {args.now!r}")
+    else:
+        now = datetime.now(timezone.utc)
 
     fixture = None
-    if args.fixture:
-        with open(args.fixture) as fh:
-            fixture = json.load(fh)
+    if args.fixture is not None:
+        try:
+            with open(args.fixture) as fh:
+                fixture = json.load(fh)
+        except (OSError, ValueError) as err:
+            parser.error(f"--fixture is not readable JSON: {err}")
+        if not isinstance(fixture, dict):
+            parser.error("--fixture must be a JSON object")
 
     evaluation = None
     tracking = None
+    dispatch = unavailable_dispatch_evidence("no dispatch evidence has been read yet")
     if fixture is not None:
         source = {"kind": "fixture"}
-        if "door_cycles" in fixture:
-            cycles = cycles_from_door_rows(fixture["door_cycles"])
-        else:
-            cycles = [parse_ts(c) for c in fixture.get("cycles", [])]
+        try:
+            if "door_cycles" in fixture:
+                cycles = cycles_from_door_rows(fixture["door_cycles"])
+                dispatch = dispatch_evidence(fixture["door_cycles"], now)
+            else:
+                raw_cycles = fixture.get("cycles", [])
+                if not isinstance(raw_cycles, list) or not all(
+                    isinstance(c, str) for c in raw_cycles
+                ):
+                    parser.error("--fixture cycles must be a list of ISO8601 strings")
+                cycles = [parse_ts(c) for c in raw_cycles]
+        except ValueError as err:
+            parser.error(f"--fixture is malformed: {err}")
+        if "door_cycles" not in fixture:
+            dispatch = unavailable_dispatch_evidence(
+                "fixture carries legacy cycle timestamps, not dispatch counts"
+            )
         tracking = fixture.get("tracking")
         evaluation = evaluate(cycles, now, args.threshold_hours)
     elif args.log_file:
         source = {"kind": "log", "path": args.log_file}
+        dispatch = unavailable_dispatch_evidence(
+            "legacy conductor log has cycle timestamps, not dispatch counts"
+        )
         try:
             log_text = Path(args.log_file).read_text()
         except OSError as err:
@@ -453,10 +599,12 @@ def main(argv: list[str] | None = None) -> int:
         try:
             rows = fetch_door_cycles(args.door_url, door_token(args.token_file))
             cycles = cycles_from_door_rows(rows)
+            dispatch = dispatch_evidence(rows, now)
         except DOOR_ERRORS as err:
             # An unreadable door is a probe error, never a silence
             # verdict: the door being down must not file issues.
             evaluation = door_error_evaluation(args.threshold_hours, err)
+            dispatch = unavailable_dispatch_evidence(describe_door_error(err))
         else:
             try:
                 tracking = find_tracking_issue()
@@ -485,10 +633,12 @@ def main(argv: list[str] | None = None) -> int:
                 "source": source,
                 "applied": bool(args.apply and fixture is None),
                 "evaluation": evaluation,
+                "dispatch_evidence": dispatch,
                 "actions": actions,
                 "apply_errors": apply_errors,
             },
             indent=2,
+            allow_nan=False,
         )
     )
     # Silence is a finding, not a failure: a completed pass exits 0

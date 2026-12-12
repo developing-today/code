@@ -88,6 +88,15 @@ describe("dashboard actions store", () => {
     expect(retry?.action.state).toBe("applied");
   });
 
+  test("clientToken lookup keeps finding the original after its action state changes", async () => {
+    const store = new ActionsStore(join(mkdtempSync(join(tmpdir(), "agg-action-token-")), "actions.json"));
+    const { action } = await store.add(newAction({ clientToken: "ct-state-changed-0001" }));
+    await store.markResult(action.id, { outcome: "applied", byRun: "orch-test" });
+    const replay = await store.byClientToken("ct-state-changed-0001");
+    expect(replay?.id).toBe(action.id);
+    expect(replay?.state).toBe("applied");
+  });
+
   test("markResult caps never split a surrogate pair (#7711)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agg-actions-result-surrogate-"));
     const store = new ActionsStore(join(dir, "actions.json"));
@@ -775,6 +784,7 @@ beforeAll(async () => {
     env: {
       ...Bun.env,
       PM_AGG_PORT: String(port),
+      PM_AGG_FRESHNESS_PORT: String(port + 1000),
       PM_AGG_SOURCE: "fixtures",
       PM_AGG_COMMENTS_FILE: join(tmp, "comments.json"),
       PM_AGG_ACTIONS_FILE: join(tmp, "actions.json"),

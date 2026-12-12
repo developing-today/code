@@ -1005,6 +1005,7 @@ beforeAll(async () => {
     env: {
       ...Bun.env,
       PM_AGG_PORT: String(port),
+      PM_AGG_FRESHNESS_PORT: String(port + 1000),
       PM_AGG_SOURCE: "fixtures",
       PM_AGG_COMMENTS_FILE: commentsFile,
       PM_AGG_REGISTRY_FILE: join(tmp, "registry.json"),

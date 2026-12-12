@@ -32,6 +32,46 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
+      - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
+        run: |
+          test -f pkgs/id/scripts/test_update_nixpkgs_inputs.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_update_nixpkgs_inputs.py' -v
+      - name: Run update-nixpkgs-inputs wrapper boundary tests (#24223)
+        run: |
+          test -f scripts/update-nixpkgs-inputs-wrapper-test.sh
+          bash scripts/update-nixpkgs-inputs-wrapper-test.sh
+      - name: Run research-book checker unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_check_research_book.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_check_research_book.py' -v
+      - name: Run key-parity generator unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_key_parity_generate.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_key_parity_generate.py' -v
+      - name: Run term-parity generator unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_term_parity_generate.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_term_parity_generate.py' -v
+      - name: Run visible-state receipt unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_visible_state_receipt.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_visible_state_receipt.py' -v
+      - name: Run parity-generators unit tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/test_parity_generators.py
+          python3 -I pkgs/id/scripts/test_parity_generators.py -v
+      - name: Run board-games two-player unit tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/test_board_games_two_player.py
+          python3 -I pkgs/id/scripts/test_board_games_two_player.py -v
+      - name: Run variant-features boundary tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/variant-features-test.sh
+          bash pkgs/id/scripts/variant-features-test.sh
+      - name: Run build-midway boundary tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/build-midway-test.sh
+          bash pkgs/id/scripts/build-midway-test.sh
       - name: Run fleet per-seat bootstrap contract tests (#12236)
         run: |
           test -f scripts/tests/test_fleet_bootstrap.py
@@ -40,6 +80,18 @@ jobs:
         run: |
           test -f scripts/tests/test_muse_bootstrap_check_op.py
           python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_check_op.py' -v
+      - name: Run muse bootstrap pins contract tests (#18344)
+        run: |
+          test -f scripts/tests/test_muse_bootstrap_pins.py
+          python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_pins.py' -v
+      - name: Run Muse pinned-binary reader tests (#18344)
+        run: |
+          test -x scripts/muse/pinned-binaries.sh
+          bash scripts/muse/test-pinned-binaries.sh
+      - name: Run Muse publish-fleet contract tests (#24179)
+        run: |
+          test -f scripts/muse/test-publish-fleet.sh
+          bash scripts/muse/test-publish-fleet.sh
       - name: Run fleet binary keeper contract tests (#14999)
         run: |
           test -f scripts/tests/test_fleet_binary_keeper.py
@@ -56,6 +108,10 @@ jobs:
         run: python3 -m unittest discover -s scripts/tests -p 'test_worker_preflight.py' -v
       - name: Run scheduled issue epic-lineage contract tests (#20345)
         run: bash .github/scripts/test-attach-scheduled-issues-to-epic.sh
+      - name: Run keyring runner symlink-anchor tests (#24126)
+        run: |
+          test -f .github/scripts/run-keyring-auto-unlock-test.test.sh
+          bash .github/scripts/run-keyring-auto-unlock-test.test.sh
       - name: Run Dependabot npm target regression tests (#14164)
         run: python3 -m unittest discover -s scripts/tests -p 'test_dependabot_npm_targets.py' -v
       - name: Run orchestration-pass retirement record contract tests (#2136)
@@ -80,6 +136,18 @@ jobs:
         run: |
           test -f scripts/just-recipes-root-check-test.sh
           bash scripts/just-recipes-root-check-test.sh
+      - name: Run worktree first-push regression tests (#23218)
+        run: |
+          test -f scripts/worktree-first-push.test.sh
+          bash scripts/worktree-first-push.test.sh
+      - name: Run model-deprecation sweep contract tests (#23792)
+        run: |
+          test -f scripts/model-deprecation-watch-sweep.test.sh
+          bash scripts/model-deprecation-watch-sweep.test.sh
+      - name: Run check-design-14478 contract tests (#23793)
+        run: |
+          test -f scripts/check-design-14478.test.sh
+          bash scripts/check-design-14478.test.sh
       - name: Run fork schedule-stall classifier contract tests (#17756)
         run: |
           test -f .github/scripts/check-fork-schedule-stall.test.sh
@@ -94,6 +162,14 @@ jobs:
         run: |
           test -f scripts/tests/test_hardware_doc_init.py
           python3 -m unittest discover -s scripts/tests -p 'test_hardware_doc_init.py' -v
+      - name: Run check-design-19585 contract tests (#23823)
+        run: |
+          test -f scripts/check-design-19585.test.sh
+          bash scripts/check-design-19585.test.sh
+      - name: Run check-seat-scripts contract tests (#23821)
+        run: |
+          test -f scripts/muse/check-seat-scripts.test.sh
+          bash scripts/muse/check-seat-scripts.test.sh
       - name: Run provider retirement gate contract tests (#5610)
         run: python3 -m unittest discover -s scripts/tests -p 'test_check_provider_retirement_gate.py' -v
       - name: Run restore row-count diff contract tests (#12788)
@@ -370,6 +446,8 @@ jobs:
         run: |
           test -f pkgs/id/android/check-android-shell.sh
           bash pkgs/id/android/check-android-shell.sh
+          test -f .github/scripts/id-android-guards.test.sh
+          bash .github/scripts/id-android-guards.test.sh
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"

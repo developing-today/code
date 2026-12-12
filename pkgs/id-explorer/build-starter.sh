@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Usage: bash build-starter.sh (no arguments). Run in starter-tools.nix.
+set -euo pipefail
+if (($#)); then
+  echo "usage: bash build-starter.sh" >&2
+  exit 2
+fi
+cd "$(dirname "${BASH_SOURCE[0]}")"
+stage="$(mktemp -d ./starter-stage.XXXXXXXX)"
+trap 'rm -rf -- "$stage"' EXIT
+dest="$stage/try"
+mkdir -p "$dest/flight"
+cp starter/{index.html,app.mjs,model.mjs,style.css} "$dest/"
+cp ../id/examples/roc-web-wasm/web/runtime.mjs "$dest/"
+cp ../id/examples/flock-view/{index.html,flight.css,flight.js} "$dest/flight/"
+cp -r community "$dest/community"
+mkdir -p "$dest/graph"
+cp graph/{index.html,graph.css} "$dest/graph/"
+node_modules/.bin/esbuild graph/app.mjs --bundle --format=esm --outfile="$dest/graph/app.mjs"
+mkdir -p "$dest/store"
+cp store/{index.html,store.mjs,account.mjs,store.css,publish.mjs,publish.css} "$dest/store/"
+cp "$dest/runtime.mjs" "$dest/store/"
+# Regenerate on every release so new app manifests cannot silently disappear.
+python3 catalog.py --write
+web=../id/examples/roc-web-wasm
+bash "$web/build-apps.sh"
+wall=../id/examples/tutorials/notes-wall/web
+bash "$wall/build.sh"
+cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
+mkdir -p "$dest/player/apps"
+cp player/{index.html,player.mjs,forms.mjs,commands.mjs,tiles.mjs,player.css} "$dest/player/"
+cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
+node --input-type=module - "$dest/player" <<'JS'
+import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
+const target = process.argv[2];
+const entries = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>!x.service);
+for (const {id} of entries) {
+  const wasm = id+"-web.wasm";
+  copyFileSync("../id/examples/roc-web-wasm/web/apps/"+wasm, target+"/apps/"+wasm);
+}
+writeFileSync(target+"/catalog.json", JSON.stringify(entries));
+JS
+for app in bill-split recipe-scaler; do
+  cp "$dest/player/apps/$app-web.wasm" "$dest/$app.wasm"
+done
+cp "$dest/player/apps/launchpad-web.wasm" "$dest/store/launchpad.wasm"
+cp -r services "$dest/services"
+bash platforms/stage.sh "$dest"
+mkdir -p "$dest/peers"
+cp ../id/peer-explorer/public/{index.html,view.css} "$dest/peers/"
+node_modules/.bin/esbuild ../id/peer-explorer/main.ts --bundle --format=esm --outfile="$dest/peers/main.js"
+node portable.mjs "$dest"
+# Publish only the allowlisted files, and only after all builds succeed.
+rm -rf -- built/try
+mkdir -p built
+mv "$dest" built/try

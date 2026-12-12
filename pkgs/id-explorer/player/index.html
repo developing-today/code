@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="img-src 'none'; media-src 'none'; frame-src 'none'"
+    />
+    <title>Launchpad player</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./player.css" />
+    <script type="module" src="./player.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <nav id="midway" class="row" aria-label="Midway games" hidden>
+        <strong>MIDWAY</strong>
+        <select id="games" aria-label="Choose a game"></select>
+        <a id="offline" href="/try/midway.download" download="ID-Midway.html"
+          >Download games ↓</a
+        >
+        <button id="graphics" title="Show text board" hidden>Text</button>
+        <button id="save">Save</button>
+        <button id="resume" disabled>Load</button>
+      </nav>
+      <header>
+        <h1 id="title">Launchpad player</h1>
+        <button id="pause" hidden>Pause</button>
+        <button id="step" hidden>Step</button>
+        <button id="restart" disabled>Restart</button>
+      </header>
+      <p id="status" role="status">Loading the app…</p>
+      <section id="surface" tabindex="0" aria-label="Running app"></section>
+      <section id="controls" aria-label="App controls" hidden>
+        <div class="row" id="keys"></div>
+        <div class="row" id="seats" hidden>
+          <label
+            >Player
+            <select id="seat"></select
+          ></label>
+          <button id="leave">Leave seat</button>
+        </div>
+        <form id="line">
+          <input
+            id="command"
+            maxlength="4096"
+            placeholder="Enter a command"
+            aria-label="Command"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          />
+          <button class="primary" type="submit">Send</button>
+        </form>
+        <p id="hint"></p>
+        <details>
+          <summary>Session details</summary>
+          <p>
+            Local browser session. Closing the player ends the session and its
+            timers.
+          </p>
+          <p id="capabilities"></p>
+          <pre id="records"></pre>
+        </details>
+      </section>
+      <aside data-public-room></aside>
+    </main>
+  </body>
+</html>

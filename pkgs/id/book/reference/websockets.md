@@ -159,7 +159,7 @@ Rules that apply to every frame:
 | `presentation_policy_info` | Presentation policy request. Needs no token.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `caps`                     | Capability query.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `chat`                     | Chat post. May carry `screen_revision`, the stale-decision token checked by the policy layer in [The MCP bridge](mcp.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `form_result`              | A submitted form result.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `form_result`              | A submitted form result. Browser retries include `attempt_id` and the pinned `revision`; the host echoes both in `form_result_status` and returns the recorded acknowledgement without delivering a duplicate event.                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `attenuate`                | Attenuate a capability.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `delegate_to_friend`       | Delegate to a friend.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `input`                    | Program input; the payload travels as `data_hex`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -182,7 +182,7 @@ Rules that apply to every frame:
 | `snapshot`            | Full world snapshot.                                                                                                                             |
 | `event`               | A world event.                                                                                                                                   |
 | `provider_request`    | Ephemeral request routed only to the originating offering session: nonce, `client.` provider, object arguments and reply budget in milliseconds. |
-| `form_result_status`  | Status of a form result.                                                                                                                         |
+| `form_result_status`  | Status of a form result; echoes browser `attempt_id` and pinned `revision` when supplied.                                                                                                                         |
 | `view`                | Screen view: `data`/`surface`/`patch`, plus `view_revision` and `resume_token`.                                                                  |
 | `semantic_diff`       | A semantic diff of the screen state.                                                                                                             |
 | `screen_subscription` | A screen subscription delivery.                                                                                                                  |
@@ -220,6 +220,28 @@ Rules that apply to every frame:
 | `program_changed`     | The program changed.                                                                                                                             |
 | `error`               | An error. May carry a stable `code`, for example `actor_denied`.                                                                                 |
 | `input_refused`       | An `input` frame was refused.                                                                                                                    |
+
+### Selected working-set records
+
+Revision 26 adds `selected_records`, available as an opening read-only query or
+inside a joined session. Send `capability`, a safe-integer `requestId`, `ids`
+(1–64 unique non-empty IDs, each at most 256 UTF-8 bytes), `maxObjects` (0–64)
+and `maxBytes` (0–786432). Joined requests use the session capability, not the
+frame's capability. Ordinary `records` pagination is unchanged.
+
+The reply echoes `requestId` and contains one `{id,status}` in request order:
+`granted`, `missing`, `denied` or `over_budget`. `records` contains exactly the
+granted values. Client byte limits count JSON-encoded **values**; independently,
+the complete serialized response (including keys, statuses and envelope) is
+capped at 768 KiB. A value that cannot fit is `over_budget`, and later values
+may still fit. Unauthorized requests return only requested IDs marked `denied`,
+empty `records`, and **no sequence or denial metadata**. Authorized replies
+include the current `sequence`.
+
+A shell correlates the reply with its current request and connection, validates
+the status/value correspondence and limits, then compares granted values with
+local readback before declaring readiness. A reconnect rechecks authorization;
+it does not overwrite saved working-set values or issue input effects.
 
 ### Contract revisions
 

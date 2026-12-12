@@ -100,3 +100,16 @@ What this does not measure: real byte transfer and its wall-clock
 convergence time, iroh-blobs as the store, more than one partitioned
 host, partitions that split A from S, and restore of a whole world
 export (Track I).
+
+## Strict smoke for the documented model
+
+Run from pkgs/id on the Fleet benchmark runner:
+
+    ID_BENCH_GC_REQUIRE_ALL=1 cargo bench --locked --no-default-features --bench world_bench -- --only blob_gc_partition --quick
+
+This runs the 100% grace point with the three simulated hosts and requires at
+least one hand-off, no lost referenced content after healing, equal graph views,
+equal surviving inventories, and reclamation of unreferenced content. The
+ordinary benchmark still measures the full configured grace curve. Neither run
+proves wall-clock transfers, safety for arbitrary partitions, or live storage
+integration. Equal surviving inventories alone never establish no data loss.
