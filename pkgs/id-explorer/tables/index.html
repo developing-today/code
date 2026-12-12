@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; img-src 'none'; media-src 'none'; frame-src 'none'; form-action 'none'" />
+    <title>Table Workshop · ID</title>
+    <link rel="stylesheet" href="./workshop.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <strong><b>ID</b> Explorer</strong>
+      <a href="/try/store/" target="_blank" rel="noopener noreferrer">Open Launchpad ↗</a>
+    </header>
+    <main>
+      <h1>Table Workshop</h1>
+      <p class="intro">Clean a spreadsheet, keep the columns you need and download a new copy. Your data stays in this tab.</p>
+      <div class="buttons">
+        <input type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain" id="file" hidden />
+        <button class="primary" id="open">Open file</button>
+        <button id="paste">Paste text</button>
+        <button id="sample">Try example</button>
+        <button id="clear">Clear</button>
+      </div>
+      <noscript>Enable JavaScript to read files locally in your browser.</noscript>
+      <section id="importer" aria-labelledby="source" hidden>
+        <h2 id="source">Paste a table</h2>
+        <label id="paste-label">CSV or tab-separated text
+          <textarea id="text" rows="6" placeholder="Paste a range from your spreadsheet" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+        </label>
+        <div class="line">
+          <label>Separator
+            <select id="separator">
+              <option value="auto">Detect from first row</option>
+              <option value=",">Comma</option>
+              <option value="tab">Tab</option>
+              <option value=";">Semicolon</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="headings" checked /> First row has column names</label>
+        </div>
+        <p>Use a UTF-8 text file up to 2 MiB. Choose up to 64 columns, 20,000 rows and 100,000 data cells.</p>
+        <div class="buttons">
+          <button class="primary" id="apply">Preview table</button>
+          <button id="cancel">Cancel</button>
+        </div>
+      </section>
+      <p id="error" role="alert"></p>
+      <p id="empty" hidden>Open a CSV or TSV file, paste rows from a spreadsheet or try the sample.</p>
+      <section id="workshop" aria-labelledby="name" hidden>
+        <div class="line">
+          <div>
+            <h2 id="name"></h2>
+            <span id="size"></span>
+          </div>
+          <button id="options">Read options</button>
+        </div>
+        <div class="line filters">
+          <label class="search">Find in selected columns
+            <input id="find" type="search" autocomplete="off" spellcheck="false" maxlength="256" placeholder="Type to filter rows" />
+          </label>
+          <label class="check"><input type="checkbox" id="dedup" /> Remove duplicate rows</label>
+        </div>
+        <details id="chooser">
+          <summary id="selection">Choose columns</summary>
+          <div class="buttons">
+            <button id="all">Include all</button>
+            <button id="none">Clear selection</button>
+          </div>
+          <div id="columns"></div>
+        </details>
+        <div class="results">
+          <strong id="summary" role="status"></strong>
+          <div id="scroll" tabindex="0" role="region" aria-label="Table preview. Scroll for more columns.">
+            <table aria-label="Selected data">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="line" id="pages">
+            <button id="previous">Previous</button>
+            <span id="range"></span>
+            <button id="next">Next</button>
+          </div>
+          <p id="clipped" hidden>Long cells are shortened in the preview. Downloads include the full text.</p>
+        </div>
+        <h3>Download all matching rows</h3>
+        <div class="buttons">
+          <button id="csv" class="primary">Download CSV</button>
+          <button id="json">Download JSON</button>
+        </div>
+        <p>Duplicates are exact matches across the columns you keep. CSV adds an apostrophe to values that could act as formulas, including signed numbers. JSON keeps the original text.</p>
+      </section>
+    </main>
+  </body>
+</html>
