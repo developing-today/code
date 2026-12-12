@@ -492,6 +492,36 @@ class RecentlyClosedPaginationTests(unittest.TestCase):
         self.assertEqual(len(issues), 102)
 
 
+class TimelinePaginationTests(unittest.TestCase):
+    """#23235: the timeline fetch must be cursor-based like the
+    recently-closed list (#23224) — the #18190 offset walk
+    (?page=N) 422s on a large result set, so no `page` parameter
+    may be sent at all."""
+
+    def test_timeline_fetch_returns_all_events_without_page_param(self):
+        captured = {}
+
+        class Stdout:
+            def __init__(self, stdout):
+                self.stdout = stdout
+
+        class PagingGh(wd.GhClient):
+            def run(self, args, check=True):
+                captured["args"] = args
+                # Simulate gh --paginate concatenating two pages.
+                payload = [
+                    {"event": "cross-referenced", "id": i} for i in range(102)
+                ]
+                return Stdout(json.dumps(payload))
+
+        events = PagingGh().timeline("developing-today/code", 9106)
+        self.assertIn("--paginate", captured["args"])
+        path = captured["args"][-1]
+        params = urllib.parse.parse_qs(path.split("?", 1)[1])
+        self.assertNotIn("page", params)
+        self.assertEqual(len(events), 102)
+
+
 class RecentlyClosedIssuesUrlTests(unittest.TestCase):
     def test_since_query_is_percent_encoded(self):
         """Regression (2026-11-25, #10105): the since timestamp's
