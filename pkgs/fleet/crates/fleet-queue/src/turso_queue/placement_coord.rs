@@ -725,15 +725,31 @@ const LOAD_HEARTBEAT_SECS: i64 = 300;
 /// runner-host repos — the same reads `build_ctx` makes. The
 /// production implementation lives in queue_broker.rs (broker-owned
 /// token, full-coverage host); tests substitute a fake.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CoordRunState {
+    Live,
+    Succeeded,
+    OtherTerminal,
+    Unknown,
+}
+
 pub(crate) trait CoordGh {
     /// (running, queued) totals for one host repo.
     fn load_counts(&self, repo: &str) -> Result<(i64, i64), String>;
-    /// Live (in_progress or queued) run ids for one host repo.
+    /// Live (in_progress or queued) run ids for one host repo. An error
+    /// means the list may be incomplete, so no terminal claim is released.
     fn live_run_ids(&self, repo: &str) -> Result<Vec<i64>, String>;
+    /// Read a run's state and verify the response belongs to `run_id`.
+    /// Errors are API failures; Unknown is a successful but inconclusive read.
+    fn run_state(&self, repo: &str, run_id: i64) -> Result<CoordRunState, String>;
     /// Terminal runs resolve to their billable minutes; live runs
     /// resolve to None. Errors leave the claim alone.
     fn run_actual_minutes(&self, repo: &str, run_id: i64) -> Result<Option<f64>, String>;
 }
+
+/// Cap detail reads in one pass so stale confirmed rows cannot make a
+/// coordinator sweep issue an unbounded number of GitHub requests.
+const MAX_GITHUB_TERMINAL_LOOKUPS_PER_SWEEP: i64 = 50;
 
 /// Runner-host repos per owner — the same derivation `build_ctx`
 /// reads load over: github-actions and blacksmith surfaces with a
@@ -856,6 +872,7 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
     let mut refreshed: i64 = 0;
     let mut expired: i64 = 0;
     let mut settled: i64 = 0;
+    let mut github_released: i64 = 0;
     let mut granted: i64 = 0;
     let registry = match coord_registry() {
         Ok(r) => r,
@@ -1029,8 +1046,8 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
         }
         Err(e) => errors.push(json!(format!("expire scan: {e}"))),
     }
-    // (3) Settle: confirmed Blacksmith claims whose runs are
-    // terminal convert the reservation to actual use.
+    // (3) Settle confirmed Blacksmith claims whose runs are terminal
+    // and convert their reservation to actual use.
     let done = t.query_objs(
         "SELECT handle, surface, run_id, est_minutes, budget_month \
         FROM placement_claims WHERE state = 'confirmed' AND kind = 'blacksmith' \
@@ -1067,12 +1084,20 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                 }
                 match gh.run_actual_minutes(&repo, run_id) {
                     Ok(Some(actual)) => {
-                        let step: Result<(), TErr> = (|| {
-                            t.exec(
+                        let step: Result<bool, TErr> = (|| {
+                            let changed = t.exec(
                                 "UPDATE placement_claims SET state = 'settled', updated_at = ? \
-                                WHERE handle = ?",
-                                &[Arg::Text(now.to_string()), Arg::Text(handle.clone())],
+                                WHERE handle = ? AND state = 'confirmed' AND kind = 'blacksmith' \
+                                AND run_id = ?",
+                                &[
+                                    Arg::Text(now.to_string()),
+                                    Arg::Text(handle.clone()),
+                                    Arg::Int(run_id),
+                                ],
                             )?;
+                            if changed.affected == 0 {
+                                return Ok(false);
+                            }
                             t.exec(
                                 "UPDATE placement_budgets \
                                 SET reserved_minutes = CASE WHEN reserved_minutes > ? \
@@ -1088,10 +1113,11 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                                     Arg::Text(surface.clone()),
                                 ],
                             )?;
-                            Ok(())
+                            Ok(true)
                         })();
                         match step {
-                            Ok(()) => settled += 1,
+                            Ok(true) => settled += 1,
+                            Ok(false) => {}
                             Err(e) => errors.push(json!(format!("settle {handle}: {e}"))),
                         }
                     }
@@ -1101,6 +1127,65 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             }
         }
         Err(e) => errors.push(json!(format!("settle scan: {e}"))),
+    }
+    // Confirmed GitHub claims are released only after a complete owner
+    // live-list read and a correlated successful terminal detail read.
+    // Live IDs need no detail call; a run absent from a complete list
+    // is checked directly to distinguish a stale list from completion.
+    let gh_done = t.query_objs(
+        "SELECT handle, owner, surface, run_id FROM placement_claims \
+        WHERE state = 'confirmed' AND kind = 'github-actions' AND run_id IS NOT NULL \
+        ORDER BY updated_at, handle LIMIT ?",
+        &[Arg::Int(MAX_GITHUB_TERMINAL_LOOKUPS_PER_SWEEP)],
+        &[],
+    );
+    match gh_done {
+        Ok(rows) => {
+            for row in rows {
+                let handle = row.get("handle").and_then(|v| v.as_str()).unwrap_or("");
+                let owner = row.get("owner").and_then(|v| v.as_str()).unwrap_or("");
+                let surface = row.get("surface").and_then(|v| v.as_str()).unwrap_or("");
+                let Some(run_id) = row.get("run_id").and_then(|v| v.as_i64()) else {
+                    continue;
+                };
+                let Some(live) = live_by_owner.get(owner) else {
+                    // The owner refresh failed or was incomplete.
+                    continue;
+                };
+                if live.contains(&run_id) {
+                    continue;
+                }
+                let repo = coord_surface_repo(&registry, surface);
+                if repo.is_empty() {
+                    continue;
+                }
+                match gh.run_state(&repo, run_id) {
+                    Ok(CoordRunState::Succeeded) => {
+                        match t.exec(
+                            "UPDATE placement_claims SET state = 'released', updated_at = ? \
+                            WHERE handle = ? AND owner = ? AND surface = ? \
+                            AND state = 'confirmed' AND kind = 'github-actions' AND run_id = ?",
+                            &[
+                                Arg::Text(now.to_string()),
+                                Arg::Text(handle.to_string()),
+                                Arg::Text(owner.to_string()),
+                                Arg::Text(surface.to_string()),
+                                Arg::Int(run_id),
+                            ],
+                        ) {
+                            Ok(changed) if changed.affected == 1 => github_released += 1,
+                            Ok(_) => {}
+                            Err(e) => errors.push(json!(format!("release {handle}: {e}"))),
+                        }
+                    }
+                    Ok(
+                        CoordRunState::Live | CoordRunState::OtherTerminal | CoordRunState::Unknown,
+                    ) => {}
+                    Err(e) => errors.push(json!(format!("run {repo}/{run_id}: {e}"))),
+                }
+            }
+        }
+        Err(e) => errors.push(json!(format!("github terminal scan: {e}"))),
     }
     // (4) Recompute: claims_active from the claims table, so a
     // crashed or partitioned broker heals instead of leaking
@@ -1241,8 +1326,8 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             let grant_at = coord_parse_iso(now)
                 .map(|base| coord_iso_from_epoch(base + GRANT_TTL_SECS))
                 .unwrap_or_else(|| now.to_string());
-            let step: Result<(), TErr> = (|| {
-                t.exec(
+            let step: Result<bool, TErr> = (|| {
+                let changed = t.exec(
                     "UPDATE placement_claims SET state = 'granted', expires_at = ?, \
                     updated_at = ? WHERE handle = ? AND state = 'queued'",
                     &[
@@ -1251,15 +1336,19 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                         Arg::Text(handle.clone()),
                     ],
                 )?;
+                if changed.affected == 0 {
+                    return Ok(false);
+                }
                 t.exec(
                     "UPDATE placement_owner_state SET claims_active = claims_active + 1, \
                     updated_at = ? WHERE owner = ?",
                     &[Arg::Text(now.to_string()), Arg::Text(owner.clone())],
                 )?;
-                Ok(())
+                Ok(true)
             })();
             match step {
-                Ok(()) => granted += 1,
+                Ok(true) => granted += 1,
+                Ok(false) => break,
                 Err(e) => {
                     errors.push(json!(format!("grant {handle}: {e}")));
                     break;
@@ -1272,6 +1361,7 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
         "refreshed": refreshed,
         "expired": expired,
         "settled": settled,
+        "github_released": github_released,
         "granted": granted,
         "errors": errors,
     })
@@ -1656,6 +1746,9 @@ mod placement_coord_tests {
                 ("developing-today/code".to_string(), (2, 1)),
             ]),
             live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::new(),
+            run_errors: HashMap::new(),
             terminal: HashMap::new(),
         };
         for i in 0..9 {
@@ -1776,6 +1869,9 @@ mod placement_coord_tests {
     struct FakeGh {
         loads: HashMap<String, (i64, i64)>,
         live: HashMap<String, Vec<i64>>,
+        live_errors: HashMap<String, String>,
+        run_states: HashMap<(String, i64), CoordRunState>,
+        run_errors: HashMap<(String, i64), String>,
         terminal: HashMap<(String, i64), f64>,
     }
 
@@ -1784,11 +1880,149 @@ mod placement_coord_tests {
             Ok(self.loads.get(repo).copied().unwrap_or((0, 0)))
         }
         fn live_run_ids(&self, repo: &str) -> Result<Vec<i64>, String> {
+            if let Some(error) = self.live_errors.get(repo) {
+                return Err(error.clone());
+            }
             Ok(self.live.get(repo).cloned().unwrap_or_default())
+        }
+        fn run_state(&self, repo: &str, run_id: i64) -> Result<CoordRunState, String> {
+            let key = (repo.to_string(), run_id);
+            if let Some(error) = self.run_errors.get(&key) {
+                return Err(error.clone());
+            }
+            Ok(self
+                .run_states
+                .get(&key)
+                .copied()
+                .unwrap_or(CoordRunState::Unknown))
         }
         fn run_actual_minutes(&self, repo: &str, run_id: i64) -> Result<Option<f64>, String> {
             Ok(self.terminal.get(&(repo.to_string(), run_id)).copied())
         }
+    }
+
+    fn seed_confirmed_github_with_waiter(t: &TursoBackend, run_id: i64) {
+        for i in 0..20 {
+            let handle = format!("gh-held-{i:02}");
+            let out = claim(t, &handle, "fleet-org", json!({}));
+            assert_eq!(out["status"], "claimed", "{i}: {out}");
+            if i == 0 {
+                let confirmed =
+                    verb_placement_confirm(t, &json!({"handle": handle, "run_id": run_id}));
+                assert_eq!(confirmed["state"], "confirmed", "{confirmed}");
+            }
+        }
+        let queued = claim(t, "gh-waiter", "fleet-org", json!({}));
+        assert_eq!(queued["status"], "queued", "{queued}");
+    }
+
+    fn confirmed_state(t: &TursoBackend, handle: &str) -> String {
+        verb_placement_claim_status(t, &json!({"handle": handle}))["claim"]["state"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn confirmed_github_success_releases_once_and_grants_fifo() {
+        let t = fake_backend();
+        let run_id = 7001;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+        let gh = FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+        };
+
+        let first = coordinator_sweep(&t, &gh, "2026-12-12T20:00:00Z");
+        assert_eq!(first["github_released"], 1, "{first}");
+        assert_eq!(first["granted"], 1, "{first}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+
+        let second = coordinator_sweep(&t, &gh, "2026-12-12T20:00:20Z");
+        assert_eq!(second["github_released"], 0, "{second}");
+        assert_eq!(second["granted"], 0, "{second}");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+    }
+
+    #[test]
+    fn confirmed_github_live_and_uncertain_states_keep_reservation() {
+        for state in [
+            CoordRunState::Live,
+            CoordRunState::OtherTerminal,
+            CoordRunState::Unknown,
+        ] {
+            let t = fake_backend();
+            let run_id = 7100;
+            seed_confirmed_github_with_waiter(&t, run_id);
+            let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+            let gh = FakeGh {
+                loads: HashMap::new(),
+                live: HashMap::new(),
+                live_errors: HashMap::new(),
+                run_states: HashMap::from([((repo, run_id), state)]),
+                run_errors: HashMap::new(),
+                terminal: HashMap::new(),
+            };
+            let summary = coordinator_sweep(&t, &gh, "2026-12-12T20:00:00Z");
+            assert_eq!(summary["github_released"], 0, "{state:?}: {summary}");
+            assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+            assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        }
+    }
+
+    #[test]
+    fn confirmed_github_partial_live_list_and_detail_errors_keep_reservation() {
+        let t = fake_backend();
+        let run_id = 7200;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let registry = coord_registry().unwrap();
+        let repo = coord_surface_repo(&registry, "fleet-org");
+        let owner_repo = coord_hosts(&registry)["developing-today"][0].clone();
+        let gh = FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::from([(owner_repo, "partial GitHub live-list read".to_string())]),
+            run_states: HashMap::from([((repo.clone(), run_id), CoordRunState::Succeeded)]),
+            run_errors: HashMap::from([((repo, run_id), "GitHub detail unavailable".to_string())]),
+            terminal: HashMap::new(),
+        };
+
+        let summary = coordinator_sweep(&t, &gh, "2026-12-12T20:00:00Z");
+        assert_eq!(summary["github_released"], 0, "{summary}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        assert!(
+            !summary["errors"].as_array().unwrap().is_empty(),
+            "{summary}"
+        );
+    }
+
+    #[test]
+    fn confirmed_github_live_list_membership_wins_over_stale_terminal_detail() {
+        let t = fake_backend();
+        let run_id = 7300;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let registry = coord_registry().unwrap();
+        let repo = coord_surface_repo(&registry, "fleet-org");
+        let gh = FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::from([(repo.clone(), vec![run_id])]),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+        };
+
+        let summary = coordinator_sweep(&t, &gh, "2026-12-12T20:00:00Z");
+        assert_eq!(summary["github_released"], 0, "{summary}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
     }
 
     /// Test 4: saturation queues, and the sweep grants FIFO as
@@ -1813,6 +2047,9 @@ mod placement_coord_tests {
         let gh = FakeGh {
             loads: HashMap::new(),
             live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::new(),
+            run_errors: HashMap::new(),
             terminal: HashMap::new(),
         };
         let now = now_iso();
