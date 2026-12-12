@@ -36,8 +36,9 @@ export async function routeRealm(request, store, actor) {
   } else if (request.method !== "GET") return error("GET or POST required.", 405);
 
   const validator = order ? null : request.headers.get("if-none-match")?.slice(0, 128);
+  const progress = !order && url.searchParams.get("progress") === "1";
   return store.get(realmId(store, n)).fetch("https://realm.internal" + internal + n, {
-    method: "POST", body: JSON.stringify({ id, order, validator }),
+    method: "POST", body: JSON.stringify({ id, order, validator, progress }),
   });
 }
 
@@ -83,9 +84,9 @@ export class Realm {
 
   // Run synchronously after the body arrives. Reads between days reuse the
   // public frame. Do not pin one linear memory per world in a shared isolate.
-  play(id, order, now, validator) {
+  play(id, order, now, validator, progress = false) {
     try {
-      return this.advance(id, order, now, validator);
+      return this.advance(id, order, now, validator, progress);
     } catch (cause) {
       this.current = null;
       this.frame = null;
@@ -94,7 +95,7 @@ export class Realm {
     }
   }
 
-  advance(id, order, now, validator) {
+  advance(id, order, now, validator, progress) {
     const capacity = capacityFor(this.world);
     const state = this.current ??= this.load();
     const { members } = state;
@@ -113,6 +114,10 @@ export class Realm {
       // fresh frame without writing a migration to disk.
       state.revision ??= crypto.randomUUID();
     }
+    const viewTag = () => `W/"lr1-${this.world}-${state.revision}-${id ? me : "guest"}"`;
+    // A client with the prior frame can skip intermediate maps. After a
+    // lost reply, concurrent change or account switch, send a full map.
+    const continuing = !order && progress && behind > 0 && validator === viewTag();
     for (let i = 0; i < ticks; i++) simulation().update(0, "day");
     state.nextAt += ticks * period;
 
@@ -179,9 +184,10 @@ export class Realm {
     if (issue) return issue;
     // Resolve the session and run any due days BEFORE evaluating the tag.
     // Reuse is valid only for the same public frame and viewer projection.
-    const etag = `W/"lr1-${this.world}-${state.revision}-${id ? me : "guest"}"`;
+    const etag = viewTag();
+    if (continuing) return reply({ behind, nextTag: etag }, 202);
     const headers = { ETag: etag, "Cache-Control": "private, no-store" };
-    if (!order && !behind && validator === etag) return new Response(null, { status: 304, headers });
+    if (!order && !progress && !behind && validator === etag) return new Response(null, { status: 304, headers });
     return Response.json({
       ...this.frame, me, signedIn: !!id, version: members[me - 1]?.version ?? 0,
       capacity, period, goal: 1000, behind, nextAt: state.nextAt, history: state.history ?? [],
@@ -195,10 +201,10 @@ export async function serveRealm(host, state, store, request, module) {
   if (!module || !path.startsWith(internal) || !(world >= 1 && world <= 20) ||
       state.id.toString() !== realmId(store, world).toString())
     return error("Unknown realm.", 404);
-  const { id, order, validator } = await request.json();
+  const { id, order, validator, progress } = await request.json();
   try {
     host.realm ??= new Realm(state.storage.sql, module, world);
-    return host.realm.play(id, order, Date.now(), validator);
+    return host.realm.play(id, order, Date.now(), validator, progress);
   } catch (cause) {
     console.error("Loomdeep realm unavailable", world, cause.message);
     return error("Realm temporarily unavailable. Your save has been retained.", 503);

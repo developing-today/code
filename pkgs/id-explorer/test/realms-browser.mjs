@@ -48,6 +48,7 @@ const options = {
   workers: [{
     name: "launchpad",
     modules: [{type: "ESModule", path: "src/public.mjs", contents: outputFiles[0].text},
+      { type: "CompiledWasm", path: "built/try/garden/rules.wasm", contents: await readFile("built/try/garden/rules.wasm") },
       { type: "CompiledWasm", path: "built/try/realms/realm.wasm", contents: await readFile("built/try/realms/realm.wasm") }],
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
@@ -308,6 +309,28 @@ async function exercise(page, mf) {
     await page.reload();
     await ready();
     assert.equal(await page.inputValue("#link"), "2");
+    // The Worker clock is real in this test. Replay three successive
+    // browser frames to check the controls and automatic recovery loop.
+    const recoveryURL = origin + "/try/realms/api?world=20";
+    const profile = await page.evaluate(async url => (await fetch(url)).json(), recoveryURL);
+    assert.equal(profile.me, 1);
+    const requests = [];
+    await page.route(recoveryURL + "*", async route => {
+      const request = route.request();
+      requests.push([request.url(), request.headers()["if-none-match"]]);
+      if (requests.length === 1)
+        return route.fulfill({json:{...profile, behind: 80}, headers:{etag:'W/"start"'}});
+      if (requests.length === 2)
+        return route.fulfill({status:202, json:{behind:16, nextTag:'W/"next"'}});
+      return route.fulfill({json:{...profile, behind:0, day:profile.day+80}});
+    });
+    await page.click("#refresh");
+    await page.getByText("Day " + (profile.day+80), {exact:true}).waitFor();
+    assert.deepEqual(requests.slice(1), [
+      [recoveryURL + "&progress=1", 'W/"start"'],
+      [recoveryURL + "&progress=1", 'W/"next"'],
+    ]);
+    assert.equal(await page.isEnabled("#setLink"), true);
     await page.click("#guide");
     await page.locator("#manual[open]").waitFor();
     await page.keyboard.press("Escape");

@@ -463,9 +463,10 @@ async function sync(command, success) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ command, version: command === "join" ? 0 : data.version }),
     });
-    if (!command && data && validator && !data.behind)
+    const progress = !command && data?.behind > 0 && !!validator;
+    if (!command && data && validator)
       options.headers = { "If-None-Match": validator };
-    const response = await fetch(api, options);
+    const response = await fetch(progress ? api + "&progress=1" : api, options);
     if (!command && response.status === 304 && data && validator) {
       stale = false;
       clock();
@@ -473,6 +474,16 @@ async function sync(command, success) {
     }
     conflict = !!command && response.status === 409;
     const value = await response.json();
+    if (progress && response.status === 202) {
+      if (!Number.isSafeInteger(value.behind) || value.behind < 1 || typeof value.nextTag !== "string")
+        throw new Error("Invalid recovery status.");
+      // Keep the last complete map and all orders locked until caught up.
+      data.behind = value.behind;
+      validator = value.nextTag;
+      stale = false;
+      clock();
+      return;
+    }
     if (!response.ok) {
       if (!command) throw new Error(value.error || "Realm unavailable.");
       notify(conflict ? "The realm changed. Refreshing now. Check the new state before retrying." :

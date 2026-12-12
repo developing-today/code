@@ -175,6 +175,9 @@ fail = true;
 assert.throws(() => send(256, "link 0", 512), /write failure/);
 fail = false;
 assert.equal(host.play(actor(256), null, now, tag).status, 304);
+const original = db.prepare("SELECT data FROM realm").get().data;
+const rewind = () => db.prepare("UPDATE realm SET data = ?").run(original);
+let baselineBytes = 0;
 const horizon = 10080;
 const timings = [];
 const future17 = now + horizon * period;
@@ -184,7 +187,9 @@ while (days < horizon) {
   const t = performance.now();
   const advanced = host.play(actor(256), null, future17, tag);
   assert.equal(advanced.status, 200);
-  const view = await advanced.json();
+  const body = await advanced.text();
+  const view = JSON.parse(body);
+  baselineBytes += Buffer.byteLength(body);
   timings.push(performance.now() - t);
   const chunk = Math.min(64, horizon - days);
   days += chunk;
@@ -202,6 +207,49 @@ console.log("FRONTIER RECOVERY", JSON.stringify({
   checkpointBytes: reference.snapshot().length, envelopeBytes: Buffer.byteLength(row),
   fullBytes, idlePolls: 4096, idleBodyBytes: 0, idleWrites: writes - beforeIdle - timings.length,
 }));
+// Repeat from the same bytes. A missing intermediate reply and changing
+// account must each force a full map before the final checkpoint.
+for (const debt of [63, 64, 65]) {
+  rewind();
+  const first = await frontier().play(actor(256), null, now + debt * period).json();
+  assert.equal(first.day, Math.min(debt, 64));
+  assert.equal(first.behind, Math.max(debt - 64, 0));
+}
+rewind();
+let cursor;
+let bytesSent = 0;
+let progressReplies = 0;
+let remaining = horizon;
+for (let pass = 0; remaining > 0; pass++) {
+  const who = pass === 8 ? 255 : 256;
+  const response = frontier().play(actor(who), null, future17, cursor, !!cursor);
+  const text = await response.text();
+  bytesSent += Buffer.byteLength(text);
+  const value = JSON.parse(text);
+  remaining = Math.max(0, remaining - 64);
+  assert.equal(value.behind, remaining);
+  if (!remaining || [0, 5, 8, 9].includes(pass)) {
+    assert.equal(response.status, 200);
+    assert.equal(value.me, who);
+    assert.equal(value.day, horizon - remaining);
+    cursor = response.headers.get("etag");
+    assert.ok(cursor);
+    if (!remaining) assert.deepEqual(value.sites, reference.records().sites);
+  } else {
+    assert.equal(response.status, 202);
+    assert.deepEqual(Object.keys(value).sort(), ["behind", "nextTag"]);
+    assert.ok(value.nextTag && value.nextTag !== cursor);
+    if (pass !== 4) cursor = value.nextTag; // Deliberately lose one reply.
+    progressReplies++;
+  }
+}
+const recovered = JSON.parse(db.prepare("SELECT data FROM realm").get().data);
+const baseline = JSON.parse(row);
+delete baseline.revision;
+delete recovered.revision;
+assert.deepEqual(recovered, baseline);
+assert.ok(bytesSent < baselineBytes / 10);
+console.log("FRONTIER TRANSFER", JSON.stringify({baselineBytes, bytesSent, progressReplies}));
 // Large but valid late-game counters push the real LR1 text past the
 // original 32 KiB limit. The same bytes must not open as a legacy world.
 const high = 1_000_000_000_000;
