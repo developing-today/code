@@ -126,11 +126,14 @@ update_line = |model, raw| {
             { ..base, last_msg: "ERR usage: add <front> | <back>" }
         }
     } else if cmd == "show" or cmd == "reveal" {
-        if selected_card(model) == None {
-            { ..base, last_msg: "ERR no_cards" }
-        } else {
-            next = !model.revealed
-            { ..base, revealed: next, last_msg: if next { "ANSWER_REVEALED" } else { "ANSWER_HIDDEN" } }
+        match selected_card(model) {
+            None => { ..base, last_msg: "ERR no_cards" }
+            Some(card) => if has_answer(card) {
+                next = !model.revealed
+                { ..base, revealed: next, last_msg: if next { "ANSWER_REVEALED" } else { "ANSWER_HIDDEN" } }
+            } else {
+                unavailable(base)
+            }
         }
     } else if cmd == "remember" {
         grade(base, Bool.True)
@@ -148,8 +151,13 @@ update_line = |model, raw| {
         } else if due == 0 {
             { ..base, last_msg: "NO_DUE day=${U64.to_str(model.day)}" }
         } else {
-            index = first_due_index(model.cards, model.reviews, model.day, 0)
-            { ..base, selected: index, revealed: Bool.False, last_msg: "NEXT due=${U64.to_str(due)}" }
+            index = first_due_index(model.cards, model.reviews, model.day, 0, Bool.True)
+            if index == List.len(model.cards) {
+                first = first_due_index(model.cards, model.reviews, model.day, 0, Bool.False)
+                unavailable({ ..base, selected: first })
+            } else {
+                { ..base, selected: index, revealed: Bool.False, last_msg: "NEXT due=${U64.to_str(due)}" }
+            }
         }
     } else if cmd == "deck" {
         { ..base, last_msg: "DECK_JSON ${deck_export(model.cards)}" }
@@ -218,11 +226,24 @@ fresh_id = |cards, candidate| {
     }
 }
 
+## Only an explicitly retained answer is available to the offline guest.
+## A citation records identity but cannot authorize a read.
+has_answer : Card -> Bool
+has_answer = |card| match card.answer_mode {
+    ReferenceOnly => Bool.False
+    RetainedCopy => Bool.True
+}
+
+unavailable : Model -> Model
+unavailable = |model| { ..model, revealed: Bool.False, last_msg: "ERR source_unavailable" }
+
 grade : Model, Bool -> Model
 grade = |model, remembered| {
     match selected_card(model) {
         None => { ..model, last_msg: "ERR no_cards" }
-        Some(card) => if !model.revealed {
+        Some(card) => if !has_answer(card) {
+            unavailable(model)
+        } else if !model.revealed {
             { ..model, last_msg: "ERR reveal_first" }
         } else if review_for(model.reviews, card.id).due_day > model.day {
             { ..model, last_msg: "ERR card_not_due" }
@@ -285,13 +306,15 @@ selected_card = |model| {
     }
 }
 
-first_due_index : List(Card), List(Review), U64, U64 -> U64
-first_due_index = |cards, reviews, day, idx| {
-    if idx >= List.len(cards) {
-        0
+## Return the deck length when there is no match. Next may skip a blocked
+## reference without moving its due date or modifying the imported order.
+first_due_index : List(Card), List(Review), U64, U64, Bool -> U64
+first_due_index = |cards, reviews, day, idx, require_answer| match List.get(cards, idx) {
+    Err(_) => List.len(cards)
+    Ok(card) => if (!require_answer or has_answer(card)) and review_for(reviews, card.id).due_day <= day {
+        idx
     } else {
-        card = List.get(cards, idx) ?? { id: "", front: "", back: "", answer_mode: RetainedCopy, source_relation: None }
-        if review_for(reviews, card.id).due_day <= day { idx } else { first_due_index(cards, reviews, day, idx + 1) }
+        first_due_index(cards, reviews, day, idx + 1, require_answer)
     }
 }
 
@@ -303,7 +326,8 @@ import_deck = |model, raw| match decode_deck(raw) {
     Err(reason) => { ..model, last_msg: "ERR import_${reason}" }
     Ok(cards) => {
         kept_reviews = List.keep_if(model.reviews, |r| List.any(cards, |card| card.id == r.card_id and List.any(model.cards, |previous| previous == card)))
-        selected = if List.len(cards) == 0 { 0 } else { first_due_index(cards, kept_reviews, model.day, 0) }
+        first = first_due_index(cards, kept_reviews, model.day, 0, Bool.False)
+        selected = if first == List.len(cards) { 0 } else { first }
         { ..model, cards: cards, reviews: kept_reviews, selected: selected, revealed: Bool.False, import_input: "", last_msg: "IMPORTED cards=${U64.to_str(List.len(cards))}" }
     }
 }
@@ -603,12 +627,16 @@ restore = |raw| {
                             }
                             Err(_) => Bool.False
                         }
+                        can_show = match List.get(cards, selected) {
+                            Ok(card) => has_answer(card)
+                            Err(_) => Bool.False
+                        }
                         valid = List.all(progress.reviews, |r| List.any(cards, |c| c.id == r.card_id))
                         if !valid or selected > List.len(cards) {
                             fresh
                         } else {
                             { ..fresh, cards: cards, reviews: progress.reviews, day: progress.day,
-                                selected: selected, revealed: revealed, next_id: 1, last_msg: "RESUMED study" }
+                                selected: selected, revealed: revealed and can_show, next_id: 1, last_msg: "RESUMED study" }
                         }
                     }
                 }
@@ -667,7 +695,7 @@ render_semantic = |model| {
             Ui.heading(2.U8, "Prompt"),
             Ui.text(card.front),
             Ui.heading(2.U8, "Answer"),
-            Ui.text(if model.revealed { card.back } else { "Reveal to see the answer" }),
+            Ui.text(if !has_answer(card) { "Source unavailable. Use Next Due Card to review saved answers." } else if model.revealed { card.back } else { "Reveal to see the answer" }),
             Ui.text("Box ${U64.to_str(review_for(model.reviews, card.id).box)} · due day ${U64.to_str(review_for(model.reviews, card.id).due_day)}"),
         ])
     }
@@ -714,7 +742,7 @@ stdio_view = |model| {
         Some(card) => [
             "CARD: ${card.id}",
             "FRONT: ${card.front}",
-            if model.revealed { "BACK: ${card.back}" } else { "BACK: (hidden; enter show)" },
+            if !has_answer(card) { "BACK: Source unavailable. Enter next to review saved answers." } else if model.revealed { "BACK: ${card.back}" } else { "BACK: (hidden; enter show)" },
             "BOX: ${U64.to_str(review_for(model.reviews, card.id).box)} DUE: ${U64.to_str(review_for(model.reviews, card.id).due_day)}",
         ]
     }
@@ -923,6 +951,23 @@ expect {
     match decode_deck(source_deck) {
         Ok(cards) => deck_export(cards) == source_deck
         Err(_) => Bool.False
+    }
+}
+
+# Offline review oracle: even a legacy revealed flag grants no grade.
+expect {
+    local = update(init(0), 1, "add orchard | spring")
+    match selected_card(local) {
+        None => Bool.False
+        Some(card) => {
+            blocked = { ..card, answer_mode: ReferenceOnly, back: "" }
+            mixed = { ..local, cards: [blocked, { ..card, id: "other" }], revealed: Bool.True }
+            denied = List.fold(["remember", "show", "miss", "reveal"], mixed, |m, cmd| update(m, 1, cmd))
+            next = update(denied, 1, "next")
+            !denied.revealed and denied.reviews == mixed.reviews
+                and denied.last_msg == "ERR source_unavailable"
+                and next.selected == 1 and !next.revealed
+        }
     }
 }
 
