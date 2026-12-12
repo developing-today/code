@@ -5292,13 +5292,36 @@ mod tests {
         .unwrap();
         let snapshot_path = dir.path().join(NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME);
         state.collab = Arc::new(CollabState::new().with_note_snapshot_path(snapshot_path));
-        let (wire_token, _) = state
+        let (wire_token, wire_identity) = state
             .identity
             .register(Some("wire-editor".to_owned()))
             .await
             .unwrap();
 
         let note = Hash::from_bytes([42u8; 32]);
+        let initial_text = "# Wire note\n";
+        state
+            .store
+            .blobs()
+            .add_bytes(initial_text.as_bytes().to_vec())
+            .await
+            .unwrap();
+        let mut note_log = NoteCheckpoints::new();
+        let wire_author =
+            super::super::identity::IdentityStore::client_author_key(&wire_identity.client_id)
+                .unwrap();
+        note_log
+            .create(
+                note,
+                wire_author,
+                DocumentRef::for_bytes("text/markdown", initial_text.as_bytes()).unwrap(),
+            )
+            .unwrap();
+        state
+            .collab
+            .seed_note_events(note_log.events().to_vec())
+            .await
+            .unwrap();
         let doc = state
             .collab
             .get_or_create_for_note(&note, "", Some(b"# Wire note\n"), Some("wire.md"))
@@ -5443,7 +5466,13 @@ mod tests {
             .unwrap()
             .expect("A's updated note was checkpointed");
         assert_eq!(record.heads.len(), 1);
-        assert_eq!(record.revisions[0].content, expected_content);
+        assert_eq!(
+            record
+                .revision(record.heads.first().unwrap())
+                .unwrap()
+                .content,
+            expected_content
+        );
 
         server.abort();
     }
@@ -5512,6 +5541,17 @@ mod tests {
         });
 
         let note = Hash::from_bytes([41u8; 32]);
+        let empty_content = DocumentRef::for_bytes("text/markdown", b"").unwrap();
+        state.store.blobs().add_bytes(Vec::new()).await.unwrap();
+        let mut initial_log = NoteCheckpoints::new();
+        initial_log
+            .create(note, state.identity.author_key(), empty_content)
+            .unwrap();
+        state
+            .collab
+            .seed_note_events(initial_log.events().to_vec())
+            .await
+            .unwrap();
         let mut url = format!("ws://{addr}/ws/collab/{}", note_session_key(&note));
 
         // First session: connect, edit (steps), checkpoint the live
@@ -5555,11 +5595,10 @@ mod tests {
         assert_eq!(head.len(), 64, "head is a hex hash: {head}");
         drop(client);
 
-        // Exactly one durable event exists: the client-driven
-        // checkpoint. Publication already happened, synchronously,
-        // before the Checkpointed reply.
+        // The note-create event and client-driven checkpoint are both
+        // durable before the Checkpointed reply.
         let events = state.collab.note_events().await;
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 2);
         assert_eq!(state.collab.note_heads(note).await.unwrap().len(), 1);
 
         // A new process rebuilds the durable log from its snapshot. The
@@ -5606,12 +5645,12 @@ mod tests {
         assert!(matches!(done, CollabMessage::Checkpointed { .. }));
         drop(client);
         let events_after_restart = state.collab.note_events().await;
-        assert_eq!(events_after_restart.len(), 2);
+        assert_eq!(events_after_restart.len(), 3);
         assert_eq!(state.collab.note_heads(note).await.unwrap().len(), 1);
-        let id_store::notes::NoteOp::Revise { parents, .. } = &events_after_restart[1].op else {
+        let id_store::notes::NoteOp::Revise { parents, .. } = &events_after_restart[2].op else {
             panic!("post-restart checkpoint must be a revision");
         };
-        assert_eq!(parents, &vec![Hash::from_bytes([41u8; 32])]);
+        assert_eq!(parents, &vec![events_after_restart[1].id]);
 
         // Concurrent/offline branches remain separate. A wire save from
         // that state is refused until an explicit merge is made through
@@ -5646,6 +5685,7 @@ mod tests {
             .unwrap();
         assert_eq!(state.collab.note_heads(note).await.unwrap().len(), 2);
         let (mut client, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        authenticate_wire_client(&mut client, &wire_token).await;
         let _ = wait_for_message(&mut client, "init").await;
         client
             .send(ClientMessage::Binary(
@@ -5660,7 +5700,7 @@ mod tests {
         let refused = wait_for_message(&mut client, "error").await;
         assert!(matches!(refused, CollabMessage::Error { .. }));
         drop(client);
-        assert_eq!(state.collab.note_events().await.len(), 4);
+        assert_eq!(state.collab.note_events().await.len(), 5);
         assert_eq!(state.collab.note_heads(note).await.unwrap().len(), 2);
         let merge_id = Hash::from_bytes([53u8; 32]);
         let merged = forked_log
