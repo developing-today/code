@@ -219,6 +219,79 @@ class TranscriptOracleTests(unittest.TestCase):
                     "tombstones": sorted(tombstones),
                 })
 
+    def test_orbit_replays_edge_descent_without_advancing_presentation_frames(self):
+        case = next(case for case in self.vectors["scenarios"] if case["id"] == "orbit-arcade/edge-descent")
+        initial, setup = case["initial"], case["setup"]
+        width, _ = setup["board"]
+        tick, score, phase = initial["tick"], initial["score"], initial["phase"]
+        cannon = list(initial["cannon"])
+        east = initial["formation_direction"] == "E"
+        targets = {row["id"]: tuple(row["at"]) for row in initial["targets"]}
+        shots = {row["id"]: tuple(row["at"]) for row in initial["shots"]}
+        pending = list(initial["pending"])
+        seen = set()
+
+        for step in case["steps"]:
+            with self.subTest(step=step["n"]):
+                event = step["input"]
+                kind = event["kind"]
+                if kind == "QueueControls":
+                    self.assertNotIn(event["id"], seen)
+                    seen.add(event["id"])
+                    pending.append({key: event[key] for key in ("id", "for_tick", "steer", "fire")})
+                    outcome = "queued"
+                elif kind == "Redeliver":
+                    self.assertIn(event["ref"], seen)
+                    outcome = "already-folded"
+                elif kind == "RenderFrames":
+                    self.assertGreater(event["count"], 0)
+                    outcome = "presentation-only"
+                else:
+                    self.assertEqual(kind, "Tick")
+                    self.assertEqual(event["number"], tick + 1)
+                    tick += 1
+                    for command in pending:
+                        if command["for_tick"] == tick:
+                            cannon[0] = min(width - 1, max(0, cannon[0] + command["steer"]))
+                            if command["fire"]:
+                                shots[command["id"]] = tuple(cannon)
+                    pending = [command for command in pending if command["for_tick"] > tick]
+
+                    descended = False
+                    if tick % setup["formation_move_every"] == 0:
+                        delta = 1 if east else -1
+                        descended = any(not 0 <= x + delta < width for x, _ in targets.values())
+                        if descended:
+                            east = not east
+                            targets = {key: (x, y + 1) for key, (x, y) in targets.items()}
+                        else:
+                            targets = {key: (x + delta, y) for key, (x, y) in targets.items()}
+                    shots = {key: (x, y - 1) for key, (x, y) in shots.items() if y > 0}
+                    hits = []
+                    for shot, point in list(shots.items()):
+                        target = next((key for key, at in targets.items() if at == point), None)
+                        if target is not None:
+                            hits.append(target)
+                            del targets[target]
+                            del shots[shot]
+                            score += setup["score_per_hit"]
+                    if not targets:
+                        phase = "wave-clear"
+                        self.assertEqual(len(hits), 1)
+                        outcome = f"hit-{hits[0]}-and-clear"
+                    else:
+                        self.assertTrue(descended)
+                        outcome = "steer-fire-and-descend"
+
+                self.assertEqual(step["outcome"], outcome)
+                self.assertEqual(step["after"], {
+                    "tick": tick, "cannon": cannon,
+                    "targets": [{"id": key, "at": list(at)} for key, at in targets.items()],
+                    "formation_direction": "E" if east else "W",
+                    "shots": [{"id": key, "at": list(at)} for key, at in shots.items()],
+                    "pending": pending, "score": score, "phase": phase,
+                })
+
     def test_replay_and_reopen_point_to_earlier_commits(self):
         for case in self.vectors["scenarios"]:
             seen = set()
