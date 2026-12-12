@@ -105,4 +105,21 @@ for bad in "--repo --bolt --bolt 5" "--repo developing-today/code --bolt 9999999
 done
 test ! -s "$GH_CALLS"
 
+# Repo boundary (#23839): padded/misshapen repo and duplicate issue
+# numbers are usage errors with no gh calls, never the foreign skip;
+# a case variant of the canonical repo attaches normally.
+: >"$GH_CALLS"
+for bad in "--repo ' developing-today/code' --bolt 5" "--repo developing-today --bolt 5" "--repo developing-today/code/extra --bolt 5" "--repo developing-today/code --bolt 123 --palette 123" "--repo other/repo --bolt 123 --suggestions 123"; do
+  # shellcheck disable=SC2086 # deliberate word-splitting of the arg list
+  if eval "bash \"$root/attach-scheduled-issues-to-epic.sh\" $bad" >/dev/null 2>&1; then
+    echo "FAIL: malformed invocation accepted: $bad" >&2; exit 1
+  fi
+done
+test ! -s "$GH_CALLS"
+
+: >"$GH_CALLS"
+bash "$root/attach-scheduled-issues-to-epic.sh" \
+  --repo Developing-Today/Code --bolt 606
+grep -F 'issue edit 606 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
+
 echo "scheduled issue lineage test: passed (oracle: mocked label and addSubIssue calls plus workflow wiring)"

@@ -73,7 +73,11 @@ if [ ! -f "$PROC" ]; then
   fail "controlled-pool-tests: procedure doc missing: $PROC"
 else
   for section in "Authorization gate" "Batch design" "Route pinning" "Measurements" "Verdict" "Records"; do
-    if ! grep -qF "## $section" "$PROC"; then
+    # Anchored whole-line level-2 heading (#23841): an unanchored
+    # substring match also certifies a demoted '### <section>'
+    # (the substring starts at the second '#'), a prefixed
+    # '## <section>keeping', or a mid-line mention.
+    if ! grep -qE "^## $section[[:space:]]*$" "$PROC"; then
       fail "controlled-pool-tests: procedure doc lacks section: $section"
     fi
   done

@@ -39,17 +39,32 @@ while (($#)); do
   esac
 done
 [[ -n $repo ]] || usage
+# A misshapen repo (padded, control-bearing, not owner/name) is a
+# usage error, never the deliberate foreign-repo skip (#23839):
+# consuming it would silently lose issue lineage, the #23754 shape.
+[[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage
 for issue in "$bolt" "$palette" "$suggestions"; do
   [[ -z $issue || $issue =~ ^[1-9][0-9]{0,9}$ ]] || usage
   if [[ -n $issue ]] && ((issue > 2147483647)); then
     usage
   fi
 done
+# The same issue number for two task flags would attach/label it
+# twice and mask a wiring mix-up (#23839).
+for pair in "$bolt $palette" "$bolt $suggestions" "$palette $suggestions"; do
+  read -r first second <<<"$pair"
+  if [[ -n ${first:-} && $first == "${second:-}" ]]; then
+    usage
+  fi
+done
 
-if [[ $repo != "developing-today/code" ]]; then
+# GitHub owner/name matching is case-insensitive: a case variant of
+# the canonical repo is this repo, not a foreign skip (#23839).
+if [[ ${repo,,} != "developing-today/code" ]]; then
   echo "pm-scheduled: target $repo is not developing-today/code; issue lineage skipped"
   exit 0
 fi
+repo="developing-today/code"
 [[ -n ${GH_TOKEN:-} ]] || {
   echo "::error::GH_TOKEN is required for scheduled issue lineage" >&2
   exit 1

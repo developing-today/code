@@ -114,6 +114,20 @@ for bad_root in "" "--help" "$GOOD/doc/agents/controlled-pool-tests.md" "$TMP/no
   fi
 done
 
+# Heading boundary (#23841): demoted (###) or prefixed
+# (## <section>keeping) required headings must fail, not certify.
+MUT="$TMP/demoted-headings"
+make_fixture "$MUT"
+sed -i -E 's/^## (Authorization gate|Batch design|Route pinning|Measurements|Verdict|Records)$/### \1/' \
+  "$MUT/doc/agents/controlled-pool-tests.md"
+expect_fail "$MUT" "procedure with demoted required headings"
+
+MUT="$TMP/prefixed-heading"
+make_fixture "$MUT"
+sed -i 's/^## Verdict$/## Verdicts and more/' \
+  "$MUT/doc/agents/controlled-pool-tests.md"
+expect_fail "$MUT" "procedure with prefixed Verdict heading"
+
 if [ "$failures" -ne 0 ]; then
   echo "check-controlled-pool-tests tests: FAIL — $failures failure(s)"
   exit 1
