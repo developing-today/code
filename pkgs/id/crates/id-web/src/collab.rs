@@ -1695,7 +1695,16 @@ pub async fn ws_collab_handler(
     Path(doc_id): Path<String>,
     Query(params): Query<WsParams>,
     State(state): State<super::AppState>,
-) -> impl IntoResponse {
+) -> axum::response::Response {
+    // The web identity token currently identifies a browser client but is not
+    // bound to the AuthorKey used by note grants. Until that binding exists,
+    // fail closed before upgrade: loading or serving a note here would bypass
+    // its read/write policy. Keep the denial uniform for present and unknown
+    // note IDs so the endpoint does not disclose note existence.
+    if doc_id.starts_with("note:") {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
+
     ws.max_message_size(MAX_FRAME_BYTES)
         .on_upgrade(move |socket| {
             handle_collab_socket(
@@ -1707,6 +1716,7 @@ pub async fn ws_collab_handler(
                 state.identity,
             )
         })
+        .into_response()
 }
 
 async fn store_and_broadcast_cursor(
@@ -4846,6 +4856,7 @@ mod tests {
     }
 
     #[allow(clippy::unwrap_used, clippy::panic)]
+    #[ignore = "note WebSocket is fail-closed until authenticated AuthorKey binding is implemented (#23394)"]
     #[tokio::test]
     async fn test_two_client_note_checkpoint_wire_catch_up_broadcast_and_final_leave() {
         use axum::Router;
@@ -5042,6 +5053,7 @@ mod tests {
         server.abort();
     }
 
+    #[ignore = "note WebSocket is fail-closed until authenticated AuthorKey binding is implemented (#23394)"]
     #[tokio::test]
     async fn test_note_checkpoint_wire_round_trip_publishes_and_hydrates() {
         use axum::Router;
