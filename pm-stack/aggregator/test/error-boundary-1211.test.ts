@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type Subprocess } from "bun";
-import { errorBoundaryResponse, isApiPath, notFoundResponse } from "../src/error-boundary.ts";
+import { errorBoundaryResponse, isApiPath, notFoundResponse, styledPageResponse } from "../src/error-boundary.ts";
 import type { Provenance } from "../src/model.ts";
 
 const prov: Provenance = {
@@ -47,6 +47,23 @@ describe("error-boundary responses (#1211)", () => {
     expect(body).toContain("&quot;q&#39;a&amp;b");
     const api = notFoundResponse("/api/x<script>");
     expect(((await api.json()) as { path: string }).path).toBe("/api/x<script>");
+  });
+
+  test("styledPageResponse: 503 unavailable page carries layout; no provenance falls back bare (#23535)", async () => {
+    const page = styledPageResponse(
+      "Report review unavailable",
+      "<h1>Report review unavailable</h1><p>Could not read retained report records.</p>",
+      503,
+      prov,
+      "/reports",
+    );
+    expect(page.status).toBe(503);
+    const pageHtml = await page.text();
+    expect(pageHtml).toContain("Report review unavailable");
+    expect(pageHtml).toContain('<link rel="stylesheet" href="/assets/app.css">');
+    const bare = styledPageResponse("X", "<h1>X</h1>", 503);
+    expect(bare.status).toBe(503);
+    expect(await bare.text()).toBe("<h1>X</h1>");
   });
 
   test("error boundary: page routes get a styled 500, APIs get JSON 500 with the message", async () => {

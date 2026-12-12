@@ -67,7 +67,20 @@ import {
   source,
 } from "./server-wiring.ts";
 import { json, html } from "./server-respond.ts";
+import { styledPageResponse } from "./error-boundary.ts";
 import { applyViewAction, invalidateConflictRulingViews } from "./server-contexts.ts";
+
+/** #23535: unavailable-page 503 through the page layout, bare
+ *  fragment fallback if provenance itself is unavailable. */
+function unavailablePage(title: string, fragment: string, active: string): Response {
+  let provenance: ReturnType<typeof source.provenance> | undefined;
+  try {
+    provenance = source.provenance();
+  } catch {
+    provenance = undefined;
+  }
+  return styledPageResponse(title, fragment, 503, provenance, active);
+}
 
 export async function handleReportsRead(req: Request, path: string): Promise<Response> {
   try {
@@ -97,7 +110,11 @@ export async function handleReportsRead(req: Request, path: string): Promise<Res
     );
   } catch {
     if (path === "/api/reports.json") return json({ error: "report records unavailable" }, 503);
-    return html(`<h1>Report review unavailable</h1><p>Could not read retained report records.</p>`, 503);
+    return unavailablePage(
+      "Report review unavailable",
+      `<h1>Report review unavailable</h1><p>Could not read retained report records.</p>`,
+      "/reports",
+    );
   }
 }
 
@@ -129,7 +146,11 @@ export async function handleSpacesTimelineRead(
     return html(renderTimeline(view));
   } catch {
     if (path === "/api/timeline.json") return json({ error: "report records unavailable" }, 503);
-    return html(`<h1>Reports timeline unavailable</h1><p>Could not read retained report records.</p>`, 503);
+    return unavailablePage(
+      "Reports timeline unavailable",
+      `<h1>Reports timeline unavailable</h1><p>Could not read retained report records.</p>`,
+      "/timeline",
+    );
   }
 }
 
