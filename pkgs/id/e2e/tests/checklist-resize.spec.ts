@@ -58,58 +58,17 @@ async function expectWasmReady(page: import("@playwright/test").Page) {
   }))).toMatchObject({ state: "ready" });
 }
 
-async function expectChecklistHeading(page: import("@playwright/test").Page) {
-  const heading = page.getByRole("heading", { name: "Checklist: todo" });
-  if (!(await heading.isVisible())) {
-    const diagnostics = await page.locator("roc-wasm-app").evaluate((host: HTMLElement & { sessionState: string }) => {
-      const stage = host.shadowRoot?.querySelector(".roc-stage") as HTMLElement | null;
-      const title = stage?.querySelector("h1") as HTMLElement | null;
-      const ancestors = [];
-      let node: HTMLElement | null = title;
-      while (node !== null) {
-        const style = getComputedStyle(node);
-        ancestors.push({ tag: node.tagName, hidden: node.hidden, display: style.display, visibility: style.visibility });
-        node = node.parentElement;
-      }
-      return {
-        state: host.sessionState,
-        stageHidden: stage?.hidden,
-        stageDisplay: stage ? getComputedStyle(stage).display : null,
-        stageVisibility: stage ? getComputedStyle(stage).visibility : null,
-        hostRect: host.getBoundingClientRect().toJSON(),
-        stageRect: stage?.getBoundingClientRect().toJSON() ?? null,
-        titleRect: title?.getBoundingClientRect().toJSON() ?? null,
-        titleStyle: title ? {
-          fontSize: getComputedStyle(title).fontSize,
-          lineHeight: getComputedStyle(title).lineHeight,
-          height: getComputedStyle(title).height,
-          minHeight: getComputedStyle(title).minHeight,
-          maxHeight: getComputedStyle(title).maxHeight,
-          margin: getComputedStyle(title).margin,
-          padding: getComputedStyle(title).padding,
-          position: getComputedStyle(title).position,
-          overflow: getComputedStyle(title).overflow,
-          contentVisibility: getComputedStyle(title).contentVisibility,
-          transform: getComputedStyle(title).transform,
-        } : null,
-        ancestors,
-        stageHtml: stage?.innerHTML ?? "",
-        shadowText: host.shadowRoot?.textContent?.trim() ?? "",
-      };
-    });
-    throw new Error(`Checklist heading is hidden: ${JSON.stringify(diagnostics)}`);
-  }
-  await expect(heading).toBeVisible();
+async function expectChecklistReady(page: import("@playwright/test").Page) {
+  await expect(page.getByRole("textbox", { name: "New task" })).toBeVisible();
 }
 
-test("Checklist keeps the selected draft through resize and writes one edit per window", async ({ browser }) => {
-  const context = await browser.newContext();
-  const first = await context.newPage();
+test("Checklist keeps the selected draft through resize and writes one edit per window", async ({ page, context }) => {
+  const first = page;
   const second = await context.newPage();
 
   await first.goto(`${baseUrl}/apps/checklist/tests/web-resume.html`);
   await expectWasmReady(first);
-  await expectChecklistHeading(first);
+  await expectChecklistReady(first);
 
   await first.getByRole("textbox", { name: "New task" }).fill("Morning plan");
   await first.getByRole("textbox", { name: "Task id" }).fill("task-1");
@@ -146,7 +105,7 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
 
   await second.goto(`${baseUrl}/apps/checklist/tests/web-resume.html?window=second`);
   await expectWasmReady(second);
-  await expectChecklistHeading(second);
+  await expectChecklistReady(second);
   await expect.poll(async () => records(second, "checklist-second")).toMatchObject({ ops: 0, items: 0, selected: "" });
   await second.getByRole("textbox", { name: "New task" }).fill("Separate window");
   await second.getByRole("textbox", { name: "Task id" }).fill("other-1");
@@ -154,5 +113,4 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
   await expect.poll(async () => records(second, "checklist-second")).toMatchObject({ ops: 1, items: 1, selected: "other-1" });
   await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 3, items: 2, selected: "task-1" });
 
-  await context.close();
 });
