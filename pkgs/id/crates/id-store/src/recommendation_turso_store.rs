@@ -260,15 +260,22 @@ impl<T: PipelineTransport> RecordBackend for TursoRecordBackend<T> {
             return Err(unavailable());
         }
         let mut conn = self.conn.borrow_mut();
-        let width = i64::try_from(prefix.chars().count())
-            .map_err(|_| StoreError::Corrupt("recommendation scan prefix"))?;
-        let result = conn
-            .execute(&Statement::with_args(
+        // TEXT keys use SQLite's BINARY ordering. A half-open interval
+        // seeks the existing primary key and keeps all punctuation literal.
+        // Empty and all-maximum-scalar prefixes have no upper bound.
+        let scan = match crate::vfs_rows::prefix_successor(prefix) {
+            Some(upper) => Statement::with_args(
                 "SELECT key, generation, bytes FROM recommendation_records
-                 WHERE substr(key, 1, ?) = ? ORDER BY key",
-                vec![arg_int(width), arg_text(prefix)],
-            ))
-            .map_err(|_| unavailable())?;
+                 WHERE key >= ? AND key < ? ORDER BY key",
+                vec![arg_text(prefix), SqlValue::Text(upper)],
+            ),
+            None => Statement::with_args(
+                "SELECT key, generation, bytes FROM recommendation_records
+                 WHERE key >= ? ORDER BY key",
+                vec![arg_text(prefix)],
+            ),
+        };
+        let result = conn.execute(&scan).map_err(|_| unavailable())?;
         let mut records = Vec::with_capacity(result.rows.len());
         for row in &result.rows {
             let (key, rest) = row

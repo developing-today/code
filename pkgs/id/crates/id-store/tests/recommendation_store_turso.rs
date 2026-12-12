@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use ed25519_dalek::SigningKey;
+use rusqlite::StatementStatus;
 use serde_json::{Value as Json, json};
 
 use id_store::recommendation_object::{
@@ -41,6 +42,8 @@ use id_store::turso::{PipelineTransport, TursoError};
 #[derive(Clone, Debug)]
 struct SqliteTransport {
     db: Arc<Mutex<rusqlite::Connection>>,
+    // (full scan steps, VM instructions) of the last completed query.
+    query_cost: Arc<Mutex<(i32, i32)>>,
     // One boundary response can be lost, before or after SQL execution.
     boundary_fault: Arc<Mutex<Option<(&'static str, bool)>>>,
 }
@@ -49,6 +52,7 @@ impl SqliteTransport {
     fn file(path: &PathBuf) -> Self {
         Self {
             db: Arc::new(Mutex::new(rusqlite::Connection::open(path).unwrap())),
+            query_cost: Arc::default(),
             boundary_fault: Arc::new(Mutex::new(None)),
         }
     }
@@ -156,6 +160,11 @@ impl SqliteTransport {
             }
             rows.push(Json::Array(values));
         }
+        drop(query);
+        *self.query_cost.lock().unwrap() = (
+            prepared.get_status(StatementStatus::FullscanStep),
+            prepared.get_status(StatementStatus::VmStep),
+        );
         json!({
             "type": "ok",
             "response": {
@@ -316,6 +325,93 @@ fn backend_matches_the_memory_contract() {
         assert_eq!(backend.get("rec/v1/b").unwrap(), None);
         assert_eq!(backend.delete("rec/v1/b", second), Err(StoreError::Stale));
     }
+}
+
+#[test]
+fn literal_prefix_scans_match_memory_at_unicode_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut durable = open_backend(&dir.path().join("rec.db"));
+    let mut memory = MemoryBackend::new();
+    let keys = [
+        "",
+        "a",
+        "a\0x",
+        "a\0y",
+        "a%_",
+        "a%_suffix",
+        "a'b",
+        "a\u{d7ff}",
+        "a\u{e000}",
+        "a\u{10ffff}",
+        "a\u{10ffff}suffix",
+        "b",
+        "café",
+        "café/東京",
+        "\u{10ffff}",
+        "\u{10ffff}tail",
+    ];
+    for key in keys {
+        let bytes = key.as_bytes().to_vec();
+        memory.put(key, None, bytes.clone()).unwrap();
+        durable.put(key, None, bytes).unwrap();
+    }
+    for prefix in keys.into_iter().chain(["a\0", "a%", "café/", "missing"]) {
+        assert_eq!(
+            durable.scan(prefix).unwrap(),
+            memory.scan(prefix).unwrap(),
+            "prefix {prefix:?}"
+        );
+    }
+}
+
+#[test]
+fn selective_scan_skips_unrelated_records_on_both_sides() {
+    let dir = tempfile::tempdir().unwrap();
+    let transport = SqliteTransport::file(&dir.path().join("rec.db"));
+    let mut backend = TursoRecordBackend::open(transport.clone()).unwrap();
+    let prefix = "rec/v1/m/p/abc/";
+    for suffix in ["01", "02"] {
+        backend
+            .put(&format!("{prefix}{suffix}"), None, vec![1])
+            .unwrap();
+    }
+    let expected = backend.scan(prefix).unwrap();
+    assert_eq!(expected.len(), 2);
+    let (_, small_vm) = *transport.query_cost.lock().unwrap();
+
+    // Bracket two matching pages with unrelated records. A lower bound
+    // followed by client filtering would still visit the entire upper tail.
+    let old_steps = {
+        let db = transport.db.lock().unwrap();
+        db.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2048)
+             INSERT INTO recommendation_records (key, generation, bytes)
+             SELECT 'rec/v1/a/' || i, i+2, X'00' FROM n
+             UNION ALL SELECT 'rec/v1/z/' || i, i+2050, X'00' FROM n;",
+        )
+        .unwrap();
+        let mut old = db
+            .prepare(
+                "SELECT key, generation, bytes FROM recommendation_records
+                 WHERE substr(key, 1, ?) = ? ORDER BY key",
+            )
+            .unwrap();
+        let width = i64::try_from(prefix.chars().count()).unwrap();
+        let mut rows = old.query(rusqlite::params![width, prefix]).unwrap();
+        for (key, _) in &expected {
+            let found: String = rows.next().unwrap().unwrap().get(0).unwrap();
+            assert_eq!(&found, key);
+        }
+        assert!(rows.next().unwrap().is_none());
+        drop(rows);
+        old.get_status(StatementStatus::FullscanStep)
+    };
+    assert_eq!(backend.scan(prefix).unwrap(), expected);
+    let (steps, large_vm) = *transport.query_cost.lock().unwrap();
+    println!("recommendation prefix: old={old_steps} new={steps} VM={small_vm}/{large_vm}");
+    assert!(old_steps >= 4096);
+    assert_eq!(steps, 0);
+    assert!(small_vm > 0 && large_vm <= small_vm * 2);
 }
 
 #[test]
