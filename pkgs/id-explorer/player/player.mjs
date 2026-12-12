@@ -1,0 +1,263 @@
+// Only entries in the build-time catalog can be loaded. The module path, host
+// services, navigation targets and player IDs are all chosen by this host.
+import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
+import { renderSurface } from "./renderer.mjs";
+
+const $ = id => document.getElementById(id);
+const id = new URL(location.href).searchParams.get("app");
+const surface = $("surface");
+const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
+let app, catalog, meta;
+let player = 1;
+let paused = false;
+let intervals = [];
+const seated = new Set();
+const clocks = new Map();
+const alarms = new Map();
+const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
+
+const examples = {
+  "calc-basic":"0.1 + 0.2", "calc-graph":"plot x^2 - 2", "calc-prog":"set 0xff",
+  "calc-units-fx":"1 mi to km", "calc-sci-rpn":"0.1 0.2 +", "bill-split":"split 42.50 3 18",
+  "recipe-scaler":"scale 4 6 1.5 cups flour", "contacts":"add abcdefgh12345678 sky",
+  "timers":"start tea 4m", "poll":"ask When should we meet?", "notion":"open p1",
+  "lending":"checkout DRILL-01 BORROWER-ALICE", "checklist":"add one Buy milk",
+  "irc":"/join lobby", "launchpad":"next", "light-trails":"players 3",
+};
+const hints = {
+  "backgammon":"Move with 24/18, bar/22 or 3/off.",
+  "farkle":"Enter k15 to keep dice 1 and 5.",
+  "go":"Enter row then column, for example 44.",
+  "patience":"Try w>3, 6>f or 4>7.",
+  "reversi":"Enter row then column, for example 23.",
+  "yacht":"Score a category, for example full_house.",
+  "light-trails":"WASD steers A. IJKL steers B.",
+  "paddle-ball":"Use W/S for the left paddle and I/K for the right.",
+  "trio-drop":"A/D move, W rotates, S descends and X drops.",
+};
+const buttons = {
+  "bricks":["a","d"], "paddle-ball":["w","s","i","k"],
+  "light-trails":["w","a","s","d","i","j","k","l"],
+  "trio-drop":["a","d","w","s","x"], "craps":["pass","dont","roll"],
+  "connect-four":[..."0123456"], "mancala":[..."123456"], "backgammon":["roll"],
+  "reversi":["23","32","45","54"], "farkle":["roll","bank"], "go":["pass"],
+  "patience":["draw","auto"], "yacht":["roll",..."12345","chance"],
+  "chip8":[..."0123456789abcdef"," "],
+};
+const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
+const touchLabels = {
+  "bricks":["←","→"], "paddle-ball":["Left ↑","Left ↓","Right ↑","Right ↓"],
+  "light-trails":["A ↑","A ←","A ↓","A →","B ↑","B ←","B ↓","B →"],
+  "trio-drop":["←","→","Rotate","↓","Drop"], "craps":["Pass","Don't pass","Roll"],
+};
+const screenKeys = [...arrowNames,"Enter"," "];
+const controlLabels = {ArrowLeft:"←", ArrowUp:"↑", ArrowDown:"↓", ArrowRight:"→", " ":"Space"};
+function encode(key) {
+  const i = arrowNames.indexOf(key);
+  if (i >= 0 && Object.hasOwn(touchLabels,id)) {
+    const map = id === "paddle-ball" ? ["","w","s",""] : ["a","w","s","d"];
+    return map[i] || null;
+  }
+  if (id === "trio-drop" && key === " ") return "x";
+  return encodeKeyEvent({key});
+}
+function controls(kind) {
+  const keys = Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
+  $("keys").replaceChildren(...keys.map((key,i)=>{
+    const b = document.createElement("button");
+    b.dataset.key = key;
+    b.textContent = touchLabels[id]?.[i] || controlLabels[key] || key;
+    b.title = key === " " ? "Space" : key;
+    b.onclick = () => {
+      input(screenKeys.includes(key) ? encode(key) : key);
+      surface.focus({preventScroll:true});
+    };
+    return b;
+  }));
+  const note = Object.hasOwn(hints,id) ? hints[id] :
+    Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
+    keys.length ? "Tap a control or focus the app to use your keyboard." : "";
+  $("hint").textContent = note;
+  $("command").placeholder = Object.hasOwn(examples,id) ? examples[id] : "Enter a command";
+  $("controls").hidden = false;
+}
+
+function clearTimers() {
+  for (const handle of clocks.values()) clearInterval(handle);
+  for (const handle of alarms.values()) clearTimeout(handle);
+  clocks.clear();
+  alarms.clear();
+}
+function fail(error) {
+  clearTimers();
+  document.body.dataset.state = "error";
+  $("status").textContent = "Unable to run this app. " + error.message;
+  $("controls").hidden = $("pause").hidden = $("step").hidden = true;
+}
+function update(fn) {
+  if (document.body.dataset.state !== "ready") return;
+  try { fn(); paint(); } catch (error) { fail(error); }
+}
+function input(text) {
+  if (typeof text !== "string") return;
+  update(()=>{
+    join();
+    app.update(player,text);
+    if (id === "launchpad" && text === "launch") {
+      const next = app.records()?.launch;
+      if (next && next !== id && catalog.some(item=>item.id === next)) {
+        location.assign("?app="+encodeURIComponent(next));
+      }
+    }
+  });
+}
+function presence(event) {
+  app.sendHostEvent({cap:"players",event,participant:{id:player,name:"p"+player}});
+}
+function join() {
+  if (!seated.has(player) && wantsPlayers(app.wants())) {
+    presence("joined");
+    seated.add(player);
+  }
+}
+function tick(ms) {
+  update(()=>app.sendHostEvent({cap:"time.tick",interval:ms,now:Date.now()}));
+}
+function syncClocks() {
+  intervals = [...new Set(parseTickIntervals(app.wants()))].slice(0,8);
+  $("pause").hidden = $("step").hidden = intervals.length === 0;
+  $("pause").textContent = paused ? "Resume" : "Pause";
+  const wanted = paused || document.hidden ? [] : intervals;
+  for (const [ms,handle] of clocks) {
+    if (!wanted.includes(ms)) {
+      clearInterval(handle);
+      clocks.delete(ms);
+    }
+  }
+  for (const ms of wanted) {
+    if (!clocks.has(ms)) clocks.set(ms,setInterval(()=>tick(ms),Math.max(16,Math.min(ms,2147483647))));
+  }
+}
+function schedule(id,at) {
+  clearTimeout(alarms.get(id));
+  alarms.set(id,setTimeout(()=>{
+    if (Date.now() < at) return schedule(id,at);
+    alarms.delete(id);
+    update(()=>app.sendHostEvent({cap:"schedule",event:"fired",id}));
+  },Math.max(0,Math.min(at-Date.now(),2147483647))));
+}
+
+// Only local clocks are fulfilled, and only when declared in the package.
+// Timer requests can be chained, so cap the number resolved in one paint.
+function settle() {
+  const answered = new Set();
+  for (let i=0;i<64;i++) {
+    const r = app.wants().requests.find(request=>request &&
+      ["time.now","schedule.at","schedule.cancel"].includes(request.cap) &&
+      meta.permissions?.includes(request.cap) && !answered.has(request.id));
+    if (!r) return;
+    answered.add(r.id);
+    let value;
+    if (r.cap === "time.now") value = {now:Date.now()};
+    else if (typeof r.args?.id === "string") {
+      const {id,at} = r.args;
+      if (r.cap === "schedule.cancel") {
+        clearTimeout(alarms.get(id));
+        alarms.delete(id);
+        value = {id};
+      } else if (Number.isSafeInteger(at) && at > 0 && (alarms.has(id) || alarms.size < 256)) {
+        schedule(id,at);
+        value = {id,fires_at:at};
+      }
+    }
+    app.sendHostEvent({cap:"result",id:r.id,ok:!!value,value:value??{}});
+  }
+}
+
+function submit({form_id,action_id,values,kind,presentation_token}) {
+  input(JSON.stringify({form_id,action_id,values,kind,presentation_token}));
+}
+function paint(preserve = false) {
+  settle();
+  const view = id === "layout" || id === "default-view" ? app.layout(innerWidth,innerHeight) : app.view();
+  if (!view) throw new Error("Empty view");
+  const parsed = parseView(view);
+  const kind = renderSurface(surface,parsed,{
+    onInput:input,onAction:input,onNavigate:input,onFormResult:submit,onFormSubmit:submit,
+    preserveFormState:preserve,
+  });
+  surface.dataset.kind = kind;
+  if (kind === "screen" || kind === "text") {
+    const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
+    surface.style.setProperty("--columns",String(columns));
+  }
+  // Composition slots may navigate to another bundled app. Never fetch
+  // a guest-supplied module URL or grant it additional capabilities.
+  for (const slot of surface.querySelectorAll(".sem-embed-wasm,.sem-embed-slot")) {
+    const appId = slot.getAttribute("app");
+    const target = catalog.find(entry=>entry.id === appId);
+    if (!target || target.id === id) continue;
+    const a = document.createElement("a");
+    a.href = "?app="+encodeURIComponent(appId);
+    a.textContent = "Open "+target.title;
+    slot.replaceChildren(a);
+  }
+  $("records").textContent = app.recordsRaw();
+  syncClocks();
+  return kind;
+}
+
+async function start() {
+  if (!knownId(id)) throw new Error("Choose an app in Launchpad.");
+  const response = await fetch("./catalog.json");
+  if (!response.ok) throw new Error("Could not read the bundled catalog.");
+  catalog = (await response.json()).filter(entry=>knownId(entry.id));
+  meta = catalog.find(entry=>entry.id === id);
+  if (!meta) throw new Error("Unknown app.");
+  document.title = $("title").textContent = meta.title;
+  const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
+  const notes = unsupported.length ? "Unavailable here · "+unsupported.join(", ") : "";
+  $("capabilities").textContent = (meta.platforms || []).join(" · ");
+  app = await WebWasmApp.load("./apps/"+id+"-web.wasm",BigInt(Date.now()));
+  if (id === "launchpad") {
+    for (const item of catalog) app.update(1,"add\t"+item.id+"\t"+item.title.replace(/[\t\n\r]/g," "));
+  }
+  $("restart").disabled = false;
+  $("restart").onclick = ()=>location.reload();
+  if (wantsPlayers(app.wants())) {
+    $("seats").hidden = false;
+    for (let i=1;i<=4;i++) $("seat").add(new Option("P"+i,i));
+    join();
+  }
+  const kind = paint();
+  controls(kind);
+  $("status").textContent = ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
+  document.body.dataset.state = "ready";
+  surface.focus({preventScroll:true});
+}
+$("seat").onchange = () => update(()=>{player = Number($("seat").value);join();});
+$("leave").onclick = () => update(()=>{if (seated.delete(player)) presence("left");});
+$("line").onsubmit = e=>{
+  e.preventDefault();
+  input($("command").value);
+  $("command").select();
+};
+$("pause").onclick = () => { paused = !paused; syncClocks(); };
+$("step").onclick = () => intervals.forEach(tick);
+surface.onkeydown = e=>{
+  if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
+  const text = encode(e.key);
+  if (text === null) return;
+  e.preventDefault();
+  input(text);
+};
+window.addEventListener("resize",()=>{
+  if (document.body.dataset.state === "ready") {
+    try { paint(true); } catch (error) { fail(error); }
+  }
+});
+document.addEventListener("visibilitychange",()=>{
+  if (document.body.dataset.state === "ready") syncClocks();
+});
+window.addEventListener("pagehide",e=>{ if (!e.persisted) clearTimers(); });
+start().catch(fail);

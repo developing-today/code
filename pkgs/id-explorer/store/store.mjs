@@ -1,5 +1,6 @@
 import { WebWasmApp } from "./runtime.mjs";
-import { publishForm } from "./publish.mjs";
+import { accountDialog, signOut } from "./account.mjs";
+import { publishForm, putRelease } from "./publish.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -20,7 +21,7 @@ function button(label, action, id, cls) {
 }
 function link(label, url) {
   const a = el("a",label);
-  a.href = url;
+  a.href = community && url.startsWith("?") ? url+"&community=1" : url;
   a.target = "_blank";
   a.rel = "noopener noreferrer";
   return a;
@@ -29,11 +30,15 @@ function report(error) {
   const out = $("#modal").open ? $("#form-error") : $("#player").open ? $("#playing") : $("#notice");
   (out || $("#notice")).textContent = error.message;
 }
+const community = new URL(location.href).searchParams.get("community") === "1";
+let accounts = false, hasCommunity = false;
 async function api(command) {
-  const res = await fetch("./api", command ? {
+  const res = await fetch(community ? "./api?community=1" : "./api", command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
     keepalive:command.op === "leave",
   } : {cache:"no-store"});
+  if (!command) hasCommunity = res.headers.get("X-Launchpad-Curation") === "enabled";
+  if (!command) accounts = res.headers.get("X-Launchpad-Accounts") === "passkeys";
   if (!res.ok) throw new Error((await res.json()).error || "Store unavailable");
   return command?.op === "download" ? res.blob() : res.json();
 }
@@ -47,8 +52,12 @@ const send = command => app.update(1,command);
 
 function artwork(item, small = false) {
   const art = el("div",null,"art " + (item.namespace === "id" ? item.id : "release"));
+  if (item.namespace === "id" && item.id !== "flight") {
+    const tone = Array.from(item.id).reduce((n,c)=>n*31+c.charCodeAt(0),0) % 8;
+    art.classList.add("tone"+tone);
+  }
   art.setAttribute("aria-hidden","true");
-  if (item.image) {
+  if (item.image && !small && !item.hidden) {
     const image = el("img");
     image.alt = "";
     image.referrerPolicy = "no-referrer";
@@ -155,11 +164,13 @@ function show() {
   }
   const url = new URL(location.href);
   url.search = new URLSearchParams({id:x.id});
+  if (community) url.searchParams.set("community","1");
   history.replaceState(null,"",url);
   const title = el("h1",x.title);
   title.id = "title";
   const body = el("div",null,"body");
   const meta = el("div",null,"tags");
+  if (x.hidden) meta.append(el("b","Hidden by admin"));
   if (x.featured) meta.append(el("b","★ Featured"));
   for (const tag of [x.kind,...x.platforms,x.version]) meta.append(el("span",tag));
   body.append(meta,title,el("small",x.namespace+" / "+x.name,"path"),el("p",x.description,"desc"));
@@ -171,10 +182,10 @@ function show() {
     label.append(shard);
     actions.append(label);
   }
-  if (x.launch) actions.append(button(x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
-  if (x.filename) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ Offline pair" : "↓ Download",
+  if (x.launch && !x.hidden) actions.append(button(x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
+  if (x.filename && !x.hidden) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ Offline pair" : "↓ Download",
     ()=>download(x),"download",x.launch ? "" : "primary"));
-  if (!x.launch) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
+  if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   actions.append(button(saved.has(x.id) ? "✓ Saved" : "+ Library",()=>{
     if (saved.has(x.id)) saved.delete(x.id); else saved.add(x.id);
     browse();
@@ -185,7 +196,7 @@ function show() {
     body.append(el("small","Publisher upload · Check the file before running it." +
       (x.launch ? " Opens "+new URL(x.launch).host : " Check in while using the downloaded app.")));
   }
-  if (x.video) body.append(link("Watch video ↗",x.video));
+  if (x.video && !x.hidden) body.append(link("Watch video ↗",x.video));
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
@@ -210,7 +221,7 @@ function show() {
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],
   ]));
   if (x.shards > 1) body.append(el("p","Active by shard · "+(Object.entries(x.activeByShard).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
-  if (x.sha256) body.append(el("small",x.filename+" · SHA-256 "+x.sha256,"path"));
+  if (x.sha256) body.append(el("small",x.filename+" · "+Number(x.size).toLocaleString()+" bytes · SHA-256 "+x.sha256,"path"));
   for (const page of x.pages) body.append(markdown(page));
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
   if (data.actor.admin) body.append(curation(x));
@@ -240,6 +251,8 @@ function curation(x) {
   section.append(el("h2","Store admin"),
     button(x.featured ? "Unfeature" : "Feature",()=>curate({op:"feature",id:x.id,featured:!x.featured}),"feature"),
     input,assign);
+  if (x.namespace !== "id") section.append(button(x.hidden ? "Restore release" : "Hide release",
+    ()=>curate({op:"hide",id:x.id,hidden:!x.hidden}),"hide-release"));
   for (const alias of aliases(x)) section.append(button("Remove · "+alias,()=>curate({op:"alias",alias,id:""})));
   return section;
 }
@@ -266,7 +279,7 @@ function groups() {
 }
 function publish(existing) {
   publishForm($("#form"),data,async command=>{
-    const {id} = await api(command);
+    const {id} = await putRelease(command,api);
     tab = "all";
     $("#search").value = $("#platform").value = "";
     await refresh(id);
@@ -301,15 +314,15 @@ async function launch(x,shard) {
   external.hidden = local;
   if (local) frame.src = x.launch;
   else {
-    external.replaceChildren("This session counts as active while Launchpad stays open. End the session when you finish.");
+    external.replaceChildren("You are opening a publisher’s site. End this launcher session when you finish.");
     if (x.launch) {
       const destination = link("Continue to "+new URL(x.launch).host+" ↗",x.launch);
       external.append(el("br"),destination);
     }
   }
-  session = {id:x.id,shard};
+  session = data.actor.guest ? null : {id:x.id,shard};
   $("#player").showModal();
-  await api({op:"ping",...session});
+  if (session) await api({op:"ping",...session});
 }
 function leave() {
   $("#session").removeAttribute("src");
@@ -349,7 +362,24 @@ async function start() {
   $("#manage").hidden = !data.actor.admin;
   $("#manage").onclick = groups;
   $("#publish").disabled = false;
-  $("#publish").onclick = ()=>publish();
+  $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
+  if (accounts) {
+    $(".home").hidden = true;
+    $("#account").hidden = false;
+    $("#account").textContent = data.actor.guest ? "Sign in" : "Sign out";
+    $("#account").onclick = ()=>data.actor.guest ? accountDialog() : signOut().catch(report);
+    if (data.actor.guest) {
+      $("#copy").hidden = true;
+      $("#identity").textContent = "Guest · Sign in to publish";
+    }
+  }
+  if (data.actor.admin && hasCommunity) {
+    const scope = $("#scope");
+    scope.hidden = false;
+    const swap = el("a",community ? "Open private store" : "Manage public store");
+    swap.href = community ? "./" : "?community=1";
+    scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
+  }
   $("#search").oninput = $("#platform").onchange = ()=>browse();
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");

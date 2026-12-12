@@ -17,7 +17,7 @@ def _label(value) -> None:
     _require(isinstance(value, str) and 1 <= len(value) <= 256 and value.isprintable())
 
 
-def _validate(policy) -> None:
+def validate_policy(policy) -> None:
     _require(isinstance(policy, dict))
     for owner, layers in policy.items():
         _require(isinstance(owner, str) and _OWNER.fullmatch(owner) is not None)
@@ -47,7 +47,7 @@ def resolve(
     """Try this owner's ordered layers only on exact misses. Hidden hits stop lookup."""
     _require(isinstance(owner, str) and _OWNER.fullmatch(owner) is not None)
     _label(name)
-    _validate(policy)
+    validate_policy(policy)
     for layer in policy.get(owner, []):
         if name not in layer["bindings"]:
             continue

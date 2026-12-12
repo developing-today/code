@@ -13,6 +13,7 @@
   <header><div class="bar">
     <a class="logo" href="/try/store/"><b>ID</b> Launchpad</a>
     <a class="home" href="/">Workspace ↗</a>
+    <button id="account" hidden>Sign in</button>
     <button id="manage" hidden>Groups</button>
     <button id="publish" class="primary" disabled>+ Publish</button>
   </div></header>
@@ -27,6 +28,7 @@
       <input type="search" id="search" placeholder="Search releases" aria-label="Search catalog">
       <select id="platform" aria-label="Platform"><option value="">All platforms</option></select>
     </div>
+    <div id="scope" hidden></div>
     <div id="notice" role="status">Opening the store…</div>
     <noscript>Enable JavaScript and WebAssembly to use the launcher.</noscript>
     <div class="layout">
