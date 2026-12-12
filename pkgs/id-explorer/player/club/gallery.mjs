@@ -9,6 +9,12 @@ const groups = new Map([
   ["sports","Sports"],["strategy","Strategy"],["puzzles","Puzzles"],
 ]);
 const rules = {
+  "ribbon-rush": "Fruit & ribbon chase",
+  "orbit-sweep": "Falling star sprint",
+  "domino-docks": "Cargo dominoes",
+  "ice-crown": "Last skater standing",
+  "brass-darts": "101 double out",
+  "vault-dice": "Six dice contracts",
   "lantern-lanes": "Ten-pin bowling",
   "tide-merge": "Sliding tiles",
   "rune-caverns": "Dungeon crawler",

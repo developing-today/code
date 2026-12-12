@@ -132,7 +132,7 @@ function artwork(item, small = false) {
     art.append(image);
   }
   if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {
-    const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢","sale-price":"%","trip-cost":"↝","shift-hours":"◷","paint-plan":"◩","table-workshop":"▦",peers:"⇄","web-wasm":"{ }"};
+    const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢","sale-price":"%","trip-cost":"↝","shift-hours":"◷","floor-pack":"▤","drive-time":"↦","power-cost":"ϟ","focus-blocks":"◴","reading-pace":"◫","print-fit":"▣","paint-plan":"◩","table-workshop":"▦",peers:"⇄","web-wasm":"{ }"};
     art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
     return art;
   }
@@ -182,7 +182,7 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "asteroids backgammon basalt-borough battleship bellhop-peak bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash drift-salvage emberhold euchre-table farkle faultline fleet-five gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco velvet-twenty-one volt-vault yacht"],
+  ["Games", "asteroids backgammon basalt-borough battleship bellhop-peak brass-darts bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash domino-docks drift-salvage emberhold euchre-table farkle faultline fleet-five gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orbit-sweep orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi ribbon-rush rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco vault-dice velvet-twenty-one volt-vault yacht"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
@@ -195,6 +195,12 @@ const keywords = new Map([
   ["sale-price","discount tax checkout savings price shopping"],
   ["trip-cost","drive road trip travel car gas gasoline miles fuel cost petrol mileage"],
   ["shift-hours","time clock work shifts night overtime timesheet break"],
+  ["floor-pack","flooring room coverage waste tile boxes home"],
+  ["drive-time","trip driver travel distance stops speed eta arrival"],
+  ["power-cost","energy electricity appliance watts rate bill kilowatt hours"],
+  ["focus-blocks","time study breaks schedule plan work sessions"],
+  ["reading-pace","book plan library reading days pages finish"],
+  ["print-fit","photo image print crop pixels fit dpi paper size"],
   ["paint-plan","home project gallons room walls paint area cans coats coverage"],
   ["table-workshop","spreadsheet table CSV TSV JSON rows columns clean duplicates filter convert import export"],
   ["unit-price","shopping store groceries bargain compare packs price per ounce"],

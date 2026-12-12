@@ -162,7 +162,7 @@ local game. A shared seed makes draws reproducible and predictable.
 
 ### Midway players and scores
 
-Use **Four players** in the gallery to find eight games for a shared
+Use **Four players** in the gallery to find 12 games for a shared
 device. Tap **Players** before the first move to cycle from one to four
 people. The first seats are human. A computer fills each remaining seat.
 Tap **Level** to switch between Normal, Hard and Easy. Keyboard players
@@ -179,9 +179,15 @@ seat and **B** plays one practice move for a human.
 | [Quarry Four](../id/apps/quarry-four/README.md) | Drop stones into columns and connect four before three rivals do. |
 | [Compass Flip](../id/apps/compass-flip/README.md) | Trap multiple lines of discs in a single turn. |
 | [Citadel Race](../id/apps/citadel-race/README.md) | Advance a pawn across the board or eliminate all rival armies. |
+| [Domino Docks](../id/apps/domino-docks/README.md) | Claim two adjacent crates, scoring extra for matching colors. |
+| [Ice Crown](../id/apps/ice-crown/README.md) | Close off a rival's path as the ice melts behind your skater. |
+| [Brass Darts](../id/apps/brass-darts/README.md) | Count down from 101 to zero with a double or a bull. |
+| [Vault Dice](../id/apps/vault-dice/README.md) | Save dice between rolls and decide when to spend each contract. |
 | [Lantern Lanes](../id/apps/lantern-lanes/README.md) | Adjust aim, spin and power to pick up a spare over ten frames. |
 
-The solo games use the same level selector. Dig for chimes in
+The solo games use the same level selector. Guide a growing tail past a
+beetle in [Ribbon Rush](../id/apps/ribbon-rush/README.md) or catch
+eight stars in [Orbit Sweep](../id/apps/orbit-sweep/README.md). Dig for chimes in
 [Burrow Bell](../id/apps/burrow-bell/README.md), climb three towers in
 [Volt Vault](../id/apps/volt-vault/README.md), or race two rivals in
 [Comet Rally](../id/apps/comet-rally/README.md). For a puzzle, merge
@@ -192,7 +198,7 @@ one action at a time.
 
 **Players & high scores** holds four local profiles. Assign one to P1
 before starting, choose a name and portrait, then press **Apply**.
-Switching profiles swaps seats. All thirteen games share the portraits
+Switching profiles swaps seats. All 19 games share the portraits
 and tile set. Checkpoints retain the seat order. On a shared device,
 pass the screen before revealing the next hand or cup. Anyone with the
 starting seed or save can reconstruct the deal.
@@ -215,7 +221,7 @@ and Forum for room messages and threaded replies. Sending a challenge
 does not start a shared live game.
 
 The release build reads every packaged ID app manifest. It fails if a
-browser target is missing. The eight calculators share one downloadable
+browser target is missing. The 14 calculators share one downloadable
 offline edition. The Roc player loads only the selected module and keeps
 the session on this device. Atlas Notes uses a sample collection and
 Meeting Planner uses local calendar data. They do not connect to a private
@@ -325,6 +331,13 @@ start the container.
 - **Flight recorder** lets you follow a bird in the built-in sample or
   inspect a local recording.
 
+- **[Floor Pack](https://id-launchpad.developing-today.workers.dev/try/#floor-pack)** — Price whole boxes for a room.
+- **[Drive Time](https://id-launchpad.developing-today.workers.dev/try/#drive-time)** — Include stops in an arrival estimate.
+- **[Power Cost](https://id-launchpad.developing-today.workers.dev/try/#power-cost)** — Estimate appliance energy and cost.
+- **[Focus Blocks](https://id-launchpad.developing-today.workers.dev/try/#focus-blocks)** — Schedule focused work and breaks.
+- **[Reading Pace](https://id-launchpad.developing-today.workers.dev/try/#reading-pace)** — Spread remaining pages over your reading days.
+- **[Print Fit](https://id-launchpad.developing-today.workers.dev/try/#print-fit)** — Compare fitting a full photo with filling the paper.
+
 Try [Trip Cost](https://id-launchpad.developing-today.workers.dev/try/#trip-cost).
 Choose **Pin result**, change the distance and calculate again. Pin the second
 estimate to see both sets of numbers. **Use inputs** reopens any estimate.
@@ -332,20 +345,20 @@ Each calculator keeps up to eight pins in the current tab. To keep a comparison,
 use **Download comparison (CSV)** and open the file in Table Workshop. To
 recalculate on a different device, download the individual input file instead.
 
-**Download all eight calculators for offline use** produces a self-contained
-HTML file with all eight Roc modules, the browser runtime and clean examples.
+**Download all 14 calculators for offline use** produces a self-contained
+HTML file with all 14 Roc modules, the browser runtime and clean examples.
 It works without a network connection or ID account. The file has no
 account information, saved inputs or links into the private workspace.
 Browser storage for local HTML files varies. Use JSON downloads to
 keep copies across browsers.
 
-To check all eight calculators across hosts, use Fleet with the Explorer
+To check all 14 calculators across hosts, use Fleet with the Explorer
 `starter-tools.nix` shell from `pkgs/id-explorer`. This compares worked
 examples and subsequent edits with the native command-line apps. It also
 requires snapshots to reopen in Plaza and then in a fresh web instance.
 
 ```sh
-for app in bill-split recipe-scaler unit-price savings-goal sale-price trip-cost shift-hours paint-plan; do
+for app in $(node --input-type=module -e 'import { everyday } from "./starter/tools.mjs"; console.log(everyday.join(" "))'); do
   for target in web program stdio; do
     bash "../id/apps/$app/$target/build.sh"
   done

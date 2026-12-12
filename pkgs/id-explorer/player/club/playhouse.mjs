@@ -123,12 +123,16 @@ function sky({c,t}) {
 
 // Fixed-width tokens preserve whitespace. Reject format drift instead of
 // silently turning unknown pieces into empty squares.
-export function boardRows(lines) {
+export function boardRows(lines,id) {
   if (lines.length<9) return null;
   const rows=lines.slice(2,9);
-  if (!rows.every(row=>/^(?: [A-D.] |\[[A-D.]\]|\([A-D]\)){7}$/.test(row))) return null;
+  const mask=id==="ice-crown" ? /^(?: [A-D.#] |\[\.\]|\([A-D]\)){7}$/
+    : id==="domino-docks" ? /^(?: [A-D1-4] |\[[1-4]\]){7}$/
+    : /^(?: [A-D.] |\[[A-D.]\]|\([A-D]\)){7}$/;
+  if (!rows.every(row=>mask.test(row))) return null;
   return rows.map(row=>row.match(/.{3}/g).map(cell=>({
-    owner:"ABCD".indexOf(cell[1]), target:cell[0]==="[", source:cell[0]==="("
+    owner:"ABCD".indexOf(cell[1]), target:cell[0]==="[", source:cell[0]==="(",
+    ...("#1234".includes(cell[1]) ? {tile:cell[1]} : {}),
   })));
 }
 
@@ -139,7 +143,7 @@ function deck({c,t},x,y,width,height) {
 }
 
 function boards(scene,id,lines) {
-  const {c,t}=scene, rows=boardRows(lines);
+  const {c,t}=scene, rows=boardRows(lines,id);
   if (!rows) return null;
   sky(scene);
   const race=id==="citadel-race", drop=id==="quarry-four";
@@ -157,11 +161,23 @@ function boards(scene,id,lines) {
     if (score) label(c,score[2],x,y+45,17);
   }
   for (let row=0;row<7;row++) for (let col=0;col<7;col++) {
-    const {owner,target,source}=rows[row][col];
+    const {owner,target,source,tile}=rows[row][col];
     const x=129+37*col, y=32+37*row;
     box(c,x-17.5,y-17.5,35,35,t.corner,t.floor);
     if ((row+col)%2===1) box(c,x-17.5,y-17.5,35,35,t.corner,t.rim+"33");
-    if (drop) oval(c,x,y,15,15,t.sky);
+    if (id==="ice-crown") {
+      if (tile==="#") {
+        box(c,x-17,y-17,34,34,4,ink);
+        for (const dy of [-6,4]) {
+          line(c,x-11,y+dy,x-3,y+dy+3,2,t.rim);
+          line(c,x-3,y+dy+3,x+10,y+dy-2,2,t.rim);
+        }
+      } else {
+        box(c,x-16,y-16,32,32,Math.min(t.corner,8),"#addef6");
+        shape(c,white,x-13,y-12,x+6,y-12,x-13,y+4);
+        line(c,x+5,y+12,x+13,y+4,3,"#72aec9");
+      }
+    } else if (drop) oval(c,x,y,15,15,t.sky);
     else if (race) {
       for (const [i,edge] of [row===0,col===6,row===6,col===0].entries()) {
         if (edge) {
@@ -186,6 +202,13 @@ function boards(scene,id,lines) {
         if (drop) shape(c,gold,x-10,y-5,x+10,y-5,x,y+7);
         else star(c,x,y,12,gold);
       }
+    }
+    if (id==="domino-docks" && tile) {
+      const hue=["#ffac8c","#86cdf6","#9ef0af","#e4afff"][Number(tile)-1];
+      box(c,x-13,y-12,26,27,4,ink);
+      box(c,x-13,y-13,26,26,4,hue);
+      for (const d of [-1,1]) line(c,x+d*10,y-9,x+d*10,y+9,2,ink+"44");
+      label(c,tile,x,y,19,ink);
     }
     if (owner>=0) {
       medallion(scene,owner,x-1,y-1,target||source?13:15);
@@ -451,9 +474,11 @@ function coral(scene,lines) {
   return [2,6];
 }
 
-function seatStrip(scene,lines) {
+// A points notice can name the previous player. Only the current
+// action prompt is authoritative for highlighting a seat.
+function seatStrip(scene,lines,prompt=lines.at(-1)) {
   const {c}=scene;
-  const active=/(?:^P|^Pass to P)([1-4])(?: CPU| to |\.|  )/m.exec(lines.slice(2).join("\n"))?.[1];
+  const active=/(?:^P|^Pass to P)([1-4])(?: CPU| to |\.|  )/m.exec(prompt)?.[1];
   const scores=[...lines[1].matchAll(/([CP][1-4]) (\d+)/g)];
   for (let i=0;i<4;i++) {
     const x=15+i*115;
@@ -475,7 +500,7 @@ function euchre(scene,lines) {
   const rack=lines[index+1];
   if (!/^Hand (?:-|(?:\[[9TJQKA][CDHS]\]| [9TJQKA][CDHS] )*)$/.test(rack)) return null;
   felt(scene);
-  seatStrip(scene,lines);
+  seatStrip(scene,lines,lines[index+2]);
   const detail=/Up (..)   Trump (.)/.exec(lines[2]);
   if (detail && detail[1]!=="--") {
     label(c,"Up",52,74,16,t.light);
@@ -766,6 +791,174 @@ function lanes(scene,lines) {
   return [1,9];
 }
 
+function ribbon(scene,lines) {
+  const {c,t}=scene, rows=lines.slice(1,10);
+  if (rows.length!==9 || !rows.every(row=>/^[.o@*#!+](?: [.o@*#!+]){10}$/.test(row))) return null;
+  sky(scene);
+  deck(scene,24,7,432,273);
+  for (let j=0;j<9;j++) for (let i=0;i<11;i++) {
+    const x=50+i*38,y=27+j*29;
+    box(c,x-18,y-13,36,27,t.corner,(i+j)%2?t.floor:t.floor+"aa");
+    switch (rows[j][2*i]) {
+      case "@": medallion(scene,0,x,y,14); break;
+      case "o":
+        // Adjacent folds need not be consecutive body segments.
+        // Distinct beads keep each occupied cell unambiguous.
+        oval(c,x,y+1,16,12,ink);
+        oval(c,x,y,14,10,t.light);
+        oval(c,x,y,8,6,t.haze);
+        line(c,x-10,y-4,x-5,y-7,2,white);
+        break;
+      case "*":
+        for (const d of [-1,1]) oval(c,x+4*d,y+3,8,10,"#ff526b");
+        shape(c,"#a9ff7b",x,y-5,x+3,y-12,x+12,y-13,x+7,y-7);
+        line(c,x-7,y+1,x-4,y-3,3,white);
+        break;
+      case "!":
+        for (const d of [-1,1]) {
+          for (const dy of [-6,0,6]) line(c,x+d*8,y+dy,x+d*14,y+dy-2,3,white);
+        }
+        oval(c,x,y,11,13,ink);
+        oval(c,x,y+3,10,9,"#fe765a");
+        line(c,x,y-6,x,y+12,2,ink);
+        for (const dx of [-5,5]) {
+          oval(c,x+dx,y+2,2,2,ink);
+          oval(c,x+dx,y-7,2,2,white);
+        }
+        break;
+      case "+":
+        for (const s of [-1,1]) {
+          line(c,x+12*s,y-8,x+12*s,y+8,2,"#ff7658");
+          line(c,x-8,y+11*s,x+8,y+11*s,2,"#ff7658");
+        }
+        label(c,"+",x,y,20,gold);
+        break;
+      case "#":
+        tintTile(scene,x,y,37,28);
+        label(c,"#",x,y,18,t.rim);
+        break;
+      default:
+        line(c,x-3,y+1,x,y-2,2,t.rim+"88");
+    }
+  }
+  return [1,9];
+}
+
+function orbit(scene,lines) {
+  const {c,t}=scene, rows=lines.slice(1,10);
+  if (rows.length!==9 || !rows.every(row=>/^[.@*!](?: [.@*!]){6}$/.test(row))) return null;
+  sky(scene);
+  oval(c,22,48,31,31,t.rim);
+  oval(c,29,41,31,31,t.floor);
+  line(c,-8,68,64,29,4,t.light);
+  oval(c,475,238,57,57,t.haze);
+  oval(c,475,250,57,57,t.sky);
+  line(c,408,249,486,210,5,t.rim);
+  deck(scene,67,4,346,277);
+  for (let i=0;i<7;i++) {
+    const x=99+47*i;
+    box(c,x-22,11,44,263,9,i%2?t.floor+"88":ink+"77");
+    for (let j=0;j<9;j++) {
+      const y=24+29.5*j;
+      switch (rows[j][2*i]) {
+        case "@":
+          shape(c,t.rim,x,y-14,x+21,y+11,x,y+8,x-21,y+11);
+          for (const d of [-1,1]) line(c,x+d*15,y+9,x+d*15,y+13,3,gold);
+          medallion(scene,0,x,y,13);
+          break;
+        case "*":
+          oval(c,x,y,16,14,gold+"2e");
+          star(c,x,y,14,gold);
+          star(c,x,y,7,white);
+          break;
+        case "!":
+          shape(c,"#fc8153",x-15,y-2,x-7,y-12,x+6,y-13,x+15,y-3,x+10,y+9,x-5,y+13);
+          shape(c,"#a83a4b",x-11,y-5,x+9,y-7,x+12,y+1,x+4,y+10,x-7,y+9);
+          label(c,"!",x,y,18);
+          break;
+        default: oval(c,x,y,1.5,1.5,t.rim+"66");
+      }
+    }
+  }
+  return [1,9];
+}
+
+function vaultDice(scene,lines) {
+  const {c,t}=scene;
+  const dice=/^Dice +([1-6-](?: [1-6-]){4})$/.exec(lines[2]);
+  const locks=/^Locks +([.H](?: [.H]){4})$/.exec(lines[3]);
+  const status=/^Die +([1-5]) +Rolls +(\d+)$/.exec(lines[4]);
+  if (!dice || !locks || !status) return null;
+  felt(scene);
+  seatStrip(scene,lines);
+  deck(scene,13,69,454,200);
+  for (let i=0;i<5;i++) {
+    const x=66+87*i;
+    const held=locks[1][2*i]==="H", face=dice[1][2*i], selected=i+1===Number(status[1]);
+    if (selected) {
+      box(c,x-41,81,82,138,10,gold);
+      shape(c,gold,x-9,219,x+9,219,x,229);
+    }
+    box(c,x-37,85,74,130,8,t.floor);
+    label(c,String(i+1),x,101,15,selected?gold:white);
+    if (face==="-") {
+      box(c,x-29,116,58,58,9,ink);
+      label(c,"—",x,145,24,t.rim);
+    } else die(c,x,145,58,face,held?t.light:white);
+    if (held) {
+      box(c,x-24,186,48,20,4,t.light);
+      label(c,"Held",x,196,14,ink);
+    } else label(c,"Free",x,196,14,white);
+  }
+  label(c,"Die "+status[1]+"     Rolls "+status[2],240,246,19);
+  return [2,4];
+}
+
+const sectors=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
+
+function darts(scene,lines) {
+  const {c,t}=scene;
+  const aim=/^Aim +([SDTB]) +(\d+)$/.exec(lines[2]);
+  const status=/^Left +(\d+) +Darts +(\d+)$/.exec(lines[3]);
+  if (!aim || !status) return null;
+  const mode=aim[1], value=Number(aim[2]);
+  const bull=mode==="B", index=sectors.indexOf(value);
+  if (bull ? value!==25 && value!==50 : index<0) return null;
+  felt(scene);
+  seatStrip(scene,lines);
+  const centerX=132, centerY=172;
+  const point=(segment,r)=>{
+    const angle=segment*Math.PI/10;
+    return [centerX+r*Math.sin(angle),centerY-r*Math.cos(angle)];
+  };
+  oval(c,centerX,centerY,111,111,t.rim);
+  oval(c,centerX,centerY,108,108,ink);
+  for (let i=0;i<20;i++) {
+    const bed=i%2?"#ffe9bd":"#21253a", band=i%2?"#1aaa7e":"#dc3f57";
+    for (const [r,color] of [[84,band],[74,bed],[55,band],[45,bed]]) {
+      shape(c,color,centerX,centerY,...point(i-.5,r),...point(i,r),...point(i+.5,r));
+    }
+    line(c,centerX,centerY,...point(i-.5,84),.8,t.rim);
+    label(c,String(sectors[i]),...point(i,95),14,i===index?gold:white);
+  }
+  oval(c,centerX,centerY,15,15,"#0e906e");
+  oval(c,centerX,centerY,7,7,"#fc465e");
+  const radius=bull?(value===25?11:0):({D:79,T:50,S:65})[mode];
+  const [x,y]=point(bull?0:index,radius);
+  oval(c,x,y,7,7,ink);
+  oval(c,x,y,5,5,gold);
+  oval(c,x,y,2,2,ink);
+  deck(scene,261,69,200,200);
+  const title=bull?(value===25?"Outer bull":"Inner bull"):({D:"Double",S:"Single",T:"Triple"})[mode];
+  label(c,title,361,96,18,t.light);
+  label(c,mode+" "+value,361,131,32);
+  line(c,277,157,445,157,2,t.rim);
+  label(c,"Left",361,179,16,t.light);
+  label(c,status[1],361,209,30);
+  label(c,"Darts  "+status[2],361,245,18,gold);
+  return [2,3];
+}
+
 export function draw(c,id,lines,style) {
   const t=Object.hasOwn(themes,style?.tiles)?themes[style.tiles]:themes.dusk;
   const avatars=animals.map((fallback,i)=>{
@@ -774,9 +967,15 @@ export function draw(c,id,lines,style) {
   });
   const scene={c,t,avatars};
   switch (id) {
+    case "ribbon-rush": return ribbon(scene,lines);
+    case "orbit-sweep": return orbit(scene,lines);
+    case "vault-dice": return vaultDice(scene,lines);
+    case "brass-darts": return darts(scene,lines);
     case "tide-merge": return shells(scene,lines);
     case "rune-caverns": return cavern(scene,lines);
     case "lantern-lanes": return lanes(scene,lines);
+    case "ice-crown":
+    case "domino-docks":
     case "quarry-four":
     case "compass-flip":
     case "citadel-race": return boards(scene,id,lines);
