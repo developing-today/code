@@ -22,7 +22,12 @@ fail() {
 }
 pass() { echo "PASS: $1"; }
 
-test -f "$DOC" || fail "design note missing: doc/2026-11-24_design_id14478_ai-tag-suggestions-v1.md"
+# The note and referenced paths must be regular files, not symlinks
+# to unrelated files (#24017, mirroring the 19585 guard's #23823
+# rule): test -f follows symlinks and certifies any target.
+if [ ! -f "$DOC" ] || [ -L "$DOC" ]; then
+  fail "design note missing or not a regular file: doc/2026-11-24_design_id14478_ai-tag-suggestions-v1.md"
+fi
 
 for phrase in \
   "NO-GO for AI inference in v1" \
@@ -43,7 +48,9 @@ for ref in \
   "pkgs/id/ARCHITECTURE.md" \
   "pkgs/id/crates/id-native-shell/src/providers.rs" \
   "pkgs/id/crates/id-caps/src/world_caps.rs"; do
-  test -f "$REPO/$ref" || fail "referenced path does not resolve to a regular file: $ref"
+  if [ ! -f "$REPO/$ref" ] || [ -L "$REPO/$ref" ]; then
+    fail "referenced path is not a regular file: $ref"
+  fi
 done
 pass "all referenced repo paths resolve"
 
