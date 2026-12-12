@@ -67,6 +67,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   const local = button("Pair tabs","local",actions);
   const remote = button("Host Iroh β","host",actions);
   const join = button("Join invite","join",actions);
+  const dismiss = button("Dismiss invite","dismiss",actions);
   const leave = button("Leave","leave",actions);
   const explain = document.createElement("small");
   explain.textContent = "Pair tabs uses this browser profile. Iroh works across devices via n0 public relays. Both players need internet access.";
@@ -95,9 +96,18 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   status.setAttribute("role","status");
   root.append(summary,help,actions,explain,row,status);
   $("hint").after(root);
-  const incoming = new URLSearchParams(location.hash.slice(1)).get("peer");
-  const transport = peerMode(incoming);
-  const valid = !!transport && incoming.split(".")[1] === id;
+  let incoming, transport;
+  function clearInvite() {
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    if (fragment.get("peer") === incoming) {
+      fragment.delete("peer");
+      const url = new URL(location.href);
+      url.hash = fragment.toString();
+      // History can be unavailable during pagehide. Still restore the local UI.
+      try { history.replaceState(history.state,"",url); } catch { /* page closing */ }
+    }
+    incoming = transport = null;
+  }
   if (splitPads.has(id)) {
     for (const key of $("keys").querySelectorAll("button[data-key]")) {
       key.classList.add(Object.hasOwn(second,key.dataset.key) ? "pair-first" : "pair-second");
@@ -108,21 +118,31 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     delete document.body.dataset.paired;
     delete root.dataset.live;
     root.removeAttribute("data-busy");
-    join.hidden = !valid;
+    dismiss.hidden = incoming === null;
+    join.hidden = !transport;
     join.textContent = transport==="local" ? "Join in this tab" : "Join via Iroh β";
-    local.hidden = remote.hidden = valid;
+    local.hidden = remote.hidden = !!transport;
     row.hidden = leave.hidden = true;
     invite.value = "";
     summary.textContent = "Play with a friend";
     status.textContent = reason;
     help.hidden = explain.hidden = false;
   }
-  idle(valid ? "Join to start a new table with the host." : incoming !== null ? "Invalid invite or wrong game." : "");
-  if (incoming !== null) {
-    root.open = true;
-    // Keep joining explicit while making the invitation visible above the fold.
-    $("surface").before(root);
+  function readInvite() {
+    if (active) return;
+    incoming = new URLSearchParams(location.hash.slice(1)).get("peer");
+    transport = peerMode(incoming);
+    if (transport && incoming.split(".")[1] !== id) transport = null;
+    idle(transport ? "Join to start a new table with the host." : incoming !== null ? "Invalid invite or wrong game." : "");
+    if (incoming !== null) {
+      root.open = true;
+      // Keep joining explicit while making the invitation visible above the fold.
+      $("surface").before(root);
+    }
   }
+  readInvite();
+  // A fresh link for the same game may change only the fragment.
+  window.addEventListener("hashchange",readInvite);
 
   function finish(s,reason) {
     if (!s || active !== s) return;
@@ -130,6 +150,8 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     clearTimeout(s.timeout);
     s.link?.close();
     s.undo?.();
+    // Invites are single-use. A failed attempt can still be retried or dismissed.
+    if (s.guest && s.undo) clearInvite();
     idle(reason);
     if (s.undo) paint();
   }
@@ -139,10 +161,28 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   function invalid(s) {
     finish(s,"The games fell out of sync. Reload both pages and start a new table.");
   }
+  function roundResult(s) {
+    // The game lists its own seat labels in order (X/O, A/B, rose/teal…).
+    // A full board can be a draw even when the winner field is empty.
+    if (!s.turn) return "";
+    const result = s.app.records().app_result;
+    if (result?.result_kind !== "match" || !Array.isArray(result.players) || result.players.length !== 2) return "";
+    if (result.outcome === "draw") return "Draw.";
+    if (!result.players.includes(result.outcome)) return "";
+    return result.outcome === result.players[s.seat-1] ? "You won!" : "Your friend won.";
+  }
   function render(s) {
     paint();
     s.turn = turn(id,s.app,s.turn);
-    const desc = splitPads.has(id) ? (s.guest ? "Use the B controls or WASD." : "Use the A controls.") :
+    const result = roundResult(s);
+    if (result !== s.result) {
+      s.result = result;
+      const info = result
+        ? result + (s.guest ? " The host can restart for a rematch." : " Tap Restart for a rematch.")
+        : s.guest ? "Host controls the clock and restarts." : "You control the clock and restarts.";
+      status.textContent = (s.mode==="iroh" ? "Iroh relay" : "Two tabs")+" · "+info;
+    }
+    const desc = result ? result : splitPads.has(id) ? (s.guest ? "Use the B controls or WASD." : "Use the A controls.") :
       reserved.has(id) ? "Your seat is reserved." :
       s.turn ? (s.turn === s.seat ? "Your turn." : "Friend’s turn.") : "Shared controls.";
     const caption = "P"+s.seat+" · "+s.friend+" · "+desc;
@@ -165,8 +205,6 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     invite.value = "";
     root.dataset.live = "true";
     document.body.dataset.paired = s.guest ? "guest" : "host";
-    status.textContent = (s.mode==="iroh" ? "Iroh relay" : "Two tabs")+
-      (s.guest ? " · Host controls the clock and restarts." : " · You control the clock and restarts.");
     render(s);
   }
   function keyOK(key,seat) {
@@ -197,6 +235,8 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     return true;
   }
   function order(s,seat,act) {
+    // Do not order late inputs after a win. Restart remains a host frame.
+    if (s.result && act.keys) return;
     if (!apply(s,seat,act)) return;
     send(s,{t:"frame",seq:++s.seq,seat,act,stamp:stamp(s.app)});
     if (active===s) render(s);
@@ -224,7 +264,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     if (active || busy()) return;
     const s = {mode,guest:!!code,seat:code?2:1,seq:0,now:0};
     active = s;
-    local.hidden = remote.hidden = join.hidden = true;
+    local.hidden = remote.hidden = join.hidden = dismiss.hidden = true;
     leave.hidden = false;
     copy.textContent = "Copy invite";
     status.textContent = mode==="iroh" ? "Connecting to an Iroh relay…" : "Opening a local table…";
@@ -257,7 +297,13 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   }
   local.onclick=()=>start("local");
   remote.onclick=()=>start("iroh");
-  join.onclick=()=>start(transport,incoming);
+  join.onclick=()=>{ if (transport) start(transport,incoming); };
+  dismiss.onclick=()=>{
+    if (active) return;
+    clearInvite();
+    idle("Invite dismissed. You can host a new game.");
+    local.focus();
+  };
   leave.onclick=()=>finish(active,"You left the table.");
   window.addEventListener("pagehide",()=>{ if (active) finish(active,"You left the table."); });
   return {
@@ -266,7 +312,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     input(text) {
       const s=active;
       if (!s?.undo) return false;
-      if (s.turn && s.turn!==s.seat) return true;
+      if (s.result || (s.turn && s.turn!==s.seat)) return true;
       const keys = (Array.isArray(text) ? text : [text]).map(k=>{
         if (typeof k !== "string") return "";
         if (game && id==="loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(k)) return k.toUpperCase();
