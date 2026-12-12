@@ -17,7 +17,7 @@ Issue #22017 asks for an optional browser WASM join that explains its capability
 
 ## First slice and verification
 
-The first PR adds a deterministic, pure capability summary and tests its exact status and disclosure text. It does not render the summary or connect; those are follow-up work. Observable result: `bun run vitest run src/world-ticket-preflight.test.ts` reports that native join is available, browser WASM join is unavailable, comparative performance is unmeasured, and the preflight cannot initiate a connection. The oracle is the explicit capability contract above, not a mocked transport.
+The first PR adds a deterministic, pure capability summary and tests its exact status and disclosure text. It does not render the summary or connect; those are follow-up work. Observable result: `bun run test -- src/world-ticket-preflight.test.ts` reports that native join is available, browser WASM join is unavailable, comparative performance is unmeasured, and the preflight cannot initiate a connection. The oracle is the explicit capability contract above, not a mocked transport.
 
 ## Change log
 
