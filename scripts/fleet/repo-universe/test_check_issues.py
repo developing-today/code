@@ -496,5 +496,44 @@ class WrongShapeTests(unittest.TestCase):
             self.assertEqual((state_dir / "state.json").read_text(), "[1, 2, 3]")
 
 
+
+class FetchIssuesGhPagination(unittest.TestCase):
+    """#23346: multi-page gh output must retain every page's issues."""
+
+    def _issue(self, n):
+        return {"number": n, "state": "open", "title": f"t{n}",
+                "updated_at": NOW1,
+                "html_url": f"https://github.com/o/r/issues/{n}"}
+
+    def _fetch(self, stdout):
+        from unittest.mock import patch
+        import subprocess as sp
+        done = sp.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr="")
+        with patch.object(check_issues.subprocess, "run", return_value=done) as run:
+            issues = check_issues.fetch_issues_gh("o/r")
+        argv = run.call_args[0][0]
+        self.assertIn("--paginate", argv)
+        self.assertIn("--slurp", argv)
+        return issues
+
+    def test_multiple_pages_all_retained(self):
+        # --slurp shape: one outer array wrapping each page array.
+        stdout = json.dumps([[self._issue(1), self._issue(2)],
+                             [self._issue(3)],
+                             [{**self._issue(4), "pull_request": {}}]])
+        self.assertEqual([i["number"] for i in self._fetch(stdout)], [1, 2, 3])
+
+    def test_single_page_and_empty(self):
+        self.assertEqual([i["number"] for i in self._fetch(json.dumps([[self._issue(1)]]))], [1])
+        self.assertEqual(self._fetch(json.dumps([[]])), [])
+
+    def test_unparseable_still_fetch_error(self):
+        from unittest.mock import patch
+        import subprocess as sp
+        done = sp.CompletedProcess(args=[], returncode=0, stdout="[][]", stderr="")
+        with patch.object(check_issues.subprocess, "run", return_value=done):
+            with self.assertRaises(check_issues.FetchError):
+                check_issues.fetch_issues_gh("o/r")
+
 if __name__ == "__main__":
     unittest.main()
