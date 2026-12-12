@@ -381,7 +381,6 @@ pub(super) async fn talk_threads_page_handler(
 pub(super) async fn object_threads_page(state: &AppState, object: &str) -> Response {
     use id_events::local_events::ObjectTalk;
 
-    let escape = super::super::templates::html_escape;
     match find_object_talk(state, object).await {
         Ok((object, ObjectTalk::Canonical { conversation, .. })) => {
             let notice = format!(
@@ -398,21 +397,7 @@ pub(super) async fn object_threads_page(state: &AppState, object: &str) -> Respo
             .await
         }
         Ok((object, ObjectTalk::Disputed { conversations })) => {
-            let mut content = format!(
-                "<h1>Threads</h1>\
-                 <p class=\"error\">The talk-page bindings of object {} conflict, so none \
-                 is opened. The conversations they name that this node can read:</p><ul>",
-                escape(&object.to_hex())
-            );
-            for conversation in &conversations {
-                let hex = conversation.to_hex();
-                content.push_str("<li><a href=\"/talk/threads?group=");
-                content.push_str(&escape(&hex));
-                content.push_str("\">");
-                content.push_str(&escape(&hex));
-                content.push_str("</a></li>");
-            }
-            content.push_str("</ul>");
+            let content = disputed_object_threads_content(&object, &conversations);
             (
                 StatusCode::CONFLICT,
                 Html(render_page("Threads", &content, "", &state.assets)),
@@ -450,6 +435,39 @@ pub(super) async fn object_threads_page(state: &AppState, object: &str) -> Respo
             threads_page(state, "", &ThreadsPageDraft::default(), Some(Err(refused))).await
         }
     }
+}
+
+/// Render a disputed object-talk result without assuming that distinct bindings
+/// belong to distinct conversations. The claimant list is deduplicated by conversation.
+pub(super) fn disputed_object_threads_content(
+    object: &p2panda_core::Hash,
+    conversations: &[p2panda_core::Hash],
+) -> String {
+    let escape = super::super::templates::html_escape;
+    let distinct_conversation_count = conversations.len();
+    let conversation_noun = if distinct_conversation_count == 1 {
+        "conversation"
+    } else {
+        "conversations"
+    };
+    let mut content = format!(
+        "<h1>Threads</h1>\
+         <p class=\"error\">The talk-page bindings of object {} conflict, so none \
+         is opened. This node can read {} distinct {}:</p><ul>",
+        escape(&object.to_hex()),
+        distinct_conversation_count,
+        conversation_noun
+    );
+    for conversation in conversations {
+        let hex = conversation.to_hex();
+        content.push_str("<li><a href=\"/talk/threads?group=");
+        content.push_str(&escape(&hex));
+        content.push_str("\">");
+        content.push_str(&escape(&hex));
+        content.push_str("</a></li>");
+    }
+    content.push_str("</ul>");
+    content
 }
 
 /// `POST /talk/threads` (#7849): the page form of [`talk_thread_step_handler`].
