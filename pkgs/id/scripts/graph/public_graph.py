@@ -21,6 +21,15 @@ from collection import Collection, cid, decode, digest, exclusive_output, valida
 
 PUBLIC = "https://id-launchpad.developing-today.workers.dev/try/graph/api"
 MAX_RESPONSE = 16 << 20  # Connections browser pack limit
+# Request bounds (#23633): real callers send a room (<=48 chars), a
+# safe-integer cursor, a digest, or full=0/1, so these caps are generous.
+# Lengths are checked before encoding/scanning so validation work itself
+# stays bounded for direct fetch() callers and --endpoint values.
+MAX_ENDPOINT = 2048
+MAX_PARAMS = 16
+MAX_PARAM_KEY = 64
+MAX_PARAM_VALUE = 1024
+MAX_PARAM_INT = 2**53 - 1
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -28,8 +37,17 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _encodable(text):
+    try:
+        text.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
 def _valid_endpoint(endpoint):
-    if not isinstance(endpoint, str):
+    if not isinstance(endpoint, str) or len(endpoint) > MAX_ENDPOINT \
+            or not _encodable(endpoint):
         return False
     try:
         url = urlsplit(endpoint)
@@ -59,6 +77,9 @@ def arguments(argv=None):
     pack.add_argument("pin")
     pack.add_argument("output", type=Path)
     pack.add_argument("--full", action="store_true", help="require and verify source bytes")
+    if argv is not None and (not isinstance(argv, (list, tuple))
+                              or not all(isinstance(arg, str) for arg in argv)):
+        p.error("expected a list of string arguments")
     a = p.parse_args(argv)
     if any(x is not None for x in (a.peer, a.iroh, a.dns)):
         p.error("explicit peer, iroh or DNS destination requires the native host, HTTP disabled")
@@ -80,9 +101,16 @@ def arguments(argv=None):
 def fetch(endpoint, params):
     if not _valid_endpoint(endpoint):
         raise ValueError("expected a trusted HTTPS graph API URL without credentials or query")
-    if not isinstance(params, dict) or not all(
-            isinstance(key, str) and key
-            and (isinstance(value, str) or type(value) is int)
+    if not isinstance(params, dict) or len(params) > MAX_PARAMS or not all(
+            isinstance(key, str) and len(key) <= MAX_PARAM_KEY
+            # Exact spelling (#23714): padded/internal-space/control
+            # keys are silently ignored server-side, never sent.
+            and key and all(not char.isspace() and char.isprintable()
+                            for char in key)
+            and _encodable(key)
+            and ((isinstance(value, str) and len(value) <= MAX_PARAM_VALUE
+                  and _encodable(value))
+                 or (type(value) is int and -MAX_PARAM_INT <= value <= MAX_PARAM_INT))
             for key, value in params.items()):
         raise ValueError("expected graph query parameters")
     with build_opener(NoRedirect()).open(endpoint + "?" + urlencode(params), timeout=20) as response:
@@ -102,7 +130,8 @@ def save_pack(data, pin, full, output):
     if not isinstance(output, (str, os.PathLike)):
         raise ValueError("expected an output path")
     output = os.fspath(output)
-    if not isinstance(output, str) or not output or "\x00" in output:
+    if not isinstance(output, str) or not output or "\x00" in output \
+            or not _encodable(output):
         raise ValueError("expected a non-empty output path")
     with tempfile.TemporaryDirectory() as tmp:
         received = Path(tmp) / "received"
@@ -126,7 +155,14 @@ def save_pack(data, pin, full, output):
 def check_item(item):
     if not isinstance(item, dict) or not isinstance(item.get("object"), dict):
         raise ValueError("invalid graph item")
+    if not {"object", "id"} <= set(item) <= {"object", "id", "text", "seq"}:
+        raise ValueError("invalid graph item")
+    if "seq" in item and (type(item["seq"]) is not int
+                          or not 1 <= item["seq"] <= 2**53 - 1):
+        raise ValueError("invalid graph item sequence")
     if item["object"].get("kind") == "pack":
+        if item["object"] != {"kind": "pack"}:
+            raise ValueError("invalid pack card")
         # Cards are discovery hints. Only a verified pack proves the pin.
         digest(item.get("id"))
         if "text" in item:
@@ -137,6 +173,8 @@ def check_item(item):
     if "text" in item:
         obj = item["object"]
         if obj["kind"] != "file" or not isinstance(item["text"], str):
+            raise ValueError("unexpected inline text")
+        if not _encodable(item["text"]):
             raise ValueError("unexpected inline text")
         data = item["text"].encode()
         if len(data) != obj["size"] or cid(data) != obj["hash"]:

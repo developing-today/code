@@ -227,11 +227,32 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     await owner.getByRole("button", { name: "Grant note-a@r2 to Reader B" }).click();
     await expect(owner.getByRole("status")).toContainText("Granted Reader B access");
 
+    const searchbox = reader.getByRole("searchbox", { name: "Words from the note" });
+    await expect(searchbox).toHaveAccessibleName("Words from the note");
+    let openRequests = 0;
+    reader.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/api/atlas-notes/open") {
+        openRequests++;
+      }
+    });
     await search(reader, "orchard");
-    await expect(reader.locator("summary")).toHaveText(["note-a · r2"]);
+    const result = reader.locator("summary");
+    await expect(result).toHaveText(["note-a · r2"]);
+    await expect(result).toBeFocused();
+    const resultsTree = await result.ariaSnapshot();
+    expect(resultsTree).toContain("note-a · r2");
+    expect(await reader.locator("body").ariaSnapshot()).not.toContain("note-b");
     await inspectFirst(reader);
-    await reader.getByRole("button", { name: "Open exact revision" }).click();
+    const openButton = reader.getByRole("button", { name: "Open exact revision" });
+    await expect(openButton).toHaveAccessibleName("Open exact revision");
+    await expect(openButton).toBeFocused();
+    await reader.keyboard.press("Enter");
     await expect(reader.getByRole("status")).toHaveText("Revision opened.");
+    const heading = reader.getByRole("heading", { name: "Opened revision" });
+    await expect(heading).toBeFocused();
+    expect(openRequests).toBe(1);
+    await expect(reader.locator("#identity")).toHaveText("note-a · r2");
+    await expect(reader.locator("#provenance")).toHaveText("Provenance: pub-a2");
     await expect(reader.locator("#text")).toHaveText("The orchard ledger records spring grafts.");
 
     const downloadStarted = reader.waitForEvent("download");
@@ -262,9 +283,15 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     expect((await staleExport).status()).toBe(409);
     await expect(reader.getByRole("status")).toHaveText("Export refused. Search again to check current access.");
     const staleOpen = reader.waitForResponse((response) => response.url().endsWith("/open"));
-    await reader.getByRole("button", { name: "Open exact revision" }).click();
+    await openButton.focus();
+    await reader.keyboard.press("Enter");
     expect((await staleOpen).status()).toBe(409);
     await expect(reader.getByRole("status")).toContainText("Search again");
+    await expect(reader.locator("#text")).toBeEmpty();
+    const deniedTree = await reader.locator("body").ariaSnapshot();
+    expect(deniedTree).not.toContain("The orchard ledger records spring grafts.");
+    expect(deniedTree).not.toContain("note-b");
+    expect(openRequests).toBe(2);
     await search(reader, "orchard");
     await expect(reader.getByRole("status")).toHaveText("No matching notes.");
 
@@ -294,6 +321,16 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
       pre_revoke_open: "allowed",
       revoke: "Reader A revoked Reader B grant through current ID session",
       stale_receipt_open_http_status: 409,
+      accessibility_baseline: {
+        evidence: "Chromium accessibility tree and keyboard, not physical assistive devices",
+        search: { role: "searchbox", name: "Words from the note" },
+        focused_result_tree: resultsTree,
+        open: { role: "button", name: "Open exact revision", requests_per_activation: 1 },
+        focus_after_open: { role: "heading", name: "Opened revision" },
+        confirmed_provenance: "pub-a2",
+        revoked_excerpt_in_accessibility_tree: false,
+        unshared_revision_in_accessibility_tree: false,
+      },
       post_revoke_search: [],
       restart: "same persistent GrantSet state file",
       reader_a_after_restart: ["note-a@r2", "note-b@r1"],

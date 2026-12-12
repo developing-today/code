@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from collection import Collection, cid, encode
 import signed_names
+import verify_signed_names
 
 
 ALICE, BOB = "a" * 64, "b" * 64
@@ -115,6 +116,14 @@ class SignedNames(unittest.TestCase):
                 signed_names.sign(bad, cid(b"x"), ALICE, expires, "signer", "key")
             with self.assertRaises(ValueError):
                 signed_names.lookup(bad, ALICE, cid(b"x"), "chat", "verifier")
+    def test_verify_signed_names_argument_shapes(self):
+        # Oracle (BE757): verify() validates root/signer/verifier up front
+        # with ValueError, never TypeError from path arithmetic/subprocess.
+        for args in ((123, "s", "v"), (None, "s", "v"), (b"/tmp", "s", "v"),
+                     ("/tmp", 123, "v"), ("/tmp", "s", None),
+                     ("/tmp", "", "v"), ("/tmp", "s", "")):
+            with self.assertRaises(ValueError):
+                verify_signed_names.verify(*args)
 
     def test_references_cannot_impersonate_an_owner(self):
         path = self.root / "refs"

@@ -28,8 +28,40 @@
 # REPO_ROOT defaults to the tree two directories above this script.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="${1:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
+# Argument contract (#3352): the whole command line is the single
+# optional positional argument below; anything else is a usage
+# error (exit 2) before any file is read. An explicitly empty or
+# option-like REPO_ROOT is unaccounted for, not a request for the
+# default root: silently substituting the script's own tree would
+# certify a tree the caller never named.
+usage_error() {
+  echo "Usage: check-fleet-search-parity.sh [REPO_ROOT]" >&2
+  exit 2
+}
+
+[[ $# -le 1 ]] || usage_error
+if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+  usage_error
+fi
+
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path ]]; then
+    echo "check-fleet-search-parity: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
+if [ ! -d "$ROOT" ]; then
+  echo "check-fleet-search-parity: REPO_ROOT is not a directory: $ROOT" >&2
+  exit 2
+fi
+
 
 ATLAS_DIR="$ROOT/pkgs/atlas-search/crates/atlas-search/src"
 FLEET_DIR="$ROOT/pkgs/fleet/crates/fleet-search/src"

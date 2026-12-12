@@ -535,5 +535,47 @@ class FetchIssuesGhPagination(unittest.TestCase):
             with self.assertRaises(check_issues.FetchError):
                 check_issues.fetch_issues_gh("o/r")
 
+
+
+class BoundaryTests23925(unittest.TestCase):
+    """#23925: --now validation, unreadable inputs, vacuous inventory."""
+
+    def _argv(self, td, inventory_text=INVENTORY, now=NOW1, fixture=None):
+        td = Path(td)
+        inventory = td / "inv.yaml"
+        inventory.write_text(inventory_text)
+        fixture_path = td / "fixture.json"
+        fixture_path.write_text(json.dumps(fixture if fixture is not None else {
+            "dezren39/hatch-personal": [], "developing-today/code": []}))
+        return ["--inventory", str(inventory), "--state-dir", str(td / "state"),
+                "--fixture", str(fixture_path), "--now", now]
+
+    def test_garbage_and_future_now_exit_2_without_writes(self):
+        import tempfile
+        for bad in ("garbage", "2999-01-01T00:00:00Z", "2026-13-01T00:00:00Z",
+                    "2026-11-01 00:00:00", ""):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(check_issues.main(self._argv(td, now=bad)), 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+    def test_missing_inventory_and_fixture_exit_2_not_traceback(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td)
+            argv[1] = str(Path(td) / "missing.yaml")
+            self.assertEqual(check_issues.main(argv), 2)
+            argv = self._argv(td)
+            argv[5] = str(Path(td) / "missing.json")
+            self.assertEqual(check_issues.main(argv), 2)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_empty_inventory_refuses_vacuous_pass(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td, inventory_text="", fixture={})
+            self.assertEqual(check_issues.main(argv), 2)
+            self.assertFalse(list((Path(td) / "state").glob("report-*.md")))
+
+
 if __name__ == "__main__":
     unittest.main()

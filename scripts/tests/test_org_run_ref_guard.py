@@ -92,12 +92,15 @@ class RefGuardTest(unittest.TestCase):
         (self.fixture_dir / f"{key}__{kind}__{name}").write_text("")
 
     def run_guard(self, matrix, fail_ls_remote=False):
+        return self.run_guard_raw(json.dumps(matrix), fail_ls_remote)
+
+    def run_guard_raw(self, raw, fail_ls_remote=False, args=()):
         env = dict(self.env)
         if fail_ls_remote:
             env["GUARD_LS_REMOTE_FAIL"] = "1"
         proc = subprocess.run(
-            ["bash", str(GUARD)],
-            input=json.dumps(matrix),
+            ["bash", str(GUARD), *args],
+            input=raw,
             text=True,
             capture_output=True,
             env=env,
@@ -165,6 +168,75 @@ class RefGuardTest(unittest.TestCase):
             sorted(["developing-today/code@abc1234",
                     "developing-today-forks/opencode@badc0de"]),
         )
+
+    def test_misshapen_matrix_exits_2_without_lookup(self):
+        # #23697: a matrix the guard cannot read must never be
+        # certified as "no bad refs", and no ls-remote may run for it
+        # (an empty repo used to collapse in the tab-separated
+        # intermediate and look up a repo named after the ref).
+        cases = [
+            "",
+            "{}",
+            "[]",
+            "not json",
+            "[] []",
+            json.dumps([{"mode": "bogus", "repo": CODE, "ref": "main"}]),
+            json.dumps([{"mode": "single", "repo": "", "ref": "abcdef1"}]),
+            json.dumps([{"mode": "single", "ref": "abcdef1"}]),
+            json.dumps([{"mode": "single", "repo": "a/b\tc", "ref": "abcdef1"}]),
+            json.dumps([{"mode": "single", "repo": CODE, "ref": 123}]),
+            json.dumps([{"mode": "together", "checkouts": None}]),
+            json.dumps([{"mode": "together", "checkouts": []}]),
+            json.dumps([{"mode": "together",
+                         "checkouts": [{"repo": CODE}]}]),
+            json.dumps(["not-a-leg"]),
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw):
+                proc = self.run_guard_raw(raw)
+                self.assertEqual(proc.returncode, 2, proc.stdout)
+                self.assertIn("org-run-ref-guard:", proc.stderr)
+                self.assertEqual(proc.stdout.strip(), "")
+        self.assertEqual(self.call_lines(), [])
+
+    def test_duplicate_keys_and_control_chars_exit_2_without_lookup(self):
+        # #23873: duplicate JSON keys used to collapse last-wins in jq
+        # before validation (an abbreviated-SHA ref overwritten by
+        # "main" passed silently), and a newline-bearing repo split the
+        # tab-separated intermediate so ls-remote ran against a repo
+        # named after the ref. Both are misshapen: exit 2, no lookup.
+        cases = [
+            '[{"mode":"single","repo":"developing-today/code",'
+            '"ref":"deadbee","ref":"main"}]',
+            '[{"mode":"together","mode":"single",'
+            '"repo":"developing-today/code","ref":"main"}]',
+            '[{"mode":"together","checkouts":'
+            '[{"repo":"developing-today/code","ref":"deadbee",'
+            '"ref":"main"}]}]',
+            json.dumps([{"mode": "single",
+                         "repo": "developing-today/code\n",
+                         "ref": "deadbee"}]),
+            json.dumps([{"mode": "single", "repo": CODE,
+                         "ref": "deadbee\n"}]),
+            json.dumps([{"mode": "single", "repo": CODE,
+                         "ref": "deadbee\r"}]),
+            json.dumps([{"mode": "single", "repo": CODE,
+                         "ref": "main branch"}]),
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw):
+                proc = self.run_guard_raw(raw)
+                self.assertEqual(proc.returncode, 2, proc.stdout)
+                self.assertIn("org-run-ref-guard:", proc.stderr)
+                self.assertEqual(proc.stdout.strip(), "")
+        self.assertEqual(self.call_lines(), [])
+
+    def test_extra_argument_exits_2(self):
+        proc = self.run_guard_raw(json.dumps(single(CODE, "main")),
+                                   args=("extra",))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("unexpected argument", proc.stderr)
+        self.assertEqual(self.call_lines(), [])
 
     def test_ls_remote_failure_exits_2(self):
         proc = self.run_guard(single(CODE, "deadbeef"), fail_ls_remote=True)

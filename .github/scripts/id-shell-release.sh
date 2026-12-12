@@ -59,8 +59,28 @@ app=$1
 platform=$2
 outdir=${3:-}
 [[ $plan_only == 1 || -n $outdir ]] || usage
+# OUTDIR is first touched by mkdir after gate+build; a file/FIFO there
+# must refuse before any subprocess (#23766).
+if [[ $plan_only == 0 && ( -e $outdir || -L $outdir ) && ! -d $outdir ]]; then
+  echo "id-shell-release: OUTDIR exists and is not a directory: $outdir" >&2
+  exit 2
+fi
+# GRADLE_VERSION is interpolated into a path and a download URL; only a
+# bounded dotted-numeric version may reach either (#23766).
+if [[ -n ${GRADLE_VERSION:-} && ! $GRADLE_VERSION =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+  echo "id-shell-release: GRADLE_VERSION must be a dotted numeric version: $GRADLE_VERSION" >&2
+  exit 2
+fi
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "id-shell-release: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 idroot="$root/pkgs/id"
 
 # Supported (app, platform) pairs and what gates them. A pair is added
@@ -112,6 +132,10 @@ id-android-shell/android)
   ;;
 esac
 
+[[ -f $manifest ]] || {
+  echo "id-shell-release: manifest is not a regular file: $manifest" >&2
+  exit 1
+}
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
 [[ -n $version ]] || {
   echo "id-shell-release: no version in $manifest" >&2
@@ -120,6 +144,10 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
 if [[ $kind == apk ]]; then
   # The APK names its own version; it must be the one the tag carries.
   gradle_app="$idroot/android/app/build.gradle.kts"
+  [[ -f $gradle_app ]] || {
+    echo "id-shell-release: gradle file is not a regular file: $gradle_app" >&2
+    exit 1
+  }
   apk_version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' "$gradle_app" | head -n 1)
   [[ $apk_version == "$version" ]] || {
     echo "id-shell-release: $gradle_app versionName '$apk_version' differs from $manifest version '$version'" >&2

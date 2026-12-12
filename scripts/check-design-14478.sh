@@ -4,6 +4,15 @@
 # decision with its safety boundary, cites the closed dependencies, and
 # all referenced repo paths resolve — and the working diff touches only
 # this doc plus this script (no production implementation).
+#
+# Fail-closed contract (#23793): no arguments (mirroring the sibling
+# check-design-19585.sh guard), and the scope comparison must actually
+# run — an unresolvable origin/main or any git diff/status failure is
+# a refusal, never a vacuous "diff touches only ..." PASS.
+if (($# != 0)); then
+  printf 'usage: bash scripts/check-design-14478.sh\n' >&2
+  exit 2
+fi
 set -euo pipefail
 REPO="$(git rev-parse --show-toplevel)"
 DOC="$REPO/doc/2026-11-24_design_id14478_ai-tag-suggestions-v1.md"
@@ -34,15 +43,23 @@ for ref in \
   "pkgs/id/ARCHITECTURE.md" \
   "pkgs/id/crates/id-native-shell/src/providers.rs" \
   "pkgs/id/crates/id-caps/src/world_caps.rs"; do
-  test -e "$REPO/$ref" || fail "referenced path does not resolve: $ref"
+  test -f "$REPO/$ref" || fail "referenced path does not resolve to a regular file: $ref"
 done
 pass "all referenced repo paths resolve"
 
 # Spike scope: only the doc and this script may differ from origin/main.
-changed="$(
-  git -C "$REPO" diff --name-only origin/main...HEAD
-  git -C "$REPO" status --short | awk '{print $2}'
-)"
+# Each git invocation is checked separately: folding them into one
+# command substitution would mask a diff failure behind the status
+# exit code and certify scope without comparing anything.
+git -C "$REPO" rev-parse --verify -q 'origin/main^{commit}' >/dev/null ||
+  fail "origin/main does not resolve; cannot verify spike scope"
+if ! committed="$(git -C "$REPO" diff --name-only origin/main...HEAD)"; then
+  fail "git diff origin/main...HEAD failed; cannot verify spike scope"
+fi
+if ! working="$(git -C "$REPO" status --porcelain | cut -c4-)"; then
+  fail "git status failed; cannot verify spike scope"
+fi
+changed="$(printf '%s\n%s\n' "$committed" "$working")"
 if echo "$changed" | grep -v '^$' | grep -vE '^(doc/2026-11-24_design_id14478_ai-tag-suggestions-v1\.md|scripts/check-design-14478\.sh)$' | grep -q .; then
   fail "out-of-scope files changed (spike is doc-only): $(echo "$changed" | tr '\n' ' ')"
 fi

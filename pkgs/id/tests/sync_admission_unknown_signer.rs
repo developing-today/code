@@ -120,7 +120,13 @@ fn sync_admission_refuses_unknown_signer_before_ingest() {
     let ev = signed_event(62, 0, None);
     let env = carrier(SYNC_DOMAIN, "charlie", &key(69), TENANT_A, ev.bytes.clone());
 
-    let res = admission.admit(&mut store, op("sync-unk-1"), &env, &ctx("charlie", TENANT_A), 0);
+    let res = admission.admit(
+        &mut store,
+        op("sync-unk-1"),
+        &env,
+        &ctx("charlie", TENANT_A),
+        0,
+    );
     assert!(res.is_err());
     assert!(ledger.entry(&op("sync-unk-1")).is_none());
 }

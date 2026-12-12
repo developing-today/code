@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,8 +92,12 @@ impl Reauthorizer for AllowReauth {
 
 struct CountPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CountPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "cnt" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "cnt"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -102,7 +106,9 @@ impl PrepareHook for CountPrep {
 
 struct CountOutbox(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CountOutbox {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -123,14 +129,33 @@ fn world_journal_replay_skips_prepare_and_outbox_hooks() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(CountPrep(HookId::new("cp").unwrap(), p_cnt.clone())));
-    pipeline.register_outbox(Arc::new(CountOutbox(HookId::new("co").unwrap(), o_cnt.clone())));
+    pipeline.register_prepare(Arc::new(CountPrep(
+        HookId::new("cp").unwrap(),
+        p_cnt.clone(),
+    )));
+    pipeline.register_outbox(Arc::new(CountOutbox(
+        HookId::new("co").unwrap(),
+        o_cnt.clone(),
+    )));
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(8)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(8)).unwrap(),
+    );
 
-    let _ = admission.admit_append(&mut journal, op("wj-rsh-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-    let replay = admission.admit_append(&mut journal, op("wj-rsh-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-    assert!(matches!(replay, WorldJournalAdmissionOutcome::AlreadyCommitted { .. }));
+    let _ = admission
+        .admit_append(&mut journal, op("wj-rsh-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
+    let replay = admission
+        .admit_append(&mut journal, op("wj-rsh-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
+    assert!(matches!(
+        replay,
+        WorldJournalAdmissionOutcome::AlreadyCommitted { .. }
+    ));
     assert_eq!(p_cnt.load(Ordering::SeqCst), 1);
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 }

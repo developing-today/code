@@ -504,6 +504,66 @@ class CommandLineTest(unittest.TestCase):
         self.assertIn("Not measured: no `--git-dir` given.", out)
         self.assertIn("| `effort/l` | 3 | 2 | 33.3% |", out)
 
+    def test_malformed_rows_exit_3_without_a_scoreboard(self):
+        # #23867: garbled rows crashed (KeyError traceback, exit 1) or
+        # silently miscounted (pr:"false", cm:-5, merged<created).
+        good = issue(1, "x", "open", [], "2026-11-02T00:00:00Z")
+        bad_rows = [
+            {"n": 1},
+            dict(good, pr="false"),
+            dict(good, cm=-5),
+            dict(good, cm=True),
+            dict(good, l="effort/m"),
+            dict(good, s="banana"),
+            dict(good, n=0),
+            dict(good, c="garbage"),
+            dict(good, merged="2026-11-03T00:00:00Z"),
+            pull(2, "y", "2026-11-02T00:00:00Z", merged="2026-11-01T00:00:00Z"),
+            [good],
+        ]
+        for bad in bad_rows:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "issues.jsonl"
+                path.write_text(json.dumps(bad) + "\n")
+                code, out, err = self.run_main(
+                    ["report", "--repo", REPO, "--issues", str(path)]
+                )
+            self.assertEqual(code, 3, bad)
+            self.assertEqual(out, "", bad)
+            self.assertIn("flow-report:", err)
+
+    def test_duplicate_rows_are_refused_not_double_counted(self):
+        row = issue(1, "x", "open", [], "2026-11-02T00:00:00Z")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "issues.jsonl"
+            path.write_text((json.dumps(row) + "\n") * 2)
+            code, out, err = self.run_main(
+                ["report", "--repo", REPO, "--issues", str(path)]
+            )
+        self.assertEqual(code, 3)
+        self.assertEqual(out, "")
+        self.assertIn("duplicate row", err)
+
+    def test_duplicate_option_is_a_usage_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write_fixture(tmp)
+            code, out, _ = self.run_main(
+                ["report", "--repo", REPO, "--repo", "evil/x", "--issues", str(path)]
+            )
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+
+    def test_garbage_now_and_padded_repo_exit_3(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write_fixture(tmp)
+            for argv in (
+                ["report", "--repo", REPO, "--issues", str(path), "--now", "garbage"],
+                ["report", "--repo", f" {REPO} ", "--issues", str(path)],
+            ):
+                code, out, _ = self.run_main(argv)
+                self.assertEqual(code, 3, argv)
+                self.assertEqual(out, "", argv)
+
     def test_equals_form_matches_space_form(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = self.write_fixture(tmp)

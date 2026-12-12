@@ -24,7 +24,19 @@ for tool in nix bun python3 curl sha256sum base64 od tr cut sed tar find; do
 done
 
 umask 077
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/godot-sketch-host.XXXXXXXX")"
+# TMPDIR is operator-controlled (#23927): a padded, relative, or
+# non-directory value must fail named here, not as an obscure mktemp
+# error or a tree created relative to cwd.
+tmp_base="${TMPDIR:-/tmp}"
+if [[ $tmp_base != /* || $tmp_base == *[[:space:]]* || ! -d $tmp_base ]]; then
+  echo "godot-sketch-host-smoke: TMPDIR must be an absolute existing directory: '$tmp_base'" >&2
+  exit 1
+fi
+tmp="$(mktemp -d "$tmp_base/godot-sketch-host.XXXXXXXX")"
+if [[ -z $tmp || ! -d $tmp ]]; then
+  echo "godot-sketch-host-smoke: mktemp did not create a temporary directory" >&2
+  exit 1
+fi
 host_pid=""
 cleanup() {
   if [[ -n $host_pid ]] && kill -0 "$host_pid" 2>/dev/null; then
@@ -38,7 +50,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 admin_token="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-roc_tag="$(tr -d '\n' <"$repo_root/pkgs/id/nix/roc-version")"
+# Trim all whitespace/CR and shape-validate the pin (#23927): a padded
+# or empty roc-version must be a named pin error, not a curl 404.
+roc_tag="$(tr -d ' \t\r\n' <"$repo_root/pkgs/id/nix/roc-version")"
+if [[ ! $roc_tag =~ ^nightly-[A-Za-z0-9._-]+$ ]]; then
+  echo "godot-sketch-host-smoke: malformed roc-version pin: '$roc_tag'" >&2
+  exit 1
+fi
 roc_asset="roc_nightly-linux_x86_64-${roc_tag#nightly-}.tar.gz"
 roc_archive="$tmp/$roc_asset"
 roc_bin_dir="$tmp/roc"

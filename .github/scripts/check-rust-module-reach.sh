@@ -37,8 +37,30 @@
 #       root (named on stdout); 2 = a package directory holds no crate.
 set -euo pipefail
 
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+if [ "$#" -ge 1 ] && { [ -z "$1" ] || [ ! -d "$1" ]; }; then
+  echo "usage: check-rust-module-reach.sh [REPO_ROOT [PACKAGE_DIR...]]" >&2
+  exit 2
+fi
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [ "$#" -ge 1 ]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [ -z "$script_path" ]; then
+    echo "check-rust-module-reach: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 shift || true
+for pkg in "$@"; do
+  if [ -z "$pkg" ] || [ "${pkg#-}" != "$pkg" ] || [ "${pkg#/}" != "$pkg" ]; then
+    echo "usage: check-rust-module-reach.sh [REPO_ROOT [PACKAGE_DIR...]]" >&2
+    exit 2
+  fi
+done
 
 exec python3 -I - "$ROOT" "$@" <<'PYEOF'
 import re
@@ -153,7 +175,17 @@ def children_dir(path):
     return path.parent / path.stem
 
 
+NONREGULAR = []
+UNREADABLE = []
+BAD_MANIFEST = []
+
+
 def walk(path, reached, missing, top=False):
+    if not path.is_file():
+        # A FIFO/device/socket named like a source file: exists()
+        # passes but open() blocks forever. Name it, never read it.
+        NONREGULAR.append(path)
+        return
     path = path.resolve()
     if path in reached:
         return
@@ -161,6 +193,9 @@ def walk(path, reached, missing, top=False):
     try:
         text, strings = mask(path.read_text(encoding="utf-8", errors="replace"))
     except OSError:
+        # Counted as reached above, so swallowing this would certify
+        # a file (and orphan its children) unread (#23825).
+        UNREADABLE.append(path)
         return
     text = drop_macro_definitions(text)
     # A bin target at src/bin/x.rs is a crate root: its modules sit beside it.
@@ -213,6 +248,11 @@ def crates(package):
         if (d / "Cargo.toml").exists() and (d / "src").is_dir():
             found.append(d)
         for child in sorted(d.iterdir()):
+            # Never follow a symlinked directory: a cycle inflates the
+            # crate count and a link out of the package certifies a
+            # tree outside the named package.
+            if child.is_symlink():
+                continue
             if child.is_dir() and child.name not in SKIP_DIRS and not child.name.startswith("."):
                 if child.name in ("src", "tests", "benches", "examples"):
                     continue
@@ -223,9 +263,18 @@ def crates(package):
 def crate_roots(crate):
     """The files rustc starts from for this crate's src/ targets."""
     src = crate / "src"
+    if not (crate / "Cargo.toml").is_file():
+        NONREGULAR.append(crate / "Cargo.toml")
+        return []
     try:
         manifest = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+        # An unparseable manifest hides [lib]/[[bin]] paths and
+        # autobins; assuming conventional roots would certify a
+        # root set the crate may not have (#23825). Keep walking
+        # the conventional roots so other findings still surface,
+        # but the crate fails by name.
+        BAD_MANIFEST.append(crate / "Cargo.toml")
         manifest = {}
     package = manifest.get("package") if isinstance(manifest.get("package"), dict) else {}
     roots = []
@@ -253,9 +302,13 @@ problems = []
 rootless = []
 total_files = 0
 total_crates = 0
+root_resolved = root.resolve()
 for package in packages:
     pdir = root / package
-    found = crates(pdir) if pdir.is_dir() else []
+    if Path(package).is_absolute() or root_resolved not in pdir.resolve().parents and pdir.resolve() != root_resolved:
+        print(f"rust-module-reach: package directory escapes REPO_ROOT: {package}")
+        sys.exit(2)
+    found = crates(pdir) if pdir.is_dir() and not pdir.is_symlink() else []
     if not found:
         print(f"rust-module-reach: no crate under {package}")
         sys.exit(2)
@@ -271,10 +324,19 @@ for package in packages:
         for r in roots:
             walk(r, reached, missing, top=True)
         for f in sorted(src.rglob("*.rs")):
+            if not f.is_file():
+                NONREGULAR.append(f)
+                continue
             total_files += 1
             if f.resolve() not in reached:
                 problems.append(f.relative_to(root).as_posix())
 
+for f in sorted({str(p) for p in NONREGULAR}):
+    print(f"NONREGULAR {f}: not a regular file; refusing to read it")
+for f in sorted({str(p) for p in UNREADABLE}):
+    print(f"UNREADABLE {f}: source file could not be read; refusing to certify it reached")
+for f in sorted({str(p) for p in BAD_MANIFEST}):
+    print(f"BADMANIFEST {f}: Cargo.toml is unreadable or malformed; crate roots cannot be trusted")
 for crate in rootless:
     print(
         f"NOROOT {crate}: source files under src/ but no crate root found "
@@ -288,7 +350,7 @@ if problems:
         "Declare each in its parent module (lib.rs, mod.rs or the file named after its directory) "
         "in the change that adds it, or move test-only code under tests/."
     )
-if problems or rootless:
+if problems or rootless or NONREGULAR or UNREADABLE or BAD_MANIFEST:
     sys.exit(1)
 print(f"rust-module-reach: OK ({total_files} files in {total_crates} crates, all reached)")
 PYEOF

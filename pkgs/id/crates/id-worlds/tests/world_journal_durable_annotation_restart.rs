@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -94,10 +94,16 @@ use id_store::admission::Annotation;
 
 struct TagPrep(HookId);
 impl PrepareHook for TagPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "world" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "world"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new("world", "ver", b"b9".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("world", "ver", b"b9".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -107,7 +113,13 @@ fn world_journal_durable_preserves_annotations_across_restart() {
     let jpath = tmp.path().join("journal.jsonl");
     let ledger_dir = tmp.path().join("ledger");
     let outbox_dir = tmp.path().join("outbox");
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(7)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(7)).unwrap(),
+    );
 
     {
         let (mut journal, _) = FileJournal::open(&jpath, "world-1").unwrap();
@@ -119,7 +131,9 @@ fn world_journal_durable_preserves_annotations_across_restart() {
         );
         pipeline.register_prepare(Arc::new(TagPrep(HookId::new("wjtp").unwrap())));
         let admission = WorldJournalAdmission::new(pipeline);
-        let _ = admission.admit_append(&mut journal, op("wj-dann-1"), &env, &ctx("alice", TENANT_A)).unwrap();
+        let _ = admission
+            .admit_append(&mut journal, op("wj-dann-1"), &env, &ctx("alice", TENANT_A))
+            .unwrap();
     }
 
     let ledger = FileOperationLedger::new(&ledger_dir);

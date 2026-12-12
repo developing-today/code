@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -869,6 +870,29 @@ def load_quota_record(path: str) -> dict:
         raise QuotaError(f"quota file malformed: {exc}") from exc
     if not isinstance(record, dict):
         raise QuotaError("quota file malformed: top level is not a JSON object")
+    return validate_quota(record)
+
+
+def validate_quota(record) -> dict:
+    """A quota record whose values can be printed on one report line
+    each (#23869: a newline in `current` forged extra report lines,
+    and `projected: 0` read as unavailable)."""
+    if not isinstance(record, dict):
+        raise QuotaError("quota record malformed: top level is not a JSON object")
+    for key in ("current", "projected"):
+        if key not in record or record[key] is None:
+            continue
+        value = record[key]
+        if isinstance(value, str):
+            if not value or value != value.strip() or any(
+                ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value
+            ):
+                raise QuotaError(f"quota record malformed: {key!r} is not one clean line")
+        elif type(value) in (int, float):
+            if not math.isfinite(value) or value < 0:
+                raise QuotaError(f"quota record malformed: {key!r} is not a finite count")
+        else:
+            raise QuotaError(f"quota record malformed: {key!r} is not a string or number")
     return record
 
 
@@ -882,10 +906,10 @@ def quota_lines(quota: dict | None) -> list[str]:
     projected = quota.get("projected")
     lines = [
         f"quota current: {current}"
-        if current
+        if current is not None and current != ""
         else "quota current: unavailable (no gatherer record supplied)",
         f"quota projected: {projected}"
-        if projected
+        if projected is not None and projected != ""
         else "quota projected: no C4 prediction available yet",
     ]
     return lines
@@ -940,6 +964,75 @@ def format_report(report: dict) -> str:
     return "\n".join(lines)
 
 
+class FixtureError(Exception):
+    pass
+
+
+def validate_fixture(fixture) -> tuple[list[dict], dict, dict | None]:
+    """Shape-check a --fixture document (#23869).
+
+    A list top level, `events` as a string, or an event without a
+    usable id crashed with a traceback instead of the documented
+    configuration error; a negative id silently read as nothing due.
+    """
+    if not isinstance(fixture, dict):
+        raise FixtureError("fixture malformed: top level is not a JSON object")
+    events = fixture.get("events", [])
+    watermarks = fixture.get("watermarks", {})
+    if not isinstance(events, list):
+        raise FixtureError("fixture malformed: 'events' is not a list")
+    if not isinstance(watermarks, dict) or any(
+        not isinstance(k, str) or not isinstance(v, str)
+        for k, v in watermarks.items()
+    ):
+        raise FixtureError("fixture malformed: 'watermarks' is not a string map")
+    seen: set[int] = set()
+    for event in events:
+        if not isinstance(event, dict):
+            raise FixtureError("fixture malformed: an event is not an object")
+        if type(event.get("id")) is not int or event["id"] <= 0:
+            raise FixtureError("fixture malformed: an event id is not a positive integer")
+        if event["id"] in seen:
+            raise FixtureError(f"fixture malformed: duplicate event id {event['id']}")
+        seen.add(event["id"])
+        if not isinstance(event.get("kind"), str) or not event["kind"]:
+            raise FixtureError("fixture malformed: an event kind is not a string")
+        if "detail" in event and not isinstance(event["detail"], dict):
+            raise FixtureError("fixture malformed: an event detail is not an object")
+    quota = fixture.get("quota")
+    if quota is not None:
+        try:
+            quota = validate_quota(quota)
+        except QuotaError as exc:
+            raise FixtureError(str(exc)) from exc
+    return events, watermarks, quota
+
+
+def checked_now(value: str) -> str:
+    """A --now stamp that is a real, timezone-aware, non-future time,
+    normalized to the queue format (#23869: `garbage` and year-2999
+    stamps were written into reports and watermark rows unchecked)."""
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise FixtureError(f"--now is not an ISO8601 timestamp: {value!r}") from exc
+    if parsed.tzinfo is None:
+        raise FixtureError(f"--now has no timezone: {value!r}")
+    if parsed.timestamp() > datetime.now(timezone.utc).timestamp() + 300:
+        raise FixtureError(f"--now is in the future: {value!r}")
+    return queue_now(parsed.astimezone(timezone.utc))
+
+
+class _Once(argparse.Action):
+    """Refuse a repeated option instead of last-wins (#23869)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, f"_seen_{self.dest}", False):
+            parser.error(f"duplicate option: {option_string}")
+        setattr(namespace, f"_seen_{self.dest}", True)
+        setattr(namespace, self.dest, True if self.nargs == 0 else values)
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -947,10 +1040,10 @@ def format_report(report: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="C2 event drain runner (#9570 slice C2-S2)"
+        description="C2 event drain runner (#9570 slice C2-S2)", allow_abbrev=False
     )
     ap.add_argument(
-        "--run", action="store_true", help="actually drain (default: observe-only)"
+        "--run", action=_Once, nargs=0, default=False, help="actually drain (default: observe-only)"
     )
     ap.add_argument(
         "--kind",
@@ -960,33 +1053,59 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument(
         "--all-kinds",
-        action="store_true",
+        action=_Once,
+        nargs=0,
+        default=False,
         help="drain every queued kind, signal or not",
     )
-    ap.add_argument("--turso-url", default=os.environ.get("TURSO_QUEUE_URL", ""))
+    ap.add_argument("--turso-url", action=_Once, default=os.environ.get("TURSO_QUEUE_URL", ""))
     ap.add_argument(
-        "--token-file", default=os.environ.get("TURSO_QUEUE_TOKEN_FILE", "")
+        "--token-file", action=_Once, default=os.environ.get("TURSO_QUEUE_TOKEN_FILE", "")
     )
-    ap.add_argument("--fleet", default=os.environ.get("FLEET_BIN", "fleet"))
-    ap.add_argument("--broker-url", default=os.environ.get("REPO_QUEUE_BROKER_URL", ""))
+    ap.add_argument("--fleet", action=_Once, default=os.environ.get("FLEET_BIN", "fleet"))
+    ap.add_argument("--broker-url", action=_Once, default=os.environ.get("REPO_QUEUE_BROKER_URL", ""))
     ap.add_argument(
-        "--queue-token-file", default=os.environ.get("REPO_QUEUE_TOKEN_FILE", "")
+        "--queue-token-file", action=_Once, default=os.environ.get("REPO_QUEUE_TOKEN_FILE", "")
     )
     ap.add_argument(
         "--fixture",
+        action=_Once,
         help="JSON fixture replacing the store and enqueue path (offline/tests)",
     )
     ap.add_argument(
         "--quota-file",
+        action=_Once,
         default=os.environ.get("EVENT_DRAIN_QUOTA_FILE", ""),
         help='JSON quota record ({"current": ..., "projected": ...}) sourcing the report\'s quota lines; env EVENT_DRAIN_QUOTA_FILE',
     )
     ap.add_argument(
-        "--now", help="ISO8601 timestamp to stamp the drain with (default: now, UTC)"
+        "--now", action=_Once, help="ISO8601 timestamp to stamp the drain with (default: now, UTC)"
     )
     args = ap.parse_args(argv)
 
-    now_iso = args.now or queue_now()
+    for name in (
+        "turso_url", "token_file", "fleet", "broker_url",
+        "queue_token_file", "fixture", "quota_file", "now",
+    ):
+        value = getattr(args, name)
+        if value is not None and value != "" and value != value.strip():
+            print(f"--{name.replace('_', '-')} value is padded: {value!r}", file=sys.stderr)
+            return 2
+    for name in ("fixture", "quota_file", "now", "fleet"):
+        if getattr(args, f"_seen_{name}", False) and getattr(args, name) == "":
+            print(f"empty --{name.replace('_', '-')} value", file=sys.stderr)
+            return 2
+    if args.all_kinds and args.kinds:
+        print("--all-kinds and --kind are mutually exclusive", file=sys.stderr)
+        return 2
+    if args.kinds and len(set(args.kinds)) != len(args.kinds):
+        print("duplicate --kind", file=sys.stderr)
+        return 2
+    try:
+        now_iso = checked_now(args.now) if args.now else queue_now()
+    except FixtureError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     quota = None
     if args.quota_file:
         try:
@@ -1000,10 +1119,15 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError) as exc:
             print(f"fixture unreadable: {exc}", file=sys.stderr)
             return 2
-        store = FixtureStore(fixture.get("events", []), fixture.get("watermarks", {}))
+        try:
+            events, watermarks, fixture_quota = validate_fixture(fixture)
+        except FixtureError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        store = FixtureStore(events, watermarks)
         enqueuer = RecordingEnqueuer()
         if quota is None:
-            quota = fixture.get("quota")
+            quota = fixture_quota
     else:
         token = ""
         if args.token_file:

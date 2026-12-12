@@ -34,7 +34,12 @@ root="${2:-}"
 manifest="${3:-}"
 src="${4:-}"
 
-if [ -z "$cmd" ] || [ -z "$root" ] || [ -z "$manifest" ]; then
+case "$cmd" in
+snapshot) [ "$#" -eq 3 ] || { echo "usage: $0 snapshot <repo-root> <manifest-file>" >&2; exit 2; } ;;
+verify) [ "$#" -eq 4 ] || { echo "usage: $0 verify <repo-root> <manifest-file> <flake-source-dir>" >&2; exit 2; } ;;
+*) echo "usage: $0 snapshot|verify <repo-root> <manifest-file> [flake-source-dir]" >&2; exit 2 ;;
+esac
+if [ -z "$root" ] || [ -z "$manifest" ]; then
   echo "usage: $0 snapshot|verify <repo-root> <manifest-file> [flake-source-dir]" >&2
   exit 2
 fi
@@ -65,6 +70,16 @@ digest_tree() {
   local tree="$1"
   (
     cd "$tree"
+    # Non-regular entries (FIFO/socket/device) are divergence too: name
+    # them instead of silently skipping them in the manifest compare.
+    if ! find . ! -type d ! -type l ! -type f -print | grep -q .; then
+      :
+    else
+      find . ! -type d ! -type l ! -type f -print | LC_ALL=C sort | while IFS= read -r p; do
+        echo "source snapshot guard: non-regular entry in $tree: ${p#./}" >&2
+      done
+      return 1
+    fi
     find . -type l -o -type f | LC_ALL=C sort | while IFS= read -r p; do
       rel="${p#./}"
       if [ -L "$p" ]; then
@@ -82,6 +97,14 @@ digest_tree() {
 
 case "$cmd" in
 snapshot)
+  # A manifest target that exists but is not a regular file (directory,
+  # FIFO, dangling symlink) must refuse up front (#23764): mv would drop
+  # the tmp manifest INTO a directory and report success with no manifest
+  # at the named path.
+  if { [ -e "$manifest" ] || [ -L "$manifest" ]; } && [ ! -f "$manifest" ]; then
+    echo "source snapshot guard: manifest target '$manifest' exists and is not a regular file" >&2
+    exit 2
+  fi
   # The flake source copy contains the git-tracked files of pkgs/id;
   # manifest exactly that set so ignored build residue in a dirty local
   # tree cannot false-positive. In CI the checkout is clean, so this is
@@ -103,6 +126,11 @@ snapshot)
           fi
           if [ -L "$rel" ]; then
             printf 'LINK %s  %s\n' "$(readlink "$rel")" "$rel"
+          elif [ ! -f "$rel" ]; then
+            # Tracked path replaced by a FIFO/socket/device in the
+            # worktree: sha256sum would hang forever (#23764).
+            echo "source snapshot guard: tracked file is not a regular file: $id_tree/$rel" >&2
+            exit 1
           else
             if ! sha256sum -- "$rel"; then
               echo "source snapshot guard: failed to digest tracked file $id_tree/$rel" >&2
@@ -127,6 +155,22 @@ verify)
     echo "source snapshot guard: flake source dir '${src}' not found" >&2
     exit 2
   fi
+  # The source dir must be the nix store copy, never the checkout
+  # tree itself (#23946): verifying pkgs/id against its own snapshot
+  # certifies nothing about the copy the build receives, and a
+  # mis-derived store path (the #1569 wiring-slip family) would pass
+  # vacuously. Resolve symlinks (pwd -P, as root already is) so the
+  # symlink spelling of the checkout is refused too.
+  if ! src="$(cd "$src" 2>/dev/null && pwd -P)"; then
+    echo "source snapshot guard: flake source dir '${src}' not found" >&2
+    exit 2
+  fi
+  case "$src" in
+  "$id_tree" | "$id_tree"/*)
+    echo "source snapshot guard: flake source dir '$src' is the checkout tree itself — refusing to verify the checkout against its own snapshot" >&2
+    exit 2
+    ;;
+  esac
   if [ ! -f "$manifest" ]; then
     echo "source snapshot guard: manifest $manifest missing — run snapshot first" >&2
     exit 2
@@ -135,7 +179,15 @@ verify)
     echo "source snapshot guard: manifest $manifest is empty; refusing to verify an empty snapshot" >&2
     exit 2
   fi
-  actual="$(mktemp)"
+  # Guard the mktemp result before use and clean up after (#23946):
+  # an empty result under quota turns the redirect into a confusing
+  # failure, and an untrapped tmp manifest leaks on every verify.
+  actual="$(mktemp)" || actual=""
+  if [ -z "$actual" ] || [ ! -f "$actual" ]; then
+    echo "source snapshot guard: cannot create temporary manifest for verify" >&2
+    exit 2
+  fi
+  trap 'rm -f -- "$actual" "$actual.diff"' EXIT
   digest_tree "$src" >"$actual"
   if ! diff -u "$manifest" "$actual" >"$actual.diff"; then
     echo "::error::source snapshot mismatch — the nix build source copy of pkgs/id differs from the checkout snapshot:" >&2

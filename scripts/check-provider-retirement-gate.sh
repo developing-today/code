@@ -153,7 +153,15 @@ strip_disabled_providers() {
     }' "$1"
 }
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Resolve symlinks before anchoring (#23949): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would use the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "::error::check-provider-retirement-gate: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+repo_root="$(cd "$(dirname "$script_path")/.." && pwd)"
 
 configs=()
 providers=()
@@ -174,6 +182,13 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   -h | --help)
+    # Help must be the whole command line (#23808, #23807): remaining
+    # $# alone misses `provider --help`, where help is last.
+    if [[ $# -ne 1 || ${#providers[@]} -ne 0 || ${#configs[@]} -ne 0 || $allow_empty -ne 0 ]]; then
+      echo "::error::--help takes no other arguments." >&2
+      usage >&2
+      exit 2
+    fi
     usage
     exit 0
     ;;
@@ -211,9 +226,33 @@ if [[ ${#configs[@]} -gt 0 ]]; then
       echo "::error::Specified config file does not exist: $cfg" >&2
       exit 2
     fi
-    resolved_configs+=("$cfg")
+    # Dedup explicit configs (#23808): searching the same file twice
+    # inflates the violation count.
+    already=0
+    for existing in "${resolved_configs[@]}"; do
+      if [[ $existing == "$cfg" ]]; then
+        already=1
+        break
+      fi
+    done
+    if [[ $already -eq 0 ]]; then
+      resolved_configs+=("$cfg")
+    fi
   done
 else
+  # Explicitly-empty XDG/HOME must fail closed, not silently default
+  # via ${VAR:-...} and steer the gate away from the named location
+  # (#23808).
+  for var in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME HOME; do
+    if [[ -v $var && -z ${!var} ]]; then
+      echo "::error::$var is explicitly empty; refusing to default the config search path." >&2
+      exit 2
+    fi
+  done
+  if [[ -z ${HOME:-} ]]; then
+    echo "::error::HOME is unset; cannot resolve default config paths." >&2
+    exit 2
+  fi
   # Default paths checked for OpenCode configurations
   default_candidates=(
     "$repo_root/.opencode/opencode.jsonc"
@@ -229,6 +268,13 @@ else
     "$HOME/.local/state/opencode/opencode-runtime.jsonc"
   )
   for candidate in "${default_candidates[@]}"; do
+    # A candidate that exists but is not a regular file (FIFO,
+    # directory, dangling symlink) is an unchecked config, never a
+    # silent skip (#23807).
+    if [[ (-e $candidate || -L $candidate) && ! -f $candidate ]]; then
+      echo "::error::Default config candidate exists but is not a regular file: $candidate" >&2
+      exit 2
+    fi
     if [[ -f $candidate ]]; then
       already=0
       for existing in "${resolved_configs[@]}"; do

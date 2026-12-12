@@ -82,7 +82,10 @@ class _Reader:
                 self.error("expected an identifier")
             name = token.group()
             self.pos = token.end()
-        if not name.strip() or len(name.encode()) > 128:
+        # Exact spelling (#23666): internal spaces are supported, but
+        # padded/control spellings are lookalike keys, never identifiers.
+        if not name or name != name.strip() or not name.isprintable() \
+                or len(name.encode()) > 128:
             self.error("expected a nonblank identifier of at most 128 bytes")
         return name
 
@@ -129,7 +132,13 @@ class _Reader:
 
 def parse(text: str) -> Pattern:
     """Parse MATCH (a)-[e:TYPE]->(b) [WHERE ...] RETURN ... [LIMIT n]."""
-    if not isinstance(text, str) or len(text) > _MAX_QUERY or len(text.encode()) > _MAX_QUERY:
+    if not isinstance(text, str) or len(text) > _MAX_QUERY:
+        raise ValueError("expected a MATCH query of at most 16 KiB")
+    try:
+        size = len(text.encode())
+    except UnicodeEncodeError:
+        raise ValueError("expected a MATCH query of at most 16 KiB") from None
+    if size > _MAX_QUERY:
         raise ValueError("expected a MATCH query of at most 16 KiB")
     r = _Reader(text)
     if not r.keyword("MATCH"):
@@ -162,7 +171,12 @@ def parse(text: str) -> Pattern:
                 r.error("at most 16 filters")
             name, field = r.field(bound)
             r.expect("=")
-            filters.append((name, field, r.scalar()))
+            value = r.scalar()
+            if any((name, field) == (seen_name, seen_field)
+                   and (type(value) is not type(seen_value) or value != seen_value)
+                   for seen_name, seen_field, seen_value in filters):
+                r.error("contradictory filter field")
+            filters.append((name, field, value))
             if not r.keyword("AND"):
                 break
     if not r.keyword("RETURN"):

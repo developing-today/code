@@ -139,10 +139,22 @@ done
 [[ $worker =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || usage_error "invalid worker name"
 [[ $commit =~ ^[0-9a-fA-F]{40}$ ]] || usage_error "commit must be a full 40-character SHA"
 [[ $health_url =~ ^https://[^[:space:]]+$ ]] || usage_error "health URL must be an HTTPS URL without whitespace"
-[[ $attempts =~ ^[1-9][0-9]*$ ]] && ((attempts <= 100)) || usage_error "attempts must be in 1..100"
-[[ $delay_seconds =~ ^[0-9]+$ ]] && ((delay_seconds <= 60)) || usage_error "delay-seconds must be in 0..60"
-[[ -x $wrangler_bin ]] || usage_error "wrangler binary is not executable"
-[[ -x $curl_bin ]] || usage_error "curl binary is not executable"
+# Length-bound before arithmetic (#23755): an overflowing literal wraps
+# in bash arithmetic and would pass the range check.
+[[ $attempts =~ ^[1-9][0-9]{0,2}$ ]] && ((attempts <= 100)) || usage_error "attempts must be in 1..100"
+[[ $delay_seconds =~ ^[0-9]{1,2}$ ]] && ((delay_seconds <= 60)) || usage_error "delay-seconds must be in 0..60"
+[[ -f $wrangler_bin && -x $wrangler_bin ]] || usage_error "wrangler binary is not an executable regular file"
+[[ -f $curl_bin && -x $curl_bin ]] || usage_error "curl binary is not an executable regular file"
+# The output file is appended only after promotion, so validate it now
+# (#23755): a FIFO/directory/symlink there must fail before deployment.
+if [[ -z $github_output || $github_output == -* || -L $github_output ]]; then
+  usage_error "github-output must be a regular file path"
+elif [[ -e $github_output ]]; then
+  [[ -f $github_output && -w $github_output ]] || usage_error "github-output is not a writable regular file"
+else
+  output_dir="$(dirname -- "$github_output")"
+  [[ -d $output_dir && -w $output_dir ]] || usage_error "github-output directory does not exist or is not writable"
+fi
 if [[ $seen_secrets_file == true ]]; then
   [[ -f $secrets_file && ! -L $secrets_file ]] || usage_error "secrets file must be a regular, non-symlink file"
 fi

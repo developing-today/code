@@ -1303,5 +1303,45 @@ class VerdictCoverageTest(unittest.TestCase):
         )
 
 
+
+
+class FixtureBoundaryTests23928(unittest.TestCase):
+    """#23928: fixture presence by flag, not truthiness; --now strict."""
+
+    def _run(self, td, fixture_text, now="2026-11-08T13:00:00Z"):
+        td = Path(td)
+        fixture = td / "fixture.json"
+        if fixture_text is not None:
+            fixture.write_text(fixture_text)
+        return check_coverage.main([
+            "--fixture", str(fixture),
+            "--state-dir", str(td / "state"),
+            "--token-file", str(td / "no-token"),
+            "--now", now,
+        ])
+
+    def test_empty_and_nonobject_fixture_never_fall_through_to_live(self):
+        # With no token file present, live mode would also exit 2 — so
+        # assert no state/report is written and the fixture error path
+        # is taken for every malformed shape.
+        for bad in ("{}", "[]", '"x"', '{"issues": {}}', '{"coverage": {}}',
+                    "not json"):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(self._run(td, bad), 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+    def test_missing_fixture_exits_2_not_traceback(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(self._run(td, None), 2)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_garbage_and_future_now_exit_2(self):
+        good = json.dumps({"issues": {}, "coverage": {}})
+        for bad in ("garbage", "2999-01-01T00:00:00Z", ""):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(self._run(td, good, now=bad), 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+
 if __name__ == "__main__":
     unittest.main()

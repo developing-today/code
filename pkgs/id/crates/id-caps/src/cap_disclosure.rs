@@ -115,6 +115,73 @@ impl CapabilityDisclosure {
     }
 }
 
+/// Identity of a release and the exact program artifact it contains.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReleaseAuditTarget {
+    /// BLAKE3 digest of the release record.
+    pub release: [u8; 32],
+    /// BLAKE3 digest of the program bytes scanned.
+    pub program: [u8; 32],
+}
+
+/// A scan and the caller-verified identities associated with it.
+#[derive(Clone, Copy, Debug)]
+pub struct BoundCapabilityScan<'a> {
+    /// Release and program the analyzer ran against.
+    pub target: ReleaseAuditTarget,
+    /// BLAKE3 digest of the analyzer and configuration artifact.
+    pub analyzer: [u8; 32],
+    /// Derived capability evidence.
+    pub used: &'a UsedCaps,
+}
+
+/// Why a release-specific audit report could not be assembled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReleaseDisclosureError {
+    /// The supplied scan was for another release or program.
+    TargetMismatch,
+    /// The requested or discovered capability names failed validation.
+    Disclosure(DisclosureError),
+}
+
+/// Serialize-only audit envelope. This matches provided digests but does not
+/// authenticate the caller, verify signatures, or admit capabilities.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReleaseCapabilityDisclosure {
+    format: &'static str,
+    release_blake3: String,
+    program_blake3: String,
+    analyzer_blake3: Option<String>,
+    disclosure: CapabilityDisclosure,
+}
+
+impl ReleaseCapabilityDisclosure {
+    /// Bind a requested set to optional analysis for the same release and
+    /// program. A missing scan stays unknown, with no analyzer attributed.
+    ///
+    /// # Errors
+    /// Refuses a mismatched scan first, then applies the ordinary capability
+    /// disclosure checks. The caller must validate provenance before use.
+    pub fn from_bound_scan(
+        target: ReleaseAuditTarget,
+        requested: BTreeSet<String>,
+        scan: Option<BoundCapabilityScan<'_>>,
+    ) -> Result<Self, ReleaseDisclosureError> {
+        if scan.is_some_and(|scan| scan.target != target) {
+            return Err(ReleaseDisclosureError::TargetMismatch);
+        }
+        let hex = |digest| blake3::Hash::from_bytes(digest).to_hex().to_string();
+        Ok(Self {
+            format: "id.release-capability-audit.v1",
+            release_blake3: hex(target.release),
+            program_blake3: hex(target.program),
+            analyzer_blake3: scan.map(|scan| hex(scan.analyzer)),
+            disclosure: CapabilityDisclosure::from_scan(requested, scan.map(|scan| scan.used))
+                .map_err(ReleaseDisclosureError::Disclosure)?,
+        })
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -176,6 +243,46 @@ mod tests {
             assert_eq!(
                 serde_json::to_value(disclosure).unwrap()["requested"]["caps"],
                 serde_json::to_value(&requested).unwrap(),
+            );
+        }
+    }
+
+    #[test]
+    fn release_audit_preserves_unknown_and_records_exact_scan_provenance() {
+        let target = ReleaseAuditTarget { release: [1; 32], program: [2; 32] };
+        let missing = ReleaseCapabilityDisclosure::from_bound_scan(target, BTreeSet::new(), None).unwrap();
+        let value = serde_json::to_value(missing).unwrap();
+        assert_eq!(value["format"], "id.release-capability-audit.v1");
+        assert_eq!(value["release_blake3"], "01".repeat(32));
+        assert_eq!(value["program_blake3"], "02".repeat(32));
+        assert!(value["analyzer_blake3"].is_null());
+        assert_eq!(value["disclosure"]["discovered_used"], serde_json::json!({"state":"unknown"}));
+
+        let derived = scan(set(&["time.now"]), true, false);
+        let bound = BoundCapabilityScan { target, analyzer: [3; 32], used: &derived };
+        let report =
+            ReleaseCapabilityDisclosure::from_bound_scan(target, set(&["time.now"]), Some(bound))
+                .unwrap();
+        let value = serde_json::to_value(report).unwrap();
+        assert_eq!(value["analyzer_blake3"], "03".repeat(32));
+        assert_eq!(
+            value["disclosure"]["discovered_used"],
+            serde_json::json!({"state":"certified","caps":["time.now"]}),
+        );
+    }
+
+    #[test]
+    fn release_audit_rejects_a_different_release_or_program() {
+        let target = ReleaseAuditTarget { release: [1; 32], program: [2; 32] };
+        let derived = scan(set(&["time.now"]), true, false);
+        for mismatched in [
+            ReleaseAuditTarget { release: [9; 32], ..target },
+            ReleaseAuditTarget { program: [9; 32], ..target },
+        ] {
+            let bound = BoundCapabilityScan { target: mismatched, analyzer: [3; 32], used: &derived };
+            assert_eq!(
+                ReleaseCapabilityDisclosure::from_bound_scan(target, set(&["time.now"]), Some(bound)),
+                Err(ReleaseDisclosureError::TargetMismatch),
             );
         }
     }

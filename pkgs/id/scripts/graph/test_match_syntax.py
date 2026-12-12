@@ -83,3 +83,37 @@ class MatchSyntaxTests(unittest.TestCase):
             patterns._validate_pattern(empty)
         patterns._validate_pattern(
             Pattern("a", "e", "b", None, "out", [], [("a", "id")], 100))
+
+    def test_duplicate_filters_and_surrogates_refused(self):
+        # Oracle (#23506): contradictory filters on one field refused;
+        # unencodable text is the parser's ValueError.
+        parse("MATCH (a)-[e]->(b) WHERE a.x = 1 AND b.x = 2 RETURN a")
+        parse("MATCH (a)-[e]->(b) WHERE a.x = 1 AND a.x = 1 RETURN a")
+        for bad in ("MATCH (a)-[e]->(b) WHERE a.x = 1 AND a.x = 2 RETURN a",
+                    "MATCH (a)-[e]->(b) WHERE a.x = TRUE AND a.x = 1 RETURN a",
+                    "MATCH (a)-[e]->(b) WHERE a.x = '\ud800' RETURN a"):
+            with self.assertRaises(ValueError) as caught:
+                parse(bad)
+            self.assertNotIsInstance(caught.exception, UnicodeEncodeError)
+
+    def test_padded_and_control_identifiers_are_refused(self):
+        # Oracle (#23666): padded/control variable, relation and field
+        # spellings fail closed; internal spaces stay valid.
+        for bad in ("MATCH (` a`)-[e:near]->(b) RETURN a.id",
+                    "MATCH (a)-[e:` near `]->(b) RETURN a.id",
+                    "MATCH (a)-[e:near]->(b) RETURN a.` id `",
+                    "MATCH (a)-[e:`near\x01`]->(b) RETURN a.id",
+                    "MATCH (a)-[e:near]->(b) RETURN a.`id\x00x`"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse(bad)
+        self.assertEqual(
+            parse("MATCH (a)-[e:`user field`]->(b) RETURN a.id").relation,
+            "user field")
+        import patterns
+        good = parse("MATCH (a)-[e:near]->(b) RETURN a.id")
+        for mutate in ({"left": " a"}, {"relation": "near "},
+                       {"relation": "near\x01"},
+                       {"returns": [("a", " id")]}):
+            bad = Pattern(**{**good.__dict__, **mutate})
+            with self.subTest(mutate=mutate), self.assertRaises(ValueError):
+                patterns._validate_pattern(bad)

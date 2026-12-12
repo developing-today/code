@@ -54,9 +54,70 @@ class KeyParityGenerateTests(unittest.TestCase):
             with self.subTest(value=repr(value)), self.assertRaises(SystemExit):
                 MODULE.roc_str(value)
 
+    def test_roc_str_escapes_interpolation(self):
+        # Roc interpolation is ${...}; fixture text must stay literal.
+        self.assertEqual(MODULE.roc_str("a ${evil} b"), '"a \\u(24){evil} b"')
+        self.assertEqual(MODULE.roc_str("$x $$"), '"$x $$"')
+        self.assertEqual(MODULE.roc_str("$(evil)"), '"\\u(24)(evil)"')
+        self.assertEqual(
+            MODULE.event_expr({"unknown": "${evil}"}),
+            'EventUnknown("\\u(24){evil}")',
+        )
+
+    def test_scalar_key_must_be_one_character(self):
+        for scalar in ("", "ab", 123, None):
+            with self.subTest(scalar=scalar), self.assertRaises(SystemExit):
+                MODULE.event_expr(press(key={"scalar": scalar}))
+
     def test_expected_must_be_a_list(self):
         with self.assertRaises(SystemExit):
             MODULE.expected_expr("x")
+
+    def run_generator(self, corpus_text):
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp) / "corpus.json"
+            if isinstance(corpus_text, bytes):
+                corpus.write_bytes(corpus_text)
+            else:
+                corpus.write_text(corpus_text, encoding="utf-8")
+            key_roc = Path(tmp) / "Key.roc"
+            key_roc.write_text("# fixture\n", encoding="utf-8")
+            return subprocess.run(
+                [sys.executable,
+                 str(Path(__file__).with_name("key-parity-generate.py")),
+                 str(corpus), str(key_roc), str(Path(tmp) / "out.roc")],
+                capture_output=True, text=True,
+            )
+
+    def test_extra_and_duplicate_keys_are_refused(self):
+        case = {"name": "c", "input": "a",
+                "expected": [press(key={"scalar": "a"})],
+                "browser": {"bytes": "a", "key": "a", "shiftKey": True}}
+        valid = json.dumps({"profile": "kitty-disambiguate-v1",
+                            "cases": [case] * 40})
+        self.assertEqual(self.run_generator(valid).returncode, 0)
+        extra_top = json.dumps({"cases": [case] * 40, "surprise": 1})
+        extra_case = json.dumps(
+            {"cases": [dict(case, bogus=2)] + [case] * 39})
+        extra_browser = json.dumps({"cases": [
+            dict(case, browser={"bytes": "a", "extra": 1})] + [case] * 39})
+        duplicate = ('{"cases": ' + json.dumps([case] * 40)
+                     + ', "cases": ' + json.dumps([case] * 40) + "}")
+        for text in (extra_top, extra_case, extra_browser, duplicate):
+            with self.subTest(text=text[:60]):
+                result = self.run_generator(text)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("key-parity-generate:", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_malformed_corpus_refuses_without_traceback(self):
+        for payload in ("{not json", b'{"cases": "\xff"}',
+                        "[" * 10000 + "]" * 10000):
+            with self.subTest(payload=repr(payload)[:40]):
+                result = self.run_generator(payload)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("key-parity-generate:", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
 
     def test_checked_in_corpus_still_generates(self):
         corpus = Path(__file__).parents[3] / "doc/kitty-disambiguate-v1-fixtures.json"
