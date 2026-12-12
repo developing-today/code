@@ -109,6 +109,13 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
     for manifest_path in sorted(manifest_paths, key=lambda path: path.as_posix()):
         folder = manifest_path.parent
         resolved_folder = folder.resolve()
+        # Boundary (#23915): the roster mirrors immediate-child
+        # app.toml discovery; a nested or differently named manifest
+        # is not a packaged app declaration.
+        if manifest_path.name != "app.toml" or resolved_folder.parent != root:
+            raise RosterError(
+                f"{manifest_path}: manifest is not an immediate-child app.toml under {apps_root}"
+            )
         if not resolved_folder.is_relative_to(root):
             raise RosterError(f"{manifest_path}: app folder resolves outside {apps_root}")
         if not manifest_path.resolve().is_relative_to(root):
@@ -144,6 +151,8 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
         seen[app_id] = manifest_path
 
         program = manifest.get("program")
+        if program is not None and not isinstance(program, dict):
+            raise RosterError(f"{manifest_path}: program must be a table")
         if isinstance(program, dict) and "source" in program:
             source = program["source"]
             if (
@@ -162,6 +171,8 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
             source = "not declared"
 
         platforms = manifest.get("platforms")
+        if platforms is not None and not isinstance(platforms, dict):
+            raise RosterError(f"{manifest_path}: platforms must be a table")
         supported = platforms.get("supported", []) if isinstance(platforms, dict) else []
         if (
             not isinstance(supported, list)
@@ -173,10 +184,14 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
             )
 
         interfaces = manifest.get("interfaces", {})
-        if not isinstance(interfaces, dict) or not all(
-            isinstance(spec, dict) for spec in interfaces.values()
+        if (
+            not isinstance(interfaces, dict)
+            or not all(isinstance(spec, dict) for spec in interfaces.values())
+            or not all(HOST.fullmatch(name) for name in interfaces)
         ):
-            raise RosterError(f"{manifest_path}: expected a table per interface")
+            raise RosterError(
+                f"{manifest_path}: expected a table per interface, named as a host-style token"
+            )
 
         rows.append(
             {
@@ -287,6 +302,8 @@ def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> d
     _revision(revision)
     required_hosts = set(_str_list(hosts, "hosts"))
     required_interfaces = set(_str_list(interfaces, "interfaces"))
+    if not all(HOST.fullmatch(name) for name in required_hosts | required_interfaces):
+        raise RosterError("expected host/interface filters to be host-style tokens")
     matches = [
         {"id": row["id"], "hosts": row["hosts"], "interfaces": row["interfaces"]}
         for row in rows

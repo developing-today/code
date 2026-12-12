@@ -294,6 +294,35 @@ class AppRosterTests(unittest.TestCase):
             with self.assertRaises(RosterError):
                 scan_apps(self.apps)
 
+    def test_malformed_tables_interfaces_and_manifest_shape_fail_closed(self):
+        # Boundary (#23915): non-table platforms/program must not
+        # silently degrade to no hosts / not declared, interface
+        # names are host-style tokens, and only immediate-child
+        # app.toml manifests are packaged app declarations.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        for body in (
+            'platforms = "linux"\n[app]\nid = "alpha"\n',
+            'program = "x"\n[app]\nid = "alpha"\n',
+            '[app]\nid = "alpha"\n[interfaces."a b"]\n',
+            '[app]\nid = "alpha"\n[interfaces."c\\nd"]\n',
+        ):
+            manifest.write_text(body, encoding="utf-8")
+            with self.assertRaises(RosterError):
+                scan_apps(self.apps)
+        manifest.write_text('[app]\nid = "alpha"\n', encoding="utf-8")
+        nested = self.apps / "a" / "b"
+        nested.mkdir(parents=True)
+        (nested / "app.toml").write_text('[app]\nid = "b"\n', encoding="utf-8")
+        with self.assertRaisesRegex(RosterError, "immediate-child"):
+            scan_manifests([nested / "app.toml"], self.apps)
+        evil = self.apps / "alpha" / "evil.toml"
+        evil.write_text('[app]\nid = "alpha"\n', encoding="utf-8")
+        with self.assertRaisesRegex(RosterError, "immediate-child"):
+            scan_manifests([evil], self.apps)
+        rows, revision = scan_apps(self.apps)
+        with self.assertRaises(RosterError):
+            find_apps(rows, revision, [], ["a b"])
+
 
 if __name__ == "__main__":
     unittest.main()
