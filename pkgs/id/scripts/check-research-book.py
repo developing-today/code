@@ -2,6 +2,7 @@
 """Check ID research chapter navigation and linked files, optionally in a built book."""
 
 import argparse
+import os
 from pathlib import Path
 import re
 from urllib.parse import unquote, urlsplit
@@ -16,6 +17,8 @@ FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 
 def prose_lines(text):
     """Skip fenced code examples when checking headings, navigation and links."""
+    if not isinstance(text, str):
+        raise ValueError("prose text must be a string")
     fence = ""
     for number, line in enumerate(text.splitlines(), 1):
         marker = FENCE.match(line)
@@ -30,6 +33,15 @@ def prose_lines(text):
 
 
 def check(rendered):
+    if rendered is not None:
+        if not isinstance(rendered, (str, os.PathLike)):
+            raise ValueError("rendered book path must be a filesystem path")
+        text = os.fspath(rendered)
+        if not isinstance(text, str) or not text or "\x00" in text:
+            raise ValueError("rendered book path must be a non-empty filesystem path")
+        rendered = Path(text)
+        if not rendered.is_dir():
+            raise ValueError(f"rendered book directory does not exist: {rendered}")
     errors = []
     titles = {}
     for line in (BOOK / "SUMMARY.md").read_text().splitlines():
@@ -97,4 +109,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--rendered", type=Path, metavar="DIR",
                         help="also check the static files installed by the ID docs build")
-    check(parser.parse_args().rendered)
+    try:
+        check(parser.parse_args().rendered)
+    except ValueError as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
