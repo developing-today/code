@@ -391,6 +391,22 @@ main:has(.keypad) #surface .screen-grid {
   }
 }
 
+#progress {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+#progress button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding-inline: 8px;
+}
+#progress-note {
+  color: var(--accent);
+}
+#progress small {
+  color: var(--muted);
+}
+
 [data-midway] #surface .illustrated {
   width: 100%;
   text-align: center;

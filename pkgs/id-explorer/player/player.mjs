@@ -479,6 +479,94 @@ function gameShelf() {
   };
 }
 
+// One explicit device save per app version. Only the Roc guest's snapshot
+// is serialized. Form drafts, the public discussion panel and publisher
+// identity never enter the save. The Midway edition keeps its own slots.
+function localProgress(instantiate) {
+  // Host-scheduled alarms and the launcher catalog are not guest state.
+  if (meta.permissions?.includes("schedule.at") || id === "launchpad" ||
+      id === "lending" || id === "basalt-borough") return;
+  const slot = "id-progress/v1/"+id+"/"+meta.version;
+  const save = $("save-local"), load = $("load-local"), forget = $("forget-local");
+  const notice = $("progress-note");
+  let stored = null;
+  try { stored = localStorage.getItem(slot); } catch {}
+  const busy = value => {
+    save.disabled = value;
+    load.disabled = forget.disabled = value || stored === null;
+  };
+  $("progress").hidden = false;
+  busy(false);
+  if (stored !== null) notice.textContent = "A save is available for this version.";
+
+  const validSeat = n=>Number.isInteger(n) && n >= 1 && n <= 4;
+  async function checkpoint(writing) {
+    busy(true);
+    try {
+      const value = writing ? {id,version:meta.version,player,seats:[...seated],state:app.snapshot()} : JSON.parse(stored);
+      if (value?.id !== id || value.version !== meta.version ||
+          !validSeat(value.player) || !Array.isArray(value.seats) ||
+          value.seats.length > 4 || !value.seats.every(validSeat) ||
+          typeof value.state !== "string" || !value.state || value.state === "{}") {
+        throw new Error("No usable snapshot.");
+      }
+      if (value.state.length > 512 * 1024) {
+        notice.textContent = "This session is too large to save or restore here.";
+        return;
+      }
+      // Guests may silently reset on bad input. Check canonical round-trip
+      // in an isolated instance before replacing a good slot or running app.
+      const candidate = await instantiate();
+      candidate.restore(value.state);
+      if (candidate.snapshot() !== value.state || !candidate.view()) throw new Error("Invalid snapshot.");
+      if (writing) {
+        stored = JSON.stringify(value);
+        try {
+          localStorage.setItem(slot,stored);
+          notice.textContent = "Progress saved in this browser.";
+        } catch {
+          notice.textContent = "Saved for this session only. Browser storage is unavailable.";
+        }
+      } else {
+        const previous = {app,player,paused,seats:[...seated]};
+        try {
+          app = candidate;
+          seated.clear();
+          for (player of value.seats) join();
+          player = value.player;
+          paused = parseTickIntervals(app.wants()).length > 0;
+          controls(paint());
+          $("seat").value = String(player);
+          notice.textContent = paused ? "Progress restored. Tap Resume to continue." : "Progress restored.";
+        } catch (error) {
+          ({app,player,paused} = previous);
+          seated.clear();
+          for (const seat of previous.seats) seated.add(seat);
+          controls(paint());
+          throw error;
+        }
+      }
+    } catch {
+      notice.textContent = writing ? "This app cannot save its current state." :
+        "This save could not be restored. Your session is unchanged.";
+    } finally {
+      busy(false);
+    }
+  }
+  save.onclick = ()=>checkpoint(true);
+  load.onclick = ()=>checkpoint(false);
+  forget.onclick = ()=>{
+    try {
+      localStorage.removeItem(slot);
+      notice.textContent = "Save removed. The current session is still open.";
+    } catch {
+      notice.textContent = "Cleared this session’s copy. Browser storage is unavailable.";
+    }
+    stored = null;
+    busy(false);
+  };
+}
+
 async function start() {
   if (id==="midway" && !edition) {
     document.title="Midway · Game library";
@@ -507,14 +595,15 @@ async function start() {
   const challenge = game && !edition ? new URL(location.href).searchParams.get("seed") : null;
   const seed = challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now());
   const url = "./apps/"+id+"-web.wasm";
-  if (!edition && portable.has(id)) {
+  if (!edition && !game) {
     // Keep one local copy of this guest so restoring needs no second fetch.
     const response = await fetch(url);
     if (!response.ok) throw new Error("Could not load the app.");
     const bytes = await response.arrayBuffer();
     const instantiate = () => WebWasmApp.instantiate(bytes,seed);
     app = await instantiate();
-    installSaves(meta,{
+    if (!portable.has(id)) localProgress(instantiate);
+    else installSaves(meta,{
       current:()=>app, instantiate,
       replace(candidate) {
         const previous = app;

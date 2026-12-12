@@ -416,6 +416,13 @@ async function exercise() {
     assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
     console.log("Verified touch",id);
   }
+  // Wait alone at the boundary, then move by keyboard for the falling case.
+  await open("cloud-cobbler");
+  for (const key of ["stitch","wait","wait","wait","wait"])
+    await page.tap('#keys [data-key="'+key+'"]');
+  assert.equal((await records()).outcome,"stitch-expired");
+  await page.press("#surface","ArrowRight");
+  assert.equal((await records()).phase,"fallen");
   await open("jira");
   await page.tap('[data-action="create_issue"]');
   await command("create Plan trip");

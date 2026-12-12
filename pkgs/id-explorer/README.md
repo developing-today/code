@@ -111,8 +111,25 @@ for private tenants, replication, recovery and Turso tradeoffs.
 
 Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
 from **App store** in Explorer. Search by title, namespace, capability or
-alias. Select a release or use the arrow keys and Enter. **Library** saves
-bookmarks in this browser profile. The release build reads every packaged ID app manifest. It fails if a
+alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
+in this store. They are private to the account. A browser-only save from an
+earlier version stays local until you choose **Sync this save**. Guest saves
+stay separate. The library follows the publisher's listing even if a default
+alias changes. **Updates** flags a change of version or package digest since
+the last save. **Mark reviewed** records the current release without running
+or downloading it. **My releases** includes group listings you can update.
+
+Open Chat or Forum in the public store, enter a room name and choose **Join
+room**. **Copy room link** shares the store listing and room together. Room
+names are public. Returning from a directory launch restores the old search,
+category and scroll position. On supported games and apps, Save and Restore
+use local browser storage. Those checkpoints are shared by users of the
+browser profile and are never uploaded to the library or the public graph.
+Use **Forget save** to remove a local checkpoint. Apps that support portable files
+show **Save & move** instead. Both types appear in **Saved in this browser**
+in the directory. Midway games keep their own slots.
+
+The release build reads every packaged ID app manifest. It fails if a
 browser target is missing. The two calculators share one downloadable
 offline edition. The Roc player loads only the selected module and keeps
 the session on this device. Atlas Notes uses a sample collection and
