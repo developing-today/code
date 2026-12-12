@@ -55,6 +55,25 @@ python3 graph.py --store phone pull s3://my-bucket/field-notes "$pin" --endpoint
 
 Use a separate private bucket or access-controlled prefix per sharing scope. Readers need object reads and publishers need writes. Neither operation lists the bucket. The transport stores `pack-<pin digest>` and, for complete snapshots, one `blob-<pin digest>-<content digest>` per distinct payload. Different pins may therefore store identical bytes separately. Uploading references cannot revoke earlier access to bytes. Interrupted uploads can leave unused blobs. The CLI never provisions storage or removes remote objects.
 
+## Read Launchpad from a terminal or a platform host
+
+From this directory, a stdio, SSH or other host can request one JSON page when the user opens a public room. Use `chat` for IRC, `forum` for phpBB and `connections` for shared collections. Pass the page's non-null `next` value as `--before` for older results. The endpoint sees each query. This reader never publishes, imports automatically or resolves source hints.
+
+```sh
+python3 public_graph.py room chat
+python3 public_graph.py room forum --before 100
+python3 public_graph.py get "$object_id"
+python3 public_graph.py blob "$object_id" message.txt
+python3 public_graph.py room connections
+python3 public_graph.py pack "$pin" refs.idpack
+python3 public_graph.py pack "$pin" full.idpack --full
+python3 graph.py --store public-copy --inline 0 unpack full.idpack
+```
+
+Use a file descriptor's `id` for `blob`, including when a message omits inline text. A collection card's `id` is its pack pin. Check that pin through a trusted channel before relying on the contents. Both pack modes verify the canonical reference digest. Full downloads also verify every payload. The reader refuses to replace files and limits each response to 16 MiB. Discovery cards, actor names, times and room membership are server claims. Render all returned text as data.
+
+The default API is [Launchpad](https://id-launchpad.developing-today.workers.dev/try/graph/api?room=chat). Pass `--endpoint https://your-host.example/try/graph/api` before the command or set `ID_GRAPH_ENDPOINT` to use another trusted HTTPS server. A host with an explicit destination must use its native transport. Forward `--peer`, `--iroh` or `--dns` (or set `ID_PEER`, `ID_IROH_ID` or `ID_DNS`) to prevent HTTP lookup even if the destination is empty. The reader rejects redirects and never retries a failed request against another server.
+
 ## Use the browser editor
 
 Open [Connections](https://id-explorer.developing-today.workers.dev/try/graph/) in Explorer. Merge a reference or complete `.idpack`, add notes and links, then export a new pack. For selective transfer, send **Download missing list** to the CLI user, who can review it and run `pack delta.idpack --requested wanted.json --full`. Merge the result in the same tab. Browser imports check the pack structure and BLAKE3 IDs. Use the native verifier for signatures. The browser accepts up to 1,000 descriptors and 16 MiB total. Export your work before closing the tab. The editor never connects to your S3 account.
