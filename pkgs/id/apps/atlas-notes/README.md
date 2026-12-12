@@ -30,6 +30,12 @@ id-atlas-notes --port 18690 --session-atlas-binary /path/to/atlas-search
 
 Use either host as above. The serial server keeps at most one temporary SQLite FTS database and one Atlas process. It indexes only published, current revisions allowed by ID for this reader. Repeated searches of the same visible content and scope reuse the index. A reader change replaces it at the next search. Publishing or changing grants discards it immediately. Revocation clears outstanding search receipts, so granting access again requires a fresh search. Empty scopes need no database. The Rust contract checks ranked candidates and rechecks access on open and export. Provider failure returns unavailable with no receipt. The next search can rebuild the index. This local example still uses sample notes and demo accounts.
 
+## Identical text in several publications
+
+For two permitted notes containing the same text, the temporary index stores one searchable chunk and retains both publication IDs. The provider expands each ranked chunk in source, revision and publication order. ID checks the candidates before the service applies the ten-hit limit. Each result keeps its own links and exact revision for open and export. An inaccessible copy never enters the index or the occurrence list.
+
+This follows [Atlas occurrence tracking](../../../atlas-search/book/concepts/corpus-and-provenance.md). The synthetic adapter groups exact text and hashes its UTF-8 bytes locally. The hash is not a portable publication identifier. The host verifier exercises duplicate Unicode notes in an isolated copy of the sample notebook.
+
 ## Export one revision
 
 After searching, expand the result and choose **Export revision as JSON**. In the terminal, use `export 1 my-note.json` and select a new filename. Both hosts request a fresh permission check and save the same UTF-8 JSON bytes. Each record includes the format identifier `id.atlas-note.v1`, source and revision IDs, publication ID, and the original Unicode text. Downloaded snapshots stay with their recipients if the source grant is later revoked.

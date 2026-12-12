@@ -48,9 +48,10 @@ async function inspectFirst(page: Page) {
 
 type RevocationService = { child: ChildProcess; url: string; port: number };
 
-async function startRevocationService(statePath: string, port = 0): Promise<RevocationService> {
+async function startRevocationService(
+  statePath: string, port = 0, script = process.env.ATLAS_NOTES_SERVICE_SCRIPT,
+): Promise<RevocationService> {
   const atlas = process.env.ATLAS_NOTES_SESSION_ATLAS;
-  const script = process.env.ATLAS_NOTES_SERVICE_SCRIPT;
   const access = process.env.ID_ATLAS_NOTES_ACCESS;
   const contract = process.env.ID_ATLAS_NOTES_CONTRACT;
   if (!script || !access || !contract) throw new Error("Atlas Notes revocation host paths are missing");
@@ -302,6 +303,75 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     console.log("Browser receipt: grant, search, open, revoke, stale denial, restart denial; note-b@r1 remained hidden from Reader B.");
     await owner.close();
     await reader.close();
+  } finally {
+    await stopRevocationService(service);
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("identical Unicode text keeps each permitted publication in both hosts", async ({ page }) => {
+  const script = process.env.ATLAS_NOTES_DUPLICATE_SCRIPT;
+  test.skip(!script, "Run verify_hosts.sh for the duplicate publication fixture");
+  const work = mkdtempSync(join(tmpdir(), "id-notes-copies-"));
+  const state = join(work, "grants.json");
+  let service = await startRevocationService(state, 0, script);
+  const terminal = (input: string) => {
+    const result = spawnSync(process.env.ID_ATLAS_NOTES_CONTRACT!, ["text", "--port", String(service.port)], {
+      cwd: work, encoding: "utf8", timeout: 15000, input: input + "\nquit\n",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout;
+  };
+  try {
+    const revisions = [
+      { source_id: "note-a", revision_id: "r2", publication: "pub-a2" },
+      { source_id: "note-b", revision_id: "r1", publication: "pub-b1" },
+    ];
+    await page.goto(new URL("/atlas-notes", service.url).href);
+    await expect(page.getByRole("status")).toContainText("Reader A ID session active");
+    expect(terminal("publish\ngrant")).toContain("Granted Reader B");
+    await search(page, "orchard");
+    await expect(page.locator("summary")).toHaveText(["note-a · r2", "note-b · r1"]);
+    const output = terminal("search orchard\nopen 1\nexport 1 a.json\nopen 2\nexport 2 b.json");
+    for (const [i, { source_id, revision_id, publication }] of revisions.entries()) {
+      expect(output).toContain("Opened: " + source_id + " @ " + revision_id);
+      const details = page.locator("details").nth(i);
+      await details.locator("summary").click();
+      await details.getByRole("button", { name: "Open exact revision" }).click();
+      await expect(page.locator("#provenance")).toHaveText("Provenance: " + publication);
+      await expect(page.locator("#text")).toHaveText("Orchard café — 東京");
+      const pending = page.waitForEvent("download");
+      await details.getByRole("button", { name: "Export revision as JSON" }).click();
+      const path = join(work, "web-" + i + ".json");
+      await (await pending).saveAs(path);
+      const bytes = readFileSync(path);
+      expect(bytes.equals(readFileSync(join(work, i === 0 ? "a.json" : "b.json")))).toBe(true);
+      expect(JSON.parse(bytes.toString("utf8"))).toEqual({
+        format: "id.atlas-note.v1", source: { source_id, revision_id },
+        provenance_id: publication, text: "Orchard café — 東京",
+      });
+    }
+    await page.getByLabel("ID session").selectOption("reader-b");
+    await expect(page.getByRole("status")).toContainText("Reader B session active");
+    await search(page, "orchard");
+    await expect(page.locator("summary")).toHaveText(["note-a · r2"]);
+    await inspectFirst(page);
+    await expect(page.locator("details li")).toHaveCount(0);
+    expect(terminal("revoke\ngrant")).toContain("Granted Reader B");
+    for (const [name, action] of [["Export revision as JSON", "export"], ["Open exact revision", "open"]]) {
+      const denied = page.waitForResponse(response => response.url().endsWith("/" + action));
+      await page.getByRole("button", { name }).click();
+      expect((await denied).status()).toBe(409);
+    }
+    await stopRevocationService(service);
+    service = await startRevocationService(state, 0, script);
+    expect(terminal("publish\nreader b\nsearch orchard\nopen 1")).toContain("Opened: note-a @ r2");
+    await page.goto(new URL("/atlas-notes", service.url).href);
+    await expect(page.getByRole("status")).toContainText("Reader A ID session active");
+    await page.getByLabel("ID session").selectOption("reader-b");
+    await expect(page.getByRole("status")).toContainText("Reader B session active");
+    await search(page, "orchard");
+    await expect(page.locator("summary")).toHaveText(["note-a · r2"]);
   } finally {
     await stopRevocationService(service);
     rmSync(work, { recursive: true, force: true });
