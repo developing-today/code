@@ -14,7 +14,9 @@ def _require(ok: bool) -> None:
 
 
 def _label(value) -> None:
-    _require(isinstance(value, str) and value.strip()
+    # Exact spelling (#23646): padded labels are lookalike keys distinct
+    # from the unpadded name, so refuse leading/trailing whitespace.
+    _require(isinstance(value, str) and value == value.strip() and value
              and 1 <= len(value) <= 256 and value.isprintable())
 
 

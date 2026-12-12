@@ -127,3 +127,20 @@ class NamespaceBoundTests(unittest.TestCase):
             resolve(policy, ALICE, "chat", visible)
         visible.discard(FIRST)
         self.assertIsNone(resolve(policy, ALICE, "chat", visible))
+
+
+class PaddedLabelTests(unittest.TestCase):
+    def test_padded_labels_are_refused(self):
+        # Oracle (#23646): leading/trailing-space layer, binding and
+        # lookup spellings fail closed, never resolve as distinct keys.
+        for padded in (" chat", "chat ", " chat "):
+            with self.subTest(padded=padded):
+                with self.assertRaises(ValueError):
+                    resolve({ALICE: [layer("apps", **{padded: FIRST})]},
+                            ALICE, padded, {FIRST})
+                with self.assertRaises(ValueError):
+                    resolve({ALICE: [layer(padded, chat=FIRST)]},
+                            ALICE, "chat", {FIRST})
+                with self.assertRaises(ValueError):
+                    resolve({ALICE: [layer("apps", chat=FIRST)]},
+                            ALICE, padded, {FIRST})
