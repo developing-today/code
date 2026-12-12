@@ -2534,10 +2534,16 @@ mod save_publication_tests {
         assert!(body.contains("talk-page bindings"));
         assert!(body.contains("conflict"));
         assert!(body.contains("none is opened"));
-        assert!(body.contains("these distinct conversations"));
+        assert!(body.contains("This node can read 1 distinct conversation:"));
+        assert!(!body.contains("these distinct conversations"));
         assert!(!body.contains("more than one conversation"));
         assert_eq!(body.matches("/talk/threads?group=").count(), 1);
         assert!(body.contains(&conversation.to_hex()));
+
+        let other = p2panda_core::Hash::digest(b"another distinct conversation");
+        let body = disputed_object_threads_content(&object, &[conversation, other]);
+        assert!(body.contains("This node can read 2 distinct conversations:"));
+        assert_eq!(body.matches("/talk/threads?group=").count(), 2);
     }
 
     #[tokio::test]
