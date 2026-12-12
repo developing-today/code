@@ -23,3 +23,4 @@ while read -r app; do
   done
 done <<< "$games"
 node examples/roc-web-wasm/test/midway.mjs
+node examples/roc-web-wasm/test/loomdeep.mjs

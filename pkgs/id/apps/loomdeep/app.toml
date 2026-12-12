@@ -1,0 +1,21 @@
+[app]
+id = "loomdeep"
+name = "Loomdeep"
+version = "0.1.0"
+description = "Program a colony on a shared memory ring. Outcode a rival in the arena or build a deep settlement through years of winters."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/loomdeep"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/loomdeep-web.wasm"
+purity = "impure"
+permissions = ["players", "time.tick"]
