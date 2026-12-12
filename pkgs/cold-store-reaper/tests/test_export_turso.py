@@ -768,6 +768,9 @@ class TestDumpRepairFilter(unittest.TestCase):
         )
         self.assertEqual(self.run_filter(data), data)
 
+    def test_misescaped_schema_insert_outside_writable_schema_passes_unchanged(self):
+        self.assertEqual(self.run_filter(BROKEN_SCHEMA_INSERT), BROKEN_SCHEMA_INSERT)
+
     def test_quoteless_schema_literal_passes_byte_identical(self):
         data = (
             b"INSERT INTO sqlite_schema(type,name,tbl_name,rootpage,sql)"
@@ -845,6 +848,41 @@ class TestDumpRepairFilter(unittest.TestCase):
             b" VALUES('table','t','t',0,'CREATE TABLE t (x INTEGER)');\n"
         )
         self.assertEqual(self.run_filter(data), data)
+
+    def test_schema_looking_lines_inside_multiline_text_are_preserved_by_sqlite(self):
+        # #24338: the line-prefix lookahead used to mistake the schema
+        # INSERT inside this double-quoted TEXT value for a top-level
+        # repair candidate when the next line looked like a statement.
+        import sqlite3
+
+        fake_schema = (
+            BROKEN_SCHEMA_INSERT
+            + b"PRAGMA writable_schema=ON;\n"
+            b"INSERT INTO notes VALUES(2,'top-level-looking');\n"
+        )
+        data = (
+            b"BEGIN TRANSACTION;\n"
+            b"CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT);\n"
+            b'INSERT INTO notes VALUES(1, "before\n'
+            + fake_schema
+            + b'after");\nCOMMIT;\n'
+        )
+        filtered = self.run_filter(data)
+        results = []
+        for script in (data, filtered):
+            db = sqlite3.connect(":memory:")
+            db.executescript(script.decode())
+            rows = db.execute(
+                "SELECT id, CAST(body AS BLOB) FROM notes ORDER BY id"
+            ).fetchall()
+            schema = db.execute(
+                "SELECT type, name, tbl_name, sql FROM sqlite_schema "
+                "ORDER BY type, name"
+            ).fetchall()
+            results.append((rows, schema))
+            db.close()
+        self.assertEqual(filtered, data)
+        self.assertEqual(results[0], results[1])
 
     def run_filter_capped(self, data: bytes, cap: int) -> bytes:
         env = dict(os.environ, REPAIR_DUMP_MAX_CANDIDATE_BYTES=str(cap))
