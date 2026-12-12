@@ -50,7 +50,7 @@ fn declared_tag_compiles_and_an_undeclared_tag_is_rejected() {
 
     let (passed, positive) = run_roc(&compiler, &root.join("positive"), &fixture("Req74696D652E6E6F77"));
     println!("Declared request compiler result:\n{positive}");
-    assert!(passed && positive.contains("1 passed"), "{positive}");
+    assert!(passed && positive.contains("All (1) tests passed"), "{positive}");
 
     let (passed, negative) = run_roc(&compiler, &root.join("negative"), &fixture("ReqUnlisted"));
     println!("Undeclared request compiler result:\n{negative}");
