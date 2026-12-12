@@ -61,6 +61,7 @@ export function computeRecommendations<
   scoreName: string,
   overrides?: Record<string, Record<string, string | number | null>> | null,
   bandFractions?: number[] | null,
+  planPerspective?: boolean,
 ): {
   bands: Array<{
     members: T[];
@@ -129,6 +130,7 @@ export interface ProjectTaskSettings extends Record<string, number | string> {
   /** Multiplies measured time to first token; 1 preserves measured latency. */
   latencyFactor?: number;
 }
+export function fastestPercentileThreshold(times: Array<number | null | undefined>, percentile: number): number | null;
 export function projectTask(
   model: any,
   settings: ProjectTaskSettings,
