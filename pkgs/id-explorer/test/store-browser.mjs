@@ -103,7 +103,13 @@ async function exercise(browser, width) {
     assert.equal(launched.searchParams.get("app"),"irc");
     await page.frameLocator("#session").locator("body[data-state=ready]").waitFor();
     await command("leave","#stop");
-    await page.click("#all-apps");
+    await page.locator("#directory").waitFor();
+    assert.equal(await page.inputValue("#directory-search"),"messaging");
+    assert.equal(await page.inputValue("#directory-category"),"Social");
+    assert.equal(await page.locator('[data-tab=saved]').getAttribute("aria-pressed"),"true");
+    await page.selectOption("#directory-category","Games");
+    await page.fill("#directory-search","cloud cobbler");
+    await page.locator('#directory-list button[data-id="cloud-cobbler"]').waitFor();
     await page.keyboard.press("Escape");
     await page.locator("#directory").waitFor({state:"hidden"});
 
@@ -182,6 +188,12 @@ async function exercise(browser, width) {
     await communityRow.click();
     assert.equal(await page.locator("#player").isVisible(),false);
     await page.locator("#title").filter({hasText:name}).waitFor();
+
+    // Checking in to a download never redirects to a publisher site.
+    await command("ping","#launch");
+    assert.match(await page.locator("#external").innerText(),/Run the downloaded app/);
+    await command("leave","#stop");
+    await page.locator("#player").waitFor({state:"hidden"});
 
     // Oracle: both curation controls persist against the selected opaque ID.
     await command("feature", "#feature");

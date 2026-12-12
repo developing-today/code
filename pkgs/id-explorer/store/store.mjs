@@ -45,7 +45,48 @@ async function api(command) {
 }
 let app, data, visible, tab = "all", session;
 let saved = new Set();
-const key = () => "launchpad/" + data.actor.id;
+const key = () => "launchpad/" + data.actor.id + (community ? "/community" : "");
+let pins = new Map(), localSaves = new Set(), shelf = "saved", generation = 0;
+const rooms = new Map();
+let directoryState;
+function libraryState() {
+  pins = new Map((data.library || []).map(row=>[row.id,row]));
+  try { localSaves = new Set(JSON.parse(localStorage.getItem(key()) || "[]")); }
+  catch { localSaves = new Set(); }
+  saved = new Set([...pins.keys(),...localSaves]);
+}
+function updated(x) {
+  const pin = pins.get(x.id);
+  return pin && (pin.version !== x.version || pin.digest !== x.sha256);
+}
+function onShelf(x) {
+  if (shelf === "published") return data.namespaces.includes(x.namespace);
+  return shelf === "updates" ? updated(x) : saved.has(x.id);
+}
+async function bookmark(x, keep) {
+  const owner = data.actor.id;
+  const localOnly = localSaves.has(x.id) && !pins.has(x.id);
+  if (!data.actor.guest && (keep || !localOnly)) {
+    const result = await api({op:"bookmark", owner, id:x.id, saved:keep, version:x.version, digest:x.sha256});
+    if (data.actor.id !== owner) return;
+    if (keep) pins.set(x.id,{id:x.id,version:result.version,digest:result.digest});
+    else pins.delete(x.id);
+    data.library = [...pins.values()].sort((a,b)=>a.id<b.id?-1:1);
+  }
+  // Never upload old browser-only saves or a guest's choices implicitly.
+  if (data.actor.guest && keep) localSaves.add(x.id);
+  else localSaves.delete(x.id);
+  generation++;
+  saved = new Set([...pins.keys(),...localSaves]);
+  try { localStorage.setItem(key(),JSON.stringify([...localSaves])); }
+  catch { if (data.actor.guest || localOnly) report(new Error("Device storage unavailable. This change lasts for this tab.")); }
+  browse(x.id);
+}
+function roomLink(href, id) {
+  const url = new URL(withTarget(href),location.href);
+  if (rooms.has(id)) url.searchParams.set("room",rooms.get(id));
+  return url.href;
+}
 const aliases = item => Object.keys(data.aliases).filter(k=>data.aliases[k] === item.id);
 const short = id => id.startsWith("u-") ? id.slice(0,10) + "…" : id;
 const selected = () => visible.find(x=>x.id === app.snapshot());
@@ -99,7 +140,7 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "asteroids backgammon battleship bellhop-peak bricks bridge burrow cairn cells checkers chess chip8 codenames colony connect-four craps drift-salvage emberhold farkle faultline go hearts lantern-karts light-trails mancala orbit pacifism paddle-ball patience prism-quay reversi space-invaders spades switchback territory tic-tac-toe tide-lines trio-drop yacht"],
+  ["Games", "asteroids backgammon battleship bellhop-peak bricks bridge burrow cairn cells checkers chess cloud-cobbler chip8 codenames colony connect-four craps drift-salvage emberhold farkle faultline go hearts lantern-karts light-trails mancala orbit pacifism paddle-ball patience prism-quay reversi space-invaders spades switchback territory tic-tac-toe tide-lines trio-drop yacht"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
@@ -138,6 +179,10 @@ function renderDirectory() {
     const direct = x.namespace === "id" && x.shards === 1 && !!x.launch;
     const item = el("li");
     const row = button("",async ()=>{
+      if (direct) directoryState = {
+        tab, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
+        scroll:list.scrollTop, selected:x.id
+      };
       directory.close();
       tab = "all";
       $("#search").value = $("#platform").value = "";
@@ -155,21 +200,41 @@ function renderDirectory() {
   if (!rows.length) list.append(el("li","No matches. Try another category or a shorter search.","empty"));
   list.scrollTop = 0;
 }
-$("#all-apps").onclick = ()=>{
-  $("#directory-search").value = "";
+function openDirectory(state) {
+  const group = state ? $("#directory-category").value : "";
+  if (!state) $("#directory-search").value = "";
   const options = [...new Set(entries().map(category))].sort();
   $("#directory-category").replaceChildren(new Option("All categories",""),...options.map(x=>new Option(x,x)));
+  $("#directory-category").value = group;
   renderDirectory();
   directory.showModal();
-};
+  if (state) {
+    const list = $("#directory-list");
+    list.scrollTop = state.scroll;
+    [...list.querySelectorAll("button")].find(b=>b.dataset.id===state.selected)?.focus({preventScroll:true});
+  }
+}
+$("#all-apps").onclick = ()=>openDirectory();
 $("#directory-search").oninput = $("#directory-category").onchange = renderDirectory;
 $("#directory-close").onclick = ()=>directory.close();
 
 function browse(prefer = app.snapshot()) {
   const query = $("#search").value.trim().toLowerCase();
+  const library = $("#shelf");
+  library.hidden = tab !== "saved";
+  const signedIn = !data.actor.guest;
+  for (const b of library.querySelectorAll("button")) {
+    b.hidden = !signedIn && b.dataset.shelf !== "saved";
+    b.setAttribute("aria-pressed",String(b.dataset.shelf===shelf));
+    if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
+  }
+  $("#sync-label").textContent = !signedIn ? "Guest saves stay on this device." :
+    shelf === "published" ? "Releases you can update under your ID or a group." :
+    shelf === "updates" ? "Saved releases whose version or package changed." :
+    "New saves sync to this ID. App data stays on this device.";
   visible = data.listings.filter(x=>
     (tab === "all" || (tab === "featured" && x.featured) || (tab === "platform" && x.kind === "platform") ||
-       (tab === "saved" && saved.has(x.id))) &&
+       (tab === "saved" && onShelf(x))) &&
     (!$("#platform").value || x.platforms.includes($("#platform").value)) &&
     matches(x,query)
   ).sort((a,b)=>Number(b.featured)-Number(a.featured));
@@ -185,12 +250,19 @@ function browse(prefer = app.snapshot()) {
     const label = el("span");
     label.append(el("strong",x.title),el("small",short(x.namespace)+" / "+x.name));
     b.append(artwork(x,true), label);
-    if (x.featured) b.append(el("span","★","star"));
+    if (updated(x)) b.append(el("span","New","star"));
+    else if (x.featured) b.append(el("span","★","star"));
     return b;
   }));
   for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed",String(tab === b.dataset.tab));
   $("#prev").disabled = $("#next").disabled = visible.length < 2;
   show();
+  const cards = $("#cards"), current = cards.querySelector("[aria-current=true]");
+  if (current) {
+    const parent = cards.getBoundingClientRect(), rect = current.getBoundingClientRect();
+    if (rect.left < parent.left || rect.right > parent.right) cards.scrollLeft += rect.left - parent.left;
+    if (rect.top < parent.top || rect.bottom > parent.bottom) cards.scrollTop += rect.top - parent.top;
+  }
 }
 
 function choose(command) {
@@ -231,13 +303,18 @@ function show() {
   for (const b of $("#cards").children) b.setAttribute("aria-current",String(b.dataset.id === x?.id));
   root.replaceChildren();
   if (!x) {
-    root.append(el("p",tab === "saved" && !saved.size ? "Save a release to see it here on this device." : "No releases match these filters.","empty"));
+    let message = "No releases match these filters.";
+    if (tab === "saved" && !data.listings.some(onShelf)) {
+      message = shelf === "published" ? "Choose Publish to share your first release." :
+        shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
+    }
+    root.append(el("p",message,"empty"));
     return;
   }
   const url = new URL(location.href);
   url.search = new URLSearchParams({id:x.id});
   if (community) url.searchParams.set("community","1");
-  history.replaceState(null,"",withTarget(url.href));
+  history.replaceState(null,"",roomLink(url.href,x.id));
   const title = el("h1",x.title);
   title.id = "title";
   const body = el("div",null,"body");
@@ -258,20 +335,61 @@ function show() {
   if (x.filename && !x.hidden) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ Offline pair" : "↓ Download",
     ()=>download(x),"download",x.launch ? "" : "primary"));
   if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
-  actions.append(button(saved.has(x.id) ? "✓ Saved" : "+ Library",()=>{
-    if (saved.has(x.id)) saved.delete(x.id); else saved.add(x.id);
-    browse();
-    try { localStorage.setItem(key(),JSON.stringify([...saved])); } catch { throw new Error("Saved for this tab only."); }
-  }));
+  if (!x.hidden) {
+    const keep = !saved.has(x.id);
+    const save = button(keep ? "+ Library" : "✓ Saved",()=>bookmark(x,keep),"bookmark");
+    save.setAttribute("aria-pressed",String(!keep));
+    save.title = keep ? (data.actor.guest ? "Save on this device" : "Save to your ID") : "Remove from your library";
+    actions.append(save);
+    if (!data.actor.guest && !keep && !pins.has(x.id))
+      actions.append(button("Sync this save",()=>bookmark(x,true),"sync-save"));
+    if (updated(x)) {
+      body.append(el("p","Updated since you saved version "+pins.get(x.id).version+". Review the current release before downloading.","update"));
+      actions.append(button("Mark reviewed",()=>bookmark(x,true),"review"));
+    }
+  }
   body.append(actions);
   if (x.namespace !== "id") {
     body.append(el("small","Publisher upload · Check the file before running it." +
-      (x.launch ? " Opens "+new URL(x.launch).host : " Check in while using the downloaded app.")));
+      (x.launch ? " Opens "+new URL(x.launch).host : data.actor.guest ? " Sign in to check in." : " Check in while using the downloaded app.")));
   }
   if (x.video && !x.hidden) body.append(link("Watch video ↗",x.video));
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
+  for (const a of names.querySelectorAll("a")) a.href = roomLink(a.href,x.id);
+  if (accounts && (x.id === "irc" || x.id === "phpbb")) {
+    const fallback = x.id === "irc" ? "chat" : "forum";
+    const form = el("form",null,"room");
+    const input = el("input");
+    input.id = "room";
+    input.value = rooms.get(x.id) ?? fallback;
+    input.placeholder = fallback;
+    input.pattern = "[a-z0-9][a-z0-9_\\-]{0,47}";
+    input.required = true;
+    input.autocapitalize = "none";
+    input.title = "Use 1–48 lowercase letters, digits, hyphens or underscores. Start with a letter or digit.";
+    const label = el("label","Public room");
+    label.htmlFor = input.id;
+    const join = el("button","Join room");
+    form.append(label,input,join);
+    form.onsubmit = e=>{
+      e.preventDefault();
+      rooms.set(x.id,input.value);
+      show();
+      launch(x,1).catch(report);
+    };
+    input.oninput = ()=>{
+      $("#launch").disabled = true;
+      names.hidden = true;
+    };
+    body.append(form);
+    const share = button("Copy room link",async ()=>{
+      await navigator.clipboard.writeText(location.href);
+      share.textContent = "Copied";
+    },"share-room");
+    names.append(share);
+  }
   body.append(names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
   body.append(el("h2","Compatibility"),facts([
     ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
@@ -301,7 +419,15 @@ function show() {
 }
 
 async function refresh(id = app.snapshot()) {
-  data = await api();
+  const request = ++generation;
+  const latest = await api();
+  if (generation !== request) return;
+  if (latest.actor.id !== data.actor.id || latest.actor.admin !== data.actor.admin) {
+    location.reload();
+    return;
+  }
+  data = latest;
+  libraryState();
   const p = $("#platform"), before = p.value;
   p.replaceChildren(new Option("All platforms",""));
   for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) p.add(new Option(host,host));
@@ -384,43 +510,61 @@ async function launch(x,shard) {
   $("#playing").textContent = x.title + (x.shards > 1 ? " · Shard "+shard : "");
   frame.hidden = !local;
   external.hidden = local;
-  if (local) frame.src = withTarget(x.launch);
+  if (local) frame.src = roomLink(x.launch,x.id);
   else {
-    external.replaceChildren("You are opening a publisher’s site. End this launcher session when you finish.");
+    external.replaceChildren(x.launch ? "You are opening a publisher’s site. End this launcher session when you finish." :
+      "Checked in. Run the downloaded app on your device, then end this session when you finish.");
     if (x.launch) {
       const destination = link("Continue to "+new URL(x.launch).host+" ↗",x.launch);
       external.append(el("br"),destination);
     }
   }
-  session = data.actor.guest ? null : {id:x.id,shard};
+  session = data.actor.guest ? null : {id:x.id,shard,owner:data.actor.id};
   $("#player").showModal();
   if (session) await api({op:"ping",...session});
 }
 function leave() {
   $("#session").removeAttribute("src");
   $("#session").hidden = true;
-  if (!session) return;
+  const previous = directoryState;
+  directoryState = undefined;
+  if (previous) {
+    tab = previous.tab;
+    $("#search").value = previous.search;
+    $("#platform").value = previous.platform;
+    browse(previous.id);
+    openDirectory(previous);
+  }
   const s = session;
   session = null;
-  api({op:"leave",...s}).then(()=>refresh()).catch(report);
+  const done = s ? api({op:"leave",...s}) : Promise.resolve();
+  done.catch(report).then(()=>refresh()).catch(report);
 }
 $("#player").onclose = leave;
 $("#stop").onclick = ()=>$("#player").close();
 $("#close").onclick = ()=>$("#modal").close();
 window.addEventListener("pagehide",()=>{ if (session) { $("#player").close(); leave(); } });
 setInterval(()=>{
-  if (session) api({op:"ping",...session}).catch(report);
+  if (session) api({op:"ping",...session}).catch(e=>{ session = null; report(e); });
 },30000);
 
 async function start() {
   const params = new URLSearchParams(location.search);
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
-  try { saved = new Set(JSON.parse(localStorage.getItem(key()) || "[]")); } catch {}
+  libraryState();
+  for (const button of $("#shelf").querySelectorAll("button")) {
+    button.onclick = ()=>{
+      shelf = button.dataset.shelf;
+      $("#search").value = $("#platform").value = "";
+      browse();
+    };
+  }
   $("#notice").textContent = "";
   const alias = params.get("alias")?.normalize("NFC");
   const byName = data.listings.find(x=>x.namespace === params.get("namespace") &&
     x.name === params.get("name")?.normalize("NFC"));
   const id = byName?.id ?? (alias ? (Object.hasOwn(data.aliases,alias) ? data.aliases[alias] : "") : params.get("id"));
+  if ((id === "irc" || id === "phpbb") && params.has("room")) rooms.set(id,params.get("room"));
   if ((alias || id || params.has("namespace")) && !data.listings.some(x=>x.id === id)) {
     $("#notice").textContent = "Listing not found. Choose a release from the catalog.";
   }
@@ -455,7 +599,7 @@ async function start() {
   $("#search").oninput = $("#platform").onchange = ()=>browse();
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
-  for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{ tab = b.dataset.tab; browse(); };
+  for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{ tab = b.dataset.tab; if (tab === "saved") { shelf = "saved"; $("#search").value = $("#platform").value = ""; } browse(); };
   window.addEventListener("keydown",e=>{
     if ($("dialog[open]") || e.target.closest("input,select,textarea,button,a") || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -470,9 +614,20 @@ async function start() {
   setInterval(async ()=>{
     if (document.hidden || $("dialog[open]")) return;
     const x = selected();
-    if (!x) return;
     try {
-      const latest = (await api()).listings.find(row=>row.id === x.id);
+      const request = generation;
+      const snapshot = await api();
+      if (request !== generation || $("dialog[open]")) return;
+      if (snapshot.actor.id !== data.actor.id || snapshot.actor.admin !== data.actor.admin) return location.reload();
+      if (JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
+          (tab === "saved" && snapshot.listings.some(item=>updated(item) && !updated(data.listings.find(y=>y.id===item.id) || {})))) {
+        data = snapshot;
+        libraryState();
+        browse();
+        return;
+      }
+      if (!x) return;
+      const latest = snapshot.listings.find(row=>row.id === x.id);
       if (latest && selected() === x) {
         for (const k of ["active","users","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
         $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));

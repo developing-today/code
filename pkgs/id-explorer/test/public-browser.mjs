@@ -88,6 +88,9 @@ async function exercise(page, mf) {
     await page.goto(home);
     await page.locator("#title").waitFor();
     await signedIn(false);
+    // Device-only guest bookmarks stay out of the new account.
+    await page.click("#bookmark");
+    assert.deepEqual((await catalog()).library,[]);
     await page.click("#account");
     await page.click("#register");
     await signedIn(true);
@@ -95,6 +98,8 @@ async function exercise(page, mf) {
     assert.match(actor.id, /^u-[a-f0-9]{64}$/);
     assert.equal(actor.admin, false);
     assert.deepEqual(namespaces, [actor.id]);
+    assert.deepEqual((await catalog()).library,[]);
+    assert.equal(await page.locator("#bookmark").getAttribute("aria-pressed"),"false");
     const hasSession = async () => (await page.context().cookies(origin))
       .some(c => c.name === "__Host-launchpad" && c.secure && c.httpOnly && c.sameSite === "Strict");
     assert.ok(await hasSession(), "Expected a Secure HttpOnly session cookie");
@@ -130,6 +135,20 @@ async function exercise(page, mf) {
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download")]);
     assert.ok((await readFile(await download.path())).equals(bytes), "Downloaded bytes differ");
 
+    // Oracle: saved releases and publisher tools refer to the account,
+    // even after all browser-local bookmark data is gone.
+    await page.click("#bookmark");
+    await page.locator('#bookmark[aria-pressed=true]').waitFor();
+    assert.equal((await catalog()).library[0].id,item.id);
+    await page.evaluate(()=>localStorage.clear());
+    await page.reload();
+    await page.click('[data-tab=saved]');
+    await page.locator("#title").filter({hasText:name}).waitFor();
+    await page.click('[data-shelf=published]');
+    assert.equal(await page.locator("#cards button").count(),1);
+    await page.click('[data-shelf=updates]');
+    await page.getByText("No saved releases have changed.").waitFor();
+
     // Oracle: signing out clears the session and the same passkey brings
     // back exactly the original namespace, release and write access.
     await page.click("#account");
@@ -143,6 +162,29 @@ async function exercise(page, mf) {
     assert.equal(restored.actor.id, actor.id);
     assert.deepEqual(restored.namespaces, [actor.id]);
     assert.equal(restored.listings.find(x => x.id === item.id).namespace, actor.id);
+    assert.deepEqual(restored.library.map(row=>row.id),[item.id]);
+
+    // A named room survives launch and sharing. No post is made by navigating.
+    await page.setViewportSize({width:360,height:800});
+    await page.goto(home+"?id=irc&room=book-club");
+    assert.equal(await page.inputValue("#room"),"book-club");
+    assert.equal(new URL(await page.getByText("Publisher link",{exact:true}).getAttribute("href"),home).searchParams.get("room"),"book-club");
+    await page.click("#launch");
+    const embedded = page.frameLocator("#session");
+    await embedded.getByLabel("Message to everyone in #book-club").waitFor();
+    await page.click("#stop");
+    await page.waitForLoadState("networkidle");
+    await page.fill("#room","new_room");
+    await page.click(".room button");
+    await embedded.getByLabel("Message to everyone in #new_room").waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("room"),"new_room");
+    await page.click("#stop");
+    await page.goto(home+"?id=phpbb&room=bad%20name");
+    await page.click("#launch");
+    await embedded.locator("body[data-state=ready]").waitFor();
+    assert.equal(await embedded.locator("[data-public-room][data-primary]").count(),0);
+    await page.click("#stop");
+    console.log("Verified account library, publisher tools and named room routing");
     // Exercise both composers with a real passkey session, D1 and R2.
     // A local form must never write to the public room.
     const social = origin+"/try/player/?app=";
