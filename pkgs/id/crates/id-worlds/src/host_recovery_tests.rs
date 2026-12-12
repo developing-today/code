@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use crate::world::{JoinCapability, Records, WorldScopes, WorldSnapshot};
+use crate::world::{JoinCapability, Records, WorldLimits, WorldScopes, WorldSnapshot};
 use crate::world_limits::RuntimeLimits;
 use crate::world_session::{WorldService, module_hash};
 use crate::world_store::{OpenReport, open_world};
