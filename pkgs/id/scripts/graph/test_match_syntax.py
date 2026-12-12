@@ -70,3 +70,16 @@ class MatchSyntaxTests(unittest.TestCase):
             parse(build(maximum))
             with self.subTest(maximum=maximum), self.assertRaises(ValueError):
                 parse(build(maximum + 1))
+
+    def test_direct_pattern_boundary(self):
+        # Boundary oracle (#23450): non-Pattern objects and empty returns
+        # fail closed as ValueError, never AttributeError / {} rows.
+        import patterns
+        for bad in (None, 123, "x", {}, object()):
+            with self.subTest(bad=repr(bad)), self.assertRaises(ValueError):
+                patterns._validate_pattern(bad)
+        empty = Pattern("a", "e", "b", None, "out", [], [], 100)
+        with self.assertRaises(ValueError):
+            patterns._validate_pattern(empty)
+        patterns._validate_pattern(
+            Pattern("a", "e", "b", None, "out", [], [("a", "id")], 100))
