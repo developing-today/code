@@ -68,7 +68,8 @@ tier = 1
 # #22048 slice: declaration.rs property test proves suspended declarations
 # expire absolutely, retain immutable audit records, and cannot resume after
 # tick marks them stale. A live replacement also supersedes its suspended
-# predecessor without changing the filed audit record. Heartbeat/session TTL
+# predecessor without changing the filed audit record. Same-epoch activation
+# also remembers the latest live version after withdrawal. Heartbeat/session TTL
 # and persistent deployment remain.
 status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
