@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use id_core::graph::live_query::{
-    FeedError, QueryFeed, decode_row_key, query_vis_key, row_key, support_of,
+    FeedDriver, FeedError, QueryFeed, decode_row_key, query_vis_key, row_key, support_of,
 };
 use id_core::graph::live_sub::{
     DeltaOp, GapReason, HostConfig, LiveSubHost, Registration, SubEvent, SubId,
@@ -884,5 +884,213 @@ fn live_sub_cohort_fanout_profile() {
             percentile_ms(&commit_times, 99),
         );
         assert_eq!(delivered, subscriber_count * COMMITS);
+    }
+}
+
+/// Oracle for the store-commit tests: a bare feed refreshed by hand
+/// against `Snapshot::new(facts)` — the pre-driver wiring, which the
+/// driver must reproduce exactly.
+fn manual_feed(facts: &[StoredAssertion]) -> QueryFeed {
+    let policy = reads(&[1], 0);
+    let mut host = host();
+    let mut feed = QueryFeed::new(&[9; 32], liked(), 1_000);
+    feed.refresh(
+        &Snapshot::new(facts.to_vec()),
+        &policy,
+        &Profile::INITIAL,
+        &mut host,
+    )
+    .unwrap();
+    feed
+}
+
+#[test]
+fn store_commit_drives_registered_feeds() {
+    let mut driver = FeedDriver::new();
+    let vis = driver.register(
+        QueryFeed::new(&[9; 32], liked(), 1_000),
+        Box::new(reads(&[1], 0)),
+        Profile::INITIAL,
+    );
+    assert_eq!(driver.feed_count(), 1);
+    assert_eq!(driver.feed(&vis).unwrap().rows(), Vec::new());
+
+    let mut host = host();
+    let outcomes = driver.commit(&mut host, base(), Vec::new());
+    assert_eq!(outcomes.len(), 1);
+    let seeded = outcomes[0].as_ref().unwrap();
+    assert_eq!((seeded.asserted, seeded.withdrawn), (3, 0));
+    assert_eq!(driver.assertions().len(), 3);
+    assert_eq!(
+        driver.feed(&vis).unwrap().rows(),
+        manual_feed(&base()).rows()
+    );
+
+    // A subscriber registering now snapshots the committed view.
+    let id = host
+        .register(Registration {
+            vis_key: vis,
+            initial_credits: 16,
+            resume: None,
+            page_rows: 100,
+        })
+        .unwrap();
+    let (rows, reset) = snapshot(&mut host, id);
+    assert!(!reset);
+    assert_eq!(
+        rows,
+        vec![(vec!["x".to_owned()], 2), (vec!["y".to_owned()], 1)]
+    );
+
+    // The next store commit — bob's like withdrawn, carol likes z —
+    // reaches the subscriber as deltas with no manual refresh anywhere.
+    let outcomes = driver.commit(
+        &mut host,
+        vec![fact(1, 4, "carol", "likes", "z")],
+        vec![
+            fact(1, 2, "bob", "likes", "x"),
+            fact(1, 3, "alice", "likes", "y"),
+        ],
+    );
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 2));
+    let got = ops(&mut host, id);
+    assert_eq!(got.len(), 3);
+    assert!(
+        matches!(&got[0], DeltaOp::Update { key: k, support, .. } if *k == key(&["x"]) && support.len() == 1)
+    );
+    assert!(matches!(&got[1], DeltaOp::Retract { key: k, .. } if *k == key(&["y"])));
+    assert!(matches!(&got[2], DeltaOp::Insert { key: k, .. } if *k == key(&["z"])));
+    let remaining = vec![
+        fact(1, 1, "alice", "likes", "x"),
+        fact(1, 4, "carol", "likes", "z"),
+    ];
+    assert_eq!(driver.assertions(), remaining.as_slice());
+    assert_eq!(
+        driver.feed(&vis).unwrap().rows(),
+        manual_feed(&remaining).rows()
+    );
+
+    // Re-committing the identical batch changes nothing: the store
+    // commit path is idempotent and no subscriber is woken.
+    let outcomes = driver.commit(&mut host, remaining.clone(), Vec::new());
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!(outcome.head, None);
+    assert_eq!((outcome.asserted, outcome.withdrawn), (0, 0));
+    assert!(matches!(host.poll(id).unwrap(), SubEvent::Heartbeat { .. }));
+}
+
+#[test]
+fn store_commit_replaces_and_removes_by_assertion_identity() {
+    let mut driver = FeedDriver::new();
+    let vis = driver.register(
+        QueryFeed::new(&[9; 32], liked(), 1_000),
+        Box::new(reads(&[1], 0)),
+        Profile::INITIAL,
+    );
+    let mut host = host();
+    driver.commit(
+        &mut host,
+        vec![fact(1, 1, "alice", "likes", "x")],
+        Vec::new(),
+    );
+    assert_eq!(driver.feed(&vis).unwrap().rows(), vec![(key(&["x"]), 1)]);
+
+    // The same record slot (graph, record, index) committed with a new
+    // triple replaces the stored assertion instead of adding a second.
+    let outcomes = driver.commit(
+        &mut host,
+        vec![fact(1, 1, "alice", "likes", "z")],
+        Vec::new(),
+    );
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
+    assert_eq!(driver.assertions().len(), 1);
+    assert_eq!(driver.feed(&vis).unwrap().rows(), vec![(key(&["z"]), 1)]);
+
+    // A removal names the slot, not the triple: a removal carrying a
+    // different triple for the same identity still removes it.
+    let outcomes = driver.commit(
+        &mut host,
+        Vec::new(),
+        vec![fact(1, 1, "mallory", "likes", "w")],
+    );
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!((outcome.asserted, outcome.withdrawn), (0, 1));
+    assert!(driver.assertions().is_empty());
+    assert_eq!(driver.feed(&vis).unwrap().rows(), Vec::new());
+}
+
+#[test]
+fn store_commit_failure_neither_blocks_peers_nor_rolls_back() {
+    let mut driver = FeedDriver::new();
+    // A feed capped at one row: the base set (two rows) refuses it.
+    let capped = driver.register(
+        QueryFeed::new(&[8; 32], liked(), 1),
+        Box::new(reads(&[1], 0)),
+        Profile::INITIAL,
+    );
+    let healthy = driver.register(
+        QueryFeed::new(&[9; 32], liked(), 1_000),
+        Box::new(reads(&[1], 0)),
+        Profile::INITIAL,
+    );
+    let mut host = host();
+    let outcomes = driver.commit(&mut host, base(), Vec::new());
+    assert_eq!(outcomes.len(), 2);
+    assert!(matches!(
+        outcomes[0],
+        Err(FeedError::TooManyRows { limit: 1 })
+    ));
+    assert_eq!(outcomes[1].as_ref().unwrap().asserted, 3);
+    // The store commit stands: the failure is the capped feed's alone.
+    assert_eq!(driver.assertions().len(), 3);
+    assert_eq!(driver.feed(&capped).unwrap().rows(), Vec::new());
+    assert_eq!(driver.feed(&healthy).unwrap().rows().len(), 2);
+
+    // A later commit under the cap refreshes the failed feed from its
+    // last good state — empty — so it lands exactly the surviving row.
+    let outcomes = driver.commit(
+        &mut host,
+        Vec::new(),
+        vec![
+            fact(1, 2, "bob", "likes", "x"),
+            fact(1, 3, "alice", "likes", "y"),
+        ],
+    );
+    let outcome = outcomes[0].as_ref().unwrap();
+    assert_eq!((outcome.asserted, outcome.withdrawn), (1, 0));
+    assert_eq!(driver.feed(&capped).unwrap().rows(), vec![(key(&["x"]), 1)]);
+}
+
+proptest! {
+    #[test]
+    fn store_commit_rows_match_manual_refresh_oracle(
+        first in any::<u8>(),
+        second in any::<u8>(),
+        third in any::<u8>(),
+    ) {
+        let mut driver = FeedDriver::new();
+        let vis = driver.register(
+            QueryFeed::new(&[9; 32], liked(), 1_000),
+            Box::new(reads(&[1], 0)),
+            Profile::INITIAL,
+        );
+        let mut host = host();
+        let mut committed: Vec<StoredAssertion> = Vec::new();
+        for mask in [first, second, third] {
+            let next = liked_facts(mask);
+            let added: Vec<_> = next.iter().filter(|f| !committed.contains(f)).cloned().collect();
+            let removed: Vec<_> = committed.iter().filter(|f| !next.contains(f)).cloned().collect();
+            let outcomes = driver.commit(&mut host, added, removed);
+            prop_assert_eq!(outcomes.len(), 1);
+            prop_assert!(outcomes[0].is_ok());
+            committed = next;
+            prop_assert_eq!(driver.assertions().len(), committed.len());
+            prop_assert_eq!(
+                driver.feed(&vis).unwrap().rows(),
+                manual_feed(&committed).rows()
+            );
+        }
     }
 }
