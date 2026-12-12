@@ -274,7 +274,17 @@ class GhClient:
         )
 
     def open_sub_issue_count(self, repo, number):
-        subs = self.api(f"repos/{repo}/issues/{number}/sub_issues?per_page=100") or []
+        # Cursor pagination, not a single page (#23249): the old
+        # single `per_page=100` read missed open sub-issues past
+        # the first 100, so the open-sub-issues rule under-fired.
+        # api_paginated follows the Link rel="next" cursor, so no
+        # `page` parameter is sent (same fix as #23224/#23235).
+        subs = (
+            self.api_paginated(
+                f"repos/{repo}/issues/{number}/sub_issues?per_page=100"
+            )
+            or []
+        )
         return sum(1 for s in subs if s.get("state") == "open")
 
     def reopen(self, repo, number):
