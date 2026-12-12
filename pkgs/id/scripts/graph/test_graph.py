@@ -9,7 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from collection import Collection, cid, copy_exact, decode, exclusive_output
+from collection import (Collection, cid, copy_exact, decode, encode,
+                        exclusive_output, inventory, pack_magic)
 from projection import add_hits, project, query, searchable
 
 
@@ -217,6 +218,25 @@ class PortableTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode(damaged)
         self.assertEqual(decode(b'{"x":1.5e3}'), {"x": 1500.0})
+        # Oracle (BE761): malformed codec/inventory shapes fail closed with
+        # ValueError, never AttributeError/TypeError from json/blake3/dict.
+        for bad in ("{}", 123, None, ["x"]):
+            with self.assertRaises(ValueError):
+                decode(bad)
+        for bad in ({1}, b"x", "\ud800", object()):
+            with self.assertRaises(ValueError):
+                encode(bad)
+        for bad in ("x", 123, None):
+            with self.assertRaises(ValueError):
+                cid(bad)
+        for bad in ([], None, "x", 123):
+            with self.assertRaises(ValueError):
+                inventory(bad)
+            with self.assertRaises(ValueError):
+                pack_magic(bad)
+        with self.assertRaises(ValueError):
+            pack_magic({"k": "not-a-descriptor"})
+        self.assertEqual(inventory({}), {})
 
     def test_generated_roundtrips_and_damaged_cache(self):
         # Model: a map of descriptor -> original bytes across threshold boundaries.
