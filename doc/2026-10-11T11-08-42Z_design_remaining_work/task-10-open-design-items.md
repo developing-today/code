@@ -19,6 +19,8 @@ The concurrency checks need the events back to the removal's causal past (design
 
 A forked chain is frozen (task 02). Recovery: managers remove the author, then re-enrolment under a new device key (recommended). Decide the UI and the steps.
 
+Decided (IDEA-0126, #22190; decision 17): removal and re-enrolment under a new device key. The chain freezes at the fork point with the fork proof stored; events after the fork point are not applied; managers remove the author; the author re-enrols only under a new device key — the forked key itself is refused. Implemented in the store layer as `fork_recovery` in `pkgs/id/crates/id-store` (lane 1737-D slice): the persisted fork proof and recovery record, the per-event application decision for a frozen chain, and the recovery progression (awaiting removal → awaiting re-enrolment → recovered). The quarantine alternative (IDEA-0301) remains deferred.
+
 ## 4. Content on removal
 
 Keep (default) or hide concurrent content. Documents and tags concurrent with a removal follow this policy, not membership voidness (task 03, task 06).
