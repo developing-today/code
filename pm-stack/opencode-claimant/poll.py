@@ -414,7 +414,9 @@ def fetch_ledger_bindings(task_ids):
             },
         )
         opener = urllib.request.build_opener(_NoLedgerRedirect())
-        with opener.open(request, timeout=_poll_timeout(LEDGER_READ_TIMEOUT_S)) as response:
+        with opener.open(
+            request, timeout=_poll_timeout(LEDGER_READ_TIMEOUT_S)
+        ) as response:
             payload = json.load(response)
         results = payload.get("results") if isinstance(payload, dict) else None
         if not isinstance(results, list) or not results:
@@ -426,7 +428,13 @@ def fetch_ledger_bindings(task_ids):
         if not isinstance(result, dict):
             return None
         columns = [column.get("name") for column in result.get("cols", [])]
-        expected = ["task_id", "session_id", "assigned_lane", "executed_lane", "updated_at"]
+        expected = [
+            "task_id",
+            "session_id",
+            "assigned_lane",
+            "executed_lane",
+            "updated_at",
+        ]
         if columns != expected:
             return None
         bindings = {}

@@ -14,7 +14,7 @@ Track A §4.2, §4.5, and §4.6 examine Sun Microsystems' distributed-systems ar
 
 - **XDR — External Data Representation (RFC 4506, source S1):** Standardizes a machine-independent binary encoding (big-endian fixed-width integers, IEEE 754 floats, 4-byte aligned opaque/string lengths, discriminated unions) so heterogeneous architectures exchange typed records without relying on host struct layouts.
 - **ONC RPC v2 (RFC 5531, source S2):** Pairs XDR with explicit `(program, version, procedure)` dispatch tuples, transaction IDs (`xid`), and pluggable authentication flavors, making version negotiation and partial failure explicit on the wire rather than hiding them behind transparent local-object proxies.
-- **Eight Fallacies of Distributed Computing (source S5):** Formulated at Sun (Peter Deutsch, James Gosling, et al.) to warn against treating remote calls like local memory references (*the network is reliable, latency is zero, bandwidth is infinite, topology doesn't change, transport cost is zero*).
+- **Eight Fallacies of Distributed Computing (source S5):** Formulated at Sun (Peter Deutsch, James Gosling, et al.) to warn against treating remote calls like local memory references (_the network is reliable, latency is zero, bandwidth is infinite, topology doesn't change, transport cost is zero_).
 - **Inference for ID:** ID's explicit versioned Postcard wire envelopes (`#5808`) and pre-flight capability negotiation honor XDR/ONC RPC's core discipline: never disguise a lossy remote call as an infallible local function call.
 
 ## 3. Distributed leasing — Jini / Apache River & modern etcd Lease APIs (`A26`)
@@ -24,16 +24,16 @@ Track A §4.2, §4.5, and §4.6 examine Sun Microsystems' distributed-systems ar
 
 ## 4. Unified `id-lease` contract across Shape A P2P & Shape B hubs (`A27`)
 
-| ID Resource Domain | Without Leases (Failure Mode) | With Unified `id-lease` (`IDEA-TA-01`) | Shape A P2P vs. Shape B Hub Behavior |
-| :--- | :--- | :--- | :--- |
-| **Live query subscriptions** | Dead sockets leak fan-out buffers forever | Session lease expires after missed keepalive; view state evicted | Hub reclaims RAM in seconds; P2P peer pauses delta stream |
-| **Delegated capabilities** | Revocation requires global synchronous online check | Short-lived lease bounds exposure across offline partitions | Offline peers honor expiry locally; hubs renew seamlessly |
-| **Presence & locks** | Crashed user stays "online" or holds edit lock indefinitely | Ephemeral presence/lock tied to session `LeaseID` | Automatic clean release on crash or NAT drop |
+| ID Resource Domain           | Without Leases (Failure Mode)                               | With Unified `id-lease` (`IDEA-TA-01`)                           | Shape A P2P vs. Shape B Hub Behavior                      |
+| :--------------------------- | :---------------------------------------------------------- | :--------------------------------------------------------------- | :-------------------------------------------------------- |
+| **Live query subscriptions** | Dead sockets leak fan-out buffers forever                   | Session lease expires after missed keepalive; view state evicted | Hub reclaims RAM in seconds; P2P peer pauses delta stream |
+| **Delegated capabilities**   | Revocation requires global synchronous online check         | Short-lived lease bounds exposure across offline partitions      | Offline peers honor expiry locally; hubs renew seamlessly |
+| **Presence & locks**         | Crashed user stays "online" or holds edit lock indefinitely | Ephemeral presence/lock tied to session `LeaseID`                | Automatic clean release on crash or NAT drop              |
 
 ## 5. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** IETF RFC 4506 — *XDR: External Data Representation Standard*: <https://datatracker.ietf.org/doc/html/rfc4506>
-- **S2:** IETF RFC 5531 — *RPC: Remote Procedure Call Protocol Specification Version 2*: <https://datatracker.ietf.org/doc/html/rfc5531>
-- **S3:** Apache River (Jini Network Technology) — *Project & Architecture*: <https://river.apache.org/>
-- **S4:** etcd Documentation — *gRPC API & Lease Primitives*: <https://etcd.io/docs/latest/learning/api/>
-- **S5:** *Fallacies of Distributed Computing* (Sun Microsystems / Peter Deutsch lineage): <https://en.wikipedia.org/wiki/Fallacies_of_distributed_computing>
+- **S1:** IETF RFC 4506 — _XDR: External Data Representation Standard_: <https://datatracker.ietf.org/doc/html/rfc4506>
+- **S2:** IETF RFC 5531 — _RPC: Remote Procedure Call Protocol Specification Version 2_: <https://datatracker.ietf.org/doc/html/rfc5531>
+- **S3:** Apache River (Jini Network Technology) — _Project & Architecture_: <https://river.apache.org/>
+- **S4:** etcd Documentation — _gRPC API & Lease Primitives_: <https://etcd.io/docs/latest/learning/api/>
+- **S5:** _Fallacies of Distributed Computing_ (Sun Microsystems / Peter Deutsch lineage): <https://en.wikipedia.org/wiki/Fallacies_of_distributed_computing>

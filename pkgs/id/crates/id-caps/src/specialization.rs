@@ -1253,6 +1253,30 @@ params = { scope = "per-world", max_files = 16, atomic = true, formats = ["md", 
     }
 
     #[test]
+    fn missing_specialization_capability_blocks_only_the_selected_host() {
+        let manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
+        validate_specializations(&manifest, None, &PROVIDER_REGISTRY).unwrap();
+        let offered = BTreeSet::from(["Screen".to_owned()]);
+        let missing = BTreeSet::from(["fs.sandbox.write".to_owned()]);
+
+        let local = evaluate_specializations(&manifest, "roc-world", &offered);
+        assert!(!local.passes());
+        assert_eq!(local.active_here.len(), 1);
+        assert_eq!(local.active_here[0].id, "local-export-folder");
+        assert_eq!(local.active_here[0].missing_capabilities, missing);
+        assert_eq!(local.missing_capabilities, missing);
+        assert!(!local.requires_blocking_interstitial);
+
+        let portable = evaluate_specializations(&manifest, "roc-web-wasm", &offered);
+        assert!(portable.passes());
+        assert!(portable.active_here.is_empty());
+        assert!(portable.missing_capabilities.is_empty());
+        assert_eq!(portable.other_platforms.len(), 1);
+        assert_eq!(portable.other_platforms[0].id, "local-export-folder");
+        assert_eq!(portable.manifest_digest, local.manifest_digest);
+    }
+
+    #[test]
     fn rejects_identical_rules_contradiction() {
         let bad = r#"
 [specializations]

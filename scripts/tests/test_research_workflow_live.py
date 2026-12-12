@@ -9,13 +9,16 @@ repository under test is the temporary one and nothing else.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -186,6 +189,14 @@ class Fixture(unittest.TestCase):
             (path / "owner").write_text(owner + "\n", encoding="utf-8")
         return path
 
+    def lock_scoped(self, scope, name, owner=None):
+        """Write a lock under agent-work/<scope>/locks/, the documented layout."""
+        path = self.locks().parent / scope / "locks" / f"{name}.lock"
+        path.mkdir(parents=True)
+        if owner is not None:
+            (path / "owner").write_text(owner + "\n", encoding="utf-8")
+        return path
+
     def snapshot(self):
         """Every file under the scratch directory, by path, with its bytes."""
         return {
@@ -271,6 +282,24 @@ class ReadyTests(Fixture):
         self.assertEqual(output["held"], [])
         self.assertEqual(output["ready"], ["C001", "C003", "C004"])
 
+    def test_running_hint_keeps_its_file_sharing_peer_out_of_wave_1(self):
+        self.set_concept("C002", type="hint", status="running")
+        self.depend(edge("C004", "shares-files-with", "C002"))
+        output = self.ready()
+        self.assertEqual(
+            output["excluded"],
+            {
+                "C002": [
+                    "status running",
+                    "type hint: waits for a note or a human answer",
+                ]
+            },
+        )
+        self.assertEqual(output["running"], ["C002"])
+        # C004 shares files with the running hint: never wave-1 ready.
+        self.assertEqual(output["ready"], ["C001", "C003"])
+        self.assertEqual(output["waves"], [["C001", "C003"], ["C004"]])
+
     def test_open_leases_exclude_their_concept_until_they_expire(self):
         owner = "worker-{} 2026-10-22T10:00:00Z 2026-10-22T10:20:00Z S2 research"
         self.lock(f"C001@{self.package.name}", owner.format("a"))
@@ -300,11 +329,48 @@ class ReadyTests(Fixture):
         self.assertEqual(output["excluded"], {})
         self.assertEqual(output["ready"], ALL)
 
+    def test_scoped_stage_and_package_leases_exclude_their_concept(self):
+        owner = "worker-{} 2026-10-22T10:00:00Z 2026-10-22T10:20:00Z S2 research"
+        self.lock_scoped(f"{self.package.name}-S2", "C001", owner.format("a"))
+        self.lock_scoped(self.package.name, "C002", owner.format("b"))
+        # Another package's own directory never excludes this package's concept.
+        self.lock_scoped(
+            "2026-10-19T00-00-00Z_research_other", "C003", owner.format("c")
+        )
+        # An @package suffix still wins over the directory it was filed under.
+        self.lock_scoped(
+            f"{self.package.name}-S2",
+            "C004@2026-10-19T00-00-00Z_research_other",
+            owner.format("d"),
+        )
+        output = self.ready(now="2026-10-22T10:19:59Z")
+        self.assertEqual(
+            output["excluded"],
+            {
+                "C001": ["lease C001.lock held by worker-a until 2026-10-22T10:20:00Z"],
+                "C002": ["lease C002.lock held by worker-b until 2026-10-22T10:20:00Z"],
+            },
+        )
+        self.assertEqual(output["ready"], ["C003", "C004"])
+
     def test_a_lock_still_being_written_counts_as_open(self):
         self.lock(f"C004@{self.package.name}")
         output = self.ready()
         self.assertEqual(list(output["excluded"]), ["C004"])
         self.assertIn("held by a new holder", output["excluded"]["C004"][0])
+
+    def test_torn_owner_with_a_fresh_write_counts_as_open(self):
+        path = self.lock(f"C001@{self.package.name}")
+        # A renewal caught mid-rewrite: the owner file is torn, but freshly written.
+        (path / "owner").write_text(
+            "worker-a 2026-10-22T10:00:00Z", encoding="utf-8"
+        )
+        # Renewal rewrites the owner in place, so the lock directory stays old.
+        old = time.time() - 3600
+        os.utime(path, (old, old))
+        output = self.ready(now="2026-10-22T10:19:59Z")
+        self.assertEqual(list(output["excluded"]), ["C001"])
+        self.assertIn("held by a new holder", output["excluded"]["C001"][0])
 
 
 class ReceiptTests(Fixture):
@@ -330,15 +396,20 @@ class ReceiptTests(Fixture):
         )["note"]
         self.receipt = self.package / "receipts" / Path(self.note).name
 
-    def resolve_args(self, note=None, **fields):
+    def resolve_args(self, note=None, package=None, **fields):
+        package = Path(package or self.package)
         values = {
+            "by": "notes-reconcile for C002",
             "disposition": "acknowledged",
+            "scanned": ["origin/main=0123456789abcdef0123456789abcdef01234567"],
             "target": self.TARGET,
             "reason": "Kept as a *constraint* for C002_research.",
         } | fields
-        args = ["resolve-note", "--package", self.package, "--note", note or self.note]
+        args = ["resolve-note", "--package", str(package), "--note", note or self.note]
         for key, value in values.items():
-            args += [f"--{key}", value]
+            entries = value if isinstance(value, (list, tuple)) else [value]
+            for entry in entries:
+                args += [f"--{key}", str(entry)]
         return args
 
     def resolve(self, note=None, ok=True, **fields):
@@ -346,6 +417,24 @@ class ReceiptTests(Fixture):
 
     def check(self, ok=True):
         return self.cli("check", "--package", self.package, "--require-resolved", ok=ok)
+
+    def rewrite_note_body(self, body):
+        path = self.package / self.note
+        content = path.read_text(encoding="utf-8")
+        end = content.index("<!-- /workflow:note -->") + len("<!-- /workflow:note -->")
+        body_start = content.index("\n\n", end) + 2
+        note_block = re.search(
+            r"<!-- workflow:note -->\n(.*?)\n<!-- /workflow:note -->", content, re.S
+        )
+        metadata = json.loads(note_block[1])
+        metadata["body_sha256"] = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        content = (
+            content[: note_block.start(1)]
+            + json.dumps(metadata, ensure_ascii=False, indent=2, sort_keys=True)
+            + content[note_block.end(1) : body_start]
+            + body
+        )
+        path.write_text(content, encoding="utf-8")
 
     def test_resolve_note_rejects_non_object_note_markers_with_named_errors(self):
         note_path = self.package / self.note
@@ -417,11 +506,16 @@ class ReceiptTests(Fixture):
         output = self.resolve()
         entry = {
             "at": self.NOW,
-            "by": "C002",
+            "by": "notes-reconcile for C002",
             "disposition": "acknowledged",
             "note": self.note,
             "reason": "Kept as a *constraint* for C002_research.",
-            "scanned": [],
+            "scanned": [
+                {
+                    "ref": "origin/main",
+                    "sha": "0123456789abcdef0123456789abcdef01234567",
+                }
+            ],
             "target": self.TARGET,
         }
         self.assertEqual(output, {"receipt": f"receipts/{self.receipt.name}", **entry})
@@ -473,6 +567,92 @@ class ReceiptTests(Fixture):
         self.assertIn(f"— {reason}\n", self.receipt.read_text(encoding="utf-8"))
         self.check()
 
+    def test_concurrent_resolvers_across_worktrees_have_one_winner(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "receipt fixture")
+        other_root = self.scratch / "other-worktree"
+        self.git("worktree", "add", "-b", "receipt-other", other_root, "HEAD")
+        other_package = other_root / self.package.relative_to(self.root)
+        env = clean_env(RESEARCH_WORKFLOW_NOW=self.NOW)
+        runs = []
+        for n in range(8):
+            worktree, package = (
+                (self.root, self.package) if n % 2 == 0 else (other_root, other_package)
+            )
+            runs.append(
+                subprocess.Popen(
+                    [sys.executable, "-I", str(SCRIPT)]
+                    + [
+                        str(x)
+                        for x in self.resolve_args(
+                            package=package, reason=f"Resolver {n}."
+                        )
+                    ]
+                    + ["--repo-root", str(worktree)],
+                    cwd=worktree,
+                    env=env,
+                    text=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+            )
+        results = [(run, *run.communicate(timeout=120)) for run in runs]
+        winners = [out for run, out, _ in results if run.returncode == 0]
+        self.assertEqual(len(winners), 1, [err for _, _, err in results])
+        for run, _, err in results:
+            if run.returncode:
+                self.assertIn("already has a receipt", err)
+        receipts = [
+            root / (self.receipt.relative_to(self.root))
+            for root in (self.root, other_root)
+            if (root / self.receipt.relative_to(self.root)).exists()
+        ]
+        self.assertEqual(len(receipts), 1)
+
+    def test_live_claim_is_not_stolen_after_its_recorded_time(self):
+        common = Path(
+            self.git(
+                "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=self.root
+            )
+        )
+        relative = self.package.relative_to(self.root).as_posix()
+        digest = hashlib.sha256(f"{relative}/{self.receipt.name}".encode()).hexdigest()
+        claim = common / "agent-work" / "receipt-claims" / f"{digest}.claim"
+        claim.mkdir(parents=True)
+        (claim / "owner.json").write_text(
+            json.dumps(
+                {
+                    "at": "2000-01-01T00:00:00Z",
+                    "host": socket.gethostname(),
+                    "pid": os.getpid(),
+                    "receipt": str(self.receipt.resolve()),
+                    "state": "writing",
+                }
+            ),
+            encoding="utf-8",
+        )
+        error = self.resolve(ok=False)
+        self.assertIn("receipt claim in progress", error)
+        self.assertFalse(self.receipt.exists())
+
+    def test_note_marker_examples_in_fenced_body_are_ignored(self):
+        self.rewrite_note_body(
+            "Example:\n\n```markdown\n"
+            '<!-- workflow:note -->\n{\\"id\\":\\"example\\"}\n'
+            "<!-- /workflow:note -->\n```\n"
+        )
+        output = self.resolve()
+        self.assertEqual(output["note"], self.note)
+
+    def test_duplicate_real_note_headers_are_still_rejected(self):
+        self.rewrite_note_body(
+            "A second real header:\n\n<!-- workflow:note -->\n{}\n"
+            "<!-- /workflow:note -->\n"
+        )
+        error = self.resolve(ok=False)
+        self.assertIn("expected exactly one note marker", error)
+        self.assertFalse(self.receipt.exists())
+
     def test_paths_that_are_not_notes_are_refused(self):
         notes = self.package / "notes"
         name = Path(self.note).name
@@ -509,6 +689,8 @@ class ReceiptTests(Fixture):
         original = note.read_bytes()
         cases = {
             "target without its anchor": {"target": "concepts/C002-concept-2.md#gone"},
+            "anchorless target": {"target": "concepts/C002-concept-2.md"},
+            "empty anchor": {"target": "concepts/C002-concept-2.md#"},
             "target outside the package": {"target": "../../outside.md"},
             "absolute target": {"target": "/etc/hostname"},
             "remote target": {"target": "https://example.com/C002.md"},
@@ -517,6 +699,21 @@ class ReceiptTests(Fixture):
             "blank reason": {"reason": "  "},
             "two-line reason": {"reason": "One.\nTwo."},
             "blank by": {"by": " "},
+            "concept id is not an agent identity": {"by": "C002"},
+            "reconciler names the wrong receiver": {"by": "notes-reconcile for C001"},
+            "malformed scan": {"scanned": ["origin/main=not-a-sha"]},
+            "invalid git ref": {
+                "scanned": ["origin/../main=0123456789abcdef0123456789abcdef01234567"]
+            },
+            "scan without ref": {
+                "scanned": ["=0123456789abcdef0123456789abcdef01234567"]
+            },
+            "duplicate scan ref": {
+                "scanned": [
+                    "origin/main=0123456789abcdef0123456789abcdef01234567",
+                    "origin/main=abcdef0123456789abcdef0123456789abcdef01",
+                ]
+            },
         }
         before = self.snapshot()
         for label, fields in cases.items():
@@ -541,12 +738,26 @@ class ReceiptTests(Fixture):
         self.assertEqual(output["disposition"], "deferred")
         self.check()
 
+    def test_resolve_requires_resolver_identity_and_scan_manifest(self):
+        for flag in ("--by", "--scanned"):
+            with self.subTest(flag=flag):
+                args = self.resolve_args()
+                position = args.index(flag)
+                del args[position : position + 2]
+                result = self.run_cli(*args)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(flag, result.stderr)
+                self.assertFalse(self.receipt.parent.exists())
+
     def test_check_rejects_a_broken_or_duplicate_receipt(self):
         self.resolve()
         good = self.receipt.read_bytes()
         broken = {
             "unknown disposition": good.replace(b'"acknowledged"', b'"maybe"'),
             "missing target": good.replace(b"#normalized-purpose", b"#gone"),
+            "invalid scanned ref": good.replace(
+                b'"ref": "origin/main"', b'"ref": "origin/../main"'
+            ),
             "extra key": good.replace(b'"at"', b'"extra": 1,\n  "at"'),
             "no block": good.replace(b"workflow-receipt", b"json"),
         }

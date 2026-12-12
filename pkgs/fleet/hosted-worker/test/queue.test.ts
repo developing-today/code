@@ -854,14 +854,14 @@ test("dep-recheck rejects a negative limit before the store scan (#22827)", asyn
   // Default and positive limits keep their existing semantics.
   const byDefault = await verb(store, nativeEnv(), "dep-recheck", {});
   assert.equal(byDefault["ok"], true);
-  assert.equal(((byDefault["row"] as JsonObject)["checked"] as number), 1);
+  assert.equal((byDefault["row"] as JsonObject)["checked"] as number, 1);
   assert.equal(scans, 1);
   // The still-blocked recheck reschedules the row +900s; advance
   // the clock so it is due again for the bounded scan.
   clock += 901;
   const bounded = await verb(store, nativeEnv(), "dep-recheck", { limit: 1 });
   assert.equal(bounded["ok"], true);
-  assert.equal(((bounded["row"] as JsonObject)["checked"] as number), 1);
+  assert.equal((bounded["row"] as JsonObject)["checked"] as number, 1);
   assert.equal(scans, 2);
 });
 

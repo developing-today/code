@@ -282,6 +282,40 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    #[test]
+    fn pagination_restarts_after_same_count_snapshot_change() {
+        let path = index_path();
+        let index = GraphIndex::open(&path).unwrap();
+        index.rebuild([row(1, 1), row(2, 2)]).unwrap();
+        let query = GraphQueryIR::new(Pattern {
+            graph: [7; 32],
+            subject: None,
+            predicate: None,
+            object: None,
+        });
+        let policy = Policy {
+            readable: true,
+            generation: 4,
+            disclosure: DisclosureProfile::DiscloseUnauthorized,
+        };
+        let original = query.scan(&index, &policy, None, 1).unwrap();
+        assert_eq!(original.rows, vec![row(1, 1)]);
+        let cursor = original.next_cursor.unwrap();
+
+        // Keep the result count, query, and reader constant; only the
+        // indexed contents change. Resuming would mix two snapshots.
+        index.rebuild([row(1, 1), row(3, 3)]).unwrap();
+        assert!(matches!(
+            query.scan(&index, &policy, Some(&cursor), 1),
+            Err(QueryError::CursorMismatch)
+        ));
+        let restarted = query.scan(&index, &policy, None, 2).unwrap();
+        assert_eq!(restarted.rows, vec![row(1, 1), row(3, 3)]);
+        assert!(restarted.next_cursor.is_none());
+        drop(index);
+        std::fs::remove_file(path).unwrap();
+    }
+
     /// Oracle: low-disclosure policy makes a denied graph observationally
     /// identical to an empty graph, including zero index reads.
     #[test]

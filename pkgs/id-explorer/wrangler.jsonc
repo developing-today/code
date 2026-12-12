@@ -31,6 +31,9 @@
     // secrets.
     "ACCESS_TEAM_DOMAIN": "snowy-sun-58a9.cloudflareaccess.com"
   },
+  "r2_buckets": [
+    { "binding": "PACKAGES", "bucket_name": "id-launchpad-releases" }
+  ],
   "containers": [
     {
       "class_name": "IdExplorerContainer",
@@ -40,10 +43,13 @@
   ],
   "durable_objects": {
     "bindings": [
-      { "class_name": "IdExplorerContainer", "name": "ID_EXPLORER" }
+      { "class_name": "IdExplorerContainer", "name": "ID_EXPLORER" },
+      { "class_name": "Launchpad", "name": "STORE" },
+      { "class_name": "PublicLaunchpad", "name": "COMMUNITY", "script_name": "id-launchpad" }
     ]
   },
   "migrations": [
-    { "new_sqlite_classes": ["IdExplorerContainer"], "tag": "v1" }
+    { "new_sqlite_classes": ["IdExplorerContainer"], "tag": "v1" },
+    { "new_sqlite_classes": ["Launchpad"], "tag": "v2" }
   ]
 }

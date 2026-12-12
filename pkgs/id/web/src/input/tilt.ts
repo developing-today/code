@@ -68,7 +68,12 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
     const elapsedMs = options.now() - activationTime;
     const sample = normalizeRotationRate(event.rotationRate, elapsedMs);
     if (sample === null) return;
-    for (const subscriber of subscribers) subscriber(sample);
+    const deliveryEpoch = epoch;
+    for (const subscriber of subscribers) {
+      // A listener may stop the provider while handling this sample.
+      if (!active || epoch !== deliveryEpoch) break;
+      subscriber(sample);
+    }
   };
 
   const clearLifecycle = () => {

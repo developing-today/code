@@ -18,7 +18,7 @@ Track G §2.3 defines **Level 5 (`FetchImpure`)** and **Level 6 (`GathererPipeli
 
 ## 3. Verifiable provenance envelopes — in-toto & SLSA Provenance v1.0 (`G20`)
 
-Recording *what* bytes were gathered is only half the contract; consumers also need to audit *which* gatherer fetched them, *from where*, and *when*:
+Recording _what_ bytes were gathered is only half the contract; consumers also need to audit _which_ gatherer fetched them, _from where_, and _when_:
 
 - **in-toto Attestation Framework (source S3):** Defines a layered JSON attestation model: an **Envelope** (DSSE signature wrapper) enclosing a **Statement** (`subject` list of `{name, digest}` pairs + `predicateType` + `predicate`).
 - **SLSA Provenance v1.0 (source S2):** Standardizes the `predicate` schema into `buildDefinition` (`buildType`, `externalParameters`, `internalParameters`, `resolvedDependencies`) and `runDetails` (`builder.id`, `metadata.invocationId`, `startedOn`, `finishedOn`).
@@ -31,8 +31,8 @@ Recording *what* bytes were gathered is only half the contract; consumers also n
 
 ## 5. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** Nix Reference Manual — *Advanced Attributes (Fixed-Output Derivations)*: <https://nixos.org/manual/nix/stable/language/advanced-attributes.html>
-- **S2:** SLSA Specification — *Provenance v1.0*: <https://slsa.dev/spec/v1.0/provenance>
-- **S3:** in-toto — *Attestation Framework*: <https://github.com/in-toto/attestation>
-- **S4:** Bazel Documentation — *Hermeticity*: <https://bazel.build/basics/hermeticity>
-- **S5:** Open Container Initiative — *OCI Image Manifest Specification*: <https://github.com/opencontainers/image-spec/blob/main/manifest.md>
+- **S1:** Nix Reference Manual — _Advanced Attributes (Fixed-Output Derivations)_: <https://nixos.org/manual/nix/stable/language/advanced-attributes.html>
+- **S2:** SLSA Specification — _Provenance v1.0_: <https://slsa.dev/spec/v1.0/provenance>
+- **S3:** in-toto — _Attestation Framework_: <https://github.com/in-toto/attestation>
+- **S4:** Bazel Documentation — _Hermeticity_: <https://bazel.build/basics/hermeticity>
+- **S5:** Open Container Initiative — _OCI Image Manifest Specification_: <https://github.com/opencontainers/image-spec/blob/main/manifest.md>

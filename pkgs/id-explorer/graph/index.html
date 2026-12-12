@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connections · ID Explorer</title>
+  <link rel="stylesheet" href="./graph.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header><a class="brand" href="../"><b>ID</b> Explorer</a><span>Local session</span></header>
+  <main>
+    <div class="intro">
+      <div><h1>Connections</h1><p>Link your files and notes. Choose what travels with them.</p></div>
+      <div class="tools">
+        <label class="button">Merge pack<input type="file" id="open" accept=".idpack"></label>
+        <label class="button solid">＋ Add files<input type="file" id="files" multiple></label>
+      </div>
+    </div>
+    <div class="stats"><span id="counts"></span><span id="missing"></span></div>
+    <p id="status" role="status">Files stay in this tab. Download your work before leaving.</p>
+    <div class="workspace">
+      <section class="library">
+        <h2>Collection</h2>
+        <input id="filter" type="search" aria-label="Filter objects" placeholder="Find a file, link or property">
+        <div id="list"></div>
+        <details id="new"><summary>＋ Write a note</summary>
+          <form id="compose">
+            <label>Title<input id="title" required maxlength="140"></label>
+            <label>Text<textarea id="text" required rows="4" maxlength="64000"></textarea></label>
+            <button>Add note</button>
+          </form>
+        </details>
+      </section>
+      <section class="map">
+        <h2>Connection map</h2>
+        <div class="canvas">
+          <svg id="view" viewBox="0 0 520 300" role="group" aria-label="Selected object and its neighbors"></svg>
+          <div id="empty">
+            <strong>Start with a sample</strong>
+            <p>Explore a field notebook with a trail, a photo list and a bird sighting.</p>
+            <button id="sample">Open field notebook</button>
+          </div>
+        </div>
+        <div id="inspector" hidden>
+          <div class="bar"><h3 id="name"></h3><button id="get">Save file</button></div>
+          <p id="info"></p>
+          <pre id="preview" hidden></pre>
+          <button id="subject" hidden></button>
+          <div id="properties" aria-label="Properties"></div>
+          <details id="editing"><summary>＋ Add a property</summary>
+            <form id="attach">
+              <p id="target"></p>
+              <div class="fields">
+                <label>Key<input id="key" placeholder="confidence" required maxlength="128"></label>
+                <label>Type<select id="type">
+                  <option value="text">Text</option>
+                  <option value="integer">Integer</option>
+                  <option value="boolean">Boolean</option>
+                </select></label>
+              </div>
+              <label id="literal">Value<textarea id="value" maxlength="4096" rows="2"></textarea></label>
+              <label id="choice" hidden>Value<select id="boolean"><option>true</option><option>false</option></select></label>
+              <small>Every distinct value gets an ID. Earlier values stay in the collection.</small>
+              <button id="save-property">Add property</button>
+            </form>
+          </details>
+          <details><summary>IDs and sources</summary><div id="ids"></div></details>
+        </div>
+      </section>
+      <section class="editor">
+        <h2>Make a link</h2>
+        <form id="connect">
+          <label>From<select id="from" required></select></label>
+          <label>Relationship<input id="relation" list="verbs" placeholder="describes" required maxlength="128"></label>
+          <datalist id="verbs"><option>describes</option><option>cites</option><option>derived-from</option><option>reply</option><option>part-of</option><option>related</option></datalist>
+          <label>To<select id="to" required></select></label>
+          <label>Direction<select id="direction">
+            <option value="directed">→ One way</option>
+            <option value="undirected">↔ One shared link</option>
+          </select></label>
+          <label>Annotation <small>optional</small><textarea id="note" rows="3" maxlength="4096"></textarea></label>
+          <button id="link" class="solid">Create link</button>
+        </form>
+      </section>
+      <section class="edges">
+        <h2>Relationships</h2>
+        <div id="relations"></div>
+      </section>
+      <section class="share">
+        <h2>Take a copy</h2>
+        <p>Both packs include labels, sources, links, annotations and all property values. Only the complete pack includes your original files and note text.</p>
+        <p id="v2" hidden>Properties and shared links require a reader that supports graph packs v2.</p>
+        <div class="tools"><button id="refs">References only</button><button id="full" class="solid">Complete pack</button></div>
+        <details><summary>Fill in missing files</summary>
+          <p>Merge a complete pack, or add the original files. Matching bytes fill every reference. For larger collections, send the missing list to the person with the ID graph CLI.</p>
+          <button id="request">Download missing list</button>
+        </details>
+      </section>
+    </div>
+    <footer>Up to 1,000 objects and 16 MiB per session. Hashes verify file integrity. Only open packs from people you trust. Reload to start fresh.</footer>
+  </main>
+</body>
+</html>

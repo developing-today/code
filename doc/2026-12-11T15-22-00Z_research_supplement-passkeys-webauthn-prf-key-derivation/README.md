@@ -38,11 +38,11 @@ Single recovery codes create a single point of failure (lost or stolen). SLIP-00
 
 ## 3. Comparative Summary
 
-| Primitive | Primary Function | Phishing Resistance | Offline Local Unlock | Key Operational Caveat |
-| --- | --- | --- | --- | --- |
-| WebAuthn Passkeys | Origin-bound authentication | High (RP ID bound) | Platform-dependent | Signature-only without PRF extension |
-| WebAuthn PRF + DEK Wrap | Client-side symmetric key unwrap | High | Yes (cached salt + authenticator) | Partial support on older authenticators |
-| SLIP-0039 Shares | M-of-N threshold key recovery | N/A (offline backup) | Yes | Requires educating users on share storage |
+| Primitive               | Primary Function                 | Phishing Resistance  | Offline Local Unlock              | Key Operational Caveat                    |
+| ----------------------- | -------------------------------- | -------------------- | --------------------------------- | ----------------------------------------- |
+| WebAuthn Passkeys       | Origin-bound authentication      | High (RP ID bound)   | Platform-dependent                | Signature-only without PRF extension      |
+| WebAuthn PRF + DEK Wrap | Client-side symmetric key unwrap | High                 | Yes (cached salt + authenticator) | Partial support on older authenticators   |
+| SLIP-0039 Shares        | M-of-N threshold key recovery    | N/A (offline backup) | Yes                               | Requires educating users on share storage |
 
 ## 4. Design Takeaways for ID
 

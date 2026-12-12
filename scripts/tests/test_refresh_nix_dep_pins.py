@@ -107,6 +107,7 @@ def fake_prefetch(repo, hash_value=FAKE_HASH):
         repo,
         "fake-prefetch",
         'echo "$@" >> "${FAKE_ARGS_FILE:-/dev/null}"\n'
+        'echo "NPM_FETCHER_VERSION=${NPM_FETCHER_VERSION:-unset}" >> "${FAKE_ARGS_FILE:-/dev/null}"\n'
         'echo "prefetching $1" >&2\n'
         "printf '%%s\\n' '%s'\n" % hash_value,
     )
@@ -255,7 +256,10 @@ class TestRefreshNixDepPins(unittest.TestCase):
 
     def test_fetcher_version_passed(self):
         """A companion pinning npmDepsFetcherVersion gets the matching
-        --fetcher-version flag (the pkgs/cf case)."""
+        NPM_FETCHER_VERSION env var (the pkgs/cf case). Current
+        prefetch-npm-deps reads the version only from the env var;
+        a --fetcher-version flag is parsed as a lockfile path and
+        fails with ENOENT (#23248)."""
         tmp, repo = make_repo(BASE_FILES)
         try:
             shim = fake_prefetch(repo)
@@ -277,8 +281,8 @@ class TestRefreshNixDepPins(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             recorded = args_file.read_text()
-            self.assertIn("--fetcher-version", recorded)
-            self.assertIn("2", recorded)
+            self.assertIn("NPM_FETCHER_VERSION=2", recorded)
+            self.assertNotIn("--fetcher-version", recorded)
             self.assertIn("package-lock.json", recorded)
         finally:
             tmp.cleanup()
