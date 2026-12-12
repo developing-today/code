@@ -390,7 +390,7 @@ layout = |m, _w, _h| view(m)
 projection : Model -> List(Str)
 projection = |m| {
     own = seat_index(m.viewer)
-    [
+    before_reveal = [
         "Bridge hand ${U64.to_str(m.hand_no)}",
         "viewer ${m.viewer}",
         "north: ${visible_hand(m, 0, own)}",
@@ -404,8 +404,16 @@ projection = |m| {
         "trick: ${cards_text(m.trick_cards)}",
         "dummy visible: ${if m.dummy_visible { "yes" } else { "no" }}",
         "deck commitment ${m.commitment}",
-        m.last_msg,
     ]
+    reveal = if hand_complete(m) {
+        [
+            "revealed deck: ${cards_text(m.deck)}",
+            "reveal commitment: ${if deck_commitment_valid(m) { "verified" } else { "INVALID" }}",
+        ]
+    } else {
+        []
+    }
+    List.concat(List.concat(before_reveal, reveal), [m.last_msg])
 }
 
 visible_hand : Model, U64, U64 -> Str
@@ -424,8 +432,18 @@ auction_text = |m| {
     Str.join_with(List.map(seq(List.len(m.auction_calls)), |i| "${seat_name((dealer + i) % 4)}:${List.get(m.auction_calls, i) ?? "?"}"), " ")
 }
 
+hand_complete : Model -> Bool
+hand_complete = |m| List.len(m.played_cards) >= 52
+
+## The oracle is the same canonical preimage sealed at deal time. The deck
+## stays private during play and is disclosed only after all 52 cards are played.
+deck_commitment_valid : Model -> Bool
+deck_commitment_valid = |m|
+    m.commitment == sha256_hex(Str.to_utf8("bridge hand ${U64.to_str(m.hand_no)} ${cards_text(m.deck)}"))
+
 records : Model -> Str
-records = |m| encode_json_safe(RocJson.Object([
+records = |m| {
+    before_reveal = [
     { key: "game", value: RocJson.String("bridge") },
     { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
     { key: "hand_counts", value: RocJson.Array(List.map(m.hands, |hand| RocJson.Number(U64.to_str(List.len(hand))))) },
@@ -436,14 +454,24 @@ records = |m| encode_json_safe(RocJson.Object([
     { key: "auction_closed", value: RocJson.Bool(m.auction_closed) },
     { key: "declarer", value: RocJson.String(if m.declarer < 4 { seat_name(m.declarer) } else { "" }) },
     { key: "play_turn", value: RocJson.String(if m.auction_closed and m.highest_contract > 0 and List.len(m.played_cards) < 52 { seat_name(turn_actor(m, m.play_turn)) } else { "" }) },
-    { key: "hand_complete", value: RocJson.Bool(List.len(m.played_cards) >= 52) },
+    { key: "hand_complete", value: RocJson.Bool(hand_complete(m)) },
     { key: "trick_cards", value: RocJson.Array(List.map(m.trick_cards, |card| RocJson.String(card_name(card)))) },
     { key: "trick_players", value: RocJson.Array(List.map(m.trick_players, |seat| RocJson.String(seat_name(seat)))) },
     { key: "played_cards", value: RocJson.Array(List.map(m.played_cards, |card| RocJson.String(card_name(card)))) },
     { key: "played_players", value: RocJson.Array(List.map(m.played_players, |seat| RocJson.String(seat_name(seat)))) },
     { key: "tricks_taken", value: RocJson.Array(List.map(m.tricks_taken, |count| RocJson.Number(U64.to_str(count)))) },
     { key: "dummy_visible", value: RocJson.Bool(m.dummy_visible) },
-]))
+    ]
+    reveal = if hand_complete(m) {
+        [
+            { key: "revealed_deck", value: RocJson.Array(List.map(m.deck, |card| RocJson.String(card_name(card)))) },
+            { key: "reveal_commitment_valid", value: RocJson.Bool(deck_commitment_valid(m)) },
+        ]
+    } else {
+        []
+    }
+    encode_json_safe(RocJson.Object(List.concat(before_reveal, reveal)))
+}
 
 wants : Model -> Str
 wants = |_m| "{}"
@@ -883,17 +911,32 @@ expect {
     and List.len(rejected.played_cards) == 0
 }
 
-## The final card completes the hand, closes the turn and preserves the
-## deferred-scoring state explicitly in the public record.
+## The oracle is the deal-time SHA-256 preimage: before the 52nd play public
+## records reveal no deck; after hand completion the full deck is disclosed
+## and its commitment must verify.
 expect {
-    state = { ..init(53), viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[3], [], [], []], trick_cards: [0, 1, 2], trick_players: [1, 2, 3], played_cards: List.repeat(0, 51), played_players: List.repeat(0, 51) }
+    dealt = init(53)
+    before = records(dealt)
+    completed_state = { ..dealt, viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[], [], [], []], trick_cards: [], trick_players: [], played_cards: dealt.deck, played_players: List.repeat(0, 52) }
+    complete_record = records(completed_state)
+    completed_projection = Str.join_with(projection({ ..completed_state, viewer: "spectator" }), "\n")
+    tampered_deck = List.map(seq(52), |i| if i == 0 { (List.get(dealt.deck, i) ?? 0) + 1 } else { List.get(dealt.deck, i) ?? 0 })
+    tampered_record = records({ ..completed_state, deck: tampered_deck })
+    state = { ..dealt, viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[3], [], [], []], trick_cards: [0, 1, 2], trick_players: [1, 2, 3], played_cards: List.repeat(0, 51), played_players: List.repeat(0, 51) }
     completed = update(state, 0, "play 5C")
     Str.contains(completed.last_msg, "HAND COMPLETE")
     and List.len(completed.trick_cards) == 0
     and Str.contains(records(completed), "\"hand_complete\":true")
+    and Str.contains(records(completed), "\"revealed_deck\"")
+    and Str.contains(records(completed), "\"reveal_commitment_valid\":true")
     and Str.contains(records(completed), "\"play_turn\":\"\"")
     and Str.contains(Str.join_with(projection(completed), "\n"), "play turn: -")
     and Str.contains(update(completed, 0, "play 2C").last_msg, "ERROR: hand_complete")
+    and !Str.contains(before, "revealed_deck")
+    and Str.contains(complete_record, "\"revealed_deck\"")
+    and Str.contains(complete_record, "\"reveal_commitment_valid\":true")
+    and Str.contains(completed_projection, "revealed deck:")
+    and Str.contains(tampered_record, "\"reveal_commitment_valid\":false")
 }
 
 ## Trick winner follows Bridge strain rules: a trump beats the led suit, and
