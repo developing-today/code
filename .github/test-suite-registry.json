@@ -588,9 +588,11 @@
         "pkgs/id/examples/roc-text-counter/**",
         "pkgs/id/examples/territory/**",
         "pkgs/id/apps/tic-tac-toe/program/**",
+        "pkgs/id/apps/loomdeep/program/**",
+        "pkgs/id/crates/id-worlds/src/host_recovery_tests.rs",
         "pkgs/id/scripts/rebuild-roc-examples.sh"
       ],
-      "invocation": "roc-examples flake check: rebuild examples, run sandbox/world tests, cargo test --test toolchain_pin",
+      "invocation": "roc-examples flake check: rebuild examples, run sandbox/world tests, cargo test --test toolchain_pin, cargo test -p id-worlds --features sandbox-exec --lib host::host_recovery_tests -- --ignored --nocapture",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-examples)",
