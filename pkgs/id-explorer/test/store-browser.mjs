@@ -33,6 +33,9 @@ async function exercise(browser, width) {
   const storage = catalogDb();
   const read = async () => (await storeResponse(new Request(api), storage, actor, assets)).json();
   const errors = [];
+  let publicStore = false;
+  const topic = "content/raw-blake3-256."+"b".repeat(64);
+  const topicReads = [];
   const page = await browser.newPage({ viewport: { width, height: 860 } });
   page.setDefaultTimeout(10000);
   page.on("pageerror", err => errors.push(err.message));
@@ -44,12 +47,19 @@ async function exercise(browser, width) {
     const url = new URL(req.url());
     try {
       assert.equal(url.origin, origin);
+      if (publicStore && url.pathname === "/try/graph/api") {
+        assert.equal(req.method(),"GET");
+        topicReads.push(Object.fromEntries(url.searchParams));
+        await route.fulfill({json:{items:[{id:topic,actor:actor.id,text:"<b>Play?</b>\n\nDetails"}]}});
+        return;
+      }
       const request = new Request(url, {
         method: req.method(), headers: await req.allHeaders(), body: req.postDataBuffer(),
       });
       const response = url.pathname === "/try/store/api"
         ? await storeResponse(request, storage, actor, assets)
         : await starterResponse(request, assets);
+      if (publicStore && url.pathname === "/try/store/api") response.headers.set("X-Launchpad-Accounts","passkeys");
       const body = Buffer.from(await response.arrayBuffer());
       if (!response.ok) errors.push(url.pathname + " " + response.status + " " + body.toString());
       await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body });
@@ -343,6 +353,61 @@ async function exercise(browser, width) {
     await page.click('[data-shelf="saved"]');
     await command("bookmark","#bookmark");
     assert.deepEqual((await read()).library,[]);
+    // Oracle: publisher pages filter by exact namespace, a follow survives
+    // reload while a private workspace never offers a public discussion.
+    await page.goto(home+"?id="+item.id);
+    await page.locator("#follow").waitFor();
+    assert.equal(await page.locator(".discussion").count(),0);
+    assert.equal(await page.locator(".sharing").count(),0);
+    await command("follow","#follow");
+    await page.locator('#follow[aria-pressed="true"]').waitFor();
+    await page.click("#view-publisher");
+    assert.equal(new URL(page.url()).searchParams.get("publisher"),group);
+    await page.reload();
+    await page.locator("#clear-publisher").waitFor();
+    assert.equal(await page.locator("#cards button").count(),1);
+    await page.click('[data-tab="saved"]');
+    await page.click('[data-shelf="following"]');
+    assert.equal(await page.locator("#cards button").count(),1);
+    await command("follow","#follow");
+    await page.getByText(/Choose Follow publisher/).waitFor();
+    assert.deepEqual((await read()).following,[]);
+
+    // Oracle: outgoing links include only opaque listing or publisher IDs
+    // and an explicitly chosen room. Reading a preview is opt-in and read-only.
+    publicStore = true;
+    await page.addInitScript(()=>{
+      Object.defineProperty(navigator,"share",{value:async payload=>{window.shared=payload;}});
+      Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{window.copied=text;}}});
+    });
+    await page.goto(home+"?alias=daily&extra=omit#draft");
+    await page.click("#send-listing");
+    assert.deepEqual(await page.evaluate(()=>window.shared),{title:item.title,url:home+"?id="+item.id});
+    await page.click("#share-listing");
+    assert.equal(await page.evaluate(()=>window.copied),home+"?id="+item.id);
+    assert.deepEqual(topicReads,[]);
+    await page.click("#recent-topics");
+    const post = page.locator("#topics a");
+    await post.waitFor();
+    assert.equal(await post.innerText(),"<b>Play?</b>");
+    assert.deepEqual(topicReads,[{room:"app-"+item.id,topics:"1",limit:"3"}]);
+    const target = new URL(await post.getAttribute("href"),home);
+    assert.deepEqual(Object.fromEntries(target.searchParams),{app:"phpbb",room:"app-"+item.id,thread:topic});
+    await checkView("discussion");
+    await page.click("#view-publisher");
+    await page.click("#share-publisher");
+    assert.equal(await page.evaluate(()=>window.copied),home+"?publisher="+group);
+    await page.goto(home+"?id=irc&room=weekend&unknown=omit#draft");
+    await page.click("#share-room");
+    assert.equal(await page.evaluate(()=>window.copied),home+"?id=irc&room=weekend");
+    await page.goto(home+"?id=chess");
+    const chat = page.locator(".conversation a").first();
+    await chat.waitFor();
+    assert.equal(new URL(await chat.getAttribute("href"),home).searchParams.get("room"),"chess");
+    await page.goto(home+"?id=chess&iroh_id=");
+    await page.locator("#title").waitFor();
+    assert.equal(await page.locator(".sharing,.discussion").count(),0);
+    assert.equal(topicReads.length,1);
     assert.deepEqual(errors, []);
     console.log("Verified Launchpad at width", width);
   } catch (error) {

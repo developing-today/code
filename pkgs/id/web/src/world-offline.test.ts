@@ -631,6 +631,40 @@ describe("world page offline read model (#10927)", () => {
     expect(loadOfflineWorkingSet(localStorage, window.location.host, null)?.savedRecords).toEqual({ small: "ok" });
   });
 
+  it("saves the first selected record with the unmodified form limits", async () => {
+    vi.resetModules();
+    FakeSocket.all.length = 0;
+    serviceWorker = new FakeServiceWorkerContainer();
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: serviceWorker });
+    sessionStorage.clear();
+    localStorage.clear();
+    document.body.innerHTML = worldPageMarkup();
+    await import("./world");
+    root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
+    q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
+    await clickWorldJoin(root);
+    const socket = FakeSocket.all.at(-1) as FakeSocket;
+    socket.open();
+    socket.deliver({
+      type: "snapshot",
+      snapshot: { world_id: "lobby", current_sequence: 1, participants: [{ id: 1, display_name: "ada" }] },
+    });
+    socket.deliver({ type: "records", records: { small: "ok" }, next_after: null });
+
+    q<HTMLInputElement>("[data-world-working-set-ids]").value = "small";
+    q<HTMLButtonElement>("[data-world-working-set-plan]").click();
+    expect(socket.sent("selected_records")).toEqual([{
+      type: "selected_records", capability: "guest-capability", requestId: 1,
+      ids: ["small"], maxObjects: 20, maxBytes: 786432,
+    }]);
+    socket.deliver({
+      type: "selected_records", requestId: 1, sequence: 1,
+      selection: [{ id: "small", status: "granted" }], records: { small: "ok" },
+    });
+    expect(loadOfflineWorkingSet(localStorage, window.location.host, null)?.savedRecords).toEqual({ small: "ok" });
+    expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("1 ready");
+  });
+
   it("forgets only the selected world's working set and fences a late save", async () => {
     vi.resetModules();
     FakeSocket.all.length = 0;

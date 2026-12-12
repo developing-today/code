@@ -15,6 +15,7 @@
       <div class="bar">
         <a class="logo" href="/try/store/"><b>ID</b> Launchpad</a>
         <a class="home" href="/">Workspace ↗</a>
+        <button id="manage-ids" hidden>Linked IDs</button>
         <button id="account" hidden>Sign in</button>
         <button id="manage" hidden>Groups</button>
         <button id="publish" class="primary" disabled>+ Publish</button>
@@ -42,10 +43,12 @@
         <div>
           <button data-shelf="saved">Saved</button>
           <button data-shelf="updates">Updates</button>
+          <button data-shelf="following">Following</button>
           <button data-shelf="published">My releases</button>
         </div>
         <small id="sync-label"></small>
       </section>
+      <section id="publisher" aria-label="Publisher" hidden></section>
       <div id="scope" hidden></div>
       <div id="notice" role="status">Opening the store…</div>
       <noscript
