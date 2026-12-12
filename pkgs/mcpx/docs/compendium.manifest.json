@@ -914,6 +914,13 @@
       "note": "docs-history change fragment describing the metadata and fragment workflow; consumed by the docs-history tooling, not a compendium page"
     },
     {
+      "path": "docs/changes/pr-stress-e2e-budget.md",
+      "chapter": null,
+      "role": "not-compendium",
+      "lines": 3,
+      "note": "docs-history change fragment for the measured PR e2e stress timeout budget (#23352)"
+    },
+    {
       "path": "docs/changes/protocol-capability-claims.md",
       "chapter": null,
       "role": "not-compendium",
