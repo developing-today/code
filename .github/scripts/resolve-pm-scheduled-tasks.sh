@@ -23,6 +23,16 @@ case "$schedule" in
   exit 1
   ;;
 esac
+# A cron expression is printable ASCII (tab aside, normalized below):
+# an NBSP/BOM/ZWSP-bearing schedule (copy-paste from docs/web) would
+# stay glued to a field, miss its known-slot mapping, and widen to
+# every task via the unknown-schedule fallback (#24023). Reject it
+# atomically instead; unknown printable-ASCII schedules keep the
+# intentional fallback. Do not echo the value: it may carry controls.
+if [[ $schedule =~ [^$'\x09\x20-\x7e'] ]]; then
+  printf 'resolve-pm-scheduled-tasks: schedule contains non-ASCII or control characters\n' >&2
+  exit 1
+fi
 schedule_normalized=""
 read -ra schedule_fields <<<"$schedule"
 if ((${#schedule_fields[@]})); then
