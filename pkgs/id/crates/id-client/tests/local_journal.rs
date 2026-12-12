@@ -451,3 +451,111 @@ async fn test_route_never_retries_a_policy_refusal_on_another_replica() {
     peer_router.shutdown().await.unwrap();
     client.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_supervisor_is_exclusive_and_stops_on_changed_permission() {
+    use id_client::{JournalMode, JournalPlan};
+    use id_events::event_sync::gate;
+    use id_events::pull_policy::PullPolicy;
+    use tokio::sync::watch;
+    let dir = tempfile::tempdir().unwrap();
+    let journal =
+        Arc::new(ClientJournal::open(dir.path(), SigningKey::from_bytes(&[10; 32])).unwrap());
+    let primary = endpoint().await;
+    let client = endpoint().await;
+    let plan = JournalPlan {
+        revision: 1,
+        endpoint: client.clone(),
+        primary: loopback(&primary),
+        mode: JournalMode::Paused,
+    };
+    let (tx, plans) = watch::channel(plan);
+    let (updates, mut rx) = watch::channel(None);
+    let limit = Duration::from_millis(100);
+    let writer = journal.clone();
+    let control = plans.clone();
+    let progress = updates.clone();
+    let task = tokio::spawn(async move {
+        writer
+            .supervise(control, progress, &gate(PullPolicy::Members), limit, limit)
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), rx.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(rx.borrow().as_ref().unwrap().next.is_none());
+    let duplicate = journal
+        .supervise(plans, updates, &open_gate(), limit, limit)
+        .await;
+    assert!(duplicate.is_err());
+    tx.send_modify(|plan| {
+        plan.revision += 1;
+        plan.mode = JournalMode::PrimaryOnly;
+    });
+    let failure = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert!(failure.to_string().contains("permission changed"));
+    client.close().await;
+    primary.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_no_designated_peer_keeps_offline_edits_local_across_restart() {
+    use id_client::{JournalMode, JournalPlan};
+    use tokio::sync::watch;
+    let dir = tempfile::tempdir().unwrap();
+    let primary = endpoint().await;
+    let client = endpoint().await;
+    let sink = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let plan = JournalPlan {
+        revision: 9,
+        endpoint: client.clone(),
+        primary: EndpointAddr::from_parts(
+            primary.id(),
+            [iroh::TransportAddr::Ip(sink.local_addr().unwrap())],
+        ),
+        mode: JournalMode::default(),
+    };
+    let key = [11; 32];
+    let dir_path = dir.path();
+    let (tx, plans) = watch::channel(plan);
+    let (updates, mut rx) = watch::channel(None);
+    let journal = ClientJournal::open(dir_path, SigningKey::from_bytes(&key)).unwrap();
+    let id = journal
+        .save("text/plain", b"offline before restart")
+        .await
+        .unwrap();
+    let task = tokio::spawn(async move {
+        journal
+            .supervise(
+                plans,
+                updates,
+                &open_gate(),
+                Duration::from_millis(150),
+                Duration::from_secs(1),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), rx.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let update = rx.borrow_and_update().clone().unwrap();
+    assert!(update.delivery.is_none());
+    assert_eq!(update.revision, 9);
+    assert!(update.next.unwrap() >= Duration::from_secs(2));
+    drop(tx);
+    task.await.unwrap().unwrap();
+    let reopened = ClientJournal::open(dir_path, SigningKey::from_bytes(&key)).unwrap();
+    assert_eq!(
+        reopened.unsynchronized_for(primary.id()).await.unwrap(),
+        [id]
+    );
+    assert!(reopened.holds(id).await);
+    client.close().await;
+    primary.close().await;
+}
