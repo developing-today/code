@@ -128,7 +128,7 @@ function mount(room) {
     links.append(element("a","Connections",{href:"/try/graph/",target:"_blank",rel:"noopener"}));
     panel.append(summary,links);
   }
-  const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/",target:"_blank",rel:"noopener"});
+  const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/?signin=1",target:"_blank",rel:"noopener"});
   const composer = element("form");
   const title = element("input", null, {maxlength:120, placeholder:"Topic title (optional)", "aria-label":"Topic title"});
   const input = element("textarea", null, {rows:2, required:"", maxlength:32768,
@@ -149,6 +149,12 @@ function mount(room) {
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
 
   function describeView() {
+    if (primary) {
+      const url = new URL(location.href);
+      if (thread === null) url.searchParams.delete("thread");
+      else url.searchParams.set("thread",thread);
+      if (url.href !== location.href) history.replaceState(null,"",url);
+    }
     home.hidden = !forum && thread === null;
     activity.hidden = !forum;
     home.setAttribute("aria-pressed",String(!thread && topics));
@@ -280,6 +286,8 @@ function mount(room) {
         input.value = title.value = "";
         if (replyTo && (thread || forum)) {
           thread = replyTo;
+          composer.hidden = true;
+          older.hidden = true;
           list.replaceChildren();
         } else if (!replyTo && thread) {
           thread = null;
@@ -346,12 +354,14 @@ function mount(room) {
   // Refresh the session on return from Launchpad sign-in in another tab.
   let signingIn = false;
   login.onclick = () => { signingIn = true; };
-  window.addEventListener("focus", () => {
-    if (signingIn && panel.open && !busy) {
+  function resume() {
+    if (signingIn && !document.hidden && panel.open && !busy) {
       signingIn = false;
       load();
     }
-  });
+  }
+  window.addEventListener("focus",resume);
+  document.addEventListener("visibilitychange",resume);
   // Only follow an active chat at the latest page. Never interrupt composition,
   // a selected reply, retries or someone reading the history.
   if (!forum && (room === "chat" || primary)) setInterval(() => {

@@ -88,7 +88,14 @@ async function exercise(page, mf) {
     await page.goto(home);
     await page.locator("#title").waitFor();
     await signedIn(false);
-    await page.click("#account");
+    // The room's link must expose sign-in choices without an extra hunt
+    // through the catalog. No sign-in starts before a user chooses a method.
+    await page.goto(origin+"/try/player/?app=irc");
+    const loginLink = page.getByText("Sign in at Launchpad to post");
+    await loginLink.waitFor();
+    const signIn = new URL(await loginLink.getAttribute("href"),origin);
+    assert.equal(signIn.pathname,"/try/store/");
+    await page.goto(signIn.href);
     await page.click("#register");
     await signedIn(true);
     const {actor, namespaces, maxPackageBytes} = await catalog();

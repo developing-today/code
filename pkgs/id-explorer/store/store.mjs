@@ -504,7 +504,9 @@ async function start() {
   });
   for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) $("#platform").add(new Option(host,host));
   browse(id);
-  if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
+  if (accounts && data.actor.guest && params.get("signin")==="1") {
+    accountDialog();
+  } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
     openDirectory(params.get("category") || "",params.get("q") || "");
   }
   // Refresh the counters in place, preserving the current form or selection.
