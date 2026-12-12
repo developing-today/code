@@ -83,6 +83,20 @@ def candidates(pattern, reverse):
 
 def match(collection, pattern):
     """Bind rows in each permitted orientation. Keep parallel IDs distinct."""
+    # Pattern is a public dataclass: re-check the bounds parse() enforces so
+    # a directly constructed pattern cannot widen or unbound the match.
+    # (limit=0/negative would never satisfy len(rows) == limit; an unknown
+    # direction would fall through to either-orientation matching.)
+    if type(pattern.limit) is not int or not 1 <= pattern.limit <= 1000:
+        raise ValueError("expected LIMIT between 1 and 1000")
+    if pattern.direction not in ("out", "in", "either", "undirected"):
+        raise ValueError("expected direction out, in, either or undirected")
+    if len({pattern.left, pattern.edge, pattern.right}) != 3:
+        raise ValueError("expected three distinct variables")
+    if len(pattern.filters) > 16:
+        raise ValueError("at most 16 filters")
+    if len(pattern.returns) > 32:
+        raise ValueError("at most 32 return fields")
     reader = _Reader(collection)
     get = lru_cache(maxsize=256)(reader.get)
 
