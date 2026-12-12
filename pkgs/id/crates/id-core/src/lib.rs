@@ -105,6 +105,7 @@ mod unicode;
 pub use unicode::is_format_char;
 pub mod vfs_location;
 pub mod waiting;
+pub mod wearable_checklist;
 pub mod world_definition;
 pub mod world_key_status;
 
