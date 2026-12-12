@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
+import { createHash } from "node:crypto";
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 
@@ -25,6 +26,7 @@ const options = {
     name:"store",
     modules:[{type:"ESModule",path:"store-worker.mjs",contents:outputFiles[0].text}],
     compatibilityDate:"2026-10-01",
+    r2Buckets:["PACKAGES"],
     durableObjects:{ STORE:{className:"Launchpad",useSQLite:true} },
   }],
 };
@@ -49,5 +51,26 @@ try {
   assert.equal(await (await call({op:"download",id:result.id})).text(),"abc");
   const row = (await (await call()).json()).listings.find(item=>item.id === result.id);
   assert.deepEqual([row.namespace,row.users,row.active,row.downloads,row.shardPeak],[id,1,1,1,1]);
-  console.log("Verified catalog and attachments in workerd");
+  // Oracle: Worker and R2 accept the exact SHA-256 file, reject a changed
+  // payload and preserve the previous release after a failed replacement.
+  const bytes = Buffer.alloc(2 * 1048576 + 37, 89);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const reserve = async () => (await (await call({
+    op:"prepare", listing:{...listing,version:"2"}, filename:"large.dat", size:bytes.length, sha256,
+  })).json()).upload;
+  const upload = async body => mf.dispatchFetch(origin+"/try/store/api?upload="+await reserve(),{
+    headers:{origin,"content-type":"application/octet-stream","x-publisher":id,"x-curator":"0"},
+    method:"PUT", body,
+  });
+  const put = await upload(bytes);
+  if (!put.ok) throw new Error(put.status+" "+await put.text());
+  assert.equal((await put.json()).id,result.id);
+  const invalid = Buffer.from(bytes);
+  invalid[31] ^= 1;
+  assert.equal((await upload(invalid)).status,422);
+  const downloaded = await call({op:"download",id:result.id});
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),bytes);
+  const updated = (await (await call()).json()).listings.find(item=>item.id === result.id);
+  assert.deepEqual([updated.sha256,updated.size,updated.version,updated.downloads],[sha256,bytes.length,"2",2]);
+  console.log("Verified catalog, inline attachments and R2 uploads in workerd");
 } finally { await mf.dispose(); }

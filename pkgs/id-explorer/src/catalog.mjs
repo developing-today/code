@@ -36,6 +36,12 @@ export class Catalog {
       package BLOB NOT NULL, UNIQUE(namespace, name))`);
     this.rows(`CREATE TABLE IF NOT EXISTS publishers (
       namespace TEXT NOT NULL, member TEXT NOT NULL, PRIMARY KEY(namespace, member))`);
+    // A token belongs to one upload attempt. Only live rows identify
+    // downloadable objects. Keep tombstones until the bucket confirms deletion.
+    this.rows(`CREATE TABLE IF NOT EXISTS package_objects (
+      token TEXT PRIMARY KEY, actor TEXT NOT NULL, namespace TEXT NOT NULL, name TEXT NOT NULL,
+      size INTEGER NOT NULL, phase TEXT NOT NULL, expires INTEGER, metadata TEXT, release_id TEXT)`);
+    this.rows("CREATE UNIQUE INDEX IF NOT EXISTS package_release ON package_objects(release_id)");
     this.rows("CREATE TABLE IF NOT EXISTS aliases (name TEXT PRIMARY KEY, id TEXT NOT NULL)");
     this.rows(`CREATE TABLE IF NOT EXISTS counters (
       id TEXT PRIMARY KEY, featured INTEGER, downloads INTEGER NOT NULL DEFAULT 0,
@@ -50,17 +56,19 @@ export class Catalog {
 
   read(actor, now = Date.now()) {
     checkActor(actor);
-    const namespaces = [actor.id, ...this.rows(
+    const namespaces = actor.guest ? [] : [actor.id, ...this.rows(
       "SELECT namespace FROM publishers WHERE member = ? ORDER BY namespace", actor.id
     ).map(row => row.namespace)];
     const groups = new Map();
-    if (actor.admin === true) {
+    if (!actor.guest && actor.admin === true) {
       for (const { namespace, member } of this.rows("SELECT * FROM publishers ORDER BY namespace, member")) {
         if (!groups.has(namespace)) groups.set(namespace, []);
         groups.get(namespace).push(member);
       }
     }
-    const releases = this.rows("SELECT id, namespace, name, manifest, filename, sha256 FROM releases ORDER BY namespace, name")
+    const releases = this.rows(`SELECT r.id, r.namespace, r.name, r.manifest, r.filename, r.sha256,
+      coalesce(o.size, length(r.package)) AS size FROM releases r
+      LEFT JOIN package_objects o ON o.release_id = r.id ORDER BY r.namespace, r.name`)
       .map(({ manifest, ...row }) => ({ ...JSON.parse(manifest), ...row }));
     const counters = new Map(this.rows("SELECT * FROM counters").map(row => [row.id, row]));
     const users = new Map(this.rows("SELECT id, count(*) AS n FROM visits GROUP BY id")
@@ -91,7 +99,7 @@ export class Catalog {
       else aliases.delete(name);
     }
     return {
-      actor: { id: actor.id, admin: actor.admin === true }, namespaces,
+      actor: actor.guest ? { id: actor.id, guest: true, admin: false } : { id: actor.id, admin: actor.admin === true }, namespaces,
       groups: Array.from(groups, ([namespace, members]) => ({ namespace, members })),
       aliases: Object.fromEntries(aliases), listings,
     };
@@ -105,14 +113,33 @@ export class Catalog {
     return JSON.parse(row.manifest);
   }
 
-  publish(actor, { listing, bytes, sha256, filename }) {
+  checkPublisher(actor, listing, token = "") {
+    checkActor(actor);
+    requireValue(!actor.guest, "Sign in to publish.", 403);
     const namespace = listing?.namespace;
     requireValue(namespace === actor.id || (typeof namespace === "string" && GROUP.test(namespace) &&
       this.one("SELECT 1 FROM publishers WHERE namespace = ? AND member = ?", namespace, actor.id)),
     "You cannot publish in this namespace.", 403);
     const name = checkedName(listing.name);
     requireValue(Number.isSafeInteger(listing.shards) && listing.shards >= 1, "Invalid shard count.");
-    requireValue(bytes instanceof ArrayBuffer && bytes.byteLength > 0, "Attach a package.");
+    const other = this.one(`SELECT 1 FROM package_objects WHERE namespace = ? AND name = ?
+      AND phase IN ('ready','writing') AND token != ?`, namespace, name, token);
+    requireValue(!other, "Another upload is in progress for this listing.", 409);
+    return { name, namespace };
+  }
+
+  // The optional third argument comes only from the completed R2 transfer,
+  // never from a field on the client's command.
+  publish(actor, { listing, bytes, sha256, filename }, token) {
+    const { name, namespace } = this.checkPublisher(actor, listing, token);
+    if (token) {
+      requireValue(this.one(`SELECT 1 FROM package_objects WHERE token = ? AND actor = ?
+        AND namespace = ? AND name = ? AND phase = 'writing'`, token, actor.id, namespace, name),
+      "Upload no longer active.", 409);
+      // Keep the original non-null BLOB column, preserving older releases in place.
+      bytes = new Uint8Array([0]).buffer;
+    }
+    requireValue(bytes instanceof ArrayBuffer && (bytes.byteLength > 0 || token), "Attach a package.");
     requireValue(bytes.byteLength <= 1024 * 1024, "Package exceeds 1 MiB.", 413);
     requireValue(typeof filename === "string" && filename.length > 0 && filename.length <= 256 &&
       typeof sha256 === "string" && /^[a-f0-9]{64}$/.test(sha256), "Invalid package metadata.");
@@ -136,12 +163,16 @@ export class Catalog {
       manifest = excluded.manifest, filename = excluded.filename,
       sha256 = excluded.sha256, package = excluded.package`,
     id, namespace, name, manifest, filename, sha256, bytes);
+    this.rows("UPDATE package_objects SET phase = 'trash', release_id = NULL WHERE release_id = ?", id);
+    if (token) this.rows(`UPDATE package_objects SET phase = 'live', release_id = ?, expires = NULL,
+      metadata = NULL WHERE token = ?`, id, token);
     if (existing) this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND shard > ?", id, listing.shards);
     return { id };
   }
 
   write(actor, command, now = Date.now()) {
     checkActor(actor);
+    requireValue(!actor.guest, "Sign in to change the catalog.", 403);
     const { op, id, namespace, member, featured, shard } = command ?? {};
     if (op === "publish") return this.publish(actor, command);
     if (["grant", "revoke", "feature", "alias"].includes(op)) {
@@ -196,8 +227,15 @@ export class Catalog {
     return { id };
   }
 
-  download(id) {
+  remote(id) {
     requireValue(typeof id === "string" && id.length <= 256, "Invalid listing ID.");
+    return this.one(`SELECT o.token, o.size, r.sha256 FROM package_objects o
+      JOIN releases r ON r.id = o.release_id WHERE o.release_id = ? AND o.phase = 'live'`, id);
+  }
+
+  download(id, expectedToken) {
+    requireValue(typeof id === "string" && id.length <= 256, "Invalid listing ID.");
+    requireValue(this.remote(id)?.token === expectedToken, "Release changed. Please refresh.", 409);
     const seed = this.seeds.get(id);
     const file = seed ? { asset: seed.asset, filename: seed.filename } :
       this.one("SELECT package AS bytes, filename FROM releases WHERE id = ?", id);

@@ -6,13 +6,14 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   }
   const url = new URL(request.url);
 
-  if (url.pathname === "/try" || url.pathname === "/try/flight" || url.pathname === "/try/peers" || url.pathname === "/try/store") {
+  if (url.pathname === "/try" || url.pathname === "/try/flight" || url.pathname === "/try/peers" || ["/try/store", "/try/player", "/try/platforms"].includes(url.pathname)) {
     url.pathname += "/";
     return Response.redirect(url, 308);
   }
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
-  const embedded = ["/try/", "/try/peers/", "/try/flight/"].includes(url.pathname);
+  const embedded = ["/try/", "/try/peers/", "/try/flight/", "/try/player/"].includes(url.pathname) ||
+    url.pathname.startsWith("/try/services/") || url.pathname.startsWith("/try/platforms/");
   const result = await assets.fetch(new Request(url, { method: request.method }));
   const headers = new Headers(result.headers);
   headers.set("Cache-Control", "private, no-store");
@@ -33,6 +34,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     ].join("; "),
   );
   // Static host MIME tables differ on .mjs across releases.
+  if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type","application/wasm");
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
   if (result.ok && url.pathname === "/try/everyday.download") {
     headers.set("Content-Disposition", 'attachment; filename="ID-Everyday.html"');

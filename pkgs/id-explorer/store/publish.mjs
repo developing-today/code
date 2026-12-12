@@ -24,7 +24,7 @@ const pageTemplate = `
 
 const formTemplate = `
   <h2 id="publish-heading">Publish a release</h2>
-  <p>Fields marked * are required. Anyone with access to this store can download the release.</p>
+  <p>Fields marked * are required. Anyone with access to this store can download the release. Public store uploads are visible to everyone.</p>
   <div class="pub-grid">
     <label>Publish as *<select name="namespace" required></select></label>
     <label>Listing type *<select name="kind">
@@ -40,7 +40,7 @@ const formTemplate = `
   ${area("description", "Description *", 2000, 3, 'required placeholder="What can someone do with this release?"')}
   <label class="pub-file">Release file *
     <input type="file" name="release" required>
-    <small>One file, up to 1 MiB. Include everything needed to run it. The store offers it as a download.</small>
+    <small class="pub-limit"></small>
   </label>
   ${text("launch", "Hosted app URL", 1024, 'type="url" placeholder="https://example.org/app"', "Optional external link for launching in a browser.")}
   <fieldset>
@@ -110,6 +110,23 @@ async function encode(file) {
   return btoa(raw);
 }
 
+// Reserve a release with normal JSON before streaming the file to the
+// same origin. The server chooses the object key and validates the hash.
+export async function putRelease(command, api) {
+  if (command.op !== "prepare") return api(command);
+  const { file, ...metadata } = command;
+  const { upload } = await api(metadata);
+  const endpoint = new URL("./api",location.href);
+  endpoint.searchParams.set("upload",upload);
+  if (new URL(location.href).searchParams.get("community") === "1") endpoint.searchParams.set("community","1");
+  const response = await fetch(endpoint, {
+    method: "PUT", credentials: "same-origin", referrerPolicy: "same-origin",
+    headers: { "content-type": "application/octet-stream" }, body: file,
+  });
+  if (!response.ok) throw new Error((await response.json()).error || "Package upload failed.");
+  return response.json();
+}
+
 // The server rechecks publisher rights and every field when saving. Namespace
 // choices and locks here keep updates targeted to the intended listing.
 export function publishForm(container, data, submit, existing) {
@@ -117,6 +134,10 @@ export function publishForm(container, data, submit, existing) {
   form.className = "pub-form";
   form.setAttribute("aria-labelledby", "publish-heading");
   form.innerHTML = formTemplate;
+  const maxBytes = data.maxPackageBytes ?? 1048576;
+  const maxLabel = maxBytes / 1048576 + " MiB";
+  form.querySelector(".pub-limit").textContent =
+    "One file, up to " + maxLabel + ". Include everything needed to run it. The store offers it as a download.";
   const field = name => form.elements.namedItem(name);
   const send = form.querySelector('[type="submit"]');
   const error = form.querySelector(".pub-error");
@@ -187,10 +208,11 @@ export function publishForm(container, data, submit, existing) {
     event.preventDefault();
     if (send.disabled) return;
     error.textContent = "";
+    const original = send.textContent;
     try {
       const file = field("release").files[0];
-      if (!file || !file.size || file.size > 1048576) {
-        invalid(field("release"), "Choose a nonempty release file no larger than 1 MiB.");
+      if (!file || !file.size || file.size > maxBytes) {
+        invalid(field("release"), "Choose a nonempty release file no larger than " + maxLabel + ".");
       }
       const listing = {};
       for (const key of ["namespace", "kind", "name", "title", "version", "description",
@@ -221,13 +243,22 @@ export function publishForm(container, data, submit, existing) {
       }
       send.disabled = true;
       form.setAttribute("aria-busy", "true");
-      await submit({ op: "publish", listing, base64: await encode(file), filename: file.name });
+      if (file.size > 1048576) {
+        send.textContent = "Checking file…";
+        const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+        const sha256 = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,"0")).join("");
+        send.textContent = "Uploading package…";
+        await submit({ op: "prepare", listing, filename: file.name, size: file.size, sha256, file });
+      } else {
+        await submit({ op: "publish", listing, base64: await encode(file), filename: file.name });
+      }
     } catch (cause) {
       error.textContent = cause.message || "Could not publish. Please try again.";
       (cause.field ?? error).focus();
     } finally {
       form.removeAttribute("aria-busy");
       send.disabled = false;
+      send.textContent = original;
     }
   };
   container.replaceChildren(form);

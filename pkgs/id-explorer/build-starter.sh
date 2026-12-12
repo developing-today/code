@@ -14,18 +14,36 @@ cp starter/{index.html,app.mjs,model.mjs,style.css} "$dest/"
 cp ../id/examples/roc-web-wasm/web/runtime.mjs "$dest/"
 cp ../id/examples/flock-view/{index.html,flight.css,flight.js} "$dest/flight/"
 mkdir -p "$dest/store"
-cp store/{index.html,store.mjs,store.css,publish.mjs,publish.css} "$dest/store/"
+cp store/{index.html,store.mjs,account.mjs,store.css,publish.mjs,publish.css} "$dest/store/"
 cp "$dest/runtime.mjs" "$dest/store/"
-for app in bill-split recipe-scaler launchpad; do
-  bash "../id/apps/$app/web/build.sh"
-  cp "../id/apps/$app/web/$app-web.wasm" "$dest/$app.wasm"
+# Regenerate on every release so new app manifests cannot silently disappear.
+python3 catalog.py --write
+web=../id/examples/roc-web-wasm
+bash "$web/build-apps.sh"
+mkdir -p "$dest/player/apps"
+cp player/{index.html,player.mjs,player.css} "$dest/player/"
+cp "$web/web/"{renderer.mjs,runtime.mjs,styles.css} "$dest/player/"
+node --input-type=module - "$dest/player" <<'JS'
+import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
+const target = process.argv[2];
+const entries = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>!x.service);
+for (const {id} of entries) {
+  const wasm = id+"-web.wasm";
+  copyFileSync("../id/examples/roc-web-wasm/web/apps/"+wasm, target+"/apps/"+wasm);
+}
+writeFileSync(target+"/catalog.json", JSON.stringify(entries));
+JS
+for app in bill-split recipe-scaler; do
+  cp "$dest/player/apps/$app-web.wasm" "$dest/$app.wasm"
 done
-mv "$dest/launchpad.wasm" "$dest/store/"
+cp "$dest/player/apps/launchpad-web.wasm" "$dest/store/launchpad.wasm"
+cp -r services "$dest/services"
+bash platforms/stage.sh "$dest"
 mkdir -p "$dest/peers"
 cp ../id/peer-explorer/public/{index.html,view.css} "$dest/peers/"
 node_modules/.bin/esbuild ../id/peer-explorer/main.ts --bundle --format=esm --outfile="$dest/peers/main.js"
 node portable.mjs "$dest"
-# Publish only the allowlisted files, and only after both builds succeed.
+# Publish only the allowlisted files, and only after all builds succeed.
 rm -rf -- built/try
 mkdir -p built
 mv "$dest" built/try

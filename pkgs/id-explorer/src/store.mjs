@@ -1,4 +1,6 @@
 import { Catalog } from "./catalog.mjs";
+import { bundled } from "./bundled.mjs";
+import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
 
 const seeds = [
   ["flight", "Flight Recorder", "Follow a bird through a flock. Scrub through a sample or explore your own recording.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], null],
@@ -13,7 +15,7 @@ const seeds = [
   degraded: asset === "/try/everyday.download" ? "Without storage, use JSON files to save your work." : "",
   topology:"local", shards:1, capacity:1, version:"Bundled", featured:i === 0,
   image:"", video:"", pages:[], asset, filename:asset ? id === "web-wasm" ? "runtime.mjs" : "ID-Everyday.html" : null
-}));
+})).concat(bundled);
 
 function check(ok, message, status = 400) {
   if (!ok) throw Object.assign(new Error(message), {status});
@@ -76,8 +78,8 @@ export function manifest(m) {
   };
 }
 
-async function parse(request) {
-  check(request.method === "POST", "Use GET or POST",405);
+async function parse(request, actor) {
+  check(request.method === "POST", "Use GET, POST or PUT",405);
   check(request.headers.get("origin") === new URL(request.url).origin &&
     request.headers.get("content-type")?.split(";")[0].trim() === "application/json", "Expected same-origin JSON",403);
   const reader = request.body?.getReader();
@@ -94,9 +96,13 @@ async function parse(request) {
   let c;
   try { c = JSON.parse(body + decoder.decode()); } catch {}
   check(typeof c?.op === "string","Invalid command");
-  if (c.op !== "publish") return c;
+  check(!actor.guest || c.op === "download", "Sign in to change the catalog.", 403);
+  if (c.op !== "publish" && c.op !== "prepare") return c;
   const filename = text(c.filename,180,"filename",true);
   check(!/[/\\\x00-\x1f\x7f]/.test(filename) && !/^\.+$/.test(filename), "Invalid filename");
+  if (c.op === "prepare") {
+    return { op:c.op, listing:manifest(c.listing), filename, size:c.size, sha256:c.sha256 };
+  }
   let raw;
   try { if (typeof c.base64 === "string") raw = atob(c.base64); } catch {}
   check(raw?.length && raw.length <= 1048576,"Choose a file up to 1 MiB");
@@ -104,14 +110,26 @@ async function parse(request) {
   return {op:c.op, listing:manifest(c.listing),filename,bytes,sha256:await digest(bytes)};
 }
 
-export async function storeResponse(request, storage, actor, assets) {
+export async function storeResponse(request, storage, actor, assets, bucket) {
   const headers = {"cache-control":"private, no-store","x-content-type-options":"nosniff",
     "content-security-policy":"default-src 'none'; sandbox"};
   try {
     check(actor?.id,"Sign in to open the store",403);
-    const command = request.method === "GET" ? null : await parse(request);
     const catalog = new Catalog(storage.sql,seeds);
-    if (!command) return Response.json(catalog.read(actor), {headers});
+    if (request.method === "PUT") {
+      return Response.json(await putPackage(request,catalog,storage,actor,bucket), {headers});
+    }
+    if (request.method === "GET") {
+      const maxPackageBytes = bucket ? MAX_PACKAGE : 1048576;
+      return Response.json({...catalog.read(actor),maxPackageBytes}, {headers});
+    }
+    const command = await parse(request, actor);
+    if (command.op === "prepare") {
+      check(bucket, "Large uploads unavailable.", 503);
+      await scheduleSweep(storage);
+      const result = storage.transactionSync(()=>reserve(catalog,actor,command));
+      return Response.json(result,{headers});
+    }
     if (command.op === "download") {
       const seed = seeds.find(item => item.id === command.id);
       let asset;
@@ -119,12 +137,16 @@ export async function storeResponse(request, storage, actor, assets) {
         asset = await assets.fetch(new Request(new URL(seed.asset,request.url)));
         check(asset.ok,"Release unavailable",503);
       }
-      const item = storage.transactionSync(()=>catalog.download(command.id));
-      const body = asset?.body ?? item.bytes;
+      const ref = catalog.remote(command.id);
+      const stream = ref ? await getPackage(bucket, ref) : null;
+      const item = storage.transactionSync(()=>catalog.download(command.id,ref?.token));
+      const body = stream ?? asset?.body ?? item.bytes;
       return new Response(body,{headers:{...headers,"content-type":"application/octet-stream",
         "content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(item.filename).replace(/['()*]/g,x=>"%"+x.charCodeAt(0).toString(16))}});
     }
+    if (command.op === "publish" && bucket) await scheduleSweep(storage);
     const result = storage.transactionSync(()=>catalog.write(actor,command));
+    if (command.op === "publish") await collectRetired(catalog, bucket);
     return Response.json(result,{headers});
   } catch(error) {
     const status = error.status || 500;

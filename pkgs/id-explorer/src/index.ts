@@ -1,3 +1,4 @@
+import { sweepPackages } from "./r2.mjs";
 import { storeActor, storeResponse } from "./store.mjs";
 import { starterResponse, linkStarter } from "./starter";
 import { Container, getContainer } from "@cloudflare/containers";
@@ -50,6 +51,8 @@ export class IdExplorerContainer extends Container {
 interface Env {
   STARTER: Fetcher;
   STORE: DurableObjectNamespace;
+  COMMUNITY?: DurableObjectNamespace;
+  PACKAGES: R2Bucket;
   // Optional additional Access-verified humans. Never grants workspace access.
   STORE_MEMBERS?: string;
   ID_EXPLORER: DurableObjectNamespace<IdExplorerContainer>;
@@ -189,9 +192,12 @@ async function verifyAccessJwt(token: string, teamDomain: string, aud: string): 
 // Construct a new request so the catalog never sees cookies or assertions.
 export class Launchpad {
   constructor(private state: DurableObjectState, private env: Env) {}
+  async alarm() {
+    await sweepPackages(this.state.storage, this.env.PACKAGES);
+  }
   async fetch(request: Request) {
     const actor = { id: request.headers.get("x-publisher"), admin: request.headers.get("x-curator") === "1" };
-    return storeResponse(request, this.state.storage, actor, this.env.STARTER);
+    return storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES);
   }
 }
 
@@ -247,9 +253,13 @@ export default {
         "content-type": request.headers.get("content-type") || "",
         origin: request.headers.get("origin") || "",
       });
-      return env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request.url, {
-        headers, method: request.method, body: request.body,
-      }));
+      const length = request.headers.get("content-length");
+      if (length) headers.set("content-length",length);
+      const community = new URL(request.url).searchParams.get("community") === "1";
+      if (community && (!actor.admin || !env.COMMUNITY)) return json({error:"Public catalog administration unavailable"},403);
+      if (community) headers.set("x-explorer-curator",actor.id);
+      const binding = community ? env.COMMUNITY! : env.STORE;
+      return binding.get(binding.idFromName("catalog")).fetch(new Request(request,{headers}));
     }
     if (identity.email !== undefined && identity.email.toLowerCase() !== ALLOWED_EMAIL) {
       // Store members can open bundled apps, never the private container.

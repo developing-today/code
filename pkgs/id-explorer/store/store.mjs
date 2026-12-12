@@ -1,5 +1,6 @@
 import { WebWasmApp } from "./runtime.mjs";
-import { publishForm } from "./publish.mjs";
+import { accountDialog, signOut } from "./account.mjs";
+import { publishForm, putRelease } from "./publish.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -20,7 +21,7 @@ function button(label, action, id, cls) {
 }
 function link(label, url) {
   const a = el("a",label);
-  a.href = url;
+  a.href = community && url.startsWith("?") ? url+"&community=1" : url;
   a.target = "_blank";
   a.rel = "noopener noreferrer";
   return a;
@@ -29,11 +30,14 @@ function report(error) {
   const out = $("#modal").open ? $("#form-error") : $("#player").open ? $("#playing") : $("#notice");
   (out || $("#notice")).textContent = error.message;
 }
+const community = new URL(location.href).searchParams.get("community") === "1";
+let accounts = false;
 async function api(command) {
-  const res = await fetch("./api", command ? {
+  const res = await fetch(community ? "./api?community=1" : "./api", command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
     keepalive:command.op === "leave",
   } : {cache:"no-store"});
+  if (!command) accounts = res.headers.get("X-Launchpad-Accounts") === "passkeys";
   if (!res.ok) throw new Error((await res.json()).error || "Store unavailable");
   return command?.op === "download" ? res.blob() : res.json();
 }
@@ -47,6 +51,10 @@ const send = command => app.update(1,command);
 
 function artwork(item, small = false) {
   const art = el("div",null,"art " + (item.namespace === "id" ? item.id : "release"));
+  if (item.namespace === "id" && item.id !== "flight") {
+    const tone = Array.from(item.id).reduce((n,c)=>n*31+c.charCodeAt(0),0) % 8;
+    art.classList.add("tone"+tone);
+  }
   art.setAttribute("aria-hidden","true");
   if (item.image) {
     const image = el("img");
@@ -155,6 +163,7 @@ function show() {
   }
   const url = new URL(location.href);
   url.search = new URLSearchParams({id:x.id});
+  if (community) url.searchParams.set("community","1");
   history.replaceState(null,"",url);
   const title = el("h1",x.title);
   title.id = "title";
@@ -174,7 +183,7 @@ function show() {
   if (x.launch) actions.append(button(x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
   if (x.filename) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ Offline pair" : "↓ Download",
     ()=>download(x),"download",x.launch ? "" : "primary"));
-  if (!x.launch) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
+  if (!x.launch && !data.actor.guest) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   actions.append(button(saved.has(x.id) ? "✓ Saved" : "+ Library",()=>{
     if (saved.has(x.id)) saved.delete(x.id); else saved.add(x.id);
     browse();
@@ -266,7 +275,7 @@ function groups() {
 }
 function publish(existing) {
   publishForm($("#form"),data,async command=>{
-    const {id} = await api(command);
+    const {id} = await putRelease(command,api);
     tab = "all";
     $("#search").value = $("#platform").value = "";
     await refresh(id);
@@ -301,15 +310,15 @@ async function launch(x,shard) {
   external.hidden = local;
   if (local) frame.src = x.launch;
   else {
-    external.replaceChildren("This session counts as active while Launchpad stays open. End the session when you finish.");
+    external.replaceChildren("You are opening a publisher’s site. End this launcher session when you finish.");
     if (x.launch) {
       const destination = link("Continue to "+new URL(x.launch).host+" ↗",x.launch);
       external.append(el("br"),destination);
     }
   }
-  session = {id:x.id,shard};
+  session = data.actor.guest ? null : {id:x.id,shard};
   $("#player").showModal();
-  await api({op:"ping",...session});
+  if (session) await api({op:"ping",...session});
 }
 function leave() {
   $("#session").removeAttribute("src");
@@ -349,7 +358,24 @@ async function start() {
   $("#manage").hidden = !data.actor.admin;
   $("#manage").onclick = groups;
   $("#publish").disabled = false;
-  $("#publish").onclick = ()=>publish();
+  $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
+  if (accounts) {
+    $(".home").hidden = true;
+    $("#account").hidden = false;
+    $("#account").textContent = data.actor.guest ? "Sign in" : "Sign out";
+    $("#account").onclick = ()=>data.actor.guest ? accountDialog() : signOut().catch(report);
+    if (data.actor.guest) {
+      $("#copy").hidden = true;
+      $("#identity").textContent = "Guest · Sign in to publish";
+    }
+  }
+  if (data.actor.admin) {
+    const scope = $("#scope");
+    scope.hidden = false;
+    const swap = el("a",community ? "Open private store" : "Manage public store");
+    swap.href = community ? "./" : "?community=1";
+    scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
+  }
   $("#search").oninput = $("#platform").onchange = ()=>browse();
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
