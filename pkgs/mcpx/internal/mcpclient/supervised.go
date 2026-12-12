@@ -393,12 +393,14 @@ type SupervisorOptions struct {
 
 // supervisor is the runtime state of RunSupervisor.
 type supervisor struct {
-	opts    SupervisorOptions
-	child   *exec.Cmd
-	stdin   *os.File
-	stdoutR *os.File
-	stderr  *ringBuffer
-	closeLn func()
+	opts       SupervisorOptions
+	child      *exec.Cmd
+	stdin      *os.File
+	stdoutR    *os.File
+	stderrR    *os.File
+	stderrDone chan struct{}
+	stderr     *ringBuffer
+	closeLn    func()
 
 	mu           sync.Mutex
 	attached     *connWriter
@@ -545,10 +547,23 @@ func (s *supervisor) launchWatchers(gen int, pumpDone, waitDone chan struct{}) {
 	s.mu.Lock()
 	child := s.child
 	outR := s.stdoutR
+	errR := s.stderrR
+	errDone := s.stderrDone
 	s.mu.Unlock()
 	go s.pumpStdout(outR, pumpDone)
 	go func() {
 		err := child.Wait()
+		// cmd.Wait only reaps the child; stderr is drained by a separate
+		// goroutine. Do not publish the exit report until that goroutine has
+		// copied the child's final diagnostic into the tail. A descendant may
+		// have inherited stderr and keep the pipe open, so bound the wait and
+		// close our read end if it does not reach EOF in time.
+		select {
+		case <-errDone:
+		case <-time.After(defaults.StdioDrainGrace):
+			_ = errR.Close()
+			<-errDone
+		}
 		s.mu.Lock()
 		if gen == s.generation {
 			s.exitErr = err
@@ -644,10 +659,14 @@ func (s *supervisor) spawnChild() error {
 	s.stdin = stdinW
 	// The stdout pump reads outR; keep it on the supervisor.
 	s.stdoutR = outR
+	s.stderrR = errR
+	s.stderrDone = make(chan struct{})
+	errDone := s.stderrDone
 	s.mu.Unlock()
 	go func() {
+		defer close(errDone)
+		defer func() { _ = errR.Close() }()
 		_, _ = io.Copy(s.stderr, errR)
-		_ = errR.Close()
 	}()
 	return nil
 }
@@ -941,6 +960,7 @@ func (s *supervisor) restartChild() error {
 	}
 	oldChild := s.child
 	oldStdin := s.stdin
+	oldStderrR := s.stderrR
 	oldPumpDone := s.pumpDone
 	oldWaitDone := s.waitDone
 	wasExited := s.exited
@@ -983,6 +1003,9 @@ func (s *supervisor) restartChild() error {
 	}
 	if oldStdin != nil {
 		_ = oldStdin.Close()
+	}
+	if oldStderrR != nil {
+		_ = oldStderrR.Close()
 	}
 	s.buf.Drain()
 
@@ -1085,20 +1108,16 @@ func (s *supervisor) watchOwner(pid int) {
 }
 
 // finishWhenDone ends the supervisor once the child has exited and
-// its remaining output has drained: an attached daemon gets EOF after
-// the drain, which is how a direct child's exit surfaces today. If no
-// daemon has ever attached — the common case being a child that died
-// before the daemon that spawned this supervisor for it could attach —
-// the supervisor waits a bounded grace for that first, reporting
-// attach; with nobody attached after that there is nobody to report
-// to, so it exits (no lingering supervisors for dead children). Once
-// the exit has been reported the supervisor keeps serving the same
-// report until the grace runs out rather than exiting on the first
-// detach: two spawners can race for one socket (a daemon's warm start
-// and a restart's fallback spawn, #16797), and the loser of that race
-// must collect the child's real failure from the report — if the
-// socket is already gone it can only dial a path that will never
-// exist and burn its whole spawn timeout reporting "did not attach".
+// its remaining output has drained. An attached daemon gets EOF, then
+// can reconnect for the child's exit report during the bounded grace.
+// If no daemon has ever attached — the common case being a child that
+// died before its spawning daemon could attach — the grace allows that
+// first reporting attach. Once the exit has been reported the
+// supervisor keeps serving the same report until the grace runs out
+// rather than exiting on the first detach: two spawners can race for
+// one socket (a daemon's warm start and a restart's fallback spawn,
+// #16797), and the loser must collect the child's real failure from
+// the report instead of dialing a path that will never exist.
 func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 	<-waitDone
 	<-pumpDone
@@ -1117,6 +1136,13 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 		s.onGraceStart(gen)
 	}
 	graceExpired := false
+	var liveReconnectTimer *time.Timer
+	var liveReconnect <-chan time.Time
+	defer func() {
+		if liveReconnectTimer != nil {
+			liveReconnectTimer.Stop()
+		}
+	}()
 	for {
 		s.mu.Lock()
 		if gen != s.generation {
@@ -1133,10 +1159,14 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 			// finish on the detach alone — the report stays
 			// servable for the rest of the grace (#16797, see the
 			// doc comment above).
+			timeout := grace.C
+			if liveReconnect != nil {
+				timeout = liveReconnect
+			}
 			select {
 			case <-s.stateChanged:
 				continue
-			case <-grace.C:
+			case <-timeout:
 				graceExpired = true
 			}
 			s.mu.Lock()
@@ -1156,7 +1186,8 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 		}
 		if attached != nil && ever {
 			// The exit reaches the attached daemon as EOF after the
-			// drain.
+			// drain. Keep the listener up briefly so the daemon can
+			// reconnect and collect the child's exit status and stderr.
 			attached.closeAfterFlush()
 			s.mu.Lock()
 			if gen != s.generation {
@@ -1167,15 +1198,43 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 				s.attached = nil
 			}
 			s.mu.Unlock()
-			break
+			if liveReconnectTimer == nil {
+				// A live attachment already received EOF; retain the report
+				// long enough for its client to reconnect, but do not make
+				// ordinary child-exit shutdown wait for the full report grace.
+				liveReconnectTimer = time.NewTimer(3 * time.Second)
+				liveReconnect = liveReconnectTimer.C
+			}
+			continue
 		}
 		if reported && !graceExpired {
 			// The exit has been reported and the reporter is gone,
 			// but the grace has not run out: keep the listener up
-			// for a racing attacher until it does (#16797).
+			// for a racing attacher until it does (#16797). After a
+			// live attachment received EOF, use the shorter reconnect
+			// grace instead of extending ordinary shutdown.
+			timeout := grace.C
+			if liveReconnect != nil {
+				timeout = liveReconnect
+			}
 			select {
 			case <-s.stateChanged:
-			case <-grace.C:
+			case <-timeout:
+				graceExpired = true
+			}
+			continue
+		}
+		if ever && !reported && !graceExpired {
+			// An attached daemon got EOF but may reconnect to retrieve
+			// the exit report. Use a short reconnect window; the full
+			// report grace remains for a first attach that raced exit.
+			timeout := grace.C
+			if liveReconnect != nil {
+				timeout = liveReconnect
+			}
+			select {
+			case <-s.stateChanged:
+			case <-timeout:
 				graceExpired = true
 			}
 			continue
@@ -1259,6 +1318,8 @@ type SupervisedTransport struct {
 	conn    net.Conn
 	stdout  *bufio.Reader
 	pending []byte
+	sock    string
+	opts    SupervisedOptions
 
 	writeMu sync.Mutex
 	readMu  sync.Mutex
@@ -1518,6 +1579,8 @@ func attachSupervisorBounded(sock string, opts SupervisedOptions, action string,
 	tr := &SupervisedTransport{
 		conn:       conn,
 		stdout:     r,
+		sock:       sock,
+		opts:       opts,
 		pid:        reply.PID,
 		dropped:    reply.DroppedBytes,
 		label:      strings.TrimSpace(opts.Command+" "+strings.Join(opts.Args, " ")) + " (supervised)",
@@ -1630,6 +1693,9 @@ func (t *SupervisedTransport) Recv() ([]byte, error) {
 				return nil, fmt.Errorf("%s exited: %s (stderr: %s)", t.label, t.exitErr, t.stderrTail)
 			}
 			if errors.Is(err, io.EOF) {
+				if exitErr, stderrTail, ok := t.exitReport(); ok {
+					return nil, fmt.Errorf("%s exited: %s (stderr: %s)", t.label, exitErr, stderrTail)
+				}
 				return nil, fmt.Errorf("%s exited: supervised connection closed after child exit (stderr: %s)", t.label, t.stderrTail)
 			}
 			return nil, err
@@ -1642,6 +1708,26 @@ func (t *SupervisedTransport) Recv() ([]byte, error) {
 			continue
 		}
 		return line, nil
+	}
+}
+
+// exitReport reconnects after a live attachment is closed on child exit.
+// The supervisor keeps the final report available for its bounded grace;
+// a brief "already attached" refusal can occur while it clears the old
+// connection after EOF.
+func (t *SupervisedTransport) exitReport() (exitErr, stderrTail string, ok bool) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		report, err := attachSupervisor(t.sock, t.opts, "")
+		if err == nil {
+			exitErr, stderrTail, ok = report.exitErr, report.stderrTail, report.exited
+			_ = report.Close()
+			return exitErr, stderrTail, ok
+		}
+		if !IsSupervisorRefusal(err) || !strings.Contains(err.Error(), "already attached") || time.Now().After(deadline) {
+			return "", "", false
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
