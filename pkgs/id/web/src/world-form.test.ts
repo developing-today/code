@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BROWSER_FORM_INPUT_MANIFEST,
   createFormPresenter,
+  MAX_FORM_DRAFT_BYTES,
   type FormResultFrame,
   type FormSurface,
   formResultFrame,
@@ -118,7 +119,8 @@ describe("form result frames", () => {
 });
 
 describe("form presenter", () => {
-  function mounted() {
+  function mounted(clearStorage = true) {
+    if (clearStorage) localStorage.clear();
     const root = document.createElement("div");
     document.body.append(root);
     const sent: FormResultFrame[] = [];
@@ -167,6 +169,136 @@ describe("form presenter", () => {
     root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.value = "true";
     root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
     expect(sent[0]?.values).toEqual({ name: "Ada", plan: null, terms: true });
+  });
+
+  it("shows branch fields only when the earlier answer matches and omits hidden values", () => {
+    const { root, sent, presenter } = mounted();
+    const form = signupForm({
+      fields: [
+        { kind: "confirm", id: "needs_details", label: "Add details?", required: true },
+        { kind: "text", id: "details", label: "Details", required: true, max_length: 40 },
+      ],
+      branches: [{ field_id: "details", depends_on: "needs_details", equals: true }],
+    });
+
+    expect(presenter.present(form)).toBe(true);
+    const details = root.querySelector<HTMLElement>('[data-world-form-row="details"]')!;
+    const needsDetails = root.querySelector<HTMLSelectElement>('[data-world-form-field="needs_details"]')!;
+    expect(details.hidden).toBe(true);
+    needsDetails.value = "true";
+    needsDetails.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(details.hidden).toBe(false);
+    root.querySelector<HTMLInputElement>('[data-world-form-field="details"]')!.value = "bridge is out";
+    needsDetails.value = "false";
+    needsDetails.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(details.hidden).toBe(true);
+    root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    expect(sent[0]?.values).toEqual({ needs_details: false });
+  });
+
+  it("requires explicit discard before opening a changed revision over an active draft", () => {
+    const { root, presenter } = mounted();
+    const first = signupForm({ revision: 1 });
+    expect(presenter.present(first)).toBe(true);
+    root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada";
+
+    const revised = signupForm({ revision: 2, presentation_token: NEXT_TOKEN });
+    expect(presenter.present(revised)).toBe(false);
+    expect(root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')).toBeNull();
+    expect(root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain("revision 1");
+    expect(presenter.present(first)).toBe(false);
+    expect(root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain("revision 2");
+
+    root.querySelector<HTMLButtonElement>("[data-world-form-restart]")!.click();
+    expect(presenter.active).toMatchObject({ revision: 2 });
+    expect(root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe("");
+
+    const changedWithoutRevision = signupForm({
+      revision: 2,
+      presentation_token: TOKEN,
+      title: "Changed without a revision bump",
+    });
+    expect(presenter.present(changedWithoutRevision)).toBe(false);
+    expect(root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain(
+      "without a revision increase",
+    );
+  });
+
+  it("keeps an active draft when only the host presentation token rotates", () => {
+    const { root, sent, presenter } = mounted();
+    const first = signupForm({ revision: 1 });
+    expect(presenter.present(first)).toBe(true);
+    root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada";
+
+    expect(presenter.present(signupForm({ revision: 1, presentation_token: NEXT_TOKEN }))).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe("Ada");
+    root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    expect(sent[0]?.presentation_token).toBe(NEXT_TOKEN);
+    expect(sent[0]?.values).toMatchObject({ name: "Ada" });
+  });
+
+  it("recovers bounded answers and explicit optional skips after a presenter reload", () => {
+    // Oracle: a fresh presenter over the same localStorage recovers only the
+    // answer values pinned to the same form revision and submits the skip as null.
+    const first = mounted();
+    expect(first.presenter.present(signupForm({ revision: 4 }))).toBe(true);
+    first.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada Lovelace";
+    first.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.dispatchEvent(
+      new Event("input", { bubbles: true }),
+    );
+    expect([...Array(localStorage.length)].map((_, index) => localStorage.key(index)))
+      .toHaveLength(1);
+    const key = localStorage.key(0)!;
+    expect(new TextEncoder().encode(localStorage.getItem(key) ?? "").length).toBeLessThanOrEqual(
+      MAX_FORM_DRAFT_BYTES,
+    );
+
+    const reloaded = mounted(false);
+    expect(reloaded.presenter.present(signupForm({ revision: 4, presentation_token: NEXT_TOKEN }))).toBe(true);
+    expect(reloaded.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe(
+      "Ada Lovelace",
+    );
+    reloaded.root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.value = "true";
+    reloaded.root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.dispatchEvent(
+      new Event("change", { bubbles: true }),
+    );
+    reloaded.root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    expect(reloaded.sent[0]?.values).toEqual({ name: "Ada Lovelace", plan: null, terms: true });
+  });
+
+  it("requires an explicit discard when a saved draft belongs to another revision", () => {
+    // Oracle: revision equality gates restoration; the old answer is absent
+    // until the user explicitly discards the stale draft and restarts.
+    const first = mounted();
+    first.presenter.present(signupForm({ revision: 1 }));
+    const name = first.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!;
+    name.value = "Ada";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const reloaded = mounted(false);
+    expect(reloaded.presenter.present(signupForm({ revision: 2 }))).toBe(false);
+    expect(reloaded.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')).toBeNull();
+    expect(reloaded.root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain(
+      "revision 1",
+    );
+    reloaded.root.querySelector<HTMLButtonElement>("[data-world-form-restart]")!.click();
+    expect(reloaded.presenter.active).toMatchObject({ revision: 2 });
+    expect(reloaded.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe("");
+  });
+
+  it("drops a draft that exceeds the local byte budget without disabling the form", () => {
+    // Oracle: serialized browser storage never exceeds MAX_FORM_DRAFT_BYTES;
+    // an oversized answer leaves the live presenter usable and unsaved.
+    const { root, presenter } = mounted();
+    const form = signupForm({
+      fields: [{ kind: "text", id: "notes", label: "Notes", required: false, max_length: 20_000 }],
+    });
+    expect(presenter.present(form)).toBe(true);
+    const notes = root.querySelector<HTMLInputElement>('[data-world-form-field="notes"]')!;
+    notes.value = "x".repeat(MAX_FORM_DRAFT_BYTES);
+    notes.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(presenter.active?.form_id).toBe("signup");
+    expect(localStorage.length).toBe(0);
   });
 
   it("sends a cancel frame with the view token and no values", () => {
