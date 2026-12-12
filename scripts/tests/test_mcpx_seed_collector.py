@@ -209,6 +209,30 @@ class SeedCollectorTest(unittest.TestCase):
         self.assertIn("collect run seeds", log)
 
 
+    def test_poisoned_git_env_does_not_redirect(self):
+        """#24143: inherited GIT_* must not steer checkout/merge/
+        commit/push to a decoy repo; batch lands on bot/seeds here."""
+        decoy = Path(self.tmp.name) / "decoy"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(decoy)],
+                       check=True, capture_output=True)
+        env = dict(
+            self.env,
+            GIT_DIR=str(decoy / ".git"),
+            GIT_WORK_TREE=str(decoy),
+            GIT_INDEX_FILE=str(decoy / ".git/index"),
+            GIT_OBJECT_DIRECTORY=str(decoy / ".git/objects"),
+            GIT_ALTERNATE_OBJECT_DIRECTORIES=str(decoy / ".git/objects"),
+            GIT_COMMON_DIR=str(decoy / ".git"),
+        )
+        proc = subprocess.run(["bash", str(SCRIPT)], cwd=self.work,
+                              env=env, capture_output=True, text=True,
+                              timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        store = self.work / "pkgs" / "mcpx" / "testdata" / "seeds" / "v1"
+        self.assertTrue(
+            (store / "2026" / "12" / f"{SEED_NEWEST}.json").exists())
+        self.assertTrue((self.data / "pr-created").exists())
+
     def _run_refused(self, args=(), **env_overrides):
         env = dict(self.env, **env_overrides)
         proc = subprocess.run(["bash", str(SCRIPT), *args], cwd=self.work,
