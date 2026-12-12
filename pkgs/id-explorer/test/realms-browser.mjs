@@ -48,6 +48,7 @@ const options = {
   workers: [{
     name: "launchpad",
     modules: [{type: "ESModule", path: "src/public.mjs", contents: outputFiles[0].text},
+      { type: "CompiledWasm", path: "built/try/garden/rules.wasm", contents: await readFile("built/try/garden/rules.wasm") },
       { type: "CompiledWasm", path: "built/try/realms/realm.wasm", contents: await readFile("built/try/realms/realm.wasm") }],
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
@@ -85,6 +86,14 @@ async function verify(mf) {
       body: JSON.stringify({command, version, ...extra})});
   const read = async (target, cookie) => (await ok(mf.dispatchFetch(target, {headers: cookie ? {cookie} : {}}))).json();
   const first = await signIn(mf);
+  const check = (cookie, tag) => mf.dispatchFetch(url, {
+    headers: { ...(cookie ? {cookie} : {}), "if-none-match": tag },
+  });
+  const guest = await ok(mf.dispatchFetch(url));
+  const oldTag = guest.headers.get("etag");
+  assert.ok(oldTag);
+  assert.equal((await check("", oldTag)).status, 304);
+  assert.equal((await check(first.cookie, oldTag)).status, 200);
   assert.equal((await order("")).status, 401);
   assert.equal((await order(first.cookie, "day")).status, 400);
   assert.equal((await order(first.cookie, "join", 0, {me: 3})).status, 400);
@@ -92,6 +101,7 @@ async function verify(mf) {
   assert.equal((await mf.dispatchFetch(url + "0")).status, 400);
   assert.equal((await read(url)).sites.length, 0);
   const users = [first];
+  const base = 2 ** 46;
   const capacity = 512;
   while (users.length < capacity) users.push(...await Promise.all(
     Array.from({length: Math.min(8, capacity-users.length)}, () => signIn(mf))));
@@ -103,31 +113,31 @@ async function verify(mf) {
   assert.equal(new Set(seats).size, capacity);
   assert.equal((await join(first)).me, seats[0]);
   assert.equal((await order((await signIn(mf)).cookie)).status, 409);
-  const races = await Promise.all(["go 1 2","go 3 4"].map(k => order(first.cookie, k, seats[0])));
+  const races = await Promise.all(["go 1 2","go 3 4"].map(k => order(first.cookie, k, base + seats[0])));
   assert.deepEqual(races.map(r=>r.status).sort(), [200,409]);
   // Bound retained frames independently of roster size.
   for (let i = 1; i < capacity; i += 16) {
     await Promise.all(users.slice(i,i+16).map(async (u,j) => {
       const seat = seats[i+j];
-      const v = await (await ok(order(u.cookie, "go " + (i+j) + " 43", seat))).json();
+      const v = await (await ok(order(u.cookie, "go " + (i+j) + " 43", base + seat))).json();
       assert.equal(v.me, seat);
-      assert.equal(v.version, seat + capacity);
+      assert.equal(v.version, base + seat + capacity);
     }));
   }
   const commit = async (i, key, changes) => {
-    const data = await (await ok(order(users[i].cookie, key, seats[i] + changes*capacity))).json();
-    assert.equal(data.version, seats[i] + (changes+1)*capacity);
+    const data = await (await ok(order(users[i].cookie, key, base + seats[i] + changes*capacity))).json();
+    assert.equal(data.version, base + seats[i] + (changes+1)*capacity);
   };
   const team = [0,1,2,3,4,5];
   await Promise.all(team.map(i => commit(i,"guild 2",1)));
   await Promise.all(team.map(i => commit(i,"pledge",2)));
-  assert.equal((await order(first.cookie,"pledge",seats[0]+3*capacity)).status,422);
-  assert.equal((await order(first.cookie,"guild 1",seats[0]+3*capacity)).status,422);
-  assert.equal((await order(first.cookie,"crest 64",seats[0]+3*capacity)).status,400);
-  const beforeSignal = await read(url);
+  assert.equal((await order(first.cookie,"pledge",base+seats[0]+3*capacity)).status,422);
+  assert.equal((await order(first.cookie,"guild 1",base+seats[0]+3*capacity)).status,422);
+  assert.equal((await order(first.cookie,"crest 64",base+seats[0]+3*capacity)).status,400);
+  const beforeSignal = (await ok(mf.dispatchFetch(url))).headers.get("etag");
   await commit(0,"crest 63",3);
   await commit(0,"signal 3",4);
-  const changed = await mf.dispatchFetch(url + "&since=" + beforeSignal.revision);
+  const changed = await check("", beforeSignal);
   assert.equal(changed.status, 200);
   await changed.arrayBuffer();
   const publicView = await read(url);
@@ -139,10 +149,17 @@ async function verify(mf) {
   assert.ok(team.every(i => publicView.sites[seats[i]-1].pledges === 1 && publicView.sites[seats[i]-1].ore === 8));
   assert.equal(publicView.sites[seats[0]-1].crest, 63);
   assert.equal(publicView.sites[seats[0]-1].signal, 3);
-  const poll = url + "&since=" + publicView.revision;
-  assert.equal((await mf.dispatchFetch(poll)).status, 204);
-  assert.equal((await read(poll, first.cookie)).me, seats[0]);
+  const tag = changed.headers.get("etag");
+  assert.ok(tag);
+  assert.equal((await check("", tag)).status, 304);
+  assert.equal((await check(first.cookie, tag)).status, 200);
+  assert.equal((await check("", oldTag)).status, 200);
+  const privateTag = (await ok(mf.dispatchFetch(url, {headers: {cookie:first.cookie}}))).headers.get("etag");
+  assert.ok(privateTag && !privateTag.includes(first.actor));
+  assert.equal((await check(first.cookie, privateTag)).status, 304);
+  assert.equal((await check(users[1].cookie, privateTag)).status, 200);
   assert.equal((await read(url.replace("8","64"))).world, 64);
+  assert.equal((await read(url.replace("8","17"))).capacity, capacity);
   assert.equal((await mf.dispatchFetch(url.replace("8","65"))).status, 400);
   assert.ok(!JSON.stringify(publicView).includes(first.actor));
   assert.equal((await read(url.replace("8", "9"), first.cookie)).me, 0);
@@ -414,6 +431,55 @@ async function exercise(page, mf) {
     await page.click("#in");
     await page.selectOption("#site","120");
     await page.click("#locate");
+    assert.equal(await page.textContent("#count"), "512/512");
+    assert.equal(await page.isDisabled("#join"), true);
+    await page.selectOption("#site", "512");
+    await page.click("#locate");
+    const idle = page.waitForResponse(r => r.url().endsWith("/api?world=8"));
+    await page.click("#refresh");
+    assert.equal((await idle).status(), 304);
+    assert.equal(await page.inputValue("#site"), "512");
+    await page.selectOption("#world", "20");
+    await page.getByText("Claim a hall", {exact:true}).waitFor();
+    await page.click("#join");
+    await page.locator("#orders").waitFor();
+    const other = await signIn(mf);
+    await ok(mf.dispatchFetch(origin + "/try/realms/api?world=20", {
+      method: "POST", headers: {origin, cookie: other.cookie, "content-type":"application/json"},
+      body: JSON.stringify({command:"join", version:0}),
+    }));
+    await page.click("#refresh");
+    await page.click("#nearest");
+    assert.equal(await page.inputValue("#site"), "2");
+    assert.equal(await page.inputValue("#link"), "2");
+    await fits();
+    await page.click("#setLink");
+    await page.getByText("Link updated.", {exact:true}).waitFor();
+    await page.reload();
+    await ready();
+    assert.equal(await page.inputValue("#link"), "2");
+    // The Worker clock is real in this test. Replay three successive
+    // browser frames to check the controls and automatic recovery loop.
+    const recoveryURL = origin + "/try/realms/api?world=20";
+    const profile = await page.evaluate(async url => (await fetch(url)).json(), recoveryURL);
+    assert.equal(profile.me, 1);
+    const requests = [];
+    await page.route(recoveryURL + "*", async route => {
+      const request = route.request();
+      requests.push([request.url(), request.headers()["if-none-match"]]);
+      if (requests.length === 1)
+        return route.fulfill({json:{...profile, behind: 80}, headers:{etag:'W/"start"'}});
+      if (requests.length === 2)
+        return route.fulfill({status:202, json:{behind:16, nextTag:'W/"next"'}});
+      return route.fulfill({json:{...profile, behind:0, day:profile.day+80}});
+    });
+    await page.click("#refresh");
+    await page.getByText("Day " + (profile.day+80), {exact:true}).waitFor();
+    assert.deepEqual(requests.slice(1), [
+      [recoveryURL + "&progress=1", 'W/"start"'],
+      [recoveryURL + "&progress=1", 'W/"next"'],
+    ]);
+    assert.equal(await page.isEnabled("#setLink"), true);
     await page.click("#guide");
     await page.locator("#manual[open]").waitFor();
     await page.keyboard.press("Escape");

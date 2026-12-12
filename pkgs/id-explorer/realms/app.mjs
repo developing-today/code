@@ -28,10 +28,10 @@ const instructions = {
   ".": "Damaged cell. Executing it costs 2 HP.",
 };
 const terrain = ["Spring · +1 food/day", "Lode · +1 ore/day", "Refuge · +1 HP at season’s end", "Plain"];
-let data, mine, watching, busy = false, stale = false;
+let validator, data, mine, watching, busy = false, stale = false;
 let timer;
 let editing = false, targeting = false;
-const hall = id => data.sites.find(s => s.id === id);
+const hall = id => data.sites[id - 1];
 const wrap = n => (n % size + size) % size;
 const delta = (a, b) => wrap(a - b + size / 2) - size / 2;
 const distance = (a, b) => Math.max(Math.abs(delta(a.x, b.x)), Math.abs(delta(a.y, b.y)));
@@ -676,7 +676,12 @@ function render(next, command) {
     draft();
     if (changed || command === "link " + $("#link").value) targeting = false;
     const target = targeting ? $("#link").value : mine.link;
-    if (rebuild) $("#link").replaceChildren(new Option("Local loop", 0), ...data.sites.filter(s => s !== mine).map(option));
+    const neighbors = data.sites.filter(s => s !== mine)
+      .map(s => ({ id: s.id, steps: distance(mine, s) }))
+      .sort((a, b) => a.steps - b.steps || a.id - b.id);
+    $("#link").replaceChildren(new Option("Local loop", 0), ...neighbors.map(({id, steps}) =>
+      new Option(`#${id} · ${steps} steps`, id)));
+    $("#nearest").hidden = !neighbors.length;
     $("#link").value = target;
     if (changed) pick({ x: mine.tx, y: mine.ty });
   }
@@ -715,12 +720,27 @@ async function sync(command, success) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ command, version: command === "join" ? 0 : data.version }),
     });
-    const since = !command && data?.revision && !data.behind && !stale
-      ? "&since=" + encodeURIComponent(data.revision) : "";
-    const response = await fetch(api + since, options);
-    if (response.status === 204) return;
+    const progress = !command && data?.behind > 0 && !!validator;
+    if (!command && data && validator)
+      options.headers = { "If-None-Match": validator };
+    const response = await fetch(progress ? api + "&progress=1" : api, options);
+    if (!command && response.status === 304 && data && validator) {
+      stale = false;
+      clock();
+      return;
+    }
     conflict = !!command && response.status === 409;
     const value = await response.json();
+    if (progress && response.status === 202) {
+      if (!Number.isSafeInteger(value.behind) || value.behind < 1 || typeof value.nextTag !== "string")
+        throw new Error("Invalid recovery status.");
+      // Keep the last complete map and all orders locked until caught up.
+      data.behind = value.behind;
+      validator = value.nextTag;
+      stale = false;
+      clock();
+      return;
+    }
     if (!response.ok) {
       if (!command) throw new Error(value.error || "Realm unavailable.");
       notify(conflict ? "The realm changed. Refreshing now. Check the new state before retrying." :
@@ -728,7 +748,9 @@ async function sync(command, success) {
       return;
     }
     stale = false;
+    validator = undefined;
     render(value, command);
+    validator = response.headers.get("ETag");
     if (success) notify(command?.length === 12 && !command.includes(" ") && mine.plan !== command ?
       "Installed in healthy cells. Patch damaged cells before changing them." : success);
   } catch {
@@ -778,6 +800,17 @@ $("#contact").onsubmit = e => {
   e.preventDefault();
   sync("link " + $("#link").value, "Link updated.");
 };
+$("#nearest").onclick = () => {
+  const list = $("#link");
+  if (!mine || list.options.length < 2) return;
+  list.selectedIndex = 1;
+  targeting = true;
+  watching = Number(list.value);
+  inspect();
+  pick(hall(watching), 4);
+  range();
+  notify(`Viewing #${watching}. Choose Set link or give aid when ready.`);
+};
 $("#sendAid").onclick = () => sync("aid " + $("#link").value, "Aid delivered.");
 $("#join").onclick = () => data.signedIn ? sync("join", "Hall claimed. Build is running.") : accountDialog();
 $("#account").onclick = () => data.signedIn ? signOut().catch(e => notify(e.message, true)) : accountDialog();
@@ -785,7 +818,7 @@ $("#close").onclick = () => $("#modal").close();
 $("#guide").onclick = () => $("#manual").showModal();
 definitions("#opcodes", instructions);
 
-for (let i = 1; i <= 64; i++) $("#world").add(new Option("Realm " + i, i));
+for (let i = 1; i <= 64; i++) $("#world").add(new Option((i <= 16 ? "Realm " : "Frontier ") + i, i));
 $("#world").value = realm;
 $("#world").onchange = e => { location.href = "./?world=" + e.target.value; };
 $("#share").onclick = async () => {

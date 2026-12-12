@@ -2,6 +2,9 @@
 // Launchpad sessions. A client never supplies its seat, clock or snapshot.
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 
+// Reserve a disjoint version range so a stale LR1 command for seat 1
+// (version 129 or 257) cannot become a command for another seat in LR2.
+const versionBase = 2 ** 46;
 const capacity = 512;
 const period = 300_000;
 // At most 16,384 hall-days per request. A small realm can recover
@@ -33,9 +36,10 @@ export async function routeRealm(request, store, actor) {
       return error("Invalid order or version.", 400);
   } else if (request.method !== "GET") return error("GET or POST required.", 405);
 
-  const since = order ? null : url.searchParams.get("since")?.slice(0,64);
+  const validator = order ? null : request.headers.get("if-none-match")?.slice(0, 128);
+  const progress = !order && url.searchParams.get("progress") === "1";
   return store.get(realmId(store, n)).fetch("https://realm.internal" + internal + n, {
-    method: "POST", body: JSON.stringify({ id, order, since }),
+    method: "POST", body: JSON.stringify({ id, order, validator, progress }),
   });
 }
 
@@ -70,52 +74,59 @@ export class Realm {
     if (!row) return { members: [], nextAt: 0, checkpoint: null };
     const data = JSON.parse(row.data);
     const { members, nextAt, checkpoint } = data;
-    // LR1 used a stride of 128, so v129 represented seat 1's first
-    // command. Expand it before issuing any of the new seats. The
-    // conversion goes to disk together with the first LR2 transition.
+    // LR1 allocated 128 slots per original world and 256 per frontier.
+    // Convert in memory until an actual change commits both halves.
     const legacy = typeof checkpoint === "string" && checkpoint.startsWith("LR1|");
-    const stride = legacy ? 128 : capacity;
-    if (!validInt(data.revision ?? 0) || !validInt(nextAt) || !nextAt || !Array.isArray(members) || !members.length ||
+    const stride = legacy ? (this.world <= 16 ? 128 : 256) : capacity;
+    const offset = legacy ? 0 : versionBase;
+    if (!validInt(nextAt) || !nextAt || !Array.isArray(members) || !members.length ||
         members.length > stride || new Set(members.map(m => m.id)).size !== members.length ||
-        members.some((m, i) => !/^u-[0-9a-f]{64}$/.test(m.id) || !validInt(m.version) || !m.version ||
-          (m.version - 1) % stride !== i || m.version > Number.MAX_SAFE_INTEGER / 4) ||
+        members.some((m, i) => !/^u-[0-9a-f]{64}$/.test(m.id) || !validInt(m.version) ||
+          m.version <= offset || (m.version - offset - 1) % stride !== i ||
+          m.version >= (legacy ? versionBase : Number.MAX_SAFE_INTEGER - capacity)) ||
         typeof checkpoint !== "string" || !checkpoint.startsWith((legacy ? "LR1|" : "LR2|") + this.world + "|"))
       throw new Error("Invalid realm envelope");
     if (legacy) members.forEach((m,i) => {
-      m.version = i + 1 + Math.floor((m.version - 1) / stride) * capacity;
+      m.version = versionBase + i + 1 + Math.floor((m.version - 1) / stride) * capacity;
     });
     return data;
   }
 
   // Run synchronously after the body arrives. Reads between days reuse the
   // public frame. Do not pin one linear memory per world in a shared isolate.
-  play(id, order, now, since) {
+  play(id, order, now, validator, progress = false) {
     try {
-      return this.advance(id, order, now, since);
+      return this.advance(id, order, now, validator, progress);
     } catch (cause) {
       this.current = null;
       this.frame = null;
+      this.seats = null;
       throw cause;
     }
   }
 
-  advance(id, order, now, since) {
+  advance(id, order, now, validator, progress) {
     const state = this.current ??= this.load();
     const { members } = state;
     const due = state.nextAt && now >= state.nextAt ? 1 + Math.floor((now - state.nextAt) / period) : 0;
     const ticks = Math.min(batch(members.length), due);
     const behind = due - ticks;
-    let me = members.findIndex(m => m.id === id) + 1;
-    // A poll which already has this exact public frame and private
-    // seat can skip serializing the entire map on a warm read.
-    const revision = () => [this.world, state.revision ?? 0, me, Number(!!id)].join(".");
-    if (!order && !ticks && since === revision() && this.frame)
-      return new Response(null, {status: 204, headers: {"Cache-Control": "private, no-store"}});
+    const seats = this.seats ??= new Map(members.map((m, i) => [m.id, i + 1]));
+    let me = seats.get(id) ?? 0;
     let issue;
     let changed = false;
     let app;
     const simulation = () => app ??= open(this.module, this.world, state.checkpoint);
-    if (!this.frame) this.frame = readFrame(simulation(), this.world, members.length);
+    if (!this.frame) {
+      this.frame = readFrame(simulation(), this.world, members.length);
+      // Older saves have no revision. A cold read can safely return a
+      // fresh frame without writing a migration to disk.
+      state.revision ??= crypto.randomUUID();
+    }
+    const viewTag = () => `W/"lr2-${this.world}-${state.revision}-${id ? me : "guest"}"`;
+    // A client with the prior frame can skip intermediate maps. After a
+    // lost reply, concurrent change or account switch, send a full map.
+    const continuing = !order && progress && behind > 0 && validator === viewTag();
     for (let i = 0; i < ticks; i++) simulation().update(0, "day");
     state.nextAt += ticks * period;
 
@@ -127,7 +138,8 @@ export class Realm {
         else if (!me) {
           // Versions identify a seat too, so another tab switching the
           // signed-in account cannot redirect an outstanding order.
-          me = members.push({ id, version: members.length + 1 });
+          me = members.push({ id, version: versionBase + members.length + 1 });
+          seats.set(id, me);
           simulation().update(me, "join");
           if (!state.nextAt) state.nextAt = now + period;
           changed = true;
@@ -161,7 +173,7 @@ export class Realm {
         state.history.unshift({ day: frame.day, event });
         state.history.length = Math.min(12, state.history.length);
       };
-      if (frame.sites.length !== this.frame.sites.length && [1, 4, 16, 32, 64, 96, 128, 256, 384, 512].includes(me))
+      if (frame.sites.length !== this.frame.sites.length && [1, 4, 16, 32, 64, 96, 128, 192, 256, 384, 512].includes(me))
         note(me === 1 ? "The first hall started the clock." : "The realm grew to " + me + " halls.");
       for (const guild of frame.guilds) {
         if (guild.level > this.frame.guilds[guild.id - 1].level)
@@ -175,18 +187,25 @@ export class Realm {
       const era = Math.floor(frame.progress / 1000);
       if (era > Math.floor(this.frame.progress / 1000))
         note("The realm reached " + (era * 1000) + " in shared depth and aid.");
-      state.revision = (state.revision ?? 0) + 1;
       state.checkpoint = app.snapshot();
       if (!state.checkpoint.startsWith("LR2|" + this.world + "|")) throw new Error("Realm save mismatch");
+      state.revision = crypto.randomUUID();
       // A single upsert commits ownership, order versions, clock and game
       // together. Never append a replay log or rewrite on an idle poll.
       this.sql.exec("INSERT OR REPLACE INTO realm VALUES (1, ?)", JSON.stringify(state));
       this.frame = frame;
     }
-    return issue ?? reply({
-      ...this.frame, me, revision: revision(), signedIn: !!id, version: members[me - 1]?.version ?? 0,
+    if (issue) return issue;
+    // Resolve the session and run any due days BEFORE evaluating the tag.
+    // Reuse is valid only for the same public frame and viewer projection.
+    const etag = viewTag();
+    if (continuing) return reply({ behind, nextTag: etag }, 202);
+    const headers = { ETag: etag, "Cache-Control": "private, no-store" };
+    if (!order && !progress && !behind && validator === etag) return new Response(null, { status: 304, headers });
+    return Response.json({
+      ...this.frame, me, signedIn: !!id, version: members[me - 1]?.version ?? 0,
       capacity, period, goal: 1000, behind, nextAt: state.nextAt, history: state.history ?? [],
-    });
+    }, { headers });
   }
 }
 
@@ -196,10 +215,10 @@ export async function serveRealm(host, state, store, request, module) {
   if (!module || !path.startsWith(internal) || !(world >= 1 && world <= 64) ||
       state.id.toString() !== realmId(store, world).toString())
     return error("Unknown realm.", 404);
-  const { id, order, since } = await request.json();
+  const { id, order, validator, progress } = await request.json();
   try {
     host.realm ??= new Realm(state.storage.sql, module, world);
-    return host.realm.play(id, order, Date.now(), since);
+    return host.realm.play(id, order, Date.now(), validator, progress);
   } catch (cause) {
     console.error("Loomdeep realm unavailable", world, cause.message);
     return error("Realm temporarily unavailable. Your save has been retained.", 503);

@@ -220,7 +220,8 @@ details > summary { color: var(--mint); font-size: 14px; padding-block: 6px }
 #slots [aria-pressed=true] { border-color: var(--mint); background: #1a403c }
 #instruction { width: 100% }
 #contact { margin-top: 12px }
-#link { flex: 1 }
+#nearest { margin-bottom: 12px }
+#link { flex: 1; min-width: 0 }
 footer { flex-wrap: wrap; padding-block: 12px 24px }
 dialog { width: min(92%, 540px); color: inherit; padding: 20px; max-height: 86dvh }
 dialog::backdrop { background: #050c17cc }

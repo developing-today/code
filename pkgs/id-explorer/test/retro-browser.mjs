@@ -8,7 +8,8 @@ export async function checkRetro(page,base) {
   const art=page.locator("#surface canvas.atlas-art");
   const open=async(id,clock=true)=>{
     await page.goto(base+"?app="+id+"&seed=0");
-    await page.waitForSelector('body[data-state="ready"] #surface canvas.atlas-art');
+    const scene=id==="cloud-cobbler" ? "svg.sky-scene" : "canvas.atlas-art";
+    await page.waitForSelector('body[data-state="ready"] #surface '+scene);
     if (clock) {
       assert.equal((await records()).ticks,0,id+" idle before start");
       assert.match(await page.textContent("#pause"),/Start|Resume/,id+" manual mode");

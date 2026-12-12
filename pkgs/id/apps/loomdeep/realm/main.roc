@@ -22,12 +22,15 @@ init : U64 -> Model
 init = |seed| { world: if seed >= 1 and seed <= 64 { seed } else { 1 }, day: 0, sites: [], totals: List.repeat(0, 8), legacy: Bool.False }
 
 # Four neighbouring founders per valley, with 128 valleys across the map.
-# The first 32 valleys retain their original coordinates.
+# The first 32 valleys in worlds 1–16 and 64 valleys in worlds 17–20
+# retain their coordinates. The second half fills the gaps on the x axis.
 found : U64, U64 -> Site
 found = |world, id| {
     valley = (id - 1) / 4
-    x = ((valley % 8) * 512 + (valley / 32 % 2) * 256 + world * 173 + ((id - 1) % 2) * 80) % 4096
-    y = ((valley / 8 % 4) * 1024 + (valley / 64) * 512 + world * 263 + ((id - 1) % 4 / 2) * 80) % 4096
+    column = if world > 16 { valley / 64 } else { valley / 32 % 2 }
+    row = if world > 16 { valley / 8 % 8 } else { (valley / 8 % 4) * 2 + valley / 64 }
+    x = ((valley % 8) * 512 + column * 256 + world * 173 + ((id - 1) % 2) * 80) % 4096
+    y = (row * 512 + world * 263 + ((id - 1) % 4 / 2) * 80) % 4096
     {
         hall: (Game.rules.assign)((Game.rules.start)(Game.rules.builder), id),
         x: x, y: y, tx: x, ty: y, link: 0, falls: 0, aid: 0, next_aid: 0,
@@ -346,7 +349,7 @@ restore = |raw| if List.len(Str.to_utf8(raw)) > 163840 { init(1) } else {
     world = (Game.rules.num)(f, 1)
     day = (Game.rules.num)(f, 2)
     if List.len(f) > 516 or day > 1000000000000 or world < 1 or world > 64
-        or (legacy and (world > 16 or List.len(f) > 131)) { init(1) }
+        or (legacy and (world > 20 or List.len(f) > 259 or (world <= 16 and List.len(f) > 131))) { init(1) }
     else {
         totals = if legacy { List.repeat(0, 8) } else {
             List.map(Str.split_on((Game.rules.at)(f, 3), ","), |v| match U64.from_str(v) {
@@ -449,3 +452,6 @@ expect {
     gift = delivery(s)
     gift.hall.ore == 12 and gift.hall.food == 24 and gift.hall.hp == 20
 }
+expect init(65) == init(1)
+expect found(17, 1).y != found(17, 129).y and near(found(20, 255), found(20, 256))
+expect found(17, 1).x != found(17, 257).x and found(17, 1).x == found(17, 129).x

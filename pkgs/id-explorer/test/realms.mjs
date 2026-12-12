@@ -79,6 +79,9 @@ console.log("REALM GUILDS verified contributions, rewards, passive tiers, crest,
 // Oracle: the highest world admits exactly 512 distinct founders. A full
 // replay with simultaneous movement and links must match a cold restart.
 const capacity = 512;
+// LR1 could use any seat + n * 128 or seat + n * 256. The LR2 base
+// keeps earlier pending orders distinct from newly available seats.
+const versionFor = (seat, orders = 0) => 2 ** 46 + seat + capacity * orders;
 const app = await empty();
 const began = performance.now();
 for (let i = 1; i <= capacity; i++) app.update(i, "join");
@@ -154,9 +157,11 @@ assert.equal(writes, 0);
 for (let i = 1; i <= capacity; i++) {
   const joined = await send(i, "join", 0).json();
   assert.equal(joined.me, i);
-  assert.equal(joined.version, i);
+  assert.equal(joined.version, versionFor(i));
 }
 assert.equal(send(capacity + 1, "join", 0).status, 409);
+assert.equal(send(129, "crest 12", 129).status, 409);
+assert.equal(send(257, "crest 12", 257).status, 409);
 const { nextAt, period } = await read(0);
 assert.equal(send(1, "join", 0).status, 200);
 assert.equal(writes, capacity);
@@ -166,13 +171,13 @@ assert.equal((await read(1)).capacity, capacity);
 assert.equal((await read(2, nextAt - 1)).day, 0);
 assert.equal((await read(2, nextAt)).day, 1);
 assert.equal((await read(2, nextAt)).day, 1);
-assert.equal(send(1, "aid 2", 1, nextAt).status, 200);
-assert.equal(send(1, "aid 2", 1, nextAt).status, 409);
-assert.equal(send(1, "aid 2", 1 + capacity, nextAt).status, 422);
+assert.equal(send(1, "aid 2", versionFor(1), nextAt).status, 200);
+assert.equal(send(1, "aid 2", versionFor(1), nextAt).status, 409);
+assert.equal(send(1, "aid 2", versionFor(1, 1), nextAt).status, 422);
 assert.equal((await read(1, nextAt)).sites[0].aid, 1);
 const later = now + period * 500;
-assert.equal(send(2, "link 1", 1, nextAt).status, 409);
-assert.equal(send(2, "link 1", 2, later).status, 409);
+assert.equal(send(2, "link 1", versionFor(1), nextAt).status, 409);
+assert.equal(send(2, "link 1", versionFor(2), later).status, 409);
 host = cold();
 let current = await read(2, later);
 assert.equal(current.day + current.behind, 500);
@@ -183,7 +188,7 @@ assert.equal(current.nextAt, later + period);
 assert.equal(current.sites[1].link, 0);
 fail = true;
 assert.ok(current.history.length <= 12 && current.history.some(row => row.event.includes("shared depth")));
-assert.throws(() => send(2, "link 1", 2, later), /write failure/);
+assert.throws(() => send(2, "link 1", versionFor(2), later), /write failure/);
 fail = false;
 assert.deepEqual(await read(2, later), current);
 const size = db.prepare("SELECT length(data) AS n FROM realm").get().n;
@@ -221,23 +226,206 @@ db.prepare("INSERT INTO realm VALUES(1, ?)").run(old);
 const stored = () => db.prepare("SELECT data FROM realm WHERE slot=1").get().data;
 host = cold();
 const original = await read(1);
-assert.deepEqual([original.me, original.version, original.nextAt], [1, 513, nextAt]);
+assert.deepEqual([original.me, original.version, original.nextAt], [1, versionFor(1, 1), nextAt]);
 const hall = original.sites[0];
 assert.deepEqual([hall.x, hall.y, hall.tx, hall.ty, hall.guild, hall.pledges], [1211, 1841, 7, 10, 0, 0]);
 assert.equal(send(1, "guild 1", 129).status, 409);
 assert.equal(stored(), old);
 fail = true;
-assert.throws(() => send(1, "guild 1", 513), /write failure/);
+assert.throws(() => send(1, "guild 1", versionFor(1, 1)), /write failure/);
 fail = false;
 assert.equal(stored(), old);
 assert.deepEqual(await read(1), original);
-assert.equal(send(1, "guild 1", 513).status, 200);
+assert.equal(send(1, "guild 1", versionFor(1, 1)).status, 200);
 assert.match(JSON.parse(stored()).checkpoint, /^LR2\|7\|0\|/);
 host = cold();
 const upgraded = await read(1);
-assert.deepEqual([upgraded.me, upgraded.version, upgraded.sites[0].guild], [1, 1025, 1]);
+assert.deepEqual([upgraded.me, upgraded.version, upgraded.sites[0].guild], [1, versionFor(1, 2), 1]);
 assert.equal((await read(2)).me, 0);
 assert.equal((await read(1, nextAt)).day, 1);
-assert.equal((await read(1, nextAt)).version, 1025);
+assert.equal((await read(1, nextAt)).version, versionFor(1, 2));
 console.log("REALM MIGRATION verified LR1 ownership, course, atomic LR2 upgrade and clock");
+
+// Frontier oracle: changing the number of valleys must never give two
+// founders the same tile. A cold restore must replay exactly like an
+// uninterrupted guest, including while a large time debt is outstanding.
+db.exec("DELETE FROM realm");
+const frontier = () => new Realm(sql, module, 17);
+host = frontier();
+const reference = await WebWasmApp.instantiate(bytes, 17);
+const latency = [];
+const p95 = list => list.sort((a,b) => a-b)[Math.floor(list.length * .95)];
+for (let i = 1; i <= 256; i++) {
+  const t = performance.now();
+  const joined = await send(i, "join", 0).json();
+  latency.push(performance.now() - t);
+  assert.equal(joined.me, i);
+  assert.equal(joined.capacity, capacity);
+  reference.update(i, "join");
+  if (i % 64 === 0) {
+    host = frontier();
+    assert.deepEqual((await read(i)).sites, reference.records().sites);
+    console.log("FRONTIER JOIN", {halls: i, last64p95ms: p95(latency.splice(0))});
+  }
+}
+const populated = await read(0);
+assert.equal(new Set(populated.sites.map(s => [s.x, s.y].join(","))).size, 256);
+// Keep this replay at 256 halls for comparison with the pre-guild workload.
+// A full 512-hall world and its join limit are exercised above.
+assert.equal(send(1, "link 2", versionFor(1)).status, 200);
+reference.update(1, "link 2");
+assert.equal((await read(1)).version, versionFor(1, 1));
+assert.equal(send(129, "link 130", versionFor(1, 1)).status, 409);
+assert.equal(send(256, "link 255", versionFor(256)).status, 200);
+reference.update(256, "link 255");
+const owner = host.play(actor(256), null, now);
+const tag = owner.headers.get("etag");
+assert.ok(tag);
+const fullBytes = (await owner.arrayBuffer()).byteLength;
+const beforeIdle = writes;
+host = frontier();
+for (let i = 0; i < 4096; i++) {
+  const idle = host.play(actor(256), null, now, tag);
+  assert.equal(idle.status, 304);
+  assert.equal(idle.body, null);
+}
+assert.equal(writes, beforeIdle);
+assert.equal(host.play(actor(255), null, now, tag).status, 200);
+fail = true;
+assert.throws(() => send(256, "link 0", versionFor(256, 1)), /write failure/);
+fail = false;
+assert.equal(host.play(actor(256), null, now, tag).status, 304);
+const replaySeed = stored();
+const rewind = () => db.prepare("UPDATE realm SET data = ?").run(replaySeed);
+let baselineBytes = 0;
+const horizon = 10080;
+const timings = [];
+const future17 = now + horizon * period;
+let days = 0;
+while (days < horizon) {
+  host = frontier();
+  const t = performance.now();
+  const advanced = host.play(actor(256), null, future17, tag);
+  assert.equal(advanced.status, 200);
+  const body = await advanced.text();
+  const view = JSON.parse(body);
+  baselineBytes += Buffer.byteLength(body);
+  timings.push(performance.now() - t);
+  const chunk = Math.min(64, horizon - days);
+  days += chunk;
+  assert.equal(view.me, 256);
+  assert.equal(view.day, days);
+  assert.equal(view.behind, horizon - days);
+  for (let i = 0; i < chunk; i++) reference.update(0, "day");
+  assert.deepEqual(view.sites, reference.records().sites);
+}
+const row = stored();
+assert.equal(JSON.parse(row).checkpoint, reference.snapshot());
+assert.ok(reference.snapshot().length <= 160 * 1024);
+console.log("FRONTIER RECOVERY", JSON.stringify({
+  days, halls: 256, passes: timings.length, coldPassP95ms: p95(timings),
+  checkpointBytes: reference.snapshot().length, envelopeBytes: Buffer.byteLength(row),
+  fullBytes, idlePolls: 4096, idleBodyBytes: 0, idleWrites: writes - beforeIdle - timings.length,
+}));
+// Repeat from the same bytes. A missing intermediate reply and changing
+// account must each force a full map before the final checkpoint.
+for (const debt of [63, 64, 65]) {
+  rewind();
+  const first = await frontier().play(actor(256), null, now + debt * period).json();
+  assert.equal(first.day, Math.min(debt, 64));
+  assert.equal(first.behind, Math.max(debt - 64, 0));
+}
+rewind();
+let cursor;
+let bytesSent = 0;
+let progressReplies = 0;
+let remaining = horizon;
+for (let pass = 0; remaining > 0; pass++) {
+  const who = pass === 8 ? 255 : 256;
+  const response = frontier().play(actor(who), null, future17, cursor, !!cursor);
+  const text = await response.text();
+  bytesSent += Buffer.byteLength(text);
+  const value = JSON.parse(text);
+  remaining = Math.max(0, remaining - 64);
+  assert.equal(value.behind, remaining);
+  if (!remaining || [0, 5, 8, 9].includes(pass)) {
+    assert.equal(response.status, 200);
+    assert.equal(value.me, who);
+    assert.equal(value.day, horizon - remaining);
+    cursor = response.headers.get("etag");
+    assert.ok(cursor);
+    if (!remaining) assert.deepEqual(value.sites, reference.records().sites);
+  } else {
+    assert.equal(response.status, 202);
+    assert.deepEqual(Object.keys(value).sort(), ["behind", "nextTag"]);
+    assert.ok(value.nextTag && value.nextTag !== cursor);
+    if (pass !== 4) cursor = value.nextTag; // Deliberately lose one reply.
+    progressReplies++;
+  }
+}
+const recovered = JSON.parse(stored());
+const baseline = JSON.parse(row);
+delete baseline.revision;
+delete recovered.revision;
+assert.deepEqual(recovered, baseline);
+assert.ok(bytesSent < baselineBytes / 10);
+console.log("FRONTIER TRANSFER", JSON.stringify({baselineBytes, bytesSent, progressReplies}));
+// Large but valid late-game counters push the real LR1 text past the
+// original 32 KiB limit. The same bytes must not open as a legacy world.
+const high = 1_000_000_000_000;
+const large = ["LR1", 20, high, ...Array.from({length:256}, (_, i) => {
+  const hall = [i+1, 0, 0, plans[0], plans[0], 23, 23, 23, 20, 48, 48, high, 3].join(",");
+  return [hall, 4095, 4095, 4095, 4095, i === 255 ? 255 : 256, high, high, high].join(":");
+})].join("|");
+assert.ok(large.length > 32768 && large.length <= 65536);
+const edge = await WebWasmApp.instantiate(bytes, 20);
+edge.restore(large);
+assert.equal(edge.snapshot(), large);
+edge.restore(large.replace("LR1|20|", "LR1|16|"));
+const emptySnapshot = (await WebWasmApp.instantiate(bytes, 1)).snapshot();
+assert.equal(edge.snapshot(), emptySnapshot);
+
+// Frontier LR1 used 256-seat strides. Preserve a UUID revision and all
+// owners on a cold read, then migrate their order counts in one commit.
+const frontierLegacy = JSON.stringify({
+  members: Array.from({ length: 256 }, (_, i) => ({ id: actor(i + 1), version: i + 1 + 256 })),
+  nextAt, checkpoint: large, revision: crypto.randomUUID(),
+});
+const replaceRow = data => db.prepare("UPDATE realm SET data = ?").run(data);
+replaceRow(frontierLegacy);
+const oldFrontier = () => new Realm(sql, module, 20);
+host = oldFrontier();
+assert.equal((await read(1)).version, versionFor(1, 1));
+assert.equal((await read(256)).version, versionFor(256, 1));
+assert.equal(send(1, "crest 42", 257).status, 409);
+assert.equal(stored(), frontierLegacy);
+assert.equal(send(256, "crest 42", versionFor(256, 1)).status, 200);
+assert.match(JSON.parse(stored()).checkpoint, /^LR2\|20\|/);
+host = oldFrontier();
+const migrated = await read(256);
+assert.equal(migrated.version, versionFor(256, 2));
+assert.equal(migrated.sites[255].crest, 42);
+assert.equal((await send(257, "join", 0).json()).version, versionFor(257));
+assert.equal(send(257, "crest 42", 257).status, 409);
+
+// Challenge the LR2 checkpoint with long counters in all 512 halls, well
+// above the LR1 limit, and reject a ledger inconsistent with its pledges.
+const late = ["LR2", 20, high, Array(8).fill(high * capacity / 8).join(","),
+  ...Array.from({ length: capacity }, (_, i) => {
+    const hall = [i + 1, 0, 0, plans[0], plans[0], 23, 23, 23, 20, 48, 48, high, 3].join(",");
+    return [hall, 4095, 4095, 4095, 4095, i === 511 ? 511 : 512, high, high, high,
+      i % 8 + 1, 63, 4, high + 12, high + 12, high, high].join(":");
+  }),
+].join("|");
+assert.ok(late.length > 65536 && late.length <= 160 * 1024);
+edge.restore(late);
+assert.equal(edge.snapshot(), late);
+edge.restore(late.replace(String(high * capacity / 8), "0"));
+assert.equal(edge.snapshot(), emptySnapshot);
+const wrong = JSON.parse(row);
+wrong.members[128].version = versionFor(1, 1);
+replaceRow(JSON.stringify(wrong));
+assert.throws(() => frontier().play("", null, future17), /envelope/);
+assert.equal(stored(), JSON.stringify(wrong));
+console.log("FRONTIER LIMIT verified migration, late-game bytes and rejected wrong seat stride", large.length, late.length);
 db.close();

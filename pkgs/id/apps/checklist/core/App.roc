@@ -163,7 +163,19 @@ update = |model, _pid, raw_ev| {
         if cmd.command == "" {
             next
         } else {
-            { ..next, steps: next.steps + 1 }
+            # A deleted or out-of-list selection cannot be reopened from
+            # a snapshot. Never carry an edit into another writer's copy.
+            keep = next.current == model.current and (next.selected_uid == "" or (
+                match find_create(current_ops(next), next.selected_uid) {
+                    Ok(item) => item.list == next.list and !is_deleted(current_ops(next), item.uid)
+                    Err(_) => Bool.False
+                }
+            ))
+            if keep {
+                { ..next, steps: next.steps + 1 }
+            } else {
+                { ..next, steps: next.steps + 1, selected_uid: "", editing: Bool.False }
+            }
         }
     }
 }
@@ -630,7 +642,10 @@ shown_items = |model| {
 }
 
 list_names : List(Op) -> List(Str)
-list_names = |ops| List.fold(all_items(ops), [], |acc, it| {
+list_names = |ops| names_of(all_items(ops))
+
+names_of : List(Item) -> List(Str)
+names_of = |items| List.fold(items, [], |acc, it| {
     if List.any(acc, |n| n == it.list) { acc } else { insert_name(acc, it.list) }
 })
 
@@ -647,13 +662,16 @@ count_text : List(Item) -> Str
 count_text = |live| "done=${U64.to_str(done_count(live))}/${U64.to_str(List.len(live))}"
 
 lists_report : List(Op) -> Str
-lists_report = |ops| {
-    names = list_names(ops)
+lists_report = |ops| describe_lists(all_items(ops))
+
+describe_lists : List(Item) -> Str
+describe_lists = |items| {
+    names = names_of(items)
     if List.is_empty(names) {
         "LISTS none"
     } else {
         parts = List.map(names, |n| {
-            live = list_items(ops, n)
+            live = List.keep_if(items, |it| it.list == n)
             "${n}=${U64.to_str(done_count(live))}/${U64.to_str(List.len(live))}"
         })
         "LISTS ${Str.join_with(parts, ",")}"
@@ -668,8 +686,11 @@ conflict_kinds = |it| {
 }
 
 conflict_report : List(Op) -> Str
-conflict_report = |ops| {
-    found = List.fold(all_items(ops), [], |acc, it| List.concat(acc, List.map(conflict_kinds(it), |k| "${it.uid}:${k}")))
+conflict_report = |ops| describe_conflicts(all_items(ops))
+
+describe_conflicts : List(Item) -> Str
+describe_conflicts = |items| {
+    found = List.fold(items, [], |acc, it| List.concat(acc, List.map(conflict_kinds(it), |k| "${it.uid}:${k}")))
     if List.is_empty(found) { "CONFLICTS none" } else { "CONFLICTS ${Str.join_with(found, ",")}" }
 }
 
@@ -808,17 +829,35 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| {
     ops = current_ops(model)
-    live = list_items(ops, model.list)
+    # Every projection comes from one reconciled set. Hosts can search
+    # and filter without parsing table labels or reading deleted text.
+    items = all_items(ops)
+    live = List.keep_if(items, |it| it.list == model.list)
     encode_json_safe(RocJson.Object([
         { key: "app_id", value: RocJson.String("checklist") },
         { key: "replica", value: RocJson.String(model.current) },
         { key: "list", value: RocJson.String(model.list) },
-        { key: "lists", value: RocJson.String(lists_report(ops)) },
+        { key: "lists", value: RocJson.String(describe_lists(items)) },
+        { key: "list_names", value: RocJson.Array(List.map(names_of(items), |name| RocJson.String(name))) },
+        { key: "writers", value: RocJson.Array(List.map(model.replicas, |r| RocJson.String(r.name))) },
+        { key: "selected_uid", value: RocJson.String(model.selected_uid) },
+        { key: "editing", value: RocJson.Bool(model.editing) },
+        { key: "show_done", value: RocJson.Bool(model.show_done) },
+        {
+            key: "tasks",
+            value: RocJson.Array(List.map(live, |it| RocJson.Object([
+                { key: "id", value: RocJson.String(it.uid) },
+                { key: "text", value: RocJson.String(it.text) },
+                { key: "done", value: RocJson.Bool(it.done) },
+                { key: "author", value: RocJson.String(it.author) },
+                { key: "conflicts", value: RocJson.Array(List.map(conflict_kinds(it), |kind| RocJson.String(kind))) },
+            ]))),
+        },
         { key: "items", value: RocJson.Number(U64.to_str(List.len(live))) },
         { key: "done", value: RocJson.Number(U64.to_str(done_count(live))) },
         { key: "replicas", value: RocJson.Number(U64.to_str(List.len(model.replicas))) },
         { key: "ops", value: RocJson.Number(U64.to_str(List.len(ops))) },
-        { key: "conflicts", value: RocJson.String(conflict_report(ops)) },
+        { key: "conflicts", value: RocJson.String(describe_conflicts(items)) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
     ]))
@@ -1320,3 +1359,30 @@ expect {
 # Dot-separated component boundaries must survive punctuation in a namespace or item.
 expect task_uid("a.b", "c", "d") != task_uid("a", "b", "c.d")
 expect task_uid("a", "b", "task:1") != task_uid("a", "b", "task+58+1")
+
+
+# Oracle: filtering changes presentation only. The live projection excludes
+# removed text and other lists, and deleting the selection keeps saves valid.
+expect {
+    before = run(init(0), ["list home", "add a Home", "list work", "add b Focus", "add c Break", "select b", "check b", "filter open"])
+    after = run(before, ["clear"])
+    before_delete = records(before)
+    after_delete = records(after)
+    Str.contains(before_delete, "\"text\":\"Focus\"")
+    and Str.contains(before_delete, "\"done\":true")
+    and !Str.contains(before_delete, "Home")
+    and !Str.contains(after_delete, "Focus")
+    and Str.contains(after_delete, "\"text\":\"Break\"")
+    and after.selected_uid == ""
+    and records(restore(snapshot(after))) == after_delete
+}
+
+expect {
+    selected = run(shared, ["select m1", "begin_edit"])
+    removed = run(selected, ["delete m1"])
+    swapped = run(selected, ["as carol"])
+    switched = run(selected, ["list work"])
+    List.all([removed, swapped, switched], |m|
+        m.selected_uid == "" and !m.editing and snapshot(restore(snapshot(m))) == snapshot(m)
+    )
+}
