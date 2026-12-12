@@ -95,6 +95,20 @@ Direct crate paths are also in use where the facade does not re-export a crate. 
 
 ### Continue a journal with the server offline
 
+Run the [journal handoff demo](../../crates/id-client/examples/journal_handoff.rs)
+from the repository root with a native Rust toolchain and loopback UDP available.
+
+~~~sh
+cd pkgs/id
+cargo run --locked -p id-client --example journal_handoff
+~~~
+
+The demo starts three temporary journals. It saves a note to the server,
+interrupts the primary path for two seconds, exchanges a second note and
+a reply directly with the peer, then checks both original IDs on the
+restored server. The final sync must transfer zero events. There is no
+account setup or public relay.
+
 A native shell can keep one `ClientJournal` open while changing its sync
 destination. Call `reconnect_via` with `JournalRoute::Primary` for a server
 or `JournalRoute::Peer` for a specifically chosen replica. For an automatic
