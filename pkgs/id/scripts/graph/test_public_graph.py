@@ -97,6 +97,22 @@ class ReaderTests(unittest.TestCase):
                 client.save_pack(data, pin, True, dest)
             self.assertEqual(dest.read_bytes(), source.read_bytes())
 
+    def test_check_item_refuses_extra_keys_and_malformed_seq(self):
+        # Oracle (#23494): server items carry exactly object/id plus
+        # optional text/seq; seq is a cursor in 1..2**53-1.
+        client.check_item(self.item)
+        client.check_item({k: v for k, v in self.item.items() if k != "seq"})
+        for bad in (self.item | {"evil": 1}, {**self.item, 1: 2},
+                    self.item | {"seq": "8"}, self.item | {"seq": True},
+                    self.item | {"seq": 0}, self.item | {"seq": -1},
+                    self.item | {"seq": 1.5}, self.item | {"seq": 2**53},
+                    {k: v for k, v in self.item.items() if k != "id"},
+                    dict(object={"kind": "pack", "evil": 1}, id=cid(b"pin")),
+                    dict(object={"kind": "pack"}, id=cid(b"pin"), extra=1),
+                    dict(object={"kind": "pack"}, id=cid(b"pin"), seq="x")):
+            with self.assertRaises(ValueError):
+                client.check_item(bad)
+
     def test_fetch_refuses_malformed_arguments_before_network(self):
         # Oracle (#23459): fetch validates endpoint/params itself and
         # never opens a connection for malformed input.

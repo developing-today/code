@@ -126,7 +126,14 @@ def save_pack(data, pin, full, output):
 def check_item(item):
     if not isinstance(item, dict) or not isinstance(item.get("object"), dict):
         raise ValueError("invalid graph item")
+    if not {"object", "id"} <= set(item) <= {"object", "id", "text", "seq"}:
+        raise ValueError("invalid graph item")
+    if "seq" in item and (type(item["seq"]) is not int
+                          or not 1 <= item["seq"] <= 2**53 - 1):
+        raise ValueError("invalid graph item sequence")
     if item["object"].get("kind") == "pack":
+        if item["object"] != {"kind": "pack"}:
+            raise ValueError("invalid pack card")
         # Cards are discovery hints. Only a verified pack proves the pin.
         digest(item.get("id"))
         if "text" in item:
