@@ -19,6 +19,11 @@ pub struct Plan {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
+    Document {
+        label: String,
+        text: String,
+        format: String,
+    },
     Ref {
         hash: String,
         size: u64,
@@ -57,6 +62,15 @@ fn resolve<'a>(name: &'a str, results: &'a [String]) -> Result<&'a str> {
 }
 
 impl Plan {
+    /// Documents supplied by the app, never paths to read on its behalf.
+    /// Call build before staging these bytes to validate the complete plan.
+    pub fn documents(&self) -> impl Iterator<Item = &[u8]> {
+        self.operations.iter().filter_map(|op| match op {
+            Operation::Document { text, .. } => Some(text.as_bytes()),
+            _ => None,
+        })
+    }
+
     /// Build the proposed descriptors in order. A reference such as `$0`
     /// names an earlier result. The host still checks the dependency closure
     /// before committing the batch.
@@ -66,6 +80,27 @@ impl Plan {
         let mut ids = Vec::new();
         for operation in &self.operations {
             let object = match operation {
+                Operation::Document {
+                    label,
+                    text,
+                    format,
+                } => {
+                    ensure!(text.len() <= 1 << 20, "app document exceeds 1 MiB");
+                    ensure!(
+                        matches!(format.as_str(), "text" | "json"),
+                        "expected text or json"
+                    );
+                    if format == "json" {
+                        crate::json_unique::parse_json_without_duplicate_keys(text)?;
+                    }
+                    file(
+                        &super::cid(text.as_bytes()),
+                        text.len() as u64,
+                        label,
+                        &[],
+                        format,
+                    )?
+                }
                 Operation::Ref {
                     hash,
                     size,

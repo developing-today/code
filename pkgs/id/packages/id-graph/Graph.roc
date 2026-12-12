@@ -55,6 +55,7 @@ Graph := {}.{
     ## Pure proposals for id graph. The host checks IDs, object existence,
     ## field bounds and the caller's authority before applying any proposal.
     Operation := [
+        Document(Str, Str),
         Link(Str, Str, Str, Str, Bool),
         TextProperty(Str, Str, Str),
         IntProperty(Str, Str, I64),
@@ -97,6 +98,8 @@ Graph := {}.{
 
     encode_operation : Operation -> Str
     encode_operation = |op| match op {
+        Document(label, text) =>
+            "{\"op\":\"document\",\"format\":\"text\",\"label\":${Line.json_quote(label)},\"text\":${Line.json_quote(text)}}"
         Link(source, relation, target, note, undirected) => {
             shared = if undirected { "true" } else { "false" }
             "{\"op\":\"link\",\"from\":${Line.json_quote(source)},\"relation\":${Line.json_quote(relation)},\"to\":${Line.json_quote(target)},\"note\":${Line.json_quote(note)},\"undirected\":${shared}}"

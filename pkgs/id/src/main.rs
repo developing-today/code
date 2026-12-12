@@ -209,6 +209,14 @@ async fn main() -> Result<()> {
         .get_matches_from(id::cli::normalize_args(std::env::args_os()));
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
+    // Pure plans must not create a data root, initialize logging files or open
+    // a collection, even when a launcher supplies global ID options.
+    if let Some(Command::Graph(args)) = cli.command.as_ref()
+        && matches!(args.command, id::cli::graph::GraphCommand::Eval)
+    {
+        return id::graph::run_eval(args);
+    }
+
     // #2145: `--web-listen` conflicts only with an *explicitly-set*
     // `--bind`/`--port`; clap defaults must not count, so read the value
     // sources from a matches pass (`Cli::parse` above already validated

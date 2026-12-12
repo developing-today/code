@@ -8,6 +8,6 @@ mod cli;
 pub mod pack;
 mod storage;
 
-pub use cli::run;
+pub use cli::{run, run_eval};
 pub use id_core::portable_graph::{self, Objects, plan, query, syntax};
 pub use storage::GraphStore;

@@ -86,3 +86,12 @@ expect match Graph.plan(List.repeat(BoolProperty("a", "visible", Bool.True), 102
     Err(TooManyOperations) => Bool.True
     _ => Bool.False
 }
+
+# Oracle: a text proposal preserves newlines and quotes inside string fields.
+expect {
+    proposed = Graph.plan([Document("note", "a\n\"b")])
+    match proposed {
+        Ok(json) => json == "{\"operations\":[{\"op\":\"document\",\"format\":\"text\",\"label\":\"note\",\"text\":\"a\\n\\\"b\"}]}"
+        Err(_) => Bool.False
+    }
+}

@@ -220,7 +220,12 @@ impl GraphStore {
     /// Commit one app proposal atomically, returning an ID for each operation.
     pub fn apply(&mut self, plan: &Plan) -> Result<Vec<String>> {
         let (writes, ids) = plan.build()?;
-        self.merge(&writes, BTreeMap::new())?;
+        let mut staged = BTreeMap::new();
+        for bytes in plan.documents() {
+            let (hash, tmp) = self.stage(&mut io::Cursor::new(bytes), bytes.len() as u64, None)?;
+            staged.insert(hash, tmp.into_temp_path());
+        }
+        self.merge(&writes, staged)?;
         Ok(ids)
     }
 

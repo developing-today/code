@@ -10,7 +10,7 @@ use id_cli::cli::graph::{GraphArgs, GraphCommand, ShareArgs};
 use id_core::json_unique::parse_json_without_duplicate_keys;
 use id_core::portable_graph::{MAX_HEADER, file, inventory, link, property};
 
-use super::{GraphStore, pack, plan, query, syntax};
+use super::{GraphStore, pack, plan, syntax};
 
 fn input(source: impl Read) -> Result<Value> {
     let mut buf = Vec::new();
@@ -60,17 +60,22 @@ fn share(store: &GraphStore, args: ShareArgs) -> Result<Value> {
     Ok(report)
 }
 
-/// Run one graph operation. Evaluation bypasses the host store entirely.
+/// Run the pure evaluation route before any native host initialization.
+pub fn run_eval(args: &GraphArgs) -> Result<()> {
+    ensure!(
+        matches!(args.command, GraphCommand::Eval) && args.store.is_none(),
+        "eval takes an explicit snapshot, omit --store"
+    );
+    let result = plan::evaluate(&input(io::stdin().lock())?)?;
+    println!("{result}");
+    Ok(())
+}
+
+/// Run one native graph operation.
 pub fn run(args: GraphArgs) -> Result<()> {
     use GraphCommand as Cmd;
     if matches!(args.command, Cmd::Eval) {
-        ensure!(
-            args.store.is_none(),
-            "eval takes an explicit snapshot, omit --store"
-        );
-        let result = plan::evaluate(&input(io::stdin().lock())?)?;
-        println!("{result}");
-        return Ok(());
+        return run_eval(&args);
     }
     let root = args
         .store
