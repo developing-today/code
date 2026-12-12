@@ -32,6 +32,7 @@ import argparse
 import collections
 import datetime as dt
 import json
+import os
 import re
 import stat
 import statistics
@@ -262,8 +263,29 @@ def read_mainline(git_dir: Path, rev: str, since: str | None) -> list[dict]:
     if since:
         command.append(f"--since={since}")
     command.append(rev)
+    # Caller-set git redirection variables would read some other repo
+    # than git_dir: -C does not override GIT_DIR (#24211, the #24071
+    # pattern; cf. scripts/id/gate.py _operator_env).
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in {
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR",
+        }
+    }
     result = subprocess.run(
-        command, capture_output=True, text=True, errors="replace", check=False
+        command,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+        env=env,
     )
     if result.returncode != 0:
         raise ToolError(f"git log failed: {result.stderr.strip()[:300]}")
