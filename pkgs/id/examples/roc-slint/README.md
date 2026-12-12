@@ -6,6 +6,8 @@ uses the shared `id_roc_web_guest` adapter from `roc-egui`, runs the guest
 in-process through Wasmi, and selects Slint 1.19.1's software renderer.
 Slint, its window backend, and the clipboard crate are isolated to this
 standalone example; the default ID workspace and CLI do not depend on them.
+Its `shell.nix` extends the pinned ID development shell with fontconfig for
+Slint's system-font discovery, without adding it to the ID runtime package.
 
 No browser, server, or terminal process participates in the window's
 runtime. The stdio host is used only as the test oracle. The window writes
@@ -19,12 +21,17 @@ Build the same Study Cards WebAssembly and stdio artifacts, then build and
 launch the optional presenter from the repository root:
 
 ```sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh
-cd pkgs/id/examples/roc-slint
-cargo build --locked
-SLINT_BACKEND=winit-software target/debug/id-study-slint \
-  ../../apps/study/web/study-web.wasm \
-  ../../apps/study/examples/si-prefixes.json
+nix develop --impure --expr 'import ./pkgs/id/examples/roc-slint/shell.nix' --command bash
+```
+
+Inside that shell, from the repository root:
+
+```sh
+bash pkgs/id/apps/study/verify.sh
+cargo build --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml
+SLINT_BACKEND=winit-software pkgs/id/examples/roc-slint/target/debug/id-study-slint \
+  pkgs/id/apps/study/web/study-web.wasm \
+  pkgs/id/apps/study/examples/si-prefixes.json
 ```
 
 Pass a third path to restore matching private progress on startup. The
@@ -51,11 +58,13 @@ With the pinned Roc/Zig/Binaryen/wasm-tools/Node toolchain available, use the
 same synthetic SI-prefix deck for the browser, stdio, and Slint hosts:
 
 ```sh
-set -euo pipefail
-bash pkgs/id/apps/study/verify.sh
-cd pkgs/id/examples/roc-slint
-cargo test --locked
-cargo test --locked --test study_parity -- --ignored --nocapture
+nix develop --impure --expr 'import ./pkgs/id/examples/roc-slint/shell.nix' --command bash -c '
+  set -euo pipefail
+  bash pkgs/id/apps/study/verify.sh
+  cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml
+  cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml \\
+    --test study_parity -- --ignored --nocapture
+'
 ```
 
 The ignored host-parity test is explicit because it needs the compiled

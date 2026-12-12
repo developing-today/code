@@ -290,7 +290,7 @@
     {
       "id": "id.gui.study-slint-parity",
       "paths": ["pkgs/id/examples/roc-slint/tests/study_parity.rs"],
-      "invocation": "nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh; cd pkgs/id/examples/roc-slint && cargo test --locked --test study_parity -- --ignored --nocapture",
+      "invocation": "nix develop --impure --expr 'import ./pkgs/id/examples/roc-slint/shell.nix' --command bash -c 'bash pkgs/id/apps/study/verify.sh && cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml && cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml --test study_parity -- --ignored --nocapture'",
       "venue": null,
       "status": "uncovered",
       "reason": "The optional Slint presenter is verified by a Fleet dispatch on the task branch; no existing workflow builds this standalone GUI package. Continuous CI qualification is a later decision on #22770, outside this software-renderer slice."
