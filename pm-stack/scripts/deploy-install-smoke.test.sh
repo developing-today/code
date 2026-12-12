@@ -329,6 +329,7 @@ if env HOME="$AGG_HOME" PATH="$STUB_BIN:$SYSTEM_PATH" \
   PM_TEST_ROOT="$TMP" PM_TEST_SECRETS="$AGG_HOME/secrets/pm-stack.sops.yaml" \
   PM_TEST_COMMAND_LOG="$COMMAND_LOG" PM_TEST_SOPS_LOG="$AGG_SOPS_LOG" \
   PM_TEST_BUILD_VERSION=smoke-build-v1 TAILNET_IP=100.64.20.21 \
+  CLOUDFLARE_ACCOUNT_ID=0123456789abcdef0123456789abcdef \
   "$BASH_BIN" "$AGG_EXPECTED_SRC/install.sh" >"$AGG_OUTPUT" 2>&1; then
   pass 'aggregator install smoke completes using temporary HOME and stubs'
 else
