@@ -23,7 +23,7 @@ export function validate(data) {
     const value = data[field.name];
     if (field.type === "time") {
       if (typeof value !== "string" || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value)) {
-        throw new Error("Enter start and end times in hours and minutes.");
+        throw new Error("Enter a time in hours and minutes.");
       }
       clean[field.name] = value;
     } else {
@@ -37,6 +37,9 @@ export function validate(data) {
     const duration = (minutes(clean.end)-minutes(clean.start)+1440)%1440;
     if (!duration) throw new Error("Choose different start and end times.");
     if (Number(clean.unpaid) >= duration) throw new Error("The unpaid break must be shorter than the shift.");
+  }
+  if (app === "reading-pace" && Number(clean.done) > Number(clean.pages)) {
+    throw new Error("Pages finished cannot exceed the book length.");
   }
   if (app !== "recipe-scaler") return clean;
   if (!Array.isArray(data.items) || data.items.length < 1 || data.items.length > 32) {
