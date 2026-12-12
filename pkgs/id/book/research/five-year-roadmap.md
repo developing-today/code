@@ -6,7 +6,9 @@ Use the [ordered pickup list](ordered-pickup.md) for current issues, the [idea i
 
 ## What can be tried today
 
-At [the December 12 roster](https://github.com/developing-today/code/blob/1cdb880172e3e1a210f2d2bb5604ea5868cb5f09/pkgs/id/book/reference/app-roster.md), 120 manifests include 118 declaring web, 117 declaring World and 101 declaring stdio. These sets overlap. Atlas Notes and Meeting Planner have separate entry points. Compare the [recorded app tasks](../reference/app-witnesses.md#locate-untested-app-and-host-combinations) to a named revision. Use [#24400](https://github.com/developing-today/code/issues/24400) for release behavior.
+The [expanded evidence index](https://github.com/developing-today/code/pull/24489) covers 137 manifests. It records at least one historical task for **196 of 858 app and host combinations**. The [51-game run](https://github.com/developing-today-forks/fleet/actions/runs/49030628055/job/150813533379) checks all three hosts for those games at one revision. A WebAssembly run in Node does not exercise mobile controls. Use the [ordered work](ordered-pickup.md#new-work-in-order-of-risk) to choose the next test.
+
+At [the earlier December 12 roster](https://github.com/developing-today/code/blob/1cdb880172e3e1a210f2d2bb5604ea5868cb5f09/pkgs/id/book/reference/app-roster.md), 120 manifests include 118 declaring web, 117 declaring World and 101 declaring stdio. These sets overlap. Atlas Notes and Meeting Planner have separate entry points. Compare the [recorded app tasks](../reference/app-witnesses.md#locate-untested-app-and-host-combinations) to a named revision. Use [#24400](https://github.com/developing-today/code/issues/24400) for release behavior.
 
 | Starting point | What the evidence covers | Remaining limit |
 | --- | --- | --- |
@@ -37,6 +39,19 @@ Give the owners of [#24341](https://github.com/developing-today/code/issues/2434
 3. Export the reference-only deck. Inspect the saved data and diagnostics for quoted text and context. The question may remain visible. Check a retained copy separately with explicit consent. Reopen an old v1 deck to catch accidental migration loss.
 4. Revoke permission while a result is warm. Reopen from the shelf and from a graph explanation. Preserve the reader’s grade and question, report the source unavailable and never substitute the identical public passage. Repeat after replacing the source revision, switching readers and going offline without verified local content.
 
+### What survived the first transfers
+
+- **Atlas Notes to Meeting Planner.** [One pinned run](https://github.com/developing-today-forks/fleet/actions/runs/49037372707/job/150835376560) exercised 15 Python tests plus Chromium, Firefox and WebKit. The browser and terminal passed a selected date to the actual Meeting Planner importer. Access and search came from fixtures. An exported file can travel independently once created. Revocation before export and refusing a live offer after export require different checks.
+- **Checklist across two players.** [The upgrade run](https://github.com/dezren39/fleet/actions/runs/49037629585) used two builds of the player with the same Checklist 0.1.0 guest. It checked recovery in both directions, a second tab changing the slot during confirmation, a simulated incompatible catalog and how the prior player reopens a recovered file. All 12 portable guests ran. Test an actual schema change before promising migration. The final local storage check is not an atomic cross-tab transaction.
+- **A release overtaking another.** A [late release check](https://github.com/developing-today/code/actions/runs/49032167638/job/150827389200) saw a newer 136-entry public catalog while checking the earlier 123-entry build. The [image timeline](https://github.com/developing-today/code/issues/24498) shows a separate ordering issue. Check the public catalog as soon as it ships and bind the private deployment to the precise image it built.
+
+### Work that can share a test
+
+- Use one follow-up edit in [Android’s bundled player](https://github.com/developing-today/code/pull/24430) and in an offline browser. Compare rendered values before opening the signed-in browser flow. The Android catalog cache alone does not establish session continuity.
+- Use [the named Atlas shelf](https://github.com/developing-today/code/pull/24484) to locate the orchard fixture after restart. Resolve the selected citation again after revocation. A collection name is useful for navigation and cannot grant access.
+- Repeat [Toolroom’s loan preview](https://github.com/developing-today/code/pull/24476) after the original desk changes. Verify that cancelling or retrying leaves exactly one current borrower. Record counts without borrower codes.
+- Keep [Bloom Commons](https://github.com/developing-today/code/pull/24412) and Loomdeep measurements separate. A garden's 1,048,576 possible locations say nothing about how many people can update one location. The [first garden run](https://github.com/dezren39/fleet/actions/runs/49033442022) spread 24,576 seed actions across 1,024 plots. The [full run](https://github.com/dezren39/fleet/actions/runs/49037795755) filled all 1,048,576 locations with 64 requests in flight. Then 1,024 synthetic players sent 2,048 attempts at the same harvest. Exactly one succeeded. Repeat across a day boundary with a lost reply and verify both plot and collection counts.
+
 ### A larger trial after the first handoff
 
 Make the next two comparisons independently. The first changes the software release while keeping the saved work fixed. The second changes the number of simultaneous clients while keeping the guest code and input tape fixed. Changing both at once makes a failed continuation hard to explain.
@@ -63,7 +78,19 @@ The [endurance run](https://github.com/developing-today-forks/fleet/actions/runs
 
 Each of the first four levels ran 320 events per room. The last ran 4,096, including 125,760 clock ticks across all rooms. It killed and restarted the host five times, recovered 320 lost acknowledgements, and measured 640 player reconnects. No game diverged, the idle samples showed no further game updates and the host peaked at 103,792 KiB RSS. The two-player input sample contains only 16 player commands. Its p95 is the maximum.
 
-Repeat before setting a latency target. The [shorter 128-player trial](https://github.com/developing-today-forks/fleet/actions/runs/49032223604/job/150818697416) observed 12.48 ms to commit and 204.89 ms to reconnect at p95. Different runners and durations can change those results. The 128-player step is the highest tested. The failure threshold, a single shared world and players on a wide-area network remain unmeasured.
+Repeat before setting a latency target. The [shorter 128-player trial](https://github.com/developing-today-forks/fleet/actions/runs/49032223604/job/150818697416) observed 12.48 ms to commit and 204.89 ms to reconnect at p95. Different runners and durations can change those results. The 128-player step is the highest tested **across these two-seat rooms**. A failure threshold and players on a wide-area network remain unmeasured.
+
+### One shared world
+
+The three trials answer different questions. Preserve a separate row for each when estimating capacity.
+
+| Host and workload | Observations | First limit to test next |
+| --- | --- | --- |
+| [Roc in the Loomdeep SQLite host](https://github.com/developing-today-forks/fleet/actions/runs/49037636299/job/150836224269) at `b7bf7a3e` | One 256-hall world matched the uninterrupted guest across 10,080 game days. Each of 158 passes reopened the host. The 95th percentile for one cold pass was 28.75 ms. The saved model used 20,939 bytes. A map used 51,961 bytes. All 4,096 unchanged polls had empty bodies and zero writes. | The 257th hall is refused. A full world advances at most 64 days per read. Compare the map traffic after losing a reply with the same clock and no loss under [#24502](https://github.com/developing-today/code/issues/24502). |
+| [Native Rust world and file journal](https://github.com/developing-today-forks/fleet/actions/runs/49037543645/job/150835949760) at `73dad8e4` | Six ten-second runs, 64 to 256 active members, 23,920 chat inputs and 4,336,640 matching in-process deliveries. At 256 seats and 1,024 inputs/s, p99 from send to the final receiver was 500 µs. Including scheduling delay it was 565 µs. Five inputs finished after the next scheduled slot. | This benchmark waited for all subscriptions to close before reopening. The [first immediate reopen](https://github.com/dezren39/fleet/actions/runs/49037189170/job/150834764333) found a locked journal. Test shutdown and immediate reopen before adding slow subscribers or network transport. |
+| [Deployed Worker and actual devices](https://github.com/developing-today/code/issues/24370) | The catalog and application revision can be observed without opening accounts. A Worker emulator can check independent test identities. Neither proves a live latency budget. | Verify first render, reconnect after suspension and switching accounts on a physical phone. Keep saturation testing in isolation. |
+
+For the Roc comparison, run the realm build and `node test/realms.mjs` as described in [Loomdeep](https://github.com/developing-today/code/tree/main/pkgs/id/apps/loomdeep). For the native comparison, use [the benchmark and its recipe](https://github.com/developing-today/code/pull/24487). Both deliberately stop at 256. Neither result supports increasing the native capability limit or claiming 256 simultaneous phones over a relay.
 
 ## Five decisions, one per year
 
