@@ -1131,7 +1131,7 @@ fn tenant_and_native_keep_a_late_signed_view_body_after_reopen() {
 /// A committed parent already released its child. An aborted one must
 /// release it exactly once on retry, with the later first receipt.
 #[test]
-fn tenant_retry_after_ambiguous_parent_commit_matches_native_history() {
+fn test_tenant_retry_after_ambiguous_parent_commit_matches_native_history() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     #[derive(Debug)]
