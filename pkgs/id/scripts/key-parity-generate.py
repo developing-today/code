@@ -20,6 +20,7 @@ design), while parity is equality of key + modifiers + kind — plus
 the full payload of `EventUnknown`, which is semantic.
 """
 
+import datetime
 import json
 import os
 import stat
@@ -180,6 +181,59 @@ parity_events = |text|
     )
 """
 
+# Corpus metadata is part of the oracle's identity: a wrong profile or
+# a corrupted projection_cases list must refuse, not be silently
+# ignored while the cases still generate.
+_METADATA_STRINGS = ("profile", "spec", "spec_verified", "design",
+                     "implementation", "note")
+
+
+def validate_corpus_metadata(corpus: dict) -> None:
+    for field in _METADATA_STRINGS:
+        if field in corpus and (not isinstance(corpus[field], str)
+                                 or not corpus[field]):
+            refuse(f"corpus {field} must be a non-empty string: "
+                   f"{corpus[field]!r}")
+    if "profile" in corpus and corpus["profile"] != "kitty-disambiguate-v1":
+        refuse(f"corpus profile must be kitty-disambiguate-v1: "
+               f"{corpus['profile']!r}")
+    if "spec_verified" in corpus:
+        try:
+            datetime.date.fromisoformat(corpus["spec_verified"])
+        except ValueError:
+            refuse(f"corpus spec_verified must be an ISO date: "
+                   f"{corpus['spec_verified']!r}")
+    if "projection_cases" not in corpus:
+        return
+    projection = corpus["projection_cases"]
+    if not isinstance(projection, list) or not projection:
+        refuse(f"corpus projection_cases must be a non-empty list: "
+               f"{projection!r}")
+    names = set()
+    for case in projection:
+        if not isinstance(case, dict) \
+                or set(case) != {"name", "event", "legacy"}:
+            refuse(f"projection case must carry exactly name/event/legacy: "
+                   f"{case!r}")
+        if not isinstance(case["name"], str) or not case["name"]:
+            refuse(f"projection case name must be a non-empty string: "
+                   f"{case['name']!r}")
+        if case["name"] in names:
+            refuse(f"duplicate projection case name: {case['name']!r}")
+        names.add(case["name"])
+        event_expr(case["event"])  # same validation as case events
+        legacy = case["legacy"]
+        if not isinstance(legacy, dict) or "tag" not in legacy \
+                or not set(legacy) <= {"tag", "value"}:
+            refuse(f"projection legacy must carry tag and optional value: "
+                   f"{legacy!r}")
+        if not isinstance(legacy["tag"], str) or not legacy["tag"]:
+            refuse(f"projection legacy tag must be a non-empty string: "
+                   f"{legacy['tag']!r}")
+        if "value" in legacy and not isinstance(legacy["value"], str):
+            refuse(f"projection legacy value must be a string: "
+                   f"{legacy['value']!r}")
+
 
 def main() -> None:
     if len(sys.argv) != 4:
@@ -192,6 +246,7 @@ def main() -> None:
                                    "projection_cases"}:
         refuse("corpus must be an object carrying a cases list and no "
                "keys besides the checked-in corpus metadata")
+    validate_corpus_metadata(corpus)
     cases = corpus["cases"]
     if len(cases) < MIN_CASES:
         raise SystemExit(
