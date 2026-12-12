@@ -1,0 +1,34 @@
+plugins {
+    id("com.android.application")
+}
+
+// Keep an install-time inventory even before the first successful public refresh.
+// The web host and Android read the same generated catalog.
+val seedCatalog by tasks.registering(Sync::class) {
+    from(rootProject.file("../../id-explorer/src/packaged.json"))
+    into(layout.buildDirectory.dir("generated/catalogAssets"))
+}
+
+android {
+    namespace = "org.developingtoday.id.launchpad"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "org.developingtoday.id.launchpad"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    sourceSets.getByName("main").assets.srcDir(seedCatalog)
+}
+
+tasks.named("preBuild").configure { dependsOn(seedCatalog) }
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}

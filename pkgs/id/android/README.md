@@ -1,6 +1,46 @@
-# Android remote-drive PoC (#1831)
+# ID Launchpad for Android
 
-## What this slice does
+The native directory and graph live in the lightweight `:launchpad` module. The
+existing `:app` project remains the separate Iroh remote-drive proof of concept.
+
+## Launchpad
+
+Use Android SDK 35, JDK 17 and Gradle 8.11.1 in this directory. Building just
+Launchpad requires no Rust toolchain, emulator or Android NDK.
+
+```sh
+gradle :launchpad:testDebugUnitTest :launchpad:assembleDebug
+```
+
+Install `launchpad/build/outputs/apk/debug/launchpad-debug.apk` on Android
+8.0 or later. Open **ID Launchpad** and choose an app. The catalog starts
+with the same generated Roc inventory as Explorer, then refreshes the
+guest catalog from the public Launchpad. Refresh adds platforms, downloads
+and publisher releases. Its last public snapshot remains available offline.
+
+- Search across titles, publisher IDs, platforms and capability names. Use
+  **Graph** for related apps, **Share** to send a link through Android, or
+  share a Launchpad listing to this app to open it without executing it.
+- **Launch** opens the bundled edition in your browser. **View in store**
+  lets you review publisher content, external destinations and shards first.
+  **ID** opens account management in the same browser. Use **Store** to
+  publish, save to your library or update a release.
+- Browser sign-in is shared across online apps, Forum and Chat in the same
+  browser profile. Android keeps no copy of the browser's credentials.
+  Opening apps in another browser or a private tab may require signing in.
+- When the APK includes a staged web player and matching Roc module,
+  **Play offline** runs the local edition. No account or network is needed.
+  This local player has a separate storage area from the browser.
+
+Manual checks should include a cold start in airplane mode, launch and
+rotation of an offline game, a refresh on Wi-Fi, a shared Chat or Forum
+room, a graph-to-app round trip and returning from browser sign-in. Verify
+the browser retains the same publisher ID when opening a different app.
+
+
+### Android remote-drive PoC (#1831)
+
+### What this slice does
 
 - `app/`: a foreground Android shell that accepts an Iroh host address, an
   optional world name, and a join capability; it joins the existing
@@ -19,7 +59,7 @@ Tap/drag/scroll relay, cell mapping, ID-record storage/serving, and live-screen
 click-through remain later work on #1831. The presence of a connected view does
 not claim that input relay works.
 
-## Build
+### Build
 
 The Gradle `preBuild` task cross-compiles the Rust library for emulator and
 device ABIs into `app/src/main/jniLibs`. Install the Rust toolchain from
@@ -35,7 +75,7 @@ Fleet CI uses the `ghcr.io/cirruslabs/android-sdk:35-ndk` image and installs
 the pinned Rust toolchain plus `cargo-ndk` before building. The debug APK is
 `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Runtime inputs
+### Runtime inputs
 
 - **Host address:** an Iroh endpoint ID, `node-id@ip:port` for a direct socket,
   or a serialized Iroh `EndpointAddr` for other direct transport addresses.
