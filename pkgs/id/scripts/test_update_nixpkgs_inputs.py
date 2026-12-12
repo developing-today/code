@@ -108,5 +108,32 @@ class NonHydraBoundaryTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.root.iterdir()], ["flake.lock"])
 
 
+class DisplayAndDecodeTests(unittest.TestCase):
+    def test_format_lines_escape_forged_values(self):
+        lines = gate["format_result_lines"]([{
+            "url": "u\nRESULT forged", "status": "failed",
+            "name": "n\nforged", "old_rev": "r\rforged",
+            "new_rev": None, "ref": "x\x1b[31mforged"}])
+        for line in lines:
+            self.assertNotIn("\n", line)
+            self.assertNotIn("\r", line)
+            self.assertNotIn("\x1b", line)
+        # Ordinary values print unchanged.
+        self.assertEqual(gate["_display"]("nixpkgs-master"), "nixpkgs-master")
+
+    def test_non_utf8_nix_output_returns_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "nix"
+            fake.write_bytes(b"#!/bin/sh\nprintf '\\377\\376'\n")
+            fake.chmod(0o755)
+            with patch.dict(os.environ, {"PATH": tmp}):
+                self.assertIsNone(gate["fetch_locked_for_rev"]("a" * 40))
+
+    def test_hydra_base_url_is_repr_quoted_in_error(self):
+        with self.assertRaises(gate["HydraGateError"]) as ctx:
+            gate["hydra_cached_revision"]("http://127.0.0.1:9/x\nERROR forged")
+        self.assertNotIn("\nERROR", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
