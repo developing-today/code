@@ -364,6 +364,7 @@ for app in $(node --input-type=module -e 'import { everyday } from "./starter/to
   done
 done
 node test/everyday-hosts.mjs
+node test/everyday-boundaries.mjs
 ```
 
 Calculator inputs start in memory. **Save here** keeps one copy per app
