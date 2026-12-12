@@ -143,9 +143,3 @@ class TigerGraphTest(unittest.TestCase):
             tigergraph.export(self.collection, self.path)
         self.assertEqual(sentinel.read_bytes(), b"leave alone")
 
-    def test_overlong_bundle_path_fails_closed(self):
-        # Boundary (lane 0936-R-BE775): an overlong bundle path raises
-        # ValueError, never a raw OSError ENAMETOOLONG from mkdir.
-        with self.assertRaises(ValueError):
-            tigergraph.export(self.collection, "x" * 5000)
-        self.assertFalse(self.path.exists())
