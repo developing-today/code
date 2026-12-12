@@ -112,6 +112,13 @@ class PortableTests(unittest.TestCase):
             self.assertEqual(list(self.b.bucket.iterdir()), [])
         with self.assertRaises(ValueError):
             decode(b'{"x":1,"x":2}')
+        # Oracle: non-JSON constants and overflowing floats never decode to
+        # non-finite values encode() would refuse; finite floats still work.
+        for damaged in (b'{"x":NaN}', b'[Infinity]', b'[-Infinity]',
+                        b'{"x":[1e999]}', b'-1e999'):
+            with self.assertRaises(ValueError):
+                decode(damaged)
+        self.assertEqual(decode(b'{"x":1.5e3}'), {"x": 1500.0})
 
     def test_generated_roundtrips_and_damaged_cache(self):
         # Model: a map of descriptor -> original bytes across threshold boundaries.
