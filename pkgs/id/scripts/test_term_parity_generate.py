@@ -49,6 +49,16 @@ class TermParityGenerateTests(unittest.TestCase):
             with self.subTest(value=repr(value)), self.assertRaises(SystemExit):
                 MODULE.roc_str(value)
 
+    def test_roc_str_escapes_interpolation(self):
+        # Roc interpolation is ${...}; fixture text must stay literal.
+        self.assertEqual(MODULE.roc_str("a ${evil} b"), '"a \\u(24){evil} b"')
+        self.assertEqual(MODULE.roc_str("$x $$"), '"$x $$"')
+        self.assertEqual(
+            MODULE.frame_expr(3, 1, [{"x": 0, "y": 0, "text": "${evil}"}]),
+            'Screen.put_text(Screen.new(3, 1), 0, 0, "\\u(24){evil}", '
+            "{ fg: 0, bg: 0, bold: Bool.False })",
+        )
+
     def test_checked_in_fixtures_still_generate(self):
         fixtures = Path(__file__).parents[1] / "test-data/paint-primary-fixtures.json"
         if not fixtures.is_file():
