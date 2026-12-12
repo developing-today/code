@@ -34,3 +34,17 @@ Each input and output is limited to 8 MiB and 2,000 changes.
 Run `node --experimental-transform-types --test pkgs/id/peer-explorer/view.test.ts`
 with Node 24 from the repository root. The browser test in this folder uses the
 existing ID Explorer build and browser tools.
+
+Run the browser scenario on a Fleet runner from `pkgs/id-explorer`:
+
+```sh
+nix-shell starter-tools.nix --arg browser true --run '
+  set -eu
+  npm install --no-save --no-audit --no-fund playwright-core@1.63.0
+  CHROME_BIN="$(command -v chromium)" node ../id/peer-explorer/browser.mjs
+'
+```
+
+The scenario serves only the three viewer assets and rejects other requests.
+It transfers the missing sample change, recombines it with the shared set,
+and checks an exact filter round trip at phone and desktop widths.
