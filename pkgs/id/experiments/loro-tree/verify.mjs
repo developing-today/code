@@ -33,7 +33,17 @@ function observe(updates) {
 
 function projection(doc) {
   const tree = doc.getTree("outline");
-  assert.equal(tree.toArray().length, 3);
+  // In the pinned version toArray() counts top-level roots at this level.
+  // Traverse the actual child handles so the complete visible set is checked.
+  const pending = [...tree.roots()];
+  const ids = new Set();
+  while (pending.length) {
+    const node = pending.pop();
+    assert(!ids.has(node.id), "a visible node cannot recur in the traversal");
+    ids.add(node.id);
+    pending.push(...(node.children() ?? []));
+  }
+  assert.deepEqual([...ids].sort(), [root.id, left.id, right.id].sort());
   const [r, a, b] = [root.id, left.id, right.id].map((id) => {
     const node = tree.getNodeByID(id);
     assert(node && !node.isDeleted(), "every original node must survive");
