@@ -279,7 +279,7 @@ function draft() {
 function challenge() {
   if (mine.depth < 3) return [
     "Recruit a third worker", mine.depth, 3,
-    "Keep Build running. Each floor costs 6 ore. Your third worker joins at depth 3.",
+    "Build normally digs the first floor on day 5. Each floor costs 6 ore. A third worker joins at depth 3.",
   ];
   const season = Math.floor(data.day / 12) % 7;
   if (season === 0 || season === 2 || season === 5) {

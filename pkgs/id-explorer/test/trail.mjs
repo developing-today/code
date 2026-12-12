@@ -22,6 +22,11 @@ function play(app, before, key) {
     assert.equal(after[field], preview[field], key + " forecast " + field);
   }
   const exit = before.depth === before.goal;
+  const task = before.stage < 3 ? 0 : 1 + (3 * before.stage + before.region) % 5;
+  const met = [false, before.food >= 18, before.ore >= 18, before.hp >= 18,
+    before.food >= 12 && before.ore >= 12, before.day - before.since <= before.par - 3][task];
+  assert.equal(before.task, task);
+  assert.equal(before.met, Number(met));
   assert.equal(after.day, before.day + (exit || before.find ? 0 : 1));
   assert.equal(after.stage, before.stage + Number(exit));
   assert.equal(after.depth, before.depth + (key === "delve" ? 2 : Number(key === "dig")));

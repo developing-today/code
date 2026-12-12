@@ -144,11 +144,25 @@ length = |m, order| {
 par : Model -> U64
 par = |m| (m.goal - m.start) * 2 + 1
 
+# Optional requests change which resources are worth bringing to the
+# gate. A late or empty-handed crew can always leave.
+request : Model -> U64
+request = |m| if m.stage <= 2 { 0 } else { 1 + (m.stage * 3 + m.region) % 5 }
+
+fulfilled : Model -> U64
+fulfilled = |m| {
+    h = m.hall
+    task = request(m)
+    if (task == 1 and h.food >= 18) or (task == 2 and h.ore >= 18)
+        or (task == 3 and h.hp >= 18) or (task == 4 and h.food >= 12 and h.ore >= 12)
+        or (task == 5 and m.day - m.since + 3 <= par(m)) { 1 } else { 0 }
+}
+
 reward : Model -> U64
 reward = |m| {
     route_bonus = if m.goal - m.start >= 7 + cap((m.stage - 1) / 3, 4) { 1 } else { 0 }
     time_bonus = if m.day - m.since <= par(m) { 1 } else { 0 }
-    1 + route_bonus + time_bonus
+    1 + route_bonus + time_bonus + fulfilled(m)
 }
 
 travel : Model, Str -> Model
@@ -197,7 +211,7 @@ records = |m| {
     zero : U64
     zero = 0
     total = List.fold(m.relics, zero, |acc, n| acc + n)
-    "{\"day\":${m.day.to_str()},\"stage\":${m.stage.to_str()},\"region\":${m.region.to_str()},\"start\":${m.start.to_str()},\"goal\":${m.goal.to_str()},\"since\":${m.since.to_str()},\"par\":${par(m).to_str()},\"reward\":${reward(m).to_str()},\"find\":${m.find.to_str()},\"falls\":${m.falls.to_str()},\"medals\":${m.medals.to_str()},\"streak\":${m.streak.to_str()},\"best\":${m.best.to_str()},\"depth\":${h.depth.to_str()},\"food\":${h.food.to_str()},\"ore\":${h.ore.to_str()},\"hp\":${h.hp.to_str()},\"works\":${h.works.to_str()},\"crew\":${(Game.rules.crew)(h).to_str()},\"treasures\":${total.to_str()},\"relics\":[${counts(m)}],\"moves\":{${moves}}}"
+    "{\"day\":${m.day.to_str()},\"stage\":${m.stage.to_str()},\"region\":${m.region.to_str()},\"start\":${m.start.to_str()},\"goal\":${m.goal.to_str()},\"since\":${m.since.to_str()},\"par\":${par(m).to_str()},\"reward\":${reward(m).to_str()},\"task\":${request(m).to_str()},\"met\":${fulfilled(m).to_str()},\"find\":${m.find.to_str()},\"falls\":${m.falls.to_str()},\"medals\":${m.medals.to_str()},\"streak\":${m.streak.to_str()},\"best\":${m.best.to_str()},\"depth\":${h.depth.to_str()},\"food\":${h.food.to_str()},\"ore\":${h.ore.to_str()},\"hp\":${h.hp.to_str()},\"works\":${h.works.to_str()},\"crew\":${(Game.rules.crew)(h).to_str()},\"treasures\":${total.to_str()},\"relics\":[${counts(m)}],\"moves\":{${moves}}}"
 }
 
 snapshot : Model -> Str
@@ -228,7 +242,7 @@ restore = |raw| if List.len(Str.to_utf8(raw)) > 1024 { init(0) } else {
         and m.region < 5 and m.goal <= 300000000000020 and m.start <= h.depth and h.depth <= m.goal and m.start < m.goal
         and m.goal - m.start <= 13 and m.since <= m.day and m.next <= m.goal + 4
         and m.find <= 15 and (m.find == 0 or (h.depth >= m.next and h.depth < m.goal))
-        and m.falls <= m.day and m.medals <= m.stage * 3 and m.streak <= m.best and m.best < m.stage
+        and m.falls <= m.day and m.medals <= m.stage * 4 and m.streak <= m.best and m.best < m.stage
         and h.hp > 0 and h.owner == 0 and h.ready == 0 and h.cursor == 0 and (Game.rules.sane)(h, m.day)
         and List.len(relics) == 15 and List.all(relics, |v| v <= m.day)
         and snapshot(m) == raw { m } else { init(0) }
@@ -263,3 +277,12 @@ expect {
     and right.goal == left.goal + 3 and restore(snapshot(right)) == right
 }
 expect restore("invalid") == init(0)
+expect {
+    early = init(7)
+    h = early.hall
+    # Same exit, same time, only the extra supplies change.
+    gate = { ..early, stage: 5, start: 18, goal: 23, day: 50, since: 45, hall: { ..h, depth: 23 } }
+    prepared = { ..gate, hall: { ..h, depth: 23, food: 18 } }
+    request(gate) == 1 and fulfilled(gate) == 0 and fulfilled(prepared) == 1
+    and travel(prepared, "left").medals == travel(gate, "left").medals + 1
+}

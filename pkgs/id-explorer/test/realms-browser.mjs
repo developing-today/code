@@ -148,6 +148,11 @@ async function lantern(page) {
     await page.reload();
     await ready();
     assert.equal(await attr("stage"), "2");
+    await page.click("#planner");
+    await page.click("#auto");
+    assert.ok(await page.isEnabled("#run"));
+    await page.click("#planner");
+    assert.equal(await attr("day"), "3");
     await page.click("#menu");
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#export")]);
     const path = await download.path();

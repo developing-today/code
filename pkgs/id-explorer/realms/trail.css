@@ -110,6 +110,11 @@ svg { flex:none }
 .tools { margin-top:16px; gap:6px; flex-wrap:wrap }
 .tools button { font-size:.87rem; min-height:40px; flex:1 }
 #sequence { margin-top:14px }
+#sequence .row { flex-wrap:wrap }
+#sequence button { padding:8px 10px }
+#bounty { font-weight:600; font-size:.85rem; margin-top:10px; color:var(--gold) }
+#bounty:not([hidden]) + #status { margin-top:6px }
+#sets { color:var(--muted); font-size:.85rem }
 #queue { margin:10px 0 }
 #run { flex:1 }
 footer { justify-content:flex-end; flex-wrap:wrap; gap:14px; font-size:.87rem; padding:16px 0 28px }

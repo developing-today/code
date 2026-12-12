@@ -144,7 +144,19 @@ function job(key, title, symbol, description, primary, warning) {
   $("#actions").append(button);
   return button;
 }
+const tasks = ["", "Bring 18 food", "Bring 18 ore", "Keep 18 health", "Bring 12 food and 12 ore", "Beat the pace by 3 days"];
+function needed(f, region) {
+  const sets = Math.min(...f.relics);
+  const counts = region == null ? f.relics : f.relics.slice(region * 3, region * 3 + 3);
+  return counts.filter(n => n === sets).length;
+}
 function suggest(f) {
+  const tip = recommend(f);
+  if (f.moves[tip[0]].falls === f.falls) return tip;
+  const safe = ["farm", "mend", "dig", "mine"].find(key => f.moves[key]?.falls === f.falls);
+  return safe ? [safe, "Save the crew", "This job avoids a rescue today. Check the supplies before your next move."] : tip;
+}
+function recommend(f) {
   if (!f.day) return ["dig", "Light the first gate", "Tap Dig down to find a path. Reach floor 3 to meet your third worker."];
   if (f.hp <= 7) return f.moves.mend
     ? ["mend", "Steady the hall", "A repair now protects your streak. Even a collapse leaves your finds safe."]
@@ -168,6 +180,9 @@ function options(f) {
   $("#planner").textContent = planning ? "Cancel plan" : "Plan jobs";
   $("#planner").disabled = !f.day;
   $("#sequence").hidden = !planning;
+  $("#auto").disabled = queue.length > 0;
+  $("#bounty").hidden = !f.task;
+  $("#bounty").textContent = f.task ? (f.met ? "✓ " : "") + tasks[f.task] + " at the gate · extra medal" : "";
   $("#undo").disabled = !undo.length || planning;
   if (planning) {
     $("#queue").textContent = queue.map(k => names[k]).join(" → ") || "Tap jobs to preview your plan.";
@@ -181,7 +196,8 @@ function options(f) {
   }
   if (f.find) {
     const [name, story, keep, share] = events[f.find - 1];
-    heading(f.relics[f.find - 1] ? "Familiar discovery" : "New discovery", name, story);
+    const wanted = f.relics[f.find - 1] === Math.min(...f.relics);
+    heading(wanted ? "Needed for your collection" : "Familiar discovery", name, story);
     job("take", keep, "take", "Keep the find · " + describe(f,f.moves.take), f.stage === 1, f.moves.take.falls > f.falls);
     job("share", share, "share", describe(f,f.moves.share));
   } else if (atGate) {
@@ -190,8 +206,10 @@ function options(f) {
     for (const key of ["left","right"]) {
       const next = f.moves[key];
       const [name, bonus] = regions[next.region];
+      const missing = needed(f, next.region);
       job(key, name, key === "left" ? "dig" : "delve",
-        (next.goal - f.depth) + " floors · " + (key === "left" ? "Short" : "Long") + " route. " + bonus, key === "left");
+        (next.goal - f.depth) + " floors · " + (key === "left" ? "Short" : "Long") + " route. " + bonus +
+          (missing ? " Still needed here · " + missing + " of 3 finds." : " Set complete here."), key === "left");
     }
   } else {
     const [suggested, title, detail] = suggest(f);
@@ -236,8 +254,9 @@ function draw(action = "", message = "") {
     remaining >= 0 ? "Bonus · " + remaining + (remaining === 1 ? " day left" : " days left") : "Explore freely";
   $("#stocks").replaceChildren(stock("food","Food",f.food,f.food < 6),
     stock("ore","Ore",f.ore,f.ore < 3), stock("hp","Health",f.hp,f.hp <= 7));
-  $("#status").textContent = message || (planning ? "Preview only. Nothing changes until you run the plan." :
-    (f.day % 12 === 11 ? "Quake next turn. " : "") + regions[f.region][1] + " · " + fmt(f.medals) + " medals");
+  const warning = f.day % 12 === 11 ? "Quake next turn. " : "";
+  $("#status").textContent = warning + (message || (planning ? "Preview only. Nothing changes until you run the plan." :
+    regions[f.region][1] + " · " + fmt(f.medals) + " medals"));
   $("#cavern").setAttribute("aria-label", regions[f.region][0] + ", floor " + f.depth + ", " + f.crew + " workers");
   scene.render(f, action);
   options(f);
@@ -300,9 +319,12 @@ function openBook() {
   const f = frame;
   $("#summary").replaceChildren(...[fmt(f.stage - 1) + " caves cleared",fmt(f.medals) + " medals",
     fmt(f.streak) + " in a row",fmt(f.best) + " best streak",fmt(f.falls) + " rescues",fmt(f.treasures) + " finds"].map(s=>el("b",s)));
-  $("#collection").textContent = f.relics.filter(Boolean).length + " / 15 discoveries";
+  const sets = Math.min(...f.relics);
+  $("#collection").textContent = (15 - needed(f)) + " / 15 discoveries · Set " + (sets + 1);
+  $("#sets").textContent = fmt(sets) + (sets === 1 ? " complete set" : " complete sets") +
+    ". Find one of each treasure to complete a set. Extras count toward future sets.";
   $("#relics").replaceChildren(...f.relics.map((count,i) => {
-    const item = el("div", "", count ? "relic" : "relic unseen");
+    const item = el("div", "", count > sets ? "relic" : "relic unseen");
     item.append(icon(["take","ore","build"][i%3],30,colors[Math.floor(i/3)]),
       el("div",count ? events[i][0] + (count > 1 ? " ×" + count : "") : regions[Math.floor(i/3)][0]));
     return item;
@@ -314,6 +336,18 @@ function openBook() {
 }
 $("#planner").onclick = () => plan(!planning);
 $("#clear").onclick = () => plan(true);
+$("#auto").onclick = () => {
+  for (let i = 0; i < 6; i++) {
+    const f = draft.records();
+    if (f.find || f.depth === f.goal || f.falls > frame.falls) break;
+    const [key] = suggest(f);
+    if (!f.moves[key] || f.moves[key].falls > f.falls) break;
+    draft.update(1, key);
+    queue.push(key);
+  }
+  draw();
+  if (!queue.length) $("#queue").textContent = "No safe jobs left. Pick a job to start a rescue.";
+};
 $("#run").onclick = () => { if (queue.length) apply(queue); };
 $("#undo").onclick = () => {
   if (!undo.length || planning) return;

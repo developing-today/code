@@ -42,6 +42,7 @@
           <progress id="progress" aria-label="Path to the next cave"></progress>
         </div>
         <div id="stocks" aria-label="Hall resources"></div>
+        <div id="bounty" hidden></div>
         <div id="status" role="status" aria-live="polite"></div>
       </section>
       <section class="play">
@@ -57,6 +58,7 @@
           <small>Job order · up to 6 days</small>
           <p id="queue" aria-live="polite"></p>
           <div class="row">
+            <button id="auto">Suggest jobs</button>
             <button id="clear">Clear</button>
             <button id="run" class="primary">Run plan</button>
           </div>
@@ -71,6 +73,7 @@
       <div class="row dialog-head"><h2 id="book-title">Trail journal</h2><button data-close>Close</button></div>
       <div id="summary"></div>
       <h3 id="collection"></h3>
+      <p id="sets"></p>
       <div id="relics"></div>
       <h3>Village works</h3>
       <ul id="buildings"></ul>
@@ -82,10 +85,10 @@
       <p>Every job shows the changes after upkeep. Mine for ore, dig with it, gather food and repair the hall before a quake. The highlighted job is a suggestion. Undo lets you try another path.</p>
       <p>Your miners eat one food each on even days. Each missed meal costs 2 health. A quake hits every 12 days, costing 2 health or 5 at year’s end. If the hall collapses, your crew returns with fresh supplies. You keep your floors, works and finds. Only your streak resets.</p>
       <h3>Explore at your pace</h3>
-      <p>Keep discoveries for your journal or trade the chance for supplies. Each gate earns a medal. Earn an extra one for beating the pace shown or completing a long route. A new cave restores 4 health and 4 food.</p>
+      <p>Keep discoveries for your journal or trade the chance for supplies. Each gate earns a medal. Earn an extra one for beating the pace shown or completing a long route. From cave 3, meet an optional request at the gate for another medal. A new cave restores up to 4 health and 4 food.</p>
       <p>At floor 3 a third worker joins. From floor 6 you can build permanent upgrades. Check the journal for costs. Each cave has a local advantage.</p>
       <h3>Teach the crew a routine</h3>
-      <p>Choose Plan jobs and tap up to six jobs, then Run plan. The crew stops at a discovery, a gate, a rescue or a job it can’t do. In Code arena you can program each worker yourself.</p>
+      <p>Choose Plan jobs and tap up to six jobs, or let the crew suggest them. Preview the result and choose Run plan. The crew stops at a discovery, a gate, a rescue or a job it can’t do. In Code arena you can program each worker yourself.</p>
     </dialog>
     <dialog id="settings" aria-labelledby="settings-title">
       <div class="row dialog-head"><h2 id="settings-title">Camp settings</h2><button data-close>Close</button></div>
