@@ -128,6 +128,43 @@ sed -i 's/^## Verdict$/## Verdicts and more/' \
   "$MUT/doc/agents/controlled-pool-tests.md"
 expect_fail "$MUT" "procedure with prefixed Verdict heading"
 
+# Comment-only boundary (#23859): required template fields inside
+# an HTML comment, and code references inside // or /* */ comments,
+# must fail, not certify.
+MUT="$TMP/comment-only-template-fields"
+make_fixture "$MUT"
+python3 - "$MUT/doc/agents/controlled-pool-test-template.md" <<'PYEOF'
+import pathlib, sys
+fields = ["Flag issue", "Candidate route", "Incumbent route",
+          "Tasks per arm", "Completion", "Wall-clock", "Tokens",
+          "Stalls/nudges", "Rework within 48h", "Verdict",
+          "Headroom evidence"]
+p = pathlib.Path(sys.argv[1]); txt = p.read_text()
+for f in fields:
+    txt = txt.replace(f, "X")
+p.write_text(txt + "\n<!-- " + " ".join(fields) + " -->\n")
+PYEOF
+expect_fail "$MUT" "template with fields only in an HTML comment"
+
+MUT="$TMP/comment-only-code-refs"
+make_fixture "$MUT"
+sed -i 's/stamp_claim_model/REMOVED/g' "$MUT/pkgs/fleet/crates/fleet-queue/src/turso_queue/claim.rs"
+printf '\n// stamp_claim_model (removed)\n' >>"$MUT/pkgs/fleet/crates/fleet-queue/src/turso_queue/claim.rs"
+sed -i 's/claim_model TEXT/REMOVED/g' "$MUT/pkgs/fleet/crates/fleet-queue/src/turso_queue.rs"
+printf '\n/* claim_model TEXT (removed) */\n' >>"$MUT/pkgs/fleet/crates/fleet-queue/src/turso_queue.rs"
+sed -i 's/derive_completion_telemetry/REMOVED/g; s/lastServing/REMOVED/g' \
+  "$MUT/pkgs/fleet/crates/fleet-queue/src/client/support.rs" \
+  "$MUT/pkgs/fleet/crates/fleet-queue/src/client.rs"
+printf '\n// derive_completion_telemetry lastServing (removed)\n' >>"$MUT/pkgs/fleet/crates/fleet-queue/src/client/support.rs"
+printf '\n// lastServing (removed)\n' >>"$MUT/pkgs/fleet/crates/fleet-queue/src/client.rs"
+expect_fail "$MUT" "queue code with references only in comments"
+
+MUT="$TMP/comment-only-launch-requirement"
+make_fixture "$MUT"
+sed -i 's/Launch each arm as a separate session/REMOVED/' "$MUT/doc/agents/controlled-pool-tests.md"
+printf '\n<!-- Launch each arm as a separate session -->\n' >>"$MUT/doc/agents/controlled-pool-tests.md"
+expect_fail "$MUT" "procedure with launch requirement only in an HTML comment"
+
 if [ "$failures" -ne 0 ]; then
   echo "check-controlled-pool-tests tests: FAIL — $failures failure(s)"
   exit 1

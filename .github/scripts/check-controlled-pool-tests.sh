@@ -62,6 +62,62 @@ SCHEMA="$ROOT/pkgs/fleet/crates/fleet-queue/src/turso_queue.rs"
 SUPPORT="$ROOT/pkgs/fleet/crates/fleet-queue/src/client/support.rs"
 CLIENT="$ROOT/pkgs/fleet/crates/fleet-queue/src/client.rs"
 
+# Comment-only matches do not certify (#23859): a required field or
+# code reference that survives only inside a comment is gone for
+# every reader the guard protects. md_has strips HTML comments;
+# code_has strips Rust // line comments (incl. /// doc comments)
+# and line-initial /* */ block comments before matching. (A //
+# inside a string literal on the same line as the needle could
+# false-strip it; the needles here never share a line with one.)
+md_has() { # md_has <file> <needle>
+  [ -f "$1" ] || return 1
+  NEEDLE="$2" awk '
+    BEGIN { needle = ENVIRON["NEEDLE"] }
+    { line = $0; out = ""
+      while (length(line)) {
+        if (incomment) {
+          i = index(line, "-->")
+          if (!i) { line = ""; break }
+          line = substr(line, i + 3); incomment = 0; continue
+        }
+        i = index(line, "<!--")
+        if (i) { out = out substr(line, 1, i - 1); line = substr(line, i + 4); incomment = 1; continue }
+        out = out line; line = ""
+      }
+      if (index(out, needle)) found = 1
+    }
+    END { exit !found }' "$1"
+}
+code_has() { # code_has <file> <needle>
+  [ -f "$1" ] || return 1
+  NEEDLE="$2" awk '
+    BEGIN { needle = ENVIRON["NEEDLE"] }
+    { line = $0; out = ""
+      while (length(line)) {
+        if (inblock) {
+          i = index(line, "*/")
+          if (!i) { line = ""; break }
+          line = substr(line, i + 2); inblock = 0; continue
+        }
+        i = index(line, "/*"); j = index(line, "//")
+        if (j && (!i || j < i)) { out = out substr(line, 1, j - 1); line = ""; break }
+        if (i) {
+          # Only a block comment that starts a line (modulo indent)
+          # opens a block: a /* inside a string literal (a glob
+          # like user/*) must not swallow the rest of the file.
+          prefix = out substr(line, 1, i - 1)
+          if (prefix ~ /^[ 	]*$/) {
+            out = prefix; line = substr(line, i + 2); inblock = 1; continue
+          }
+          out = prefix "/*"; line = substr(line, i + 2); continue
+        }
+        out = out line; line = ""
+      }
+      if (index(out, needle)) found = 1
+    }
+    END { exit !found }' "$1"
+}
+
 failures=0
 fail() {
   echo "::error::$1"
@@ -81,7 +137,7 @@ else
       fail "controlled-pool-tests: procedure doc lacks section: $section"
     fi
   done
-  if ! grep -qF "Launch each arm as a separate session" "$PROC"; then
+  if ! md_has "$PROC" "Launch each arm as a separate session"; then
     fail "controlled-pool-tests: procedure doc lacks the separate-session launch requirement (Route pinning: --pool does not launch a route)"
   fi
 fi
@@ -91,23 +147,23 @@ if [ ! -f "$TMPL" ]; then
   fail "controlled-pool-tests: results template missing: $TMPL"
 else
   for field in "Flag issue" "Candidate route" "Incumbent route" "Tasks per arm" "Completion" "Wall-clock" "Tokens" "Stalls/nudges" "Rework within 48h" "Verdict" "Headroom evidence"; do
-    if ! grep -qF "$field" "$TMPL"; then
+    if ! md_has "$TMPL" "$field"; then
       fail "controlled-pool-tests: template lacks field: $field"
     fi
   done
 fi
 
 # (c) Load-bearing code references.
-if [ ! -f "$CLAIM" ] || ! grep -qF "stamp_claim_model" "$CLAIM"; then
+if ! code_has "$CLAIM" "stamp_claim_model"; then
   fail "controlled-pool-tests: stamp_claim_model missing from $CLAIM (route pinning cites it)"
 fi
-if [ ! -f "$SCHEMA" ] || ! grep -qF "claim_model TEXT" "$SCHEMA"; then
+if ! code_has "$SCHEMA" "claim_model TEXT"; then
   fail "controlled-pool-tests: claim_model TEXT column missing from $SCHEMA (route pinning cites it)"
 fi
-if [ ! -f "$SUPPORT" ] || ! grep -qF "derive_completion_telemetry" "$SUPPORT"; then
+if ! code_has "$SUPPORT" "derive_completion_telemetry"; then
   fail "controlled-pool-tests: derive_completion_telemetry missing from $SUPPORT (arm identity cites it)"
 fi
-if { [ ! -f "$SUPPORT" ] || ! grep -qF "lastServing" "$SUPPORT"; } && { [ ! -f "$CLIENT" ] || ! grep -qF "lastServing" "$CLIENT"; }; then
+if ! code_has "$SUPPORT" "lastServing" && ! code_has "$CLIENT" "lastServing"; then
   fail "controlled-pool-tests: lastServing readout missing from $SUPPORT and $CLIENT (arm identity cites it)"
 fi
 

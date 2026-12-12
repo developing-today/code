@@ -22,12 +22,35 @@
 # on PATH; see scripts/tests/test_mcpx_seed_collector.py.
 set -euo pipefail
 
+# Fail-closed argument/env contract (#23853): this script checkouts,
+# merges, commits and force-pushes, so the whole command line and the
+# collector env must be accounted for before any mutation. A zero or
+# garbled page cap must never enumerate nothing and report success.
+if [ "$#" -ne 0 ]; then
+  echo "usage: bash scripts/mcpx-seed-collector.sh" >&2
+  exit 2
+fi
+for var in SEED_COLLECTOR_STORE SEED_COLLECTOR_BRANCH \
+  SEED_COLLECTOR_RETENTION_DAYS SEED_COLLECTOR_MAX_PAGES; do
+  if [ "${!var+x}" = x ] && [ -z "${!var}" ]; then
+    echo "$var is set but empty" >&2
+    exit 2
+  fi
+done
 repo="${GITHUB_REPOSITORY:-}"
 [ -n "$repo" ] || { echo "GITHUB_REPOSITORY is not set" >&2; exit 2; }
 store="${SEED_COLLECTOR_STORE:-pkgs/mcpx/testdata/seeds/v1}"
 branch="${SEED_COLLECTOR_BRANCH:-bot/seeds}"
 retention_days="${SEED_COLLECTOR_RETENTION_DAYS:-90}"
 max_pages="${SEED_COLLECTOR_MAX_PAGES:-50}"
+for pair in "SEED_COLLECTOR_RETENTION_DAYS:$retention_days" \
+  "SEED_COLLECTOR_MAX_PAGES:$max_pages"; do
+  value="${pair#*:}"
+  if ! [[ "$value" =~ ^0*[1-9][0-9]*$ ]]; then
+    echo "${pair%%:*} must be a positive integer, got: $value" >&2
+    exit 2
+  fi
+done
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -110,6 +133,13 @@ while read -r run; do
   fi
   date="$(jq -r '.date // empty' "$seedfile")"
   [ -n "$date" ] || date="$(jq -r .createdAt <<<"$run" | cut -c1-10)"
+  # Same reasoning as the seed-id check above: a misshapen date would
+  # land a record under garbage YYYY/MM components with an invalid
+  # date field, breaking the seedstore guard for the whole batch.
+  if ! [[ "$date" =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]]; then
+    echo "run $id: seed date $date is not YYYY-MM-DD; skipping"
+    continue
+  fi
   path="$store/${date:0:4}/${date:5:2}/$seed.json"
   if [ -f "$path" ]; then
     echo "run $id: seed $seed already stored; skipping"

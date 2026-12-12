@@ -69,6 +69,13 @@ repo="developing-today/code"
   echo "::error::GH_TOKEN is required for scheduled issue lineage" >&2
   exit 1
 }
+# A whitespace-only or padded token is malformed, not present
+# (#23861): it would exit 0 with nothing to attach, or fail later
+# inside gh with an opaque auth error. Never echo the value.
+if [[ $GH_TOKEN =~ [[:space:][:cntrl:]] ]]; then
+  echo "::error::GH_TOKEN is malformed (contains whitespace/control characters)" >&2
+  exit 1
+fi
 
 for issue in "$bolt" "$palette" "$suggestions"; do
   [[ -n $issue ]] || continue

@@ -105,4 +105,18 @@ for bad_root in "" "--help" "$TMP/.github/ci-policy.md" "$TMP/no-such-dir"; do
     exit 1
   fi
 done
+# Seam boundary (#23858): set-but-empty, directory, and FIFO
+# CI_POLICY_TEST_PUSH_TARGETS_FILE are usage errors (exit 2), never
+# a fallthrough to the full repository-wide guard.
+mkfifo "$TMP/seam-fifo"
+for bad_seam in "" "$TMP" "$TMP/seam-fifo" "$TMP/no-such-fixture.yml"; do
+  set +e
+  out=$(CI_POLICY_TEST_PUSH_TARGETS_FILE="$bad_seam" bash "$SCRIPT" "$TMP" 2>&1)
+  code=$?
+  set -e
+  if [[ $code -ne 2 ]]; then
+    echo "FAIL: seam '$bad_seam' should exit 2 (got $code): $out"
+    exit 1
+  fi
+done
 echo 'PASS main-only CI trigger policy fixtures' 

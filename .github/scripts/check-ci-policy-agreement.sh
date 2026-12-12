@@ -820,7 +820,11 @@ push_targets_main() {
 
 # Narrow test seam: exercise the YAML-aware verdict parser directly, without
 # the repository-wide canonical-syntax guard obscuring its result.
-if [[ -n ${CI_POLICY_TEST_PUSH_TARGETS_FILE:-} ]]; then
+# Set-but-empty is a usage error too (#23858): treating it as unset
+# silently falls through to the full repository-wide guard and
+# certifies against that instead of the caller's intended fixture.
+# A non-regular file (directory, FIFO) is likewise exit 2.
+if [[ -n ${CI_POLICY_TEST_PUSH_TARGETS_FILE+set} ]]; then
   [[ -f $CI_POLICY_TEST_PUSH_TARGETS_FILE ]] || {
     echo "test fixture not found: $CI_POLICY_TEST_PUSH_TARGETS_FILE" >&2
     exit 2

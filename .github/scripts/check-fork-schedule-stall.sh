@@ -144,6 +144,15 @@ except Exception as exc:
     sys.exit(1)
 
 runs = doc.get("workflow_runs", doc) if isinstance(doc, dict) else doc
+# A total_count larger than the array means a truncated page (#23880):
+# classifying it would certify health/silence on partial data.
+if isinstance(doc, dict) and "total_count" in doc:
+    total = doc["total_count"]
+    if not isinstance(total, int) or isinstance(total, bool) or total < 0 \
+            or not isinstance(runs, list) or total != len(runs):
+        print("check-fork-schedule-stall: total_count does not match the "
+              "workflow_runs array (truncated page?)", file=sys.stderr)
+        sys.exit(1)
 if not isinstance(runs, list):
     print("check-fork-schedule-stall: expected an object with .workflow_runs or a bare array",
           file=sys.stderr)
@@ -156,6 +165,7 @@ def _bad(msg):
 def _clean_text(v):
     return isinstance(v, str) and bool(v) and all(ord(c) >= 0x20 and ord(c) != 0x7f for c in v)
 
+seen_ids = set()
 for entry in runs:
     if not isinstance(entry, dict):
         _bad("every workflow run must be an object")
@@ -164,14 +174,24 @@ for entry in runs:
     # over data that was actually malformed; name/event/conclusion are
     # printed into key=value lines, so control characters there would
     # forge output lines (e.g. a fake verdict=).
-    if not isinstance(entry.get("id"), int) or isinstance(entry.get("id"), bool):
-        _bad(f"workflow run id must be an integer: {entry.get('id')!r}")
-    if not _clean_text(entry.get("name")):
-        _bad(f"workflow run name must be non-empty text without control characters: {entry.get('name')!r}")
-    if not _clean_text(entry.get("event")):
-        _bad(f"workflow run event must be non-empty text without control characters: {entry.get('event')!r}")
-    if entry.get("conclusion") is not None and not _clean_text(entry.get("conclusion")):
-        _bad(f"workflow run conclusion must be text without control characters: {entry.get('conclusion')!r}")
+    if not isinstance(entry.get("id"), int) or isinstance(entry.get("id"), bool) \
+            or entry["id"] <= 0:
+        _bad(f"workflow run id must be a positive integer: {entry.get('id')!r}")
+    if entry["id"] in seen_ids:
+        _bad(f"duplicate workflow run id: {entry['id']!r}")
+    seen_ids.add(entry["id"])
+    # name is printed into key=value lines: '=' or padding there makes
+    # the output ambiguous; event/conclusion are strict tokens, so a
+    # padded " schedule" is malformed, not a non-schedule run (#23880).
+    if not _clean_text(entry.get("name")) or "=" in entry["name"] \
+            or entry["name"] != entry["name"].strip():
+        _bad(f"workflow run name must be unpadded text without control characters or '=': {entry.get('name')!r}")
+    if not _clean_text(entry.get("event")) \
+            or not all(c.isalnum() or c in "_.-" for c in entry["event"]):
+        _bad(f"workflow run event must be a strict token: {entry.get('event')!r}")
+    if entry.get("conclusion") is not None and (not _clean_text(entry.get("conclusion"))
+            or not all(c.isalnum() or c in "_.-" for c in entry["conclusion"])):
+        _bad(f"workflow run conclusion must be a strict token: {entry.get('conclusion')!r}")
     if entry.get("created_at") is None:
         _bad("every workflow run needs a created_at timestamp")
     try:
