@@ -8,6 +8,11 @@
 # Needs nix, git and gh (logged in with repo scope). Re-running for the same
 # rev re-uses the existing release when its asset matches.
 set -euo pipefail
+# Caller-set git redirection variables would make every git call below
+# fetch/worktree some other tree than the cwd worktree, and the release
+# would be built from that decoy (#24209, the #24071 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 # Command line: at most one positional REV, no flags; checked before any
 # subprocess (doc/agents/operator-script-argument-contract.md).
 case "${1-}" in
