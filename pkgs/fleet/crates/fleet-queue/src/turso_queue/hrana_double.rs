@@ -1,18 +1,21 @@
-//! #13579: a disposable Hrana double for the repair transaction
-//! tests. It serves /v2/pipeline from a real SQLite file (rusqlite),
-//! keeps one connection per open baton, and can refuse a statement
-//! or lose a COMMIT response on demand, so the fault rows of the
-//! repair design run against real transaction state.
+//! Disposable Hrana double for D1 queue semantics. It serves
+//! /v2/pipeline from a real SQLite file (rusqlite), keeps one
+//! connection per open baton, and can refuse a statement or lose a
+//! COMMIT response so transaction and claim/lease fault rows run
+//! against real statement state.
 
 use super::claim::claim_by_id;
-use super::core::TursoBackend;
+use super::core::{Arg, TursoBackend};
 use super::dispatch;
 use super::lifecycle::{verb_bind, verb_claim};
+use super::lifecycle_flow::verb_heartbeat;
 use super::origination::{
     origination_to_operation_mapping, verb_origination_list, verb_origination_record,
 };
 use super::repair::verb_repair;
-use rusqlite::{Connection, params_from_iter, types::Value as SqlValue, types::ValueRef};
+use rusqlite::{
+    Connection, OptionalExtension, params_from_iter, types::Value as SqlValue, types::ValueRef,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::Read as _;
@@ -30,6 +33,8 @@ enum Fault {
     LoseCommit,
     /// Drop the stream and answer HTTP 500 before the first COMMIT.
     RefuseCommit,
+    /// Reassign the claim after the heartbeat's read and before its guarded UPDATE.
+    ReclaimBeforeHeartbeat,
 }
 
 struct Double {
@@ -101,6 +106,31 @@ fn handle(
         }
         let sql = item["stmt"]["sql"].as_str().unwrap_or("").to_string();
         log.lock().unwrap().push(sql.clone());
+        if sql.starts_with("UPDATE tasks")
+            && sql.contains("SET lease_until = CASE")
+            && *fault == Fault::ReclaimBeforeHeartbeat
+        {
+            *fault = Fault::None;
+            let id = item["stmt"]["args"]
+                .as_array()
+                .and_then(|args| args.get(3))
+                .and_then(|arg| arg["value"].as_str())
+                .and_then(|value| value.parse::<i64>().ok())
+                .expect("heartbeat task id argument");
+            let reclaim = Connection::open(db).expect("reclaim connection");
+            reclaim
+                .execute(
+                    "UPDATE tasks SET claimed_at = '2099-01-01T00:00:00Z', lease_until = '2099-01-01T00:00:00Z', updated_at = '2099-01-01T00:00:00Z', lane_id = 'any-b', attempts = attempts + 1, progress = '{\"holder\":\"lane-b\"}' WHERE id = ?1",
+                    [id],
+                )
+                .expect("reclaim the task inside the heartbeat race window");
+            reclaim
+                .execute(
+                    "INSERT INTO leases (task_id, worker_id, lease_until, heartbeat_at) VALUES (?1, 'claim-lease-worker', '2099-01-01T00:00:00Z', '2099-01-01T00:00:00Z') ON CONFLICT(task_id) DO UPDATE SET worker_id = excluded.worker_id, lease_until = excluded.lease_until, heartbeat_at = excluded.heartbeat_at",
+                    [id],
+                )
+                .expect("write the new holder's lease in the race window");
+        }
         if sql.starts_with("COMMIT") && *fault == Fault::RefuseCommit {
             *fault = Fault::None;
             return (500, json!({"error": "commit refused"}));
@@ -520,6 +550,37 @@ fn assignment_count(d: &Double) -> i64 {
         .expect("assignment count")
 }
 
+fn lease_row(d: &Double, id: i64) -> Option<(String, String, String)> {
+    direct(d)
+        .query_row(
+            "SELECT worker_id, lease_until, heartbeat_at FROM leases WHERE task_id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .expect("lease row read")
+}
+
+fn task_event_count(d: &Double, id: i64) -> i64 {
+    direct(d)
+        .query_row(
+            "SELECT COUNT(*) FROM events WHERE task_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .expect("task event count")
+}
+
+fn claimed_event_count(d: &Double, id: i64) -> i64 {
+    direct(d)
+        .query_row(
+            "SELECT COUNT(*) FROM events WHERE task_id = ?1 AND kind = 'claimed'",
+            [id],
+            |r| r.get(0),
+        )
+        .expect("claimed event count")
+}
+
 #[test]
 fn session_less_pick_binds_one_reused_assigned_session_per_worker_16909() {
     // Oracle (#16909, #2072 req 5 R1): a claim that binds no
@@ -685,6 +746,155 @@ fn origination_count(d: &Double) -> i64 {
         r.get(0)
     })
     .expect("origination count")
+}
+
+#[test]
+fn d1_claim_and_lease_mirror_land_together_22556() {
+    // Oracle: a successful Hrana claim must leave the task row, D1
+    // leases mirror, and claimed event describing the same lease.
+    let d = start("claim-lease-22556", Fault::None);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909501",
+    );
+    let b = backend(&d);
+    let out = verb_claim(
+        &b,
+        &json!({
+            "worker": "claim-lease-worker",
+            "queue": "repo",
+            "lane": "any-a",
+            "lease_seconds": 2700,
+            "session_id": "ses_claim_lease_22556",
+        }),
+    );
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["row"]["id"], id);
+    assert_eq!(out["row"]["status"], "claimed");
+    let lease = lease_row(&d, id).expect("claim installs its lease mirror");
+    assert_eq!(lease.0, "claim-lease-worker");
+    assert_eq!(out["row"]["worker_id"], lease.0);
+    assert_eq!(out["row"]["lease_until"], lease.1);
+    assert_eq!(claimed_event_count(&d, id), 1, "one claimed event");
+}
+
+#[test]
+fn d1_claim_lease_mirror_failure_leaves_task_unclaimed_22556() {
+    // Oracle: SQLite/D1 statement atomicity includes the lease-mirror
+    // trigger; if its insert fails, the conditional task UPDATE itself
+    // rolls back and no claim event or standalone lease is left behind.
+    let d = start("claim-lease-reject-22556", Fault::None);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909502",
+    );
+    direct(&d)
+        .execute_batch(
+            "CREATE TRIGGER reject_claim_lease BEFORE INSERT ON leases BEGIN SELECT RAISE(ABORT, 'claim lease insert refused'); END;",
+        )
+        .expect("install lease-write fault on the disposable D1 double");
+    let b = backend(&d);
+    let out = verb_claim(
+        &b,
+        &json!({
+            "worker": "claim-lease-worker",
+            "queue": "repo",
+            "lane": "any-a",
+            "lease_seconds": 2700,
+            "session_id": "ses_claim_lease_22556",
+        }),
+    );
+    assert_eq!(out["ok"], false, "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("claim lease insert refused"),
+        "{out}"
+    );
+    let rows = b
+        .query_objs(
+            "SELECT status, worker_id, claimed_at, lease_until, attempts FROM tasks WHERE id = ?",
+            &[Arg::Int(id)],
+            &[],
+        )
+        .expect("read task after refused claim");
+    assert_eq!(rows[0]["status"], "queued");
+    assert!(rows[0]["worker_id"].is_null());
+    assert!(rows[0]["claimed_at"].is_null());
+    assert!(rows[0]["lease_until"].is_null());
+    assert_eq!(rows[0]["attempts"], 0);
+    assert_eq!(lease_row(&d, id), None);
+    assert_eq!(task_event_count(&d, id), 0);
+}
+
+#[test]
+fn d1_heartbeat_cannot_extend_a_reclaimed_lease_22556() {
+    // Oracle: the double reclaims the same row after claimed_by reads
+    // it but before the heartbeat UPDATE. The holder tuple guard must
+    // refuse the stale heartbeat, preserving the new task and lease.
+    let d = start("heartbeat-reclaim-22556", Fault::ReclaimBeforeHeartbeat);
+    let id = seed_claimable(
+        &d,
+        "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:16909503",
+    );
+    let b = backend(&d);
+    let claimed = verb_claim(
+        &b,
+        &json!({
+            "worker": "claim-lease-worker",
+            "queue": "repo",
+            "lane": "any-a",
+            "lease_seconds": 2700,
+            "session_id": "ses_claim_lease_22556",
+        }),
+    );
+    assert_eq!(claimed["ok"], true, "{claimed}");
+    let events_before = task_event_count(&d, id);
+
+    let heartbeat = verb_heartbeat(
+        &b,
+        &json!({
+            "task_id": id,
+            "worker": "claim-lease-worker",
+            "lane": "any-a",
+            "extend_seconds": 7200,
+            "progress": {"heartbeat": "must-not-land"},
+        }),
+    );
+    assert_eq!(heartbeat["ok"], false, "{heartbeat}");
+    assert_eq!(heartbeat["exit"], 5, "{heartbeat}");
+    assert!(
+        heartbeat["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains(&format!("heartbeat_task: claim for task {id} changed")),
+        "{heartbeat}"
+    );
+
+    let rows = b
+        .query_objs(
+            "SELECT status, worker_id, claimed_at, lease_until, lane_id, attempts, progress FROM tasks WHERE id = ?",
+            &[Arg::Int(id)],
+            &["progress"],
+        )
+        .expect("read new holder after stale heartbeat");
+    assert_eq!(rows[0]["status"], "claimed");
+    assert_eq!(rows[0]["worker_id"], "claim-lease-worker");
+    assert_eq!(rows[0]["claimed_at"], "2099-01-01T00:00:00Z");
+    assert_eq!(rows[0]["lease_until"], "2099-01-01T00:00:00Z");
+    assert_eq!(rows[0]["lane_id"], "any-b");
+    assert_eq!(rows[0]["attempts"], 2);
+    assert_eq!(rows[0]["progress"], json!({"holder": "lane-b"}));
+    assert_eq!(
+        lease_row(&d, id),
+        Some((
+            "claim-lease-worker".to_string(),
+            "2099-01-01T00:00:00Z".to_string(),
+            "2099-01-01T00:00:00Z".to_string(),
+        ))
+    );
+    assert_eq!(task_event_count(&d, id), events_before);
 }
 
 #[test]
