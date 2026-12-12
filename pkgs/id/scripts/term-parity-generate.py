@@ -21,6 +21,8 @@ Usage: term-parity-generate.py FIXTURES_JSON TERM_ROC OUTPUT_ROC
 """
 
 import json
+import os
+import stat
 import sys
 
 MIN_CASES = 10
@@ -39,17 +41,44 @@ def _object_no_duplicates(pairs: list) -> dict:
     return obj
 
 
+def _require_regular_file(path, what: str) -> None:
+    # Opening a FIFO blocks until a writer appears; a non-regular
+    # input is a fixture defect, refused before any open.
+    if not isinstance(path, (str, os.PathLike)):
+        refuse(f"cannot read {what} {path}: expected a filesystem path")
+    try:
+        mode = os.stat(path).st_mode
+    except OSError as exc:
+        refuse(f"cannot read {what} {path}: {exc}")
+    if not stat.S_ISREG(mode):
+        refuse(f"cannot read {what} {path}: not a regular file")
+
+
+def _refuse_non_regular_output(path) -> None:
+    # An existing FIFO output blocks forever on open("w"); a new path
+    # or an existing regular file (the usual overwrite) is fine.
+    try:
+        mode = os.stat(path).st_mode
+    except OSError:
+        return
+    if not stat.S_ISREG(mode):
+        refuse(f"cannot write output {path}: not a regular file")
+
+
 def load_fixtures(path: str):
     # Malformed fixtures must refuse cleanly, never traceback: duplicate
     # keys are ambiguous (json.load would silently keep the last), and
     # unreadable / non-UTF-8 / non-JSON / deeply nested input is a
-    # fixture defect, not a generator crash.
+    # fixture defect, not a generator crash. A huge-digit integer makes
+    # json.load raise a plain ValueError (int-conversion limit), not
+    # JSONDecodeError, so ValueError is converted too.
+    _require_regular_file(path, "fixtures")
     try:
         with open(path, encoding="utf-8") as fh:
             return json.load(fh, object_pairs_hook=_object_no_duplicates)
     except SystemExit:
         raise
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError,
+    except (OSError, UnicodeDecodeError, ValueError,
             RecursionError) as exc:
         refuse(f"cannot read fixtures {path}: {exc}")
 
@@ -158,6 +187,8 @@ def main() -> None:
         lines.append(
             f"expect Term.paint_primary_full({next_frame}) == {roc_str(case['full'])}"
         )
+    _require_regular_file(term_path, "Roc source")
+    _refuse_non_regular_output(out_path)
     try:
         with open(term_path, encoding="utf-8") as fh:
             source = fh.read()
