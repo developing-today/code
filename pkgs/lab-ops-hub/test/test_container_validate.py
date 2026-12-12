@@ -1109,6 +1109,24 @@ class TestValidateCrawlUrl(unittest.TestCase):
             "http://xn--example-u17c.com/"
         )  # ex\u20acample (euro sign, Sc)
 
+    def test_accepts_uppercase_cherokee_a_label(self):
+        # #24047 (Codex review of PR #3774): UTS-46 preserves the
+        # Cherokee uppercase letters U+13A0-U+13F4 and the Worker's
+        # WHATWG validator accepts them, but Python's lower() maps
+        # them to the Cherokee lowercase block, so the mapped-form
+        # check above refused this A-label even though its decoded
+        # label is its own UTS-46 mapped form.
+        self.assertEqual(
+            validate_crawl_url("http://xn--ab-y8l.com/"),
+            "http://xn--ab-y8l.com/",
+        )  # a\u13a0b (uppercase Cherokee, U+13A0)
+        # Control: the lowercase Cherokee spelling is its own mapped
+        # form too and stays accepted.
+        self.assertAccepted("http://xn--ab-5f1i.com/")  # a\U0000ab70b
+        # Guard: the mapped-form refusals from #588 stand — an
+        # uppercase letter UTS-46 does map away is still refused.
+        self.assertRefused("http://xn--example-yoa.com/")  # ex\u00c0ample
+
     def test_judges_length_and_blocked_names_on_the_mapped_form(self):
         # UTS-46 mapping deletes the "ignored" codepoints before any
         # judgement, so the length check must measure the mapped form
