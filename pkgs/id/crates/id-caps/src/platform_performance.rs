@@ -139,6 +139,13 @@ pub enum PerformanceEvidenceRefusal {
     InvalidProfile(&'static str),
     /// The evidence was measured on a different host profile than requested.
     HostProfileMismatch { expected: String, observed: String },
+    /// The verified measurement did not exercise the requested input fixture.
+    FixtureDigestMismatch {
+        /// Expected SHA-256 digest of workload fixture inputs.
+        expected: String,
+        /// Verified SHA-256 digest on the supplied sidecar.
+        observed: String,
+    },
     /// The requested minimum update throughput must be positive.
     InvalidRequiredThroughput,
 }
@@ -245,6 +252,43 @@ pub fn assess_update_budget(
         required_updates_per_second,
         verified.minimum_updates_per_second,
     )
+}
+
+/// Assess update throughput only for the expected input fixture and host.
+///
+/// The digest is compared with a verified sidecar, not with caller-supplied
+/// claims from an unverified result. No sidecar still means unknown. This does
+/// not predict presentation cadence or performance on another workload.
+pub fn assess_fixture_update_budget(
+    declaration: &SignedPlatformDeclaration,
+    evidence: Option<&SignedPlatformPerformanceEvidence>,
+    expected_host_profile: &str,
+    expected_fixture_digest: &str,
+    required_updates_per_second: u64,
+) -> PerformanceBudgetStatus {
+    if !is_sha256_hex(expected_fixture_digest) {
+        return PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::InvalidField(
+            "expected_fixture_digest",
+        ));
+    }
+    let assessment = assess_update_budget(
+        declaration,
+        evidence,
+        expected_host_profile,
+        required_updates_per_second,
+    );
+    if matches!(
+        assessment,
+        PerformanceBudgetStatus::MeetsBudget { .. } | PerformanceBudgetStatus::BelowBudget { .. }
+    ) && let Some(signed) = evidence
+        && signed.evidence.fixture_digest != expected_fixture_digest
+    {
+        return PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::FixtureDigestMismatch {
+            expected: expected_fixture_digest.to_owned(),
+            observed: signed.evidence.fixture_digest.clone(),
+        });
+    }
+    assessment
 }
 
 fn classify_update_rate(
@@ -558,6 +602,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn update_budget_requires_the_expected_signed_input_fixture_when_requested() {
+        let declaration = declaration();
+        let facts = evidence(&declaration);
+        let signed = SignedPlatformPerformanceEvidence::sign(facts.clone(), &key());
+        let host = facts.host_profile.as_str();
+        let digest = facts.fixture_digest.as_str();
+        assert!(assess_fixture_update_budget(&declaration, Some(&signed), host, digest, 1).meets_budget());
+        assert_eq!(
+            assess_fixture_update_budget(&declaration, None, host, digest, 1),
+            PerformanceBudgetStatus::Unknown,
+        );
+        let other = if digest == "c".repeat(64) { "d".repeat(64) } else { "c".repeat(64) };
+        assert_eq!(
+            assess_fixture_update_budget(&declaration, Some(&signed), host, &other, 1),
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::FixtureDigestMismatch {
+                expected: other,
+                observed: facts.fixture_digest,
+            }),
+        );
+        assert_eq!(
+            assess_fixture_update_budget(&declaration, Some(&signed), host, "wrong", 1),
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::InvalidField(
+                "expected_fixture_digest",
+            )),
+        );
     }
 
     #[test]
