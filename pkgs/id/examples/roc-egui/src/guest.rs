@@ -6,14 +6,16 @@ use wasmi::{
 };
 
 const FUEL: u64 = 500_000_000;
+/// One model, fixed seed zero and participant 1. Discard after a trap.
 pub struct Guest {
     store: Store<StoreLimits>,
     instance: Instance,
     memory: Memory,
-    model: i32,
+    model: Option<i32>,
 }
 
 impl Guest {
+    /// Instantiate the v1 ABI and initialize its model.
     pub fn new(bytes: &[u8]) -> Result<Self> {
         let mut config = Config::default();
         config.consume_fuel(true);
@@ -43,10 +45,11 @@ impl Guest {
             store,
             instance,
             memory,
-            model,
+            model: Some(model),
         })
     }
 
+    /// Deliver a UTF-8 command or structured form action to the running guest.
     pub fn update(&mut self, input: &str) -> Result<()> {
         ensure!(
             input.len() <= 256 * 1024,
@@ -64,23 +67,26 @@ impl Guest {
         let len = i32::try_from(input.len())?;
         let ptr = alloc.call(&mut *s, len.max(1))?;
         // web_update consumes the previous model. Drop the guest on a trap.
+        let model = self.model.take().context("guest has stopped")?;
         let result = self
             .memory
             .write(&mut *s, ptr as u32 as usize, input.as_bytes())
             .map_err(anyhow::Error::from)
-            .and_then(|()| Ok(update.call(&mut *s, (self.model, 1, ptr, len))?));
+            .and_then(|()| Ok(update.call(&mut *s, (model, 1, ptr, len))?));
         free.call(&mut *s, (ptr, len.max(1)))?;
-        self.model = result?;
+        self.model = Some(result?);
         Ok(())
     }
 
+    /// Copy the records document while the guest output buffer is valid.
     pub fn records(&mut self) -> Result<Value> {
         let s = &mut self.store;
         s.set_fuel(FUEL)?;
         let ptr = self
             .instance
             .get_typed_func::<i32, i32>(&*s, "web_records")?
-            .call(&mut *s, self.model)? as u32 as usize;
+            .call(&mut *s, self.model.context("guest has stopped")?)? as u32
+            as usize;
         let len = self
             .instance
             .get_typed_func::<(), i32>(&*s, "web_out_len")?

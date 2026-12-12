@@ -1,9 +1,8 @@
 //! Native Rust study desk for ID's unchanged Study Cards WebAssembly guest.
-mod guest;
 
 use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, Color32, RichText};
-use guest::Guest;
+use id_roc_web_guest::Guest;
 use serde_json::{Value, json};
 
 const STARTER: &str = include_str!("../../../apps/study/examples/si-prefixes.json");
@@ -203,11 +202,17 @@ impl Desk {
                     .char_limit(131_072),
             );
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Replace deck and reset reviews").clicked() {
+                if ui.button("Replace deck").clicked() {
                     self.action(&format!("import {}", self.transfer.trim()));
+                    if self.text("last_msg").starts_with("IMPORTED") {
+                        self.transfer.clear();
+                    }
                 }
                 if ui.button("Restore private progress").clicked() {
                     self.action(&format!("restore {}", self.transfer.trim()));
+                    if self.text("last_msg").starts_with("RESTORED") {
+                        self.transfer.clear();
+                    }
                 }
             });
         });

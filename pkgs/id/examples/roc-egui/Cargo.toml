@@ -9,9 +9,22 @@ license = "MIT OR Apache-2.0"
 # Optional GUI experiment. Keep the desktop backend off the ID CLI dependency graph.
 [workspace]
 
+[lib]
+name = "id_roc_web_guest"
+path = "src/guest.rs"
+
+[[bin]]
+name = "id-study-egui"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[features]
+default = ["desktop"]
+desktop = ["dep:eframe"]
+
 [dependencies]
 anyhow = "1"
-eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+eframe = { optional = true, version = "=0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 serde_json = "1"
 wasmi = "=0.46.0"
 
