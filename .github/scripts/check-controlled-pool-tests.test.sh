@@ -226,6 +226,38 @@ sed -i 's/Launch each arm as a separate session/REMOVED/' "$MUT/doc/agents/contr
 printf '\n```\nLaunch each arm as a separate session\n```\n' >>"$MUT/doc/agents/controlled-pool-tests.md"
 expect_fail "$MUT" "procedure with launch requirement only in a fence"
 
+# Indented-code boundary (#23933): required template fields, the
+# launch requirement, or required headings surviving only in a
+# 4-space/tab indented code block must fail, not certify.
+MUT="$TMP/indented-template-fields"
+make_fixture "$MUT"
+python3 - "$MUT/doc/agents/controlled-pool-test-template.md" <<'PYEOF3'
+import pathlib, sys
+fields = ["Flag issue", "Candidate route", "Incumbent route",
+          "Tasks per arm", "Completion", "Wall-clock", "Tokens",
+          "Stalls/nudges", "Rework within 48h", "Verdict",
+          "Headroom evidence"]
+p = pathlib.Path(sys.argv[1]); txt = p.read_text()
+for f in fields:
+    txt = txt.replace(f, "X")
+p.write_text(txt + "\n\n" + "".join("    " + f + "\n" for f in fields))
+PYEOF3
+expect_fail "$MUT" "template with fields only in an indented code block"
+
+MUT="$TMP/indented-launch-requirement"
+make_fixture "$MUT"
+sed -i 's/Launch each arm as a separate session/REMOVED/' "$MUT/doc/agents/controlled-pool-tests.md"
+printf '\n\n\tLaunch each arm as a separate session\n' >>"$MUT/doc/agents/controlled-pool-tests.md"
+expect_fail "$MUT" "procedure with launch requirement only in an indented code block"
+
+MUT="$TMP/indented-headings"
+make_fixture "$MUT"
+sed -i -E 's/^## (Authorization gate|Batch design|Route pinning|Measurements|Verdict|Records)$/### \1/' \
+  "$MUT/doc/agents/controlled-pool-tests.md"
+printf '\n\n    ## Authorization gate\n    ## Batch design\n    ## Route pinning\n    ## Measurements\n    ## Verdict\n    ## Records\n' \
+  >>"$MUT/doc/agents/controlled-pool-tests.md"
+expect_fail "$MUT" "procedure with required headings only in an indented code block"
+
 if [ "$failures" -ne 0 ]; then
   echo "check-controlled-pool-tests tests: FAIL — $failures failure(s)"
   exit 1
