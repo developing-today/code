@@ -2,7 +2,51 @@
 ## Compute once per logical tick, regardless of the number of birds.
 Rules : { cohesion : U64, alignment : U64, separation : U64, wind_x : I64, wind_y : I64 }
 
+Session : { tick : U64, mode : Str }
+
 Flight := {}.{
+    State : Session
+
+    start : U64 -> Session
+    start = |_seed| { tick: 0, mode: "migrate" }
+
+    advance : Session, Str -> Session
+    advance = |s, command| {
+        next_mode = match command {
+            "migrate" => "migrate"
+            "scatter" => "scatter"
+            "regroup" => "regroup"
+            "glide" => "glide"
+            _ => s.mode
+        }
+        { tick: if s.tick == 4294967295 { 0 } else { s.tick + 1 }, mode: next_mode }
+    }
+
+    render : Session -> Str
+    render = |s| format_row(s.tick, s.mode)
+
+    snapshot : Session -> Str
+    snapshot = |s| "flight1:${U64.to_str(s.tick)}:${s.mode}"
+
+    restore : Str -> Session
+    restore = |text| {
+        parts = Str.split_on(text, ":")
+        stamp = List.get(parts, 0) ?? ""
+        ticks = List.get(parts, 1) ?? ""
+        preset = List.get(parts, 2) ?? ""
+        if List.len(parts) == 3 and stamp == "flight1" and valid_preset(preset) {
+            match U64.from_str(ticks) {
+                Ok(t) => if t <= 4294967295 { { tick: t, mode: preset } } else { start(0) }
+                Err(_) => start(0)
+            }
+        } else {
+            start(0)
+        }
+    }
+
+    as_json : Session -> Str
+    as_json = |s| "{\"tick\":${U64.to_str(s.tick)},\"mode\":\"${s.mode}\"}"
+
     Controls : Rules
 
     policy : U64, Str -> Rules
@@ -11,6 +55,9 @@ Flight := {}.{
     line : U64, Str -> Str
     line = format_row
 }
+
+valid_preset : Str -> Bool
+valid_preset = |mode| mode == "migrate" or mode == "scatter" or mode == "regroup" or mode == "glide"
 
 ## A triangle with a peak of 16 and no floating-point rounding.
 pulse : U64, U64 -> U64

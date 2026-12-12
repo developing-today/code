@@ -47,3 +47,8 @@ assert overrides == [
 ], overrides
 print("PASS: compiled Roc guest, byte-exact 256-tick migration, two cycles, live mode changes")
 PY
+
+bash ../roc-web-wasm/build-host.sh
+"$ID_ROC_BIN" build web/main.roc --target=wasm32 --wasm-memory=8454144 --output=web/flock.wasm
+wasm-tools validate web/flock.wasm
+node verify.test.mjs
