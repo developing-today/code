@@ -2088,6 +2088,12 @@ mod download_header_tests {
         );
         assert_eq!(raw.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
 
+        let ascii = download("C:\\\\exports\\\\notes.txt", "raw").await;
+        assert_eq!(
+            ascii.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"notes.txt\""
+        );
+
         let json = download("C:\\\\exports\\\\café*'().pm.json", "json").await;
         assert_eq!(json.status(), StatusCode::OK);
         assert_eq!(
