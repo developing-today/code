@@ -225,6 +225,35 @@ class SpeculativeVerifyTests(unittest.TestCase):
         code, rec = self.run_("--slots", "1", "--lock-dir", lock_dir)
         self.assertEqual(code, 0)
 
+    def test_abbreviated_options_fail_before_commands_or_filesystem_effects(self):
+        with tempfile.TemporaryDirectory() as d:
+            marker = os.path.join(d, "check-ran")
+            lock_dir = os.path.join(d, "run-locks")
+            for verb in ("run", "lookup", "gate"):
+                with self.subTest(verb=verb):
+                    args = [
+                        sys.executable,
+                        SCRIPT,
+                        verb,
+                        "--work",
+                        self.repo.path,
+                        "--check",
+                        f"touch {marker}",
+                    ]
+                    if verb == "run":
+                        args.extend(["--lock-dir", lock_dir])
+
+                    proc = subprocess.run(args, capture_output=True, text=True)
+
+                    self.assertEqual(proc.returncode, 2, proc.stderr)
+                    self.assertFalse(os.path.exists(marker))
+                    self.assertFalse(os.path.exists(lock_dir))
+                    self.assertFalse(
+                        os.path.exists(
+                            os.path.join(self.repo.path, ".git", "fleet-speculative")
+                        )
+                    )
+
     def test_not_a_repo_is_a_usage_error(self):
         with tempfile.TemporaryDirectory() as d:
             err = io.StringIO()
