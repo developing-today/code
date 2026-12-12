@@ -110,6 +110,8 @@ def _sizes(objects, full):
 
 def publish(collection, bucket, full=False) -> str:
     """Upload one verified copy per hash when requested, then publish the pin."""
+    if type(full) is not bool:
+        raise ValueError("full must be a boolean")
     objects = collection.objects()
     manifest = _manifest(objects)
     pin = cid(manifest)
@@ -154,6 +156,8 @@ def _fetch_manifest(bucket, pin):
 
 def pull(collection, bucket, pin, full=False) -> int:
     """Merge only the pinned snapshot. Stage all missing bytes before committing."""
+    if type(full) is not bool:
+        raise ValueError("full must be a boolean")
     objects = _fetch_manifest(bucket, pin)
     sizes = _sizes(objects, full)
     collection.check_sizes(sizes)
