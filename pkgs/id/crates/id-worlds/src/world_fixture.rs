@@ -436,10 +436,10 @@ pub fn verify(
         compare_snapshot_streams(&mut first_stream, &mut second_stream, compare_snapshot_pair)?;
     let first = first_stream
         .take_replayed()
-        .expect("a fully consumed replay stream has a final result");
+        .context("the fully consumed first replay stream has no final result")?;
     let second = second_stream
         .take_replayed()
-        .expect("a fully consumed replay stream has a final result");
+        .context("the fully consumed second replay stream has no final result")?;
     Ok(Verification {
         first,
         second,
@@ -506,7 +506,10 @@ impl<'a> ReplaySnapshotStream<'a> {
     }
 
     fn finish(&mut self) -> Result<()> {
-        let world = self.world.as_mut().expect("unfinished replay has a world");
+        let world = self
+            .world
+            .as_mut()
+            .context("unfinished replay has no world")?;
         let records = WorldProgram::records(world).context("replay records")?;
         let view = String::from_utf8(world.view()?).context("the replayed view is not UTF-8")?;
         let header = &self.fixture.header;
@@ -560,7 +563,9 @@ impl Iterator for ReplaySnapshotStream<'_> {
                 }
             }
             if let Some(world_event) = replay_event(event) {
-                let world = self.world.as_mut().expect("active replay has a world");
+                let Some(world) = self.world.as_mut() else {
+                    return Some(Err(anyhow::anyhow!("active replay has no world")));
+                };
                 if let Err(error) = WorldProgram::update(world, &world_event)
                     .with_context(|| format!("replay sequence {}", world_event.sequence))
                 {
