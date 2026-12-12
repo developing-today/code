@@ -159,6 +159,20 @@ class ExchangeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             open_bucket("s3://example", "http://example.invalid")
 
+    def test_open_bucket_rejects_non_string_location_and_endpoint(self):
+        # Fail-closed ValueError contract: no TypeError/AttributeError leaks
+        # from os.fspath/urlsplit on caller-supplied non-strings.
+        for bad in [123, None, b"/tmp/bucket", 1.5, ["s3://example"]]:
+            with self.assertRaises(ValueError):
+                open_bucket(bad)
+        for bad_endpoint in [123, b"https://example.invalid", ["https://example.invalid"]]:
+            with self.assertRaises(ValueError):
+                open_bucket("s3://example", bad_endpoint)
+        # Path locations remain legitimate.
+        bucket = open_bucket(self.root / "path-bucket")
+        self.assertTrue((self.root / "path-bucket").is_dir())
+        self.assertIsNotNone(bucket)
+
 
 if __name__ == "__main__":
     unittest.main()
