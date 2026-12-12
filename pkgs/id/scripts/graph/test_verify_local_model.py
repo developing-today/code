@@ -11,6 +11,8 @@ class VerifyCommandBoundaryTest(unittest.TestCase):
             ["helper", "model"], ["helper", "model", "ort", "extra"],
             ["helper", "", "ort"], ["helper", None, "ort"],
             ["helper", "model", b"ort"],
+            ["\ud800helper", "model", "ort"], ["helper\x00", "model", "ort"],
+            ["x" * 4097, "model", "ort"], ["helper", "model", "x" * 4097],
         ):
             with self.subTest(command=command):
                 with self.assertRaises(ValueError):
