@@ -160,6 +160,15 @@ original key. A timer alone drives recovery. The sample checks the server
 revision graph against the open note and verifies a repeat with zero events.
 Omit `--interactive` to run the same scenario with sample text.
 
+Add `--restart-offline` to stop the supervisor before the local edit.
+After the save, the example drops the editor and journal, opens the same
+files with the original author, and displays the edit before dialing.
+Both destinations now show the original note and the edit as pending.
+Only a new clean exchange with a destination can clear its pending list.
+The client gets a fresh endpoint and supervisor. The fixture keeps the
+signing identity and explicit replica choices in memory. This exercises
+a client restart within one process, without persisting a private key.
+
 The example is temporary. Each replica owns separate files. Signed
 revision references travel over loopback Iroh. A local fixture copies
 missing content blobs between directories and verifies each reference
