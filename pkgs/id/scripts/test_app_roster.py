@@ -3,6 +3,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -236,6 +237,21 @@ class AppRosterTests(unittest.TestCase):
         with patch("app_roster.subprocess.run", return_value=fake):
             with self.assertRaises(RosterError):
                 tracked_manifest_paths(self.apps)
+
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires FIFO support")
+    def test_fifo_manifest_and_receipts_fail_closed(self):
+        # Boundary (#23667): reading a FIFO blocks forever; a misshapen
+        # manifest/receipts path must refuse with RosterError instead.
+        app = self.apps / "alpha"
+        app.mkdir()
+        os.mkfifo(app / "app.toml")
+        with self.assertRaisesRegex(RosterError, "not a regular file"):
+            scan_apps(self.apps)
+        receipts = Path(self.temporary.name) / "receipts.toml"
+        os.mkfifo(receipts)
+        with self.assertRaisesRegex(RosterError, "not a regular file"):
+            load_receipts(receipts)
 
 
     def test_render_and_scan_fail_closed_on_injection_and_escape(self):

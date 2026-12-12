@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tomllib
@@ -49,6 +50,18 @@ def _path(value: object, name: str) -> Path:
     except UnicodeEncodeError as exc:
         raise RosterError(f"expected a UTF-8 {name} path") from exc
     return Path(text)
+
+
+def _require_regular_file(path: Path, name: str) -> None:
+    # Boundary (#23667): read_bytes/read_text on a FIFO blocks forever;
+    # a manifest/receipts path must be a regular file (symlinks to one
+    # stay allowed) so a misshapen tree fails closed with RosterError.
+    try:
+        mode = path.stat().st_mode
+    except OSError as exc:
+        raise RosterError(f"{path}: cannot read {name}: {exc}") from exc
+    if not stat.S_ISREG(mode):
+        raise RosterError(f"{path}: {name} is not a regular file")
 
 
 def tracked_manifest_paths(repo_root: Path) -> list[Path]:
@@ -101,6 +114,7 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
         if not manifest_path.resolve().is_relative_to(root):
             raise RosterError(f"{manifest_path}: manifest resolves outside {apps_root}")
 
+        _require_regular_file(manifest_path, "app.toml")
         try:
             contents = manifest_path.read_bytes()
             manifest = tomllib.loads(contents.decode("utf-8"))
@@ -290,6 +304,7 @@ def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> d
 def load_receipts(path: Path) -> dict:
     """Load historical observations. Never infer a pass for the current build."""
     path = _path(path, "receipts")
+    _require_regular_file(path, "receipts")
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
